@@ -547,6 +547,46 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       expect(await record(w, pcs(2))).toEqual([["old", 2, 0.83]]);
     });
 
+    it("the tax ledger takes back from the line the credit came off", async () => {
+      const w = await twoSizes(12, 24);
+      const { tenantId } = w;
+      const { id: trackedCategoryId } = await prisma.trackedCategory.create({
+        data: { tenantId, name: "Deposit", taxType: "EXCISE_PER_UNIT", rate: 0.1 } as any,
+      });
+      const at = new Date();
+      const sold = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invoiceId } });
+      // booked in one save, so they share a date and only the random id orders them: the new line's comes first
+      for (const li of sold) {
+        const isNew = w.names[li.orderItemId!] === "new";
+        await prisma.regulatedSalesLedger.create({
+          data: {
+            id: `${isNew ? "0" : "f"}${randomUUID().slice(1)}`,
+            tenantId,
+            trackedCategoryId,
+            orderId: w.orderId,
+            orderItemId: li.orderItemId,
+            invoiceId: w.invoiceId,
+            invoiceItemId: li.id,
+            qty: li.qty,
+            unitBasisQty: isNew ? 24 : 48,
+            netSales: li.subtotal,
+            soldAt: at,
+            createdAt: at,
+            periodBucket: at.toISOString().slice(0, 7),
+          },
+        });
+      }
+      expect(await record(w, { boxes: 0, pieces: 6 })).toEqual([["old", 6, 2.5]]);
+      const back = await prisma.regulatedSalesLedger.findMany({
+        where: { tenantId, entryType: "REVERSAL" },
+      });
+      expect(back.map((r) => [w.names[r.orderItemId!], Number(r.netSales)])).toEqual([
+        ["old", -2.5],
+      ]);
+      await prisma.regulatedSalesLedger.deleteMany({ where: { tenantId } });
+      await prisma.trackedCategory.deleteMany({ where: { tenantId } });
+    });
+
     describe("Create Return, naming its line", () => {
       const lineOf = (w: Two, name: string) =>
         Object.keys(w.names).find((id) => w.names[id] === name)!;
