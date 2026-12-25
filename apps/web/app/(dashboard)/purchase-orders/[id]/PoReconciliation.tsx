@@ -19,7 +19,8 @@ const signed = (n: number, fmt: (v: number) => string) =>
  *
  * Tolerance: a row whose value variance is within the helper's one-cent tolerance (`valueWithinCent`, owned by
  * `reconcilePoLines` in @routeflow/pricing) shows no value variance, so hidden 1-cent rows may not sum to the
- * Totals variance, which is the raw server total. The web never recomputes either rule.
+ * Totals variance, which is the raw server total (coloured only past its Rounding row). The web never
+ * recomputes either rule.
  */
 export function PoReconciliation({
   poId,
@@ -52,6 +53,8 @@ export function PoReconciliation({
   );
   const moneyCell = (n: number) => <td className="px-3 py-2 text-right">{formatMoney(n)}</td>;
   const { totals } = data;
+  // W-3081: a total that is only rounding is not coloured.
+  const rounding = fromCents(totals.roundingCents);
   return (
     <section aria-labelledby="po-recon-h" className="space-y-2" data-testid="po-reconciliation">
       <h3 id="po-recon-h" className="text-base font-semibold text-navy">
@@ -116,9 +119,7 @@ export function PoReconciliation({
               <tr>
                 <td className="px-3 py-2 text-left">Rounding</td>
                 <td colSpan={7} />
-                <td className="px-3 py-2 text-right">
-                  {signed(fromCents(totals.roundingCents), formatMoney)}
-                </td>
+                <td className="px-3 py-2 text-right">{signed(rounding, formatMoney)}</td>
               </tr>
             )}
             <tr className="bg-surface-raised font-semibold">
@@ -131,7 +132,7 @@ export function PoReconciliation({
               ))}
               <td />
               <td
-                className={`px-3 py-2 text-right ${totals.variance > 0 ? "text-danger" : totals.variance < 0 ? "text-warning" : ""}`}
+                className={`px-3 py-2 text-right ${totals.variance > rounding ? "text-danger" : totals.variance < rounding ? "text-warning" : ""}`}
               >
                 {signed(totals.variance, formatMoney)}
               </td>

@@ -167,4 +167,53 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
     expect(serialized).not.toContain(foreign.id);
     expect(serialized).not.toContain(foreign.billNumber);
   });
+
+  // W-3081: 100 cases ordered and received, billed by the case
+  async function caseOrder(label: string, packSize: number, billPrice: number) {
+    const a = await seedTenant(label);
+    const pieces = packSize * 100;
+    await prisma.purchaseOrderItem.updateMany({
+      where: { poId: a.poId, tenantId: a.tenantId },
+      data: {
+        qtyOrdered: pieces,
+        qtyReceived: pieces,
+        packSize,
+        unitCost: (11 / packSize).toFixed(4),
+        totalCost: 1100,
+      },
+    });
+    await prisma.vendorBill.create({
+      data: {
+        billNumber: `B-${randomUUID().slice(0, 8)}`,
+        supplierId: a.supplierId,
+        status: "RECEIVED",
+        totalOwed: billPrice * 100,
+        tenantId: a.tenantId,
+        purchaseOrderId: a.poId,
+        items: {
+          create: {
+            productId: a.productId,
+            description: "Widget",
+            qty: 100,
+            unitCost: billPrice,
+            packSize,
+            tenantId: a.tenantId,
+          },
+        },
+      },
+    });
+    return as(a.tenantId, () => loadPoReconciliation(prisma, a.poId));
+  }
+
+  it("100 cases at 11.0004 against 1,100.00: no label, +0.04 in Rounding", async () => {
+    const out = await caseOrder("round", 12, 11.0004);
+    expect(out.rows[0].variance).toMatchObject({ value: 0.04, valueWithinCent: true });
+    expect(out.totals).toMatchObject({ billed: 1100.04, variance: 0.04, roundingCents: 4 });
+  });
+
+  it("24 a case billed a real cent more: labelled", async () => {
+    const out = await caseOrder("cent", 24, 11.01);
+    expect(out.rows[0].variance).toMatchObject({ value: 1, valueWithinCent: false });
+    expect(out.totals.roundingCents).toBe(0);
+  });
 });

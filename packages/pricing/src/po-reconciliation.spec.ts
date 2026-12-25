@@ -1,4 +1,5 @@
 import { billLinesFromPO } from "./po-bill-lines";
+import { buildPOLine } from "./po-line";
 import { computeLineSubtotal } from "./pricing";
 import { reconcilePoLines } from "./po-reconciliation";
 
@@ -172,5 +173,53 @@ describe("reconcilePoLines", () => {
     const neg = rec([po()], b);
     expect(neg.totals.roundingCents).toBe(0);
     expect(sum(neg) + neg.totals.roundingCents).toBe(Math.round(neg.totals.variance * 100));
+  });
+});
+
+// W-3081: a case price stored as a 4 dp cost per piece is not over- or under-billing
+describe("reconcilePoLines: case-price rounding", () => {
+  const line = (packSize: number, caseCost: number, cases = 100) => {
+    const l = buildPOLine({ packSize, caseCost, cases });
+    return { productId: "p1", ...l, qtyReceived: l.qtyOrdered };
+  };
+  const billed = (packSize: number, unitCost: number, qty = 100) =>
+    bill({ packSize, unitCost, qty });
+
+  it("12 a case, 11.00 billed 11.0004 x 100: no label, +0.04 in Rounding", () => {
+    const r = rec([line(12, 11)], [billed(12, 11.0004)]);
+    expect(r.rows[0].variance).toMatchObject({ value: 0.04, valueWithinCent: true });
+    expect([r.totals.variance, r.totals.roundingCents]).toEqual([0.04, 4]);
+  });
+  it("the other direction: 9.9936 ordered, 10.00 billed at 144 a case, both ways", () => {
+    expect(row([line(144, 9.9936)], [billed(144, 10)]).variance.valueWithinCent).toBe(true);
+    expect(row([line(144, 10)], [billed(144, 9.9936)]).variance.valueWithinCent).toBe(true);
+  });
+  it.each([
+    [12, 10.01],
+    [12, 9.99],
+    [144, 10.01],
+    [144, 9.99],
+    [200, 9.99],
+  ])("a real cent stays labelled: %i a case, 10.00 billed %d", (pack, price) => {
+    expect(row([line(pack, 10)], [billed(pack, price)]).variance.valueWithinCent).toBe(false);
+  });
+  it("from 200 a case rounding can be a cent: the label stays", () => {
+    expect(row([line(200, 0.8)], [billed(200, 0.79)]).variance.valueWithinCent).toBe(false);
+  });
+  it("two order lines at one price: no label", () => {
+    const r = row([line(12, 11), line(12, 11, 50)], [billed(12, 11.0004, 150)]);
+    expect(r.variance).toMatchObject({ value: 0.06, valueWithinCent: true });
+  });
+  it("two prices on the order keep the label", () => {
+    const r = row([line(12, 11), line(12, 12, 50)], [billed(12, 11.0004), billed(12, 12, 50)]);
+    expect(r.variance.valueWithinCent).toBe(false);
+  });
+  it("prices a fraction of a cent apart never net a real 2 cents away", () => {
+    // 59.7168 typed on two lines; their stored totals give 59.71667 and 59.715 a case
+    const r = row(
+      [line(144, 59.7168, 21), line(144, 59.7168, 2)],
+      [billed(144, 59.71, 21), billed(144, 59.7268, 2)],
+    );
+    expect(r.variance.valueWithinCent).toBe(false);
   });
 });

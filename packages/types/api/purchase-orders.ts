@@ -70,7 +70,7 @@ export interface PoReconciliationQtyValue {
   value: number;
 }
 
-/** W-1477: one product's ordered / received / billed figures. `variance` is billed minus received (signed; never zeroed, `valueWithinCent` is display only). */
+/** W-1477: one product's ordered / received / billed figures. `variance` is billed minus received (signed; never zeroed, `valueWithinCent` is display only, and also true for pure case-price rounding, W-3081). */
 export interface PoReconciliationRow {
   productId: string;
   poLineCount: number;
@@ -92,7 +92,7 @@ export interface PurchaseOrderReconciliation {
   } | null;
   rows: PoReconciliationRow[];
   notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
-  /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines. */
+  /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines, plus the case-price rounding of unlabelled rows (W-3081). */
   totals: {
     ordered: number;
     received: number;
