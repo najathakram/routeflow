@@ -26,7 +26,7 @@ const samePlan = (a: string | null | undefined, b: string | null | undefined) =>
   currentName(a) === currentName(b);
 
 /** Is a special price of any kind stored? Either column counts (an annual-only fee is a real negotiated case). */
-const holdsPrice = (row: SpecialPriceRow | null | undefined): row is SpecialPriceRow =>
+export const holdsPrice = (row: SpecialPriceRow | null | undefined): row is SpecialPriceRow =>
   row?.priceOverrideMonthly != null || row?.priceOverrideAnnual != null;
 
 /** W-3058, the one read of the special price: what it is on `planKey`, or null when that plan is at its list price. */
@@ -62,12 +62,10 @@ export function priceOverrideOf(
  */
 export function holdsPriceFor(
   row: SpecialPriceRow | null | undefined,
-  currentPlan: string | null | undefined,
+  onPlan: string | null | undefined,
   planKey: string,
 ): boolean {
-  return (
-    row?.priceOverrideMonthly != null && samePlan(row.priceOverridePlanKey ?? currentPlan, planKey)
-  );
+  return row?.priceOverrideMonthly != null && samePlan(row.priceOverridePlanKey ?? onPlan, planKey);
 }
 
 /** W-3058: a price stored for a plan the business is not on: what the back office shows as not used. */
@@ -110,7 +108,7 @@ export interface FeeStep {
 /** The special fee was paid before the move and still is after it. */
 export const feeFollows = (fees: FeeStep) => fees.before != null && fees.after != null;
 
-/** The monthly step an instant upgrade charges for: none when the fee follows, and never a credit out of a special price. */
+/** The monthly step an instant upgrade charges for, unless the fee follows. A special price at either end is never credited. */
 export function monthlyStep(fees: FeeStep, list: { before: number; after: number }): number {
   const step = (fees.after ?? list.after) - (fees.before ?? list.before);
   return fees.before == null && fees.after == null ? step : Math.max(0, step);
@@ -268,11 +266,11 @@ export function mergeOverride(
   existing: SpecialPriceRow | null | undefined,
   dto: { monthly?: number | null; annual?: number | null },
   savePlan: string | null,
-  currentPlan: string | null,
+  onPlan: string | null,
 ): ProposedOverride {
   const stored = proposedOf(existing);
   const kept =
-    holdsPrice(existing) && samePlan(existing.priceOverridePlanKey ?? currentPlan, savePlan)
+    holdsPrice(existing) && samePlan(existing.priceOverridePlanKey ?? onPlan, savePlan)
       ? stored
       : null;
   const monthly = dto.monthly === undefined ? (kept?.monthly ?? null) : dto.monthly;
@@ -283,7 +281,7 @@ export function mergeOverride(
   return {
     monthly,
     annual,
-    planKey: samePlan(savePlan, currentPlan) ? null : currentName(savePlan),
+    planKey: samePlan(savePlan, onPlan) ? null : currentName(savePlan),
   };
 }
 

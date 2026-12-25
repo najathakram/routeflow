@@ -3,7 +3,7 @@ import { tenantDayOf } from "@routeflow/pricing";
 import { resolveZone } from "../common/tenant-time-zone";
 import { describeStubPeriod, firstBoundaryNotBefore, trialEndFor } from "./catchup-plan";
 import { dunningZone } from "./dunning-zone";
-import { markAfterMove, type SpecialPriceRow } from "./price-override";
+import { holdsPrice, markAfterMove, type SpecialPriceRow } from "./price-override";
 import { boundary } from "./rf-invoice/calendar-windows";
 import { isNeverActivated } from "./self-serve-plan-gate";
 
@@ -66,7 +66,7 @@ export async function afterOwnMove<T extends SpecialPriceRow & CardFacts>(
   row: T,
   move: { from: string | null; to: string },
 ): Promise<T> {
-  if (row.priceOverrideMonthly == null && row.priceOverrideAnnual == null) return row;
+  if (!holdsPrice(row)) return row;
   const staysBehind = await notYetCharged(prisma, tenantId, tenant, row);
   return { ...row, priceOverridePlanKey: markAfterMove(row, { ...move, staysBehind }) };
 }

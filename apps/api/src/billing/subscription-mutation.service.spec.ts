@@ -1389,6 +1389,7 @@ describe("SubscriptionMutationService.upgrade", () => {
 
   it("#2470: a free (override 0) row's upgrade keeps snapshot 0, quotes 0 with the note, books Δ0", async () => {
     const { svc, tx, events } = make({
+      tenantStatus: "ACTIVE",
       sub: {
         planKey: "STARTER",
         cycle: "MONTHLY",
@@ -1448,6 +1449,7 @@ describe("SubscriptionMutationService.upgrade", () => {
 
   it("#2223 / SA-444a: an override row upgrades the PLAN but not the price — quote 0 with the note, snapshot = the fee, delta 0", async () => {
     const { svc, tx, events } = make({
+      tenantStatus: "ACTIVE",
       sub: {
         planKey: "STARTER",
         cycle: "MONTHLY",

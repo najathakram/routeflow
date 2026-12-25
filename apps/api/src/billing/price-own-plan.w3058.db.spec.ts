@@ -362,6 +362,11 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         },
       ],
       trial_end ? "trialing" : "active",
+      ["starter", "growth", "scale", "all_in", "enterprise"].map((k) => ({
+        id: `rf_plan_${k}`,
+        name: k,
+        active: true,
+      })),
     );
     const card = { fake, id: sub, customer: p.customer, trial_end, start_date: p.created };
     cards.set(sub, card);
@@ -386,6 +391,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
     card.fake.state.items[0].current_period_end = next.getTime() / 1000;
     await prisma.tenantSubscription.update({ where: { tenantId: id }, data: { periodEnd: next } });
   };
+  const mark = async (id: string) => (await row(id)).priceOverridePlanKey;
   const booked = async (id: string) => Number((await row(id)).basePriceSnapshot);
 
   describe("the free trial", () => {
@@ -407,6 +413,422 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         total: SCALE,
         firstCharge: SCALE * 100,
       });
+    });
+
+    it("the quote says what this business pays: the list price elsewhere, $100 on the plan the price is for", async () => {
+      const id = await business();
+      expect((await quote(id, "SCALE")).change).toMatchObject({
+        ownPrice: null,
+        fromPlanKey: "GROWTH",
+      });
+      expect((await quote(id, "GROWTH")).change.ownPrice).toBe(SPECIAL);
+      expect((await page(id)).ownPrice).toEqual({ planKey: "GROWTH", monthly: 100, annual: 1000 });
+      await pick(id, "SCALE");
+      expect((await quote(id, "GROWTH")).change.ownPrice).toBe(SPECIAL);
+      expect((await quote(id, "SCALE")).change.ownPrice).toBeNull();
+      expect(await page(id)).toMatchObject({
+        monthlyPrice: SCALE,
+        ownPrice: { planKey: "GROWTH", monthly: 100, annual: 1000 },
+      });
+    });
+
+    it("Growth, Scale, All-in, Growth: each plan at its list price, and $100 again at the end", async () => {
+      const id = await business();
+      const seen: unknown[] = [];
+      for (const k of ["SCALE", "ALL_IN", "GROWTH", "SCALE", "GROWTH"]) {
+        await pick(id, k);
+        const { selfPay } = await page(id);
+        const p = await openPage(id);
+        const cents = p.line_items[0].price_data.unit_amount;
+        seen.push([k, await booked(id), selfPay.monthly, cents, await mark(id)]);
+      }
+      expect(seen).toEqual([
+        ["SCALE", SCALE, SCALE, SCALE * 100, "GROWTH"],
+        ["ALL_IN", ALL_IN, ALL_IN, ALL_IN * 100, "GROWTH"],
+        ["GROWTH", SPECIAL, SPECIAL, SPECIAL * 100, "GROWTH"],
+        ["SCALE", SCALE, SCALE, SCALE * 100, "GROWTH"],
+        ["GROWTH", SPECIAL, SPECIAL, SPECIAL * 100, "GROWTH"],
+      ]);
+    });
+
+    it("the same plan picked again, or its yearly cycle: no plan is named", async () => {
+      const id = await business();
+      await pick(id, "GROWTH");
+      expect(await mark(id)).toBeNull();
+      await api
+        .subscribe(user(id), { planKey: "GROWTH", cycle: "ANNUAL" } as any)
+        .catch(() => null);
+      expect(await mark(id)).toBeNull();
+    });
+
+    it("a yearly-only special price follows the same rule, and picking back brings it back", async () => {
+      const id = await business({ monthly: null, annual: 900 });
+      await pick(id, "SCALE");
+      expect(await mark(id)).toBe("GROWTH");
+      expect(await page(id)).toMatchObject({ monthlyPrice: SCALE, annualPrice: null });
+      await pick(id, "GROWTH");
+      expect(await page(id)).toMatchObject({ monthlyPrice: GROWTH, annualPrice: 900 });
+    });
+
+    it("a price set under a plan's old name counts under its new one", async () => {
+      const id = await business({ plan: "TEAM" });
+      await pick(id, "SCALE");
+      expect(await booked(id)).toBe(SCALE);
+      await pick(id, "GROWTH");
+      expect(await booked(id)).toBe(SPECIAL);
+    });
+
+    it("Enterprise at $100, picks Growth, and picks Enterprise back by itself", async () => {
+      const id = await business({ plan: "ENTERPRISE" });
+      await pick(id, "GROWTH");
+      expect(await booked(id)).toBe(GROWTH);
+      const back = await quote(id, "ENTERPRISE");
+      expect(back.change).toMatchObject({ ownPrice: SPECIAL });
+      await pick(id, "ENTERPRISE");
+      expect([await booked(id), (await page(id)).selfPay.monthly]).toEqual([SPECIAL, SPECIAL]);
+    });
+
+    it("Enterprise stays closed to a business whose special price is for another plan", async () => {
+      const id = await business();
+      await expect(pick(id, "ENTERPRISE")).rejects.toMatchObject({ status: 400 });
+      expect((await row(id)).planKey).toBe("GROWTH");
+    });
+
+    it("a business already on Scale with a price from before: its price counts where it is, until it moves", async () => {
+      const id = await business({ plan: "SCALE" });
+      expect((await page(id)).selfPay.monthly).toBe(SPECIAL);
+      await pick(id, "GROWTH");
+      expect([await booked(id), await mark(id)]).toEqual([GROWTH, "SCALE"]);
+    });
+  });
+
+  describe("the card is saved in the free days", () => {
+    const withCard = async (o: Start = {}) => {
+      const id = await business(o);
+      const card = await pay(await openPage(id));
+      return { id, card };
+    };
+
+    it("pays on Scale: booked and billed $499 straight after the write, and a sync sends nothing more", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      const card = await pay(await openPage(id));
+      expect([await booked(id), billedCents(card)]).toEqual([SCALE, SCALE * 100]);
+      const sent = card.fake.updateSubscription.mock.calls.length;
+      await billing.syncStripeSubscriptionPrice(id);
+      expect(card.fake.updateSubscription.mock.calls).toHaveLength(sent);
+      expect([await booked(id), billedCents(card)]).toEqual([SCALE, SCALE * 100]);
+    });
+
+    it("moves up: the card is set to Scale's list price with nothing charged today, and back at $100 for Growth", async () => {
+      const { id, card } = await withCard();
+      expect(billedCents(card)).toBe(SPECIAL * 100);
+      const up = (await quote(id, "SCALE")).change;
+      expect(up).toMatchObject({ action: "UPGRADE", proratedNow: 0, ownPrice: null });
+      expect(up.warning).toBeUndefined();
+      const res: any = await api.upgrade(user(id), { planKey: "SCALE" } as any);
+      expect(res.note).toBeUndefined();
+      expect([await booked(id), billedCents(card), await mark(id)]).toEqual([
+        SCALE,
+        SCALE * 100,
+        "GROWTH",
+      ]);
+      expect(card.fake.updateSubscription.mock.calls.at(-1)[1].proration_behavior).toBe("none");
+      // and back: scheduled for the renewal, at its own price
+      const down = (await quote(id, "GROWTH")).change;
+      expect(down).toMatchObject({ action: "DOWNGRADE", ownPrice: SPECIAL });
+      expect(down.warning).toBeUndefined();
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      expect(mails.at(-1)?.text).toContain("$100.00");
+      jest.setSystemTime(new Date("2026-12-31T18:00:00.000Z"));
+      await scheduled.applyDue();
+      expect(billedCents(card)).toBe(SPECIAL * 100);
+      jest.setSystemTime(new Date("2027-01-02T02:00:00.000Z"));
+      await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
+      await cron.applyScheduledDowngrades();
+      expect([(await row(id)).planKey, await booked(id)]).toEqual(["GROWTH", SPECIAL]);
+    });
+
+    it("moves down: the notice, the card and the nightly job all say Growth's list price", async () => {
+      const { id, card } = await withCard({ plan: "SCALE" });
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      expect(mails.at(-1)?.text).toContain("$249.00");
+      expect(await mark(id)).toBe("SCALE");
+      // the plan it is still on keeps its price until then
+      expect((await page(id)).monthlyPrice).toBe(SPECIAL);
+      jest.setSystemTime(new Date("2026-12-31T18:00:00.000Z"));
+      await scheduled.applyDue();
+      expect(billedCents(card)).toBe(GROWTH * 100);
+      jest.setSystemTime(new Date("2027-01-02T02:00:00.000Z"));
+      await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
+      await cron.applyScheduledDowngrades();
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "GROWTH",
+        GROWTH,
+        GROWTH * 100,
+      ]);
+    });
+
+    it("moves down, the lower price reaches the card, and the person keeps the plan: the card is back at $100", async () => {
+      const { id, card } = await withCard({ plan: "SCALE" });
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      jest.setSystemTime(new Date("2026-12-31T18:00:00.000Z"));
+      await scheduled.applyDue();
+      expect(billedCents(card)).toBe(GROWTH * 100);
+      await api.resume(user(id));
+      expect([billedCents(card), (await page(id)).monthlyPrice]).toEqual([SPECIAL * 100, SPECIAL]);
+    });
+
+    it("scheduled in the free days and asked again after the first charge: the price stays where it was left", async () => {
+      const { id, card } = await withCard({ plan: "SCALE" });
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
+      await firstChargePaid(id, card);
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      expect(await mark(id)).toBe("SCALE");
+    });
+  });
+
+  describe("when something goes wrong", () => {
+    it("two tabs pick at the same moment: the plan that won is booked at its own price", async () => {
+      const id = await business();
+      await Promise.allSettled([pick(id, "SCALE"), pick(id, "ALL_IN"), pick(id, "SCALE")]);
+      const { planKey } = await row(id);
+      expect([await booked(id), await mark(id)]).toEqual([
+        planKey === "SCALE" ? SCALE : ALL_IN,
+        "GROWTH",
+      ]);
+      await pick(id, "GROWTH");
+      expect(await booked(id)).toBe(SPECIAL);
+    });
+
+    it("Stripe is down during a move with a card: plan, price and mark stay as they were", async () => {
+      const id = await business();
+      const card = await pay(await openPage(id));
+      card.fake.updateSubscription.mockRejectedValue(new Error("stripe is down"));
+      await expect(api.upgrade(user(id), { planKey: "SCALE" } as any)).rejects.toBeDefined();
+      expect([(await row(id)).planKey, await mark(id), billedCents(card)]).toEqual([
+        "GROWTH",
+        null,
+        SPECIAL * 100,
+      ]);
+    });
+
+    it("a price saved for Scale while its payment page is open closes that page", async () => {
+      cardFirst = true;
+      const id = await business({ status: "READ_ONLY" });
+      await api.createCheckout(user(id), { planKey: "SCALE" } as any);
+      const p = [...pages.values()].at(-1);
+      await admin.updateTenantPriceOverride(
+        id,
+        { monthly: 400, annual: null, planKey: "SCALE" } as any,
+        null,
+      );
+      expect(p.status).toBe("expired");
+      expect((await quote(id, "SCALE")).change).toMatchObject({ monthly: 400, ownPrice: 400 });
+    });
+
+    it("cancelled and resumed on Scale: still Scale's list price, and Growth is still $100", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      const card = await pay(await openPage(id));
+      await api.cancel(user(id));
+      await api.resume(user(id));
+      expect([await booked(id), await mark(id), billedCents(card)]).toEqual([
+        SCALE,
+        "GROWTH",
+        SCALE * 100,
+      ]);
+    });
+  });
+
+  describe("after the first charge the price moves along, as before", () => {
+    const paying = async () => {
+      const id = await business();
+      // out and back in the trial, so the price names its plan
+      await pick(id, "SCALE");
+      await pick(id, "GROWTH");
+      const card = await pay(await openPage(id));
+      await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
+      await firstChargePaid(id, card);
+      expect(await mark(id)).toBe("GROWTH");
+      return { id, card };
+    };
+
+    it("moves itself to Scale: $100, and no plan is named any more", async () => {
+      const { id, card } = await paying();
+      const res: any = await api.upgrade(user(id), { planKey: "SCALE" } as any);
+      expect(res).toMatchObject({ proratedNow: 0, note: expect.stringContaining("custom fee") });
+      expect([await booked(id), billedCents(card), await mark(id)]).toEqual([
+        SPECIAL,
+        SPECIAL * 100,
+        null,
+      ]);
+    });
+
+    it("the platform admin moves it to Scale: the same", async () => {
+      const { id, card } = await paying();
+      await admin.updatePlan(id, { plan: "SCALE", reason: "asked by phone" } as any, null as any);
+      expect([await booked(id), billedCents(card), await mark(id)]).toEqual([
+        SPECIAL,
+        SPECIAL * 100,
+        null,
+      ]);
+    });
+  });
+
+  describe("a trial that ended, paying by card first", () => {
+    const ended = async (o: Start = {}) => {
+      cardFirst = true;
+      return business({ status: "READ_ONLY", ...o });
+    };
+
+    it("picks Scale: not refused, quoted and billed $499; a page left unpaid changes nothing", async () => {
+      const id = await ended();
+      expect((await quote(id, "SCALE")).change).toMatchObject({
+        action: "CHECKOUT",
+        monthly: SCALE,
+        checkoutTotal: SCALE,
+        ownPrice: null,
+      });
+      await api.createCheckout(user(id), { planKey: "SCALE" } as any);
+      const p = [...pages.values()].at(-1);
+      expect(p.line_items[0].price_data.unit_amount).toBe(SCALE * 100);
+      expect(await row(id)).toMatchObject({ planKey: "GROWTH", priceOverridePlanKey: null });
+      const card = await pay(p);
+      expect(await row(id)).toMatchObject({ planKey: "SCALE", priceOverridePlanKey: "GROWTH" });
+      expect([await booked(id), billedCents(card)]).toEqual([SCALE, SCALE * 100]);
+    });
+
+    it("on Scale, its price kept for Growth, picks Growth: quoted, billed and booked $100", async () => {
+      const id = await ended({
+        plan: "SCALE",
+        sub: { priceOverridePlanKey: "GROWTH", basePriceSnapshot: SCALE },
+      });
+      expect((await quote(id, "GROWTH")).change).toMatchObject({
+        action: "CHECKOUT",
+        monthly: SPECIAL,
+        checkoutTotal: SPECIAL,
+        ownPrice: SPECIAL,
+      });
+      await api.createCheckout(user(id), { planKey: "GROWTH" } as any);
+      const card = await pay([...pages.values()].at(-1));
+      expect(await row(id)).toMatchObject({ planKey: "GROWTH", priceOverridePlanKey: "GROWTH" });
+      expect([await booked(id), billedCents(card)]).toEqual([SPECIAL, SPECIAL * 100]);
+    });
+
+    it("pays for its own plan: $100, and no plan is named", async () => {
+      const id = await ended();
+      await api.createCheckout(user(id), { planKey: "GROWTH" } as any);
+      const card = await pay([...pages.values()].at(-1));
+      expect([await mark(id), billedCents(card)]).toEqual([null, SPECIAL * 100]);
+    });
+  });
+
+  describe("the platform admin", () => {
+    const save = (id: string, dto: Record<string, unknown>) =>
+      admin.updateTenantPriceOverride(id, dto as any, null);
+
+    it("sees the price kept for Growth apart from Scale's own, and an empty save leaves it there", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      expect(await admin.getTenantPricing(id)).toMatchObject({
+        planKey: "SCALE",
+        monthly: SCALE,
+        source: "catalog",
+        override: { monthly: null, annual: null },
+        setAside: { planKey: "GROWTH", monthly: SPECIAL, annual: null },
+      });
+      await save(id, { monthly: null, annual: null, planKey: "SCALE" });
+      await pick(id, "GROWTH");
+      expect(await booked(id)).toBe(SPECIAL);
+    });
+
+    it("saves a price on Scale: it counts on Scale, and the one kept for Growth is gone", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      await save(id, { monthly: 400, annual: null });
+      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual([null, 400]);
+      expect(await admin.getTenantPricing(id)).toMatchObject({
+        override: { monthly: 400 },
+        setAside: null,
+      });
+    });
+
+    it("a business already on Scale from before: $100 for Growth in one step, Scale back at $499", async () => {
+      const id = await business({ plan: "SCALE" });
+      await save(id, { monthly: SPECIAL, annual: null, planKey: "GROWTH" });
+      expect([await mark(id), (await page(id)).selfPay.monthly]).toEqual(["GROWTH", SCALE]);
+      await pick(id, "GROWTH");
+      expect(await booked(id)).toBe(SPECIAL);
+    });
+
+    it("opened the form on Growth, the business picked Scale meanwhile: saved for Growth, not refused", async () => {
+      const id = await business({ monthly: null });
+      await pick(id, "SCALE");
+      await save(id, { monthly: SPECIAL, annual: null, planKey: "GROWTH" });
+      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual(["GROWTH", SCALE]);
+    });
+
+    it("clears the price kept for Growth by naming Growth", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      await save(id, { monthly: null, annual: null, planKey: "GROWTH" });
+      expect((await row(id)).priceOverrideMonthly).toBeNull();
+    });
+
+    it("moves it to Enterprise, which has no list price: not refused, the price goes along", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      await admin.updatePlan(id, { plan: "ENTERPRISE", reason: "agreed" } as any, null as any);
+      expect([await mark(id), await booked(id)]).toEqual([null, SPECIAL]);
+      // a price saved from a form still showing Scale is what Enterprise costs: nothing else could be
+      await save(id, { monthly: 150, annual: null, planKey: "SCALE" });
+      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual([null, 150]);
+    });
+
+    it("moves a trial on Growth to Scale: the price goes along, as before", async () => {
+      const id = await business();
+      await admin.updatePlan(id, { plan: "SCALE", reason: "agreed" } as any, null as any);
+      expect([await mark(id), await booked(id)]).toEqual([null, SPECIAL]);
+    });
+
+    it("records a payment by hand on Growth for a business on Scale: the price kept for Growth counts again", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      await admin.activateManualSubscription(
+        id,
+        { plan: "GROWTH", paymentMethod: "CHECK", billingPeriodDays: 30 } as any,
+        null as any,
+      );
+      expect([(await row(id)).planKey, await booked(id)]).toEqual(["GROWTH", SPECIAL]);
+    });
+
+    it("raises Scale's list price: it reaches a business on Scale whose special price is for Growth", async () => {
+      const id = await business();
+      await pick(id, "SCALE");
+      const card = await pay(await openPage(id));
+      // the other rows of this file have no card any more
+      await prisma.tenantSubscription.updateMany({
+        where: { tenantId: { in: tenantIds.filter((t) => t !== id) } },
+        data: { stripeSubId: null },
+      });
+      const edit = async (monthly: number) => {
+        const { affected } = await admin.getPlanPriceImpact("SCALE", String(monthly));
+        await admin.updatePlanPrices(
+          "SCALE",
+          { monthly, expectedAffected: affected } as any,
+          null as any,
+        );
+      };
+      await edit(549);
+      try {
+        expect([(await page(id)).monthlyPrice, billedCents(card), await booked(id)]).toEqual([
+          549, 54900, 549,
+        ]);
+      } finally {
+        await edit(SCALE);
+      }
     });
   });
 });

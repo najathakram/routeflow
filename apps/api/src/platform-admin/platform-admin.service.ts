@@ -1273,17 +1273,19 @@ export class PlatformAdminService {
     };
     const proratedNow =
       isRankedPlanChange && rankTo > rankFrom
-        ? this.proration.proratedDiff(
-            {
-              cycle: priorSub?.cycle ?? "MONTHLY",
-              periodStart: priorSub?.periodStart ?? null,
-              periodEnd: priorSub?.periodEnd ?? null,
-            },
-            monthlyStep(fees, {
-              before: Number(fromDefinition?.monthlyPrice ?? 0),
-              after: Number(definition.monthlyPrice ?? 0),
-            }),
-          )
+        ? feeFollows(fees)
+          ? 0
+          : this.proration.proratedDiff(
+              {
+                cycle: priorSub?.cycle ?? "MONTHLY",
+                periodStart: priorSub?.periodStart ?? null,
+                periodEnd: priorSub?.periodEnd ?? null,
+              },
+              monthlyStep(fees, {
+                before: Number(fromDefinition?.monthlyPrice ?? 0),
+                after: Number(definition.monthlyPrice ?? 0),
+              }),
+            )
         : null;
 
     // A custom (Enterprise) definition has no catalog price — the tenant's negotiated fee
@@ -2630,7 +2632,7 @@ export class PlatformAdminService {
     dto: UpdateTenantPriceDto,
     adminId: string | null,
   ) {
-    await this._findOrThrow(id);
+    const { plan } = await this._findOrThrow(id);
 
     // Reject BEFORE writing when the resulting state has no resolvable monthly price
     // (e.g. clearing the custom fee on an ENTERPRISE/isCustom plan with no catalog
@@ -2643,7 +2645,6 @@ export class PlatformAdminService {
         priceOverrideAnnual: true,
         priceOverridePlanKey: true,
         planKey: true,
-        tenant: { select: { plan: true } },
         basePriceSnapshot: true,
         updatedAt: true,
         downgradeToPlanKey: true, // R1 Option B: an early pre-renewal push may have lowered Stripe's price
@@ -2655,9 +2656,7 @@ export class PlatformAdminService {
       },
     });
     // W-3058: the price is for the plan the form was opened on; left out, the plan the business is on.
-    const currentPlan =
-      existing &&
-      this._resolveDisplayPlanKey({ plan: existing.tenant.plan, subscription: existing });
+    const currentPlan = this._resolveDisplayPlanKey({ plan, subscription: existing });
     const proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
     if (priceOverrideOf(overrideColumns(proposed), currentPlan) == null) {
       // Throws BadRequestException when the catalog can't price this tenant's plan.
@@ -3519,7 +3518,7 @@ export class PlatformAdminService {
   private async _findOrThrow(id: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id },
-      select: { id: true, slug: true, name: true, status: true },
+      select: { id: true, slug: true, name: true, status: true, plan: true },
     });
     if (!tenant) throw new NotFoundException(`Tenant ${id} not found`);
     return tenant;

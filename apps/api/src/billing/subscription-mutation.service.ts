@@ -547,7 +547,7 @@ export class SubscriptionMutationService {
     return normalizePlanKey(subPlanKey) ?? (tenantPlan ? planKeyFromEnum(tenantPlan) : null);
   }
 
-  /** W-3058: does this business hold a special monthly price for exactly `planKey`? Read only for a plan with no list price. */
+  /** W-3058: does this business hold a special monthly price for exactly `planKey`? Then a plan with no list price may be picked too. */
   private async holdsPriceOn(tenantId: string, planKey: string): Promise<boolean> {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -608,11 +608,12 @@ export class SubscriptionMutationService {
     const version = await this.catalog.getPublishedCatalog();
     // Unknown, custom, invite-only (S5/WP3a: never this self-service surface) and off-ladder (B218: a 400, not a 500
     // from planKeyToEnum() below) keys are refused: the ONE check, shared with the card-first checkout pick.
-    // W-3058: a plan with no list price may be picked by the business that holds a special price for it.
-    const holdsPrice =
-      findPlanDefinition(version.definitions, input.planKey)?.isCustom === true &&
-      (await this.holdsPriceOn(tenantId, input.planKey));
-    const def = assertSelfServePlanDef(version, input.planKey, undefined, holdsPrice);
+    const def = assertSelfServePlanDef(
+      version,
+      input.planKey,
+      undefined,
+      await this.holdsPriceOn(tenantId, input.planKey), // W-3058
+    );
     const quote = await this.proration.quote({
       planKey: input.planKey,
       cycle: input.cycle,
@@ -1378,16 +1379,17 @@ export class SubscriptionMutationService {
         before: priceOverrideOf(priorSub, fromKey),
         after: priceOverrideOf(own, toKey),
       };
-      const proratedNow = (await this.stripeProrates(priorSub.stripeSubId))
-        ? this.proration.proratedDiff(
-            {
-              cycle: priorSub.cycle,
-              periodStart: priorSub.periodStart,
-              periodEnd: priorSub.periodEnd,
-            },
-            monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
-          )
-        : 0;
+      const proratedNow =
+        !feeFollows(fees) && (await this.stripeProrates(priorSub.stripeSubId))
+          ? this.proration.proratedDiff(
+              {
+                cycle: priorSub.cycle,
+                periodStart: priorSub.periodStart,
+                periodEnd: priorSub.periodEnd,
+              },
+              monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
+            )
+          : 0;
       // SA-786: the add-ons the new plan newly includes stop billing at commit and stay ON (free, still opt-in).
       const includedAddons = (
         await readEnteringInclusion(
@@ -1755,10 +1757,12 @@ export class SubscriptionMutationService {
     const fees = { before: priceOverrideOf(sub, fromKey), after: priceOverrideOf(own, planKey) };
     const override = fees.after;
     const newBase = override ?? newMonthly;
-    const quotedNow = this.proration.proratedDiff(
-      sub,
-      monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
-    );
+    const quotedNow = feeFollows(fees)
+      ? 0
+      : this.proration.proratedDiff(
+          sub,
+          monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
+        );
 
     // W-1338 L14: under the tenant-price lock; close the open payment link first.
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);

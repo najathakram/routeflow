@@ -1,12 +1,17 @@
 import {
   isPricePushFailure,
+  markAfterMove,
   mergeOverride,
+  monthlyStep,
   itemUnitAmount,
+  overrideOn,
   priceOverrideAudit,
   priceOverrideIdempotencyKey,
+  priceOverrideOf,
   prorationAllowedFor,
   prorationBehaviorFor,
   sameOverride,
+  setAsidePrice,
 } from "./price-override";
 import { isLiveStripeSubscriptionStatus } from "./stripe-period";
 
@@ -75,26 +80,107 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     );
   });
 
+  const row = (monthly: unknown, annual: unknown = null, plan: string | null = null) => ({
+    priceOverrideMonthly: monthly,
+    priceOverrideAnnual: annual,
+    priceOverridePlanKey: plan,
+  });
+  const none = { monthly: null, annual: null, planKey: null };
+
   it("mergeOverride: undefined keeps the stored column, null clears it, a number sets it", () => {
-    const existing = { priceOverrideMonthly: "150.00", priceOverrideAnnual: null };
-    expect(mergeOverride(existing, {})).toEqual({ monthly: 150, annual: null });
-    expect(mergeOverride(existing, { monthly: null })).toEqual({ monthly: null, annual: null });
-    expect(mergeOverride(existing, { annual: 1400 })).toEqual({ monthly: 150, annual: 1400 });
-    expect(mergeOverride(null, { monthly: 99 })).toEqual({ monthly: 99, annual: null });
+    const merge = (r: ReturnType<typeof row> | null, dto: { monthly?: any; annual?: any }) =>
+      mergeOverride(r, dto, "GROWTH", "GROWTH");
+    const existing = row("150.00");
+    expect(merge(existing, {})).toEqual({ ...none, monthly: 150 });
+    expect(merge(existing, { monthly: null })).toEqual(none);
+    expect(merge(existing, { annual: 1400 })).toEqual({ ...none, monthly: 150, annual: 1400 });
+    expect(merge(null, { monthly: 99 })).toEqual({ ...none, monthly: 99 });
   });
 
-  it("sameOverride compares by value across Decimal-ish and number reads", () => {
-    expect(
-      sameOverride(
-        { priceOverrideMonthly: "150.00", priceOverrideAnnual: null },
-        { priceOverrideMonthly: 150 },
-      ),
-    ).toBe(true);
-    expect(sameOverride({ priceOverrideMonthly: 150 }, { priceOverrideMonthly: 149.99 })).toBe(
-      false,
-    );
-    expect(sameOverride(null, { priceOverrideMonthly: null })).toBe(true);
-    expect(sameOverride(null, { priceOverrideMonthly: 1 })).toBe(false);
+  it("W-3058 mergeOverride: the price is for the plan it is saved for, and the other plan's price is not mixed in", () => {
+    const kept = row(100, 900, "GROWTH");
+    // on Scale, saved for Scale: Growth's yearly figure is not carried over
+    expect(mergeOverride(kept, { monthly: 400 }, "SCALE", "SCALE")).toEqual({
+      ...none,
+      monthly: 400,
+    });
+    // on Scale, saved for Growth
+    expect(mergeOverride(row(null), { monthly: 100 }, "GROWTH", "SCALE")).toEqual({
+      ...none,
+      monthly: 100,
+      planKey: "GROWTH",
+    });
+    // on Scale, the empty form saved: the price kept for Growth stays; cleared for Growth it goes
+    const nothing = { monthly: null, annual: null };
+    expect(mergeOverride(kept, nothing, "SCALE", "SCALE")).toEqual({
+      monthly: 100,
+      annual: 900,
+      planKey: "GROWTH",
+    });
+    expect(mergeOverride(kept, nothing, "GROWTH", "SCALE")).toEqual(none);
+    // the price of the plan the business is on, whose mark is empty, is not another plan's
+    expect(mergeOverride(row(400, 4000), { monthly: 100 }, "GROWTH", "SCALE")).toEqual({
+      ...none,
+      monthly: 100,
+      planKey: "GROWTH",
+    });
+  });
+
+  it("W-3058 overrideOn: a price counts on its own plan under any of its names, and on every plan when none is named", () => {
+    expect(overrideOn(row(100, null, "TEAM"), "GROWTH")).toEqual({ monthly: 100, annual: null });
+    expect(overrideOn(row(100, null, "GROWTH"), "TEAM")).toEqual({ monthly: 100, annual: null });
+    expect(overrideOn(row(100, null, "GROWTH"), "SCALE")).toBeNull();
+    expect(overrideOn(row(null, 900, "GROWTH"), "SCALE")).toBeNull();
+    expect(overrideOn(row(100), "SCALE")).toEqual({ monthly: 100, annual: null });
+    expect(overrideOn(row(null, null, "GROWTH"), "GROWTH")).toBeNull();
+    expect(priceOverrideOf(row(0, null, "GROWTH"), "GROWTH")).toBe(0);
+    expect(setAsidePrice(row(100, null, "GROWTH"), "SCALE")).toEqual({
+      ...none,
+      monthly: 100,
+      planKey: "GROWTH",
+    });
+    expect(setAsidePrice(row(100, null, "GROWTH"), "GROWTH")).toBeNull();
+    expect(setAsidePrice(row(100), "SCALE")).toBeNull();
+  });
+
+  it.each([
+    // [row, from, to, staysBehind, mark after]
+    ["not charged, first move", row(100), "GROWTH", "SCALE", true, "GROWTH"],
+    ["not charged, yearly only", row(null, 900), "GROWTH", "SCALE", true, "GROWTH"],
+    ["not charged, second move", row(100, null, "GROWTH"), "SCALE", "ALL_IN", true, "GROWTH"],
+    ["not charged, and back", row(100, null, "GROWTH"), "SCALE", "GROWTH", true, "GROWTH"],
+    ["not charged, old plan name", row(100), "TEAM", "SCALE", true, "GROWTH"],
+    ["not charged, no price", row(null), "GROWTH", "SCALE", true, null],
+    ["the same plan", row(100), "GROWTH", "TEAM", true, null],
+    ["paying", row(100), "GROWTH", "SCALE", false, null],
+    ["paying, on the price's own plan", row(100, null, "GROWTH"), "TEAM", "SCALE", false, null],
+    ["paying, kept for another", row(100, null, "GROWTH"), "SCALE", "ALL_IN", false, "GROWTH"],
+  ] as const)("W-3058 markAfterMove: %s", (_n, r, from, to, staysBehind, mark) => {
+    expect(markAfterMove(r, { from, to, staysBehind })).toBe(mark);
+  });
+
+  it("W-3058 markAfterMove: a target with no list price takes the price along, whatever it was set for", () => {
+    const move = { from: "SCALE", to: "ENTERPRISE", staysBehind: false, toHasNoPrice: true };
+    expect(markAfterMove(row(100, null, "GROWTH"), move)).toBeNull();
+  });
+
+  it.each([
+    // [fee before, fee after, what an instant upgrade from $249 to $499 steps by]
+    ["no special price", null, null, 250],
+    ["the price stays behind", 100, null, 399],
+    ["a price above Scale's list stays behind: nothing to pay, nothing given back", 700, null, 0],
+    ["the price is found again", null, 100, 0],
+  ])("W-3058 monthlyStep: %s", (_n, before, after, step) => {
+    expect(monthlyStep({ before, after }, { before: 249, after: 499 })).toBe(step);
+  });
+
+  it("sameOverride compares by value across Decimal-ish and number reads, and by plan", () => {
+    expect(sameOverride(row("150.00"), row(150))).toBe(true);
+    expect(sameOverride(row(150), row(149.99))).toBe(false);
+    expect(sameOverride(null, row(null))).toBe(true);
+    expect(sameOverride(null, row(1))).toBe(false);
+    expect(sameOverride(row(100, null, "GROWTH"), row(100))).toBe(false);
+    expect(sameOverride(row(100, null, "TEAM"), row(100, null, "GROWTH"))).toBe(true);
   });
 
   it("itemUnitAmount reads one item's cents from a subscription, or undefined", () => {
@@ -109,6 +195,7 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     const sync = { synced: true, oldAmount: 100, newAmount: 80, proration: "none" as const };
     const meta = priceOverrideAudit({
       dto: { monthly: 80 },
+      forPlan: "GROWTH",
       effective: "next_cycle",
       before: { monthly: 100, annual: 1000, source: "override" },
       after: { monthly: 80, annual: 800, source: "override" },
@@ -118,6 +205,7 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
       kind: "price_override",
       monthly: 80,
       annual: null,
+      forPlan: "GROWTH",
       effective: "next_cycle",
       oldPrice: { monthly: 100, annual: 1000, source: "override" },
       newPrice: { monthly: 80, annual: 800, source: "override" },

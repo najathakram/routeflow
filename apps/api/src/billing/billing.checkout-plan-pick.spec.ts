@@ -295,7 +295,7 @@ describe("R1 3 / 4: the one slot", () => {
     for (const [k, o] of [
       ["LITE", {}],
       ["NOPE", {}],
-      ["CORE", { override: 150 }],
+      ["CORE", { override: 150, status: "ACTIVE", readOnlyReason: null }],
     ] as const) {
       log.length = 0;
       const h = make(o);
@@ -365,8 +365,8 @@ describe("m-2: a REFUSED pick writes nothing at all, identity included", () => {
       null,
     ],
     [
-      "a quoted fee picking another plan",
-      { override: 150 },
+      "a charged business with a quoted fee picking another plan",
+      { override: 150, status: "ACTIVE", readOnlyReason: null },
       "GROWTH",
       null,
       API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
@@ -474,7 +474,12 @@ describe("AUTOPAY-1 PR-1 (C3): the quote's CHECKOUT monthly is the figure the pi
   });
 
   it("a pick the checkout refuses is refused by the quote's read too, and it writes nothing", async () => {
-    const h = make({ planKey: "STARTER", override: 120 });
+    const h = make({
+      planKey: "STARTER",
+      override: 120,
+      status: "ACTIVE",
+      readOnlyReason: null,
+    });
     const e = await rejection(h.billing.checkoutPickLines("t1", "GROWTH"));
     expect(e).toBeInstanceOf(ConflictException);
     expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED });
@@ -524,8 +529,15 @@ describe("R6 / R7: what a pick may name", () => {
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it("R12: a business with a quoted fee picking another plan is a coded 409; its own plan pays the fee", async () => {
+  it("W-3058: an ended trial with a quoted fee picking another plan pays that plan's list price", async () => {
     const h = make({ override: 150 });
+    await h.billing.createCheckoutSession("t1", pick("CORE").opts);
+    expect((h.create.mock.calls[0][0] as any).line_items[0].price_data.unit_amount).toBe(19900);
+    expect(meta(h)).toMatchObject({ planKey: "CORE" });
+  });
+
+  it("R12: a charged business with a quoted fee picking another plan is a coded 409; its own plan pays the fee", async () => {
+    const h = make({ override: 150, status: "ACTIVE", readOnlyReason: null });
     const err = await rejection(h.billing.createCheckoutSession("t1", pick("CORE").opts));
     expect(err).toBeInstanceOf(ConflictException);
     expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED });

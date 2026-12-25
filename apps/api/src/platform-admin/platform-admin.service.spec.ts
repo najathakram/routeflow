@@ -1971,6 +1971,7 @@ describe("PlatformAdminService — audit provenance", () => {
         tenantId: TENANT_ID,
         planKey: "STARTER",
         priceOverrideMonthly: 80,
+        priceOverridePlanKey: null,
         basePriceSnapshot: 80,
       });
       expect(prisma.tenant.update.mock.calls[0][0].where).toEqual({
@@ -2142,6 +2143,7 @@ describe("PlatformAdminService — audit provenance", () => {
       data: {
         currentPlan: "PROFESSIONAL",
         planKey: "SCALE",
+        priceOverridePlanKey: null,
         basePriceSnapshot: 499,
         // A committing plan write disarms any scheduled downgrade (round 3, findings 2/9):
         // the 02:00 sweep filters on downgradeEffectiveAt alone, so one left armed would undo
@@ -2520,6 +2522,7 @@ describe("PlatformAdminService — audit provenance", () => {
         where: { tenantId: TENANT_ID },
         data: {
           downgradeToPlanKey: "STARTER",
+          priceOverridePlanKey: null,
           downgradeEffectiveAt: periodEnd,
           retainedUserIds: [],
         },
@@ -4029,7 +4032,7 @@ describe("PlatformAdminService — audit provenance", () => {
       );
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledWith(TENANT_ID, {
         effective: "now_prorated",
-        proposed: { monthly: 80, annual: null },
+        proposed: { monthly: 80, annual: null, planKey: null },
         version: VERSION,
       });
     });
@@ -4057,7 +4060,7 @@ describe("PlatformAdminService — audit provenance", () => {
       await service.updateTenantPriceOverride(TENANT_ID, { annual: null } as any, ADMIN_ID);
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledWith(
         TENANT_ID,
-        expect.objectContaining({ proposed: { monthly: 100, annual: null } }),
+        expect.objectContaining({ proposed: { monthly: 100, annual: null, planKey: null } }),
       );
     });
 
@@ -4273,6 +4276,7 @@ describe("PlatformAdminService — audit provenance", () => {
         kind: "price_override",
         monthly: 80,
         annual: null,
+        forPlan: null,
         effective: "now_prorated",
         oldPrice: { monthly: 100, annual: 1000, source: "override" },
         newPrice: { monthly: 80, annual: 800, source: "override" },
