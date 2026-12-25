@@ -266,6 +266,30 @@ export class SalesAgentsService {
     });
   }
 
+  /** The new percentage in the row that already starts then, with its History line; null when nothing changes. */
+  private async replaceRate(
+    table: any,
+    row: { id: string; ratePct: unknown },
+    agentId: string,
+    sentPct: number,
+    user: JwtPayload,
+    customerId?: string,
+  ) {
+    const db = this.prisma.forTenant();
+    const ratePct = roundMoney(sentPct);
+    if (Number(row.ratePct) === ratePct) return null;
+    const rate = await table.update({ where: { id: row.id }, data: { agentId, ratePct } });
+    await this.historyLine(db, user, agentId, "sales-agent.rate-changed", async () => ({
+      before: { ratePct: Number(row.ratePct) },
+      after: { ratePct },
+      refs: [
+        { type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) },
+        ...(customerId ? [await this.customerRef(db, customerId)] : []),
+      ],
+    }));
+    return rate;
+  }
+
   async addRate(agentId: string, dto: AddSalesAgentRateDto, user: JwtPayload) {
     await this.ensureActiveAgent(agentId);
     const effectiveFrom = new Date(dto.effectiveFrom);
@@ -276,14 +300,8 @@ export class SalesAgentsService {
     const replaced = !!same && collectedDayOf(effectiveFrom, cal.zone) >= cal.today;
     let rate;
     if (replaced) {
-      const ratePct = roundMoney(dto.ratePct);
-      if (Number(same.ratePct) === ratePct) return { rate: same };
-      rate = await db.salesAgentRate.update({ where: { id: same.id }, data: { ratePct } });
-      await this.historyLine(db, user, agentId, "sales-agent.rate-changed", async () => ({
-        before: { ratePct: Number(same.ratePct) },
-        after: { ratePct },
-        refs: [{ type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) }],
-      }));
+      rate = await this.replaceRate(db.salesAgentRate, same, agentId, dto.ratePct, user);
+      if (!rate) return { rate: same };
     } else {
       rate = await orConflict(
         db.salesAgentRate.create({ data: { agentId, ratePct: dto.ratePct, effectiveFrom } }),
@@ -323,20 +341,9 @@ export class SalesAgentsService {
     const replaced = !!same && collectedDayOf(effectiveFrom, cal.zone) >= cal.today;
     let rate;
     if (replaced) {
-      const ratePct = roundMoney(dto.ratePct);
-      if (Number(same.ratePct) === ratePct) return { rate: same };
-      rate = await db.customerCommissionRate.update({
-        where: { id: same.id },
-        data: { agentId, ratePct },
-      });
-      await this.historyLine(db, user, agentId, "sales-agent.rate-changed", async () => ({
-        before: { ratePct: Number(same.ratePct) },
-        after: { ratePct },
-        refs: [
-          { type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) },
-          await this.customerRef(db, dto.customerId),
-        ],
-      }));
+      const table = db.customerCommissionRate;
+      rate = await this.replaceRate(table, same, agentId, dto.ratePct, user, dto.customerId);
+      if (!rate) return { rate: same };
     } else {
       rate = await orConflict(
         db.customerCommissionRate.create({
