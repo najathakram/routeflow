@@ -65,7 +65,8 @@ import {
   type KeyedWriterOpts,
 } from "../invoices/payment-idempotency";
 import { collectedDateOf, sumConfirmed } from "../invoices/payment-predicates";
-import { settledDateFilter } from "../invoices/settled-date-filter";
+import { settledInPeriodFilter } from "../invoices/settled-date-filter";
+import { collectedDayOf, tenantPeriod, tenantTodayDay } from "../common/calendar-date";
 import { loadMoneyReceived } from "../invoices/money-received";
 import { CREDIT_NOT_APPLICABLE } from "../invoices/invoice-status-sets";
 import { assertPayable } from "../invoices/invoice-send-guard";
@@ -1559,18 +1560,15 @@ export class CustomersService {
   async getIncomeChart(customerId: string) {
     await this.findCustomerOrThrow(customerId);
 
-    const now = new Date();
-    const months: Array<{ month: string; start: Date; end: Date }> = [];
-
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const start = new Date(d.getFullYear(), d.getMonth(), 1);
-      const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-      const label = d.toLocaleString("en-US", { month: "short", year: "numeric" });
-      months.push({ month: label, start, end });
-    }
-
-    const sixMonthsAgo = months[0].start;
+    // W-3064: this month and the five before it, on the business's own days
+    const zone = await tenantTimeZone(this.prisma);
+    const [y, m] = tenantTodayDay(zone).split("-").map(Number);
+    const months = [5, 4, 3, 2, 1, 0].map((back) => new Date(Date.UTC(y, m - 1 - back, 1)));
+    const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+    const period = tenantPeriod(
+      { fromDay: dayOf(months[0]), toDay: dayOf(new Date(Date.UTC(y, m, 0))) },
+      zone,
+    );
 
     // Money received (W-2567, the same rule as getCashFlow) for this customer in the last 6 months: CONFIRMED only, never
     // a credit memo (B421), on the settledAt ?? paidAt basis (check-payments PR-2b, M2).
@@ -1578,7 +1576,7 @@ export class CustomersService {
     const payments = await this.prisma.forTenant().invoicePayment.findMany({
       where: money.where({
         invoice: { customerId },
-        ...settledDateFilter({ gte: sixMonthsAgo }),
+        ...settledInPeriodFilter(period),
       }),
       select: { id: true, status: true, amount: true, paidAt: true, settledAt: true },
     });
@@ -1587,26 +1585,24 @@ export class CustomersService {
     const expenses = await this.prisma.forTenant().expense.findMany({
       where: {
         customerId,
-        date: { gte: sixMonthsAgo },
+        date: period.days,
         deletedAt: null,
       },
       select: { amount: true, date: true },
     });
 
-    return months.map(({ month, start, end }) => {
+    return months.map((start) => {
+      const key = dayOf(start).slice(0, 7);
       const income = payments
-        .filter((p) => {
-          const collected = collectedDateOf(p) as Date;
-          return collected >= start && collected <= end;
-        })
+        .filter((p) => collectedDayOf(collectedDateOf(p) as Date, zone).startsWith(key))
         .reduce((sum, p) => sum + money.amountOf(p), 0);
 
       const expense = expenses
-        .filter((e) => e.date >= start && e.date <= end)
+        .filter((e) => dayOf(e.date).startsWith(key))
         .reduce((sum, e) => sum + Number(e.amount), 0);
 
       return {
-        month,
+        month: start.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
         income: roundMoney(income),
         expenses: roundMoney(expense),
       };
