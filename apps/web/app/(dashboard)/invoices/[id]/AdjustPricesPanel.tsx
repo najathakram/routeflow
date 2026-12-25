@@ -76,6 +76,7 @@ export function AdjustPricesPanel({
 }) {
   const { toast, dismiss } = useToast();
   const adjust = useAdjustInvoicePrices();
+  const refusedToast = React.useRef(""); // W-3121: closed by the next press or with the panel, never beside "Prices updated"
 
   // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
   // block "nearest") and put focus on the first price field, so the keyboard and a screen reader land inside it.
@@ -88,6 +89,7 @@ export function AdjustPricesPanel({
     ),
   );
   const onClose = () => {
+    dismiss(refusedToast.current);
     closePanel();
     focusReturn.onCloseAutoFocus(new Event("focus", { cancelable: true }));
   };
@@ -124,7 +126,6 @@ export function AdjustPricesPanel({
     (PriceAdjustmentFailure & { request?: string; retried?: boolean }) | null
   >(null);
   const retryRef = React.useRef<HTMLButtonElement>(null);
-  const refusedToast = React.useRef(""); // W-3121: closed by the next press, so it never stands beside "Prices updated"
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);
 
   // W-2012: send only the lines staff edited, keyed by line id; a blank box keeps the old price, a typed 0 is 0.
@@ -199,7 +200,7 @@ export function AdjustPricesPanel({
           });
           return;
         }
-        // W-3116: it may have saved; the app-wide message says to check, and the hook reads the invoice again
+        // W-3116: it may have saved, and the app-wide message says to check
         if (serverDidNotJudge(err)) return;
         refusedToast.current = toast({
           title: "Failed to adjust prices",

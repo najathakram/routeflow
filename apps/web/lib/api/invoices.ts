@@ -1476,10 +1476,9 @@ export function useAdjustInvoicePrices() {
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
     },
-    // A PARTIAL run committed invoices before it stopped, and a lost answer may have: the cached invoice and the lists are stale.
+    // A PARTIAL run committed invoices before it stopped: the cached invoice and the lists are stale.
     onError: (err, { id }) => {
-      if (priceAdjustmentFailure(err)?.committed || serverDidNotJudge(err))
-        invalidateInvoiceMoney(qc, id);
+      if (priceAdjustmentFailure(err)?.committed) invalidateInvoiceMoney(qc, id);
     },
   });
 }
