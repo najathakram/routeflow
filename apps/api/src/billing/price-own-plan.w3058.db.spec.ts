@@ -1494,6 +1494,144 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         });
       });
 
+      describe("a price saved after the renewal, before the job of that night moves the plan", () => {
+        const RENEWED = "2027-02-01T20:00:00.000Z";
+        const JOB = "2027-02-02T02:00:00.000Z";
+        const sent = (card: any) => card.fake.updateSubscription.mock.calls.length;
+        /** Scale at $499 with a move to All-in; February 1 has charged `charged`. */
+        const renewed = async (
+          own: boolean,
+          special: number | null,
+          plan: string,
+          charged: number,
+        ) => {
+          const { id, card } = await paying(
+            { plan: "SCALE", monthly: plan === "SCALE" ? special : null },
+            (plan === "SCALE" && special) || SCALE,
+          );
+          if (plan !== "SCALE") await save(id, { monthly: special, annual: null, planKey: plan });
+          if (own) await api.downgrade(user(id), { targetPlanKey: "ALL_IN" } as any);
+          else await adminMoves(id, "ALL_IN");
+          jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+          await scheduled.applyDue();
+          expect(billedCents(card)).toBe(charged * 100);
+          jest.setSystemTime(new Date(RENEWED));
+          await nextMonth(id, card);
+          mails = [];
+          return { id, card };
+        };
+        /** What the last price mail names for March 1; null: no mail. */
+        const told = () => {
+          const last = mails.filter((m) => m.subject.includes("price is changing")).at(-1);
+          return last ? Number(/ to \$([\d.]+)/.exec(last.text)?.[1]) : null;
+        };
+
+        const forAllIn = { monthly: 310, annual: null, planKey: "ALL_IN" };
+        const cleared = { monthly: null, annual: null };
+        it.each<[string, boolean, number | null, string, number, any, number, number | null]>([
+          ["its own move, $310 saved for All-in", true, null, "SCALE", ALL_IN, forAllIn, 310, 310],
+          [
+            "the platform admin's, $310 saved for All-in",
+            false,
+            null,
+            "SCALE",
+            ALL_IN,
+            forAllIn,
+            310,
+            310,
+          ],
+          [
+            "its own, All-in's $310 cleared",
+            true,
+            310,
+            "ALL_IN",
+            310,
+            { ...cleared, planKey: "ALL_IN" },
+            ALL_IN,
+            ALL_IN,
+          ],
+          [
+            "the platform admin's, All-in's $310 cleared",
+            false,
+            310,
+            "ALL_IN",
+            310,
+            { ...cleared, planKey: "ALL_IN" },
+            ALL_IN,
+            ALL_IN,
+          ],
+          [
+            "the platform admin's, the $420 that went along cleared",
+            false,
+            420,
+            "SCALE",
+            420,
+            cleared,
+            ALL_IN,
+            ALL_IN,
+          ],
+          [
+            "its own, the $420 that stayed on Scale cleared",
+            true,
+            420,
+            "SCALE",
+            ALL_IN,
+            cleared,
+            ALL_IN,
+            null,
+          ],
+          [
+            "its own, $310 saved for Scale",
+            true,
+            null,
+            "SCALE",
+            ALL_IN,
+            { ...forAllIn, planKey: "SCALE" },
+            ALL_IN,
+            null,
+          ],
+        ])(
+          "%s: March 1 charges what was last told",
+          async (_n, own, special, plan, charged, dto, march, mail) => {
+            for (const effective of ["next_cycle", "now_prorated"]) {
+              const { id, card } = await renewed(own, special, plan, charged);
+              await save(id, { ...dto, effective });
+              expect(billedCents(card)).toBe(march * 100);
+              // "Now, prorated" on today's plan is told as today's change (W-3090 adds March 1 to it)
+              if (effective === "next_cycle") expect(told()).toBe(mail);
+              const before = sent(card);
+              jest.setSystemTime(new Date(JOB));
+              await cron.applyScheduledDowngrades();
+              await scheduled.applyDue();
+              expect(await pays(id, card)).toEqual(all("ALL_IN", march));
+              await renewMarch();
+              expect([billedCents(card), sent(card)]).toEqual([march * 100, before]);
+              jest.setSystemTime(new Date(NOW));
+            }
+          },
+        );
+
+        it.each([true, false])(
+          "Stripe has not renewed yet (its own move: %s): the save leaves the card alone, and the hourly job too",
+          async (own) => {
+            const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            if (own) await api.downgrade(user(id), { targetPlanKey: "ALL_IN" } as any);
+            else await adminMoves(id, "ALL_IN");
+            const before = sent(card);
+            jest.setSystemTime(new Date("2027-02-01T12:00:30.000Z"));
+            await save(id, forAllIn);
+            expect([billedCents(card), sent(card)]).toEqual([SCALE * 100, before]);
+            // renewed: the hourly job still takes no move whose day has passed, the next save does
+            jest.setSystemTime(new Date(RENEWED));
+            await nextMonth(id, card);
+            await scheduled.applyDue();
+            expect(sent(card)).toBe(before);
+            await save(id, { ...forAllIn, monthly: 320 });
+            expect(billedCents(card)).toBe(32000);
+          },
+        );
+      });
+
       describe("the price form is left open while the business moves", () => {
         const set = { monthly: 150, annual: null };
         const clear = { monthly: null, annual: null };
