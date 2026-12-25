@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
+import { ownedErrorToast } from "../read-only-refusal";
 
 // ─── Sales agents & commissions (PR-D) ─────────────────────────────────────
 //
@@ -362,7 +363,7 @@ export function useCloseAssignment() {
     // Said here, not in the dialog, so it is also said when the page was left while saving.
     onError: (error) => {
       const refusal = assignmentEndRefusal(error);
-      if (refusal) toast({ title: refusal, variant: "error" });
+      if (refusal) ownedErrorToast(toast, error, () => ({ title: refusal, variant: "error" }));
     },
     // Refused or not, the row on screen may be stale.
     onSettled: (_d, _e, vars) => {
