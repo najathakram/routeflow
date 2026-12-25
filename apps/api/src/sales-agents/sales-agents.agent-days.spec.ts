@@ -799,16 +799,41 @@ describe("ending a same-day start gives the day back", () => {
     expect(held(t)).toEqual({ ...nobody, A: 100 });
   });
 
-  it.each(["2026-12-23", "2026-12-30"])(
-    "a start of %s sent as the end is still a 400, nothing written",
-    async (from) => {
-      const t = setup();
-      await t.assign("A", day(from));
-      const writes = t.db.writes();
-      await expect(undo(t)).rejects.toBeInstanceOf(BadRequestException);
-      expect(t.db.writes()).toBe(writes);
-    },
-  );
+  it("a start still ahead is a 400, nothing written", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-30"));
+    const writes = t.db.writes();
+    await expect(undo(t)).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.db.writes()).toBe(writes);
+  });
+
+  it("confirmed days later: a plain End, the agent keeps today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-23"));
+    await t.sale("i1");
+    await expect(undo(t)).resolves.toMatchObject({ closed: 1 });
+    expect(t.assignments()).toEqual([["A", at("2026-12-23"), lastMs(TODAY)]]);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("the same agent given back from tomorrow, which UTC has reached: saved", async () => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await give(t, "B");
+    await t.service.addAssignment("A", { customerId: "c1", effectiveFrom: "2026-12-26" }, user);
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+  });
+
+  it("the same agent given back from an earlier day: today moves at once", async () => {
+    const t = setup("Australia/Sydney", SYDNEY_MORNING);
+    const row = await t.assign("A", day("2026-12-26"));
+    await undo(t, row as any);
+    await t.service.addAssignment("A", { customerId: "c1", effectiveFrom: "2026-12-20" }, user);
+    await t.sale("i1", "2026-12-26");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(held(t)).toEqual(nobody);
+  });
 
   it("no date on a same-day row (old page, the tick): B keeps today", async () => {
     const t = setup();

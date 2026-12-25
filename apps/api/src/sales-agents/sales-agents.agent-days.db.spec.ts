@@ -370,11 +370,20 @@ describeDb("same-day agent changes — real Postgres (W-3037)", () => {
     expect(await t.held()).toEqual([100, 0, 0]);
   });
 
-  it.each(["2026-12-23", "2026-12-30"])("a start of %s sent as the end: 400", async (from) => {
-    const t = await scene(`end-5b-${from.slice(-2)}`);
-    await t.row(t.A, at(from));
+  it("a start still ahead sent as the end: 400", async () => {
+    const t = await scene("end-5b-30");
+    await t.row(t.A, at("2026-12-30"));
     await expect(t.undo()).rejects.toBeInstanceOf(BadRequestException);
     expect((await t.openRow()).effectiveTo).toBeNull();
+  });
+
+  it("the start sent days later: a plain End, the agent keeps today", async () => {
+    const t = await scene("end-5b-23");
+    await t.row(t.A, at("2026-12-23"));
+    const { id } = await t.openRow();
+    await t.undo();
+    const ended = await prisma.agentAssignment.findFirstOrThrow({ where: { id } });
+    expect(ended.effectiveTo).toEqual(lastMs(D));
   });
 
   it("no date on a same-day row: ends at the day's last millisecond, B keeps today", async () => {

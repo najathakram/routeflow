@@ -544,10 +544,8 @@ export class SalesAgentsService {
     const startDay = collectedDayOf(start, zone);
     const yesterday = calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -1));
     // The page asks to undo a same-day start; yesterday = the question was confirmed past midnight.
-    if (
-      sent?.getTime() === shown.effectiveFrom.getTime() &&
-      [today, yesterday].includes(startDay)
-    ) {
+    const undo = !!dto.assignmentId && sent?.getTime() === shown.effectiveFrom.getTime();
+    if (undo && [today, yesterday].includes(startDay)) {
       const back = lastMs(startDay);
       const closed = await this.prisma.tenantTransaction(async (tx) => {
         const { count } = await tx.agentAssignment.updateMany({
@@ -572,9 +570,11 @@ export class SalesAgentsService {
     }
     // No date sent: the agent keeps the business's today and none of tomorrow. A start saved as a
     // moment already past that point (rows from before this) still ends now, as it could before.
+    // An undo that comes too late, or meets a later start, is a plain End too: nobody typed that date.
+    const typed = undo && sent! <= start ? null : sent;
     const end = lastMs(today);
     const effectiveTo =
-      sent ?? (open.effectiveFrom >= end && open.effectiveFrom <= now ? now : end);
+      typed ?? (open.effectiveFrom >= end && open.effectiveFrom <= now ? now : end);
     this.assertClosesAfterStart(open, effectiveTo, dto.customerId);
     const result = await this.prisma.forTenant().agentAssignment.updateMany({
       where: { id: open.id, effectiveTo: null },
@@ -582,7 +582,7 @@ export class SalesAgentsService {
     });
     if (result.count === 0) return this.endMissed(dto);
     // A default end still recomputes, as it always has: sales already dated tomorrow leave the agent.
-    if (sent && effectiveTo.getTime() >= Date.now()) return { closed: result.count };
+    if (typed && !undo && effectiveTo.getTime() >= Date.now()) return { closed: result.count };
     // A backdated close is an attribution change like any other backdate — sweep
     // it through the same recompute path so invoices in the backdated window
     // zero-target the agent who lost the customer (acceptance criterion #11).
