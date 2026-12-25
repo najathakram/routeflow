@@ -372,12 +372,8 @@ describe("OrdersService.approveChangeRequestAtStop — a door add's box split (B
     });
   });
 
-  it("SA-841 MUST-1b: an all-zero split {5, 0, 0} into a 12-pack line of a product now UNBOXED opens its own line of 5 (never 'Added 0', W-3100)", async () => {
-    const unboxed = { ...PRODUCT, unitsPerBox: null };
-    h.prisma.product.findUnique.mockResolvedValue(unboxed);
-    h.prisma.product.findFirst.mockResolvedValue(unboxed);
-    h.prisma.changeRequest.findUnique.mockResolvedValue(addItem({ qty: 5, boxes: 0, pieces: 0 }));
-    mergeInto({
+  describe("SA-841 MUST-1b: an add that names no box, into a 12-pack line of a product repacked since", () => {
+    const LINE = {
       id: "li-1",
       orderId: "ord-1",
       productId: "prod-1",
@@ -389,15 +385,51 @@ describe("OrdersService.approveChangeRequestAtStop — a door add's box split (B
       subtotal: 80,
       status: "PENDING",
       deliveredQty: 0,
+    };
+    const arrange = (unitsPerBox: number | null, payload: Record<string, unknown>) => {
+      const today = { ...PRODUCT, unitsPerBox };
+      h.prisma.product.findUnique.mockResolvedValue(today);
+      h.prisma.product.findFirst.mockResolvedValue(today);
+      h.prisma.changeRequest.findUnique.mockResolvedValue(addItem(payload));
+      mergeInto(LINE);
+      h.prisma.orderItem.create.mockResolvedValue({ id: "li-new" });
+    };
+
+    it.each([6, 48])(
+      "an all-zero split {5, 0, 0} is refused, never 'Added 0' (pack today %s)",
+      async (pack) => {
+        arrange(pack, { qty: 5, boxes: 0, pieces: 0 });
+        expect(
+          await conflictCode(h.service.approveChangeRequestAtStop("cr-1", driver, null)),
+        ).toMatchObject({ code: "MERGE_PACK_MISMATCH" });
+        expect(h.prisma.orderItem.update).not.toHaveBeenCalled();
+        expect(h.prisma.orderItem.create).not.toHaveBeenCalled();
+        expect(h.prisma.deliveryMutation.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it("with the pack emptied {5, 0, 0} is 5 singles on their own line (W-3100)", async () => {
+      arrange(null, { qty: 5, boxes: 0, pieces: 0 });
+      await h.service.approveChangeRequestAtStop("cr-1", driver, null);
+      expectOwnLine({ qty: 5, subtotal: 200 });
+      expect(h.prisma.deliveryMutation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ qty: 5 }),
+      });
     });
 
-    h.prisma.orderItem.create.mockResolvedValue({ id: "li-new" });
-
-    await h.service.approveChangeRequestAtStop("cr-1", driver, null);
-
-    expectOwnLine({ qty: 5, subtotal: 200 });
-    expect(h.prisma.deliveryMutation.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ qty: 5 }),
-    });
+    it.each([null, 6, 48])(
+      "loose pieces {6, 0, 6} join the line at its own pack and price (pack today %s, W-3100)",
+      async (pack) => {
+        arrange(pack, { qty: 6, boxes: 0, pieces: 6 });
+        await h.service.approveChangeRequestAtStop("cr-1", driver, null);
+        expect(h.prisma.orderItem.create).not.toHaveBeenCalled();
+        expect(h.prisma.orderItem.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: "li-1" },
+            data: expect.objectContaining({ qty: 30, boxes: 2, pieces: 6, subtotal: 100 }),
+          }),
+        );
+      },
+    );
   });
 });

@@ -281,6 +281,18 @@ async function buildBoxLineWorld(label: string, specFile: string) {
   const cancel = (x: Sold) =>
     w.inTenant(() => w.orders.changeStatus(x.id, { status: "CANCELLED" } as any, w.jwt));
 
+  /** Delivered by the office (taken off the run first: a stop's own delivery belongs to the driver). */
+  const deliver = async (x: Sold) => {
+    await w.prisma.order.update({
+      where: { id: x.id },
+      data: { routeRunId: null, routeRunStopId: null },
+    });
+    await w.inTenant(async () => {
+      await w.orders.changeStatus(x.id, { status: "CONFIRMED" } as any, w.jwt);
+      await w.orders.changeStatus(x.id, { status: "DELIVERED" } as any, w.jwt);
+    });
+  };
+
   const totalOf = async (x: Sold) =>
     Number((await w.prisma.order.findUniqueOrThrow({ where: { id: x.id } })).total);
   /** "boxes+pieces/pack @price xfree type =money" of each line of the boxed product, in list order. */
@@ -311,6 +323,7 @@ async function buildBoxLineWorld(label: string, specFile: string) {
     atStop,
     drive,
     cancel,
+    deliver,
     totalOf,
     read,
   };
@@ -633,6 +646,103 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await w.newOrder(x, [{ productId: x.p, qty: 4 }]);
       await settled(x, [after, "4 @2.5 STANDARD =10"], Number(after.split("=")[1]) + 15);
     });
+  });
+
+  describe("an add that names no box: loose pieces, or a count with an empty split", () => {
+    const old = "1+0/24 @60 STANDARD =60";
+    const EMPTY = { qty: 2, boxes: 0, pieces: 0 };
+    const LOOSE = { qty: 12, boxes: 0, pieces: 12 };
+    const cases = [null, 12, 48].flatMap((pack) =>
+      (["at once", "after a plain save"] as const).map((when) => ({ pack, when })),
+    );
+    const sold = async ({ pack, when }: (typeof cases)[number]) => {
+      const x = await w.sell();
+      await w.repack(x, pack);
+      if (when === "after a plain save") await w.page(x);
+      return x;
+    };
+    /** These lines and this total: now, after each of two plain saves, and once delivered, with the shelf to match. */
+    async function holds(x: Sold, lines: string[], total: number, pieces: number) {
+      for (const step of [async () => undefined, w.page, w.page, w.deliver]) {
+        await step(x);
+        expect(await w.read(x)).toEqual(lines);
+        expect(await w.totalOf(x)).toBe(total);
+        expect(await w.stockOf(x.p)).toBe(OPENING - pieces);
+      }
+    }
+    const byCart = (x: Sold) => w.cart(x, [{ productId: x.p, ...EMPTY }]);
+    const byNewOrder = (x: Sold) => w.newOrder(x, [{ productId: x.p, ...EMPTY }]);
+    const byStop = (x: Sold) => w.atStop(x, EMPTY);
+    const byOffice = (x: Sold) => w.office(x, [{ productId: x.p, ...EMPTY }]);
+    const byDriver = async (x: Sold) => {
+      await w.load(x);
+      const listed = (await w.linesOf(x)).map((l) => ({ id: l.id, qty: Number(l.qty) }));
+      await w.office(x, [...listed, { productId: x.p, ...EMPTY }], w.driver);
+    };
+    const merging: Array<[string, (x: Sold) => Promise<unknown>]> = [
+      ["the customer's cart", byCart],
+      ["staff New order, merged", byNewOrder],
+      ["an add at the stop", byStop],
+    ];
+    const adding: typeof merging = [
+      ["the office's order page", byOffice],
+      ["the driver", byDriver],
+    ];
+
+    it.each(cases)(
+      "12 loose pieces at the stop join the box line, $when, pack today $pack",
+      async (c) => {
+        const x = await sold(c);
+        await w.atStop(x, LOOSE);
+        await holds(x, ["1+12/24 @60 STANDARD =90"], 90, 36);
+      },
+    );
+
+    it("the pack emptied, singles bought since: loose pieces still go to the box line, a count to the singles", async () => {
+      const x = await sold({ pack: null, when: "at once" });
+      await w.cart(x, [{ productId: x.p, qty: 1 }]);
+      await w.atStop(x, LOOSE);
+      await w.atStop(x, EMPTY);
+      await holds(x, ["1+12/24 @60 STANDARD =90", "3 @60 STANDARD =180"], 270, 39);
+    });
+
+    it.each(
+      [...merging, ...adding].flatMap(([door, add]) =>
+        cases.filter((c) => c.pack === null).map((c) => ({ ...c, door, add })),
+      ),
+    )("a count of 2 with the pack emptied is 2 singles: $door, $when", async ({ add, ...c }) => {
+      const x = await sold(c);
+      await add(x);
+      await holds(x, [old, "2 @60 STANDARD =120"], 180, 26);
+    });
+
+    it.each(
+      merging.flatMap(([door, add]) =>
+        cases.filter((c) => c.pack !== null).map((c) => ({ ...c, door, add })),
+      ),
+    )(
+      "a count of 2 with an empty split is refused, nothing written: $door, $when, pack today $pack",
+      async ({ add, ...c }) => {
+        const x = await sold(c);
+        await expect(add(x)).rejects.toMatchObject({
+          response: { code: "MERGE_PACK_MISMATCH" },
+        });
+        await holds(x, [old], 60, 24);
+      },
+    );
+
+    it.each(
+      adding.flatMap(([door, add]) =>
+        cases.filter((c) => c.pack !== null).map((c) => ({ ...c, door, add })),
+      ),
+    )(
+      "a count of 2 stays 2 of today's boxes, as before: $door, $when, pack today $pack",
+      async ({ add, ...c }) => {
+        const x = await sold(c);
+        await add(x);
+        await holds(x, [old, `2+0/${c.pack} @60 STANDARD =120`], 180, 24 + 2 * c.pack!);
+      },
+    );
   });
 
   describe("a save that waited while another one landed", () => {

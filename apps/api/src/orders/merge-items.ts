@@ -314,7 +314,7 @@ export function foldMergeItems(
     if (!acc.notes && item.notes) acc.notes = item.notes;
   };
 
-  for (const item of incoming) {
+  for (let item of incoming) {
     if (!item.productId) {
       unlisted.push({
         name: item.name,
@@ -324,7 +324,8 @@ export function foldMergeItems(
       });
       continue;
     }
-    const incomingHasBoxData = item.boxes != null || item.pieces != null;
+    const { productId } = item;
+    let incomingHasBoxData = item.boxes != null || item.pieces != null;
     // A scanned case arrives as {qty: totalPieces, boxes, pieces}, so the
     // incoming item states its own box size even for a product that isn't on
     // the order yet — no lookup needed.
@@ -346,7 +347,14 @@ export function foldMergeItems(
       !!buckets?.some(
         (b) => b.unitsPerBox > 1 && ![livePack, incomingUnitsPerBox].includes(b.unitsPerBox),
       );
-    if (besideOldPack) {
+    // A count sent with an empty split (0 boxes, 0 pieces) is no quantity of a boxed product: the held line refuses it
+    // (EMPTY_ADD). With no pack today it is a plain count of singles.
+    const emptySplit = incomingHasBoxData && !Number(item.boxes ?? 0) && !Number(item.pieces ?? 0);
+    if (besideOldPack && emptySplit && livePack <= 1) {
+      item = { ...item, boxes: undefined, pieces: undefined };
+      incomingHasBoxData = false;
+    }
+    if (besideOldPack && !(emptySplit && livePack > 1)) {
       buckets = buckets?.filter(
         (b) => b.unitsPerBox <= 1 || [livePack, incomingUnitsPerBox].includes(b.unitsPerBox),
       );
@@ -370,7 +378,7 @@ export function foldMergeItems(
       // Brand-new line for this merge — no existing accumulator to fold into.
       // W-3100: beside an old pack a bare staff scan is still loose pieces (REG-B199), of today's pack.
       const loose = besideOldPack && opts.bare === "pieces" && !incomingHasBoxData && livePack > 1;
-      bucketsFor(item.productId).push({
+      bucketsFor(productId).push({
         boxes: incomingHasBoxData ? Number(item.boxes ?? 0) : 0,
         pieces: incomingHasBoxData ? Number(item.pieces ?? 0) : Number(item.qty ?? 0),
         unitsPerBox: loose ? livePack : incomingUnitsPerBox,
@@ -411,7 +419,7 @@ export function foldMergeItems(
           incomingPack: incomingUnitsPerBox,
         });
       }
-      foldInto(acc, item, incomingHasBoxData, item.productId);
+      foldInto(acc, item, incomingHasBoxData, productId);
       continue;
     }
 
@@ -431,7 +439,7 @@ export function foldMergeItems(
     if (incomingUnitsPerBox > 1) {
       const acc = buckets.find((b) => b.unitsPerBox === incomingUnitsPerBox);
       if (acc) {
-        foldInto(acc, item, incomingHasBoxData, item.productId);
+        foldInto(acc, item, incomingHasBoxData, productId);
         continue;
       }
       const knownPacks = [...new Set(buckets.map((b) => b.unitsPerBox).filter((p) => p > 1))].sort(
@@ -447,7 +455,7 @@ export function foldMergeItems(
         });
       }
     }
-    foldInto(buckets[0], item, incomingHasBoxData, item.productId);
+    foldInto(buckets[0], item, incomingHasBoxData, productId);
   }
 
   const merged: Array<Record<string, unknown>> = [];

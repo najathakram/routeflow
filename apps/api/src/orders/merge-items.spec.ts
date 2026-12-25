@@ -968,4 +968,26 @@ describe("merge-items: W-3100, beside a line of an older pack a quantity opens i
     });
     expect(items).toEqual(after.map((a) => expect.objectContaining(a)));
   });
+
+  const empty: MergeIncomingItem = { productId: "p", qty: 2, boxes: 0, pieces: 0 };
+  const fold = (lines: MergeLineSnapshot[], add: MergeIncomingItem[], live: number) =>
+    foldMergeItems(lines, add, {
+      liveUnitsPerBoxByProductId: new Map([["p", live]]),
+      bare: "sellingUnits",
+    }).items;
+
+  it.each([6, 48])(
+    "a count with an empty split is refused beside it, never an empty line (pack today %s)",
+    (live) => {
+      expect(() => fold([at12], [empty], live)).toThrow(/no quantity the order's line can take/);
+    },
+  );
+
+  it("with the pack emptied that count is singles, and a second one adds to them", () => {
+    expect(fold([at12], [empty], 0)).toEqual([
+      expect.objectContaining(kept12),
+      { productId: "p", qty: 2 },
+    ]);
+    expect(fold([at12], [empty, empty], 0)[1]).toEqual({ productId: "p", qty: 4 });
+  });
 });

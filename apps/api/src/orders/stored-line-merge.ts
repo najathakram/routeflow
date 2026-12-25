@@ -153,8 +153,12 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
  * SA-841 §2 P1 / SA-124b: which held line an at-stop add merges into. Candidates are the product's live, undelivered
  * lines; the target is picked by unit (a plain add prefers a line with no unit label), then by resolved pack (the line
  * whose own pack equals the pack the add was filed at). W-3100: with only lines of an older pack there is no target, and
- * the add opens its own line; boxes filed at a pack that is not the product's today, or that contradict their own count,
- * still fall to the first candidate (the door and the helper refuse them, so the fallback fails closed).
+ * the add opens its own line, except:
+ * - boxes filed at a pack that is not the product's today, or that contradict their own count, fall to the first
+ *   candidate (the door and the helper refuse them, so the fallback fails closed);
+ * - loose pieces join the box line at its pack and price: the request does not store the pack they were filed at;
+ * - a count with an empty split (0 boxes, 0 pieces) falls to the first candidate, which refuses it (EMPTY_ADD). With no
+ *   pack today it is a real add of singles and opens its own line.
  *
  * The unit is only a PREFERENCE here, never a hard key: a door add carries no unit label, and unit-aware (Case) adds
  * at the door are deferred (B649); `assertChangeTargetAllowed` refuses a unit-aware target before this runs.
@@ -176,8 +180,14 @@ export function pickHeldMergeTarget<
   const filed = packFromOwnSplit({ qty: Number(add.qty), boxes: add.boxes, pieces: add.pieces });
   const sameUnit = candidates.filter((h) => !h.unitLabel);
   const pool = sameUnit.length > 0 ? sameUnit : candidates;
+  const packOfLine = (h: H) => packOf(resolveLinePack(h, int(livePack)).pack);
+  const boxes = int(add.boxes);
+  const loose = boxes === 0 && int(add.pieces) > 0;
+  const emptySplit =
+    (add.boxes != null || add.pieces != null) && boxes === 0 && int(add.pieces) === 0;
+  if (loose && today === 0) return pool.find((h) => packOfLine(h) > 0) ?? pool[0];
   return (
-    pool.find((h) => packOf(resolveLinePack(h, int(livePack)).pack) === (filed ?? today)) ??
-    (int(add.boxes) > 0 && filed !== today ? pool[0] : undefined)
+    pool.find((h) => packOfLine(h) === (filed ?? today)) ??
+    (loose || (emptySplit && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
   );
 }
