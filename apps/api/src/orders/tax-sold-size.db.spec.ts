@@ -271,6 +271,66 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
     );
   });
 
+  describe("a line stored wrong, touched (amendment 1): the right tax, or its own when that is more", () => {
+    const TO_12: Sold = { ...B, to: 12, reading: "piece" };
+    const cut = (s: Sold) => (w: World) => w.edit({ unitPrice: s.price - 1, overrideReason: "x" });
+    const two = () => (w: World) => w.edit({ qty: 2 });
+    /** [case, sold, put back, stored tax, payment, act, tax after, total after] */
+    it.each<
+      [string, Sold, boolean, number, string, (w: World) => Promise<unknown>, number, number]
+    >([
+      ["too little, put back, paid, price cut [refused]", B, true, 0.1, "PAID", cut(B), 2.4, 37.4],
+      ["the same, PENDING [refused]", B, true, 0.1, "PENDING", cut(B), 2.4, 37.4],
+      ["the same, DRAFT [refused]", B, true, 0.1, "DRAFT", cut(B), 2.4, 37.4],
+      ["too little, now a single, paid, price cut", B, false, 0.1, "PAID", cut(B), 2.4, 37.4],
+      ["too much, put back, quantity 2 [4.80]", A, true, 2.4, "", two(), 0.2, 10.2],
+      ["24 to 12, too little, paid, price cut", TO_12, false, 1.2, "PAID", cut(B), 2.4, 37.4],
+      ["24 to 12, too little, quantity 2 [2.40]", TO_12, false, 1.2, "", two(), 4.8, 76.8],
+      ["24 to 12, too much, paid, quantity 2", TO_12, false, 4.8, "PAID", two(), 9.6, 81.6],
+    ])("%s", async (_n, sold, back, stored, paid, act, tax, total) => {
+      const w = await worlds.world(sold);
+      await w.sent();
+      await w.repack();
+      if (back) await w.setPack(sold.from, sold.from ? "piece" : undefined);
+      await w.storeTax(stored);
+      if (paid) await w.pay(paid === "PAID" ? undefined : cents(sold.price + stored), paid);
+      await w.plainSave();
+      expect(await w.figures()).toMatchObject({ tax: stored });
+      await act(w);
+      await settled(w, { tax, total, invTotal: total });
+    });
+
+    it.each([[false], [true]])("bulk price cut, a payment PENDING, put back %s", async (back) => {
+      const w = await worlds.world(B);
+      await w.sent();
+      await w.repack();
+      if (back) await w.setPack(24, "piece");
+      await w.storeTax(0.1);
+      await w.pay(36.1, "PENDING");
+      await w.bulkPrice(35);
+      await settled(w, { tax: 2.4, invTotal: 37.4 });
+    });
+    it.each([[false], [true]])("on the invoice, paid, price cut, put back %s", async (back) => {
+      const w = await worlds.world(B, true);
+      await w.sent();
+      await w.repack();
+      if (back) await w.setPack(24, "piece");
+      await w.storeTax(0.1);
+      await w.pay();
+      await w.editInvoice({ unitPrice: 35 });
+      await settled(w, { tax: 2.4, invTotal: 37.4 });
+    });
+
+    it("two lines folded, sold in 24, now 12: one with too little", async () => {
+      const w = await worlds.world(TO_12);
+      await w.pending(0.1);
+      await w.pending(2.4);
+      await w.repack();
+      await w.merge();
+      await settled(w, { tax: 4.8 });
+    });
+  });
+
   describe("a fold is a new quantity", () => {
     const rate = { ...A, tax: { rate: 0.035 } };
     it.each<[string, number, number]>([
