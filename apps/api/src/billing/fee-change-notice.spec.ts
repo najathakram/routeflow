@@ -44,6 +44,20 @@ describe("feeChangeEmail (AUTOPAY-1 PR-A4, the words)", () => {
     );
   });
 
+  it("W-3090 a coupon counts that day: the price before it, never what the card is charged", () => {
+    const t = feeChangeEmail({
+      ...base,
+      interval: "month",
+      prorated: false,
+      onDay: "May 1, 2027",
+      coupon: true,
+    });
+    expect(t.text).toContain(
+      "Your monthly price changes from $99.00 to $129.00 on May 1, 2027. That is the price before your coupon.",
+    );
+    expect(t.text).not.toContain("charged the new price automatically");
+  });
+
   it("every figure is escaped into the html, never raw", () => {
     const t = feeChangeEmail({
       ...base,
@@ -79,6 +93,7 @@ function makeService(o: { admins?: { email: string; username: string | null }[] 
       ),
     },
     tenant: { findUnique: jest.fn().mockResolvedValue({ name: "Acme Foods", slug: "acme" }) },
+    tenantSubscription: { findUnique: jest.fn().mockResolvedValue(null) },
     tenantConfig: {
       findUnique: jest.fn().mockResolvedValue({ timezone: "America/Los_Angeles" }),
     },

@@ -33,6 +33,7 @@ import {
   planNoticeClaim,
   planNoticeEmail,
 } from "./payment-due-notice";
+import { couponCountsOn } from "./coupon-unbilled";
 import { feeChangeEmail, planKeptEmail } from "./fee-change-notice";
 import { PAY_REQUEST_MILESTONE } from "./pay-request";
 import { formatInZone } from "./subscription-billing-extras";
@@ -278,6 +279,12 @@ export class BillingNotificationService {
     return accepted;
   }
 
+  /** W-3090: a price mail names the plan's price; with a coupon on `day` (left out: the renewal) the card pays less. */
+  private async hasCouponOn(tenantId: string, day: Date | string | null): Promise<boolean> {
+    const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
+    return couponCountsOn(sub, new Date(day ?? sub?.periodEnd ?? Date.now()));
+  }
+
   /**
    * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
    * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
@@ -290,6 +297,7 @@ export class BillingNotificationService {
     const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
+    const coupon = await this.hasCouponOn(tenantId, facts.onDay);
     return this.sendIfClaimed(
       tenantId,
       "FEE_CHANGED",
@@ -302,6 +310,7 @@ export class BillingNotificationService {
           interval: facts.interval,
           prorated: facts.prorated,
           onDay,
+          coupon,
         }),
       () => this.claimAndFreeMoves(tenantId, "FEE_CHANGED", key),
     );
@@ -327,15 +336,14 @@ export class BillingNotificationService {
       planName: string;
       price: number;
       yearly: boolean;
-      /** a coupon covers everything: the price is the one without it */
-      coupon: boolean;
       from: Date;
     },
   ): Promise<RfInvoiceDeliveryResult> {
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const day = formatInZone(facts.from, zone, { month: "long", day: "numeric" });
     const price = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
-    const line = `You keep ${facts.planName}. From ${day} it is ${price}${facts.coupon ? " before your coupon" : ""}.`;
+    const coupon = await this.hasCouponOn(tenantId, facts.from);
+    const line = `You keep ${facts.planName}. From ${day} it is ${price}${coupon ? " before your coupon" : ""}.`;
     const key = facts.version.toISOString();
     return this.sendIfClaimed(
       tenantId,

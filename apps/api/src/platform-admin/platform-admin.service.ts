@@ -36,6 +36,7 @@ import {
   type RecentActivation,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
+import { planMoveFee, priceTold } from "../billing/plan-move-notice";
 import {
   finishCardBillingEnd,
   openCardBillingEndTx,
@@ -1050,50 +1051,24 @@ export class PlatformAdminService {
 
   /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
   async updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    let feeChange: FeeChangeFacts | null = null;
-    // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
-    const saved = await underTenantPriceLock(id, async () => {
-      const mailed = await this.ownMoveDue(id).catch(() => null); // only a mail reads it: never stops the save
-      const res = await this.updatePlanLocked(id, dto, adminId).finally(() =>
+    const deps = { prisma: this.prisma, pricing: this.platformPricingService };
+    // only a mail reads the prices: a failed read never stops the save
+    const unread = (e: Error) => {
+      this.logger.warn(`Plan change for tenant ${id}: no price mail: ${e.message}`);
+      return null;
+    };
+    const { saved, feeChange } = await underTenantPriceLock(id, async () => {
+      const told = await priceTold(deps, id).catch(unread);
+      const sent = { prorated: false };
+      // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
+      const saved = await this.updatePlanLocked(id, dto, adminId, sent).finally(() =>
         this.scheduledPrice?.applyDueLocked(id),
       );
-      if (mailed) {
-        const due = await this.platformPricingService.priceAt(id, mailed.onDay).catch(() => null);
-        if (due && due.monthly !== mailed.oldAmount)
-          feeChange = {
-            ...mailed,
-            newAmount: due.monthly,
-            prorated: mailed.prorated && "proratedNow" in res && !!res.proratedNow,
-          };
-      }
-      return res;
+      const feeChange = told && (await planMoveFee(deps, id, told, sent.prorated).catch(unread));
+      return { saved, feeChange };
     });
     await this.sendFeeChange(id, feeChange);
     return saved;
-  }
-
-  /** W-3058: what the coming renewal costs a card payer that scheduled a move itself for that day (it was told a price); else null. */
-  private async ownMoveDue(id: string) {
-    const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId: id } });
-    if (!sub?.stripeSubId || !sub.periodEnd || billingIntervalOf(sub) !== "month") return null;
-    const scheduled = await this.prisma.billingEvent.findMany({
-      where: {
-        tenantId: id,
-        type: BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED,
-        payload: { path: ["effectiveAt"], equals: sub.periodEnd.toISOString() },
-      },
-    });
-    if (!scheduled.some((e) => !(e.payload as { platformAdmin?: boolean }).platformAdmin))
-      return null;
-    // a move it undid was followed by a mail with its own plan's price, so that one counts
-    const due = await this.platformPricingService.priceAt(id, sub.periodEnd);
-    return {
-      version: sub.updatedAt,
-      oldAmount: due.monthly,
-      interval: "month" as const,
-      prorated: !sub.downgradeToPlanKey, // when the save is an upgrade: it starts today
-      onDay: sub.periodEnd,
-    };
   }
 
   /** The scheduled move due at the coming renewal, at its own price. Stripe never moves a yearly card, so none there. */
@@ -1132,7 +1107,13 @@ export class PlatformAdminService {
       await this.scheduledPrice?.restoreBeforeRescheduleLocked(id, sub.downgradeToPlanKey);
   }
 
-  private async updatePlanLocked(id: string, dto: UpdateTenantPlanDto, adminId: string | null) {
+  private async updatePlanLocked(
+    id: string,
+    dto: UpdateTenantPlanDto,
+    adminId: string | null,
+    /** Filled in here: did Stripe get a part-month difference? */
+    sent: { prorated: boolean },
+  ) {
     // SA-140: class/deletedAt added so wasPaying/isPaying below can use the shared isPayingRow
     // predicate — this select previously fetched only status, silently missing the two other
     // conditions payingWhere/isPayingRow require (a real, previously undetected gap: an admin
@@ -1421,6 +1402,7 @@ export class PlatformAdminService {
       { prisma: this.prisma, stripe: this.stripe, logger: this.logger },
       fromKey === targetPlanKey ? { ...flowArgs, stripeSubId: null } : flowArgs,
     );
+    sent.prorated = flow.ctx.pushed && flow.ctx.proration === "create_prorations";
     const written = this.prisma.$transaction(async (tx) => {
       await this.planTransition.onPlanChange(tx, transition, preparedTransition);
       // Hook FIRST (house lock order: snapshot/config rows before tenant rows, as upgrade() does).

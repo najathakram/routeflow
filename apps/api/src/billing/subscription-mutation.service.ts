@@ -2366,7 +2366,6 @@ export class SubscriptionMutationService {
           planName: view.planName,
           price,
           yearly,
-          coupon: saved.couponFull,
           from: saved.periodEnd,
         })
         .catch((e) => this.logger.warn(`plan kept mail, tenant ${tenantId}: ${e.message}`));

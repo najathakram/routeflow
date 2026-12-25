@@ -30,6 +30,15 @@ export interface CouponState {
 /** Nothing applies: every column at its reset value. */
 export const NO_COUPON: CouponState = { full: false, couponId: null, endsAt: null };
 
+/** W-3090: does the stored coupon still lower the bill of `day`? Its end is the first moment it no longer counts. */
+export const couponCountsOn = (
+  row: { couponFull: boolean; couponId: string | null; couponEndsAt: Date | null } | null,
+  day: Date,
+): boolean =>
+  !!row &&
+  (row.couponFull || row.couponId != null) &&
+  (row.couponEndsAt == null || row.couponEndsAt > day);
+
 const sumAmounts = (list: unknown): number =>
   Array.isArray(list)
     ? list.reduce(

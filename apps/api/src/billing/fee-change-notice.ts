@@ -17,6 +17,8 @@ export interface FeeChangeEmailInput {
   /** Stripe sent `create_prorations`: the change applies today, with a part-month difference. */
   prorated: boolean;
   onDay: string | null;
+  /** W-3090: a coupon still counts on the day the new price is charged, so the card pays less than `newAmount`. */
+  coupon?: boolean;
 }
 
 export const FEE_CHANGE_SUBJECT = `Your ${BRAND.name} price is changing`;
@@ -25,9 +27,17 @@ export function feeChangeEmail(p: FeeChangeEmailInput): BillingEmailTemplate {
   const price = p.interval === "year" ? "yearly price" : "monthly price";
   const from = usd(toCents(p.oldAmount));
   const to = usd(toCents(p.newAmount));
+  const beforeCoupon = " That is the price before your coupon.";
   const lines: NoticeLine[] = p.prorated
     ? [
-        [`Your ${price} changes today from `, { b: from }, " to ", { b: to }, "."],
+        [
+          `Your ${price} changes today from `,
+          { b: from },
+          " to ",
+          { b: to },
+          ".",
+          p.coupon ? beforeCoupon : "",
+        ],
         "Your next invoice includes a part-month difference.",
       ]
     : [
@@ -37,7 +47,7 @@ export function feeChangeEmail(p: FeeChangeEmailInput): BillingEmailTemplate {
           " to ",
           { b: to },
           ...(p.onDay ? [" on ", { b: p.onDay }, "."] : [" from your next bill."]),
-          " Your card is charged the new price automatically.",
+          p.coupon ? beforeCoupon : " Your card is charged the new price automatically.",
         ],
       ];
   return routeflowNotice({

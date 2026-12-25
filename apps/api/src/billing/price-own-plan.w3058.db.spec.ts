@@ -1065,6 +1065,8 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           );
         const keeps = (name: string, price: string) =>
           `You keep ${name}. From February 1 it is ${price}.`;
+        const CHARGED = "Your card is charged the new price automatically.";
+        const BEFORE_COUPON = "That is the price before your coupon.";
         const nextCharge = async (id: string) =>
           (await extras.read(id, await row(id))).nextCharge?.amount;
         const adminReads = async (id: string) => ((await admin.getTenantPricing(id)) as any).moves;
@@ -1088,12 +1090,12 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
         });
 
-        it("$100 kept for Growth, the platform admin schedules Starter, Scale's first price: Starter at $99, no mail", async () => {
+        it("$100 kept for Growth, the platform admin schedules Starter, Scale's first price: Starter at $99, mailed once", async () => {
           const { id, card } = await paying();
           await api.upgrade(user(id), { planKey: "SCALE" } as any);
           await adminMoves(id, "STARTER");
           await save(id, { monthly: 400, annual: null, planKey: "SCALE" });
-          expect(priceMails()).toEqual([]);
+          expect(priceMails()).toEqual([says(SCALE, STARTER)]);
           await renew();
           expect(await pays(id, card)).toEqual(all("STARTER", STARTER));
         });
@@ -1212,6 +1214,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           await coupon(true);
           await adminMoves(id, "GROWTH");
           expect(priceMails()).toEqual([says(GROWTH, 400)]);
+          expect(priceMails()[0]).toContain(BEFORE_COUPON);
           await coupon(false);
           await renew();
           expect(await pays(id, card)).toEqual(all("GROWTH", 400));
@@ -1442,6 +1445,298 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
           await scheduled.applyDue();
           expect([await nextCharge(id), billedCents(card)]).toEqual([4200, 420000]);
+        });
+
+        describe("W-3090: the back office moves the plan of a business that made no move itself", () => {
+          const later = (day: number) =>
+            jest.setSystemTime(new Date(`2027-01-${String(day).padStart(2, "0")}T15:00:00.000Z`));
+          const today = (from: number, to: number) =>
+            expect.stringMatching(
+              new RegExp(
+                `changes today from \\$${from}\\.00 to \\$${to}\\.00\\.\\s+Your next invoice includes a part-month`,
+              ),
+            );
+          const patch = (id: string, data: Record<string, unknown>) =>
+            prisma.tenantSubscription.update({ where: { tenantId: id }, data });
+
+          it("scheduled, saved again, altered, cleared: one true mail for each change", async () => {
+            const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            await adminMoves(id, "GROWTH");
+            expect(priceMails()).toEqual([says(SCALE, GROWTH)]);
+            expect(priceMails()[0]).toContain(CHARGED);
+            later(6);
+            await adminMoves(id, "GROWTH");
+            expect(priceMails()).toHaveLength(1);
+            later(7);
+            await adminMoves(id, "STARTER");
+            later(8);
+            await adminMoves(id, "SCALE");
+            later(9);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([
+              says(SCALE, GROWTH),
+              says(GROWTH, STARTER),
+              says(STARTER, SCALE),
+            ]);
+            await renew();
+            expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+          });
+
+          it("moved up at once, saved twice, and back: today with a part-month difference, then February 1", async () => {
+            const { id, card } = await paying({ monthly: null }, GROWTH);
+            await adminMoves(id, "SCALE");
+            later(6);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([today(GROWTH, SCALE)]);
+            later(7);
+            await adminMoves(id, "GROWTH");
+            expect(priceMails()).toEqual([today(GROWTH, SCALE), says(SCALE, GROWTH)]);
+            await renew();
+            expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
+          });
+
+          it("the special price goes along, now or on the day: no mail", async () => {
+            const { id } = await paying();
+            await adminMoves(id, "SCALE");
+            later(6);
+            await adminMoves(id, "STARTER");
+            expect(priceMails()).toEqual([]);
+          });
+
+          it("moved up at once while its own move to Starter waits: today from $249, as Stripe is told", async () => {
+            const { id, card } = await paying({ monthly: null }, GROWTH);
+            await moves(id, "STARTER", STARTER);
+            later(6);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([today(GROWTH, SCALE)]);
+            const sent = card.fake.updateSubscription.mock.calls.at(-1)?.[1];
+            expect(sent.proration_behavior).toBe("create_prorations");
+            await renew();
+            expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+          });
+
+          it("the same, and its $240 goes along: it was told $99, so February 1 is mailed", async () => {
+            const { id, card } = await paying({ monthly: 240 }, 240);
+            await moves(id, "STARTER", STARTER);
+            later(6);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([says(STARTER, 240)]);
+            await renew();
+            expect(await pays(id, card)).toEqual(all("SCALE", 240));
+          });
+
+          it("past due at Stripe: nothing is prorated, so the mail says February 1", async () => {
+            const { id, card } = await paying({ monthly: null }, GROWTH);
+            card.fake.state.status = "past_due";
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([says(GROWTH, SCALE)]);
+            expect(card.fake.updateSubscription.mock.calls.at(-1)?.[1].proration_behavior).toBe(
+              "none",
+            );
+          });
+
+          it("a card saved in the free days: the first charge of January 1 is the one that changes", async () => {
+            const id = await business({ monthly: null });
+            await pay(await openPage(id));
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([
+              expect.stringContaining("from $249.00 to $499.00 on January 1, 2027"),
+            ]);
+          });
+
+          it.each([
+            ["pays by hand", { externalPayment: true }],
+            ["has no card", { stripeSubId: null }],
+          ])("it %s: no mail, now or on the day", async (_n, how) => {
+            const { id } = await paying({ monthly: null }, GROWTH);
+            await patch(id, how);
+            await adminMoves(id, "STARTER");
+            later(6);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([]);
+          });
+
+          it("a trial without a card: no mail", async () => {
+            const id = await business({ monthly: null });
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([]);
+          });
+
+          it("billed by the year: a scheduled move changes no charge, a move at once names the yearly price", async () => {
+            const { id, card } = await paying({ monthly: null }, GROWTH);
+            await patch(id, { cycle: "ANNUAL", billingInterval: "year" });
+            const price = { unit_amount: GROWTH * 1000, recurring: { interval: "year" } };
+            Object.assign(card.fake.state.items[0].price, price);
+            await adminMoves(id, "STARTER");
+            expect(priceMails()).toEqual([]);
+            later(6);
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([
+              expect.stringContaining(
+                "Your yearly price changes today from $2,490.00 to $4,990.00.",
+              ),
+            ]);
+            expect(billedCents(card)).toBe(SCALE * 1000);
+          });
+
+          describe("a move the platform admin scheduled before this change, never mailed", () => {
+            const unmailed = async () => {
+              const made = await paying({ plan: "SCALE", monthly: null }, SCALE);
+              await adminMoves(made.id, "GROWTH");
+              await prisma.billingNotificationLog.deleteMany({
+                where: { tenantId: made.id, milestone: "FEE_CHANGED" },
+              });
+              mails.length = 0;
+              later(6);
+              return made;
+            };
+            it.each<[string, string, unknown[]]>([
+              ["cleared: it never heard of another price, no mail", "SCALE", []],
+              ["altered: from the price it pays", "STARTER", [says(SCALE, STARTER)]],
+              ["saved again: told now", "GROWTH", [says(SCALE, GROWTH)]],
+            ])("%s", async (_n, plan, told) => {
+              const { id } = await unmailed();
+              await adminMoves(id, plan);
+              expect(priceMails()).toEqual(told);
+              later(7);
+              await adminMoves(id, plan);
+              expect(priceMails()).toHaveLength(told.length);
+            });
+          });
+
+          it("its own plan saved again after the list price rose: the card is sent nothing, no mail", async () => {
+            const { id, card } = await paying({ monthly: null }, GROWTH);
+            const where = { planVersionId: createdCatalogId, planKey: "GROWTH" };
+            const old = await prisma.planVersion.create({
+              data: { version: 900000 + Math.floor(Math.random() * 1e8), status: "SUPERSEDED" },
+            });
+            const def = await prisma.planDefinition.findFirstOrThrow({ where });
+            const { id: _id, ...rest } = def as any;
+            await prisma.planDefinition.create({
+              data: { ...rest, planVersionId: old.id, monthlyPrice: 199 },
+            });
+            await patch(id, { planVersionId: old.id });
+            const sent = card.fake.updateSubscription.mock.calls.length;
+            await adminMoves(id, "GROWTH");
+            await dropPublishedCatalog(prisma, old.id); // the save moved it to the list on sale
+            expect(card.fake.updateSubscription.mock.calls).toHaveLength(sent);
+            expect(priceMails()).toEqual([]);
+          });
+
+          it("the mail fails: the move is saved all the same", async () => {
+            const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            const failing = jest
+              .spyOn(BillingNotificationService.prototype, "notifyFeeChanged")
+              .mockRejectedValueOnce(new Error("mail down"));
+            await adminMoves(id, "GROWTH");
+            expect(failing).toHaveBeenCalledTimes(1);
+            failing.mockRestore();
+            expect((await row(id)).downgradeToPlanKey).toBe("GROWTH");
+          });
+
+          // Stripe's figures of 12-25: the 50% business is charged $210, the 100% one $0, the ended one $100.
+          it.each<[string, Record<string, unknown>, boolean]>([
+            ["50%, no end", { couponId: "half" }, true],
+            ["100%, no end", { couponId: "full", couponFull: true }, true],
+            ["on the items only", { couponFull: true }, true],
+            [
+              "ends after the day",
+              { couponId: "half", couponEndsAt: "2027-03-01T00:00:00Z" },
+              true,
+            ],
+            [
+              "100%, ends before the day",
+              { couponId: "full", couponFull: true, couponEndsAt: "2027-01-31T00:00:00Z" },
+              false,
+            ],
+            [
+              "ends as the day starts",
+              { couponId: "half", couponEndsAt: "2027-02-01T12:00:00Z" },
+              false,
+            ],
+          ])(
+            "a coupon (%s): the take-over mail and the keep mail are true",
+            async (_n, coupon, counts) => {
+              const { id } = await paying({ plan: "SCALE", monthly: 420 }, 420);
+              await moves(id, "GROWTH", GROWTH);
+              const end = coupon.couponEndsAt && new Date(coupon.couponEndsAt as string);
+              await patch(id, { ...coupon, ...(end ? { couponEndsAt: end } : {}) });
+              await adminMoves(id, "GROWTH");
+              expect(priceMails()).toEqual([says(GROWTH, 420)]);
+              expect(priceMails()[0]).toContain(counts ? BEFORE_COUPON : CHARGED);
+              expect(priceMails()[0]).not.toContain(counts ? CHARGED : BEFORE_COUPON);
+              await api.resume(user(id));
+              expect(keptMails()).toEqual([
+                keeps("Scale", `$420.00 a month${counts ? " before your coupon" : ""}`),
+              ]);
+            },
+          );
+
+          it("a coupon and a move at once: the price before the coupon, and the part-month difference", async () => {
+            const { id } = await paying({ monthly: null }, GROWTH);
+            await patch(id, { couponId: "half" });
+            await adminMoves(id, "SCALE");
+            expect(priceMails()).toEqual([
+              expect.stringMatching(
+                /changes today from \$249\.00 to \$499\.00\. That is the price before your coupon\.\s+Your next invoice includes a part-month/,
+              ),
+            ]);
+          });
+
+          it("any 1 to 4 actions of both sides: the last price told is the one of February 1", async () => {
+            let seed = 3090;
+            const pickOf = <T>(list: T[]): T => {
+              seed = (seed * 1103515245 + 12345) % 2147483648;
+              return list[Math.floor((seed / 2147483648) * list.length)];
+            };
+            const plans = ["STARTER", "GROWTH", "ALL_IN", "SCALE"];
+            for (let round = 0; round < 40; round += 1) {
+              jest.setSystemTime(new Date(NOW));
+              const special = pickOf([null, 240]);
+              const { id, card } = await paying({ monthly: special }, special ?? GROWTH);
+              mails.length = 0;
+              let told = special ?? GROWTH;
+              const done: string[] = [];
+              const actions = 1 + pickOf([0, 1, 2, 3]);
+              for (let n = 0; n < actions; n += 1) {
+                later(6 + n);
+                const sub = await row(id);
+                const rank = plans.indexOf(sub.planKey);
+                const act = pickOf(["admin", "admin", "price", "own", "keep"]);
+                const plan = pickOf(plans);
+                done.push(`${act} ${plan}`);
+                const before = mails.length;
+                if (act === "admin") await adminMoves(id, plan);
+                else if (act === "price")
+                  await save(id, {
+                    monthly: pickOf([150, 310]),
+                    annual: null,
+                    planKey: sub.planKey,
+                  });
+                else if (act === "keep") await api.resume(user(id));
+                else if (plans.indexOf(plan) < rank)
+                  await api.downgrade(user(id), { targetPlanKey: plan } as any);
+                else if (plans.indexOf(plan) > rank) {
+                  await api.upgrade(user(id), { planKey: plan } as any);
+                  told = (await pricing.resolveTenantPricing(id)).monthly; // its own page said so
+                }
+                for (const m of mails.slice(before)) {
+                  const figure = m.text.match(
+                    /(?: to |it is | is )\$([\d,.]+\d)(?: on | a month|\.)/,
+                  );
+                  if (figure) told = Number(figure[1].replace(",", ""));
+                }
+                const due = await pricing.priceAt(id, new Date("2027-02-01T12:00:00.000Z"));
+                expect({ done, special, told }).toEqual({ done, special, told: due.monthly });
+              }
+              await renew();
+              expect({ done, special, card: billedCents(card) / 100 }).toEqual({
+                done,
+                special,
+                card: told,
+              });
+            }
+          }, 240_000);
         });
       });
     });
