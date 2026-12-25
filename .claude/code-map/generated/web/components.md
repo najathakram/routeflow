@@ -43,6 +43,7 @@
 - `apps/web/components/HiddenCost.tsx`: `HiddenCost()`
 - `apps/web/components/InlineCreateProductModal.tsx`: `type FormDraft`, `NEW_ITEM_PRICE_CHECK`, `SELL_PRICE_LABEL`, `InlineCreateProductModal({…})`
 - `apps/web/components/InlineCreateSupplierModal.tsx`: `InlineCreateSupplierModal({…})`
+- `apps/web/components/InnerWindow.tsx`: `InnerWindow({…})`
 - `apps/web/components/InvoiceAccountRows.tsx`: `InvoiceAccountRows({…})`
 - `apps/web/components/InvoiceDisplayRows.tsx`: `type InvoiceDisplayComponents`, `displayQtyText(qty, unitLabel)`, `InvoiceDisplayRows({…})`
 - `apps/web/components/InvoiceRevisionMarks.tsx`: `InvoiceRevisionMarks({…})`, `TenantInvoiceRevisionMarks({…})`
