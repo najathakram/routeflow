@@ -7,6 +7,7 @@ import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
@@ -41,6 +42,13 @@ function subCentPrice(raw: string | undefined): number | null {
   if (raw == null || raw.trim() === "") return null;
   const n = Number(raw);
   return Number.isFinite(n) && !isWholeCents(n) ? n : null;
+}
+
+/** W-3064: a month before the business's today, the bulk scope's first "from" date. */
+function monthAgo(zone: string | undefined): string {
+  const d = new Date(`${tenantTodayIso(zone)}T00:00:00.000Z`);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -98,11 +106,9 @@ export function AdjustPricesPanel({
   );
   const [prices, setPrices] = React.useState<Record<string, string>>(opened);
   const [scope, setScope] = React.useState<"SINGLE" | "ALL_CUSTOMER_SINCE">("SINGLE");
-  const [sinceDate, setSinceDate] = React.useState(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().slice(0, 10);
-  });
+  const zone = useTenantTimeZone();
+  const [sinceDate, setSinceDate] = React.useState(() => monthAgo(zone));
+  useResyncOnZone(zone, monthAgo, sinceDate, setSinceDate);
 
   const [failure, setFailure] = React.useState<PriceAdjustmentFailure | null>(null);
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);

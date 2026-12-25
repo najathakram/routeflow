@@ -218,6 +218,7 @@ import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
+import { tenantCalendarDayStart } from "./paid-window-bounds";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
 import {
@@ -4061,7 +4062,7 @@ export class InvoicesService {
       localPriceMap: Map<string, number>,
       onCommitted?: () => void, // bulk: the tx committed (SA-651 MED-1), before the post-commit syncs
     ) => {
-      const auditLine = `[${new Date().toLocaleDateString()} — Price adjusted by operator]`;
+      const auditLine = `[${new Date().toLocaleDateString("en-US", { timeZone: tz ?? "UTC" })} — Price adjusted by operator]`;
       // B297 PR5 (D4a): a price change moves money on every adjusted line, so it is refused (409
       // FILED_PERIOD_LOCKED) when the invoice's regulated SALE rows sit in a LOCKED filing period.
       await assertSalesNotLockedForEdit(this.prisma.forTenant(), {
@@ -4146,7 +4147,8 @@ export class InvoicesService {
       const targetInvoices = await this.prisma.forTenant().invoice.findMany({
         where: {
           customerId: invoice.customerId,
-          createdAt: { gte: new Date(dto.sinceDate) },
+          // W-3064: from that day's midnight in the business's zone, not UTC's
+          createdAt: { gte: tenantCalendarDayStart(new Date(dto.sinceDate).toISOString(), tz) },
           status: {
             notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
           },
