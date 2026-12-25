@@ -53,7 +53,17 @@ describe("tenantTodayIso / tenantDateOf (SA-943)", () => {
   it("the edit box shows a 21:00 CDT payment on 10-21 as 2026-10-21, not the UTC 10-22", () => {
     expect(tenantDateOf("2026-10-22T02:00:00.000Z", CHI)).toBe("2026-10-21");
     expect(tenantDateOf(null, CHI)).toBe("");
-    expect(tenantDateOf("2026-12-01T00:00:00.000Z", CHI)).toBe("2026-12-01"); // W-3064: a typed day
+  });
+
+  // The server's half, on the same rows: apps/api/src/common/paid-instant.spec.ts
+  it.each([
+    ["2026-12-01T00:00:00.000Z", "2026-12-01", "2026-12-01"], // a day stored at midnight UTC
+    ["2026-12-01T12:00:00.000Z", "2026-12-01", "2026-12-01"], // noon UTC
+    ["2026-12-01T02:00:00.000Z", "2026-11-30", "2026-12-01"], // 8 PM in Chicago
+    ["2026-11-30T22:00:00.000Z", "2026-11-30", "2026-12-01"], // 9 AM in Sydney
+  ])("W-3064: the edit box shows %s as %s in Chicago and %s in Sydney", (at, chicago, sydney) => {
+    expect(tenantDateOf(at, CHI)).toBe(chicago);
+    expect(tenantDateOf(at, "Australia/Sydney")).toBe(sydney);
   });
 });
 
