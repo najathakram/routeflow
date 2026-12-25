@@ -294,6 +294,7 @@
 - `apps/web/lib/ship-with-tracking.ts`: `interface ShipWithTrackingValues`, `shipWithTracking(deps, values)`
 - `apps/web/lib/shipment-display.ts`: `shipmentListShippedAt(inv)`
 - `apps/web/lib/shipping.ts`: `interface CarrierOption`, `CARRIERS`, `normalizeCarrier(carrier?)`, `getTrackingUrl(carrier?, trackingNumber?)`, `carrierLabel(carrier?)`
+- `apps/web/lib/short-name-list.ts`: `shortNameList(names, unnamed)`
 - `apps/web/lib/site-raw-path.ts`: `type SitePathClass`, `classifySitePath(rawPath)`
 - `apps/web/lib/socket.ts`: `interface SocketAuthRecovery`, `isJwtExpired(token, nowMs)`, `connectSocket(token, recovery?)`, `disconnectSocket()`
 - `apps/web/lib/split-invoice-line.ts`: `interface SplitInvoiceLine`, `interface SplitSourceLine`, `toSplitInvoiceLine(li, productName)`, `previewSplitLineTotal(line, billQty)`
