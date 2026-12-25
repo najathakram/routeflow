@@ -2525,7 +2525,11 @@ describe("BillingService.syncStripeSubscriptionPrice", () => {
     $queryRaw: jest.Mock;
   };
   let stripe: { getSubscription: jest.Mock; updateSubscription: jest.Mock; isConfigured: boolean };
-  let pricing: { checkoutPriceData: jest.Mock; resolveTenantPricing: jest.Mock };
+  let pricing: {
+    checkoutPriceData: jest.Mock;
+    scheduledPrice: jest.Mock;
+    resolveTenantPricing: jest.Mock;
+  };
   let events: { emit: jest.Mock };
 
   beforeEach(async () => {
