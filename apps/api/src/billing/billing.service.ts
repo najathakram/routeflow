@@ -347,7 +347,7 @@ export interface OfferConfirm {
   /** W-2917 P3, a trial's card only: dollars taken today (0 = nothing) and the month they pay ("January 2027"). */
   chargesToday?: number;
   chargesTodayFor?: string | null;
-  /** W-3091: set when the card line is a scheduled move's: that plan, and the day the bills change to it. */
+  /** W-3091: set when the card line is a scheduled move's: that plan, and the day it moves. */
   move?: { planName: string; at: Date };
 }
 

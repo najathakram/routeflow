@@ -273,6 +273,12 @@ describe("Ask to Pay", () => {
       "RouteFlow is asking Acme Foods to pay for its plan. You're on Growth until February 1, 2027. After that, Starter at $99.00 a month.",
     ],
     [
+      "in the middle of a month: the business's own day",
+      "2027-01-16T03:00:00Z",
+      "Growth until January 15, 2027. After that, Starter",
+      "You're on Growth until January 15, 2027. After that, Starter at $99.00 a month.",
+    ],
+    [
       "due, not carried out yet: the new plan alone",
       "2026-12-26T06:00:00Z",
       "Starter",
