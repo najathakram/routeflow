@@ -475,6 +475,41 @@ describe("W-2977: a draft's save answer is lost", () => {
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Beta"));
   }
+  it.each([
+    ["no answer", undefined],
+    ["a 500", 500],
+    ["a 408", 408],
+  ])("%s, then our own save reads as stale: never 'someone else'", async (_n, code) => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValueOnce(fail(code)).mockRejectedValueOnce(stale());
+    await press(user, SAVE);
+    await waitFor(() => expect(said(LOST)).toHaveLength(1));
+    await press(user, SAVE);
+    await waitFor(() => expect(said(STALE)).toHaveLength(1));
+    expect(app).not.toHaveBeenCalled(); // one message, not two
+    expect(JSON.stringify(toasts())).not.toContain("Someone else");
+    expect(screen.getByDisplayValue("Widget")).toBeInTheDocument();
+    const opened = jest.spyOn(window, "open").mockReturnValue(null);
+    said(STALE)[0].action.onClick();
+    expect(opened).toHaveBeenCalledWith("/invoices/inv-1", "_blank", "noopener");
+    opened.mockRestore();
+  });
+
+  it.each([
+    [/^preview$/i, "Couldn't build preview"],
+    [/^download$/i, "Couldn't generate PDF"],
+  ])("%s: the draft save inside it loses its answer", async (button, title) => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValueOnce(fail()).mockRejectedValueOnce(stale());
+    await press(user, button);
+    await waitFor(() => expect(said(title)).toHaveLength(1));
+    expect(said(title)[0].description).toBe(LOST);
+    await press(user, button);
+    await waitFor(() => expect(said(title)).toHaveLength(2));
+    expect(said(title)[1].description).toBe(STALE);
+    expect(app).not.toHaveBeenCalled();
+  });
+
   it("a new draft forgets the lost save of the one before", async () => {
     const user = await draftOpen();
     mockPatch.mockRejectedValueOnce(fail());
