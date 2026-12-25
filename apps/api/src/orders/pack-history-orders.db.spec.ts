@@ -219,6 +219,56 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
     );
   });
 
+  describe("a count-only line of 2 packs of 24, saved through the API: 48 leave and 48 come back", () => {
+    const ways: Record<string, (o: { id: string }, lineId: string) => Promise<unknown>> = {
+      cancel: (o) => cancel(o),
+      delete: (o) => remove(o),
+      "line removal": (o, id) => edit(o as Order, { items: [{ action: "CANCEL", id }] }),
+      "left off a full save": async (o, id) => {
+        const items = (await lines(o))
+          .filter((l) => l.id !== id)
+          .map((l) => ({
+            id: l.id,
+            productId: l.productId!,
+            qty: Number(l.qty),
+            unitPrice: String(l.unitPrice),
+          }));
+        await edit(o as Order, { replaceAll: true, items });
+      },
+      "a count of 1": (o, id) => edit(o as Order, { items: [{ id, qty: 1 }] }),
+    };
+    // a full save beside a box line of the old pack asks for that line's pack first, on master too
+    const besides = (way: string) => (way === "left off a full save" ? [false] : [false, true]);
+    it.each(
+      Object.keys(ways).flatMap((way) =>
+        [12, 48, 1, null].flatMap((to) => besides(way).map((box) => [way, to, box] as const)),
+      ),
+    )(
+      "%s, the pack now %s, beside a box line: %s",
+      async (way, to, besideBox) => {
+        const p = await product(24, 1000);
+        const other = { productId: await product(null, 1000), qty: 1, unitPrice: 5 };
+        const box = { productId: p, boxes: 1, pieces: 0, unitPrice: 60 };
+        const items = [{ productId: p, qty: 2, unitPrice: 60 }, other, ...(besideBox ? [box] : [])];
+        const made: any = await w.inTenant(() =>
+          w.orders.create({ customerId: w.customerId, items } as any, w.jwt),
+        );
+        const saved = await lines(made);
+        const plain = saved.find((l) => l.productId === p && l.boxes == null)!;
+        expect([Number(plain.qty), plain.unitsPerBox]).toEqual([2, null]);
+        const boxPcs = besideBox ? 24 : 0;
+        expect(await w.stockOf(p)).toBe(1000 - 48 - boxPcs);
+        await setPack(p, to);
+        await ways[way](made, plain.id);
+        const whole = way === "cancel" || way === "delete";
+        const still = whole ? 0 : boxPcs + (way === "a count of 1" ? 24 : 0);
+        expect(await w.stockOf(p)).toBe(1000 - still); // master with 12, cancel: 976
+        await expectLedgerConsistent(w.tenantId, [p]);
+      },
+      60_000,
+    );
+  });
+
   it("every door that changes a pack leaves the line its size: import, setup, family grid", async () => {
     const parent = await w.prisma.product.create({
       data: {
