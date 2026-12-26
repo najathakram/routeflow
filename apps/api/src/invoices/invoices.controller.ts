@@ -230,7 +230,9 @@ export class InvoicesController {
     return this.invoicesService.findOne(id, user);
   }
 
-  @Patch(":id") async update(
+  @RequirePermission("FINANCE", "ORDERS") // W-2915: a sent invoice is changed from its order too
+  @Patch(":id")
+  async update(
     @Param("id") id: string,
     @Body() dto: UpdateInvoiceDto,
     @CurrentUser() user: JwtPayload,
@@ -244,6 +246,7 @@ export class InvoicesController {
   }
 
   /** IF-2p: the read-only "What changes" step for the same body as `PATCH :id` (writes nothing). */
+  @RequirePermission("FINANCE", "ORDERS")
   @Post(":id/edit-preview")
   @HttpCode(HttpStatus.OK)
   editPreview(
@@ -350,6 +353,7 @@ export class InvoicesController {
   }
 
   /** W-1850: moves a DRAFT, order-less invoice to another customer (the one writer of a changed customer). */
+  @RequirePermission("FINANCE", "ORDERS")
   @Post(":id/change-customer")
   @Roles(UserRole.OPERATOR)
   changeCustomer(

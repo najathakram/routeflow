@@ -220,6 +220,7 @@ describe("invoice page: order words for an invoice-first business", () => {
       payments: [{ id: "p1", amount: "107.00", method: "CASH", status: "PAID" }],
       orderId,
       voidSaleOffered: invoiceLed && !!orderId,
+      editBlocked: { reason: "NOT_ADMIN" }, // W-2915: staff with "Change sent invoices" switched off
       ...(orderId ? {} : { orderNumber: undefined, order: null }),
     });
     await settled(await show());
@@ -228,7 +229,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(within(sheet).queryByRole("button", { name: "Reopen invoice" }) !== null).toBe(shown);
     // the sentence never says to reopen when nothing here can; staff on a sale's paid invoice are sent to an admin (W-2616)
     expect(/reopen the invoice/.test(sheet.textContent ?? "")).toBe(shown);
-    expect(/Ask an admin to change the customer/.test(sheet.textContent ?? "")).toBe(!shown);
+    expect(/You can't change sent invoices/.test(sheet.textContent ?? "")).toBe(!shown);
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await openMenu();

@@ -187,7 +187,7 @@ export function ChangeCustomerDialog({
     | "sentAt"
     | "voidSaleOffered"
   >;
-  /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
+  /** W-1909 PR-3 / W-2915: who may edit sent invoices moves a SENT, unpaid one in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
   /** W-1913 PR-B: the invoice's order sits on a delivery stop; that move records a reason (the server asks for it). */
   routed?: boolean;
@@ -823,15 +823,18 @@ export function ChangeCustomerAction({
   const [open, setOpen] = React.useState(false);
   /** Revert to draft was chosen from this dialog: reopen it once the invoice reads DRAFT, so it is one flow. */
   const [reopen, setReopen] = React.useState(false);
-  const denied = useDeniedGroups().includes("FINANCE");
+  const noFinance = useDeniedGroups().includes("FINANCE");
   const changeOn = useChangeCustomerOn();
   const modes = useCreditMemoModes();
   const [giveCredit, setGiveCredit] = React.useState(false);
   const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
-  const canMoveSent = role === "TENANT_ADMIN";
+  // W-2915: who may move a sent or paid invoice is who may edit it (the server's answer).
+  const canMoveSent = !!role && invoice.editBlocked?.reason !== "NOT_ADMIN";
+  const sentMove = canMoveSent && invoice.status !== "DRAFT" && invoice.status !== "VOID";
+  const denied = noFinance && !sentMove;
   const routed = invoice.routed === true;
-  // W-1913 PR-B: a delivered route order moves for admins only (the server answers 403 to anyone else).
-  const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
+  // W-1913 PR-B: a delivered route order not yet sent moves for admins only (the server answers 403 to anyone else).
+  const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN" && !sentMove;
   React.useEffect(() => {
     if (reopen && invoice.status === "DRAFT") {
       setReopen(false);

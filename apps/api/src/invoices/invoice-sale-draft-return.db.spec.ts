@@ -353,11 +353,21 @@ describeDb("W-2616: a sale invoice never goes back to draft, real Postgres", () 
 
   it("staff on a sent, partly paid or paid sale are told to ask an admin, never to do a step first", async () => {
     const s = await seed();
+    // W-2915: staff move a sent invoice by default; this business chose admins only
+    await h.prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins",
+        reason: "W-2915 spec",
+      },
+    });
     const ask = {
       reason: "NOT_DRAFT",
       nextStep: null,
       saleStep: "ASK_ADMIN",
-      message: "Ask an admin to change the customer.",
+      message: "You can't change sent invoices. Ask an admin to switch it on for you.",
     };
     expect(await bodyOf(s.move(s.staff))).toMatchObject(ask);
     await s.pay(5);

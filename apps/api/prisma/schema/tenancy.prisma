@@ -337,6 +337,8 @@ enum OperatorPermissionGroup {
   COUNTER
   /// W-1469 H-4a: split one payment across invoices by hand. Read by nothing until hand splitting ships; not editable until A3.
   PAYMENT_SPLIT
+  /// W-2915: change an invoice that was already sent. On for everyone; an admin switches one person off.
+  ISSUED_EDIT
 }
 
 // ─── Models (tenancy) ───────────────────────────────────────────────────────────────────

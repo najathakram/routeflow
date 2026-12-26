@@ -326,6 +326,15 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
     });
     it("a person without the right", async () => {
       const s = await paid("noright", [100]);
+      await h.ctx.prisma.policyValue.create({
+        data: {
+          tenantId: s.tenantId,
+          key: "invoicing.issuedEditBy",
+          scopeType: "TENANT",
+          value: "admins",
+          reason: "W-2915 spec",
+        },
+      });
       const before = await state(s);
       await expect(save(s, to(s, 70), "OPERATOR")).rejects.toMatchObject({
         response: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" },

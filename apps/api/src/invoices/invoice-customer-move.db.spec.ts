@@ -1933,6 +1933,15 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     it("P8: a non-admin (OPERATOR) and a SUPER_ADMIN token get today's NOT_DRAFT with Revert to draft; nothing written", async () => {
       const s = await sentOf("p8");
       const b = await customerOf(s);
+      await prisma.policyValue.create({
+        data: {
+          tenantId: s.tenantId,
+          key: "invoicing.issuedEditBy",
+          scopeType: "TENANT",
+          value: "admins",
+          reason: "W-2915 spec",
+        },
+      });
       for (const role of ["OPERATOR", "SUPER_ADMIN"]) {
         const before = JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }));
         await expect(
@@ -1958,6 +1967,71 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
           before,
         );
       }
+      expect(await auditRows(s)).toBe(0);
+    });
+
+    // W-2915 (owner 12-26 "Staff too"): staff who may edit sent invoices move one as an admin does.
+    const setDenied = (s: S, denied: string[]) =>
+      prisma.user.update({
+        where: { id: s.actor("OPERATOR").sub },
+        data: { deniedPermissionGroups: denied as never },
+      });
+    const staffMove = async (s: S, target: string) =>
+      run(s.tenantId, async () =>
+        mover.move(
+          s.inv.id,
+          {
+            customerId: target,
+            expectedUpdatedAt: await token(s.inv.id),
+            reason: "wrong account",
+          } as never,
+          s.actor("OPERATOR"),
+        ),
+      );
+
+    it.each([
+      ["Orders and Invoices", []],
+      ["Orders only", ["FINANCE"]],
+      ["Invoices only", ["ORDERS"]],
+    ])("W-2915: staff (%s) move an unpaid sent invoice as an admin does", async (name, denied) => {
+      const s = await sentOf(`w2915-${name.replace(/ /g, "-").toLowerCase()}`);
+      const b = await customerOf(s);
+      await setDenied(s, denied);
+      await staffMove(s, b.id);
+      expect(await statusOf(s)).toBe("DRAFT");
+      expect(await customerIdOf(s)).toBe(b.id);
+      expect(await auditRows(s)).toBe(1);
+    });
+
+    it("W-2915: staff get the admin's answer on a part-paid invoice", async () => {
+      const s = await sentOf("w2915-part", "PARTIAL");
+      const b = await customerOf(s);
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: s.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: s.tenantId,
+        },
+      });
+      const answer = (p: Promise<unknown>) => p.then(() => "moved").catch((e) => e.response);
+      const admin = await answer(move(s, b.id, { reason: "wrong account" }));
+      expect(await answer(staffMove(s, b.id))).toEqual(admin);
+      expect(await customerIdOf(s)).toBe(s.customerId);
+    });
+
+    it.each([
+      ["switched off", ["ISSUED_EDIT"]],
+      ["with neither Orders nor Invoices", ["ORDERS", "FINANCE"]],
+    ])("W-2915: staff %s are refused, nothing written", async (name, denied) => {
+      const s = await sentOf(`w2915-no-${denied.length}`);
+      const b = await customerOf(s);
+      await setDenied(s, denied);
+      await expect(staffMove(s, b.id)).rejects.toMatchObject({
+        response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "NOT_DRAFT" },
+      });
+      expect(await customerIdOf(s)).toBe(s.customerId);
       expect(await auditRows(s)).toBe(0);
     });
 

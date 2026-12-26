@@ -78,6 +78,28 @@ describe("OperatorPermissionsDialog", () => {
     expect(screen.getAllByRole("switch")).toHaveLength(3);
   });
 
+  it("W-2915: draws the Change sent invoices switch, ON when held, and sends it switched off", async () => {
+    await open(
+      view({
+        groups: ["ORDERS", "ISSUED_EDIT"],
+        editable: ["DISPATCH", "ISSUED_EDIT"],
+        locked: [],
+      }),
+    );
+    expect(sw("Change sent invoices").getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("Correct an invoice after it was sent, on the invoice or on its order."),
+    ).toBeTruthy();
+    mockPut.mockResolvedValue({ data: view() });
+    await userEvent.click(sw("Change sent invoices"));
+    await userEvent.click(save());
+    await waitFor(() => expect(mockPut).toHaveBeenCalled());
+    expect(mockPut.mock.calls[0][1]).toMatchObject({
+      drawn: ["DISPATCH", "ISSUED_EDIT"],
+      granted: [],
+    });
+  });
+
   it("draws Counter right after Selling & orders", async () => {
     await open(
       view({

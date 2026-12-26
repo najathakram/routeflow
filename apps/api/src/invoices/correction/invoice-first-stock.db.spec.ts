@@ -1302,8 +1302,21 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await newRows(s)).toEqual([]);
   }, 90_000);
 
+  /** W-2915: staff edit by default, so these tenants choose `admins`. */
+  const setIssuedEditBy = (tenantId: string, value: "admins" | "admins-and-finance") =>
+    h.prisma.policyValue.create({
+      data: {
+        tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value,
+        reason: "W-2580 spec",
+      },
+    });
+
   it("guard: a caller who is not an admin gets NOT_ADMIN, 0 rows", async () => {
     const s = await seed({ shipped: false });
+    await setIssuedEditBy(s.tenantId, "admins");
     await expect(
       patch(
         s,
@@ -1529,16 +1542,12 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       h.tenantCtx.run(s.tenantId, () =>
         h.invoicesService.updateTerms(s.invoice.id, dto as any, s.principal("OPERATOR")),
       );
+    const chosen = await setIssuedEditBy(s.tenantId, "admins");
     await expect(viaTerms({ dueDate: "2027-05-01" })).rejects.toMatchObject({ status: 403 });
     expect(await headerOf(s.invoice.id)).toEqual(BLANK);
-    await h.prisma.policyValue.create({
-      data: {
-        tenantId: s.tenantId,
-        key: "invoicing.issuedEditBy",
-        scopeType: "TENANT",
-        value: "admins-and-finance",
-        reason: "W-2580 spec",
-      },
+    await h.prisma.policyValue.update({
+      where: { id: chosen.id },
+      data: { value: "admins-and-finance" },
     });
     await viaTerms({ dueDate: "2027-05-01" }); // before: 403 INVOICE_TERMS_ADMIN_ONLY
     expect((await headerOf(s.invoice.id)).dueDate).toBe("2027-05-01");
@@ -1573,6 +1582,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       patch(off, { notes: "no", expectedUpdatedAt: await tokenOf(off.invoice.id) }),
     ).rejects.toEqual(refused("ORDER_LINKED"));
     const s = await seed({ shipped: false });
+    await setIssuedEditBy(s.tenantId, "admins");
     await expect(
       patch(s, { notes: "no", expectedUpdatedAt: await tokenOf(s.invoice.id) }, "OPERATOR"),
     ).rejects.toEqual(refused("NOT_ADMIN"));

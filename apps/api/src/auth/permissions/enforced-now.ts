@@ -26,4 +26,8 @@ export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }
       "See balances on the customer list and its export, once Customers & buyer portal is off too",
     ],
   },
+  {
+    group: "ISSUED_EDIT",
+    actions: ["Change a sent invoice"],
+  },
 ];

@@ -30,7 +30,7 @@ describe("groupsFromDenied", () => {
     expect(groupsFromDenied([])).toEqual(HELD);
     expect(groupsFromDenied(null)).toEqual(HELD);
     expect(groupsFromDenied(undefined)).toEqual(HELD);
-    expect(ALL).toHaveLength(12); // SA-1050 added BAD_DEBT, W-1496 T3a COUNTER, W-1469 H-4a PAYMENT_SPLIT
+    expect(ALL).toHaveLength(13); // BAD_DEBT, COUNTER, PAYMENT_SPLIT, ISSUED_EDIT (W-2915)
   });
 
   it("removes exactly the denied groups and keeps the display order", () => {
@@ -44,6 +44,7 @@ describe("groupsFromDenied", () => {
       "REPORTS",
       "BAD_DEBT",
       "COUNTER",
+      "ISSUED_EDIT",
     ]);
   });
 
@@ -52,7 +53,7 @@ describe("groupsFromDenied", () => {
   });
 
   it("ignores a duplicate and an unknown value in the deny list", () => {
-    expect(groupsFromDenied(["ORDERS", "ORDERS"]).length).toBe(10);
+    expect(groupsFromDenied(["ORDERS", "ORDERS"]).length).toBe(11);
     expect(groupsFromDenied(["NOT_A_GROUP" as OperatorPermissionGroup])).toEqual(HELD);
   });
 
@@ -61,8 +62,8 @@ describe("groupsFromDenied", () => {
     const out = groupsFromDenied(denied);
     expect(denied).toEqual(["PRICING"]);
     out.pop();
-    expect(groupsFromDenied(denied)).toHaveLength(10);
-    expect(ALL_PERMISSION_GROUPS).toHaveLength(12);
+    expect(groupsFromDenied(denied)).toHaveLength(11);
+    expect(ALL_PERMISSION_GROUPS).toHaveLength(13);
   });
 });
 
@@ -89,7 +90,7 @@ describe("OperatorPermissionsService.effective", () => {
   it("an admin's groups are a copy: mutating them never changes the shared list", async () => {
     const a = await service.effective({ sub: "u1", tenantId: "t1", role: UserRole.TENANT_ADMIN });
     a.groups.length = 0;
-    expect(ALL_PERMISSION_GROUPS).toHaveLength(12);
+    expect(ALL_PERMISSION_GROUPS).toHaveLength(13);
   });
 
   it("an operator with an empty deny list holds every group but PAYMENT_SPLIT and reports the stored version", async () => {

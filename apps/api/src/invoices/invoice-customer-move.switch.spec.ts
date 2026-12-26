@@ -13,7 +13,8 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
 const READ_REACHED = "READ_REACHED";
 /** A prisma that answers the tenant id and throws on any other use: reaching it means the switch let the request through. */
 const prisma = new Proxy(
-  { getTenantId: () => "t-acme" },
+  // W-2915: an operator's "may edit sent invoices" reads their user row before the invoice
+  { getTenantId: () => "t-acme", user: { findFirst: async () => null } },
   {
     get: (t, k) => {
       if (k in t) return (t as any)[k];

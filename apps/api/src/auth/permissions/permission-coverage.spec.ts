@@ -18,6 +18,8 @@ import { PERMISSION_MAP } from "./permission-map.pinned";
 const GATE_LANDS_LATER: Readonly<Record<string, string>> = {
   BAD_DEBT:
     "SA-1050: PR-0 ships the group, denied by default, with no reader; PR-3's write-off and reinstate handlers gate on it",
+  ISSUED_EDIT:
+    "W-2915: never a route gate: `mayEditIssuedInvoice` reads it inside the invoice edit, narrowing FINANCE|ORDERS routes",
   PAYMENT_SPLIT:
     "W-1469 H-4a: ships the group dark (denied to every operator: grant-required, no grant record) and not editable, with no reader; the hand-splitting handler gates on it (A3)",
 };

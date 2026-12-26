@@ -56,7 +56,7 @@ const facts = (
   orderId: order ? "o1" : null,
   deliveryBatchId: null,
   livePayments: 0,
-  actorIsAdmin: false,
+  actorMayEditIssued: false,
   anyPaymentRows: false,
   nsfFeeLine: false,
   sharedReceiptRows: 0,
@@ -253,12 +253,12 @@ describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
     ["a plain DRAFT", { status: "DRAFT" }, { oneStep: false, paid: false, routed: false }],
     [
       "a one-step SENT",
-      { status: "SENT", actorIsAdmin: true, anyPaymentRows: false, nsfFeeLine: false },
+      { status: "SENT", actorMayEditIssued: true, anyPaymentRows: false, nsfFeeLine: false },
       { oneStep: true, paid: false, routed: false },
     ],
     [
       "a PAID answer",
-      { status: "PAID", actorIsAdmin: true, paidBy: "NEW_CUSTOMER", paidMoney: {} },
+      { status: "PAID", actorMayEditIssued: true, paidBy: "NEW_CUSTOMER", paidMoney: {} },
       { oneStep: false, paid: true, routed: false },
     ],
     [

@@ -68,7 +68,7 @@ describe("GROUP_INTRODUCED", () => {
 
   it("the nine baseline groups are all ON for restricted operators", () => {
     for (const key of OPERATOR_PERMISSION_GROUP_VALUES.filter(
-      (k) => k !== "BAD_DEBT" && k !== "COUNTER" && k !== "PAYMENT_SPLIT",
+      (k) => !["BAD_DEBT", "COUNTER", "PAYMENT_SPLIT", "ISSUED_EDIT"].includes(k),
     )) {
       expect(GROUP_INTRODUCED[key]).toEqual({
         addedIn: "2026-10",
@@ -94,6 +94,22 @@ describe("GROUP_INTRODUCED", () => {
         (k) => GROUP_INTRODUCED[k].restrictedDefault === "OFF",
       ),
     ).toEqual(["BAD_DEBT", "PAYMENT_SPLIT"]);
+  });
+});
+
+describe("ISSUED_EDIT (W-2915, owner 12-23: on by default, an admin switches one person off)", () => {
+  it("is labelled, drawn as a switch and ON for everyone, restricted operators too", () => {
+    expect(PERMISSION_GROUPS.find((g) => g.key === "ISSUED_EDIT")).toMatchObject({
+      label: "Change sent invoices",
+      order: 13,
+    });
+    expect(GROUP_INTRODUCED.ISSUED_EDIT).toEqual({
+      addedIn: "2026-12",
+      restrictedDefault: "ON",
+      editable: true,
+    });
+    expect(OPERATOR_DEFAULT_DENIED_GROUPS).not.toContain("ISSUED_EDIT");
+    expect(OPERATOR_GRANT_REQUIRED_GROUPS).not.toContain("ISSUED_EDIT");
   });
 });
 
@@ -280,10 +296,7 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
 });
 
 describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
-  it("is the last enum value, labelled Split payments by hand, after COUNTER, numbered 12", () => {
-    expect(OPERATOR_PERMISSION_GROUP_VALUES[OPERATOR_PERMISSION_GROUP_VALUES.length - 1]).toBe(
-      "PAYMENT_SPLIT",
-    );
+  it("is labelled Split payments by hand, after COUNTER, numbered 12", () => {
     expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("PAYMENT_SPLIT")).toBe(
       OPERATOR_PERMISSION_GROUP_VALUES.indexOf("COUNTER") + 1,
     );

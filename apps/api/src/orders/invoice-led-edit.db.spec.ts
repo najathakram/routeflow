@@ -581,6 +581,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   it("guard: came back sent by a caller who may not restock (operator): 409, never a +2 row", async () => {
     const s = await seed();
+    await issuedEditBy(s, "admins"); // W-2915: staff may restock by default; this business chose admins only
     await expect(
       edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }], "OPERATOR"),
     ).rejects.toMatchObject({ status: 409 });
@@ -591,7 +592,11 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
   // --- IF-2c (R-1158): who may correct an invoice-led sale follows the tenant's issued-invoice edit policy ----------------
 
   /** The tenant's `invoicing.issuedEditBy` row, and the operator's switched-off permission groups. */
-  async function issuedEditBy(s: Seeded, value: "admins-and-finance", deniedGroups: string[] = []) {
+  async function issuedEditBy(
+    s: Seeded,
+    value: "admins" | "admins-and-finance",
+    deniedGroups: string[] = [],
+  ) {
     await prisma.policyValue.create({
       data: {
         tenantId: s.tenantId,
@@ -642,6 +647,48 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     ).rejects.toMatchObject({ status: 409 });
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
+  }, 90_000);
+
+  // --- W-2915: staff correct a sale by default (Orders or Invoices), an admin switches one person off -------------------
+
+  const deny = (s: Seeded, denied: string[]) =>
+    prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: denied as any },
+    });
+  const moved = async (s: Seeded) =>
+    (await newRows(s)).map((r) => Number(r.quantity)).sort((x, y) => x - y);
+
+  it("W-2915: Orders only staff take a line off with 0 delivered on record: stock given back as for an admin", async () => {
+    const s = await seed({ dA: 0, withB: { d: 0 } });
+    await deny(s, ["FINANCE"]);
+    await edit(s, [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }], "OPERATOR");
+    expect(await moved(s)).toEqual([10]);
+    expect(await onHand(s.pA.id)).toBe(100);
+    await expectParity(s);
+  }, 90_000);
+
+  it("W-2915: Orders only staff swap a product: take off and add in one save", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await deny(s, ["FINANCE"]);
+    const items = [
+      { id: s.lineA.id, action: "CANCEL", deliveredTo: 0 },
+      { productId: s.pC.id, qty: 10, unitPrice: 5 },
+    ];
+    await edit(s, items, "OPERATOR");
+    expect(await moved(s)).toEqual([-10, 10]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("W-2915: switched off: the delivered line is locked, the rest of the order still edits", async () => {
+    const s = await seed();
+    await deny(s, ["ISSUED_EDIT"]);
+    await expect(
+      edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR"),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await newRows(s)).toEqual([]);
+    await edit(s, [{ productId: s.pC.id, qty: 3, unitPrice: 5 }], "OPERATOR");
+    expect(await moved(s)).toEqual([-3]);
   }, 90_000);
 
   it("guard: kept and came back on one entry is a 400, nothing written", async () => {

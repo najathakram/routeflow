@@ -132,7 +132,8 @@ export function EditTermsModal({
             otherwise describe behavior the user cannot get. */}
         {termsHeld ? (
           <p className="text-xs text-navy/60">
-            Only an admin can change the due date or payment terms.
+            You can&apos;t change the due date or payment terms. Ask an admin to switch it on for
+            you.
           </p>
         ) : invoice.issueDate ? (
           <p className="text-xs text-navy/50">

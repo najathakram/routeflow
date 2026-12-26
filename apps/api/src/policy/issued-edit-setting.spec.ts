@@ -33,16 +33,17 @@ const putAs = (role: string): ExecutionContext =>
   }) as unknown as ExecutionContext;
 
 describe("IF-2c: the issuedEditBy setting", () => {
-  it("is a TENANT-only, account-admin, server-side enum defaulting to today's rule", () => {
+  it("is a TENANT-only, account-admin, server-side enum defaulting to staff (W-2915)", () => {
     const e = (POLICY_REGISTRY as readonly PolicyEntry<unknown>[]).find((x) => x.key === KEY);
     expect(e).toMatchObject({
       group: "ADMIN",
       kind: "enum",
-      default: "admins",
+      default: "staff",
       scopes: ["TENANT"],
       clientVisible: false,
     });
     expect(e!.schema.safeParse("admins-and-finance").success).toBe(true);
+    expect(e!.schema.safeParse("admins").success).toBe(true);
     expect(e!.schema.safeParse("everyone").success).toBe(false);
   });
 

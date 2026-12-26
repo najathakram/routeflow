@@ -116,7 +116,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
-    actorIsAdmin: false,
+    actorMayEditIssued: false,
     anyPaymentRows: false,
     nsfFeeLine: false,
     sharedReceiptRows: 0,
@@ -236,7 +236,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     const paid: CustomerMoveFacts = {
       ...CLEAN,
       status: "PAID",
-      actorIsAdmin: true,
+      actorMayEditIssued: true,
       paidBy: "OLD_CUSTOMER",
       paidMoney: {
         cardOrOnline: true,
@@ -271,7 +271,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     ).toBeNull();
     // no answer, or not an admin: today's refusal, unchanged
     expect(customerMoveRefusal({ ...paid, paidBy: null, paidMoney: undefined })).toBe("NOT_DRAFT");
-    expect(customerMoveRefusal({ ...paid, actorIsAdmin: false })).toBe("NOT_DRAFT");
+    expect(customerMoveRefusal({ ...paid, actorMayEditIssued: false })).toBe("NOT_DRAFT");
   });
 
   it("W-1913: with every cause set on the PAID path, the codes come out one at a time in the shared order", () => {
@@ -279,7 +279,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       ...CLEAN,
       expectedUpdatedAt: "2020-01-01T00:00:00.000Z",
       status: "PAID",
-      actorIsAdmin: true,
+      actorMayEditIssued: true,
       paidBy: "OLD_CUSTOMER",
       paidMoney: {
         cardOrOnline: true,
@@ -346,7 +346,7 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
-    actorIsAdmin: false,
+    actorMayEditIssued: false,
     anyPaymentRows: false,
     nsfFeeLine: false,
     sharedReceiptRows: 0,
@@ -401,7 +401,7 @@ describe("W-1909 PR-3: the one-step admission (admin, no payment row in any stat
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
-    actorIsAdmin: true,
+    actorMayEditIssued: true,
     anyPaymentRows: false,
     nsfFeeLine: false,
     sharedReceiptRows: 0,
@@ -431,7 +431,7 @@ describe("W-1909 PR-3: the one-step admission (admin, no payment row in any stat
     "%s: an admin with no payment row or NSF line is admitted",
     (status) => {
       expect(customerMoveRefusal({ ...base, status })).toBeNull();
-      expect(customerMoveRefusal({ ...base, status, actorIsAdmin: false })).toBe("NOT_DRAFT");
+      expect(customerMoveRefusal({ ...base, status, actorMayEditIssued: false })).toBe("NOT_DRAFT");
       expect(customerMoveRefusal({ ...base, status, anyPaymentRows: true })).toBe("NOT_DRAFT");
       expect(customerMoveRefusal({ ...base, status, nsfFeeLine: true })).toBe("NOT_DRAFT");
     },
@@ -442,7 +442,7 @@ describe("W-1909 PR-3: the one-step admission (admin, no payment row in any stat
       expect(customerMoveRefusal({ ...base, status })).toBe("NOT_DRAFT");
     for (const status of ["DRAFT", "VOID"])
       expect(
-        customerMoveRefusal({ ...base, status, actorIsAdmin: false, anyPaymentRows: true }),
+        customerMoveRefusal({ ...base, status, actorMayEditIssued: false, anyPaymentRows: true }),
       ).toBeNull();
   });
 

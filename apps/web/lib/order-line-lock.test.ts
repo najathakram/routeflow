@@ -111,7 +111,7 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
   });
   it("ROLE: an operator is told who can correct; otherwise the old hint", () => {
     expect(lockedLineHint({ lockedReason: "ROLE", lockedOperatorNote: true })).toBe(
-      "Delivered. Only an admin can correct a delivered line.",
+      "Delivered. You can't correct a delivered line. Ask an admin.",
     );
     expect(lockedLineHint({ lockedReason: "ROLE" })).toBe(DELIVERED_LINE_LOCK_HINT);
   });

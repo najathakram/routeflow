@@ -35,7 +35,11 @@ describe("W-1469 H-4a PAYMENT_SPLIT migration folder", () => {
     ]);
   });
 
-  it("the generated enum ends COUNTER, PAYMENT_SPLIT", () => {
-    expect(Object.values(OperatorPermissionGroup).slice(-2)).toEqual(["COUNTER", "PAYMENT_SPLIT"]);
+  it("the generated enum has PAYMENT_SPLIT right after COUNTER (W-2915 appends ISSUED_EDIT)", () => {
+    expect(Object.values(OperatorPermissionGroup).slice(-3)).toEqual([
+      "COUNTER",
+      "PAYMENT_SPLIT",
+      "ISSUED_EDIT",
+    ]);
   });
 });

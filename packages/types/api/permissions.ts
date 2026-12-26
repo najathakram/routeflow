@@ -90,6 +90,12 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
     description: "Split one payment across invoices by hand.",
     order: 12,
   },
+  {
+    key: "ISSUED_EDIT",
+    label: "Change sent invoices",
+    description: "Correct an invoice after it was sent, on the invoice or on its order.",
+    order: 13,
+  },
 ];
 
 /**
@@ -129,6 +135,9 @@ export const GROUP_INTRODUCED: Record<
   // COUNTER was not one before T3b: a client that omitted it would change it on save. Nothing reads it until hand splitting ships; A3 adds the grant
   // record and flips `editable` to true.
   PAYMENT_SPLIT: { addedIn: "2026-12", restrictedDefault: "OFF", editable: false },
+  // W-2915, decision recorded (owner 12-23: "Yes, admin can switch off"): ships ON for everyone, restricted operators
+  // too, and is never an off-by-default tick. It only narrows: it grants nothing without ORDERS or FINANCE.
+  ISSUED_EDIT: { addedIn: "2026-12", restrictedDefault: "ON", editable: true },
 };
 
 /** Whether the permission check only reports (`shadow`) or applies (`live`) the groups. */

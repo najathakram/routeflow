@@ -8,8 +8,11 @@ import type { PrismaService } from "../prisma/prisma.service";
 
 /**
  * IF-2c: who may edit an issued invoice. The tenant chooses with the `invoicing.issuedEditBy` policy:
- *  - `admins` (the default, today's rule): a tenant admin only (`isAdminInTenant`);
+ *  - `staff` (the default; owner 12-23 "Yes, admin can switch off"): a tenant admin, or an OPERATOR of this tenant who
+ *    holds the Orders or the Finance group;
+ *  - `admins`: a tenant admin only (`isAdminInTenant`);
  *  - `admins-and-finance`: a tenant admin, or an OPERATOR of this tenant who holds the Finance group.
+ * An OPERATOR with "Change sent invoices" (`ISSUED_EDIT`) switched off is refused under every value.
  *
  * `mayEditIssuedInvoice` is the ONE answer, and it replaces the bare admin check inside the invoice edit decider (the
  * detail read's `editAction`, the save's mode and its gate under the lock, and the invoice-led sale translator) and in an
@@ -35,9 +38,9 @@ export async function mayEditIssuedInvoice(
   if (!actor || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
   const policies = new PolicyService(prisma as unknown as PrismaService);
   const raw: unknown = await policies.resolve(requestTenantId, "invoicing.issuedEditBy");
-  // Fail closed: anything but the exact widening value reads as today's rule.
-  const setting: IssuedEditBy = raw === "admins-and-finance" ? "admins-and-finance" : "admins";
-  if (setting !== "admins-and-finance") return false;
+  // Fail closed: anything but an exact widening value reads as admins only.
+  const setting: IssuedEditBy = raw === "staff" || raw === "admins-and-finance" ? raw : "admins";
+  if (setting === "admins") return false;
   const denied = await operatorDeniedGroups(prisma as unknown as PrismaService, {
     sub: actor.sub,
     role: UserRole.OPERATOR,
@@ -54,10 +57,9 @@ export function issuedEditAllowed(
   deniedGroups: readonly string[],
 ): boolean {
   if (isAdminInTenant({ role }, requestTenantId)) return true;
-  return (
-    role === UserRole.OPERATOR &&
-    !!requestTenantId &&
-    setting === "admins-and-finance" &&
-    !deniedGroups.includes("FINANCE")
-  );
+  if (role !== UserRole.OPERATOR || !requestTenantId || deniedGroups.includes("ISSUED_EDIT"))
+    return false;
+  const money = !deniedGroups.includes("FINANCE");
+  if (setting === "staff") return money || !deniedGroups.includes("ORDERS");
+  return setting === "admins-and-finance" && money;
 }

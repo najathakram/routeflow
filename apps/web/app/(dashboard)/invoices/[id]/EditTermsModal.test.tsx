@@ -42,7 +42,9 @@ describe("W-1487 item 22: Edit terms on an issued invoice", () => {
     expect(dueDate()).toBeDisabled();
     expect(terms()).toBeDisabled();
     expect(
-      screen.getByText("Only an admin can change the due date or payment terms."),
+      screen.getByText(
+        "You can't change the due date or payment terms. Ask an admin to switch it on for you.",
+      ),
     ).toBeInTheDocument();
   });
 

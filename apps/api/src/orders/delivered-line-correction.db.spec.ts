@@ -411,7 +411,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
     ).rejects.toMatchObject({
       response: {
         code: "LINE_ALREADY_DELIVERED",
-        message: expect.stringContaining("Only an admin can correct a delivered line."),
+        message: expect.stringContaining("You can't correct a delivered line. Ask an admin."),
       },
     });
     expect(await stock(p)).toBe(90);

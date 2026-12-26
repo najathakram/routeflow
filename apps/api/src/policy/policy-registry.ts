@@ -103,7 +103,7 @@ export const ALWAYS_ON_PAYMENT_METHOD = "OTHER" satisfies StaffPaymentMethod;
 export const DEFAULT_PAYMENT_METHOD_VALUES = [...STAFF_PAYMENT_METHODS, "none"] as const;
 export type DefaultPaymentMethod = (typeof DEFAULT_PAYMENT_METHOD_VALUES)[number];
 /** IF-2c: who may edit an issued invoice. "admins" = a tenant admin only (today); "admins-and-finance" adds Finance operators. */
-export const ISSUED_EDIT_BY_VALUES = ["admins", "admins-and-finance"] as const;
+export const ISSUED_EDIT_BY_VALUES = ["admins", "admins-and-finance", "staff"] as const;
 export type IssuedEditBy = (typeof ISSUED_EDIT_BY_VALUES)[number];
 
 /** W-1490: the sizes of the daily Follow up batch a business may choose; `invoicing.followUpDailyBatch` defaults to 10. */
@@ -332,13 +332,15 @@ export const POLICY_REGISTRY = [
     area: "invoicing",
     kind: "enum",
     schema: z.enum(ISSUED_EDIT_BY_VALUES),
-    default: "admins",
+    default: "staff",
     scopes: ["TENANT"],
     // The office's own rule; a buyer or driver client never renders it.
     clientVisible: false,
     description:
-      "Who may edit an invoice that was already sent: 'admins' = account admins only (today); " +
-      "'admins-and-finance' = account admins and staff who hold the Finance permission group.",
+      "Who may edit an invoice that was already sent: 'staff' = account admins and staff who can " +
+      "change orders or invoices (today); 'admins' = account admins only; 'admins-and-finance' = " +
+      "account admins and staff who hold the Finance permission group. 'Change sent invoices' " +
+      "switches one person off.",
     added: "2026-12-02",
   }),
   entry<FollowUpDailyBatch>({

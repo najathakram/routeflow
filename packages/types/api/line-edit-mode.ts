@@ -93,7 +93,7 @@ export const LINE_STATUS_COPY: Record<string, string> = {
 };
 
 /** The sentence an OPERATOR is told when an admin could correct the line (SA-1408 item 3, shown to operators only). */
-export const OPERATOR_CORRECT_NOTE = "Only an admin can correct a delivered line.";
+export const OPERATOR_CORRECT_NOTE = "You can't correct a delivered line. Ask an admin.";
 
 /** SA-1525 (k) / SA-C 7178828662: RETURN_REMAINDER on a stop-linked order. No button. */
 export const RETURN_REMAINDER_STOP_COPY =

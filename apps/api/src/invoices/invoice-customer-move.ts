@@ -37,6 +37,7 @@ import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
 import { creationChannelOf } from "../orders/line-author-channel";
 import { isAdminInTenant } from "../common/admin-in-tenant";
+import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
@@ -224,7 +225,8 @@ const externalMoneyMessage = (
 export const MOVE_UNCLEARED_MESSAGE =
   "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.";
 /** W-2616: pinned equal to the shared `INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE` / `_VOID_PAYMENT_FIRST_MESSAGE`. */
-export const MOVE_ASK_ADMIN_MESSAGE = "Ask an admin to change the customer.";
+export const MOVE_ASK_ADMIN_MESSAGE =
+  "You can't change sent invoices. Ask an admin to switch it on for you.";
 export const MOVE_VOID_PAYMENT_FIRST_MESSAGE = "Void the payment first, then change the customer.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
   "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
@@ -353,11 +355,12 @@ export interface CustomerMoveFacts {
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
   creditMemoLinks: number;
   /**
-   * W-1909 PR-3 (the ONE admission): the actor is an admin of this tenant (`isAdminInTenant`). With `anyPaymentRows` and
+   * W-1909 PR-3 (the ONE admission): the actor may change sent invoices (`mayEditIssuedInvoice`; owner 12-26 "Staff
+   * too", replacing "admins only" of 12-10). With `anyPaymentRows` and
    * `nsfFeeLine` below it decides whether a SENT, VIEWED or OVERDUE invoice goes to the one-step move; every other sent
    * case keeps today's NOT_DRAFT answer.
    */
-  actorIsAdmin: boolean;
+  actorMayEditIssued: boolean;
   /** InvoicePayment rows of ANY status (a VOID or bounced one included); only read for a sent invoice. */
   anyPaymentRows: boolean;
   /** The invoice carries an NSF bounce-fee line (`isNsfLine`: stamped, or an un-backfilled description prefix). */
@@ -438,7 +441,10 @@ export interface PaidMoneyFacts {
 
 /** W-1913: the one admission of a PAID invoice (admin, an answer or an exact Undo is in `paidBy`); P-conditions follow. */
 export const paidAdmits = (f: CustomerMoveFacts): boolean =>
-  f.status === InvoiceStatus.PAID && f.actorIsAdmin && f.paidBy != null && f.paidMoney != null;
+  f.status === InvoiceStatus.PAID &&
+  f.actorMayEditIssued &&
+  f.paidBy != null &&
+  f.paidMoney != null;
 
 function paidRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   const m = f.paidMoney!;
@@ -456,7 +462,7 @@ function paidRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
  */
 export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
   (REVERTABLE_STATUSES as readonly string[]).includes(f.status) &&
-  f.actorIsAdmin &&
+  f.actorMayEditIssued &&
   !f.anyPaymentRows &&
   !f.nsfFeeLine;
 
@@ -549,7 +555,7 @@ export function refusalError(
     const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
     const counterSale = external && f.walkInSale && status === InvoiceStatus.PAID;
     // Staff are never given a step that ends in "ask an admin": they read it at once (ruling 13:20Z).
-    if (!f.actorIsAdmin) saleStep = counterSale ? undefined : "ASK_ADMIN";
+    if (!f.actorMayEditIssued) saleStep = counterSale ? undefined : "ASK_ADMIN";
     else if (external && status === InvoiceStatus.PAID && !counterSale) saleStep = "VOID_PAYMENT";
     else if (sent && f.livePayments === 0) saleStep = "VOID_INVOICE";
   }
@@ -845,7 +851,7 @@ async function readMoveFacts(
   tenantId: string,
   id: string,
   dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy" | "undoOf">,
-  actorIsAdmin: boolean,
+  actorMayEditIssued: boolean,
 ) {
   const inv = await db.invoice.findUnique({
     where: { id },
@@ -903,19 +909,19 @@ async function readMoveFacts(
     payments.length > 0 ||
     (sent &&
       !saleInvoice &&
-      actorIsAdmin &&
+      actorMayEditIssued &&
       count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
   // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
   const undoOf =
-    inv.status === InvoiceStatus.PAID && actorIsAdmin && !dto.paidBy
+    inv.status === InvoiceStatus.PAID && actorMayEditIssued && !dto.paidBy
       ? await exactUndoOf(db, tenantId, inv, target.id, true)
       : null;
   const paidBy =
-    inv.status === InvoiceStatus.PAID && actorIsAdmin
+    inv.status === InvoiceStatus.PAID && actorMayEditIssued
       ? (dto.paidBy ?? (undoOf ? "NEW_CUSTOMER" : null))
       : null;
   const facts: CustomerMoveFacts = {
-    actorIsAdmin,
+    actorMayEditIssued,
     paidBy,
     undoOf,
     paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv) : undefined,
@@ -1029,12 +1035,16 @@ export class InvoiceCustomerMove {
     await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!dto.undoOf);
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const admin = isAdminInTenant(user, this.prisma.getTenantId());
-    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
+    // W-2915: who may move a sent or paid invoice is who may edit it, read once before any transaction.
+    const mayEdit = await mayEditIssuedInvoice(this.prisma, user, this.prisma.getTenantId());
+    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, mayEdit);
     // A named Undo that does not exactly reverse the last move is a plain move: the switch judges it again.
     if (dto.undoOf)
       await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!pre.facts.undoExempt);
-    // W-1913 PR-B (owner W-1909 ruling): a delivered route order moves for admins only.
-    if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
+    // W-1913 PR-B: a delivered route order moves for admins only, except a sent or paid invoice (W-2915, who may edit it).
+    const unsent = pre.inv.status === InvoiceStatus.DRAFT || pre.inv.status === InvoiceStatus.VOID;
+    const routeBarred = !admin && user.role !== UserRole.SUPER_ADMIN && (unsent || !mayEdit);
+    if (pre.facts.order?.routeRunStopId && routeBarred)
       throw new ForbiddenException("Only an admin can move a delivered route order.");
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
@@ -1102,7 +1112,7 @@ export class InvoiceCustomerMove {
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
       const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
-      const now = await readMoveFacts(tx, tenantId, id, dto, pre.facts.actorIsAdmin);
+      const now = await readMoveFacts(tx, tenantId, id, dto, pre.facts.actorMayEditIssued);
       // A move or a relink that landed between the pre-read and the locks: the pre-read judged another invoice.
       if (
         now.inv.orderId !== pre.inv.orderId ||

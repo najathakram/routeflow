@@ -41,13 +41,13 @@ export const STATUS_COPY: Readonly<Record<string, string>> = {
   CANCELLED: "This order is cancelled. Add anything missed on a new order.",
 };
 
-export const OPERATOR_NOTE = "Only an admin can correct a delivered line.";
+export const OPERATOR_NOTE = "You can't correct a delivered line. Ask an admin.";
 
 /** SA-1408 item 3 / SA-C 7176923474 change 2: today's text plus the admin sentence, on a reopened order. */
 export const OPERATOR_BELOW_MESSAGE =
-  "This line's quantity can't be less than what was delivered. Only an admin can correct a delivered line. To take goods back, mark the order delivered again, then record a return.";
+  "This line's quantity can't be less than what was delivered. You can't correct a delivered line. Ask an admin. To take goods back, mark the order delivered again, then record a return.";
 export const OPERATOR_REMOVED_MESSAGE =
-  "This line was delivered, so it can't be removed. Only an admin can correct a delivered line. To take goods back, mark the order delivered again, then record a return.";
+  "This line was delivered, so it can't be removed. You can't correct a delivered line. Ask an admin. To take goods back, mark the order delivered again, then record a return.";
 
 /** NEW-H1: CORRECT restates quantity, box split and price, or takes the line off: nothing that changes what the line is. */
 export const CORRECT_IDENTITY_MESSAGE = "To swap this item, take it off and add the right one.";

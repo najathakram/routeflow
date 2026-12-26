@@ -122,7 +122,7 @@ describe("editModeOf: decided before the transaction", () => {
   it("invoiceEditRefusal carries the plain words of the reason", () => {
     expect(invoiceEditRefusal({ reason: "NOT_ADMIN" }).getResponse()).toMatchObject({
       reason: "NOT_ADMIN",
-      message: "Only an admin can change an invoice that was already sent.",
+      message: "You can't change sent invoices. Ask an admin to switch it on for you.",
     });
   });
 });

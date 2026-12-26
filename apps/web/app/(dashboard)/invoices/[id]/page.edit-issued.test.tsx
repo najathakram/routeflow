@@ -151,7 +151,9 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
       "aria-disabled",
       "true",
     );
-    const reason = screen.getByText("Only an admin can change an invoice that was already sent.");
+    const reason = screen.getByText(
+      "You can't change sent invoices. Ask an admin to switch it on for you.",
+    );
     expect(reason).toBeInTheDocument();
     // D3: the reason is readable (not the 30% disabled tint) and sits under the label, not beside it
     expect(reason).toHaveClass("text-navy/70");

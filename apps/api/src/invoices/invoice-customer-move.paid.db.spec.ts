@@ -167,6 +167,15 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
   it("TA2 an operator keeps NOT_DRAFT; a blank reason is 400; OLD_CUSTOMER and NOT_SURE refuse with the credit memo step", async () => {
     const { s } = await paid("ta2");
     const b = await customerOf(s);
+    await prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins",
+        reason: "W-2915 spec",
+      },
+    });
     await expect(move(s, b.id, {}, "OPERATOR")).rejects.toMatchObject({
       response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "NOT_DRAFT" },
     });

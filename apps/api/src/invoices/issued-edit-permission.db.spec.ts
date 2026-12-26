@@ -33,7 +33,7 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
 
   const TEN: LineSeed = { qty: 10, unitPrice: 10, subtotal: 100 };
   const KEY = "invoicing.issuedEditBy";
-  type Setting = "admins" | "admins-and-finance" | null;
+  type Setting = "admins" | "admins-and-finance" | "staff" | null;
 
   /** The tenant's policy row, written as the policy store keeps it (null: no row, the default). */
   const setPolicy = async (s: S, value: Setting) => {
@@ -77,14 +77,50 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
   const total = async (s: S) =>
     Number((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.total);
 
-  it("setting `admins` (default), operator holding Finance, SENT invoice: 409 NOT_ADMIN (guard)", async () => {
-    for (const [label, setting] of [
-      ["dflt", null],
-      ["admins", "admins"],
-    ] as const) {
-      const s = await world(label, setting);
-      await refusedUntouched(s, await staff(s, "OPERATOR"));
-    }
+  it("W-2915: a business that chose `admins` keeps it: staff are refused", async () => {
+    const s = await world("admins", "admins");
+    await refusedUntouched(s, await staff(s, "OPERATOR"));
+  });
+
+  it.each([
+    ["Orders and Invoices", []],
+    ["Invoices only", ["ORDERS"]],
+    ["Orders only", ["FINANCE"]],
+  ])("W-2915: staff correct a sent invoice by default (%s)", async (_label, denied) => {
+    const s = await world(`staff${denied.join("").toLowerCase()}`, null);
+    const actor = await staff(s, "OPERATOR", denied);
+    await saveAs(s, actor);
+    expect(await total(s)).toBe(120);
+    const row = await prisma.auditLog.findFirst({
+      where: { tenantId: s.tenantId, userId: actor.sub },
+    });
+    expect(row).not.toBeNull();
+  });
+
+  it("W-2915: staff with neither Orders nor Invoices: 409 NOT_ADMIN", async () => {
+    const s = await world("neither", null);
+    await refusedUntouched(s, await staff(s, "OPERATOR", ["ORDERS", "FINANCE"]));
+  });
+
+  it("W-2915: switched off for one person refuses their next save, not a colleague's; on again saves", async () => {
+    const off = await world("off", null);
+    const actor = await staff(off, "OPERATOR");
+    const colleague = await staff(off, "OPERATOR", ["CATALOG"]);
+    const setDenied = (denied: string[]) =>
+      prisma.user.update({
+        where: { id: actor.sub },
+        data: { deniedPermissionGroups: denied as any },
+      });
+    await setDenied(["ISSUED_EDIT"]);
+    await refusedUntouched(off, actor);
+    await saveAs(off, colleague);
+    expect(await total(off)).toBe(120);
+    await setDenied([]);
+    const again = await world("on-again", null);
+    // the same person's session, their row read live: no new sign-in
+    const back = await staff(again, "OPERATOR");
+    await saveAs(again, back);
+    expect(await total(again)).toBe(120);
   });
 
   it("setting `admins-and-finance`, operator holding Finance: 200, the edit is written", async () => {
@@ -98,6 +134,11 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
     await refusedUntouched(s, await staff(s, "OPERATOR", ["FINANCE"]));
   });
 
+  it("W-2915: `admins-and-finance` less the switched-off person", async () => {
+    const s = await world("aafoff", "admins-and-finance");
+    await refusedUntouched(s, await staff(s, "OPERATOR", ["ISSUED_EDIT"]));
+  });
+
   it("whatever the global permissions mode is set to, the refusal is still a 409", async () => {
     for (const mode of ["shadow", "enforce", "off"]) {
       jest.spyOn(OperatorPermissionsService.prototype, "mode").mockReturnValue(mode as never);
@@ -108,8 +149,8 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
   });
 
   it("driver, customer, platform admin without a support session: refused under both values", async () => {
-    for (const setting of ["admins", "admins-and-finance"] as const) {
-      const tag = setting === "admins" ? "a" : "f";
+    for (const setting of ["admins", "admins-and-finance", "staff"] as const) {
+      const tag = setting[setting.length - 1];
       for (const role of ["DRIVER", "CUSTOMER"]) {
         const s = await world(`${role.toLowerCase()}-${tag}`, setting);
         await refusedUntouched(s, await staff(s, role));
@@ -134,10 +175,11 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
       ["TENANT_ADMIN", []],
       ["OPERATOR", []],
       ["OPERATOR", ["FINANCE"]],
+      ["OPERATOR", ["ISSUED_EDIT"]],
       ["DRIVER", []],
     ];
     let n = 0;
-    for (const setting of ["admins", "admins-and-finance"] as const) {
+    for (const setting of ["admins", "admins-and-finance", "staff"] as const) {
       for (const [role, denied] of cases) {
         n += 1;
         const s = await world(`agree-${n}`, setting);

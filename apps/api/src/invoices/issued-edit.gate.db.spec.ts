@@ -43,6 +43,17 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
   });
 
   const refused = (reason: string) => ({ code: "INVOICE_EDIT_REFUSED", reason });
+  /** W-2915: staff edit by default, so a tenant that means "admins only" says so. */
+  const chooseAdmins = (tenantId: string) =>
+    prisma.policyValue.create({
+      data: {
+        tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins",
+        reason: "W-2915 spec",
+      },
+    });
 
   it("DB-1: an admin's money edit of a SENT invoice goes through: the line and the total follow, the status stays SENT", async () => {
     const s = await seed("money");
@@ -121,6 +132,7 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
     await refusedUntouched(credit, { items: screen(credit, { qty: 1 }) }, refused("CREDIT"));
 
     const operator = await seed("operator");
+    await chooseAdmins(operator.tenantId);
     await refusedUntouched(operator, { notes: "x" }, refused("NOT_ADMIN"), "OPERATOR");
 
     const voided = await seed("void", { status: "VOID" });
