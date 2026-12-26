@@ -321,8 +321,12 @@ test("superviseOnce: the live writer running this server.mjs is ours and restart
   assert.equal(calls[0][1], 88);
 });
 
-test("superviseOnce: a writer from another tree, or another program, is never stopped", async () => {
-  for (const cmd of ["node C:/other/tools/ops-monitor/server.mjs --views", "notepad.exe"]) {
+test("superviseOnce: a writer from another tree, port or program is never stopped", async () => {
+  for (const cmd of [
+    "node C:/other/tools/ops-monitor/server.mjs --views",
+    `node ${SERVER} --views --port 5000`,
+    "notepad.exe",
+  ]) {
     const { deps, calls } = adopted(cmd);
     await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
     assert.deepEqual(calls, [], cmd);

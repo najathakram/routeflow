@@ -18,6 +18,12 @@ test("ops-repack packs the clone and keeps an unreachable object", () => {
     git("add", "a.txt");
     git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "a");
     const orphan = git("hash-object", "-w", "--stdin");
+    // packed, so a repack that drops unreachable objects (-a -d) would lose it
+    execFileSync("git", ["pack-objects", "--quiet", ".git/objects/pack/pack"], {
+      cwd: dir,
+      input: `${orphan}\n`,
+    });
+    git("prune-packed");
     const out = execFileSync(process.execPath, [JOB], {
       encoding: "utf8",
       env: { ...process.env, RF_SPECS_DIR: dir },

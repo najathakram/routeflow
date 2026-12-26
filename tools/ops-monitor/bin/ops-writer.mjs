@@ -38,8 +38,15 @@ export function healthProblem(health, now, maxAgeMs) {
   return down.length ? `source down: ${down.join(", ")}` : null;
 }
 
+/** A writer started on a non-default --port is another instance, never ours to kill when :port fails. */
+function onPort(cmd, port) {
+  const own = /--port[= ](\d+)/.exec(cmd);
+  return !own || own[1] === String(port);
+}
+
 /** Is `cmd` a `--views` writer of exactly this server.mjs file (any slash style or letter case)? */
-function runsServer(cmd, server) {
+function runsServer(cmd, server, port) {
+  if (!onPort(cmd, port)) return false;
   const plain = (s) => String(s).replace(/\\/g, "/").toLowerCase();
   return Boolean(server) && plain(cmd).includes(plain(server)) && /--views/.test(cmd);
 }
@@ -79,7 +86,7 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
   // this very server.mjs, so new code reaches it. The commit it serves stands for the recorded one.
   const seat = ours ? null : deps.readSeat?.();
   const seated = seat?.pid ? deps.commandLine(seat.pid) : null;
-  if (seated && runsServer(seated, deps.server)) {
+  if (seated && runsServer(seated, deps.server, deps.port ?? 4317)) {
     record = { pid: seat.pid, sha: await deps.servingSha() };
     ours = true;
   }
@@ -219,17 +226,13 @@ function listWriters(port) {
   return r.status === 0 ? parseWriters(r.stdout || "", port, process.pid) : [];
 }
 
-/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid. A writer started on a
- * non-default --port is another instance, never ours to kill when :port fails. */
+/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid and any on another port. */
 export function parseWriters(stdout, port, selfPid) {
   return stdout
     .split(String.fromCharCode(10))
     .map((l) => /^\s*(\d+)[|\s]\s*(.*)$/.exec(l))
     .filter((m) => m && /ops-monitor[\\/]server\.mjs/.test(m[2]) && /--views/.test(m[2]))
-    .filter((m) => {
-      const own = /--port[= ](\d+)/.exec(m[2]);
-      return !own || own[1] === String(port);
-    })
+    .filter((m) => onPort(m[2], port))
     .map((m) => ({ pid: Number(m[1]), cmd: m[2].trim() }))
     .filter((w) => w.pid !== selfPid);
 }
@@ -263,8 +266,10 @@ export async function main(argv = process.argv.slice(2)) {
       return null;
     }
   };
+  const port = new URL(url).port || "4317";
   const deps = {
     server,
+    port,
     readSeat: () => readJson(join(home, "views-writer.json")),
     servingSha: async () => {
       try {
@@ -279,7 +284,7 @@ export async function main(argv = process.argv.slice(2)) {
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
     snapshot: () => fetchOk(`${url}/api/snapshot`, 8000),
-    findWriters: () => listWriters(new URL(url).port || "4317"),
+    findWriters: () => listWriters(port),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     clearStoreLock: () =>
       clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),
