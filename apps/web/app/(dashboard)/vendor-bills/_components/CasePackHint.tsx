@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { billLineUnit } from "@routeflow/pricing";
+import { billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
 import { pieceCost } from "@/lib/bill-case-prefill";
 
@@ -59,11 +59,19 @@ export function useOrderItems(id?: string): OrderItems | null | undefined {
  * fills is RouteFlow's; one carried over to another product is left alone.
  */
 export const tappedPackLeaves = <Blank,>(
-  row: { productId: string; packTapped?: boolean },
-  patch: { productId?: string; unitCost?: string },
+  row: Pick<CaseRow, "productId" | "packTapped" | "costTyped" | "orderCost" | "casesWas">,
+  patch: { productId?: string; unitCost?: string; packSize?: number | string },
   blank: Blank,
 ) => {
-  if (patch.productId === undefined) return {};
+  if (patch.productId === undefined) {
+    // A cost the tap converted follows Pcs/case from then on, typed or tapped (blank is 1).
+    const was = row.casesWas;
+    if (!("packSize" in patch) || "unitCost" in patch || row.costTyped || row.orderCost) return {};
+    if (!was?.unitCost) return {};
+    const n = Math.max(Math.trunc(Number(patch.packSize) || 0), 1);
+    if (n === was.packSize) return { unitCost: was.unitCost };
+    return { unitCost: costPerSellingUnit(Number(was.unitCost) / was.packSize, n).toFixed(4) };
+  }
   const swapped = patch.productId !== row.productId;
   return {
     ...("unitCost" in patch
@@ -102,6 +110,7 @@ export function CasePackHint({
   /** The lines' products, from the form's one `useProductsByIds` read. */
   products: ReadonlyArray<{
     id: string;
+    name?: string;
     unitsPerBox?: number | null;
     pricePerUnit?: number | string | null;
     averageCost?: number | string | null;
@@ -118,7 +127,8 @@ export function CasePackHint({
   const product = products.find((p) => p.id === row.productId);
   const upb = Math.trunc(Number(product?.unitsPerBox ?? 0));
   if (!product || !(upb > 1)) return null;
-  const pack = Number(packSize);
+  // Truncated as the save does: the words state the count that is booked.
+  const pack = Math.trunc(Number(packSize) || 0);
   const n = Number(qty);
   let said: string;
   let detail = "";
@@ -129,8 +139,9 @@ export function CasePackHint({
     said = "Booking by the case.";
     if (n > 0) {
       detail = `${count(n, "case")} = ${count(times(n, pack), "piece")}`;
-      // The order's own case price has no piece price here: no button until the person prices the line.
-      if (!row.orderCost || row.costTyped || packTapped) button = count(n, "piece");
+      // None for the order's own case price (no piece price here), nor right after the ask: a double
+      // tap on it would land on this button and undo it.
+      if (!packTapped && (!row.orderCost || row.costTyped)) button = count(n, "piece");
     }
     const keep = row.costTyped || row.orderCost || unitCost === "";
     tap = () =>
@@ -179,7 +190,7 @@ export function CasePackHint({
       detail = `Did you mean ${count(n, "case")} (${n * upb} pieces)?`;
     button = `Use cases of ${upb}`;
     tap = () => {
-      flushSync(() => onUse({ packSize: upb, packTapped: true, casesWas: undefined }));
+      flushSync(() => onUse({ packSize: upb, packTapped: true }));
       const box = document.getElementById(inputId) as HTMLInputElement | null;
       box?.focus();
       box?.select(); // typing replaces the number instead of adding to it
@@ -197,6 +208,7 @@ export function CasePackHint({
       {button && (
         <button
           type="button"
+          aria-label={pack >= 1 && product.name ? `${button}, ${product.name}` : undefined}
           onClick={() => tap()}
           className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
         >

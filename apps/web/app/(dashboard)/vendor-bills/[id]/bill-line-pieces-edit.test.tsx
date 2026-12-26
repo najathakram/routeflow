@@ -9,7 +9,7 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
 }));
 
-const COLA = { id: "p30", unitsPerBox: 30, pricePerUnit: "6", averageCost: "1" };
+const COLA = { id: "p30", name: "Acme Cola", unitsPerBox: 30, pricePerUnit: "6", averageCost: "1" };
 const bill = {
   id: "bill-1",
   billNumber: "BILL-000001",
@@ -54,7 +54,9 @@ async function edit(line: object, po?: () => Promise<unknown>) {
   renderWithProviders(<VendorBillDetailPage />);
   fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
 }
-const tap = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+const named = (name: string) => new RegExp(`^${name}(,|$)`);
+const tap = async (name: string) =>
+  fireEvent.click(await screen.findByRole("button", { name: named(name) }));
 async function save() {
   fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
@@ -104,7 +106,7 @@ describe("qa- saved draft bill: the line says what it books", () => {
   it("d: an order's case line has no pieces button until a cost is typed, then there and back", async () => {
     await edit({ qty: 2, unitCost: 30, packSize: 30 }, order("60"));
     expect(await screen.findByText("2 cases = 60 pieces", { exact: false })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "2 pieces" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: named("2 pieces") })).not.toBeInTheDocument();
     // The pack box reads 30 too: the cost box is the one with 4-decimal steps.
     const boxes = screen.getAllByDisplayValue("30");
     fireEvent.change(
@@ -126,4 +128,36 @@ describe("qa- saved draft bill: the line says what it books", () => {
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
     },
   );
+});
+
+describe("qa- saved draft bill: the pack box", () => {
+  it("a new line's filled cost follows a case size typed back after the tap", async () => {
+    COLA.pricePerUnit = "36"; // at 6 the pick reads 30.00 a case as suspect and leaves the cost blank
+    await edit({ unitCost: 30, packSize: 30 });
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    const pickers = screen.getAllByPlaceholderText(/Search products/);
+    fireEvent.focus(pickers[pickers.length - 1]);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Cola/ }));
+    const last = (label: string) => {
+      const all = screen.getAllByText(label, { selector: "label" });
+      return all[all.length - 1].parentElement!.querySelector("input")!;
+    };
+    fireEvent.change(last("Qty"), { target: { value: "10" } });
+    await tap("10 pieces");
+    fireEvent.change(last("Pcs/case"), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1].items[1]).toMatchObject({
+      qty: 10,
+      unitCost: 30,
+      packSize: 30,
+    });
+  });
+
+  it("says the count that is saved for a part of a piece in Pcs/case", async () => {
+    await edit({ unitCost: 30, packSize: 30 });
+    fireEvent.change(screen.getAllByDisplayValue("30")[0], { target: { value: "2.5" } });
+    expect(await screen.findByText("15 cases = 30 pieces", { exact: false })).toBeVisible();
+    expect(await save()).toMatchObject({ packSize: 2 });
+  });
 });

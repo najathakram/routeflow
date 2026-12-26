@@ -80,7 +80,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { useProducts, useProductsByIds } from "@/lib/api/products";
+import { useProducts, useLineProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import {
@@ -236,7 +236,7 @@ function CreateBillModal({
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
   // One read for every line: the case hint needs each product's pieces per box.
-  const { data: lineProducts } = useProductsByIds(lineItems.map((r) => r.productId));
+  const { data: lineProducts } = useLineProducts(lineItems.map((r) => r.productId));
   const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.

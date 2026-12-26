@@ -28,7 +28,9 @@ const COLA = {
 const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
 // Its average is really a case cost: the case cost is left blank (the 2x rule).
 const ODD = { ...COLA, id: "p9", name: "Acme Odd", averageCost: "40" };
-const PRODUCTS = [COLA, BAG, ODD];
+// No selling price: the ask cannot tell a piece price from a case price, so it asks.
+const TONIC = { ...COLA, id: "p7", name: "Acme Tonic", pricePerUnit: null };
+const PRODUCTS = [COLA, BAG, ODD, TONIC];
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
   useProducts: () => ({ data: { data: PRODUCTS } }),
@@ -80,8 +82,11 @@ const qty = (d: HTMLElement, value: string) =>
   fireEvent.change(within(d).getByLabelText(/^Qty/), { target: { value } });
 const typeCost = (d: HTMLElement, value: string) =>
   fireEvent.change(within(d).getByLabelText(/Cost \(\$\)/), { target: { value } });
+const named = (name: string) => new RegExp(`^${name}(,|$)`);
 const tap = async (d: HTMLElement, name: string) =>
-  fireEvent.click(await within(d).findByRole("button", { name }));
+  fireEvent.click(await within(d).findByRole("button", { name: named(name) }));
+const pack = (d: HTMLElement, value: string) =>
+  fireEvent.change(within(d).getByLabelText("Pcs/case"), { target: { value } });
 function sent(d: HTMLElement) {
   mockCreateBill.mockClear();
   fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
@@ -123,7 +128,7 @@ describe("qa- New supplier bill: the line says what it books (W-3180)", () => {
     "c: back and forth twice leaves row and payload (%s)",
     async (cost) => {
       const d = await fifteen(cost);
-      await within(d).findByRole("button", { name: "15 pieces" });
+      await within(d).findByRole("button", { name: named("15 pieces") });
       const [start, payload] = [row(d), sent(d)];
       for (let i = 0; i < 2; i++) {
         await tap(d, "15 pieces");
@@ -137,7 +142,7 @@ describe("qa- New supplier bill: the line says what it books (W-3180)", () => {
   it("c: one is singular, the focus stays on the button, only the fixed words are live", async () => {
     const d = await open();
     await pick(d, "Acme Cola");
-    const button = await within(d).findByRole("button", { name: "1 piece" });
+    const button = await within(d).findByRole("button", { name: named("1 piece") });
     expect(within(d).getByRole("status")).toHaveTextContent(/^Booking by the case\.$/);
     button.focus();
     fireEvent.click(button);
@@ -192,8 +197,7 @@ describe("qa- New supplier bill: the line says what it books (W-3180)", () => {
     await tap(d, "15 pieces");
     await pick(d, "Acme Odd");
     await tap(d, "Use cases of 30");
-    await tap(d, "15 pieces");
-    expect(row(d).slice(0, 2)).toEqual(["1", "30"]);
+    expect(row(d).slice(0, 2)).toEqual(["30", "30"]);
   });
 });
 
@@ -282,9 +286,88 @@ describe("qa- New supplier bill from an order: its price is kept", () => {
     renderWithProviders(<VendorBillsPage />);
     const d = await screen.findByRole("dialog", { name: /New supplier bill/ });
     expect(await within(d).findByText("2 cases = 60 pieces", { exact: false })).toBeVisible();
-    expect(within(d).queryByRole("button", { name: "2 pieces" })).not.toBeInTheDocument();
+    expect(within(d).queryByRole("button", { name: named("2 pieces") })).not.toBeInTheDocument();
     typeCost(d, "31");
     await tap(d, "2 pieces");
     expect(row(d).slice(0, 2)).toEqual(["1", "31"]);
+  });
+});
+
+describe("qa- New supplier bill: a filled cost follows Pcs/case after the tap", () => {
+  async function tapped() {
+    const d = await fifteen();
+    await tap(d, "15 pieces");
+    return d;
+  }
+
+  it.each([
+    ["30 typed back", ["", "3", "30"], "30.0000", 30],
+    ["12 typed instead", ["1", "12"], "12.0000", 12],
+  ])("%s: the cost sent is for that case", async (_n, keys, cost, size) => {
+    const d = await tapped();
+    for (const key of keys) pack(d, key);
+    expect(row(d)[1]).toBe(cost);
+    expect(sent(d)[0]).toMatchObject({ qty: 15, unitCost: Number(cost), packSize: size });
+  });
+
+  it("30 typed back, then the two buttons: still 30.00 a case", async () => {
+    const d = await tapped();
+    pack(d, "30");
+    await tap(d, "15 pieces");
+    await tap(d, "15 cases");
+    expect(sent(d)[0]).toMatchObject({ unitCost: 30, packSize: 30 });
+  });
+
+  it("box emptied, then Use cases of 30: 30.00 a case", async () => {
+    const d = await open();
+    await pick(d, "Acme Tonic");
+    qty(d, "15");
+    await tap(d, "15 pieces");
+    pack(d, "");
+    await tap(d, "Use cases of 30");
+    expect(sent(d)[0]).toMatchObject({ qty: 15, unitCost: 30, packSize: 30 });
+  });
+
+  it("a typed cost is not touched by a typed case size", async () => {
+    const d = await fifteen("31");
+    await tap(d, "15 pieces");
+    pack(d, "12");
+    expect(sent(d)[0]).toMatchObject({ unitCost: 31, packSize: 12 });
+  });
+
+  it("Use cases of 30 leaves no button for a double tap to hit", async () => {
+    const d = await open();
+    await pick(d, "Acme Tonic");
+    qty(d, "150");
+    pack(d, "");
+    const button = await within(d).findByRole("button", { name: "Use cases of 30" });
+    fireEvent.click(button);
+    expect(within(d).queryByRole("button", { name: named("150 pieces") })).not.toBeInTheDocument();
+    expect(row(d)[0]).toBe("30");
+  });
+
+  it("the button says which product it is for", async () => {
+    await fifteen();
+    expect(await screen.findByRole("button", { name: "15 pieces, Acme Cola" })).toBeInTheDocument();
+  });
+
+  it("case lines keep their words while a new product is being read", async () => {
+    const d = await open();
+    const add = () => {
+      fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+      return within(d).getAllByPlaceholderText(/Search product/);
+    };
+    const choose = async (box: HTMLElement, name: string) => {
+      fireEvent.focus(box);
+      fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(name) }));
+    };
+    await pick(d, "Acme Cola");
+    await choose(add()[1], "Acme Odd");
+    await choose(add()[2], "Acme Tonic");
+    const words = () => within(d).queryAllByText("Booking by the case.");
+    await waitFor(() => expect(words()).toHaveLength(3));
+    mockGet.mockImplementation(() => new Promise(() => {}));
+    await choose(add()[3], "Acme Bag");
+    expect(words()).toHaveLength(3);
   });
 });

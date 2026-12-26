@@ -60,7 +60,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
-import { useProduct, useProductsByIds } from "@/lib/api/products";
+import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
@@ -649,7 +649,7 @@ function EditLineItems({
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
   // One read for every line: the case hint needs each product's pieces per box.
-  const { data: lineProducts } = useProductsByIds(items.map((r) => r.productId));
+  const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
     onChange(

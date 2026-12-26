@@ -50,8 +50,10 @@ export function chunkIds(ids: string[], size = PRODUCTS_BY_IDS_CHUNK): string[][
  * order is one cache entry), asks for them 200 at a time and returns one merged list. Inactive products are
  * included (an old purchase order must still name its product); an id the server does not return is absent. With no
  * ids nothing is requested. Cached under `["products", "ids", chunk]`, so `invalidateProductSet` refreshes it.
+ * `keepRead`: while a changed set loads, the products already read stay in the list (`useLineProducts`).
  */
-export function useProductsByIds(ids: readonly string[]) {
+export function useProductsByIds(ids: readonly string[], keepRead = false) {
+  const client = useQueryClient();
   const chunks = chunkIds([...new Set(ids.filter(Boolean))].sort());
   return useQueries({
     queries: chunks.map((chunk) => ({
@@ -60,6 +62,13 @@ export function useProductsByIds(ids: readonly string[]) {
         apiClient
           .get("/products", { params: { ids: chunk.join(",") } })
           .then((r) => (r.data?.data ?? []) as any[]),
+      placeholderData: keepRead
+        ? () =>
+            client
+              .getQueriesData<any[]>({ queryKey: ["products", "ids"] })
+              .flatMap(([, rows]) => rows ?? [])
+              .filter((p) => chunk.includes(p.id))
+        : undefined,
     })),
     combine: (results) => ({
       data: results.flatMap((r) => r.data ?? []),
@@ -68,6 +77,9 @@ export function useProductsByIds(ids: readonly string[]) {
     }),
   });
 }
+
+/** A form's line products: adding a line never blanks the other lines while the new set loads. */
+export const useLineProducts = (ids: readonly string[]) => useProductsByIds(ids, true);
 
 export function useProduct(id: string) {
   return useQuery({
