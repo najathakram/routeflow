@@ -96,6 +96,17 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
       expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stamp(day).toISOString());
     });
 
+    it("east of UTC on the 1st the expense keeps its day, its supplier bill keeps now", async () => {
+      const at = new Date("2026-11-30T22:00:00.000Z");
+      setClock(at.toISOString());
+      const { run, stored, vendorBills } = await setup();
+      await run("Expense Category,Total\nInventory Purchase,10.00\n");
+      const east = zone === "Australia/Sydney";
+      expect(stored[0].date).toEqual(stamp(east ? "2026-12-01" : "2026-11-30"));
+      const billed = east ? at : stored[0].date;
+      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(billed.toISOString());
+    });
+
     it("a date in the file stays", async () => {
       const { run, stored, vendorBills } = await setup();
       await run("Expense Category,Expense Date,Total\nInventory Purchase,2026-01-05,10.00\n");

@@ -23,7 +23,7 @@ import type {
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantTimeZone } from "../common/tenant-time-zone";
-import { calendarStampFromInput, startOfCalendarDay } from "../common/calendar-date";
+import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
 import { customerNameViolation } from "../customers/customer-name-guard";
@@ -2323,7 +2323,7 @@ export class ImportService {
               requireSupplier: false,
               supplierId: supplierId ?? undefined,
               totalOwed: amount,
-              billDate: date.toISOString(), // the expense's day, also when the file has none (W-3087)
+              billDate: (date === today ? undatedDay(date) : date).toISOString(), // W-3087
               notes: p.description ?? undefined,
               items: [],
               ...(separate ? { allowDuplicate: true } : {}),
