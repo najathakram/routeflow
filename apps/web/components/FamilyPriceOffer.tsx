@@ -29,7 +29,7 @@ export function FamilyPriceOffer({
           className="min-h-11 max-md:w-full"
           onMouseDown={(e) => e.preventDefault()}
           onKeyDown={(e) => {
-            if (e.repeat) e.preventDefault();
+            if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
           }}
           onClick={onAction}
         >

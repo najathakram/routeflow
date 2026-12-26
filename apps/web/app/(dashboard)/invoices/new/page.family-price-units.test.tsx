@@ -270,4 +270,46 @@ describe("W-3138 unit lines", () => {
     await waitFor(() => expect(vals()).toEqual(["24.00", "26.00"]));
     expect(makes()).toEqual([]);
   });
+
+  const changed = async (customer: boolean) => {
+    flagOn = false;
+    let user = userEvent.setup();
+    if (customer) user = (await open(1)).user;
+    else {
+      renderWithProviders(<NewInvoicePage />);
+      await user.click(
+        await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
+      );
+    }
+    await scan2(user, "Lime", 0);
+    await scan2(user, "Mango", 1);
+    await typeAt(user, 0, "45");
+    await user.click(screen.getByRole("button", { name: "Make it $45.00 too" }));
+    return user;
+  };
+  const undo = () => screen.queryByRole("button", { name: "Undo 1 price" });
+  it.each([
+    ["preview", /^preview$/i],
+    ["save as draft", /save as draft/i],
+  ])("%s refused with no customer: nothing saved, Undo stays", async (_n, re) => {
+    const user = await changed(false);
+    await user.click(btn(re));
+    expect(await screen.findByText("Please select a customer.")).toBeInTheDocument();
+    expect(undo()).toBeInTheDocument();
+  });
+  it("a save the server refuses keeps Undo", async () => {
+    const user = await changed(true);
+    createInvoiceMutate.mockImplementation((_d: unknown, o: { onError: (e: unknown) => void }) =>
+      o.onError(new Error("down")),
+    );
+    await user.click(btn(/save as draft/i));
+    expect(createInvoiceMutate).toHaveBeenCalled();
+    expect(undo()).toBeInTheDocument();
+  });
+  it("a preview that works keeps Undo", async () => {
+    const user = await changed(true);
+    await user.click(btn(/^preview$/i));
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+    expect(undo()).toBeInTheDocument();
+  });
 });

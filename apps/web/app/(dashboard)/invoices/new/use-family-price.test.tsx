@@ -66,7 +66,7 @@ const type = (key: string, price: number) => {
 const tap = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const undo = () => {
   clock += 700;
-  tap(/^Undo$/);
+  tap(/^Undo/);
 };
 const offer = () => screen.queryByRole("button", { name: /^Make / });
 const prices = () => items.map((i) => i.unitPrice);
@@ -151,44 +151,56 @@ const tapped = () => {
   type("Lime", 12);
   tap(/^Make /);
 };
+/** Mango changes after the tap; Peach did not. */
+const undoAfter = (patch: Record<string, unknown>) => {
+  render(<Harness start={[line("Lime"), line("Mango"), line("Peach")]} />);
+  type("Lime", 12);
+  tap(/^Make /);
+  change("Mango", patch);
+  undo();
+};
 
 it("Undo leaves a row that is now another product", () => {
-  tapped();
-  change("Mango", { productId: "p-Grape", product: cola("Grape"), qty: 2 });
-  undo();
-  expect(prices()).toEqual([12, 12]);
+  undoAfter({ productId: "p-Grape", product: cola("Grape"), qty: 2 });
+  expect(prices()).toEqual([12, 12, 13]);
 });
 
 it("Undo leaves a row that is now another size", () => {
-  tapped();
-  change("Mango", { unitLabel: "Case", unitFactor: 12 });
-  undo();
-  expect(prices()).toEqual([12, 12]);
+  undoAfter({ unitLabel: "Case", unitFactor: 12 });
+  expect(prices()).toEqual([12, 12, 13]);
 });
 
 it("Undo leaves a row whose price is no longer the one the tap set", () => {
-  props = { customerPricesData: [{ productId: "p-Mango", pricingTier: 2 }] };
-  render(<Harness start={[line("Lime"), line("Mango")]} />);
-  type("Lime", 12);
-  tap(/^Make /);
-  change("Mango", { unitPrice: 12.75 });
-  undo();
-  expect(prices()).toEqual([12, 12.75]);
+  undoAfter({ unitPrice: 12.75 });
+  expect(prices()).toEqual([12, 12.75, 13]);
 });
 
-it("Undo stays through an added line that brings no offer, and ends at a save", () => {
+it("Undo stays through an added line that brings no offer", () => {
   tapped();
   act(() => set((prev) => [...prev, line("Plum", 12, { product: cola("Plum") })]));
-  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-  act(() => fam.saved());
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Undo/ })).toBeTruthy();
 });
 
-it("a new offer takes the Undo's place", () => {
+const bothUnder = (row: number) => {
+  const own = document.body.firstElementChild!.children[row] as HTMLElement;
+  expect(own.textContent).toMatch(/Make .*Undo 1 price/);
+};
+
+it("a new offer and the Undo stand together under the new line", () => {
   tapped();
   act(() => set((prev) => [...prev, line("Plum", 13)]));
-  expect(offer()).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  bothUnder(2);
+});
+
+it("Undo leaves a line typed by hand, even back at the family price", () => {
+  render(<Harness start={[line("Lime"), line("Mango"), line("Peach")]} />);
+  type("Lime", 12);
+  tap(/^Make /);
+  type("Mango", 11);
+  type("Mango", 12);
+  clock += 700;
+  tap(/^Undo 1 price$/);
+  expect(prices()).toEqual([12, 12, 13]);
 });
 
 it('"Back to" the tier price clears the typed mark', () => {
@@ -209,4 +221,39 @@ it("Undo leaves an untouched line untouched again", () => {
   expect(items[1].priceEdited).toBe(true);
   undo();
   expect(items[1].priceEdited).toBeFalsy();
+});
+
+it("a second tap: Undo goes back to before that tap, one step", () => {
+  render(<Harness start={[line("Lime"), line("Mango"), line("Peach")]} />);
+  type("Lime", 12);
+  tap(/^Make /);
+  clock += 700;
+  type("Lime", 11);
+  tap(/^Make /);
+  undo();
+  expect(prices()).toEqual([11, 12, 12]);
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+});
+
+it("the offer ignores a second tap that lands where the last one was", () => {
+  tapped();
+  act(() => set((prev) => [...prev, line("Plum", 13)]));
+  tap(/^Make /);
+  expect(prices()).toEqual([12, 12, 13]);
+});
+
+it("the done words count only the lines Undo still covers", () => {
+  render(<Harness start={[line("Lime"), line("Mango"), line("Peach")]} />);
+  type("Lime", 12);
+  tap(/^Make /);
+  type("Mango", 11);
+  expect(screen.getByText("The other flavor is now $12.00.")).toBeTruthy();
+});
+
+it("Undo leaves the newer offer in place", () => {
+  tapped();
+  act(() => set((prev) => [...prev, line("Plum", 13)]));
+  undo();
+  const rows = document.body.firstElementChild!.children;
+  expect(rows[2].contains(offer())).toBe(true);
 });

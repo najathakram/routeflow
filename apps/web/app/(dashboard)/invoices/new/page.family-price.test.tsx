@@ -115,7 +115,9 @@ beforeEach(() => {
   mockCustomerPrices = [];
   mockRead = {};
   mockPriceRight = true;
-  mockSearchProducts = ["Lime", "Mango", "Peach", "Grape", "Plum"].map((n) => flavor(n, "12.50"));
+  mockSearchProducts = ["Lime", "Mango", "Peach", "Grape", "Plum", "Kiwi"].map((n) =>
+    flavor(n, "12.50"),
+  );
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -140,10 +142,10 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await tap(user, "Make it $12.00 too");
-    await tap(user, "Undo");
+    await tap(user, /^Undo/);
     expect(values()).toEqual(["12.00", "12.00"]);
     clock += 700;
-    await tap(user, "Undo");
+    await tap(user, /^Undo/);
     expect(values()).toEqual(["12.00", "12.50"]);
     expect(screen.getByRole("button", { name: "Make it $12.00 too" })).toBeInTheDocument();
   });
@@ -243,7 +245,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     const make = await screen.findByRole("button", { name: "Make it $12.00 too" });
     act(() => make.focus());
     await user.keyboard("{Enter}");
-    const undo = screen.getByRole("button", { name: "Undo" });
+    const undo = screen.getByRole("button", { name: /^Undo/ });
     expect(undo).toHaveFocus();
     clock += 700;
     expect(fireEvent.keyDown(undo, { key: "Enter", repeat: true })).toBe(false); // no click follows
@@ -259,7 +261,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Beta Co"));
     await waitFor(() => expect(screen.getByText("2 flavors keep $12.00.")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
   });
 
   it("offers nothing while the customer's prices could not be read", async () => {
@@ -281,7 +283,86 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make the other 2 $12.00");
     clock += 700;
     await user.click(screen.getAllByRole("button", { name: /^remove (line|cola|item)/i })[0]);
-    await tap(user, "Undo");
+    await tap(user, /^Undo/);
     expect(values()).toEqual(["12.50", "12.50"]);
+  });
+
+  /** 12.50 to 12.37 on two flavors. */
+  async function changed() {
+    const user = await open();
+    await add(user, "Lime", "Mango", "Peach");
+    await type(user, 0, "12.37");
+    await tap(user, "Make the other 2 $12.37");
+    clock += 700;
+    return user;
+  }
+
+  it("a scanned flavor brings its offer beside the Undo, and Undo leaves the new line", async () => {
+    const user = await changed();
+    await add(user, "Kiwi");
+    expect(screen.getByText(/1 flavor is still \$12\.50\./)).toBeInTheDocument();
+    expect(offer()).toBeInTheDocument();
+    await tap(user, "Undo 2 prices");
+    expect(values()).toEqual(["12.37", "12.50", "12.50", "12.50"]);
+  });
+
+  it("Undo goes back one family change: only the last one", async () => {
+    const user = await changed();
+    await add(user, "Kiwi");
+    await tap(user, "Make it $12.37 too");
+    clock += 700;
+    await tap(user, "Undo 1 price");
+    expect(values()).toEqual(["12.37", "12.37", "12.37", "12.50"]);
+  });
+
+  it("a price typed by hand keeps the Undo and stays", async () => {
+    const user = await changed();
+    await type(user, 1, "11");
+    await tap(user, "Undo 1 price");
+    expect(values()).toEqual(["12.37", "11.00", "12.50"]);
+  });
+
+  it("an added special flavor: a double tap never moves the family to its price", async () => {
+    mockSearchProducts = [
+      flavor("Lime"),
+      flavor("Mango"),
+      flavor("Peach", "13.00", { priceTier2: "9.00" }),
+    ];
+    mockCustomerPrices = [{ productId: "p-Peach", pricingTier: 2, product: mockSearchProducts[2] }];
+    const user = await open();
+    await add(user, "Lime");
+    await type(user, 0, "12");
+    await add(user, "Mango", "Peach");
+    await user.dblClick(screen.getByRole("button", { name: "Make it $12.00 too" }));
+    clock += 700;
+    expect(values()).toEqual(["12.00", "12.00", "9.00"]);
+    expect(offer()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo 1 price" })).toBeInTheDocument();
+  });
+
+  it("an added special flavor: one press moves Mango and offers no special price", async () => {
+    mockSearchProducts = [
+      flavor("Lime"),
+      flavor("Mango"),
+      flavor("Peach", "13.00", { priceTier2: "9.00" }),
+    ];
+    mockCustomerPrices = [{ productId: "p-Peach", pricingTier: 2, product: mockSearchProducts[2] }];
+    const user = await open();
+    await add(user, "Lime");
+    await type(user, 0, "12");
+    await add(user, "Mango", "Peach");
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "9.00"]);
+    expect(offer()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Undo 1 price" })).toBeInTheDocument();
+  });
+
+  it("a held Tab passes the button, a held Space does not press it; the new offer is above Undo", async () => {
+    const user = await changed();
+    await add(user, "Kiwi");
+    const undo = screen.getByRole("button", { name: "Undo 2 prices" });
+    expect(fireEvent.keyDown(undo, { key: "Tab", repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(undo, { key: " ", repeat: true })).toBe(false);
+    expect(offer()!.compareDocumentPosition(undo)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });
