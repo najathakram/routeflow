@@ -253,6 +253,8 @@ describe("BatchImportService", () => {
           items: [expect.objectContaining({ productId: "p1", qty: 2, unitCost: 5 })],
           notes: "Batch import — Supplier invoice #VB-1",
         }),
+        undefined,
+        "batch-item:i1:", // W-3087: the row's own key
       );
       // billDate must reflect the EXTRACTED invoice date, not "today".
       const billDateArg = vendorBills.create.mock.calls[0][0].billDate as Date;
@@ -338,6 +340,8 @@ describe("BatchImportService", () => {
       await service.postBatch("b1", "user-1");
       expect(vendorBills.create).toHaveBeenCalledWith(
         expect.objectContaining({ supplierInvoiceNumber: "VB-1" }),
+        undefined,
+        "batch-item:i1:",
       );
     });
 

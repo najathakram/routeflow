@@ -81,12 +81,19 @@ interface DuplicateVendorBill {
   billId: string;
   billNumber?: string;
   resumable: boolean;
-  matchedBy?: "number" | "fuzzy";
+  matchedBy?: "number" | "fuzzy" | "own";
 }
 
 function duplicateVendorBillConflict(err: unknown): DuplicateVendorBill | null {
   if (!(err instanceof ConflictException)) return null;
-  const response = err.getResponse() as { code?: string; duplicate?: DuplicateVendorBill };
+  const response = err.getResponse() as {
+    code?: string;
+    duplicate?: DuplicateVendorBill;
+    savedBillId?: string;
+  };
+  // The row's key already made a bill (from a body that has since changed): that bill is the row's.
+  if (response?.code === API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT && response.savedBillId)
+    return { billId: response.savedBillId, resumable: true, matchedBy: "own" };
   if (response?.code !== API_ERROR_CODES.DUPLICATE_VENDOR_BILL || !response.duplicate?.billId)
     return null;
   return response.duplicate;
@@ -498,17 +505,37 @@ export class BatchImportService {
         : "Batch import";
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
+      // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
+      const ownBill = item.vendorBillId
+        ? await this.prisma.forTenant().vendorBill.findFirst({
+            where: { id: item.vendorBillId, status: { not: "VOID" } },
+            select: { id: true, status: true },
+          })
+        : null;
       try {
-        const bill = await this.vendorBills.create({
-          requireSupplier: false,
-          supplierId: item.supplierMatchId ?? undefined,
-          supplierInvoiceNumber: item.invoiceNumber ?? undefined,
-          totalOwed: item.total != null ? Number(item.total) : undefined,
-          billDate,
-          items: billItems,
-          notes,
+        const bill = (
+          ownBill
+            ? { ...ownBill, replayed: true }
+            : await this.vendorBills.create(
+                {
+                  requireSupplier: false,
+                  supplierId: item.supplierMatchId ?? undefined,
+                  supplierInvoiceNumber: item.invoiceNumber ?? undefined,
+                  totalOwed: item.total != null ? Number(item.total) : undefined,
+                  billDate,
+                  items: billItems,
+                  notes,
+                },
+                undefined,
+                `batch-item:${item.id}:${item.vendorBillId ?? ""}`,
+              )
+        ) as { id: string; status?: string; replayed?: boolean };
+        billId = bill.id;
+        if (bill.replayed) existing = { billId, resumable: bill.status === "DRAFT" };
+        await this.prisma.forTenant().importQueueItem.update({
+          where: { id: item.id },
+          data: { vendorBillId: billId },
         });
-        billId = (bill as { id: string }).id;
       } catch (err) {
         // A retry after the create landed but the POSTED update never ran finds
         // its OWN bill here. Adopting it is what makes posting resumable
@@ -519,7 +546,7 @@ export class BatchImportService {
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
-        if (existing.matchedBy !== "number") {
+        if (existing.matchedBy !== "number" && existing.matchedBy !== "own") {
           const document = existing.billNumber ?? existing.billId;
           await this.prisma.forTenant().importQueueItem.update({
             where: { id: item.id },

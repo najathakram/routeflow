@@ -20,6 +20,7 @@ import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { costPerSellingUnit, roundUnitCost } from "@routeflow/pricing";
 import { VendorBillsService } from "./vendor-bills.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -58,6 +59,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
         InventoryService,
         DuplicateMatchService,
         BatchImportService,
+        IdempotencyService,
         { provide: PrismaService, useValue: prisma },
         { provide: TenantContextService, useValue: tenantCtx },
         {
@@ -517,7 +519,10 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     afterEach(() => jest.useRealTimers());
 
     /** Posts one undated 5 case invoice at `now`; `drift` breaks the product's stock count first. */
-    async function postUndated(drift = false) {
+    async function postUndated(
+      drift = false,
+      post?: (batchId: string, w: Awaited<ReturnType<typeof world>>) => Promise<unknown>,
+    ) {
       const w = await world();
       const tenantId = tenantIds.at(-1)!;
       await prisma.tenantConfig.create({ data: { tenantId, timezone: zone } });
@@ -552,9 +557,10 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
         ],
         total: 50,
       });
-      await w.run(() => batches.postBatch(batchId, w.userId));
+      if (post) await post(batchId, w);
+      else await w.run(() => batches.postBatch(batchId, w.userId));
       const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId } });
-      return { w, tenantId, product, bill };
+      return { w, tenantId, product, bill, batchId };
     }
 
     it("dates the bill on the business's day and books stock at the posting moment", async () => {
@@ -574,6 +580,18 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
           inventory.recordPurchase({ productId: product.id, quantity: 1, unitCost: 1 }, w.userId),
         ),
       ).resolves.toBeDefined();
+    }, 30_000);
+
+    it("two posts at once make one bill and book stock once, with no invoice number", async () => {
+      const { w, tenantId, batchId } = await postUndated(false, async (batchId, w) => {
+        await Promise.allSettled([
+          w.run(() => batches.postBatch(batchId, w.userId)),
+          w.run(() => batches.postBatch(batchId, w.userId)),
+        ]);
+      });
+      await w.run(() => batches.postBatch(batchId, w.userId));
+      expect(await prisma.vendorBill.count({ where: { tenantId } })).toBe(1);
+      expect(await prisma.stockLot.count({ where: { tenantId } })).toBe(1);
     }, 30_000);
 
     it("voiding the bill removes the lot it created", async () => {
