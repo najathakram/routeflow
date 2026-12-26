@@ -19,6 +19,7 @@ let mockDefaultSelling = false;
 /** null = a Case with no price of its own: 12 times the each. */
 let mockCasePrice: number | null = 30;
 let mockTier: number | undefined;
+let mockPricesLoading = false;
 /** "ok" answers at once; "slow" answers when `answerLadder()` runs; "failed" never does. */
 let mockLadder: "ok" | "slow" | "failed" = "ok";
 const mockListeners = new Set<() => void>();
@@ -88,7 +89,7 @@ jest.mock("@/lib/api/customers", () => ({
     data: mockTier ? { id: "c1", pricingTier: mockTier } : undefined,
     isLoading: false,
   }),
-  useCustomerPrices: () => ({ data: undefined, isLoading: false }),
+  useCustomerPrices: () => ({ data: undefined, isLoading: mockPricesLoading }),
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: (ids: string[]) => ({
@@ -178,6 +179,7 @@ beforeEach(() => {
   mockDefaultSelling = false;
   mockCasePrice = 30;
   mockTier = undefined;
+  mockPricesLoading = false;
   mockLadder = "ok";
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
@@ -243,7 +245,7 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     mockDefaultSelling = true;
     mockLadder = "slow";
     await addMint();
-    expect(screen.getByRole("status")).toHaveTextContent("Sold by: unit. Loading");
+    expect(screen.getAllByRole("status").at(-1)).toHaveTextContent("Sold by: unit. Loading");
     const [added] = await savedTwice();
     expect(added).toMatchObject({ qty: 1, unitPrice: 3 });
     expect(added).not.toHaveProperty("unitLabel");
@@ -530,5 +532,55 @@ describe("W-3151 the unit of a stored line", () => {
     open();
     expect(picker()).toBeNull();
     expect(await sent()).toMatchObject({ unitLabel: "Case", qty: 1, unitPrice: 24 });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      how === "slow"
+        ? "Sold by: Case. Loading other units\u2026"
+        : "Sold by: Case. Other units couldn\u2019t be loaded.",
+    );
+  });
+
+  it("R-4758 1: rows rewritten by a save never crash the page", async () => {
+    const user = open();
+    mockInvoice = invoice({ items: [{ ...mint, id: "li-2" }] });
+    await user.type(screen.getByLabelText("Unit price"), "1");
+    expect(picker()).not.toBeNull();
+    mockInvoice = invoice({ items: [{ ...mint, id: "li-2", orderItemId: "oi-2" }] });
+    await user.type(screen.getByLabelText("Unit price"), "1");
+    expect(picker()).toBeNull();
+  });
+
+  it("R-4758 2: after someone else's save the picker still works on a line whose unit changed", async () => {
+    previewMutate.mockImplementation((_body: unknown, opts: any) =>
+      opts.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    const user = open();
+    await user.selectOptions(picker()!, "");
+    mockFresh = invoice({
+      updatedAt: "2026-12-02T10:00:00.000Z",
+      items: [{ ...mint, id: "li-2", unitPrice: 25 }],
+    });
+    await review();
+    expect(await screen.findByText(/changed while you were editing/)).toBeInTheDocument();
+    await user.selectOptions(picker()!, "Case");
+    expect((await review()).items[0]).toMatchObject({ unitLabel: "Case", unitPrice: 25 });
+  });
+
+  it("R-4758 3: the picker is held while the customer's prices load", () => {
+    mockPricesLoading = true;
+    mockTier = 2;
+    open();
+    expect(picker()).toBeNull();
+    expect(screen.getByText("Loading customer pricing\u2026")).toBeInTheDocument();
+  });
+
+  it("R-4758 6: a sold unit gone from the product reads as ordered and can be picked back", async () => {
+    mockInvoice = invoice({ items: [{ ...mint, unitLabel: "Crate", qty: 6, unitsPerBox: 6 }] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    expect(picker()).toHaveDisplayValue("Crate of 6 (as ordered)");
+    const asStored = await sent();
+    await user.selectOptions(picker()!, "Case");
+    await user.selectOptions(picker()!, "Crate");
+    expect(await sent()).toEqual(asStored);
   });
 });

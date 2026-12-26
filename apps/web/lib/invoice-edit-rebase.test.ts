@@ -290,3 +290,10 @@ describe("W-3151 the unit of a line", () => {
     });
   });
 });
+
+it("R-4758 4: only the unit changed on a line someone took off: kept and named", () => {
+  const base = server({ lines: [{ ...line("a", 1), unitLabel: "Case" } as never] });
+  const mine = { header: base.header, lines: [{ ...line("a", 1), unitLabel: "Box" } as never] };
+  const out = rebaseInvoiceEdit(base, mine, server({ updatedAt: "t2", lines: [] }));
+  expect(out).toMatchObject({ kind: "changed", clash: [expect.anything()] });
+});

@@ -42,6 +42,7 @@ const figure = (l: Line) => ({
   qty: l.qty,
   unitPrice: roundMoney(l.unitPrice),
   notes: l.notes ?? "",
+  unitLabel: l.unitLabel ?? "",
 });
 type Figure = keyof ReturnType<typeof figure>;
 const differs = (a: Line, b: Line, k: Figure) => figure(a)[k] !== figure(b)[k];

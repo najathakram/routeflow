@@ -383,6 +383,7 @@ function saleEditPreview(
       wouldRefuse: r.wouldRefuse,
       ...(r.heldBy ? { heldBy: r.heldBy } : {}),
       ...(r.reason ? { reason: r.reason } : {}),
+      ...(r.delivered ? { delivered: r.delivered, billed: r.billed, lineId: r.lineId } : {}),
       ...r.floor,
       retryable: r.retryable,
       statusAfter: f ? f.status : null,

@@ -63,4 +63,14 @@ describe("W-3151 fewer single pieces while the customer keeps the goods", () => 
     expect(out).toEqual({ sentence: expect.stringContaining("Back on the shelf"), door: "back" });
     expect(out.sentence).not.toMatch(/remove|add/i);
   });
+  it("names both counts, and the shelf choice only when the question is on screen", () => {
+    const extra = { reason: "UNIT_TO_PIECES", delivered: 24, billed: 18, lineId: "oi-1" };
+    const said = (cuts: { orderItemId: string }[]) =>
+      reviewRefusal("UNIT_AWARE_LINE", { ...extra, cuts }).sentence;
+    const counts = "The customer has 24 pieces and this bills 18.";
+    expect(said([{ orderItemId: "oi-2" }])).toBe(`${counts} Bill all 24, or keep the unit.`);
+    expect(said([{ orderItemId: "oi-1" }])).toBe(
+      `${counts} Choose "Back on the shelf", bill all 24, or keep the unit.`,
+    );
+  });
 });

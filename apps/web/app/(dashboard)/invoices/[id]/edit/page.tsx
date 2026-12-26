@@ -1772,22 +1772,37 @@ export default function EditInvoicePage() {
                         !item.locked &&
                         !!item.orderItemId &&
                         !!item.productId &&
-                        item.id && (
-                          <StoredLineUnit
-                            item={item}
-                            stored={hydrateLine(
-                              invoice.items!.find((l) => l.id === item.id)!,
-                              true,
-                            )}
-                            tier={tierOfProduct(item.productId)}
-                            layer={priceLayer.layerOf(item.productId)}
-                            packPriceFor={tierPriceFor}
-                            onReplace={(next) =>
-                              setItems((prev) =>
-                                prev.map((it) => (it.key === next.key ? next : it)),
-                              )
-                            }
-                          />
+                        item.id &&
+                        // A save rewrites rows under new ids: no stored row, no picker.
+                        [
+                          invoice.items!.find((l) => l.id === item.id) ??
+                            invoice.items!.find((l) => l.orderItemId === item.orderItemId),
+                        ].map(
+                          (row) =>
+                            row && (
+                              <StoredLineUnit
+                                key="unit"
+                                item={item}
+                                stored={hydrateLine(row, true)}
+                                tier={tierOfProduct(item.productId!)}
+                                layer={priceLayer.layerOf(item.productId!)}
+                                packPriceFor={tierPriceFor}
+                                hold={
+                                  !tierPricingPending
+                                    ? undefined
+                                    : pickGate.failed
+                                      ? PRICE_LAYER_FAILED_COPY
+                                      : "Loading customer pricing…"
+                                }
+                                onReplace={(next) =>
+                                  setItems((prev) =>
+                                    prev.map((it) =>
+                                      it.key === item.key ? { ...next, key: it.key } : it,
+                                    ),
+                                  )
+                                }
+                              />
+                            ),
                         )}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit

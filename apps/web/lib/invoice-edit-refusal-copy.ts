@@ -201,6 +201,12 @@ export function reviewRefusal(
   code: string,
   extra: {
     reason?: string;
+    /** W-3151, `UNIT_TO_PIECES`: the pieces the customer has, and the pieces this edit bills. */
+    delivered?: number;
+    billed?: number;
+    lineId?: string;
+    /** The lines the shelf question is asked about. */
+    cuts?: readonly { orderItemId: string }[];
     heldBy?: ExcessHold;
     paid?: number;
     limit?: number;
@@ -241,8 +247,13 @@ function refusalFor(
   // W-3151: fewer single pieces than the unit held, with the goods still out.
   if (extra.reason === "UNIT_TO_PIECES")
     return {
-      sentence:
-        'The customer has more pieces than this bills. If asked, choose "Back on the shelf". Or bill them all, or keep the unit.',
+      sentence: extra.delivered
+        ? `The customer has ${extra.delivered} pieces and this bills ${extra.billed}. ${
+            extra.cuts?.some((c) => c.orderItemId === extra.lineId)
+              ? `Choose "Back on the shelf", bill all ${extra.delivered}, or keep the unit.`
+              : `Bill all ${extra.delivered}, or keep the unit.`
+          }`
+        : 'The customer has more pieces than this bills. Choose "Back on the shelf". Or bill them all, or keep the unit.',
       door: "back",
     };
   if (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY)

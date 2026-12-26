@@ -567,11 +567,13 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     const before = await s.invoice();
     await expect(s.save(dto)).rejects.toMatchObject({ status: 409 });
     await expect(s.save(await answered(s, dto, "KEPT"))).rejects.toMatchObject({
-      response: { code: "UNIT_AWARE_LINE", reason: "UNIT_TO_PIECES" },
+      response: { code: "UNIT_AWARE_LINE", reason: "UNIT_TO_PIECES", delivered: 12, billed: 6 },
     });
     expect(((await s.preview(dto)) as any).saleEdit.byAnswer.KEPT).toMatchObject({
       wouldRefuse: "UNIT_AWARE_LINE",
       reason: "UNIT_TO_PIECES",
+      delivered: 12,
+      billed: 6,
     });
     expect(await s.invoice()).toEqual(before);
     expect(await s.stock()).toBe(88);
@@ -581,6 +583,30 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       { total: 112, stock: 94, line: { qty: 6, unitLabel: null } },
       "CAME_BACK",
     );
+  }, 120_000);
+
+  it("pieces the customer kept: a later unit change never takes them off the shelf again", async () => {
+    const s = await caseSale();
+    const save = async (unit: string, n: number, price: number, answer: "KEPT" | "CAME_BACK") =>
+      s.save(await answered(s, await sold(s, unit, n, price), answer));
+    await save("Case", 3, 24, "KEPT");
+    await save("Case", 2, 24, "KEPT");
+    expect(await s.stock()).toBe(64);
+    // 24 pieces billed, 36 held: asked for, with no shelf choice named.
+    await expect(save("", 24, 2, "KEPT")).rejects.toMatchObject({
+      response: { reason: "UNIT_TO_PIECES", delivered: 36, billed: 24, lineId: undefined },
+    });
+    for (const [unit, n, price] of [
+      ["Box", 5, 13],
+      ["Box", 3, 13],
+      ["Case", 2, 24],
+      ["Box", 3, 13], // Undo
+    ] as const) {
+      await save(unit, n, price, "KEPT");
+      expect([unit, n, await s.stock()]).toEqual([unit, n, 64]);
+    }
+    await save("Box", 1, 13, "CAME_BACK");
+    expect(await s.stock()).toBe(76);
   }, 120_000);
 
   it("a plain box of 12 to 1 Case and back: no stock row, the shelf stays", async () => {
@@ -959,7 +985,7 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
             unit === "" &&
             from !== "" &&
             p < out &&
-            (p > billed || (p < billed && answer === "KEPT"));
+            (out > billed || p > billed || (p < billed && answer === "KEPT"));
           const dto: any = await body(unit, n);
           const send = p < billed ? await answered(s, dto, answer) : dto;
           const code = await s.save(send).then(

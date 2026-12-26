@@ -342,7 +342,9 @@ function toPack(
   const delivered = num(line.deliveredQty);
   const underLeft = qty < delivered - EPS;
   const kept = fewer && answers.get(line.id) === "KEPT";
-  if (underLeft && (raised || kept) && isShippedLine(line))
+  // Pieces an earlier cut left with the customer can't move to a new line: a later save would count them twice.
+  const held = delivered > num(line.qty) + EPS;
+  if (underLeft && (raised || kept || held) && isShippedLine(line))
     return [{ id: line.id, unitLabel: "", qty, billOnly: true }];
   const old: Entry =
     !underLeft && delivered > EPS
@@ -705,6 +707,9 @@ export interface SaleAnswerRun {
   /** W-2581: the refusal's own details, when the save's body carries them. */
   heldBy?: ExcessHold;
   reason?: string;
+  delivered?: number;
+  billed?: number;
+  lineId?: string;
   /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
   floor?: {
     by?: string;
@@ -735,9 +740,12 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
   } catch (e) {
     if (e instanceof SaleEditDryRun)
       return { figures: e.figures, wouldRefuse: null, retryable: false };
-    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string } & NonNullable<
-      SaleAnswerRun["floor"]
-    >;
+    type RefusalBody = Pick<
+      SaleAnswerRun,
+      "heldBy" | "reason" | "delivered" | "billed" | "lineId"
+    > & {
+      code?: string;
+    } & NonNullable<SaleAnswerRun["floor"]>;
     const body = e instanceof HttpException ? (e.getResponse() as RefusalBody) : null;
     const code = body?.code;
     if (!code) throw e;
@@ -749,6 +757,9 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
+      ...(body.delivered
+        ? { delivered: body.delivered, billed: body.billed, lineId: body.lineId }
+        : {}),
       ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
         ? { floor: { by, productName, creditNoteId, creditedTotal, uncited } }
         : {}),
