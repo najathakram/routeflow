@@ -134,7 +134,7 @@ import { JwtPayload } from "../auth/jwt-payload.interface";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { EmailService } from "../email/email.service";
 import { billedMeanwhile } from "./billed-meanwhile";
-import { INVOICE_NUMBER_CONFLICT, isTxTimeout, splitInvoiceRetry } from "./split-invoice-retry";
+import { isTxTimeout, splitInvoiceRetry } from "./split-invoice-retry";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { invoiceItemQtyFields } from "./invoice-pdf-item";
 import { buildInvoiceEmailAttachment, InvoiceEmailAttachment } from "./invoice-attachment";
@@ -1244,7 +1244,8 @@ export class InvoicesService {
         ? await this.prisma.tenantTransaction(runCreation)
         : await runCreation(db);
     } catch (err: any) {
-      if (err?.code === "P2002") throw new ConflictException(INVOICE_NUMBER_CONFLICT);
+      if (err?.code === "P2002")
+        throw new ConflictException("Invoice number conflict — please retry.");
       if (isTxTimeout(err)) throw splitInvoiceRetry(); // #2662: rolled back — a retryable 503
       throw err;
     }

@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import {
   BadRequestException,
   ConflictException,
@@ -160,5 +162,12 @@ describe("the order is saved, its invoice is not (W-2934)", () => {
   it("a replay's failed delivery stamp passes as it is", async () => {
     const lost = new Error("connection lost");
     await expect(keptStampFailure(dbWith([]), lost, read, true)).rejects.toBe(lost);
+  });
+
+  it("the create still throws the number-race text the cut-off check compares", () => {
+    const source = readFileSync(join(__dirname, "../invoices/invoices.service.ts"), "utf8");
+    const thrown = [...source.matchAll(/"P2002"\)\s*throw new ConflictException\("([^"]*)"\)/g)];
+    expect(thrown.length).toBeGreaterThan(0);
+    for (const [, text] of thrown) expect(text).toBe(INVOICE_NUMBER_CONFLICT);
   });
 });
