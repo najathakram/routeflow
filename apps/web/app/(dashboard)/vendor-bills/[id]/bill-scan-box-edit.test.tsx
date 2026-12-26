@@ -38,6 +38,8 @@ jest.mock("@/lib/api-client", () => ({
 
 // The line's own picker: `true` is the third value it sends for a scanned exact code.
 let mockScanned: { id: string; name: string; unit: string };
+/** The callback of a lookup still running: it answers after the person has moved on. */
+let mockHeld: (id: string, product: object, byCode?: boolean) => void;
 jest.mock("@/components/SearchableProductPicker", () => ({
   SearchableProductPicker: ({
     onChange,
@@ -47,6 +49,9 @@ jest.mock("@/components/SearchableProductPicker", () => ({
     <>
       <button type="button" onClick={() => onChange(mockScanned.id, mockScanned, true)}>
         field scan
+      </button>
+      <button type="button" onClick={() => (mockHeld = onChange)}>
+        field hold
       </button>
       <button type="button" onClick={() => onChange(mockScanned.id, mockScanned)}>
         field pick
@@ -190,6 +195,24 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     expect(await sent()).toMatchObject([{ qty: 4, lineTotal: 160 }]);
   });
 
+  it.each([
+    ["in order", [0, 1]],
+    ["the other way round", [1, 0]],
+  ])("two quick scans of a new product, answered %s, make one line of 2", async (_name, order) => {
+    const held: Array<() => void> = [];
+    barcode = () => new Promise((r) => held.push(() => r(hit())));
+    await edit({ ...LINE, productId: null, description: "Acme freight", qty: 1 });
+    press();
+    press();
+    expect(box()).toHaveValue("");
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => order.forEach((n) => held[n]()));
+    await settle();
+    const items = await sent();
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: "p5", qty: 2 });
+  });
+
   it("the cursor is not taken from someone typing while the lookup runs", async () => {
     const held: Array<() => void> = [];
     barcode = () => new Promise((r) => held.push(() => r(hit())));
@@ -276,6 +299,44 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     mockScanned = product;
     await inField(kind);
     expect(await sent()).toMatchObject([{ id: "i1", productId: id, qty: 2 }]);
+  });
+
+  const two = [CASE, { id: "i2", description: "Acme Bag", productId: "p1", qty: 1, unitCost: 3 }];
+  const hold = (line: number) =>
+    fireEvent.click(screen.getAllByRole("button", { name: "field hold" })[line]);
+  const drop = (line: number) =>
+    fireEvent.click(screen.getAllByRole("button", { name: /remove line/i })[line]);
+  const answerLate = async () => {
+    act(() => mockHeld("p1", BAG, true));
+    await settle();
+  };
+
+  it("a late scan counts on the line it was made in, also after a line above was removed", async () => {
+    await edit(...two);
+    hold(1);
+    drop(0);
+    await answerLate();
+    expect(await sent()).toMatchObject([{ id: "i2", qty: 2 }]);
+  });
+
+  it("a late scan for a removed line does nothing", async () => {
+    await edit(...two);
+    hold(1);
+    drop(1);
+    await answerLate();
+    const items = await sent();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: "i1", qty: 2 });
+  });
+
+  it("a late scan does not take the cursor from someone typing in another line", async () => {
+    await edit(...two);
+    hold(1);
+    const qty = screen.getAllByRole("spinbutton")[0];
+    qty.focus();
+    await answerLate();
+    expect(qty).toHaveFocus();
+    expect(await sent()).toMatchObject([{ qty: 2 }, { qty: 2 }]);
   });
 
   it("on a long bill the new line comes into view", async () => {

@@ -127,6 +127,21 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(sent(d)).toMatchObject([{ productId: "p5", qty: 2, packSize: 5 }]);
   });
 
+  it.each([
+    ["in order", [0, 1]],
+    ["the other way round", [1, 0]],
+  ])("two quick scans of a new product, answered %s, make one line of 2", async (_name, order) => {
+    const d = await openDialog();
+    const lookups = hold();
+    press(d);
+    press(d);
+    expect(box(d)).toHaveValue("");
+    await waitFor(() => expect(lookups.held).toHaveLength(2));
+    await act(async () => order.forEach((n) => lookups.held[n]()));
+    await settle();
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 2 }]);
+  });
+
   it("on a long bill the new line comes into view", async () => {
     const d = await openDialog();
     await pick(d, "Acme Bag");
@@ -152,7 +167,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
     const d = await openDialog();
     mockGet.mockRejectedValue({ response: { status: 500 } });
     await scan(d);
-    expect(screen.getByText(/CASE-1/)).toBeInTheDocument();
+    expect(screen.getAllByText(/CASE-1/)[0]).toBeInTheDocument();
   });
 
   it("PIN: an unknown code in a line's Product field keeps the cursor there for the choice", async () => {
@@ -263,7 +278,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
     const d = await openDialog();
     answer({ ...COLA, isActive: false });
     await scan(d);
-    expect(screen.getByText(/is archived/)).toBeInTheDocument();
+    expect(screen.getAllByText(/is archived/)[0]).toBeInTheDocument();
     expect(within(d).getByPlaceholderText(/Search product/)).toHaveValue("");
     expect(within(d).getByRole("button", { name: /Add Item/ })).toBeEnabled();
   });

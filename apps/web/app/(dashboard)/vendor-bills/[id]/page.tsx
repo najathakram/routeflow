@@ -606,6 +606,8 @@ interface EditLineItemRow extends CaseRow {
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
+  /** Screen-only: which row this is, whatever its position (a lookup can answer after rows moved). */
+  key?: string;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -616,7 +618,11 @@ interface EditLineItemRow extends CaseRow {
   lineTotal?: number | null;
 }
 
+let lineKey = 0;
+const nextLineKey = () => `new-${++lineKey}`;
+
 const emptyRow = (): EditLineItemRow => ({
+  key: nextLineKey(),
   productId: "",
   description: "",
   qty: "1",
@@ -656,20 +662,31 @@ function EditLineItems({
   // One read for every line: the case hint needs each product's pieces per box.
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
+  const patched = (row: EditLineItemRow, patch: Partial<EditLineItemRow>) => ({
+    ...row,
+    ...tappedPackLeaves(row, patch, ""),
+    ...patch,
+  });
+  // By the row's key, not its place: a picker's lookup can answer after rows were removed.
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange(
-      items.map((row, idx) =>
-        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
-      ),
-    );
+    const key = items[i]?.key;
+    onChange((prev) => prev.map((row) => (row.key === key ? patched(row, patch) : row)));
   };
 
   const scanInputRef = React.useRef<HTMLInputElement>(null);
   const scannedAt = useScrollToScanned(items, "vb-edit-pack");
 
   // Matched against the rows of the same update, so two lookups answering together both count.
-  const addScanned = (product: ProductOption, into?: number) => {
+  const addScanned = (product: ProductOption, intoKey?: string) => {
     onChange((prev) => {
+      const at = prev.findIndex((r) => r.key === intoKey);
+      // Its line was removed while the lookup ran: nothing happens.
+      if (intoKey !== undefined && at < 0) return prev;
+      const target = prev[at];
+      // Another product in a filled line replaces it, as on New invoice; never a locked one.
+      if (target && !target.locked && target.productId && target.productId !== product.id)
+        return prev.map((r, i) => (i === at ? patched(r, linePrefillFor(product, r)) : r));
+      const into = intoKey === undefined ? undefined : at;
       // A locked line is never counted up; an order's or lot's `unitLabel` line is skipped by scanTarget.
       const seen = prev.map((r) => ({
         productId: r.locked ? "" : r.productId,
@@ -679,6 +696,7 @@ function EditLineItems({
       const { existing, fresh } = scanTarget(product, seen);
       const own = into !== undefined && scanTarget(product, [seen[into]]).existing === 0;
       const line: EditLineItemRow = {
+        key: (into !== undefined && target?.key) || nextLineKey(),
         productId: product.id,
         description: displayProductName(product),
         qty: fresh.qty,
@@ -708,8 +726,8 @@ function EditLineItems({
       <BillScanBox inputRef={scanInputRef} onProduct={addScanned} />
       {items.map((row, i) => (
         <div
-          key={i}
-          data-bill-line
+          key={row.key}
+          data-bill-line={row.key}
           className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_72px_72px_100px_32px]"
         >
           <div>
@@ -720,17 +738,21 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               // byCode: the picker found the product by its exact code (a scan), not a pick.
               onChange={(id, product, byCode) => {
-                if (byCode && product) {
-                  scheduleScannerRefocus(scanInputRef, 50, {
-                    yieldFrom: [{ current: document.activeElement as HTMLElement }],
-                    preventScroll: true,
-                  });
-                  // Another product in a filled line replaces it, as on New invoice; never a locked one.
-                  if (row.locked || !row.productId || row.productId === product.id)
-                    return addScanned(product as ProductOption, i);
+                if (!byCode || !product) {
+                  if (product) update(i, linePrefillFor(product, row));
+                  else update(i, { productId: "" });
+                  return;
                 }
-                if (product) update(i, linePrefillFor(product, row));
-                else update(i, { productId: "" });
+                const own = document.querySelector<HTMLInputElement>(
+                  `[data-bill-line="${row.key}"] input`,
+                );
+                if (!own) return; // the line was removed
+                // Back to the scan box, unless the person is typing somewhere else.
+                scheduleScannerRefocus(scanInputRef, 50, {
+                  yieldFrom: [{ current: own }],
+                  preventScroll: true,
+                });
+                addScanned(product as ProductOption, row.key);
               }}
             />
             {!row.productId && (
@@ -953,6 +975,7 @@ export default function VendorBillDetailPage() {
     setDuplicate(null);
     setEditItems(
       (bill.items ?? []).map((item) => ({
+        key: item.id,
         id: item.id,
         unitLabel: item.unitLabel ?? null,
         locked: billLineLocked(item),
