@@ -1,11 +1,22 @@
 import { isPlainLine, ownPacksOf } from "./pack-history";
 
 type BilledRow = {
+  id?: string;
   orderItemId?: string | null;
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
 };
+
+/** A full-list save writes its order lines again: until it is saved the bill rows name none, so their sizes are read before. */
+const replaced = new WeakMap<object, Map<string, number>>();
+export async function keepSoldSizes(tx: any, lines: any[]): Promise<void> {
+  const sizes = new Map([...(await ownPacksOf(tx, lines))].map(([li, size]) => [li.id, size]));
+  if (sizes.size === 0) return;
+  const where = { orderItemId: { in: [...sizes.keys()] }, boxes: null, unitsPerBox: { gt: 1 } };
+  const rows = await tx.invoiceItem.findMany({ where, select: { id: true, orderItemId: true } });
+  replaced.set(tx, new Map(rows.map((r: any) => [r.id, sizes.get(r.orderItemId)!])));
+}
 
 /**
  * W-3008: an invoice row stores the pack its product had when it was BILLED. 4 singles, billed after the product became a pack
@@ -17,6 +28,8 @@ export async function billedAtSoldSize<R extends BilledRow>(
   db: any,
   rows: readonly R[],
 ): Promise<void> {
+  const kept = replaced.get(db);
+  for (const r of rows) r.unitsPerBox = kept?.get(r.id!) ?? r.unitsPerBox;
   const packed = rows.filter((r) => r.orderItemId && r.boxes == null && (r.unitsPerBox ?? 1) > 1);
   if (packed.length === 0) return;
   const lines: any[] = await db.orderItem.findMany({

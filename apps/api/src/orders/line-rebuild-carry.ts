@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { keepSoldSizes } from "../products/billed-at-sold-size";
 import { isPlainLine, ownPackAt, packHistoryOf, type PackChange } from "../products/pack-history";
 import { markOwnPackToday } from "./live-pack-map";
 import {
@@ -31,6 +32,7 @@ export async function captureLineCarry(
 ): Promise<CompositionCarry> {
   const composition = await captureCompositionCarry(tx, lines, incoming);
   await markOwnPackToday(tx, lines); // read by the promotion groups of a full list (split-promo-group.ts)
+  await keepSoldSizes(tx, lines); // read by every credit and return count until the save is done
   const named = new Set(incoming.map((i) => i.sourceLineId));
   const sized = lines.filter(
     (l) => l.productId && l.createdAt && named.has(l.id) && !isPlainLine(l as any),

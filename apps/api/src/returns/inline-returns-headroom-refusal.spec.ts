@@ -160,6 +160,29 @@ describe("B1660 PR-3c: the quote's headroomRefusal and the capture's 409 are one
     expect(refusal).toMatchObject({ requestedQty: 10, remainingQty: 4 });
   });
 
+  it("a hair over in units with money left: the plain refusal, the credit is never raised to what is left", async () => {
+    const inline = [{ sourceInvoiceItemId: "a", qty: 6, subtotal: 10 }];
+    const chunks = [{ ...chunk("a", 4.0014, 10), unitPrice: 2.5, taxAmount: 0, categoryTax: 0 }];
+    const { refusal, err } = await bothWays(singleInvoiceTx({ inline }), chunks);
+    expect(refusal).toMatchObject({ requested: 10, remaining: 90 });
+    expect(err.getResponse()).toEqual(refusal);
+    expect(chunks[0].subtotal).toBe(10);
+  });
+
+  it("what is left moves at every read: it stops after 3 cuts, with the plain refusal", async () => {
+    const tx = singleInvoiceTx();
+    let amount = 50;
+    tx.creditNoteItem.findMany.mockImplementation(async () => [
+      { invoiceItemId: "a", creditNoteId: "cn-1", amount: ++amount, qty: 0 },
+    ]);
+    const chunks = [{ ...chunk("a", 10, 100), unitPrice: 10, taxAmount: 0, categoryTax: 0 }];
+    const rounds = jest.spyOn(svc, "lineHeadroomRefusal");
+    const refusal = await svc.lineHeadroomRefusal(tx, chunks, { readOnly: true });
+    expect(refusal).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
+    expect(rounds).toHaveBeenCalledTimes(4);
+    rounds.mockRestore();
+  });
+
   it("a take that fits is null in the quote and passes the capture", async () => {
     const tx = singleInvoiceTx({ cn: [{ invoiceItemId: "a", amount: 60, qty: 6 }] });
     const chunks = [chunk("a", 4, 40)];

@@ -28,8 +28,8 @@ export const liveInvoiceItemsByLine =
 
 export type ProductPackBasis =
   | { factor: number }
-  /** `size`: W-3008, the pieces of a plain line sold before its pack changed (`addLineBases`). */
-  | { unknown: true; reason: string; singleUnit: boolean; size?: number }
+  /** W-3008 (`addLineBases`): `size`, the pieces of a plain line sold before its pack changed; `cleared`: to no pack. */
+  | { unknown: true; reason: string; singleUnit: boolean; size?: number; cleared?: boolean }
   | { mixed: true; factors: number[] }
   | { noLines: true };
 
@@ -157,7 +157,8 @@ export async function addLineBases(
       const plain = at != null && ("unknown" in basis || ("factor" in basis && basis.factor === 1));
       bases.set(lineBasisKey(productId, li.id as string), plain ? soldAt(at) : basis);
     }
-    if (changed && !others.length) bases.set(productId, soldAt(size));
+    if (changed && !others.length)
+      bases.set(productId, { ...soldAt(size), cleared: "factor" in product });
   }
 }
 

@@ -342,7 +342,16 @@ export function refundGroups(
     const known = lines.flatMap((l) => (l ? [l] : []));
     const tol = known.reduce((t, l) => t + l.tol, 0);
     let over = known.reduce((t, l) => t + Math.max(0, l.back - l.room), 0);
-    if (known.length < lines.length || over <= tol) continue;
+    if (!known.length || known.length < lines.length) continue;
+    // a line on no live bill (written off, voided, not billed yet) counts as so many units of the lines that are, as on master
+    const basis = packBases.get(productId);
+    const pooled = basis && "unknown" in basis && basis.singleUnit && !basis.cleared;
+    for (const { key, orderItemId, qty, ...g } of pooled ? [...out.values()] : []) {
+      if (!orderItemId || g.productId !== productId || known.some((l) => l.key === key)) continue;
+      over += qty * known[0].unit;
+      out.delete(key);
+    }
+    if (over <= tol) continue;
     for (const { id, key, unit, back, room } of known) {
       const more = Math.min(over, Math.max(0, room - back));
       const qty = (Math.min(back, room) + more) / unit;

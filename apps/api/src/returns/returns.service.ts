@@ -128,6 +128,7 @@ import {
   lineOfItem,
   nameUnnamedLines,
   refundGroups,
+  returnGroupKey,
   resolveLineItems,
   withLines,
 } from "./return-line-items";
@@ -1306,9 +1307,10 @@ export class ReturnsService {
           billedProducts.add(it.productId);
           if (it.orderItemId) billedLines.add(it.orderItemId);
         }
+    const groups = refundGroups(items, creditable, packBases, credited);
     const isBilled = (it: any) =>
-      it.sourceOrderItemId
-        ? billedLines.has(it.sourceOrderItemId)
+      it.sourceOrderItemId // W-3008: billed too when its goods count on the product's other lines, so its group is gone
+        ? billedLines.has(it.sourceOrderItemId) || !groups.has(returnGroupKey(it))
         : billedProducts.has(it.productId);
     const returned = items.filter((it: any) => Number(it.qty) > 0);
     const unbilledQty = new Map<string, number>();
