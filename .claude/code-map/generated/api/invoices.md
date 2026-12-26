@@ -7,6 +7,7 @@
 - `apps/api/src/invoices/allocation-guard.ts`: `type AllocationCheck`, `interface AllocationBasisRow`, `interface ChangedAllocation`, `freshAllocationBalance(invoice)`, `assertAllocationBasis(check, rows)`
 - `apps/api/src/invoices/assert-part-keeps-a-line.ts`: `interface PartLines`, `readPartLines(tx, orderId)`, `assertPartKeepsALine(tx, orderId, before, role)`
 - `apps/api/src/invoices/backsync-stock-settle.ts`: `settleBackSyncStock(db, deps, order, held, actorId)`
+- `apps/api/src/invoices/billed-meanwhile.ts`: `lookForInvoice(db, order, status?)`, `billedMeanwhile(db, read, err)`, `keptStampFailure(db, err, order, replay)`
 - `apps/api/src/invoices/change-customer-switch.ts`: `CHANGE_CUSTOMER_OFF_MESSAGE`, `isChangeCustomerOn(featureConfig, tenantId)`, `assertChangeCustomerOn(featureConfig, tenantId, user, undoExempt)`
 - `apps/api/src/invoices/check-bounce.ts`: `type BouncePlan`, `planCheckBounce(prisma, paymentId, by, status)`, `runCheckStatusTx(prisma, args, fn)`, `type CheckBounceDeps`, `interface CheckBounceResult`, `bounceCheckInTx(deps, tx, after, plan, ctx)`, `runAdvanceBounce(prisma, deps, args)`, `getAdvanceBounceImpact(prisma, customerId, advanceId)`
 - `apps/api/src/invoices/confirmed-basis.ts`: `assertPaymentFits(p)`, `assertConfirmFits(p)`, `flagUnconfirmedOverReserved(tx, inv, writtenId)`, `assertEditFits(p)`, `assertVoidRowLocked(payment, dto, dated, check)`, `assertUnconfirmedAllocationFits(tx, inv, amount, status)`, `withNoLongerFits(invoice)`
@@ -201,7 +202,7 @@
 - `apps/api/src/invoices/payment-row-writer.ts`: `type PaymentRecorder`, `SYSTEM_RECORDER`, `BUYER_CARD_RECORDER`, `type RecorderSurface`, `type RecorderUser`, `recorderOf(user, surface)`, `assertRecorder(by)`, `recorderData(by)`, `recorderActor(by)`, `createPaymentRowInTx(tx, data, by, laterPart, lineGroupId?)`, `editPaymentRowInTx(tx, tenantId, user, stored, written)`, `lowerPaymentAmountInTx(tx, tenantId, actor, stored, newAmount, opts)`, `releasePaymentRowInTx(tx, tenantId, actor, stored)`
 - `apps/api/src/invoices/payment-terms.ts`: `PAYMENT_TERM_PRESETS`, `type PaymentTermPreset`, `PAYMENT_TERM_MIN_DAYS`, `PAYMENT_TERM_MAX_DAYS`, `termDays(label)`, `netLabel(n)`, `IsPaymentTerm(options, validationOptions?)`
 - `apps/api/src/invoices/payment-void-tx.ts`: `interface PaymentVoidTxDeps`, `voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why, door, ack?)`
-- `apps/api/src/invoices/payments-csv.ts`: `PAYMENTS_CSV_HEADER`, `buildPaymentsCsv(rows)`
+- `apps/api/src/invoices/payments-csv.ts`: `PAYMENTS_CSV_HEADER`, `buildPaymentsCsv(rows, zone)`
 - `apps/api/src/invoices/pdf-product-totals.tsx`: `PdfProductTotals({…})`
 - `apps/api/src/invoices/pending-mirror.ts`: `resolvePendingMirror(featureConfig, tenantId, inv, order)`
 - `apps/api/src/invoices/price-adjustment-ledger.ts`: `syncLedgerAfterPriceChange(deps, inv, items, adjustedItemIds, tx)`, `buildPriceAdjustmentUpdates(args)`, `priceAdjustmentTaxState(inv, isTaxExempt, preferredRate?)`, `totalsFromLines(lines, invoice, isTaxExempt, discountBase)`, `assertAdjustedTotalsSane(inv, updates, isTaxExempt)`, `type PriceReferenceDb`, `preflightBulkPriceAdjustment(plans, isTaxExempt, db, tenantId, orderInvoiceCounts?, creditCheck?, leaveOut)`, `assertBulkRaiseCredit(db, plans, projected, creditCheck, preview)`, `bulkWriteOrder(db, plans, projected, creditCheck)`, `bulkChangedPrices(items, requested)`, `applyBulkPriceAdjustment(plans, apply, sourceId?)`, `loadPriceAdjustmentReference(tx, items, localPriceMap)`, `lockInvoiceForPriceAdjustment(tx, inv)`, `overpaymentOf(confirmedPaid, newTotal)`, `assertNotOverpaidByPriceChange(confirmedPaid, newTotal, inv)`, `commitPriceAdjustment(args)`
@@ -211,11 +212,11 @@
 - `apps/api/src/invoices/remaining-to-bill.ts`: `routeOriginLineIds(rows)`, `remainingToBill(li, basis, scope, routeLines)`, `readRouteHeldBasis(db, orderId, tenantId, handOver)`
 - `apps/api/src/invoices/restated-money.ts`: `interface RestatedMoneyDeps`, `settleRestatedMoneyInTx(tx, c)`
 - `apps/api/src/invoices/resync-plan.ts`: `RESYNC_ITEM_SELECT`, `type KeepFacts`, `keptFeeLines(invoices, facts?, beforeDelivery)`, `partitionInvoiceLines(invoices, facts?)`, `planResyncPairs(invoices, lineItems, invoiceByLine)`, `loadResyncInputs(db, orderId)`, `handFeeIds(db, order, ...drafts)`, `deliveryKeptRows(db, orderId, invoices)`, `shippingLeft(db, order, rebuiltIds)`
-- `apps/api/src/invoices/send-after-commit.ts`: `interface KeptDraft`, `withKeptDraft(err, kept)`, `sendAfterCommit(kept, run)`, `sendCommitted(invoices, invoiceId, orderId, ...opts)`, `withKeptOrder(err, orderId)`, `saleInvoiceFailed(orderId, cause?)`
+- `apps/api/src/invoices/send-after-commit.ts`: `interface KeptDraft`, `withKeptDraft(err, kept)`, `sendAfterCommit(kept, run)`, `sendCommitted(invoices, invoiceId, orderId, ...opts)`, `interface KeptOrder`, `isCutOff(err)`, `withKeptOrder(err, orderId, kept, step)`, `saleInvoiceFailed(orderId, cause?, fact)`
 - `apps/api/src/invoices/settle-adjusted-payment.ts`: `SETTLE_ADJUSTED_PAYMENT_WHERE`, `isSettleAdjustedPayment(p)`
-- `apps/api/src/invoices/settled-date-filter.ts`: `interface DateRange`, `settledDateFilter(range)`, `calendarDayOf(raw, field)`
+- `apps/api/src/invoices/settled-date-filter.ts`: `interface DateRange`, `settledDateFilter(range)`, `settledInPeriodFilter(p)`, `calendarDayOf(raw, field)`
 - `apps/api/src/invoices/split-draft-reconcile.ts`: `interface SplitReconcileDeps`, `reconcileSplitOrderDrafts(deps, orderId, basis, db)`, `splitDraftPairs(deps, orderId, db)`
-- `apps/api/src/invoices/split-invoice-retry.ts`: `SPLIT_INVOICE_RETRY`, `splitInvoiceRetry()`, `isTxTimeout(err)`
+- `apps/api/src/invoices/split-invoice-retry.ts`: `SPLIT_INVOICE_RETRY`, `splitInvoiceRetry()`, `INVOICE_NUMBER_CONFLICT`, `isTxTimeout(err)`
 - `apps/api/src/invoices/split-number.ts`: `interface SplitProbeRow`, `escapeRegExp(s)`, `pickRootNumber(rows)`, `nextSplitIndex(existing, root)`, `nextSplitNumber(db, tenantId, orderId)`
 - `apps/api/src/invoices/standalone-payment-totals.ts`: `standaloneAllocationTotals(dto)`, `assertDraftHasNoExcess(status, excess)`
 - `apps/api/src/invoices/standalone-payment-writer.ts`: `roundMoneyOrNull(v)`, `StandalonePaymentWriter{writeStandalonePayment(dto, opts)}`
