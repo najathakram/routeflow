@@ -39,7 +39,8 @@ jest.mock("@/lib/api-client", () => ({
 // The line's own picker: `true` is the third value it sends for a scanned exact code.
 let mockScanned: { id: string; name: string; unit: string };
 /** The callback of a lookup still running: it answers after the person has moved on. */
-let mockHeld: (id: string, product: object, byCode?: boolean) => void;
+type Pick = (id: string, product: object, byCode?: boolean | "swap") => void;
+let mockHeld: Pick;
 jest.mock("@/components/SearchableProductPicker", () => ({
   SearchableProductPicker: ({
     onChange,
@@ -306,8 +307,8 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "field hold" })[line]);
   const drop = (line: number) =>
     fireEvent.click(screen.getAllByRole("button", { name: /remove line/i })[line]);
-  const answerLate = async () => {
-    act(() => mockHeld("p1", BAG, true));
+  const answerLate = async (how: true | "swap" = true) => {
+    act(() => mockHeld("p1", BAG, how));
     await settle();
   };
 
@@ -337,6 +338,68 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     await answerLate();
     expect(qty).toHaveFocus();
     expect(await sent()).toMatchObject([{ qty: 2 }, { qty: 2 }]);
+  });
+
+  it("two late answers in one render both count", async () => {
+    await edit(...two);
+    hold(0);
+    const first = mockHeld;
+    hold(1);
+    act(() => {
+      first("p5", COLA, true);
+      mockHeld("p1", BAG, true);
+    });
+    await settle();
+    expect(await sent()).toMatchObject([{ qty: 3 }, { qty: 2 }]);
+  });
+
+  it("a quantity typed in the same render as a late answer counts", async () => {
+    await edit(CASE);
+    hold(0);
+    act(() => {
+      fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "7" } });
+      mockHeld("p5", COLA, true);
+    });
+    await settle();
+    expect(await sent()).toMatchObject([{ qty: 8 }]);
+  });
+
+  it("a line of 5 counts up to 6 when its code is scanned there", async () => {
+    await edit({ ...CASE, qty: 5, lineTotal: 200 });
+    await inField("scan");
+    expect(await sent()).toMatchObject([{ qty: 6, lineTotal: 240 }]);
+  });
+
+  /** Enter picked `COLA` by its name at once; the lookup then answers with `BAG`. */
+  async function swap(typedCost?: string) {
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    await inField("pick", 1);
+    if (typedCost) {
+      const cost = screen.getAllByRole("spinbutton").at(-1) as HTMLElement;
+      fireEvent.change(cost, { target: { value: typedCost } });
+    }
+    hold(1);
+    await answerLate("swap");
+  }
+
+  it.each([
+    ["the second product's cost", undefined, 2.5],
+    ["a cost typed in between", "40", 40],
+  ])("a swap leaves the second product, qty 1, with %s", async (_name, typed, unitCost) => {
+    await edit({ ...LINE, productId: null, description: "Acme freight", qty: 1 });
+    await swap(typed);
+    const line = (await sent())[1];
+    expect(line).toMatchObject({ productId: "p1", description: "Acme Bag", qty: 1, unitCost });
+    expect(line.packSize).toBeUndefined();
+  });
+
+  it("a swap to a product on another line neither merges nor adds up", async () => {
+    await edit({ ...LINE, id: "i2", productId: "p1", description: "Acme Bag", unitCost: 3 });
+    await swap();
+    expect(await sent()).toMatchObject([
+      { productId: "p1", qty: 2 },
+      { productId: "p1", qty: 1 },
+    ]);
   });
 
   it("on a long bill the new line comes into view", async () => {

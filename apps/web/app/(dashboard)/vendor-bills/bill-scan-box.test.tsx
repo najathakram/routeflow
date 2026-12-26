@@ -253,6 +253,53 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(fireEvent.keyDown(field(d), { key: "Enter" })).toBe(false);
   });
 
+  /** A Bag line then a Cola line, and lookups from their fields that answer when the test says. */
+  async function twoLinesHeld() {
+    const d = await openDialog();
+    await pick(d, "Acme Bag");
+    fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+    await scanIntoField(d, COLA, 1);
+    const held: Array<(p: object) => void> = [];
+    mockGet.mockImplementation(() => new Promise((r) => held.push((p) => r({ data: p }))));
+    const fromField = async (line: number) => {
+      fireEvent.click(within(d).getAllByRole("button", { name: "scan into product field" })[line]);
+      await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    };
+    return { d, held, fromField };
+  }
+
+  it("late answer: an earlier line removed meanwhile, it still counts on its own line", async () => {
+    const { d, held, fromField } = await twoLinesHeld();
+    await fromField(1);
+    fireEvent.click(d.querySelector("[data-bill-line] button.h-9") as HTMLElement);
+    await act(async () => held[0](COLA));
+    await settle();
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 2 }]);
+  });
+
+  it("late answers: two in one render both count", async () => {
+    const { d, held, fromField } = await twoLinesHeld();
+    await fromField(0);
+    await fromField(1);
+    await act(async () => {
+      held[0](BAG);
+      held[1](COLA);
+    });
+    await settle();
+    expect(sent(d)).toMatchObject([{ qty: 2 }, { qty: 2 }]);
+  });
+
+  it("late answer: a quantity typed in the same render counts", async () => {
+    const { d, held, fromField } = await twoLinesHeld();
+    await fromField(1);
+    await act(async () => {
+      fireEvent.change(within(d).getAllByLabelText(/^Qty/)[1], { target: { value: "7" } });
+      held[0](COLA);
+    });
+    await settle();
+    expect(sent(d)).toMatchObject([{ qty: 1 }, { qty: 8 }]);
+  });
+
   it("PIN: counting up keeps a typed cost and case size, and the cursor stays in the box", async () => {
     const d = await openDialog();
     await scan(d);

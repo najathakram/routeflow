@@ -65,7 +65,7 @@ import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { placeScan } from "../_components/bill-scan";
+import { nextLineKey, placeScan } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
@@ -618,9 +618,6 @@ interface EditLineItemRow extends CaseRow {
   lineTotal?: number | null;
 }
 
-let lineKey = 0;
-const nextLineKey = () => `new-${++lineKey}`;
-
 const emptyRow = (): EditLineItemRow => ({
   key: nextLineKey(),
   productId: "",
@@ -667,10 +664,17 @@ function EditLineItems({
     ...tappedPackLeaves(row, patch, ""),
     ...patch,
   });
-  // By the row's key, not its place: a picker's lookup can answer after rows were removed.
-  const update = (i: number, patch: Partial<EditLineItemRow>) => {
+  // By the row's key and from the current rows: a picker's lookup can answer after rows moved.
+  const update = (
+    i: number,
+    patch: Partial<EditLineItemRow> | ((row: EditLineItemRow) => Partial<EditLineItemRow>),
+  ) => {
     const key = items[i]?.key;
-    onChange((prev) => prev.map((row) => (row.key === key ? patched(row, patch) : row)));
+    onChange((prev) =>
+      prev.map((row) =>
+        row.key === key ? patched(row, typeof patch === "function" ? patch(row) : patch) : row,
+      ),
+    );
   };
 
   const scanInputRef = React.useRef<HTMLInputElement>(null);
@@ -718,8 +722,8 @@ function EditLineItems({
     });
   };
 
-  const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
-  const add = () => onChange([...items, emptyRow()]);
+  const remove = (i: number) => onChange((prev) => prev.filter((r) => r.key !== items[i]?.key));
+  const add = () => onChange((prev) => [...prev, emptyRow()]);
 
   return (
     <div className="space-y-2">
@@ -740,7 +744,7 @@ function EditLineItems({
               // byCode: the picker found the product by its exact code (a scan), not a pick.
               onChange={(id, product, byCode) => {
                 if (!byCode || !product) {
-                  if (product) update(i, linePrefillFor(product, row));
+                  if (product) update(i, (r) => linePrefillFor(product, r));
                   else update(i, { productId: "" });
                   return;
                 }
@@ -753,7 +757,17 @@ function EditLineItems({
                   yieldFrom: [{ current: own }],
                   preventScroll: true,
                 });
-                addScanned(product as ProductOption, row.key);
+                if (byCode !== "swap") return addScanned(product as ProductOption, row.key);
+                // The lookup replaced the row Enter picked at once: never counted, only if still that pick.
+                update(i, (r) => {
+                  if (r.productId !== row.productId) return {};
+                  const next = linePrefillFor(product, { touched: !!r.id && r.touched });
+                  if (r.costTyped) {
+                    delete next.unitCost;
+                    delete next.suspectCost;
+                  }
+                  return next;
+                });
               }}
             />
             {!row.productId && (

@@ -60,7 +60,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { placeScan } from "./_components/bill-scan";
+import { nextLineKey, placeScan } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
@@ -171,11 +171,24 @@ function getDaysForBillTerms(terms: string): number | null {
 
 interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
+  key?: string; // screen-only
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
   packSize?: number;
   unitLabel?: string;
+}
+
+/** A line with an edit or a re-pick applied. */
+function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): LineItemRow {
+  // A different product is a different unit: the PO line pack and label go with the old one.
+  const swapped = updates.productId !== undefined && updates.productId !== row.productId;
+  return {
+    ...row,
+    ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+    ...tappedPackLeaves(row, updates, undefined),
+    ...updates,
+  };
 }
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
@@ -185,6 +198,7 @@ const qtyUnitWord = (row: LineItemRow) => {
 };
 
 const emptyLineItem = (): LineItemRow => ({
+  key: nextLineKey(),
   productId: "",
   description: "",
   unit: "",
@@ -257,13 +271,31 @@ function CreateBillModal({
   const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
   // Matched against the rows of the same update, so two lookups answering together never both add.
-  const addScanned = (product: ProductOption, into?: number) => {
+  const addScanned = (product: ProductOption, intoKey?: string) => {
     setLineItems((prev) => {
+      const at = prev.findIndex((r) => r.key === intoKey);
+      // Its line was removed while the lookup ran: nothing happens.
+      if (intoKey !== undefined && at < 0) return prev;
+      const target = prev[at];
+      // Another product in a filled line replaces it, as on New invoice.
+      if (target?.productId && target.productId !== product.id) {
+        const pick = {
+          ...pickLineUpdate(product, target),
+          description: displayProductName(product),
+        };
+        return prev.map((r) => (r === target ? patchLine(r, pick) : r));
+      }
+      const into = intoKey === undefined ? undefined : at;
       // Scanned into an empty line's own field, its text is the code, not a name.
       const rows = prev.map((r, i) => (i === into && !r.productId ? { ...r, description: "" } : r));
       const { existing, fresh } = scanTarget(product, rows);
       const own = into !== undefined && scanTarget(product, [rows[into]]).existing === 0;
-      const line = { productId: product.id, description: displayProductName(product), ...fresh };
+      const line = {
+        key: (into !== undefined && target?.key) || nextLineKey(),
+        productId: product.id,
+        description: displayProductName(product),
+        ...fresh,
+      };
       const placed = placeScan<LineItemRow>(
         rows,
         own ? into : existing,
@@ -318,7 +350,11 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
+    setLineItems(
+      fill.rows.length > 0
+        ? ofOrder(fill.rows).map((r) => ({ key: nextLineKey(), ...r }))
+        : [emptyLineItem()],
+    );
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -363,19 +399,7 @@ function CreateBillModal({
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
-    setLineItems((prev) =>
-      prev.map((row, idx) => {
-        if (idx !== i) return row;
-        // A different product is a different unit: the PO line pack and label go with the old one.
-        const swapped = updates.productId !== undefined && updates.productId !== row.productId;
-        return {
-          ...row,
-          ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
-          ...tappedPackLeaves(row, updates, undefined),
-          ...updates,
-        };
-      }),
-    );
+    setLineItems((prev) => prev.map((row, idx) => (idx === i ? patchLine(row, updates) : row)));
   }
   function addLineItem() {
     setLineItems((prev) => [...prev, emptyLineItem()]);
@@ -734,7 +758,7 @@ function CreateBillModal({
             <div className="space-y-3">
               {lineItems.map((row, i) => (
                 <div
-                  key={i}
+                  key={row.key ?? i}
                   data-bill-line
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
@@ -753,10 +777,8 @@ function CreateBillModal({
                           yieldFrom: [field],
                           preventScroll: true,
                         });
-                        // Another product in a filled line replaces it, as on New invoice.
-                        if (!product || (row.productId && row.productId !== product.id))
-                          return false;
-                        addScanned(product, i);
+                        if (!product) return false;
+                        addScanned(product, row.key);
                         return true;
                       }}
                       onCreateNew={(search) => {

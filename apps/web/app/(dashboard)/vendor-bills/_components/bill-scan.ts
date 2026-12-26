@@ -51,3 +51,7 @@ export function placeScan<
   const at = empty && last.qty === "1" ? rows.length - 1 : rows.length;
   return { rows: [...rows.slice(0, at), fresh], at };
 }
+
+let lineKey = 0;
+/** Which row this is, whatever its position: a lookup can answer after rows moved. Screen-only. */
+export const nextLineKey = () => `line-${++lineKey}`;

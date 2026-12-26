@@ -46,8 +46,11 @@ interface PickerProduct {
 
 interface SearchableProductPickerProps {
   value: string;
-  /** `byCode` is sent, as true, only when Enter found the product by its exact code. */
-  onChange: (productId: string, product?: PickerProduct, byCode?: boolean) => void;
+  /**
+   * `byCode` is sent only when Enter found the product by its exact code: true for a plain pick, "swap" when
+   * that lookup replaced the row Enter had picked at once.
+   */
+  onChange: (productId: string, product?: PickerProduct, byCode?: boolean | "swap") => void;
   /** Static mode source list. Optional so pure-async call sites can omit it. */
   products?: PickerProduct[];
   /** Product IDs to hide (e.g., the products being moved into this picker's parent) */
