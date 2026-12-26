@@ -58,6 +58,7 @@ const TODAYS_PACK: Record<string, string[]> = {
   "src/orders/orders.controller.ts": ["ordersService.liveUnitsPerBoxByProduct("],
   "src/orders/stored-line-merge.ts": ["product.unitsPerBox"],
   "src/products/billed-at-sold-size.ts": [], // the size it replaces is the pack stored on the invoice row, not today's
+  "src/products/sold-pack.ts": [], // its callers read today's pack first, as its header asks
   "src/returns/inline-returns-quote.service.ts": ["db.product.findMany("],
   // the first call sizes lines whose packs its caller read and hands in
   "src/returns/returns-restock-pieces.ts": [
@@ -66,7 +67,7 @@ const TODAYS_PACK: Record<string, string[]> = {
   ],
 };
 const readerCalls = (text: string) =>
-  [...text.matchAll(/await (?:markOwnPack|ownPacksOf)\(/g)].map((m) => m.index);
+  [...text.matchAll(/await (?:markOwnPack|ownPacksOf|historyOfPlain)\(/g)].map((m) => m.index);
 const packReadFirst = (text: string, reads: string[]) =>
   readerCalls(text).every((call, i, calls) =>
     reads[i] ? text.slice(calls[i - 1] ?? 0, call).includes(reads[i]) : reads.length === 0,

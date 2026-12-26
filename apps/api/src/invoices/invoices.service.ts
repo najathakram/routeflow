@@ -277,6 +277,7 @@ import {
 } from "./locked-invoice-edit";
 import type { InvoiceEditHeaders } from "./locked-invoice-edit";
 import { resolveLineUnits } from "../products/line-units";
+import { markSoldPack } from "../products/sold-pack";
 import {
   assertNoUnitLineOnIssuedEdit,
   clampLineFreeUnits,
@@ -1501,7 +1502,7 @@ export class InvoicesService {
     // with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
     const evidenceBasis =
       opts.basis === "delivered" ? await deliveredBasisByLine(db, orderId) : null;
-    const billable = order.lineItems
+    const billable = (await markSoldPack(db, order.lineItems))
       .map((li: any) => ({
         li,
         billQty: evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty),
@@ -1902,6 +1903,7 @@ export class InvoicesService {
       evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
+    for (const { lines } of pairs) await markSoldPack(db, lines); // W-3068
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
       const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
       const billable = lines
@@ -2401,6 +2403,7 @@ export class InvoicesService {
     if (!order) throw new NotFoundException("Order not found");
     await assertInvoicesInStep(this.prisma.forTenant(), orderId, { rule: "billing" }); // SA-687: no 3rd bill
 
+    await markSoldPack(this.prisma.forTenant(), order.lineItems); // W-3068
     const itemById = new Map(order.lineItems.map((li: any) => [li.id, li]));
 
     // Validate every requested item exists on the order and qty is within remaining.
@@ -4054,6 +4057,7 @@ export class InvoicesService {
       .customer.findFirst({ where: { id: invoice.customerId }, select: { isTaxExempt: true } });
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
+    const run = { righted: 0 }; // W-3068
 
     // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
@@ -4086,16 +4090,11 @@ export class InvoicesService {
         assertRaiseKeyCurrent(creditFor, live.customerId);
         const tenantRate = await tenantPreferredRate(tx); // the tenant rate wins the inference when it reproduces the tax
         const { restampRate } = priceAdjustmentTaxState(live, isTaxExempt, tenantRate); // SA-814 R5-2 (409 if unverifiable)
-        const { categoriesById, unitsPerBoxByProduct } = await loadPriceAdjustmentReference(
-          tx,
-          live.items,
-          localPriceMap,
-        );
+        const reference = await loadPriceAdjustmentReference(tx, live.items, localPriceMap);
         const itemUpdates = buildPriceAdjustmentUpdates({
           items: live.items,
           localPriceMap,
-          categoriesById,
-          unitsPerBoxByProduct,
+          ...reference,
           isTaxExempt,
           invoiceStatus: live.status,
           warn: (m) => this.logger.warn(m),
@@ -4118,10 +4117,9 @@ export class InvoicesService {
           isTaxExempt,
           recomputeStatus: (p, t, d, st) => statusFromPayments(p, t, d, st, tz, "NOT_PAID"),
           ledger: this.ledger,
-          resync: async (...a) => {
-            await this.resyncInvoiceLedger(...a);
-          },
+          resync: async (...a) => void (await this.resyncInvoiceLedger(...a)),
           creditCheck: creditOn,
+          run,
         });
       });
       onCommitted?.();

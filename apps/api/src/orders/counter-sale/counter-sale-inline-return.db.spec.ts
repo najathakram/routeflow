@@ -394,6 +394,34 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
     expect(sum(cns.filter((c) => Number(c.amount) === 4))).toBeCloseTo(4, 2);
   }, 60_000);
 
+  it("(a2) a $12.00 return of goods a memo already credited $5.00 on, $3.00 cash: the sale goes through (W-3008)", async () => {
+    addonOn = true;
+    const sale = { tenantId, customerId, subtotal: 12, total: 12 };
+    const sold = { tenantId, productId: large, qty: 1, unitPrice: 12, subtotal: 12 };
+    const order = await raw.order.create({
+      data: { ...sale, status: "DELIVERED", lineItems: { create: [{ ...sold, name: "large" }] } },
+      include: { lineItems: true },
+    } as never);
+    const [line] = (order as unknown as { lineItems: { id: string }[] }).lineItems;
+    const items = { create: [{ ...sold, description: "large", orderItemId: line.id }] };
+    const bill = { ...sale, orderId: order.id, invoiceNumber: `INV-A2-${RUN}`, items };
+    const { id: invoiceId } = await raw.invoice.create({
+      data: { ...bill, status: "SENT" },
+    } as never);
+    const memo = { tenantId, customerId, invoiceId, creditNoteNumber: `CN-A2-${RUN}` };
+    await raw.creditNote.create({
+      data: { ...memo, amount: 5, amountUsed: 5, status: "APPLIED" },
+    } as never);
+    const key = randomUUID();
+    const res = await ring(key, returnOf(large, `rk-${key}`), { method: "CASH", amount: 3 });
+    expect(res.balanceDue).toBeCloseTo(0, 2);
+    expect(res.tenderMethods).toEqual([
+      { method: "CASH", amount: 3 },
+      { method: "STORE_CREDIT", amount: 7 },
+    ]);
+    await raw.invoice.update({ where: { id: invoiceId }, data: { status: "VOID" } }); // no source for the cases below
+  }, 60_000);
+
   it("(b) a $12.00 return on a $10.00 sale: nothing to tender, the customer keeps $2.00 of credit", async () => {
     addonOn = true;
     const before = await raw.creditNote.findMany({ where: { customerId, tenantId } });

@@ -396,7 +396,8 @@ export class InlineReturnsService {
     );
     // B961: a staff order create without the already-returned reason refuses HERE, before the number is reserved.
     this.alreadyReturnedPolicy(lines.items, priced.chunks, user);
-    return priced.total;
+    await this.assertWithinLineHeadroom(db, priced.chunks, { readOnly: true }); // W-3008: what the save will credit
+    return refit(priced, priced.chunks).total;
   }
 
   /** Post-commit only, like every credit-note event here. */
@@ -937,8 +938,13 @@ export class InlineReturnsService {
   private async lineHeadroomRefusal(
     tx: any,
     chunks: HeadroomChunk[],
-    opts: { readOnly?: boolean } = {},
+    opts: { readOnly?: boolean; cuts?: number } = {},
   ): Promise<InlineReturnHeadroomRefusal | null> {
+    // W-3008: one cut per line, product and order is all there can be; past that it is the plain refusal, never a loop
+    const cuts = (opts.cuts ?? 0) + 1;
+    const cut = (...a: Parameters<typeof cutChunksTo>) =>
+      cuts <= 3 * chunks.length && cutChunksTo(...a);
+    const again = () => this.lineHeadroomRefusal(tx, chunks, { ...opts, cuts });
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -1007,7 +1013,7 @@ export class InlineReturnsService {
         const refusal =
           lineTakeRefusal(line, credited, onLine) && lineTakeRefusal(line, await goods(), onLine);
         const own = chunks.filter((c) => c.sourceInvoiceItemId === line.id);
-        if (refusal && cutChunksTo(own, refusal)) return this.lineHeadroomRefusal(tx, chunks, opts);
+        if (refusal && cut(own, refusal)) return again();
         if (refusal) {
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1056,7 +1062,7 @@ export class InlineReturnsService {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
         const ids = pool.lines.filter((l) => l.productId === productId).map((l) => l.id);
         const own = chunks.filter((c) => ids.includes(c.sourceInvoiceItemId ?? ""));
-        if (refusal && cutChunksTo(own, refusal)) return this.lineHeadroomRefusal(tx, chunks, opts);
+        if (refusal && cut(own, refusal)) return again();
         if (refusal)
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1096,8 +1102,7 @@ export class InlineReturnsService {
         await loadOrderRefundRoom(tx, { orderId: src.orderId, invoiceId: src.invoiceId }),
         roundMoney(src.gross),
       );
-      if (roomRefusal && cutChunksTo(src.own, { remainingAmount: roomRefusal.left }, true))
-        return this.lineHeadroomRefusal(tx, chunks, opts);
+      if (roomRefusal && cut(src.own, { remainingAmount: roomRefusal.left }, true)) return again();
       if (roomRefusal)
         return {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,

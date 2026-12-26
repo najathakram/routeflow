@@ -21,6 +21,7 @@ import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
+import { markInvoiceSoldPack } from "../products/sold-pack";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
@@ -495,6 +496,8 @@ export async function assertNoCutBelowCredit(
       },
       orderBy: { id: "asc" },
     })) ?? [];
+  const billed = invoices.flatMap((i) => i.items ?? []);
+  await markInvoiceSoldPack(tx, billed); // W-3068: sameAxis
   let after: ReadonlyArray<OrderLine> | undefined;
   let planned: Promise<Projected[]> | undefined; // W-2635: asked once per edit, figures only
   // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order

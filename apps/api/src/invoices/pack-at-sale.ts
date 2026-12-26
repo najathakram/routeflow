@@ -1,4 +1,5 @@
 import { Logger } from "@nestjs/common";
+import { markInvoiceSoldPack } from "../products/sold-pack";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 
 const logger = new Logger("packAtSale");
@@ -37,6 +38,7 @@ export async function packAtSaleByProduct(
     where: { id: { in: ids } },
     select: { id: true, unitsPerBox: true },
   });
+  await markInvoiceSoldPack(db, items as any[]); // W-3068: read by `toSaleLedgerLines` before today's pack
   return new Map(products.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
 }
 
@@ -73,7 +75,7 @@ export function priorUnitsPerBoxMap(
 
 export function toSaleLedgerLines(items: any[], packMap: Map<string, number>) {
   return items.map((it: any) => {
-    const snapshotPack: number | null = it.unitsPerBox ?? null;
+    const snapshotPack: number | null = it.soldPack ?? it.unitsPerBox ?? null;
     const livePack =
       it.productId && packMap.has(it.productId) ? (packMap.get(it.productId) as number) : null;
     if (snapshotPack != null && livePack != null && snapshotPack !== livePack) {

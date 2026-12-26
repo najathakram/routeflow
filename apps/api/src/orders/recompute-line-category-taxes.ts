@@ -1,4 +1,6 @@
 import { hasNullTrio, recomputeCategoryTax, roundMoney } from "@routeflow/pricing";
+import { markSoldPack } from "../products/sold-pack";
+import { heldLineOf, heldPieceTax } from "./held-piece-tax";
 import { linePieceQty } from "./line-piece-qty";
 
 /**
@@ -29,8 +31,10 @@ export async function recomputeLineCategoryTaxes(
   lines: any[],
   logger?: { warn(message: string): void },
   isTaxExempt = false,
-  /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. */
-  look = false,
+  /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. "today" (`creditTotalOf`): at today's pack. */
+  look: boolean | "today" = false,
+  /** W-3068: the lines before the save, whose per-piece tax an untouched line keeps (held-piece-tax.ts). */
+  held: readonly any[] = [],
 ): Promise<number> {
   // A3: the live category is read only for the lines that must price at it (a NULL-trio regulated line).
   const catIds = [
@@ -54,19 +58,25 @@ export async function recomputeLineCategoryTaxes(
       })
     : [];
   const upbMap = new Map<string, number>(prods.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
+  if (look !== "today") await markSoldPack(tx, lines); // after today's packs: pack-history.ts says why
   let sum = 0;
   for (const li of lines) {
+    const live = upbMap.get(li.productId);
+    const pack = look === "today" ? live : (li.soldPack ?? live);
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
         storedAmount: li.categoryTaxAmount,
-        unitBasisQty: linePieceQty(li, upbMap.get(li.productId)),
+        unitBasisQty: linePieceQty(li, pack),
         lineSubtotal: Number(li.subtotal),
       },
       li.trackedCategoryId ? catMap.get(li.trackedCategoryId) : null,
     );
+    const was = heldLineOf(held, li);
     // exempt: the amount is 0 and nothing is stamped or warned (the trio stays as snapshotted)
-    const result = isTaxExempt ? { ...priced, amount: 0, stamp: null, warn: null } : priced;
+    const result = isTaxExempt
+      ? { ...priced, amount: 0, stamp: null, warn: null }
+      : { ...priced, amount: heldPieceTax(was, li, li.unitsPerBox ?? pack, live, priced.amount) };
     if (look) {
       li.categoryTaxAmount = result.amount;
       continue;
@@ -94,6 +104,18 @@ export async function recomputeLineCategoryTaxes(
     sum += result.amount;
   }
   return roundMoney(sum);
+}
+
+/**
+ * W-3068: the total a credit limit refusal is judged on: `total`, or lower where today's pack gives `lines` a lower tax. Putting
+ * a wrong tax right is no raise by the person who saves, so it never causes the refusal. The document stores `total`.
+ */
+export async function creditTotalOf(db: any, lines: readonly any[], total: number) {
+  const today = lines.map((li) => ({ ...li }));
+  await recomputeLineCategoryTaxes(db, today, undefined, false, "today");
+  const taxOf = (ls: readonly any[]) =>
+    ls.reduce((n, li) => n + Number(li.categoryTaxAmount ?? 0), 0);
+  return Math.min(total, Math.max(0, roundMoney(total + taxOf(today) - taxOf(lines))));
 }
 
 function trioOf(li: any) {

@@ -31,6 +31,7 @@ import {
 import { chargedByProductOf } from "./returns-returnable";
 import {
   isLive,
+  lineBasisKey,
   noLiveLineProducts,
   packCleared,
   type ProductPackBasis,
@@ -129,7 +130,12 @@ export function invoicedQtyFromInvoices(
   for (const inv of invoices) {
     if ((CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status)) continue;
     for (const it of inv.items ?? []) {
-      const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
+      const own = it.orderItemId && packBases.get(lineBasisKey(it.productId, it.orderItemId));
+      // W-3068: a plain row of a line sold before its pack changed already counts in that line's own unit
+      const ownUnit = it.boxes == null && own && "unknown" in own && own.size != null;
+      const units = ownUnit
+        ? Number(it.qty)
+        : (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
       if (!(units > 0)) continue;
       if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
       else if (it.productId)

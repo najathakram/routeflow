@@ -41,7 +41,7 @@ import {
 } from "./delivered-line-edit-mode";
 import { linesPriceAtCustomerTier } from "./driver-line-price";
 import { orderTotalsOf } from "./order-totals";
-import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 
 /**
@@ -565,6 +565,7 @@ export async function updateUnitLine(
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
  * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
  * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
+ * W-3068: nor does a wrong tax the save puts right (`creditTotalOf`).
  */
 export async function totalWithoutKeptPieces(
   tx: unknown,
@@ -592,10 +593,11 @@ export async function totalWithoutKeptPieces(
       subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
     };
   });
-  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
+  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true, held);
   const discountBase = discountModeOf(order);
   const discount = Number(order.discountAmount ?? 0);
-  return Math.max(0, orderTotalsOf(whole, { ...o, discount, discountBase }).total);
+  const { total } = orderTotalsOf(whole, { ...o, discount, discountBase });
+  return creditTotalOf(tx, whole, Math.max(0, total)); // W-3068
 }
 
 /**

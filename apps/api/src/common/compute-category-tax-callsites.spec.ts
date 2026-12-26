@@ -58,6 +58,7 @@ const ALLOWLIST: { file: string; count: number; role: Role }[] = [
   { file: "invoices/invoice-edit-plan.ts", count: 2, role: "writer+recompute" },
   { file: "invoices/price-adjustment-ledger.ts", count: 1, role: "recompute" }, // buildPriceAdjustmentUpdates (B662)
   { file: "orders/recompute-line-category-taxes.ts", count: 1, role: "recompute" }, // B297 PR3
+  { file: "orders/held-piece-tax.ts", count: 1, role: "recompute" }, // W-3068: taxFits, a check only, writes nothing
 ];
 
 describe("computeCategoryTax callsites — writer vs recompute (B297-SPEC.md §1/§2)", () => {
@@ -88,8 +89,8 @@ describe("computeCategoryTax callsites — writer vs recompute (B297-SPEC.md §1
     expect(offenders).toEqual([]);
   });
 
-  it("total computeCategoryTax( calls across apps/api/src is exactly 9 — 6 writer + 3 recompute", () => {
+  it("total computeCategoryTax( calls across apps/api/src is exactly 10 — 6 writer + 4 recompute", () => {
     const total = FILES.reduce((n, f) => n + callCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(9);
+    expect(total).toBe(10);
   });
 });
