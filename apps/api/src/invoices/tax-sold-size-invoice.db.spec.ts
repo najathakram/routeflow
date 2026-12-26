@@ -364,6 +364,24 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  it.each<[string, (w: World) => Promise<unknown>]>([
+    ["Update from order", (w) => w.updateFromOrder()],
+    ["a bulk price", (w) => w.bulkPrice(35)],
+  ])(
+    "4 packs of 24, now 6, %s, then a buyer's list of 1: 24 out, 2.40 [6 out, 0.60]",
+    async (_n, act) => {
+      const w = await worlds.world({ ...B, to: 6, reading: "box" });
+      await w.generate(4);
+      await w.repack();
+      await w.bill();
+      await act(w);
+      const items = [{ productId: w.product.id, qty: 1 }];
+      await w.update({ items }, w.buyer, { buyerLineIds: true });
+      const { currentStock } = await w.p.product.findUniqueOrThrow({ where: { id: w.product.id } });
+      expect([Number(currentStock), (await w.figures()).tax]).toEqual([976, 2.4]);
+    },
+  );
+
   it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
     const w = await worlds.world({ ...B, to: 12, reading: "piece" });
     await w.invoiceAlone();
