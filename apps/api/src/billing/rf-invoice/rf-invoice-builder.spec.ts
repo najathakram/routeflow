@@ -375,6 +375,12 @@ describe("RfInvoiceBuilder with a scheduled move to a smaller package", () => {
     ]);
   });
 
+  it("W-3058: a move the business scheduled bills the smaller package's list price", async () => {
+    const own = { priceOverrideMonthly: 100, priceOverridePlanKey: "GROWTH" };
+    expect(await planLine(moving(own), march)).toEqual(starter);
+    expect(await planLine(moving(own), january)).toEqual(["GROWTH", "Growth plan (monthly)", 100]);
+  });
+
   it("an unresolvable target price is NO_PRICE; a window before the date still bills", async () => {
     const unpriced = [{ ...defs[0], monthlyPrice: null }, defs[1]];
     expect(await planLine(moving({}, unpriced), march)).toBe("NO_PRICE");

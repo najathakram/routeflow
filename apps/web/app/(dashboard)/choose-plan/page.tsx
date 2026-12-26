@@ -12,6 +12,7 @@ import { formatChargeDate } from "@/lib/payment-due";
 import { addsCardInTrial } from "@/lib/subscription-banner-state";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { usePageTitle } from "@/lib/page-title-context";
+import { ownPriceOf } from "@/lib/plan-money";
 import {
   usePlans,
   useRecommendation,
@@ -124,7 +125,7 @@ export default function ChoosePlanPage() {
       return;
     }
     setSelected(planKey);
-    // the special price may have changed since the page opened; the summary reads it from here
+    // the special price may have changed since the page opened; the cards read it from here
     void qc.invalidateQueries({ queryKey: ["billing", "subscription"] });
     quote.mutate({ planKey, cycle }, { onSuccess: applyPreview, onError: clearPreview });
   };
@@ -175,22 +176,27 @@ export default function ChoosePlanPage() {
     sub.cycle === cycle &&
     !sub.cancelAtPeriodEnd &&
     sub.downgradeToPlanKey == null;
-  // W-3038: the business's own plan reads what it pays (the server's figure), never the list price
-  const ownPlanPrice = (list: number | null) =>
-    !sub
-      ? undefined
-      : !sub.ownPrice
-        ? list
-        : cycle === "ANNUAL"
-          ? sub.annualPrice
-          : sub.monthlyPrice;
-  // In the summary a special price also stays on another plan, as the server charges it (not on a contact-us answer)
+  // W-3058: a special price is for ONE plan (the server says which): that card reads it, every other card its list price
+  const own = ownPriceOf(sub);
+  // In the summary the server's own figure for the picked plan (null: the list price)
   const summaryPrice = (list: number) => {
-    // unread: whether they have a special price isn't known, so no list price either
-    if (!sub || preview?.planKey === currentPlanKey) return ownPlanPrice(list);
-    const stays = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
-    return (stays ? sub.ownPrice?.monthly : null) ?? list;
+    const quoted = preview?.change?.ownPrice;
+    const older = sub?.ownPrice && !sub.ownPrice.planKey ? sub.ownPrice : null;
+    if (quoted !== undefined || (sub && !older)) return quoted ?? list;
+    // An older server quotes none; it still charges a monthly special price on any plan picked
+    if (!older || !own) return undefined;
+    if (preview?.planKey === own.planKey)
+      return (cycle === "ANNUAL" ? own.annual : own.monthly) ?? list;
+    const along = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
+    return (along ? older.monthly : null) ?? list;
   };
+  // the sentence of the mail that follows, from the same figure
+  const keepPrice = cycle === "ANNUAL" ? sub?.annualPrice : sub?.monthlyPrice;
+  const keepsFrom = changeAction === "KEEP_CURRENT" ? preview?.change?.keepsRenewalAt : null;
+  const keepLine =
+    keepsFrom && keepPrice != null && zone
+      ? `You keep ${sub?.planName}. From ${new Date(keepsFrom).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: zone })} it is ${fmt(keepPrice)} a ${cycle === "ANNUAL" ? "year" : "month"}.`
+      : null;
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only
     // reached if something else calls commit() — post nothing.
@@ -338,7 +344,18 @@ export default function ChoosePlanPage() {
             const isSel = p.planKey === selected;
             const isCurrent = currentPlanKey != null && p.planKey === currentPlanKey;
             const list = cycle === "ANNUAL" ? p.annualPrice : p.monthlyPrice;
-            const price = isCurrent ? ownPlanPrice(list) : list;
+            const ownHere = own?.planKey === p.planKey;
+            // the own card while the price is unread: neither a zero nor the list price
+            const price =
+              isCurrent && !sub
+                ? undefined
+                : ownHere
+                  ? cycle === "ANNUAL"
+                    ? own.annual
+                    : own.monthly
+                  : list;
+            // a custom plan is a talk with sales, except for the business that has left it with a price of its own
+            const isCustom = p.isCustom && (isCurrent || !ownHere || own.monthly == null);
             return (
               <Card
                 key={p.planKey}
@@ -374,11 +391,11 @@ export default function ChoosePlanPage() {
                 <Button
                   variant={isSel ? "primary" : "secondary"}
                   // a custom plan is not picked here, but the business on it can still add its card
-                  href={p.isCustom && isCurrent && addCard ? ADD_CARD_HREF : undefined}
-                  onClick={() => pick(p.planKey, p.isCustom)}
+                  href={isCustom && isCurrent && addCard ? ADD_CARD_HREF : undefined}
+                  onClick={() => pick(p.planKey, isCustom)}
                   disabled={(quote.isPending && isSel) || (isCurrent && ownPlanIsNoChange)}
                 >
-                  {p.isCustom
+                  {isCustom
                     ? isCurrent && addCard
                       ? "Add Your Card"
                       : "Contact sales"
@@ -421,85 +438,87 @@ export default function ChoosePlanPage() {
       )}
 
       {/* Quote summary */}
-      {preview && !preview.isCustom && changeAction !== "CHECKOUT" && (
-        <Card className="p-5">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Summary
-          </h2>
-          <div className="space-y-1 text-sm">
-            {preview.lines.map((l) => (
-              <div key={l.key} className="flex justify-between">
-                <span className="text-slate-600">
-                  {l.name}
-                  {l.quantity > 1 ? ` ×${l.quantity}` : ""}
-                  {l.included && <span className="ml-1 text-emerald-600">included</span>}
-                </span>
-                <span className="tabular-nums text-slate-800">
-                  {money(l.key === preview.planKey ? summaryPrice(l.cyclePrice) : l.cyclePrice)}
+      {preview &&
+        (!preview.isCustom || preview.change?.ownPrice != null) &&
+        changeAction !== "CHECKOUT" && (
+          <Card className="p-5">
+            <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
+              Summary
+            </h2>
+            <div className="space-y-1 text-sm">
+              {preview.lines.map((l) => (
+                <div key={l.key} className="flex justify-between">
+                  <span className="text-slate-600">
+                    {l.name}
+                    {l.quantity > 1 ? ` ×${l.quantity}` : ""}
+                    {l.included && <span className="ml-1 text-emerald-600">included</span>}
+                  </span>
+                  <span className="tabular-nums text-slate-800">
+                    {money(l.key === preview.planKey ? summaryPrice(l.cyclePrice) : l.cyclePrice)}
+                  </span>
+                </div>
+              ))}
+              <div className="mt-2 flex justify-between border-t border-slate-100 pt-2 font-semibold">
+                <span>Due today</span>
+                <span className="tabular-nums">
+                  {money(
+                    changeAction === "DOWNGRADE" || changeAction === "KEEP_CURRENT" || keepsTrial
+                      ? 0
+                      : changeAction === "CONTACT_SALES"
+                        ? null
+                        : (preview.change?.proratedNow ?? summaryPrice(preview.dueToday)),
+                  )}
                 </span>
               </div>
-            ))}
-            <div className="mt-2 flex justify-between border-t border-slate-100 pt-2 font-semibold">
-              <span>Due today</span>
-              <span className="tabular-nums">
-                {money(
-                  changeAction === "DOWNGRADE" || changeAction === "KEEP_CURRENT" || keepsTrial
-                    ? 0
-                    : changeAction === "CONTACT_SALES"
-                      ? null
-                      : (preview.change?.proratedNow ?? summaryPrice(preview.dueToday)),
-                )}
-              </span>
-            </div>
-            {/* No "You save $X a year" line: annualSaving is the 2-months-free offer, off while
+              {/* No "You save $X a year" line: annualSaving is the 2-months-free offer, off while
                 yearly checkout is refused (CHECKOUT_ANNUAL_NOT_SUPPORTED, B1392). */}
-            {changeAction === "DOWNGRADE" && preview.change?.effectiveAt ? (
-              <p className="text-xs text-slate-400">
-                Takes effect {fmtDate(preview.change.effectiveAt)}.
-              </p>
-            ) : (
-              <p className="text-xs text-slate-400">
-                {keepsTrial
-                  ? `Your free trial goes on.${addCard ? " Next, you can add your card." : ""}`
-                  : `Renews ${fmtDate(preview.renewalAt)}.`}
-              </p>
-            )}
-            {preview.change?.warning && (
-              <p className="text-xs text-amber-600">{preview.change.warning}</p>
-            )}
-          </div>
-          <Button
-            className="mt-4 w-full"
-            // CONTACT_SALES is a hand-off, not a commit: the control becomes a link and
-            // posts nothing (Button renders an <a> when `href` is set).
-            href={changeAction === "CONTACT_SALES" ? SALES_CONTACT_HREF : undefined}
-            onClick={changeAction === "CONTACT_SALES" ? undefined : commit}
-            disabled={
-              isCommitting ||
-              // A quote in flight means `preview` (plan, cycle, action) is stale — committing
-              // it would buy the previous selection.
-              quote.isPending ||
-              changeAction === "NOOP"
-            }
-          >
-            {isCommitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : changeAction === "CONTACT_SALES" ? (
-              "Contact sales"
-            ) : changeAction === "UPGRADE" ? (
-              `Upgrade to ${preview.planName}`
-            ) : changeAction === "DOWNGRADE" ? (
-              "Schedule downgrade"
-            ) : changeAction === "KEEP_CURRENT" ? (
-              "Keep current plan"
-            ) : changeAction === "NOOP" ? (
-              "Current plan"
-            ) : (
-              `${keepsTrial ? "Choose" : "Subscribe to"} ${preview.planName}`
-            )}
-          </Button>
-        </Card>
-      )}
+              {changeAction === "DOWNGRADE" && preview.change?.effectiveAt ? (
+                <p className="text-xs text-slate-400">
+                  Takes effect {fmtDate(preview.change.effectiveAt)}.
+                </p>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  {keepsTrial
+                    ? `Your free trial goes on.${addCard ? " Next, you can add your card." : ""}`
+                    : (keepLine ?? `Renews ${fmtDate(preview.renewalAt)}.`)}
+                </p>
+              )}
+              {preview.change?.warning && (
+                <p className="text-xs text-amber-600">{preview.change.warning}</p>
+              )}
+            </div>
+            <Button
+              className="mt-4 w-full"
+              // CONTACT_SALES is a hand-off, not a commit: the control becomes a link and
+              // posts nothing (Button renders an <a> when `href` is set).
+              href={changeAction === "CONTACT_SALES" ? SALES_CONTACT_HREF : undefined}
+              onClick={changeAction === "CONTACT_SALES" ? undefined : commit}
+              disabled={
+                isCommitting ||
+                // A quote in flight means `preview` (plan, cycle, action) is stale — committing
+                // it would buy the previous selection.
+                quote.isPending ||
+                changeAction === "NOOP"
+              }
+            >
+              {isCommitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : changeAction === "CONTACT_SALES" ? (
+                "Contact sales"
+              ) : changeAction === "UPGRADE" ? (
+                `Upgrade to ${preview.planName}`
+              ) : changeAction === "DOWNGRADE" ? (
+                "Schedule downgrade"
+              ) : changeAction === "KEEP_CURRENT" ? (
+                "Keep current plan"
+              ) : changeAction === "NOOP" ? (
+                "Current plan"
+              ) : (
+                `${keepsTrial ? "Choose" : "Subscribe to"} ${preview.planName}`
+              )}
+            </Button>
+          </Card>
+        )}
     </div>
   );
 }

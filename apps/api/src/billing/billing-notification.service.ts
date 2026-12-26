@@ -4,7 +4,8 @@ import { accountAdminsOf } from "./account-admins";
 import { AUTO_LOCK_SKIP_MILESTONE_PREFIX } from "./auto-lock-gate";
 import { resolveZone } from "../common/tenant-time-zone";
 import { EmailService } from "../email/email.service";
-import { roundMoney } from "@routeflow/pricing";
+import { MAIL_WALL_HOLD_CODE } from "../email/recipient-wall";
+import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
 import type { DowngradeNoticeDetails } from "./downgrade-customer-note";
 import {
   trialEndingTemplate,
@@ -33,8 +34,10 @@ import {
   planNoticeClaim,
   planNoticeEmail,
 } from "./payment-due-notice";
-import { feeChangeEmail } from "./fee-change-notice";
+import { couponCountsOn } from "./coupon-unbilled";
+import { feeChangeEmail, planKeptEmail } from "./fee-change-notice";
 import { PAY_REQUEST_MILESTONE } from "./pay-request";
+import { formatInZone } from "./subscription-billing-extras";
 import { type FirstChargeFacts, firstChargeClaim, firstChargeEmail } from "./first-charge-notice";
 import { toCents } from "@routeflow/pricing";
 import type { PaymentNoticeFacts } from "./payment-due.service";
@@ -55,6 +58,8 @@ export interface RfInvoiceDeliveryResult {
   status: "sent" | "no_recipients" | "failed" | "skipped";
   /** Admins who accepted the mail: a COUNT, never an address. */
   recipients: number;
+  /** Set when the mail wall held it: a test business, and no try will change that. */
+  held?: true;
 }
 
 interface AdminContact {
@@ -62,17 +67,26 @@ interface AdminContact {
   name: string;
 }
 
-/** AUTOPAY-1 PR-A4: one super-admin fee change on a card payer, in Stripe's own figures (dollars). */
+/** AUTOPAY-1 PR-A4, W-3090: what a card payer is told about its price (dollars); the fields as in FeeChangeEmailInput. */
 export interface FeeChangeFacts {
-  /** The override row's `updatedAt` BEFORE the change (the push's version). */
-  version: Date | string | null;
-  oldAmount: number;
-  newAmount: number;
+  /** The first save this mail tells about: two saves in a row that owe the same mail send it once. */
+  version: Date;
+  now: number | null;
+  due: number;
   interval: "month" | "year" | null;
-  prorated: boolean;
+  partMonth: boolean;
+  charged: boolean;
   /** The next-cycle day (the period end); null when unknown. */
-  onDay: Date | string | null;
+  onDay: Date | null;
+  /** W-3090: the coupons Stripe holds that count on that day, when the change read them. */
+  coupons?: number;
+  /** What `claimFeeChange` answered under the price lock; left out: the send claims it itself. */
+  claimed?: boolean;
 }
+
+/** W-3090: the claim's key holds what was said ("version|now|due", cents), read back by `owedPriceMail`. */
+const feeChangeKey = ({ version, now, due }: FeeChangeFacts) =>
+  `${version.toISOString()}|${now == null ? "" : toCents(now)}|${toCents(due)}`;
 
 @Injectable()
 export class BillingNotificationService {
@@ -176,9 +190,9 @@ export class BillingNotificationService {
       admin: AdminContact,
       businessName: string,
       dateFor: (d: Date) => string,
-    ) => BillingEmailTemplate,
+    ) => BillingEmailTemplate | Promise<BillingEmailTemplate>,
     progress: { delivered: number; accepted?: string[] } = { delivered: 0 },
-  ): Promise<{ admins: number; delivered: number }> {
+  ): Promise<{ admins: number; delivered: number; held?: true }> {
     const admins = await this.adminsOf(tenantId);
     if (!admins.length) return { admins: 0, delivered: 0 };
     const [businessName, timezone] = await Promise.all([
@@ -187,8 +201,9 @@ export class BillingNotificationService {
     ]);
     const dateFor = (d: Date) => this.formatDate(d, timezone);
     let delivered = 0;
+    let held: true | undefined;
     for (const admin of admins) {
-      const tmpl = build(admin, businessName, dateFor);
+      const tmpl = await build(admin, businessName, dateFor);
       const result = await this.email.sendPlatform({
         tenantId,
         to: admin.email,
@@ -201,9 +216,9 @@ export class BillingNotificationService {
         delivered++;
         progress.delivered++;
         progress.accepted?.push(admin.email);
-      }
+      } else if (result.holdCode === MAIL_WALL_HOLD_CODE) held = true;
     }
-    return { admins: admins.length, delivered };
+    return { admins: admins.length, delivered, held };
   }
 
   /**
@@ -277,27 +292,75 @@ export class BillingNotificationService {
     return accepted;
   }
 
+  /** W-3090: a price mail names the plan's price; with a coupon on `day` (left out: the renewal) the card pays less. */
+  private async hasCouponOn(tenantId: string, day: Date | string | null): Promise<boolean> {
+    const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
+    return couponCountsOn(sub, new Date(day ?? sub?.periodEnd ?? Date.now()));
+  }
+
+  /** W-3090: the record of a price mail, written under the price lock so that the next save reads it. Sends nothing. */
+  claimFeeChange(tenantId: string, facts: FeeChangeFacts): Promise<boolean> {
+    return this.claimAndFreeMoves(tenantId, "FEE_CHANGED", feeChangeKey(facts));
+  }
+
   /**
-   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
-   * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
-   * new amount is a new email. The next-cycle day prints in the business's zone. Never throws (`sendIfClaimed`).
+   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change. The next-cycle day
+   * prints in the business's zone. Never throws (`sendIfClaimed`): a mail that cannot be made gives its claim back.
    */
   async notifyFeeChanged(
     tenantId: string,
     facts: FeeChangeFacts,
   ): Promise<RfInvoiceDeliveryResult> {
-    const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
+    return this.sendIfClaimed(
+      tenantId,
+      "FEE_CHANGED",
+      feeChangeKey(facts),
+      async (_admin, businessName) => {
+        const { zone } = await resolveZone(this.prisma, { tenantId });
+        const onDay = facts.onDay ? noticeDeadlineDay(facts.onDay, zone) : null;
+        const stored = (await this.hasCouponOn(tenantId, facts.onDay)) ? 1 : 0;
+        const coupons = Math.max(facts.coupons ?? 0, stored);
+        return feeChangeEmail({ ...facts, businessName, onDay, coupons });
+      },
+      async () => facts.claimed ?? this.claimFeeChange(tenantId, facts),
+    );
+  }
+
+  /** W-3058: the business is told something else for the day, so the next move is mailed, also one mailed before. */
+  async freeMoveMails(tenantId: string) {
+    await this.prisma.billingNotificationLog.deleteMany({
+      where: { tenantId, milestone: "DOWNGRADE_SCHEDULED" },
+    });
+  }
+
+  private async claimAndFreeMoves(tenantId: string, milestone: string, key: string) {
+    await this.freeMoveMails(tenantId);
+    return this.claim(tenantId, milestone, key);
+  }
+
+  /** W-3058: the business keeps its plan: the plan's price from the next date, once per keep (`version`: the row before it). */
+  async notifyPlanKept(
+    tenantId: string,
+    facts: {
+      version: Date;
+      planName: string;
+      price: number;
+      yearly: boolean;
+      from: Date;
+    },
+  ): Promise<RfInvoiceDeliveryResult> {
     const { zone } = await resolveZone(this.prisma, { tenantId });
-    const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
-    return this.sendIfClaimed(tenantId, "FEE_CHANGED", key, (_admin, businessName) =>
-      feeChangeEmail({
-        businessName,
-        oldAmount: facts.oldAmount,
-        newAmount: facts.newAmount,
-        interval: facts.interval,
-        prorated: facts.prorated,
-        onDay,
-      }),
+    const day = formatInZone(facts.from, zone, { month: "long", day: "numeric" });
+    const price = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
+    const coupon = await this.hasCouponOn(tenantId, facts.from);
+    const line = `You keep ${facts.planName}. From ${day} it is ${price}${coupon ? " before your coupon" : ""}.`;
+    const key = facts.version.toISOString();
+    return this.sendIfClaimed(
+      tenantId,
+      "PLAN_KEPT",
+      key,
+      (_a, name) => planKeptEmail(name, facts.planName, line),
+      () => this.claimAndFreeMoves(tenantId, "PLAN_KEPT", key),
     );
   }
 
@@ -334,7 +397,7 @@ export class BillingNotificationService {
       admin: AdminContact,
       businessName: string,
       dateFor: (d: Date) => string,
-    ) => BillingEmailTemplate,
+    ) => BillingEmailTemplate | Promise<BillingEmailTemplate>,
     claim = () => this.claim(tenantId, milestone, key),
     accepted?: string[],
   ): Promise<RfInvoiceDeliveryResult> {
@@ -343,7 +406,7 @@ export class BillingNotificationService {
     try {
       won = await claim();
       if (!won) return { status: "skipped", recipients: 0 };
-      const { admins, delivered } = await this.deliverToAdmins(tenantId, build, progress);
+      const { admins, delivered, held } = await this.deliverToAdmins(tenantId, build, progress);
       if (!admins) {
         // Nobody to notify right now - release so a later-added admin still gets it, same
         // "a claim is a promise it was DELIVERED" rule as a failed send below.
@@ -352,7 +415,7 @@ export class BillingNotificationService {
       }
       if (!delivered) {
         await this.release(tenantId, milestone, key);
-        return { status: "failed", recipients: 0 };
+        return { status: "failed", recipients: 0, ...(held && { held }) };
       }
       return { status: "sent", recipients: delivered };
     } catch (e) {

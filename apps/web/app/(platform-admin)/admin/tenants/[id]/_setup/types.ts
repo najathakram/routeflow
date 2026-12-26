@@ -36,6 +36,8 @@ export interface SetupFacts {
   eachMonth: string | null;
   /** The override the server holds, null when the business pays the plan's normal price. */
   specialPrice: string | null;
+  /** "$100.00 a month for Growth, not used on Scale": a special price kept for another plan. */
+  keptPrice: string | null;
   /** "Jan 3, 2027" while on a trial. */
   trialEnds: string | null;
   /** Labels of extras the business is charged for. */
