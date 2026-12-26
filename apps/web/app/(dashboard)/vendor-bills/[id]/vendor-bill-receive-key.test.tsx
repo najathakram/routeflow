@@ -22,6 +22,25 @@ const reads = jest.fn();
 let qtyReceived: number | null = null;
 let receivedDate: string | null = null;
 let hangReads = false;
+/** A second line (null = the bill has one), and the order a re-read may list the two in. */
+let second: { qty: number; qtyReceived: number | null } | null = null;
+let reversed = false;
+let firstQty = 10;
+const line = (id: string, name: string, qty: number, got: number | null) => ({
+  id,
+  productId: `p-${id}`,
+  product: { id: `p-${id}`, name },
+  description: name,
+  qty,
+  qtyReceived: got,
+  unitCost: 10,
+  lineTotal: qty * 10,
+});
+const lines = () => {
+  const all = [line("item-1", "Widget", firstQty, qtyReceived)];
+  if (second) all.push(line("item-2", "Gadget", second.qty, second.qtyReceived));
+  return reversed ? all.reverse() : all;
+};
 const bill = () => ({
   id: mockId,
   billNumber: "BILL-000001",
@@ -33,18 +52,7 @@ const bill = () => ({
   dueDate: "2026-12-31",
   totalOwed: 100,
   totalPaid: 0,
-  items: [
-    {
-      id: "item-1",
-      productId: "p-1",
-      product: { id: "p-1", name: "Widget" },
-      description: "Widget",
-      qty: 10,
-      qtyReceived,
-      unitCost: 10,
-      lineTotal: 100,
-    },
-  ],
+  items: lines(),
   payments: [],
   createdAt: "2026-12-01T10:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
@@ -91,7 +99,11 @@ beforeEach(() => {
   qtyReceived = null;
   receivedDate = null;
   hangReads = false;
+  second = null;
+  reversed = false;
+  firstQty = 10;
   jest.clearAllMocks();
+  mockPost.mockReset(); // a failed test must not leave its queued answers to the next
   mockPost.mockImplementation(answer({}));
 });
 
@@ -192,6 +204,95 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
       expect(receipts()[1][1]).toEqual(receipts()[0][1]);
     },
   );
+
+  const other = () => screen.getByLabelText("Quantity to receive for Gadget");
+
+  it.each([7, 3])(
+    "two lines re-read in another order: %i and 2 are the same delivery as sent",
+    async (qty) => {
+      second = { qty: 10, qtyReceived: null };
+      mockPost.mockImplementationOnce(lost).mockImplementationOnce(repeat(qty));
+      const client = createTestQueryClient();
+      const f = await page(client);
+      await f.type(String(qty));
+      await f.user.clear(other());
+      await f.user.type(other(), "2");
+      await f.press();
+      await f.sent(1);
+      qtyReceived = qty; // it was saved
+      second = { qty: 10, qtyReceived: 2 };
+      reversed = true;
+      await reread(client, qty);
+      expect(screen.getByTestId("receive-confirm")).toBeEnabled();
+      await f.press();
+      await f.sent(2);
+      expect(receipts()[1][1]).toEqual(receipts()[0][1]);
+    },
+  );
+
+  it.each([
+    ["a 429", refused(429, "ANY")],
+    ["too much", refused(400, "RECEIVE_EXCEEDS_OUTSTANDING")],
+  ])("lost, then %s: what was sent stays pressable, under the same key", async (_, refusal) => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(refusal);
+    const client = createTestQueryClient();
+    const f = await page(client);
+    await f.type("7");
+    await f.press();
+    await f.sent(1);
+    qtyReceived = 7;
+    await reread(client, 7);
+    await f.press();
+    await f.sent(2);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Failed to mark BILL-000001 received" }),
+    );
+    expect(screen.getByTestId("receive-confirm")).toBeEnabled();
+    await f.press();
+    await f.sent(3);
+    expect(keys()[2]).toBe(keys()[0]);
+  });
+
+  it("another quantity than was sent is still held to what is outstanding", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const client = createTestQueryClient();
+    const f = await page(client);
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    qtyReceived = 4;
+    await reread(client);
+    await f.type("9");
+    expect(screen.getByTestId("receive-confirm")).toBeDisabled();
+  });
+
+  it("an answer that is not a repeat leaves the page's counts to the re-read", async () => {
+    mockPost.mockImplementationOnce(() => {
+      hangReads = true;
+      return answer({})();
+    });
+    const client = createTestQueryClient();
+    const f = await page(client);
+    await f.press();
+    await f.sent(1);
+    expect(client.getQueryData(["vendor-bills", mockId])).toMatchObject({ status: "DRAFT" });
+  });
+
+  it("the count in 'Already received' is rounded", async () => {
+    firstQty = 0.1;
+    second = { qty: 0.2, qtyReceived: null };
+    mockPost.mockImplementationOnce(() => {
+      qtyReceived = 0.1;
+      receivedDate = "2026-12-20T10:00:00.000Z";
+      return Promise.resolve({ data: { ...bill(), status: "PARTIAL", replayed: true } });
+    });
+    const f = await page();
+    await f.press();
+    await f.sent(1);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Already received on BILL-000001: 0.1 of 0.3" }),
+    );
+  });
 
   it("closed and opened again, an edited window follows the bill again", async () => {
     const client = createTestQueryClient();

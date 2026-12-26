@@ -492,11 +492,15 @@ function ReceiveBillModal({
     const raw = qtys[item.id] ?? "";
     return { item, qty: raw.trim() === "" ? 0 : Number(raw) };
   });
-  const toSend = entered.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty }));
-  // W-2018: after a lost answer the same delivery must always go out again, also when the re-read already
-  // counts it; the server decides.
+  // By id: a re-read can list the lines in another order, and the same delivery must compare as the same.
+  const toSend = entered
+    .filter((p) => p.qty > 0)
+    .map((p) => ({ itemId: p.item.id, qty: p.qty }))
+    .sort((a, b) => a.itemId.localeCompare(b.itemId));
+  // W-2018: what was sent can always be sent again (while it is out, or after a lost or refused answer), also
+  // when a re-read already counts it; the server decides.
   const sent = React.useRef("");
-  const resend = answerLost && JSON.stringify(toSend) === sent.current;
+  const resend = JSON.stringify(toSend) === sent.current;
   const parsed = entered.map(({ item, qty }) => {
     const remaining = lineRemaining(bill, item);
     const invalid = !Number.isFinite(qty) || qty < 0 || (!resend && qty > remaining);
