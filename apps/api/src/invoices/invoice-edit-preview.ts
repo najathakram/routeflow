@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import { roundMoney, uncreditedExcess } from "@routeflow/pricing";
+import { roundMoney, uncreditedExcess, unitNameKey, type LadderUnit } from "@routeflow/pricing";
 import type {
   InvoiceEditPreview,
   SaleEditAnswerPreview,
@@ -44,6 +44,7 @@ import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
 import { creditedOnInvoice, invoiceEditRefusal } from "./invoice-edit-policy";
 import { sentPieces } from "./order-carriable";
+import { loadUnitLadders, requestsUnit } from "../orders/unit-line-build";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
@@ -133,7 +134,14 @@ export async function previewInvoiceEdit(
   if (invoice.orderId) {
     const lineIds = storedRows.map((r) => r.id);
     base.creditedBefore = await creditedOnInvoice(db, id, invoice.orderId, lineIds);
-    if (sale) return saleEditPreview(base, sale, storedRows, items);
+    if (sale) {
+      const added = items.filter((i: any) => !i.id && requestsUnit(i));
+      const ladders = await loadUnitLadders(
+        db,
+        added.map((i: any) => i.productId),
+      );
+      return saleEditPreview(base, sale, storedRows, items, ladders);
+    }
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
       productId: it.productId,
@@ -344,14 +352,19 @@ function saleEditPreview(
   sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
   storedRows: any[],
   items: any[],
+  /** W-3149: the server ladders of the products added by a unit: a new line has no row to hold its size. */
+  ladders: ReadonlyMap<string, LadderUnit[]>,
 ): InvoiceEditPreview {
+  const sizeOf = (it: any) =>
+    ladders.get(it.productId)?.find((u) => unitNameKey(u.label) === unitNameKey(it.unitLabel))
+      ?.factorToBase;
   const lines = items.map((it) => {
     const row = storedRows.find((r) => r.id === it.id);
     return {
       rowId: row ? (it.id as string) : null,
       productId: it.productId,
       description: it.description,
-      qty: sentPieces(it, row),
+      qty: sentPieces(it, row ?? { unitsPerBox: sizeOf(it) }),
     };
   });
   const answer = (r: SalePreview["byAnswer"][ShippedLineAnswerValue]): SaleEditAnswerPreview => {
