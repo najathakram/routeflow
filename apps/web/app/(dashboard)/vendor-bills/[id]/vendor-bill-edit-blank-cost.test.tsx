@@ -62,3 +62,22 @@ describe("VendorBillDetailPage edit: blank cost (W-2135 PR-A2)", () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("VendorBillDetailPage edit: case hint (W-2347)", () => {
+  it("a saved line with no Pcs/case offers the case size; the tap is saved", async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
+      if (url === "/products/p1")
+        return Promise.resolve({ data: { unitsPerBox: 30, pricePerUnit: "36" } as never });
+      return Promise.resolve({ data: [] });
+    });
+    mockPatch.mockClear();
+    mockPatch.mockResolvedValue({ data: bill });
+    renderWithProviders(<VendorBillDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use cases of 30" }));
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(mockPatch.mock.calls[0])).toContain('"packSize":30');
+  });
+});

@@ -64,6 +64,7 @@ import { useProduct } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { CasePackHint } from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -696,6 +697,7 @@ function EditLineItems({
           <div>
             <label className="mb-0.5 block text-[10px] text-navy/70">Pcs/case</label>
             <input
+              id={`vb-edit-pack-${i}`}
               type="number"
               min="1"
               step="1"
@@ -745,6 +747,17 @@ function EditLineItems({
           >
             <Trash2 className="h-4 w-4" />
           </button>
+          {!row.unitLabel && !row.locked && (
+            <CasePackHint
+              productId={row.productId}
+              packSize={row.packSize}
+              qty={row.qty}
+              unitCost={row.unitCost}
+              inputId={`vb-edit-pack-${i}`}
+              onUse={(n) => update(i, { packSize: String(n), touched: true })}
+              className="sm:col-span-5"
+            />
+          )}
         </div>
       ))}
       <button

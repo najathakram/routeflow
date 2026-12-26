@@ -307,3 +307,65 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     expect(billed(dialog)).toEqual([]);
   });
 });
+
+/** W-2347: cost typed first, then a case-sold product picked: no Pcs/case is filled, so 15 would book as pieces. */
+describe("New supplier bill: case hint (W-2347)", () => {
+  // Skewed average (already booked wrong once): it must not quiet the hint. 30 a case sells at 36, a piece at 1.20.
+  const CASE30 = { id: "p5", unitsPerBox: 30, pricePerUnit: "36", averageCost: "30" };
+  const hint = /This product comes 30 to a case/;
+
+  async function costThenPick(cost: string) {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/products/p5" ? CASE30 : {} }),
+    );
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText("Unit Cost ($)"), { target: { value: cost } });
+    await pick(dialog, "Acme Cola");
+    fireEvent.change(within(dialog).getAllByRole("spinbutton")[0], { target: { value: "15" } });
+    return dialog;
+  }
+
+  it("asks, one tap fills 30 and nothing else, clearing the box brings it back", async () => {
+    const dialog = await costThenPick("30");
+    expect(await within(dialog).findByText(hint)).toHaveTextContent(
+      "Did you mean 15 cases (450 pieces)?",
+    );
+    const use = within(dialog).getByRole("button", { name: "Use cases of 30" });
+    expect(use).toHaveAttribute("type", "button");
+    fireEvent.click(use);
+    const pack = within(dialog).getByLabelText("Pcs/case");
+    expect(pack).toHaveValue(30);
+    expect(pack).toHaveFocus();
+    expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(30);
+    expect(within(dialog).queryByText(hint)).not.toBeInTheDocument();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+
+    fireEvent.change(pack, { target: { value: "" } });
+    expect(within(dialog).getByText(hint)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Use cases of 30" }));
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items[0]).toMatchObject({
+      qty: 15,
+      unitCost: 30,
+      packSize: 30,
+    });
+  });
+
+  it("ignoring it saves the line as typed", async () => {
+    const dialog = await costThenPick("30");
+    await within(dialog).findByText(hint);
+    submit(dialog);
+    const item = mockCreateBill.mock.calls[0][0].items[0];
+    expect(item).toMatchObject({ qty: 15, unitCost: 30 });
+    expect(item.packSize).toBeUndefined();
+  });
+
+  it("stays quiet for a piece price (at or below what one piece sells for)", async () => {
+    const dialog = await costThenPick("1.20");
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/p5"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(dialog).queryByText(hint)).not.toBeInTheDocument();
+  });
+});
