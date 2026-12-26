@@ -24,7 +24,7 @@ describe("takenOffLinesToRevive", () => {
         findMany: async () => [{ productId: "p", quantity: -(opts.booked ?? 40) }],
       },
       returnItem: { count: async () => opts.returned ?? 0 },
-      product: { findUnique: async () => ({ unitsPerBox: opts.pack ?? null }) },
+      product: { findMany: async () => [{ id: "p", unitsPerBox: opts.pack ?? null }] },
     };
     const agg = { ...AGG, ...opts.agg };
     const byTarget = new Map(

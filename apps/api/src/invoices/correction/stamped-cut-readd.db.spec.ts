@@ -19,6 +19,9 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { ReturnsService } from "../../returns/returns.service";
 import { InvoiceCustomerMove } from "../invoice-customer-move";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
+import { applyPackIntroduction } from "../../products/pack-intro-apply";
+import { recordPackChange } from "../../products/pack-history";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
 
@@ -541,6 +544,44 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     await as(s, () => returns.receive(r.id, s.principal().sub, { restock: true }));
   }
   const BOXED: Line = { qty: 36, price: 2, count: 36, boxes: 3, pack: 12 };
+
+  /** W-3008 meets W-3158: the booked count is in the old pack's pieces, so the line is not brought back. */
+  it.each<[number]>([[1], [6]])(
+    "pack %i changed to 24 since the sale: a new line, and a return still credits 5.00 each",
+    async (from) => {
+      const s = await sale({ qty: 4, price: 5, count: 4 });
+      const t = { tenantId: s.tenantId, productId: s.products[0], to: 24 };
+      const where = { id: s.products[0] };
+      if (from > 1) await h.prisma.product.update({ where, data: { unitsPerBox: from } });
+      await as(s, () =>
+        h.prisma.tenantTransaction((tx: any) =>
+          from === 1
+            ? applyPackIntroduction(tx, {
+                ...t,
+                from: null,
+                reading: "piece",
+                data: {},
+                actorId: null,
+              })
+            : recordPackChange(tx, t),
+        ),
+      );
+      await h.prisma.product.update({ where, data: { unitsPerBox: 24, currentStock: 96 } });
+      await takenOff(s);
+      await addAgain(s, { qty: 4, unitPrice: 5 });
+      expect(await figures(s)).toEqual(["CANCELLED 0/4", "PENDING 4/4"]);
+      expect(await shelfOf(s)).toBe(0); // the 4 typed now are packs of 24
+      await send(s);
+      h.module.get(CreditNotesService).create = jest.fn().mockResolvedValue({}) as never;
+      await giveBack(s, 4);
+      const row = await h.prisma.return.findFirstOrThrow({ where: { orderId: s.order.id } });
+      const returns = h.module.get(ReturnsService);
+      await as(s, () => returns.processRefund(row.id));
+      const after = await h.prisma.return.findUniqueOrThrow({ where: { id: row.id } });
+      expect(Number(after.refundAmount)).toBe(20);
+    },
+    90_000,
+  );
 
   it.each<[string, "before" | "after", Line, string | undefined, Record<string, number>, number]>([
     ["R1: return before the take-off", "before", STAMPED, undefined, { qty: 40 }, 60],

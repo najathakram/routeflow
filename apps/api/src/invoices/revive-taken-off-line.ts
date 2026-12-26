@@ -1,4 +1,5 @@
 import { round3, toPieces } from "@routeflow/pricing"; // discount-source: exempt (order back-sync; reads no mode)
+import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import { snapshotKeyOf, type OrderBacksyncAgg } from "./order-backsync-aggregate";
 import { orderLineShape } from "./order-backsync-lines";
@@ -64,11 +65,8 @@ export async function takenOffLinesToRevive(
     });
     if (returned > 0) continue;
     booked ??= await bookedOutByProduct(db, orderId);
-    const product = await db.product.findUnique({
-      where: { id: productId },
-      select: { unitsPerBox: true },
-    });
-    const left = toPieces(orderLineShape(undefined, agg), delivered, product?.unitsPerBox);
+    const live = await loadLiveUnitsPerBoxByProduct(db, [productId]);
+    const left = toPieces(orderLineShape(undefined, agg), delivered, live.get(productId));
     if (round3(booked.get(productId) ?? 0) !== left) continue;
     revive.set(key, line);
   }
