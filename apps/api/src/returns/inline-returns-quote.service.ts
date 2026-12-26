@@ -47,6 +47,7 @@ import {
 } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { takesNeverBilledFirst, unbilledFirst } from "./never-billed-split";
+import { packCleared } from "./returns-restock-pieces";
 import {
   boxIntrosIn,
   introsAfterLine,
@@ -838,12 +839,21 @@ export class InlineReturnsQuoteService {
         overDelivery = false,
         orders: readonly string[] = gapOrders,
         handedOverOnly = false,
+        // W-3157: the over-delivery step widened to every handed-over unbilled piece (not on a cleared pack)
+        anyUnbilled = false,
       ): Promise<number> => {
         let left = want;
         for (const orderId of orders) {
           if (!(left > 1e-6)) break;
           const gap = await gapOf(orderId);
-          const t = takeNeverBilledPieces(gap, item.productId, left, overDelivery, handedOverOnly);
+          const wide = anyUnbilled && !packCleared(gap.packBases, item.productId);
+          const t = takeNeverBilledPieces(
+            gap,
+            item.productId,
+            left,
+            overDelivery && !wide,
+            handedOverOnly || wide,
+          );
           if (t > 0) {
             const had = neverBilledTaken.find(
               (n) => n.sourceOrderId === orderId && n.overDelivery === overDelivery,
@@ -874,8 +884,7 @@ export class InlineReturnsQuoteService {
           const billedLeft = remainingByKey
             .filter((r) => r.productId === item.productId && orders.includes(r.sourceOrderId))
             .reduce((n, r) => n + r.remainingPieces, 0);
-          const first = unbilledFirst(want, billedLeft);
-          const extra = await takeGap(want, !first, orders, first);
+          const extra = await takeGap(want, true, orders, false, unbilledFirst(want, billedLeft));
           const part = allocateReturnedPieces(
             linesBySize.filter((l) => orders.includes(l.sourceOrderId)),
             remainingByKey,
