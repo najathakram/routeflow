@@ -1,0 +1,409 @@
+/**
+ * W-3149, real Postgres: a product ADDED to a sent sale by a named unit (a Case of 12 at 24.00, 2.00 a piece). One
+ * delivered sale of 10 x a $10 product made by the real `createSale`, then edited as the invoice page sends it.
+ *
+ * Collected only by jest.db.config.js. SAFETY: throwaway `qa-w3149-<run>-<n>` tenants approved by `assertTestTenant`;
+ * `afterAll` deletes exactly the tenants this run created, in FK order.
+ */
+jest.mock("../invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { recorderOf } from "../payment-row-writer";
+import { IdempotencyService } from "../../common/idempotency.service";
+import { describeDb } from "../../common/testing/db-spec";
+import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { InvoiceSaleVoider } from "./void-sale";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+let tenantSeq = 0;
+let taxRate: string | null = null;
+
+describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  const createdTenantIds: string[] = [];
+
+  async function cleanupTenant(tenantId: string): Promise<void> {
+    const p: any = h.prisma;
+    for (const model of [
+      "regulatedSalesLedger",
+      "auditLog",
+      "creditNoteItem",
+      "creditNote",
+      "systemConfig",
+      "stockMovement",
+      "deliveryMutation",
+      "invoicePayment",
+      "advancePayment",
+      "invoiceItem",
+      "invoice",
+      "orderRevision",
+      "orderItem",
+      "order",
+      "customer",
+      "productUnit",
+      "product",
+      "user",
+    ])
+      // eslint-disable-next-line no-await-in-loop
+      await p[model].deleteMany({ where: { tenantId } });
+    await h.prisma.tenant.delete({ where: { id: tenantId } });
+  }
+
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+    h.orders.systemConfig = {
+      get: async (key: string) => (key === "settings.taxRate" ? taxRate : null),
+      getAll: async () => ({}),
+    };
+  }, 120_000);
+  beforeEach(() => {
+    taxRate = null;
+  });
+  afterAll(async () => {
+    for (const tenantId of createdTenantIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await cleanupTenant(tenantId).catch(() => undefined);
+    }
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  async function sell({ tier = 1 } = {}) {
+    const prisma: any = h.prisma;
+    tenantSeq += 1;
+    const slug = assertTestTenant(`qa-w3149-${RUN}-${tenantSeq}`, "unit-added.db.spec.ts");
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `w3149 ${slug}` } })).id;
+    createdTenantIds.push(tenantId);
+    h.switchOn.add(tenantId);
+    const user = async (tag: string, role: string) =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role,
+            tenantId,
+          },
+        })
+      ).id;
+    const buyer = await user("c", "CUSTOMER");
+    const admin = await user("a", "TENANT_ADMIN");
+    const customer = await prisma.customer.create({
+      data: {
+        userId: buyer,
+        businessName: "Acme Retail",
+        contactName: "Tester",
+        tenantId,
+        pricingTier: tier,
+      },
+    });
+    const plain = await prisma.product.create({
+      data: { name: `A ${slug}`, unit: "ea", pricePerUnit: 10, currentStock: 100, tenantId },
+    });
+    const cased = await prisma.product.create({
+      data: {
+        name: `C ${slug}`,
+        unit: "ea",
+        pricePerUnit: 2,
+        priceTier2: 1.5,
+        currentStock: 100,
+        tenantId,
+      },
+    });
+    await prisma.productUnit.create({
+      data: {
+        tenantId,
+        productId: cased.id,
+        label: "Case",
+        factorToBase: 12,
+        price: 24,
+        priceTier2: 18,
+      },
+    });
+    const principal = {
+      sub: admin,
+      username: `a-${slug}`,
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    } as JwtPayload;
+    const inTenant = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
+    const newSale = (items: object[]) =>
+      inTenant(() =>
+        h.orders.createSale(
+          { customerId: customer.id, items, deliveredNow: true } as never,
+          principal,
+        ),
+      );
+    await newSale([{ productId: plain.id, qty: 10 }]);
+
+    const invoices = () =>
+      prisma.invoice.findMany({
+        where: { tenantId },
+        include: { items: true },
+        orderBy: { invoiceNumber: "asc" },
+      });
+    const [first] = await invoices();
+    const invoice = async (id = first.id) => (await invoices()).find((i: any) => i.id === id);
+    const order = () =>
+      prisma.order.findFirstOrThrow({
+        where: { tenantId, invoices: { some: { id: first.id } } },
+        include: { lineItems: true },
+      });
+    const stock = async () =>
+      Number((await prisma.product.findUnique({ where: { id: cased.id } })).currentStock);
+    /** The invoice as the edit page sends it: every stored line (a unit line by its count), then the added ones. */
+    const bodyOf = async (
+      added: object[] = [],
+      { change = (r: any) => r, keep = (_r: any) => true, header = {} } = {},
+    ) => {
+      const stored = await invoice();
+      return {
+        items: [
+          ...stored.items.filter(keep).map((r: any) =>
+            change({
+              id: r.id,
+              productId: r.productId,
+              description: r.description,
+              qty: r.unitLabel ? Number(r.boxes) : Number(r.qty),
+              ...(r.unitLabel ? { unitLabel: r.unitLabel } : {}),
+              unitPrice: Number(r.unitPrice),
+            }),
+          ),
+          ...added,
+        ],
+        expectedUpdatedAt: stored.updatedAt.toISOString(),
+        ...header,
+      } as never;
+    };
+    const save = (dto: never) => inTenant(() => h.invoicesService.update(first.id, dto, principal));
+    const preview = (dto: never) =>
+      inTenant(() => h.invoicesService.previewEdit(first.id, dto, principal));
+    const money = async () => {
+      const i = await invoice();
+      return { total: Number(i.total), tax: Number(i.taxAmount), status: i.status };
+    };
+    const casedRows = async () =>
+      (await invoice()).items
+        .filter((r: any) => r.productId === cased.id)
+        .map((r: any) => ({
+          qty: Number(r.qty),
+          boxes: r.boxes,
+          pieces: r.pieces,
+          unitLabel: r.unitLabel,
+          unitsPerBox: r.unitsPerBox,
+          unitPrice: Number(r.unitPrice),
+          subtotal: Number(r.subtotal),
+          priceType: r.priceType,
+        }));
+    const CASES = (qty = 2, more = {}) => ({
+      productId: cased.id,
+      description: cased.name,
+      qty,
+      unitLabel: "Case",
+      unitPrice: 24,
+      ...more,
+    });
+    return {
+      tenantId,
+      first,
+      cased,
+      principal,
+      inTenant,
+      newSale,
+      invoice,
+      order,
+      stock,
+      bodyOf,
+      save,
+      preview,
+      money,
+      casedRows,
+      CASES,
+    };
+  }
+  type Sale = Awaited<ReturnType<typeof sell>>;
+
+  const pay = (s: Sale, amount: number) =>
+    s.inTenant(() =>
+      h.invoicesService.recordPayment(s.first.id, { amount, method: "CASH" } as never, {
+        by: recorderOf(s.principal, "STAFF"),
+      }),
+    );
+
+  it("2 Cases: 48.00 on, 24 pieces leave once, invoice and order show 2 Cases; sent twice is stale", async () => {
+    const s = await sell();
+    const dto = await s.bodyOf([s.CASES()]);
+    const p: any = await s.preview(dto);
+    expect(p.saleEdit.byAnswer.KEPT).toMatchObject({ wouldRefuse: null, totalAfter: 148 });
+    expect(p.stockEffect).toEqual(
+      expect.arrayContaining([expect.objectContaining({ productId: s.cased.id, qtyAfter: 24 })]),
+    );
+    expect(await s.stock()).toBe(100);
+    await s.save(dto);
+    expect(await s.money()).toEqual({ total: 148, tax: 0, status: "SENT" });
+    expect(await s.stock()).toBe(76);
+    expect(await s.casedRows()).toEqual([
+      expect.objectContaining({
+        qty: 24,
+        boxes: 2,
+        unitLabel: "Case",
+        unitsPerBox: 12,
+        unitPrice: 24,
+        subtotal: 48,
+      }),
+    ]);
+    const order = await s.order();
+    expect(Number(order.total)).toBe(148);
+    const line = order.lineItems.find((l: any) => l.productId === s.cased.id);
+    expect({ qty: Number(line.qty), delivered: Number(line.deliveredQty) }).toEqual({
+      qty: 24,
+      delivered: 24,
+    });
+    await expect(s.save(dto)).rejects.toMatchObject({ response: { code: "INVOICE_STALE" } });
+    expect(await s.stock()).toBe(76);
+  }, 120_000);
+
+  it.each([
+    ["1 Case with 10% tax", "10", 1, 1, {}, { total: 136.4, tax: 12.4 }],
+    ["a typed price of 20.00", null, 1, 1, { unitPrice: 20 }, { total: 120, tax: 0 }],
+    ["a tier 2 customer", null, 2, 2, { unitPrice: 18 }, { total: 136, tax: 0 }],
+  ] as const)(
+    "%s: the row New sale stores for the same line",
+    async (_n, tax, tier, qty, more, want) => {
+      taxRate = tax;
+      const s = await sell({ tier });
+      await s.save(await s.bodyOf([s.CASES(qty, more)]));
+      expect(await s.money()).toMatchObject(want);
+      const [added] = await s.casedRows();
+      await s.newSale([{ productId: s.cased.id, qty, unitLabel: "Case", ...more }]);
+      const other = (
+        await (h.prisma as any).invoiceItem.findMany({
+          where: { tenantId: s.tenantId, productId: s.cased.id, NOT: { invoiceId: s.first.id } },
+        })
+      )[0];
+      expect(added).toEqual({
+        qty: Number(other.qty),
+        boxes: other.boxes,
+        pieces: other.pieces,
+        unitLabel: other.unitLabel,
+        unitsPerBox: other.unitsPerBox,
+        unitPrice: Number(other.unitPrice),
+        subtotal: Number(other.subtotal),
+        priceType: other.priceType,
+      });
+    },
+    120_000,
+  );
+
+  it("5 pieces (no unit name): 10.00 on, 5 pieces leave", async () => {
+    const s = await sell();
+    await s.save(
+      await s.bodyOf([{ productId: s.cased.id, description: s.cased.name, qty: 5, unitPrice: 2 }]),
+    );
+    expect(await s.money()).toMatchObject({ total: 110 });
+    expect(await s.stock()).toBe(95);
+  }, 120_000);
+
+  it("a Case added and another line cut in one save: one question, for the cut line only", async () => {
+    const s = await sell();
+    const dto: any = await s.bodyOf([s.CASES()], { change: (r: any) => ({ ...r, qty: 8 }) });
+    const p: any = await s.preview(dto);
+    expect(p.saleEdit.shippedCuts).toHaveLength(1);
+    await s.save({
+      ...dto,
+      shippedLines: [{ orderItemId: p.saleEdit.shippedCuts[0].orderItemId, answer: "KEPT" }],
+    } as never);
+    expect(await s.money()).toMatchObject({ total: 128 });
+    expect(await s.stock()).toBe(76);
+  }, 120_000);
+
+  it.each<[string, object]>([
+    ["1.5 Cases", { qty: 1.5 }],
+    ["0 Cases", { qty: 0 }],
+    ["loose pieces beside the count", { pieces: 3 }],
+    ["a unit the product no longer has", { unitLabel: "Pallet" }],
+  ])(
+    "%s: refused by the save and the preview, nothing written",
+    async (_n, bad) => {
+      const s = await sell();
+      const before = await s.invoice();
+      const dto = await s.bodyOf([s.CASES(2, bad)]);
+      const p: any = await s.preview(dto).catch((e) => e);
+      expect(p.saleEdit?.byAnswer.KEPT.wouldRefuse ?? p.status).toBeTruthy();
+      await expect(s.save(dto)).rejects.toMatchObject({ status: 400 });
+      expect(await s.invoice()).toEqual(before);
+      expect(await s.stock()).toBe(100);
+    },
+    120_000,
+  );
+
+  it("then a second plain save, a payment, a removal that came back, and a void all go through", async () => {
+    const s = await sell();
+    await pay(s, 30);
+    await s.save(await s.bodyOf([s.CASES()]));
+    expect(await s.money()).toMatchObject({ total: 148, status: "PARTIAL" });
+    await s.save(await s.bodyOf([], { header: { notes: "back door" } }));
+    await s.save(
+      await s.bodyOf([], {
+        change: (r: any) => ({ ...r, unitPrice: r.unitLabel ? 23 : r.unitPrice }),
+      }),
+    );
+    expect(await s.money()).toMatchObject({ total: 146 });
+    expect(await s.stock()).toBe(76);
+    await pay(s, 116);
+    expect(await s.money()).toMatchObject({ status: "PAID" });
+
+    const dto: any = await s.bodyOf([], { keep: (r: any) => r.productId !== s.cased.id });
+    const p: any = await s.preview(dto);
+    expect(p.saleEdit.byAnswer.CAME_BACK.wouldRefuse).toBeNull();
+    await s.save({
+      ...dto,
+      shippedLines: [{ orderItemId: p.saleEdit.shippedCuts[0].orderItemId, answer: "CAME_BACK" }],
+    } as never);
+    expect(await s.stock()).toBe(100);
+    expect(await s.money()).toMatchObject({ total: 100 });
+    // added again: its own line, the pieces leave once more
+    await s.save(await s.bodyOf([s.CASES(1)]));
+    expect(await s.stock()).toBe(88);
+
+    const voider = new InvoiceSaleVoider(
+      h.prisma,
+      h.invoicesService,
+      h.orders,
+      (h.orders as any).featureConfig,
+      { emitOrderStatusChanged: jest.fn() } as any,
+      new IdempotencyService(),
+    );
+    const cuts = (await s.order()).lineItems
+      .filter((l: any) => Number(l.deliveredQty) > 0)
+      .map((l: any) => ({ orderItemId: l.id, answer: "CAME_BACK" }));
+    const current = await s.invoice();
+    await s.inTenant(() =>
+      voider.voidSale(
+        s.first.id,
+        {
+          shippedLines: cuts,
+          takeBack: true,
+          expectedUpdatedAt: current.updatedAt.toISOString(),
+        } as never,
+        s.principal,
+      ),
+    );
+    expect((await s.money()).status).toBe("VOID");
+    expect(await s.stock()).toBe(100);
+  }, 180_000);
+});

@@ -1,0 +1,78 @@
+import { useUnitsEnabled } from "@/lib/api/product-units";
+import { LineUnitControl } from "../../../new/_components/LineUnitControl";
+import { chooseUnit, type InvoiceUnitFields } from "../../../new/invoice-line-unit-adapter";
+import type { CustomerLayerUnit } from "@routeflow/pricing";
+import type { LineItemState } from "./edit-body";
+
+/**
+ * W-3149: the New sale picker ("sell by Case, Box or Piece") on a line ADDED to a sent sale. A stored line keeps today's
+ * row. No price math here: the price is the picked option's (tier and customer layer), and a typed price wins.
+ */
+
+/** The unit fields a pick on a NEW line starts from. A scan of a distinct code keeps the level it scanned. */
+export function pickedUnitFields(product: any, scanQty?: number): Partial<LineItemState> {
+  return {
+    unitLabel: undefined,
+    unit: product?.unit ?? undefined,
+    listPrice: product ? Number(product.pricePerUnit) : undefined,
+    tierPrices: product
+      ? {
+          pricePerUnit: product.pricePerUnit,
+          priceTier2: product.priceTier2,
+          priceTier3: product.priceTier3,
+          priceTier4: product.priceTier4,
+          priceTier5: product.priceTier5,
+        }
+      : undefined,
+    packBase: undefined,
+    packDisplay: undefined,
+    unitFactor: undefined,
+    sellBy: undefined,
+    pieceUnit: undefined,
+    pieceUnitPrice: undefined,
+    priceType: undefined,
+    priceEdited: false,
+    startOnDefaultUnit: !!product && scanQty === undefined,
+  };
+}
+
+/** The line after a unit choice. Run on this line ALONE: the added line is never folded into another one. */
+export function withChosenUnit(
+  item: LineItemState,
+  option: Parameters<typeof chooseUnit>[2],
+  refresh: boolean,
+  tier: number,
+): LineItemState {
+  const [next] = chooseUnit<LineItemState & InvoiceUnitFields>(
+    [item],
+    item.key,
+    option,
+    refresh,
+    () => tier,
+  );
+  return { ...next!, offeredPrice: next!.unitPrice, startedFrom: undefined };
+}
+
+export function NewLineUnit({
+  item,
+  tier,
+  layer,
+  onChoose,
+}: {
+  item: LineItemState;
+  tier: number;
+  layer?: readonly CustomerLayerUnit[] | null;
+  onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
+}) {
+  const enabled = useUnitsEnabled();
+  return (
+    <LineUnitControl
+      item={item}
+      enabled={enabled}
+      tier={tier}
+      layer={layer}
+      onChoose={onChoose}
+      legacy={null}
+    />
+  );
+}

@@ -33,6 +33,7 @@ import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { UnitLineQty } from "./_components/UnitLineQty";
+import { NewLineUnit, pickedUnitFields, withChosenUnit } from "./_components/NewLineUnit";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
@@ -709,6 +710,14 @@ export default function EditInvoicePage() {
     },
     [customer, priceMap, priceLayer.ready, customerPricesData],
   );
+
+  /** W-3149: the tier this product is priced at for this customer. */
+  const tierOfProduct = (productId: string) =>
+    customerTierFor(
+      ((customerPricesData ?? []) as CustomerPrice[]).find((c) => c.productId === productId)
+        ?.pricingTier,
+      customer?.pricingTier,
+    );
 
   const [initialized, setInitialized] = React.useState(false);
   const [issueDate, setIssueDate] = React.useState("");
@@ -1703,6 +1712,7 @@ export default function EditInvoicePage() {
                               : null;
                           updateItem(item.key, {
                             startedFrom: begin?.startedFrom,
+                            ...(swapped && !item.id ? pickedUnitFields(picked, scanQty) : {}),
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
@@ -1733,6 +1743,21 @@ export default function EditInvoicePage() {
                           });
                         }}
                       />
+                      {orderLines && !item.id && item.productId && (
+                        <NewLineUnit
+                          item={item}
+                          tier={tierOfProduct(item.productId)}
+                          layer={priceLayer.layerOf(item.productId)}
+                          onChoose={(key, option, refresh) => {
+                            const tier = tierOfProduct(item.productId!);
+                            setItems((prev) =>
+                              prev.map((it) =>
+                                it.key === key ? withChosenUnit(it, option, refresh, tier) : it,
+                              ),
+                            );
+                          }}
+                        />
+                      )}
                       {orderLines && isNsfLine(item) && (
                         <ReadOnlyWhy>
                           The returned-check fee can&apos;t be changed here.
@@ -1801,7 +1826,11 @@ export default function EditInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) =>
-                              updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
+                              updateItem(item.key, {
+                                unitPrice: v ?? 0,
+                                startedFrom: undefined,
+                                priceEdited: true,
+                              })
                             }
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />

@@ -119,12 +119,14 @@ const isUnclearUnit = (it: EditItem, row: StoredRow | null) =>
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
-  const changed = uncarriedFigures(it, row); // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape)
+  // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape). W-3149: a product NEW to the
+  // sale may be sold by a unit, and the order engine judges its count, split and name.
+  const changed = uncarriedFigures(it, row).filter((f) => row || !it.productId || f !== "unit");
   if (changed.length > 0)
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
-  if (isUnclearUnit(it, row))
+  if (row ? isUnclearUnit(it, row) : requestsUnit(it) && !(num(it.qty) > 0))
     throw lineRefused(
       `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
     );
@@ -148,14 +150,13 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
   (row && reasonChanged(it, row))
     ? { overrideReason: text(it.overrideReason) }
     : {}),
-  ...(requestsUnit(it)
-    ? {
-        unitLabel: it.unitLabel,
-        // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
-        ...(num(it.qty) === 0 && row
-          ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
-          : {}),
-      }
+  ...(requestsUnit(it) ? { unitLabel: it.unitLabel } : {}),
+  // a stored unit line sends no split; a new one sends what came, so the engine can refuse it
+  ...(requestsUnit(it) && row
+    ? // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
+      num(it.qty) === 0
+      ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
+      : {}
     : {
         ...(it.boxes != null ? { boxes: it.boxes } : {}),
         ...(it.pieces != null ? { pieces: it.pieces } : {}),
