@@ -48,7 +48,7 @@ import { apiClient } from "@/lib/api-client";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
 import { fmt } from "@/lib/formatting";
-import { tenantDateOf, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { tenantDateOf, useOnTenantToday, useTenantTimeZone } from "@/lib/tenant-timezone";
 import type { PriceType } from "@routeflow/types";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
@@ -262,6 +262,13 @@ export function CreateEstimateModal({
   }, [productGroups, debouncedProductSearch]);
 
   const zone = useTenantTimeZone();
+  // W-3230: the business's day; until it is known the computer's, which then moves unless a date was typed
+  const tenantToday = useOnTenantToday((day) => {
+    const start = defaultIssueDate();
+    if (estimate || issueDate !== start) return;
+    setIssueDate(day);
+    if (expiryDate === defaultExpiryDate(start)) setExpiryDate(defaultExpiryDate(day));
+  });
   // Reset on open: blank for a new estimate, the draft as stored for an edit.
   React.useEffect(() => {
     if (isOpen) {
@@ -285,7 +292,7 @@ export function CreateEstimateModal({
       } else {
         setSelectedCustomer(null);
         setLineItems([]);
-        const today = defaultIssueDate();
+        const today = tenantToday ?? defaultIssueDate();
         setIssueDate(today);
         setExpiryDate(defaultExpiryDate(today));
         setNotes("");
