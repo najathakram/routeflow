@@ -2283,6 +2283,49 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect((await picture(s)).invoice).toBe("DRAFT");
     }, 120_000);
 
+    // R-4762: no record, a stop after the reopen, then an edit by hand before the second press
+    const setA = async (s: Seeded, qty: number, unitPrice = 5) => {
+      await h.prisma.orderItem.update({
+        where: { id: s.lineA.id },
+        data: { qty, unitPrice, subtotal: qty * unitPrice },
+      });
+      await h.prisma.order.update({ where: { id: s.order.id }, data: { total: qty * unitPrice } });
+    };
+    const stopThen = async (edit: (s: Seeded) => Promise<unknown>) => {
+      const old = await oldSale("a fee");
+      const spy = stopAt(stops[0][0]);
+      await restore(old.s).catch(() => undefined);
+      spy.mockRestore();
+      await edit(old.s);
+      return { ...old, out: await restore(old.s) };
+    };
+    for (const [name, edit] of [
+      ["10 raised to 12", (s: Seeded) => setA(s, 12)],
+      ["the price lowered", (s: Seeded) => setA(s, 10, 4)],
+      [
+        "a line added",
+        async (s: Seeded) => {
+          const row = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineA.id } });
+          const { id: _id, ...rest } = row as any;
+          await h.prisma.orderItem.create({ data: { ...rest, productId: s.pB.id } });
+        },
+      ],
+    ] as const)
+      it(`voided before the record, a stop, then ${name}: a draft that says why`, async () => {
+        const { s, out } = await stopThen(edit);
+        expect(out).toMatchObject({ leftAsDraft: true, changedSinceVoid: true, noRecord: true });
+        expect((await picture(s)).invoice).toBe("DRAFT");
+      }, 120_000);
+
+    it("voided before the record, a stop, raised and put back: final again", async () => {
+      const { s, before, out } = await stopThen(async (s) => {
+        await setA(s, 12);
+        await setA(s, 10);
+      });
+      expect(out.changedSinceVoid).toBeUndefined();
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
     it("a memo spent elsewhere since the void is not named", async () => {
       const { s } = await paidSale();
       const memo = await h.prisma.creditNote.create({

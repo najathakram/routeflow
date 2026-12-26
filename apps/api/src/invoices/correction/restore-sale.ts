@@ -58,7 +58,6 @@ interface Plan {
   older?: Plan["payments"];
   total?: number;
   /** Nothing can have happened to the order since this invoice's void, so there is nothing to compare. */
-  untouched?: boolean;
   fromStatus?: string;
   invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
   lines: Array<{ id: string; deliveredQty: number } & Partial<Record<SoldKey, unknown>>>;
@@ -313,8 +312,9 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
   }
   if (!plan) {
     plan = await buildPlan(db, orderId!, id);
-    plan.untouched =
-      order?.status === OrderStatus.CANCELLED && (await untouchedSince(db, orderId!, id));
+    const cancelled = order?.status === OrderStatus.CANCELLED;
+    if (!plan.exact && cancelled && (await untouchedSince(db, orderId!, id)))
+      await takeFromOrder(db, orderId!, plan);
     await mark(db, AUDIT_ACTIONS.SALE_RESTORE_STARTED, orderId!, user, plan);
   }
 
@@ -522,15 +522,27 @@ async function finish(
   return { used, bounced, changed: false };
 }
 
+const plain = (v: unknown) => (v !== null && typeof v === "object" ? Number(v) : v);
+
+/** No record and the sale untouched: the order as it stands is what every later press compares against. */
+async function takeFromOrder(db: any, orderId: string, plan: Plan): Promise<void> {
+  const order = await db.order.findUnique({ where: { id: orderId }, select: { total: true } });
+  const billed = new Map(plan.lines.map((l) => [l.id, l.deliveredQty]));
+  plan.total = Number(order.total);
+  plan.lines = (await db.orderItem.findMany({ where: { orderId } })).map((l: any) => ({
+    id: l.id,
+    deliveredQty: billed.get(l.id) ?? 0,
+    ...Object.fromEntries(SOLD_AS.map((k) => [k, plain(l[k])])),
+  }));
+}
+
 async function linesChanged(db: any, orderId: string, plan: Plan): Promise<boolean> {
-  if (!plan.exact && plan.untouched) return false;
   const order = await db.order.findUnique({ where: { id: orderId }, select: { total: true } });
   if (plan.total != null && Number(order.total) !== plan.total) return true;
   const lines: any[] = await db.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, qty: { gt: 0 } },
   });
   const was = new Map(plan.lines.map((l) => [l.id, l]));
-  const plain = (v: unknown) => (v !== null && typeof v === "object" ? Number(v) : v);
   return (
     lines.some((l) => {
       const w = was.get(l.id);
