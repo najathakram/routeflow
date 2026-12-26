@@ -2907,6 +2907,8 @@ describe("OrdersService", () => {
       expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
         shortDraftIsPartial: true, // SA-681: Mark Delivered only
+        owed: true, // W-2846: what the edits owe is billed now
+        finish: { handOver: false },
       });
       expect(invoices.createInvoiceFromOrderWithTenant).not.toHaveBeenCalled();
     });
@@ -3147,6 +3149,8 @@ describe("OrdersService", () => {
       expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
         shortDraftIsPartial: true, // SA-681: Mark Delivered only
+        owed: true, // W-2846: what the edits owe is billed now
+        finish: { handOver: false },
       });
       expect(invoices.reconcileOrderDraftInvoice).not.toHaveBeenCalledWith(
         "ord-1",
@@ -8852,7 +8856,8 @@ describe("OrdersService", () => {
 
       expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
-        shortDraftIsPartial: false, // B1659 (R9): nothing invoiced yet: a mirror the door made short is rebuilt (SA-923)
+        shortDraftIsPartial: undefined, // B1659 (R9) SA-923: a short mirror is rebuilt; W-2667: never `false` here
+        owed: true, // W-2846
       });
       expect(prisma.orderRevision.create).toHaveBeenCalledWith(
         expect.objectContaining({

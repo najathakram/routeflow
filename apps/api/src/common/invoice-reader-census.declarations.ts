@@ -102,7 +102,6 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
   },
   "invoices/invoice-list.ts": { v: "I", why: "the invoice list shows every invoice" },
-  "invoices/invoice-partition.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "invoices/invoice-payments.ts": { v: "N/A", why: "payment writes on one invoice by id" },
   "invoices/nsf-fee-invoice.ts": {
     v: "N/A",
@@ -165,6 +164,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "orders/held-short-counts.ts": { v: "N/A", why: "order-bound: one order's live invoices" },
   "orders/counter-sale/counter-sale.service.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",

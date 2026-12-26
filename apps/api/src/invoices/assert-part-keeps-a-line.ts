@@ -6,8 +6,7 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import { splitDraftPairs } from "./split-draft-reconcile";
+import { readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
 
 interface Line {
   id: string;
@@ -88,14 +87,7 @@ export async function assertPartKeepsALine(
   const emptied = gone.find((p) => drafts.has(p.id));
   if (!emptied) return;
   // The split's own rebuild (after the commit) refills every draft, e.g. a product swapped inside its category.
-  const plan = await splitDraftPairs(
-    {
-      groupOrderLinesForInvoicing: (items, db) =>
-        groupOrderLinesForInvoicing(items, db, () => undefined),
-    },
-    orderId,
-    tx,
-  );
+  const plan = await splitDraftPairs(readOnlySplitDeps, orderId, tx);
   if (plan?.pairs.every((p) => p.lines.some((l) => Number(l.qty) > 0))) return;
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;

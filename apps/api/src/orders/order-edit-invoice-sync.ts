@@ -1,14 +1,20 @@
 import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
-import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
+import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
+import { staleDraftOf } from "../invoices/split-draft-reconcile";
+import type { HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
   invoiceId: string;
   reason: OutOfStepReason;
 }
+
+/** W-2846: the marker for an invoice a door left as it is. */
+export const leftInvoice = (invoiceId?: string): { invoiceOutOfStep?: InvoiceOutOfStep } =>
+  invoiceId ? { invoiceOutOfStep: { invoiceId, reason: "RESYNC_BAILED" } } : {};
 
 export interface InvoiceSyncResult {
   issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
@@ -74,6 +80,14 @@ export async function syncInvoicesAfterEdit(
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
+    /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
+    fullyBilledBefore?: boolean;
+    /** W-2846: the lines billed short before the edit: a draft rebuilt here bills no more of them. */
+    heldCounts?: HeldCounts;
+    /** W-2846: the edit was saved and this invoice left as it was; it no longer matches the order. */
+    keptInvoiceId?: string;
+    /** W-2846: this edit asked more of the invoices than they bill; said when the part drafts below stay as they are. */
+    owedInvoiceId?: string;
   },
   actor: string | null,
   staffEdit: boolean,
@@ -96,6 +110,8 @@ export async function syncInvoicesAfterEdit(
     // emits: neither the post-commit resync nor the price follow runs for it.
     rebuilt = true;
     invoicesRestated = restatedOf(routing.restatedRows);
+    if (routing.keptInvoiceId)
+      invoiceOutOfStep = { invoiceId: routing.keptInvoiceId, reason: "RESYNC_BAILED" };
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor
@@ -106,13 +122,25 @@ export async function syncInvoicesAfterEdit(
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
     } else {
       rebuilt = false; // partially invoiced and in step (the judge's PART_IN_STEP): the in-place re-sync is skipped
+      if (routing.owedInvoiceId)
+        invoiceOutOfStep = { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" }; // W-2846
     }
   } else {
     const res = await invoices.reconcileOrderDraftInvoice(orderId, {
       basis: "order",
       ...(actor ? { actor } : {}),
+      ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
+      ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
+      owed: true, // W-2846: with what an earlier save could not bill
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
+    if (res === RECONCILE_KEPT) invoiceOutOfStep = await reportBail(orderId, report);
+    if (res === RECONCILE_PARTIALS)
+      invoiceOutOfStep =
+        (await reportStale(orderId, !!routing.fullyBilledBefore, report)) ??
+        (routing.owedInvoiceId
+          ? { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" }
+          : undefined);
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
@@ -141,6 +169,21 @@ async function reportBail(
     `B1659: order ${orderId} was saved but its invoice ${live.id} was not updated (the restatement bailed)`,
   );
   return { invoiceId: live.id, reason: "RESYNC_BAILED" };
+}
+
+/** W-2667: part drafts nothing rebuilt: the one still billing the old order gets the same marker. */
+async function reportStale(
+  orderId: string,
+  billedBefore: boolean,
+  report: InvoiceSyncReport | undefined,
+): Promise<InvoiceOutOfStep | undefined> {
+  if (!report) return undefined;
+  const invoiceId = await staleDraftOf(report.db, orderId, billedBefore);
+  if (!invoiceId) return undefined;
+  report.logger.error(
+    `W-2667: order ${orderId} was saved but its draft ${invoiceId} was not updated`,
+  );
+  return { invoiceId, reason: "RESYNC_BAILED" };
 }
 
 /** The edit response: the order, plus what its invoices did not follow (SA-760 Q-760-1 partials, B1659 marker). */

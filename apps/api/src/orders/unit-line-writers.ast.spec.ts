@@ -163,6 +163,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty = qty on the product-less lines a sale edit just added; never factor or price",
   },
+  // W-2846: a full-list save that keeps its invoices puts each line's billed count on the line that replaced it.
+  "orders/held-short-counts.ts::carryBilledCounts": {
+    kind: "FIELD_ONLY",
+    why: "invoicedQty carried onto a re-created line; never factor or price",
+  },
   // Row 587 (SA-833): PD -> DELIVERED completes office-evidenced lines to their qty.
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "FIELD_ONLY",
@@ -454,6 +459,7 @@ const FREE_WRITER_FILES = [
   "orders/line-position.ts",
   "orders/order-line-order.ts",
   "orders/delivered-stamp.ts",
+  "orders/held-short-counts.ts",
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
@@ -557,6 +563,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
+  "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
@@ -1246,6 +1253,9 @@ const REVISIONS: Record<string, RevisionRow> = {
   "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
     "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",
   ),
+  "orders/held-short-counts.ts::carryBilledCounts": statusOnly(
+    "the billed count (invoicedQty) of a re-created line; the edit's own EDIT revision covers the sale",
+  ),
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
   ),
@@ -1545,6 +1555,8 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
+  "orders/held-short-counts.ts::carryBilledCounts": inv1("staff edit"), // W-2846: a full-list save that keeps its invoices
+  "orders/edit-overpay-judge.ts::judgeOrKeepInvoices": inv1("staff edit"), // W-2846: relinks before the held look
   "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
   [`${S}.fromOrderDeps`]: inv1("W11 update from order"),
   "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": inv1("W11 update from order"),

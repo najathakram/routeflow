@@ -113,6 +113,10 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-2653: writes only OrderItem.deliveredQty, on product-less charge lines, which have no components",
   },
+  "orders/held-short-counts.ts::carryBilledCounts": {
+    kind: "exempt",
+    reason: "W-2846: invoicedQty only",
+  },
   "orders/delivered-line-correction.ts::applyLineCorrections": {
     kind: "exempt",
     reason:

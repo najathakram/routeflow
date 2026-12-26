@@ -23,9 +23,11 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
+import { UpdateFromOrderService } from "../update-from-order";
 import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { attachInvoicesNeedReview } from "../../orders/order-invoices-review";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -1713,4 +1715,296 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
+
+  // W-2667: A and C on one draft made by hand (56), B on the other (20); no category.
+  const PARTS: Shape = { partials: true, lineC: true };
+  const itemsBy = (s: Seeded, items: object[], role: Role = "TENANT_ADMIN") =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.principal(role)),
+    );
+
+  it.each<[string, Role, (s: Seeded) => object[], number[]]>([
+    [
+      "staff take a product off",
+      "TENANT_ADMIN",
+      (s) => [{ id: s.items[2].id, action: "CANCEL" }],
+      [50, 20],
+    ],
+    [
+      "a buyer takes a product off",
+      "CUSTOMER",
+      (s) => [{ id: s.items[2].id, action: "CANCEL" }],
+      [50, 20],
+    ],
+    ["staff cut a quantity", "TENANT_ADMIN", (s) => [{ id: s.items[0].id, qty: 8 }], [46, 20]],
+    ["staff raise a quantity", "TENANT_ADMIN", (s) => [{ id: s.items[0].id, qty: 12 }], [66, 20]],
+  ])(
+    "W-2667 %s: the draft that holds it follows",
+    async (_n, role, items, after) => {
+      const s = await seed(PARTS);
+      expect(await outcome(itemsBy(s, items(s), role))).toBe("saved");
+      expect(await totals(s)).toEqual(after);
+    },
+    90_000,
+  );
+
+  // W-2667: beside a memo the drafts stay as master leaves them, and the save answer says so (R-4515).
+  it.each<[string, (s: Seeded) => object]>([
+    ["a raise", (s) => ({ id: s.items[0].id, qty: 12 })],
+    ["a line taken off", (s) => ({ id: s.items[2].id, action: "CANCEL" })],
+  ])(
+    "W-2667 %s beside a credit memo: saved, the drafts stay, with the notice",
+    async (_n, item) => {
+      const s = await seed({ ...PARTS, credited: 4 });
+      const before = await totals(s);
+      const saved: any = await itemsBy(s, [item(s)]);
+      expect(await totals(s)).toEqual(before);
+      expect(saved.invoiceOutOfStep).toMatchObject({ reason: "RESYNC_BAILED" });
+    },
+    90_000,
+  );
+
+  it("W-2667 a credit memo on a draft's line: the cut is refused, nothing written", async () => {
+    const s = await seed({ ...PARTS, credited: 4 });
+    const before = await everything(s);
+    expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 3 }]))).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_BELOW_CREDIT",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  const notice = (s: Seeded) => ({ invoiceId: s.invoice.id, reason: "RESYNC_BAILED" });
+  /** What the office's order read answers: "Invoices need review", on or off. */
+  const flagged = async (s: Seeded) => {
+    const order: any = { id: s.order.id, tenantId: s.tenantId };
+    await h.tenantCtx.run(s.tenantId, () =>
+      attachInvoicesNeedReview(h.prisma as any, order, s.principal()),
+    );
+    return order.invoicesNeedReview?.flagged;
+  };
+  const fullList = (s: Seeded, items: object[], more: object = {}) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(s.order.id, { replaceAll: true, items, ...more }, s.principal()),
+    );
+
+  it("W-2667 partly billed stays partly billed after a full-list save", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    const { id, createdAt, updatedAt, ...held } = s.items[1];
+    await prisma.orderItem.create({
+      data: { ...held, productId: s.pC.id, qty: 3, unitPrice: 10, subtotal: 30, invoicedQty: 0 },
+    });
+    const kept = [
+      { productId: s.pA.id, qty: 10, unitPrice: 5 },
+      { productId: s.pB.id, qty: 5, unitPrice: 4 },
+    ];
+    await fullList(s, [...kept, { productId: s.pC.id, qty: 3, unitPrice: 10 }]);
+    expect(await totals(s)).toEqual([50, 20]);
+    const c = await prisma.orderItem.findFirstOrThrow({
+      where: { orderId: s.order.id, productId: s.pC.id, status: { not: "CANCELLED" } },
+    });
+    const saved: any = await itemsBy(s, [{ id: c.id, qty: 2 }]);
+    expect(await totals(s)).toEqual([50, 20]);
+    expect(saved.invoiceOutOfStep).toEqual(notice(s));
+    expect(await flagged(s)).toBe(true);
+  }, 90_000);
+
+  it("W-2667 custom rows replaced by a product in a full list: the save is refused, both drafts stay", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    for (const [i, name] of ["X", "Y"].entries()) {
+      const custom = { productId: null };
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: s.items[i].id },
+        data: { ...custom, description: name },
+      });
+      await prisma.orderItem.update({ where: { id: s.items[i].id }, data: { ...custom, name } });
+    }
+    await expect(fullList(s, [{ productId: s.pC.id, qty: 10 }])).rejects.toMatchObject({
+      response: { code: "ORDER_EDIT_EMPTIES_ONE_INVOICE" },
+    });
+    expect(await totals(s)).toEqual([50, 20]);
+  }, 90_000);
+
+  it("W-2667 a full-list save that lowers the shipping fee leaves both drafts, with the notice", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    await prisma.order.update({ where: { id: s.order.id }, data: { shippingFee: 10, total: 80 } });
+    await prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { shippingFee: 10, total: 60 },
+    });
+    const saved: any = await fullList(
+      s,
+      [
+        { productId: s.pA.id, qty: 10, unitPrice: 5 },
+        { productId: s.pB.id, qty: 5, unitPrice: 4 },
+      ],
+      { shippingFee: 4 },
+    );
+    expect(await totals(s)).toEqual([60, 20]);
+    expect(saved.invoiceOutOfStep).toEqual(notice(s));
+    expect(await flagged(s)).toBe(true);
+  }, 90_000);
+
+  it.each<[string, number, number, number[]]>([
+    ["cut: approved, the draft follows", 0, 2, [10, 20]],
+    ["raise: approved, the draft follows", 0, 12, [60, 20]],
+    ["a memo on the line: refused by W-2610's floor, nothing written", 5, 2, [50, 20]],
+  ])(
+    "W-2667 an approved change request on hand-split drafts, %s",
+    async (_name, credited, newQty, after) => {
+      const s = await seed({ partials: true, credited });
+      const prisma: any = h.prisma;
+      const own = { tenantId: s.tenantId };
+      const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
+      const routeStop = await prisma.routeStop.create({
+        data: { ...own, routeId: route.id, stopNumber: 1, customerId: s.order.customerId },
+      });
+      const run = await prisma.routeRun.create({
+        data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
+      });
+      const stop = await prisma.routeRunStop.create({
+        data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+      });
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { routeRunId: run.id, routeRunStopId: stop.id },
+      });
+      const cr = await prisma.changeRequest.create({
+        data: {
+          ...own,
+          orderId: s.order.id,
+          orderItemId: s.items[0].id,
+          type: "CHANGE_QTY",
+          payload: { newQty },
+        },
+      });
+      const got = await h.tenantCtx
+        .run(s.tenantId, () => h.orders.approveChangeRequestAtStop(cr.id, s.principal()))
+        .then(
+          () => "approved",
+          (e: any) => e.response?.code,
+        );
+      expect(got).toBe(credited ? "ORDER_EDIT_BELOW_CREDIT" : "approved");
+      expect(await totals(s)).toEqual(after);
+    },
+    90_000,
+  );
+
+  /** A change request on line A, approved at the door of an active run. */
+  async function approveA(s: Seeded, newQty: number, role: Role = "DRIVER") {
+    const prisma: any = h.prisma;
+    const own = { tenantId: s.tenantId };
+    let order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    if (!order.routeRunId) {
+      const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
+      const routeStop = await prisma.routeStop.create({
+        data: { ...own, routeId: route.id, stopNumber: 1, customerId: order.customerId },
+      });
+      const run = await prisma.routeRun.create({
+        data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
+      });
+      const stop = await prisma.routeRunStop.create({
+        data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+      });
+      const driver = await prisma.driver.create({
+        data: { ...own, userId: s.principal("DRIVER").sub },
+      });
+      await prisma.routeRun.update({ where: { id: run.id }, data: { driverId: driver.id } });
+      order = await prisma.order.update({
+        where: { id: order.id },
+        data: { routeRunId: run.id, routeRunStopId: stop.id },
+      });
+    }
+    const cr = await prisma.changeRequest.create({
+      data: {
+        ...own,
+        orderId: order.id,
+        orderItemId: s.items[0].id,
+        type: "CHANGE_QTY",
+        payload: { newQty },
+      },
+    });
+    return h.tenantCtx.run(s.tenantId, () =>
+      h.orders.approveChangeRequestAtStop(cr.id, s.principal(role)),
+    );
+  }
+
+  // R-4515: beside a memo (until W-2885) the drafts stay, so the next save meets the floor master's meets.
+  const MEMOS: Array<[string, Shape, boolean]> = [
+    ["on the line", { credited: 5 }, false],
+    ["naming no line", { credited: 5 }, true],
+    ["from products", { credited: 5, memoAlone: true }, false],
+  ];
+  const memoSeed = async (shape: Shape, noLine: boolean, led: boolean) => {
+    const s = await seed({ partials: true, ...shape, led });
+    if (noLine)
+      await (h.prisma as any).creditNoteItem.deleteMany({ where: { tenantId: s.tenantId } });
+    return s;
+  };
+
+  it.each(MEMOS)(
+    "W-2667 switch on, a memo %s: A approved to 12, the office sets it back to 10",
+    async (_n, shape, noLine) => {
+      const s = await memoSeed(shape, noLine, true);
+      await approveA(s, 12);
+      expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 10 }]))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+
+  const COUNTED = MEMOS.filter(([, , noLine]) => !noLine);
+  it.each(COUNTED.flatMap((m) => [false, true].map((led) => [...m, led] as const)))(
+    "W-2667 a memo %s: approved 10 to 8, then 4 (%#)",
+    async (_n, shape, noLine, led) => {
+      const s = await memoSeed(shape, noLine, led);
+      await approveA(s, 8);
+      expect(await outcome(approveA(s, 4))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 20]);
+      expect(await flagged(s)).toBe(true);
+    },
+    90_000,
+  );
+
+  it("W-2667 a memo naming no line: the first cut at the door is refused, as before", async () => {
+    const s = await memoSeed({ credited: 5 }, true, false);
+    expect(await outcome(approveA(s, 8))).toMatchObject({ code: "ORDER_EDIT_BELOW_CREDIT" });
+    expect(await totals(s)).toEqual([50, 20]);
+  }, 90_000);
+
+  it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
+    (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
+    const s = await seed({ partials: true });
+    const before = await everything(s);
+    const ask = (choices: Record<string, string>): Promise<any> =>
+      h.tenantCtx
+        .run(s.tenantId, () =>
+          h.orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [
+                { id: s.items[1].id, action: "CANCEL" },
+                { productId: s.pC.id, qty: 1, unitPrice: 3 },
+              ],
+              invoiceUpdate: { invoiceId: s.sibling!.id, choices, dryRun: true },
+            },
+            s.principal(),
+          ),
+        )
+        .catch((e: any) => e.result ?? Promise.reject(e));
+    // The sheet asks once, answers each row that wants an answer, then asks again.
+    const first = await ask({});
+    const choices = Object.fromEntries(
+      first.invoicePreview.rows
+        .filter((r: any) => r.allowed.length)
+        .map((r: any) => [r.key, r.allowed.includes("REMOVE") ? "REMOVE" : r.allowed[0]]),
+    ) as Record<string, string>;
+    const preview = await ask(choices);
+    expect(preview.wouldRefuse).toBe(ONE);
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
 });

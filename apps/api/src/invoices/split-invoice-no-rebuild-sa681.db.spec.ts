@@ -266,7 +266,7 @@ describeDb(
       expect(Number(line.invoicedQty)).toBe(120);
     });
 
-    it("split 6 only: Mark Delivered keeps the partial and bills ONE remainder invoice for the other 4 boxes", async () => {
+    it("split 6 only: Mark Delivered puts the other 4 boxes on the open draft, never a second invoice (W-2846)", async () => {
       const s = await seedBoxedOrder();
       await split(s, 72);
       const [p1] = await invoicesOf(s.orderId);
@@ -274,10 +274,9 @@ describeDb(
       expect(await markDelivered(s)).toBeUndefined();
 
       const after = await invoicesOf(s.orderId);
-      expect(after).toHaveLength(2); // pre-fix: 1 (the 6-box partial rebuilt to all 10)
-      expect(after[0].id).toBe(p1.id);
-      expect(Number(after[0].total)).toBe(Number(p1.total));
-      expect(after[1].items.map((it) => Number(it.qty))).toEqual([48]);
+      expect(after.map((i) => [i.id, i.items.map((it) => Number(it.qty))])).toEqual([
+        [p1.id, [120]],
+      ]);
       expect(total(after)).toBe(305.27);
       const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.orderItemId } });
       expect(Number(line.invoicedQty)).toBe(120);

@@ -19,6 +19,7 @@ import type { OrderCancelBlockedReason } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  RECONCILE_KEPT,
   RECONCILE_PARTIALS,
   invoicesNeedReview,
   orderInvoicesNeedReviewError,
@@ -108,13 +109,15 @@ export async function settleOrderInvoice(
   let partials = false;
   if (draft) {
     try {
-      // SA-681: "partials" = the draft is one of several invoices (or a lone partial) and was left
+      // SA-681: "partials" = the draft is one of several invoices (or must stay as it is) and was left
       // untouched; fall through to bill only the un-invoiced remainder (qty - invoicedQty).
       const res = await self.invoicesService.reconcileOrderDraftInvoice(id, {
         basis: "order",
         shortDraftIsPartial: true,
+        owed: true, // W-2846: what the edits still owe it is billed now, and the record closed
+        finish: { handOver }, // W-2846: the order's one open draft takes the rest, never a second invoice beside it
       });
-      if (res !== RECONCILE_PARTIALS) return undefined;
+      if (res !== RECONCILE_PARTIALS && res !== RECONCILE_KEPT) return undefined;
       partials = true;
     } catch (err: any) {
       // The status write and the customer email never depend on the invoice: report it afterwards.

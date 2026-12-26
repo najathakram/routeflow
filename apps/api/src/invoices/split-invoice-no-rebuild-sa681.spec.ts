@@ -26,10 +26,12 @@ jest.mock("../storage/compress.util", () => ({
   compressDocument: jest.fn(),
 }));
 
+import { isFullyBilled } from "../orders/merge-idempotency";
 import { ConflictException, Logger } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { settleOrderInvoice } from "../orders/order-status-invoicing";
+import { syncInvoicesAfterEdit } from "../orders/order-edit-invoice-sync";
 import { SplitInvoiceFakeDb, fakeOrderLine } from "./testing/split-invoice-fake-db";
 import { buildSplitInvoicesService } from "./testing/split-invoice-service";
 
@@ -164,7 +166,7 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
   });
 
   describe("a delivered-basis mirror (a driver short delivery, then a manual Mark Delivered) — deliberate decision", () => {
-    it("bills the mirror (7 boxes) plus ONE remainder invoice (3 boxes): two invoices, the same 305.27 total", async () => {
+    it("puts the other 3 boxes on the open 7-box draft: one invoice of 305.27 (W-2846)", async () => {
       seedOrder();
       // The driver delivered 7 of 10 boxes (84 of 120 pieces): the mirror bills the delivered basis.
       prisma.deliveryMutation.findMany.mockResolvedValue([
@@ -175,10 +177,10 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
         [84],
       ]);
 
-      expect(await markDelivered()).toBeUndefined(); // pre-SA-681: ONE rebuilt invoice (305.27); now the mirror is "short"
+      expect(await markDelivered()).toBeUndefined(); // SA-681 made a second invoice of 3 boxes here
 
       const after = db.invoicesOf("ord-1");
-      expect(after.map((i) => i.items.map((it: any) => Number(it.qty)))).toEqual([[84], [36]]);
+      expect(after.map((i) => i.items.map((it: any) => Number(it.qty)))).toEqual([[120]]);
       expect(sum(after)).toBe(ORDER_TOTAL);
     });
   });
@@ -189,13 +191,13 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       await splitSix();
     });
 
-    it("Mark Delivered keeps the 6-box partial and bills ONE remainder invoice for the other 4 boxes", async () => {
-      const [p1Before] = shape(db.invoicesOf("ord-1"));
+    it("Mark Delivered puts the other 4 boxes on the open 6-box draft, never a second invoice (W-2846)", async () => {
+      const [p1] = db.invoicesOf("ord-1");
       expect(await markDelivered()).toBeUndefined();
       const after = db.invoicesOf("ord-1");
-      expect(after).toHaveLength(2);
-      expect(shape([after[0]])[0]).toEqual(p1Before);
-      expect(after[1].items.map((it: any) => Number(it.qty))).toEqual([48]);
+      expect(after.map((i) => [i.id, i.items.map((it: any) => Number(it.qty))])).toEqual([
+        [p1.id, [120]],
+      ]);
       expect(sum(after)).toBe(ORDER_TOTAL);
       expect(db.line("oi-1").invoicedQty).toBe(120);
     });
@@ -269,12 +271,13 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       expect(db.invoicesOf("ord-1")).toHaveLength(2);
     });
 
-    it("6 only + a freeform fee line: the remainder is still billed (the fee line is not an orphan)", async () => {
+    it("6 only + a freeform fee line: the draft takes the rest and keeps the fee (it is not an orphan)", async () => {
       seedOrder();
       await splitSix();
       addFeeLine();
       expect(await markDelivered()).toBeUndefined();
-      expect(db.invoicesOf("ord-1")).toHaveLength(2);
+      expect(sum(db.invoicesOf("ord-1"))).toBe(ORDER_TOTAL + 5);
+      expect(db.invoicesOf("ord-1")).toHaveLength(1);
     });
 
     it("createInvoiceFromOrder on an order with NO invoice is not refused (createSale / delivered-reconcile only create then)", async () => {
@@ -306,6 +309,219 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       await service.reconcileOrderDraftInvoice("ord-1", { basis: "order" });
       expect(shape(db.invoicesOf("ord-1"))).toEqual(before);
       expect(db.invoiceUpdateCalls).toHaveLength(0);
+    });
+  });
+
+  // W-2667: drafts made by hand for part of a fully billed order follow an edit of it, as after delivery.
+  it("W-2667 a struck-off line's old count does not make an order look fully billed", () => {
+    const struck = { qty: 0, invoicedQty: 3 };
+    expect(isFullyBilled([struck, { qty: 2, invoicedQty: 0 }])).toBe(false);
+    expect(isFullyBilled([struck, { qty: 2, invoicedQty: 2 }])).toBe(true);
+  });
+
+  describe("part drafts made by hand follow the order (W-2667)", () => {
+    const item = (id: string, qty: number, unitPrice: number, productId = `p-${id}`) =>
+      fakeOrderLine({
+        id,
+        productId,
+        qty,
+        unitPrice,
+        subtotal: qty * unitPrice,
+        boxes: null,
+        pieces: null,
+        unitsPerBox: null,
+        product: { name: `Item ${productId}`, unitsPerBox: null },
+      });
+    const invoice = (n: number) => db.invoicesOf("ord-1")[n];
+    const totals = () => db.invoicesOf("ord-1").map((i) => Number(i.total));
+    const rows = (n: number) =>
+      invoice(n).items.map((it: any) => [it.productId, Number(it.qty), Number(it.subtotal)]);
+    const setOrder = () => {
+      const live = db.orderItems.filter((l) => l.status !== "CANCELLED");
+      const subtotal = live.reduce((s, l) => s + Number(l.subtotal), 0);
+      Object.assign(db.orders.get("ord-1")!, { subtotal, total: subtotal });
+    };
+    const takeOff = (id: string) => {
+      db.line(id).status = "CANCELLED";
+      setOrder();
+    };
+    const setQty = (id: string, qty: number) => {
+      Object.assign(db.line(id), { qty, subtotal: qty * Number(db.line(id).unitPrice) });
+      setOrder();
+    };
+    /** `billedBefore`: the door read the order as fully billed before this edit. */
+    const reconcile = (billedBefore = true) =>
+      service.reconcileOrderDraftInvoice("ord-1", {
+        basis: "order",
+        ...(billedBefore ? { shortDraftIsPartial: false } : {}),
+      });
+    const sync = (billedBefore = true) =>
+      syncInvoicesAfterEdit(
+        service,
+        "ord-1",
+        {
+          postDeliveryEdit: false,
+          skipInPlaceResync: false,
+          fullyBilledBefore: billedBefore,
+        },
+        null,
+        false,
+        { db: prisma, logger: { error: jest.fn() } },
+      );
+    const untouched = async (run: () => Promise<unknown>) => {
+      const before = shape(db.invoicesOf("ord-1"));
+      const out = await run();
+      expect(shape(db.invoicesOf("ord-1"))).toEqual(before);
+      expect(db.invoiceUpdateCalls).toHaveLength(0);
+      return out;
+    };
+
+    beforeEach(async () => {
+      db.addOrder(
+        {
+          id: "ord-1",
+          customerId: "cust-1",
+          orderNumber: "ORD-1",
+          subtotal: 76,
+          tax: 0,
+          shippingFee: 0,
+          total: 76,
+        },
+        [item("a", 10, 5), item("c", 1, 6), item("b", 4, 5)],
+      );
+      await service.createPartialFromOrder("ord-1", {
+        items: [
+          { orderItemId: "a", qty: 10 },
+          { orderItemId: "c", qty: 1 },
+        ],
+      } as any);
+      await service.createPartialFromOrder("ord-1", {
+        items: [{ orderItemId: "b", qty: 4 }],
+      } as any);
+      db.invoiceUpdateCalls = [];
+      expect(totals()).toEqual([56, 20]);
+    });
+
+    it("taking a product off takes it off the draft that holds it", async () => {
+      takeOff("c");
+      await reconcile();
+      expect(totals()).toEqual([50, 20]);
+      expect(db.line("c").invoicedQty).toBe(0);
+    });
+
+    it("a swapped product reaches the draft under its own name and price", async () => {
+      Object.assign(db.line("c"), {
+        productId: "p-d",
+        unitPrice: 3,
+        subtotal: 3,
+        product: { name: "Item p-d", unitsPerBox: null },
+      });
+      setOrder();
+      await reconcile();
+      expect(totals()).toEqual([53, 20]);
+      expect(rows(0)).toEqual([
+        ["p-a", 10, 50],
+        ["p-d", 1, 3],
+      ]);
+    });
+
+    it.each([
+      [8, 46],
+      [12, 66],
+    ])("a quantity changed to %d restates that draft only (%d)", async (qty, total) => {
+      setQty("a", qty);
+      await reconcile();
+      expect(totals()).toEqual([total, 20]);
+      expect(db.line("a").invoicedQty).toBe(qty);
+    });
+
+    it("a new product goes on the first draft only", async () => {
+      db.orderItems.push({ orderId: "ord-1", ...item("e", 2, 5), invoicedQty: 0 });
+      setOrder();
+      await reconcile();
+      expect(totals()).toEqual([66, 20]);
+    });
+
+    it("keeps a hand-added fee and each draft's own discount", async () => {
+      const first = db.invoices.find((i) => i.id === invoice(0).id)!;
+      Object.assign(first, { discount: 4, total: 57 });
+      db.invoiceItems.push({
+        id: "ii-fee",
+        invoiceId: first.id,
+        orderItemId: null,
+        productId: null,
+        description: "Fuel surcharge",
+        qty: 1,
+        unitPrice: 5,
+        subtotal: 5,
+        taxRate: 0,
+        taxAmount: 0,
+        total: 5,
+      });
+      takeOff("c");
+      await reconcile();
+      expect(totals()).toEqual([51, 20]); // 50 + 5 fee - 4 discount
+      expect(invoice(0).items.map((i: any) => i.description)).toContain("Fuel surcharge");
+    });
+
+    it("rows that lost their link are not rebuilt, and the draft is named", async () => {
+      for (const row of db.invoiceItems) row.orderItemId = null;
+      setOrder();
+      await untouched(async () => expect(await reconcile()).toBe("partials"));
+      expect((await sync()).invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
+    });
+
+    it("drafts left with no linked row are not rebuilt: their rows are not hand fees", async () => {
+      for (const row of db.invoiceItems) Object.assign(row, { orderItemId: null, productId: null });
+      db.orderItems.length = 0; // a full-list save: the custom lines are gone, one product replaces them
+      db.orderItems.push({ orderId: "ord-1", ...item("p", 1, 30), invoicedQty: 0 });
+      setOrder();
+      await untouched(async () => expect(await reconcile()).toBe("partials"));
+      expect((await sync()).invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
+    });
+
+    it("an order not fully billed before the edit is not rebuilt, and the draft is named", async () => {
+      takeOff("c");
+      await untouched(async () => expect(await reconcile(false)).toBe("partials"));
+      expect((await sync(false)).invoiceOutOfStep).toEqual({
+        invoiceId: invoice(0).id,
+        reason: "RESYNC_BAILED",
+      });
+    });
+
+    it("one line split over two drafts is never rebuilt, and the draft is named", async () => {
+      db.invoiceItems.find((i) => i.invoiceId === invoice(1).id)!.orderItemId = "a"; // SA-681's shape
+      setQty("a", 8);
+      const out: any = await untouched(() => sync());
+      expect(out.invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
+    });
+
+    it("a full-list save that drops a product is not rebuilt, and the draft is named", async () => {
+      const kept = db.orderItems.filter((l) => l.id !== "c");
+      db.deleteOrderLines("ord-1");
+      for (const l of kept) db.createOrderLine(l);
+      setOrder();
+      const out: any = await untouched(() => sync());
+      expect(out.invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
+    });
+
+    it.each([
+      ["sent", { status: "SENT" }],
+      ["in a delivery batch", { deliveryBatchId: "batch-1" }],
+    ])("with one invoice %s nothing changes and no notice is added", async (_, over) => {
+      Object.assign(
+        db.invoices.find((i) => i.id === invoice(1).id)!,
+        over,
+      );
+      takeOff("c");
+      const out: any = await untouched(() => sync());
+      expect(out.invoiceOutOfStep).toBeUndefined();
+    });
+
+    it("a clean rebuild carries no notice", async () => {
+      takeOff("c");
+      expect((await sync()).invoiceOutOfStep).toBeUndefined();
+      expect(totals()).toEqual([50, 20]);
     });
   });
 

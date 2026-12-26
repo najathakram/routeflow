@@ -265,6 +265,25 @@ export async function loadResyncInputs(
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
 }
 
+/** W-2846: `lines` with what a loose invoice row stands for counted as billed, by the rebuild's own pairing. */
+export async function countStanding<T extends Omit<KeepFacts["lines"][number], "status">>(
+  db: any,
+  orderId: string,
+  lines: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T>> {
+  if (lines.every((l) => l.productId || !l.name)) return lines;
+  const live = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    select: { id: true, items: { select: { ...RESYNC_ITEM_SELECT, productId: true } } },
+  });
+  const drafts = live.map((i: ResyncInvoice) => ({ ...i, status: InvoiceStatus.DRAFT }));
+  const rows = new Map([...feeRule(drafts, { lines }, true).standsFor].map(([r, id]) => [id, r]));
+  return lines.map((l) => {
+    const row = rows.get(l.id ?? "");
+    return row ? { ...l, invoicedQty: Number(row.qty) } : l;
+  });
+}
+
 /**
  * B1659 PR-K: the fee rows of the order's DRAFTS (its sole one, or every sibling of a split: the counts are the order's)
  * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii), with

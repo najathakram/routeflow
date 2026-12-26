@@ -90,6 +90,11 @@ export const AUDIT_ACTIONS = {
   ORDER_LINE_OFFICE_COMPLETED: "order.line-office-completed",
   /** SA-1506 PR-1a: a TENANT_ADMIN corrected a delivered line of a reopened order (quantity, price or take-off); one row per corrected line, written in the edit transaction; entityId = the order, meta {actor, impersonatedBy, orderId, lineId, taken_off, qty, boxes, pieces, unitPrice, deliveredQty (each {before, after}), evidenceRows [{id, before, after}], stockDeltaPieces}. */
   ORDER_LINE_CORRECTED: "order.line-corrected",
+  /**
+   * W-2846: the line counts a saved order edit has yet to put on the order's invoice (orders/invoice-owed.ts); meta
+   * {n, kept, invoices, lines [{id, asked, billed, delivered}]}, no lines = nothing owed. Read back by the next save.
+   */
+  ORDER_INVOICE_OWED: "order.invoice-owed",
   /** SA-737: a STANDARD return's cash/card/check refund recorded; meta {returnId, returnNumber, orderId, customerId, invoiceIds, amount, tender, actor, impersonatedBy}. */
   STANDARD_REFUND_RECORDED: "return.refund-recorded",
   /** AUTOPAY-1 PR-N1: the "pay / add your card" email was delivered to the account admins (written only after `sent`); entityId = the tenant, meta {stage, reminder, anchorAt, amountCents, recipients}. */
