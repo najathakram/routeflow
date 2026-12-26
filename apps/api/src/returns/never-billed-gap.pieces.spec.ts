@@ -33,8 +33,7 @@ function gapFor(pack: number): NeverBilledGap {
     gone: new Set(),
     priorOnLine: new Map(),
     clearedLeft: new Map(),
-    deadRows: new Map(),
-    stillOut: new Map(),
+    pastSale: new Map(),
   };
 }
 
@@ -306,8 +305,7 @@ describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
     gone: new Set(),
     priorOnLine: new Map(),
     clearedLeft: new Map(),
-    deadRows: new Map(),
-    stillOut: new Map(),
+    pastSale: new Map(),
   });
 
   it("MINOR 1: with two live lines, a fully billed line takes none of the product's shelf gap", () => {
@@ -359,8 +357,7 @@ describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
       gone: new Set(["P"]),
       priorOnLine: new Map(),
       clearedLeft: new Map(),
-      deadRows: new Map(),
-      stillOut: new Map(),
+      pastSale: new Map(),
     };
     expect(takeNeverBilledPieces(gap, "P", 100)).toBe(6); // before: 10 (what the invoice charged was never taken off)
   });

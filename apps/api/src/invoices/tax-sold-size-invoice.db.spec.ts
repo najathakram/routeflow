@@ -657,6 +657,72 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  it.each(["billed after the change", "saved after the change"])(
+    "a single, now a pack of 24, %s: one more than sold is 0.00, no question",
+    async (when) => {
+      const w = await worlds.world({ ...A, reading: "piece" });
+      await w.generate(1);
+      if (when === "saved after the change") await w.bill();
+      await w.repack();
+      if (when === "saved after the change") await w.plainSave();
+      else await w.bill();
+      await w.deliver();
+      await w.send();
+      const one = { boxes: 0, pieces: 1 };
+      expect(await w.takeBack(one)).toEqual({ credit: 5.1, shelf: 1 });
+      expect(await w.takeBack(one)).toEqual({ credit: 0, shelf: 1 }); // asked for a reason
+    },
+  );
+
+  describe("4 packs of 24 on two invoices, all back, then one more", () => {
+    const pcs = (pieces: number) => ({ boxes: 0, pieces });
+    type State = "VOID" | "WRITTEN_OFF" | null;
+    async function allBack(taxed: boolean, status: State, which: number, now: number | null) {
+      const w = await worlds.world(B);
+      const { id } = w.product;
+      if (!taxed) await w.p.product.update({ where: { id }, data: { trackedCategoryId: null } });
+      await w.generate(4);
+      await w.billPart(2);
+      await w.billPart(2);
+      await w.deliver();
+      const bills = await w.invoices();
+      const sent = { principal: w.admin } as any;
+      for (const i of bills) await w.run(() => w.h.invoicesService.send(i.id, sent));
+      const { id: bill } = bills[which];
+      if (status) await w.p.invoice.update({ where: { id: bill }, data: { status } });
+      await w.setPack(now, "piece");
+      const live = 144 * (now || !status ? 1 : 0.5) + (taxed ? (status ? 4.8 : 9.6) : 0);
+      expect(await w.takeBack(pcs(96))).toEqual({ credit: live, shelf: 96 });
+      return w;
+    }
+
+    const cases = [true, false].flatMap((taxed) =>
+      [
+        ["VOID", 0],
+        ["VOID", 1],
+        ["WRITTEN_OFF", 0],
+        ["WRITTEN_OFF", 1],
+        [null, 0],
+      ].map(([status, which]) => [taxed, status, which] as [boolean, State, number]),
+    );
+    it.each(cases)(
+      "the pack cleared, taxed %s, %s %i: saved at 0.00, no question, at every door",
+      async (...sale) => {
+        for (const door of [undefined, "credit-memo", "driver"] as const) {
+          const w = await allBack(...sale, null);
+          expect(await w.takeBack(pcs(24), door)).toEqual({ credit: 0, shelf: 24 }); // asked for a reason
+        }
+      },
+    );
+
+    it.each(cases)("a pack of 12, taxed %s, %s %i: asks, as before", async (...sale) => {
+      const w = await allBack(...sale, 12);
+      await expect(w.takeBack(pcs(24))).rejects.toMatchObject({
+        response: { code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED" },
+      });
+    });
+  });
+
   // 4 singles at 5.00, one credited. The list writes the order's line again: until it is saved the bill row names no line.
   describe.each([
     [null, "piece", 1], // W-3008 alone: the one back counts 0.042
@@ -721,7 +787,9 @@ describeDb("W-3068: the invoice doors", () => {
           const back = { boxes: 0, pieces: one };
           for (let n = 0; n < 2; n++)
             expect(await w.takeBack(back)).toEqual({ credit: 5, shelf: one });
-          await expect(w.takeBack(back)).rejects.toThrow();
+          // master read the saved row as 96 pieces and took a fourth for 0.21
+          if (one === 1) expect(await w.takeBack(back)).toEqual({ credit: 0, shelf: 1 });
+          else await expect(w.takeBack(back)).rejects.toThrow();
         },
       );
     },
