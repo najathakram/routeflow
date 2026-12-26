@@ -13,6 +13,7 @@ import { bestEffortLine } from "../audit/best-effort-line";
 import { auditActorOf } from "../audit/request-actor";
 import {
   addCalendarDays,
+  calendarDateFromIso,
   collectedDayOf,
   startOfCalendarDay,
   tenantTodayDay,
@@ -47,6 +48,9 @@ async function orConflict<T>(save: PromiseLike<T>, message: string): Promise<T> 
     throw err;
   }
 }
+
+const lastMs = (day: string) => new Date(`${day}T23:59:59.999Z`);
+const justBefore = (at: Date) => new Date(at.getTime() - 1);
 
 /** The business's calendar, read once per request. */
 type Calendar = { zone: string | null; today: string };
@@ -383,8 +387,8 @@ export class SalesAgentsService {
 
   /**
    * One customer's move to `agentId`, inside the caller's transaction. A second change on the same
-   * business day (today or later) replaces the first: the open row is closed at its own start, so it
-   * is kept and covers no sale. Every close names the row that was read, so a racing change is
+   * business day (today or later) replaces the first: the open row is closed at its own start (just
+   * before it, when the new one starts earlier), so it is kept and covers no sale. Every close names the row that was read, so a racing change is
    * refused instead of closed.
    */
   private async assignCustomer(
@@ -418,7 +422,11 @@ export class SalesAgentsService {
         where: { id: open.id, effectiveTo: null },
         data: {
           effectiveTo:
-            replaced || effectiveFrom < open.effectiveFrom ? open.effectiveFrom : effectiveFrom,
+            effectiveFrom < open.effectiveFrom
+              ? justBefore(open.effectiveFrom)
+              : replaced
+                ? open.effectiveFrom
+                : effectiveFrom,
         },
       });
       if (count === 0) throw new ConflictException(RACED);
@@ -426,6 +434,13 @@ export class SalesAgentsService {
     // The new row starts no later than the one it replaces, or that day's sales would lose both agents.
     const from =
       replaced && open.effectiveFrom < effectiveFrom ? open.effectiveFrom : effectiveFrom;
+    // The agent before a plan that is replaced early ends at the new start, not at the plan's.
+    if (open && from < open.effectiveFrom) {
+      await tx.agentAssignment.updateMany({
+        where: { customerId, effectiveTo: open.effectiveFrom, effectiveFrom: { lte: from } },
+        data: { effectiveTo: from },
+      });
+    }
     const assignment = await tx.agentAssignment.create({
       data: { customerId, agentId, effectiveFrom: from },
     });
@@ -499,32 +514,97 @@ export class SalesAgentsService {
     return { assignments, recompute };
   }
 
-  async closeAssignment(dto: CloseAgentAssignmentDto) {
-    const open = await this.prisma.forTenant().agentAssignment.findFirst({
-      where: { customerId: dto.customerId, effectiveTo: null },
-      select: { effectiveFrom: true },
+  private findOpenRow(customerId: string) {
+    return this.prisma.forTenant().agentAssignment.findFirst({
+      where: { customerId, effectiveTo: null },
+      select: { id: true, agentId: true, effectiveFrom: true },
     });
-    if (!open) throw new NotFoundException("No open assignment found for this customer");
+  }
+
+  /** End found another row than the one it was for, or none: read again and say which. */
+  private async endMissed(dto: CloseAgentAssignmentDto): Promise<{ closed: number }> {
+    const open = await this.findOpenRow(dto.customerId);
+    if (open) {
+      const agentName = await this.agentName(this.prisma.forTenant(), open.agentId);
+      // `agentName` is what the page reads: it shows its own copy of this sentence.
+      throw new ConflictException({
+        message: `${agentName} is the agent now. Check, then try again.`,
+        agentName,
+      });
+    }
+    // The page's row is gone: somebody ended it already, which is what the person wanted.
+    if (dto.assignmentId) return { closed: 0 };
+    throw new NotFoundException("No open assignment found for this customer");
+  }
+
+  async closeAssignment(dto: CloseAgentAssignmentDto) {
+    const open = await this.findOpenRow(dto.customerId);
+    // Given away and back since the page was read: the person still sees the agent they are ending.
+    const shown =
+      !open || !dto.assignmentId || open.id === dto.assignmentId
+        ? open
+        : await this.prisma.forTenant().agentAssignment.findFirst({
+            where: { id: dto.assignmentId, customerId: dto.customerId, agentId: open.agentId },
+            select: { effectiveFrom: true },
+          });
+    if (!open || !shown) return this.endMissed(dto);
+    const now = new Date();
+    const zone = await tenantTimeZone(this.prisma);
+    const today = tenantTodayDay(zone, now);
+    const sent = dto.effectiveTo ? new Date(dto.effectiveTo) : null;
+    const start = open.effectiveFrom;
+    const startDay = collectedDayOf(start, zone);
+    const yesterday = calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -1));
+    // The page asks to undo a same-day start; yesterday = the question was confirmed past midnight.
+    const undo = !!dto.assignmentId && sent?.getTime() === shown.effectiveFrom.getTime();
+    // Only the day the page asked about: a newer row that starts earlier is ended, not undone.
+    const shownDay = collectedDayOf(shown.effectiveFrom, zone);
+    const recent = [today, yesterday];
+    if (undo && recent.includes(startDay) && shownDay <= startDay) {
+      const back = lastMs(startDay);
+      const closed = await this.prisma.tenantTransaction(async (tx) => {
+        const { count } = await tx.agentAssignment.updateMany({
+          where: { id: open.id, effectiveTo: null },
+          data: { effectiveTo: justBefore(start) },
+        });
+        // Whoever was taken over ends exactly at this start, also an agent given and replaced that same day
+        // (the newest counts). An End, an undone row and a plan replaced early never do.
+        if (count) {
+          await tx.agentAssignment.updateMany({
+            where: {
+              customerId: dto.customerId,
+              effectiveTo: start,
+              effectiveFrom: { lte: start },
+            },
+            data: { effectiveTo: back },
+          });
+        }
+        return count;
+      });
+      if (!closed) return this.endMissed(dto);
+      const recompute = await this.commissionEngine.recomputeCommissionRange(
+        { customerId: dto.customerId },
+        new Date(Math.min(start.getTime(), back.getTime())),
+      );
+      return { closed, recompute };
+    }
     // No date sent: the agent keeps the business's today and none of tomorrow. A start saved as a
     // moment already past that point (rows from before this) still ends now, as it could before.
-    const now = new Date();
-    const zone = dto.effectiveTo ? null : await tenantTimeZone(this.prisma);
-    const tomorrow = addCalendarDays(startOfCalendarDay(now, zone), 1);
-    const effectiveTo = dto.effectiveTo
-      ? new Date(dto.effectiveTo)
-      : open.effectiveFrom >= tomorrow && open.effectiveFrom <= now
-        ? now
-        : tomorrow;
+    // An undo that comes too late, or meets a later start, is a plain End too: nobody typed that date.
+    // One that lands on the shown day stops just before it: only a takeover ends exactly at a start.
+    const before = undo && sent ? justBefore(sent) : sent;
+    const typed = undo && (sent! <= start || !recent.includes(shownDay)) ? null : before;
+    const end = lastMs(today);
+    const effectiveTo =
+      typed ?? (open.effectiveFrom >= end && open.effectiveFrom <= now ? now : end);
     this.assertClosesAfterStart(open, effectiveTo, dto.customerId);
     const result = await this.prisma.forTenant().agentAssignment.updateMany({
-      where: { customerId: dto.customerId, effectiveTo: null },
+      where: { id: open.id, effectiveTo: null },
       data: { effectiveTo },
     });
-    if (result.count === 0) {
-      throw new NotFoundException("No open assignment found for this customer");
-    }
+    if (result.count === 0) return this.endMissed(dto);
     // A default end still recomputes, as it always has: sales already dated tomorrow leave the agent.
-    if (dto.effectiveTo && effectiveTo.getTime() >= Date.now()) return { closed: result.count };
+    if (typed && !undo && effectiveTo.getTime() >= Date.now()) return { closed: result.count };
     // A backdated close is an attribution change like any other backdate — sweep
     // it through the same recompute path so invoices in the backdated window
     // zero-target the agent who lost the customer (acceptance criterion #11).

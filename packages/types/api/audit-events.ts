@@ -12,7 +12,7 @@
 // payments, SA-1552 refunds, W-1496 T3c/T4 roles); that lane flips the row to `live` with its writer and owns the final
 // name. `writeAuditEvent` refuses a reserved row.
 
-import { PAYMENT_RECORDED_VIA_VALUES } from "./enums";
+import { PAYMENT_RECORDED_VIA_VALUES, type OperatorPermissionGroup } from "./enums";
 
 /** Who or what made the change (SA-1549's `PaymentRecordedVia` words): the one pinned list, never a second hand-typed copy (L-072). */
 export const AUDIT_VIA_VALUES = PAYMENT_RECORDED_VIA_VALUES;
@@ -62,8 +62,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
 
 /** Who may read a row's history: an operator permission group, or the tenant admin role. */
-export type AuditReadAccess =
-  { group: "FINANCE" | "CATALOG" | "CUSTOMERS" } | { role: "TENANT_ADMIN" };
+export type AuditReadAccess = { group: OperatorPermissionGroup } | { role: "TENANT_ADMIN" };
 
 export type AuditEventRule = {
   /** The STORED action string: the registry id, except SA-442's credit-note words (`VOIDED`, `EDITED`, ...). */

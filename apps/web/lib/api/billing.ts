@@ -345,7 +345,12 @@ export function useResumeSubscription() {
 /** W-2917: back from the pay page: the server applies the business's own finished payment now. Silent on failure. */
 export function useFinishCheckout() {
   return useBillingMutation<void>(
-    () => apiClient.post("/billing/checkout/finish").then((r) => r.data),
+    () =>
+      apiClient
+        .post("/billing/checkout/finish")
+        .then((r) => r.data)
+        // once per return: the server drops its stored Stripe answers before the page re-reads
+        .finally(() => apiClient.get("/billing/subscription?fresh=1").catch(() => undefined)),
     true,
   );
 }

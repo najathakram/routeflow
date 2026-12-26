@@ -99,6 +99,8 @@ export class BulkAgentAssignmentDto {
 export class CloseAgentAssignmentDto {
   @IsUUID() customerId: string;
   @IsOptional() @IsDateString() effectiveTo?: string;
+  /** The row the page shows; End is refused when another one is open by then. */
+  @IsOptional() @IsUUID() assignmentId?: string;
 }
 
 export class ListCommissionAccrualsDto {

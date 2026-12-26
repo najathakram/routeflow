@@ -2,7 +2,7 @@
  * W-3037: a second change on the same day replaces the first, and agent dates are the business's day.
  * The REAL sales-agents service, commission engine and statements service over one in-memory db.
  */
-import { BadRequestException, ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { SalesAgentsService } from "./sales-agents.service";
 import { CommissionEngineService } from "./commission-engine.service";
 import { CommissionStatementsService } from "./commission-statements.service";
@@ -263,6 +263,7 @@ function setup(zone = "America/Chicago", now = CHICAGO_EVENING) {
 }
 
 const at = (d: string) => `${d}T00:00:00.000Z`;
+const lastMs = (d: string) => `${d}T23:59:59.999Z`;
 
 afterEach(() => jest.useRealTimers());
 
@@ -331,7 +332,8 @@ describe("same business day: the second assignment replaces the first", () => {
       t.sale("i1");
       await t.service.addAssignment("B", { customerId: "c1", effectiveFrom } as any, user);
       const [a, b] = t.db.rows("agentAssignment");
-      expect([a.effectiveTo, b.effectiveFrom, b.effectiveTo]).toEqual([evening, day(TODAY), null]);
+      const end = new Date(evening.getTime() - 1);
+      expect([a.effectiveTo, b.effectiveFrom, b.effectiveTo]).toEqual([end, day(TODAY), null]);
       expect(t.db.rows("commissionAccrual").map((r) => r.agentId)).toEqual(["B"]);
     }
   });
@@ -356,7 +358,7 @@ describe("same business day: the second assignment replaces the first", () => {
       t.sale("i1");
       await move(t, bulk, "B");
       expect(t.assignments()).toEqual([
-        ["A", at("2026-12-26"), at("2026-12-26")],
+        ["A", at("2026-12-26"), lastMs(TODAY)],
         ["B", at(TODAY), null],
       ]);
       expect(t.ledger("B").map((r) => r.payable)).toEqual([100]);
@@ -490,7 +492,7 @@ describe("closing with no date ends after the business's today", () => {
     await t.sale("today", today);
     await t.sale("tomorrow", tomorrow);
     await t.service.closeAssignment({ customerId: "c1" });
-    expect(t.assignments()).toEqual([["A", at("2026-12-01"), at(tomorrow)]]);
+    expect(t.assignments()).toEqual([["A", at("2026-12-01"), lastMs(today)]]);
     expect(t.ledger("A")).toMatchObject([{ payable: 100 }]);
   });
 
@@ -498,7 +500,7 @@ describe("closing with no date ends after the business's today", () => {
     const t = setup();
     await t.service.addAssignment("A", { customerId: "c1" }, user);
     await t.service.closeAssignment({ customerId: "c1" });
-    expect(t.assignments()).toEqual([["A", at(TODAY), at("2026-12-26")]]);
+    expect(t.assignments()).toEqual([["A", at(TODAY), lastMs(TODAY)]]);
   });
 
   it("a start saved as this evening's moment (before this change) can still be ended", async () => {
@@ -697,6 +699,442 @@ describe("two at once", () => {
     };
     await expect(t.service.addAssignmentsBulk("B", { customerIds: ["c1"] }, user)).rejects.toThrow(
       new ConflictException(SENTENCE),
+    );
+  });
+});
+
+type T = ReturnType<typeof setup>;
+const openRow = (t: T) =>
+  t.db.rows("agentAssignment").find((r) => r.customerId === "c1" && r.effectiveTo == null)!;
+/** What the page sends for a row that started today, the tick off: its id and its own start. */
+const undo = (t: T, row = openRow(t)) =>
+  t.service.closeAssignment({
+    customerId: "c1",
+    assignmentId: row.id,
+    effectiveTo: row.effectiveFrom.toISOString(),
+  });
+const give = (t: T, agentId: string) =>
+  t.service.addAssignment(agentId, { customerId: "c1" }, user);
+/** Payable commission held per agent, over every sale. */
+const held = (t: T) =>
+  Object.fromEntries(
+    ["A", "B", "C"].map((id) => [id, t.ledger(id).reduce((s, r) => s + r.payable, 0)]),
+  );
+const nobody = { A: 0, B: 0, C: 0 };
+const addCal = (t: T) => {
+  t.db.rows("salesAgent").push({ id: "C", name: "Cal", status: "ACTIVE", deletedAt: null });
+  t.db
+    .rows("salesAgentRate")
+    .push({ id: "rate-C", agentId: "C", ratePct: 10, effectiveFrom: day("2026-01-01") });
+};
+const clock = (iso: string) => jest.setSystemTime(new Date(iso));
+
+describe("ending a same-day start gives the day back", () => {
+  it("to nobody, when the agent before was ended the day before", async () => {
+    const t = setup("America/Chicago", "2026-12-24T18:00:00.000Z");
+    await t.assign("A", day("2026-12-01"));
+    await t.service.closeAssignment({ customerId: "c1" });
+    clock(CHICAGO_EVENING);
+    await give(t, "B");
+    await t.sale("i1");
+    await undo(t);
+    expect(held(t)).toEqual(nobody);
+  });
+
+  it.each([
+    ["at noon", "2026-12-25T18:00:00.000Z"],
+    ["in the evening", CHICAGO_EVENING],
+  ])("to the agent given and replaced today, not further back (%s)", async (_n, now) => {
+    const t = setup("America/Chicago", now);
+    addCal(t);
+    await t.assign("C", day("2026-12-01"));
+    await give(t, "A");
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await give(t, "B");
+    await undo(t);
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+    // One more change and its undo: still A, who had the day before it.
+    await give(t, "C");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("an agent undone today does not come back with the next undo", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"));
+    await t.sale("i1");
+    await give(t, "A");
+    await undo(t);
+    await give(t, "B");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, C: 100 });
+  });
+
+  it("an agent planned for tomorrow and replaced tonight: today to the one before, the plan is off", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"));
+    await t.assign("A", day("2026-12-26"));
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await give(t, "B");
+    await undo(t);
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, C: 100 });
+  });
+
+  it("an old page ends B after A was given again: refused with the name, nothing written", async () => {
+    const t = setup();
+    await give(t, "A");
+    await give(t, "B");
+    const row = openRow(t);
+    await give(t, "A");
+    const writes = t.db.writes();
+    await expect(undo(t, row)).rejects.toMatchObject({ response: { agentName: "Ann" } });
+    expect(t.db.writes()).toBe(writes);
+  });
+
+  it("only for this customer", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"), day(TODAY));
+    const other = { ...t.db.rows("agentAssignment")[0]!, id: "other", customerId: "c2" };
+    t.db.rows("agentAssignment").push(other);
+    await t.assign("B", day(TODAY));
+    await undo(t);
+    expect(t.db.rows("agentAssignment")[0]!.effectiveTo).toEqual(new Date(lastMs(TODAY)));
+    expect(t.db.rows("agentAssignment").find((r) => r.id === "other")!.effectiveTo).toEqual(
+      day(TODAY),
+    );
+  });
+
+  it.each([
+    ["back to A, then ended", ["B", "A"]],
+    ["B, then C ended", ["B", "C"]],
+  ])("to B, the last one before it: %s", async (_n, moves) => {
+    const t = setup();
+    addCal(t);
+    await t.assign("A", day("2026-12-01"));
+    await t.sale("i1");
+    for (const agent of moves) await give(t, agent);
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, B: 100 });
+  });
+
+  it.each([
+    ["Chicago noon", "America/Chicago", "2026-12-25T18:00:00.000Z", TODAY],
+    ["Chicago 8 PM", "America/Chicago", CHICAGO_EVENING, TODAY],
+    ["Sydney 9 AM", "Australia/Sydney", SYDNEY_MORNING, "2026-12-26"],
+  ])("to the agent before, worked out at once (%s)", async (_n, zone, now, today) => {
+    const t = setup(zone, now);
+    await t.assign("A", day("2026-12-01"));
+    await give(t, "B");
+    await t.sale("i1", today);
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("confirmed just after midnight: B holds neither day, A keeps the first", async () => {
+    const t = setup("America/Chicago", "2026-12-26T05:50:00.000Z"); // 11:50 PM Dec 25
+    await t.assign("A", day("2026-12-01"));
+    await give(t, "B");
+    clock("2026-12-26T06:05:00.000Z");
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("a start still ahead is a 400, nothing written", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-30"));
+    const writes = t.db.writes();
+    await expect(undo(t)).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.db.writes()).toBe(writes);
+  });
+
+  it("confirmed days later: a plain End, the agent keeps today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-23"));
+    await t.sale("i1");
+    await expect(undo(t)).resolves.toMatchObject({ closed: 1 });
+    expect(t.assignments()).toEqual([["A", at("2026-12-23"), lastMs(TODAY)]]);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("the same agent given back from tomorrow, which UTC has reached: saved", async () => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await give(t, "B");
+    await t.service.addAssignment("A", { customerId: "c1", effectiveFrom: "2026-12-26" }, user);
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+  });
+
+  it.each([
+    ["the same evening", CHICAGO_EVENING, "2026-12-24", { ...nobody, A: 100 }],
+    ["after midnight", "2026-12-26T06:05:00.000Z", "2026-12-24", { ...nobody, A: 100 }],
+    ["three days later", "2026-12-28T18:00:00.000Z", "2026-12-20", { ...nobody, A: 200 }],
+  ])("the same agent given back from an earlier day, old page %s", async (_n, now, from, want) => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await undo(t, row as any);
+    clock(now);
+    await t.assign("A", day(from));
+    await t.sale("i1", "2026-12-24");
+    await t.sale("i2");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(held(t)).toEqual(want);
+  });
+
+  it("a plan replaced the evening before, the agent before it also given today: the same", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day(TODAY), day("2026-12-26"));
+    await t.assign("A", day("2026-12-26"));
+    await give(t, "B");
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual(nobody);
+  });
+
+  it("ended from an old page, then another agent undone: today is nobody's", async () => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await undo(t, row as any);
+    await t.assign("A", day("2026-12-24"));
+    await undo(t, row as any);
+    await give(t, "B");
+    await t.sale("i1", "2026-12-24");
+    await t.sale("i2");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("a plan replaced the evening before: the agent before it holds none of that day", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"));
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"), "c2");
+    await t.assign("C", day("2026-11-01"), day("2026-11-20"));
+    await t.assign("A", day("2026-12-26"));
+    await give(t, "B");
+    // Another customer's row and an older ended one stay as they are.
+    const ends = t.db.rows("agentAssignment").slice(1, 3);
+    expect(ends.map((r) => r.effectiveTo)).toEqual([day("2026-12-26"), day("2026-11-20")]);
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual(nobody);
+  });
+
+  it("the same agent given back from an earlier day: today moves at once", async () => {
+    const t = setup("Australia/Sydney", SYDNEY_MORNING);
+    const row = await t.assign("A", day("2026-12-26"));
+    await undo(t, row as any);
+    await t.service.addAssignment("A", { customerId: "c1", effectiveFrom: "2026-12-20" }, user);
+    await t.sale("i1", "2026-12-26");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(held(t)).toEqual(nobody);
+  });
+
+  it("no date on a same-day row (old page, the tick): B keeps today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    await give(t, "B");
+    await t.sale("i1");
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
+    expect(t.assignments()[1]).toEqual(["B", at(TODAY), lastMs(TODAY)]);
+    expect(held(t)).toEqual({ ...nobody, B: 100 });
+  });
+
+  it("rows saved as last evening's moment: D to A and Dec 26 to nobody at once", async () => {
+    const t = setup("America/Chicago", "2026-12-26T03:00:00.000Z"); // 9 PM
+    await t.assign("A", day("2026-12-01"), new Date(CHICAGO_EVENING));
+    await t.assign("B", new Date(CHICAGO_EVENING));
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it.each(["pending", "paid"] as const)(
+    "a %s statement is left as it is; the difference goes on the next one",
+    async (stage) => {
+      const t = setup();
+      await t.assign("A", day("2026-12-01"));
+      await t.sale("i1");
+      await claim(t, stage); // A's claim
+      await give(t, "B");
+      await t.statements.generate({ agentId: "B" });
+      const before = structuredClone(t.db.rows("commissionStatement"));
+      await undo(t);
+      expect(t.db.rows("commissionStatement")).toEqual(before);
+      // A: -100 and the same 100 to claim again. B: -100.
+      expect(t.ledger("A")).toMatchObject([{ payable: 100, claimed: 100, adjusted: -100 }]);
+      expect(t.ledger("B")).toMatchObject([{ payable: 0, claimed: 100, adjusted: -100 }]);
+    },
+  );
+
+  it("a second write that fails rolls the first back", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    await give(t, "B");
+    const before = t.assignments();
+    const real = t.db.prisma.tenantTransaction;
+    t.db.prisma.tenantTransaction = (fn: any) =>
+      real((tx: any) => {
+        let calls = 0;
+        const table = tx.agentAssignment;
+        return fn({
+          agentAssignment: {
+            updateMany: async (args: any) => {
+              if (++calls > 1) throw new Error("second write");
+              return table.updateMany(args);
+            },
+          },
+        });
+      });
+    await expect(undo(t)).rejects.toThrow("second write");
+    expect(t.assignments()).toEqual(before);
+  });
+});
+
+describe("End names the row the page shows", () => {
+  const MOVED = "Ben is the agent now. Check, then try again.";
+  /** Another request commits between this one's read and its close. */
+  function meanwhile(t: T, change: () => unknown) {
+    const real = t.db.prisma.forTenant();
+    let done = false;
+    t.db.prisma.forTenant = () =>
+      new Proxy(real, {
+        get: (client, key: string) =>
+          key !== "agentAssignment"
+            ? client[key]
+            : {
+                ...client.agentAssignment,
+                findFirst: async (args: any) => {
+                  const read = await client.agentAssignment.findFirst(args);
+                  if (!done) {
+                    done = true;
+                    await change();
+                  }
+                  return read;
+                },
+              },
+      });
+  }
+  const closeRow = (t: T) => () => {
+    openRow(t).effectiveTo = new Date(lastMs(TODAY));
+  };
+  const replaceRow = (t: T) => async () => {
+    closeRow(t)();
+    await t.assign("B", day(TODAY));
+  };
+
+  it("already ended: closed 0, no error; without the id a 404 as before", async () => {
+    const t = setup();
+    const row = await t.assign("A", day("2026-12-01"), day("2026-12-20"));
+    await expect(
+      t.service.closeAssignment({ customerId: "c1", assignmentId: row.id }),
+    ).resolves.toEqual({ closed: 0 });
+    await expect(t.service.closeAssignment({ customerId: "c1" })).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it("another agent holds the customer: the sentence, nothing written", async () => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY), day(TODAY));
+    await t.assign("B", day(TODAY));
+    const writes = t.db.writes();
+    await expect(undo(t, row as any)).rejects.toMatchObject({
+      status: 409,
+      response: { message: MOVED, agentName: "Ben" },
+    });
+    expect(t.db.writes()).toBe(writes);
+  });
+
+  it("the same agent holds the customer again: that row is ended, as on master", async () => {
+    const t = setup();
+    await give(t, "A");
+    const row = { ...openRow(t) };
+    await give(t, "B");
+    await give(t, "A");
+    expect(openRow(t).id).not.toBe(row.id);
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: row.id });
+    expect(openRow(t)).toBeUndefined();
+  });
+
+  it("the same agent again from the next day, the question confirmed after midnight: saved", async () => {
+    const t = setup();
+    await give(t, "A");
+    const row = { ...openRow(t) };
+    await give(t, "B");
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+    await expect(undo(t, row)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, B: 100 }); // who had that day before
+  });
+
+  it("the same agent again, first saved as a moment (before this change): the day goes back", async () => {
+    const t = setup();
+    await t.assign("C", day("2026-12-01"), new Date("2026-12-25T15:00:00.000Z"));
+    const row = await t.assign("A", new Date("2026-12-25T15:00:00.000Z"));
+    await give(t, "B");
+    await give(t, "A");
+    await t.sale("i1");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+    expect(t.ledger("A").reduce((s, r) => s + r.payable, 0)).toBe(0);
+  });
+
+  it.each([
+    ["ordinary", false],
+    ["same-day", true],
+  ])("%s End, row closed meanwhile: closed 0", async (_n, sameDay) => {
+    const t = setup();
+    const before = await t.assign("B", day("2026-12-01"), day(TODAY));
+    await t.assign("A", day(TODAY));
+    const row = { ...openRow(t) } as any;
+    meanwhile(t, closeRow(t));
+    const res = sameDay
+      ? undo(t, row)
+      : t.service.closeAssignment({ customerId: "c1", assignmentId: row.id });
+    await expect(res).resolves.toEqual({ closed: 0 });
+    const kept = t.db.rows("agentAssignment").find((r) => r.id === before.id)!;
+    expect(kept.effectiveTo).toEqual(day(TODAY)); // the one who won decides about the day
+  });
+
+  it.each([
+    ["ordinary", false],
+    ["same-day", true],
+  ])("%s End, row replaced meanwhile: the sentence, the new row open", async (_n, sameDay) => {
+    const t = setup();
+    await t.assign("A", day(TODAY));
+    const row = { ...openRow(t) } as any;
+    meanwhile(t, replaceRow(t));
+    const res = sameDay ? undo(t, row) : t.service.closeAssignment({ customerId: "c1" });
+    await expect(res).rejects.toThrow(new ConflictException(MOVED));
+    expect(openRow(t).agentId).toBe("B");
+  });
+
+  it("closed meanwhile, no id sent: 404, not 'raced'", async () => {
+    const t = setup();
+    await t.assign("A", day(TODAY));
+    meanwhile(t, closeRow(t));
+    await expect(t.service.closeAssignment({ customerId: "c1" })).rejects.toThrow(
+      NotFoundException,
     );
   });
 });

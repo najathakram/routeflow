@@ -348,6 +348,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
         resolveCatalogPricing: jest.fn().mockResolvedValue({ monthly: 99 }),
         // #3407: a lookup that is not an HttpException is TRANSIENT and fails the webhook; this harness has no
         // priced tenant, so it answers the business outcome (no price) the way the real service does.
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: jest
           .fn()
           .mockRejectedValue(new NotFoundException("no price in this harness")),

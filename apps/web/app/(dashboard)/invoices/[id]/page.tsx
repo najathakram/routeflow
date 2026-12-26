@@ -1104,6 +1104,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
           if (dupRecord.warn(err, user?.role, () => handleRecordPayment(data, file, true))) return;
+          if (paymentKey.hasUnknown()) return; // W-2977: the dialog's status panel says it may be recorded
           toast({
             title: "Failed to record payment",
             description:

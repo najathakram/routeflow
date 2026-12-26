@@ -156,7 +156,6 @@ import {
   useCustomerCurrentAgent,
   useSalesAgents,
   useAddAssignment,
-  useCloseAssignment,
   pctLabel,
 } from "@/lib/api/sales-agents";
 import { useInvoices } from "@/lib/api/invoices";
@@ -177,6 +176,7 @@ import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
 import { CreditLimitPanel } from "./credit-limit-panel";
 import { GenerateOrderNowButton } from "./generate-order-button";
 import { useGenerateTemplateOrderAction } from "@/lib/use-generate-template-order-action";
+import { useEndAssignment } from "../../sales-agents/_components/useEndAssignment";
 import { CustomerOversellOverride } from "./customer-oversell-override";
 import { CustomerInvoiceUnitControl } from "./CustomerInvoiceUnitControl";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -1910,25 +1910,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const statusLabel = useOrderStatusLabel();
   const currentAgent = useCustomerCurrentAgent(id, { enabled: hasSalesAgents });
   const [agentModalOpen, setAgentModalOpen] = React.useState(false);
-  const closeAssignment = useCloseAssignment();
-
-  const handleEndAttribution = () => {
-    if (!confirm("Remove this customer's sales agent attribution?")) return;
-    closeAssignment.mutate(
-      { customerId: id },
-      {
-        onSuccess: (data) => {
-          toast({
-            title: "Agent removed",
-            description: data.recompute
-              ? `Recomputed ${data.recompute.invoicesSynced} invoice(s)`
-              : undefined,
-            variant: "success",
-          });
-        },
-      },
-    );
-  };
+  const endAssignment = useEndAssignment("Agent removed");
 
   const { data: customer, isLoading } = useCustomer(id);
   const { data: tierLabels } = useTierLabels();
@@ -2927,7 +2909,18 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                             >
                               Reassign
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={handleEndAttribution}>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                endAssignment.ask({
+                                  customerId: id,
+                                  agentName: currentAgent.data!.assignment!.agent.name,
+                                  row: currentAgent.data!.assignment!,
+                                  question: "Remove this customer's sales agent attribution?",
+                                })
+                              }
+                            >
                               Remove
                             </Button>
                           </div>
@@ -3804,6 +3797,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
         customerId={id}
         editingContact={editingContact}
       />
+      {endAssignment.dialog}
       <AssignAgentModal
         isOpen={agentModalOpen}
         onClose={() => setAgentModalOpen(false)}

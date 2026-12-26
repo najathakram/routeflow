@@ -215,7 +215,7 @@ export async function lockProductsForDelete(
   });
   const locked = new Set(targets);
   for (const c of children) if (c.parentProductId) locked.add(c.parentProductId);
-  await lockProductsForStock(tx, tenantId, locked);
+  await lockProductsForStock(tx, tenantId, locked, { forUpdate: true });
 }
 
 export interface ProductDeleteOutcome {

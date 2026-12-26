@@ -376,7 +376,7 @@ describe("SalesAgentsService", () => {
 
     it("rejects closing an assignment at its own effectiveFrom", async () => {
       const start = new Date("2026-06-01T00:00:00.000Z");
-      models.agentAssignment.findFirst.mockResolvedValue({ effectiveFrom: start });
+      models.agentAssignment.findFirst.mockResolvedValue({ id: "open-1", effectiveFrom: start });
 
       await expect(
         service.closeAssignment({ customerId: "c1", effectiveTo: start.toISOString() }),

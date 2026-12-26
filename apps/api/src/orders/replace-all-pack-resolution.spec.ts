@@ -30,6 +30,14 @@ describe("assertReplaceAllPackMatchesLive — SA-124g/h R1's ONE guard", () => {
     );
   });
 
+  it("W-3100: a line re-listed at the pack it was sold in is returned that pack; any other pack still refuses", () => {
+    const item = { productId: "p1", boxes: 1, pieces: 0, qty: 12, unitsPerBox: 12 };
+    expect(assertReplaceAllPackMatchesLive(item, 6, 12)).toBe(12);
+    expect(assertReplaceAllPackMatchesLive(item, 0, 12)).toBe(12);
+    expect(assertReplaceAllPackMatchesLive(item, 12, 24)).toBeUndefined();
+    expect(() => assertReplaceAllPackMatchesLive(item, 6, 24)).toThrow();
+  });
+
   it("does not refuse when the own pack and the live pack agree", () => {
     expect(() =>
       assertReplaceAllPackMatchesLive(
