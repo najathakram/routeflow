@@ -209,7 +209,7 @@ export async function owedPriceMail(
   const partMonth = recent.find((e) => e.p.partMonth != null)?.p.partMonth;
   // a price saved for the next cycle is on the card at once: this period was paid at the price before its first save,
   // and when that one could not read it, today's price is left out
-  const paid = recent.at(-1)?.p.before;
+  const paid = recent.filter((e) => e.p.before).at(-1)?.p.before;
   const now = partMonth ?? (paid ? paid.now : after.now);
   // unknown, or the day it was told for has come and the card pays something else
   const whole = due == null ? !!first : !!saidAt && !inPeriod(saidAt) && now != null && now !== due;

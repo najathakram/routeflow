@@ -146,7 +146,9 @@ import {
   SUSPENDED_REASON_SUBSCRIPTION_CANCELED,
 } from "./billing-notification.templates";
 import { writeAdminNotice } from "./manual-invoice-notice";
+import { owedPriceMail } from "./plan-move-notice";
 import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./price-lock";
+import { billingIntervalOf } from "./subscribe-cycle-guard";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
@@ -4610,6 +4612,32 @@ export class BillingService {
     }
   }
 
+  /**
+   * W-3090: Stripe took a cancellation back. A price saved meanwhile was not mailed, so the business is told as after its
+   * own "keep": same mail, same claim (`version`: the row while it was cancelled), same record. Nothing new: no mail.
+   */
+  private async keptAtStripe(tenantId: string, version: Date): Promise<void> {
+    // under the lock: a price save that still saw the cancellation has written its record by then
+    const [owed, planName] = await underTenantPriceLock(tenantId, async () => {
+      const row = await this.prisma.tenantSubscription.findUniqueOrThrow({
+        where: { tenantId },
+        include: { tenant: { select: { status: true } } },
+      });
+      if (row.cancelAtPeriodEnd || !["ACTIVE", "TRIAL"].includes(row.tenant.status)) return [null];
+      const plan = await this.pricing.resolveTenantPricing(tenantId);
+      const due = billingIntervalOf(row) === "year" ? plan.annual : plan.monthly;
+      const after = { now: null, due };
+      return [await owedPriceMail(this.prisma, row, after, { charged: true }), plan.planName];
+    });
+    if (!owed || owed === "failed" || !owed.onDay || !planName) return;
+    const yearly = owed.interval === "year";
+    const facts = { version, planName, price: owed.due, yearly, from: owed.onDay };
+    const { status } = await this.billingNotification.notifyPlanKept(tenantId, facts);
+    // a mail that failed leaves the price untold, so the next back office save tells it
+    if (status === "sent")
+      await this.events.emit(tenantId, BILLING_EVENTS.SUBSCRIPTION_RESUMED, {});
+  }
+
   private async onSubscriptionUpdated(payload: any, eventId?: string): Promise<void> {
     const sub = await this.matchStripeSubscription(
       stripeRefId(payload?.id),
@@ -4668,7 +4696,14 @@ export class BillingService {
       return; // SA-736r M1: a canceled status skips the coupon sync - cancelFromStripe resets the columns
     }
     // SA-736r M3: adding or removing a discount fires this event; re-derive from Stripe, not the payload.
-    await this.syncCoupon(sub.tenantId, sub.stripeSubId as string, "subscription_updated");
+    await this.syncCoupon(sub.tenantId, sub.stripeSubId as string, "subscription_updated").finally(
+      async () => {
+        if (sub.cancelAtPeriodEnd && subscription.cancel_at_period_end === false)
+          await this.keptAtStripe(sub.tenantId, sub.updatedAt).catch((e) =>
+            this.logger.warn(`plan kept mail, tenant ${sub.tenantId}: ${e.message}`),
+          );
+      },
+    );
   }
 
   // ─── Cron: reconcile Stripe-canceled subscriptions the webhook missed ─────

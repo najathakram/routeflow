@@ -148,7 +148,8 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           return sub;
         }),
         updateSubscription: jest.fn(async (id: string, params: any, opts: any) => {
-          const { fake, ...facts } = cards.get(id);
+          const { cancel_at_period_end = cards.get(id).cancel_at_period_end } = params;
+          const { fake, ...facts } = Object.assign(cards.get(id), { cancel_at_period_end });
           return { ...(await fake.updateSubscription(id, params, opts ?? {})), ...facts };
         }),
         cancelSubscription: jest.fn(async () => ({})),
@@ -445,6 +446,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       customer: p.customer,
       trial_end,
       start_date: p.created,
+      cancel_at_period_end: false,
       discounts: [] as any[],
     };
     cards.set(sub, card);
@@ -1919,15 +1921,119 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               expect(await nextCharge(id)).toBe(420);
             });
 
-            it("the same, but Stripe takes the cancellation back: the next save tells it", async () => {
-              const { id } = await paying({ plan: "SCALE", monthly: 400 }, 400);
-              await api.cancel(user(id));
+            describe("it cancelled, a price is saved, and Stripe takes the cancellation back", () => {
+              const stays = [keeps("Scale", "$420.00 a month")];
+              const cancelled = async (saved: number | null = 420) => {
+                const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+                await api.cancel(user(id));
+                later(6);
+                if (saved) expect(await save(id, price(saved))).toMatchObject({ notice: "none" });
+                later(7);
+                return { id, card };
+              };
+              const atStripe = (card: any, cancel_at_period_end: boolean) =>
+                (admin as any).stripe.updateSubscription(card.id, { cancel_at_period_end });
+              let message = 0;
+              const stripeSays = ({ id, customer }: any) =>
+                billing.handleWebhookEvent({
+                  id: `evt_${run}_kept_${(message += 1)}`,
+                  type: "customer.subscription.updated",
+                  data: { object: { id, customer } },
+                } as any);
+              /** The record its own keep writes; a payment's names its source. */
+              const resumed = async (tenantId: string) =>
+                (
+                  await prisma.billingEvent.findMany({
+                    where: { tenantId, type: "subscription.resumed" },
+                  })
+                ).filter((e) => !(e.payload as any).source).length;
+
+              it("one mail names the price; the message again and a save again send none", async () => {
+                const { id, card } = await cancelled();
+                await atStripe(card, false);
+                await stripeSays(card);
+                expect([priceMails(), keptMails()]).toEqual([[], stays]);
+                expect([await nextCharge(id), await resumed(id)]).toEqual([420, 1]);
+                later(8);
+                await stripeSays(card);
+                await save(id, price(420));
+                await adminMoves(id, "SCALE");
+                expect([priceMails(), keptMails()]).toEqual([[], stays]);
+              });
+
+              it("two messages at once: one mail", async () => {
+                const { card } = await cancelled();
+                await atStripe(card, false);
+                await Promise.all([stripeSays(card), stripeSays(card)]);
+                expect(keptMails()).toEqual(stays);
+              });
+
+              it("the message comes in the middle of its own keep: one mail", async () => {
+                const { id, card } = await cancelled();
+                const { stripe } = admin as any;
+                const send = stripe.updateSubscription.getMockImplementation();
+                stripe.updateSubscription.mockImplementationOnce(async (...a: any[]) => {
+                  const answer = await send(...a);
+                  await stripeSays(card);
+                  return answer;
+                });
+                await api.resume(user(id));
+                expect(keptMails()).toEqual(stays);
+                await stripeSays(card);
+                expect([priceMails(), keptMails()]).toEqual([[], stays]);
+              });
+
+              it("the message comes late, after it cancelled again: no mail, and it stays cancelled", async () => {
+                const { id, card } = await cancelled();
+                await atStripe(card, false);
+                await atStripe(card, true);
+                await stripeSays(card);
+                expect([priceMails(), keptMails(), await resumed(id)]).toEqual([[], [], 0]);
+                expect((await row(id)).cancelAtPeriodEnd).toBe(true);
+              });
+
+              it.each([
+                ["no price was saved", null],
+                ["the price saved is the one it had", 400],
+              ])("%s: as before, no mail", async (_n, saved) => {
+                const { id, card } = await cancelled(saved);
+                await atStripe(card, false);
+                await stripeSays(card);
+                expect([priceMails(), keptMails(), await resumed(id)]).toEqual([[], [], 0]);
+                expect((await row(id)).cancelAtPeriodEnd).toBe(false);
+              });
+
+              it("the business is locked here: it is not told that it keeps its plan", async () => {
+                const { id, card } = await cancelled();
+                await prisma.tenant.update({ where: { id }, data: { status: "READ_ONLY" } });
+                await atStripe(card, false);
+                await stripeSays(card);
+                expect(keptMails()).toEqual([]);
+              });
+
+              it("the mail fails, or the message never comes: the next save tells it", async () => {
+                const { id, card } = await cancelled();
+                await atStripe(card, false);
+                await down(() => stripeSays(card));
+                later(8);
+                await save(id, price(420));
+                expect([priceMails(), keptMails()]).toEqual([[says(420)], []]);
+                const other = await cancelled();
+                await patch(other.id, { cancelAtPeriodEnd: false });
+                await save(other.id, price(420));
+                expect(priceMails()).toEqual([says(420), says(420)]);
+              });
+            });
+
+            it("moved up unheard before this change, $150 saved without a mail: $249 was paid this month", async () => {
+              const { id } = await paying({ monthly: null }, GROWTH);
+              await down(() => adminMoves(id, "STARTER"));
+              await ofBefore(id);
               later(6);
-              await save(id, price(420));
-              await patch(id, { cancelAtPeriodEnd: false });
+              await quiet(id, "GROWTH", 150);
               later(7);
-              await save(id, price(420));
-              expect(priceMails()).toEqual([says(420)]);
+              await adminMoves(id, "GROWTH");
+              expect(priceMails()).toEqual([both(GROWTH, 150)]);
             });
 
             it("its own move is saved though its price cannot be read", async () => {
