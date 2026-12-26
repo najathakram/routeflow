@@ -14,6 +14,8 @@ import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
+import { startOfCalendarDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
 type ScanConfidence = "high" | "medium" | "low" | "none";
@@ -50,6 +52,12 @@ interface ExtractedInvoice {
 export function packSizeOf(raw: unknown): { packSize?: number } {
   const n = Number(raw);
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
+}
+
+/** The date the scan read, or null when it read none or an unreadable one. */
+function invoiceDateOf(raw: string | null | undefined): Date | null {
+  const date = raw ? new Date(raw) : null;
+  return date && !isNaN(date.getTime()) ? date : null;
 }
 
 /**
@@ -186,7 +194,9 @@ export class BatchImportService {
   private async classifyAndPersist(itemId: string, batchId: string, extracted: ExtractedInvoice) {
     const invoiceNumber = extracted.invoiceNumber ?? null;
     const total = Number(extracted.total ?? 0);
-    const issueDate = extracted.invoiceDate ? new Date(extracted.invoiceDate) : new Date();
+    const issueDate =
+      invoiceDateOf(extracted.invoiceDate) ??
+      startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma)); // W-3087
     const lines = extracted.items ?? [];
 
     // A line is unmatched if the scanner found no product for it (confidence "none").
@@ -388,14 +398,29 @@ export class BatchImportService {
     const tenantId = requireTenantContext(this.prisma);
     const item = await this.getItemOrThrow(itemId, tenantId);
     if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
-    if (item.status === "DUPLICATE") {
-      throw new BadRequestException(
-        "This item matches an existing vendor bill — resolve the duplicate first.",
-      );
-    }
-
     const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
     const lines = payload.items ?? [];
+    const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
+    if (item.status === "DUPLICATE") {
+      if (item.invoiceNumber) {
+        throw new BadRequestException(
+          "This item matches an existing vendor bill — resolve the duplicate first.",
+        );
+      }
+      // W-3087 "Not a duplicate": without an invoice number the match was only a guess.
+      const status = this.deriveStatus({
+        unmatchedLines,
+        supplierUnresolved: !!payload.supplier && !item.supplierMatchId,
+        lowConfidence: lines.some(lineNeedsReview),
+      });
+      const freed = await this.prisma.forTenant().importQueueItem.update({
+        where: { id: itemId },
+        data: { status, duplicateOfInvoiceId: null, errorMessage: null },
+      });
+      await this.recomputeBatch(item.batchId);
+      return freed;
+    }
+
     const unreviewed = lines.filter(lineNeedsReview).length;
     if (unreviewed > 0) {
       throw new BadRequestException(
@@ -408,7 +433,7 @@ export class BatchImportService {
 
     const updated = await this.prisma.forTenant().importQueueItem.update({
       where: { id: itemId },
-      data: { status: "CLEAN", unmatchedLines: lines.filter((l) => !l.matchedProductId).length },
+      data: { status: "CLEAN", unmatchedLines },
     });
     await this.recomputeBatch(item.batchId);
     return updated;
@@ -436,6 +461,7 @@ export class BatchImportService {
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    const zone = await tenantTimeZone(this.prisma);
     for (const item of clean) {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
       // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
@@ -462,11 +488,11 @@ export class BatchImportService {
         // by the pack. The line's OWN packSize only, never the live product's.
         ...packSizeOf(l.packSize),
       }));
-      // Use the invoice's OWN date for costing/AP aging — falling back to
-      // today only when the scan genuinely didn't extract one.
-      const extractedDate = payload.invoiceDate ? new Date(payload.invoiceDate) : null;
-      const billDate =
-        extractedDate && !isNaN(extractedDate.getTime()) ? extractedDate : new Date();
+      // Use the invoice's OWN date for costing/AP aging. Without one the bill takes the business's
+      // day, and its stock still moves at this moment (W-3087).
+      const extractedDate = invoiceDateOf(payload.invoiceDate);
+      const now = new Date();
+      const billDate = extractedDate ?? startOfCalendarDay(now, zone);
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
@@ -515,7 +541,9 @@ export class BatchImportService {
       }
 
       if (!existing) {
-        await this.vendorBills.receive(billId, { acknowledgeUnlinked: true }, performedById);
+        const stockMoment = extractedDate ? undefined : now;
+        const ack = { acknowledgeUnlinked: true };
+        await this.vendorBills.receive(billId, ack, performedById, stockMoment);
       } else if (existing.resumable) {
         try {
           await this.vendorBills.receive(billId, { acknowledgeUnlinked: true }, performedById);

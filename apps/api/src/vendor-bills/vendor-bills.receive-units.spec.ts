@@ -297,6 +297,21 @@ describe("VendorBillsService — receive-path denomination equivalence (WP6)", (
     });
   });
 
+  describe("W-3087 the stock moment", () => {
+    it("receive() books the lot and the movement at the moment given, not the bill's day", async () => {
+      const { service, prisma } = await makeService();
+      prisma.vendorBill.findUnique.mockResolvedValueOnce(bill());
+      prisma.product.findFirst.mockResolvedValue({ currentStock: D(0), costingMethod: "AVCO" });
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: D(0), averageCost: null })));
+      const moment = new Date("2026-12-25T02:00:00.000Z");
+
+      await service.receive("bill-1", undefined, "user-1", moment);
+
+      expect(prisma.stockLot.create.mock.calls[0][0].data.purchaseDate).toEqual(moment);
+      expect(prisma.stockMovement.create.mock.calls[0][0].data.effectiveAt).toEqual(moment);
+    });
+  });
+
   describe("revertToDraft()", () => {
     it("reverses each denomination by the exact same stock + AVCO delta receive() applied", async () => {
       // Both lines were received as 24 pieces @ $1.25/piece from empty stock

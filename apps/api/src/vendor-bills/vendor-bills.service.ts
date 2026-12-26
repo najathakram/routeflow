@@ -1534,7 +1534,13 @@ export class VendorBillsService {
     });
   }
 
-  async receive(id: string, dto?: ReceiveVendorBillDto, performedById?: string) {
+  // `stockMoment` is for internal callers only (the controller passes three): when the stock moved.
+  async receive(
+    id: string,
+    dto?: ReceiveVendorBillDto,
+    performedById?: string,
+    stockMoment?: Date,
+  ) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
       include: {
@@ -1696,7 +1702,7 @@ export class VendorBillsService {
       // INVENTORY denomination: lineInventoryDelta converts a case-priced line
       // (packSize > 1) to pieces + per-piece cost so Product.averageCost keeps
       // its per-PIECE contract (margins previously inflated by unitsPerBox²).
-      const effectiveDate = bill.billDate ?? new Date();
+      const effectiveDate = stockMoment ?? bill.billDate ?? new Date();
       const restockedIds: string[] = [];
       // B285: row-lock the products BEFORE the per-line read below. currentStock is written as
       // an increment, but averageCost and the movement's stockAfter are derived from that read,

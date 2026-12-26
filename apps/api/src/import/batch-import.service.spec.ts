@@ -261,6 +261,7 @@ describe("BatchImportService", () => {
         "bill1",
         { acknowledgeUnlinked: true },
         "user-1",
+        undefined, // dated: the stock moves on the bill's date
       );
       expect(prisma.importQueueItem.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { status: "POSTED", vendorBillId: "bill1" } }),
@@ -474,6 +475,7 @@ describe("BatchImportService", () => {
           "bill2",
           { acknowledgeUnlinked: true },
           "user-1",
+          expect.any(Date), // W-3087: undated, so the posting moment
         );
       });
 
@@ -751,6 +753,7 @@ describe("BatchImportService", () => {
         id: "i1",
         batchId: "b1",
         status: "DUPLICATE",
+        invoiceNumber: "A-1",
       });
       await expect(service.resolveItem("i1")).rejects.toThrow(/matches an existing vendor bill/);
     });

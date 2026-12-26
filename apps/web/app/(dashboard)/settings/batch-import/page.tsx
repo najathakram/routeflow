@@ -301,6 +301,8 @@ function QueueRow({
     item.status === "NEEDS_REVIEW" && !item.unreviewedLines && !item.supplierUnresolved;
   const needsAttention =
     item.status === "NEEDS_REVIEW" && (item.unreviewedLines > 0 || item.supplierUnresolved);
+  // With no invoice number, a duplicate match is only a guess the person can overrule.
+  const onlyAGuess = item.status === "DUPLICATE" && !item.invoiceNumber;
 
   return (
     <div className="flex items-center gap-3 border-b border-surface-border px-4 py-3 last:border-b-0">
@@ -318,7 +320,10 @@ function QueueRow({
           {item.status === "NEEDS_REVIEW" && item.supplierUnresolved
             ? " · supplier not linked"
             : ""}
-          {item.status === "DUPLICATE" ? " · matches an existing bill" : ""}
+          {item.status === "DUPLICATE" && !onlyAGuess ? " · matches an existing bill" : ""}
+          {onlyAGuess
+            ? " · looks like an existing bill. If it is a separate one, choose Not a duplicate, then post it."
+            : ""}
           {item.status === "FAILED" && item.errorMessage ? ` · ${item.errorMessage}` : ""}
         </p>
       </div>
@@ -330,13 +335,13 @@ function QueueRow({
           Review
         </button>
       )}
-      {readyToResolve && (
+      {(readyToResolve || onlyAGuess) && (
         <button
           onClick={onResolve}
           disabled={resolving}
           className="rounded-lg border border-surface-border px-2.5 py-1.5 text-xs font-medium text-navy hover:bg-surface-raised disabled:opacity-40"
         >
-          Mark resolved
+          {onlyAGuess ? "Not a duplicate" : "Mark resolved"}
         </button>
       )}
       <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", meta.cls)}>

@@ -119,6 +119,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     await prisma.purchaseOrder.deleteMany({ where: { tenantId } });
     await prisma.stockLot.deleteMany({ where: { tenantId } });
     await prisma.stockMovement.deleteMany({ where: { tenantId } });
+    await prisma.tenantConfig.deleteMany({ where: { tenantId } });
     await prisma.product.deleteMany({ where: { tenantId } });
     await prisma.supplier.deleteMany({ where: { tenantId } });
     await prisma.user.deleteMany({ where: { tenantId } });
@@ -507,5 +508,79 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect(again.sameLinesBills).toHaveLength(2);
       expect(again.sameLinesBills.map((b: any) => b.billId)).toContain(bill.id);
     }, 30000);
+  });
+
+  describe.each([
+    ["Chicago 8 PM", "America/Chicago", "2026-12-25T02:00:00.000Z", "2026-12-24"],
+    ["Sydney 9 AM", "Australia/Sydney", "2026-12-24T22:00:00.000Z", "2026-12-25"],
+  ])("W-3087: an undated batch bill, %s", (_name, zone, now, day) => {
+    afterEach(() => jest.useRealTimers());
+
+    /** Posts one undated 5 case invoice at `now`; `drift` breaks the product's stock count first. */
+    async function postUndated(drift = false) {
+      const w = await world();
+      const tenantId = tenantIds.at(-1)!;
+      await prisma.tenantConfig.create({ data: { tenantId, timezone: zone } });
+      const product = await prisma.product.findFirstOrThrow({ where: { tenantId } });
+      if (drift) {
+        await prisma.product.update({ where: { id: product.id }, data: { currentStock: 7 } });
+      }
+      jest.useFakeTimers({
+        now: new Date(now),
+        doNotFake: [
+          "nextTick",
+          "queueMicrotask",
+          "setImmediate",
+          "clearImmediate",
+          "setInterval",
+          "clearInterval",
+          "setTimeout",
+          "clearTimeout",
+        ],
+      });
+      const { batchId } = await w.importOne({
+        invoiceNumber: null,
+        invoiceDate: null,
+        items: [
+          {
+            extractedName: "Widget",
+            matchedProductId: product.id,
+            confidence: "high",
+            qty: 5,
+            unitCost: 10,
+          },
+        ],
+        total: 50,
+      });
+      await w.run(() => batches.postBatch(batchId, w.userId));
+      const bill = await prisma.vendorBill.findFirstOrThrow({ where: { tenantId } });
+      return { w, tenantId, product, bill };
+    }
+
+    it("dates the bill on the business's day and books stock at the posting moment", async () => {
+      const { tenantId, bill } = await postUndated();
+      expect(bill.billDate).toEqual(new Date(`${day}T00:00:00.000Z`));
+      const lot = await prisma.stockLot.findFirstOrThrow({ where: { tenantId } });
+      const movement = await prisma.stockMovement.findFirstOrThrow({ where: { tenantId } });
+      expect(lot.purchaseDate).toEqual(new Date(now));
+      expect(movement.effectiveAt).toEqual(new Date(now));
+    }, 30_000);
+
+    it("a product whose count does not add up still takes the next purchase", async () => {
+      const { w, product } = await postUndated(true);
+      jest.setSystemTime(new Date(new Date(now).getTime() + 60_000));
+      await expect(
+        w.run(() =>
+          inventory.recordPurchase({ productId: product.id, quantity: 1, unitCost: 1 }, w.userId),
+        ),
+      ).resolves.toBeDefined();
+    }, 30_000);
+
+    it("voiding the bill removes the lot it created", async () => {
+      const { w, tenantId, bill } = await postUndated();
+      await w.run(() => bills.voidBill(bill.id, w.userId));
+      const lots = await prisma.stockLot.findMany({ where: { tenantId } });
+      expect(lots.filter((l) => Number(l.remainingQty) > 0)).toEqual([]);
+    }, 30_000);
   });
 });
