@@ -50,6 +50,13 @@ export function switchedOffOrderEdit(
       return !next.create.length && !next.updates.length && next.keepIds.length === rows.length;
     });
   };
+  const sentFee = async (tx: any) => {
+    const rows = await tx.invoice.findMany({
+      where: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
+      select: { shippingFee: true },
+    });
+    return roundMoney(rows.reduce((n: number, r: any) => n + Number(r.shippingFee ?? 0), 0));
+  };
   /** The order lines the issued invoices bill; by invoiced count where an issued line carries no link. */
   const sentLines = async (tx: any, heldItems: readonly any[]) => {
     const rows = await tx.invoiceItem.findMany({
@@ -90,14 +97,13 @@ export function switchedOffOrderEdit(
       });
     },
     isOff,
-    /** For the in-transaction restatement: true = write no invoice (partly invoiced), "drafts" = no issued one. */
-    async keeps(tx: any, heldItems: readonly any[]): Promise<boolean | "drafts"> {
+    /** For the in-transaction restatement: "drafts" = write no issued invoice. Asked before any payment rule. */
+    async keeps(tx: any, heldItems: readonly any[]): Promise<false | "drafts"> {
       if (!(await isOff()) || !(await issued(tx))) return false;
-      if (!shouldSkipInPlaceResync(heldItems)) return "drafts";
       const on = await sentLines(tx, heldItems);
       if (!(await billsTheSame(tx, heldItems, on, false)) && !(await wouldStay(tx)))
         throw refusal();
-      return true;
+      return "drafts";
     },
     async assertSentUnchanged(
       tx: any,
@@ -105,7 +111,13 @@ export function switchedOffOrderEdit(
       totalBefore: unknown,
       totalAfter: unknown,
       postDeliveryEdit: boolean,
+      feeBefore: unknown,
+      feeAfter: unknown,
     ): Promise<void> {
+      const money = (v: unknown) => roundMoney(Number(v ?? 0));
+      // Delivered, a changed fee is the drafts' to carry (or waits unbilled); only one below what was sent changes that.
+      const fee = postDeliveryEdit ? money(feeAfter) - money(feeBefore) : 0;
+      if (fee < 0 && (await isOff()) && money(feeAfter) < (await sentFee(tx))) throw refusal();
       // Partly invoiced: only the billed lines are on the invoice, and the order's total is not its total.
       const part = shouldSkipInPlaceResync(heldItems);
       if (postDeliveryEdit && part) return; // the invoices are left as they are (`keepsPart` where they are not)
@@ -120,8 +132,7 @@ export function switchedOffOrderEdit(
       const counted = new Set(heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
       const on = sent ?? (part && !mirror ? (counted as Set<string>) : null);
       const only = !!on && heldItems.some((l) => l.status !== "CANCELLED" && !on.has(l.id));
-      const money = (v: unknown) => roundMoney(Number(v ?? 0));
-      const sameTotal = only || money(totalAfter) === money(totalBefore);
+      const sameTotal = only || money(money(totalAfter) - fee) === money(totalBefore);
       // Delivered, the sent invoice is not restated, so a note cannot reach it; before delivery it can.
       if (sameTotal && (await billsTheSame(tx, heldItems, on, !postDeliveryEdit))) return;
       if (postDeliveryEdit && (await wouldStay(tx))) return;

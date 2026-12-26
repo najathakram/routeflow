@@ -318,6 +318,7 @@ export class OrdersController {
                       replayedOrderId,
                       dto.customerId!,
                       replayed.verified ? dto.appliedCreditNotes : undefined,
+                      user,
                     );
                     return { kind: "merged" as const, orderId: replayedOrderId, replayed: true };
                   }

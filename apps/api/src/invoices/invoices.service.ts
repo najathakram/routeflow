@@ -1956,20 +1956,20 @@ export class InvoicesService {
     // so the sums agree). On mismatch (the fee changed on the order side) re-seed
     // the whole fee onto the largest-subtotal sibling and zero the rest — mirrors
     // createSplitInvoices.
-    const ids = perDraft.map((pd) => pd.draft.id);
+    const fed = perDraft.filter((p) => !opts?.leaveIssued || p.draft.status === "DRAFT"); // W-2915: the fee is shared over, and writes go to, these
+    const ids = fed.map((pd) => pd.draft.id);
     const orderFee = await shippingLeft(db, order, ids); // a sent invoice keeps the shipping it carries
     const currentFeeSum = roundMoney(
-      perDraft.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
+      fed.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
     );
     if (currentFeeSum === orderFee) {
-      perDraft.forEach((pd) => {
+      fed.forEach((pd) => {
         pd.shippingFee = roundMoney(Number(pd.draft.shippingFee ?? 0));
       });
     } else {
       let maxIdx = 0;
-      for (let i = 1; i < perDraft.length; i++)
-        if (perDraft[i].subtotal > perDraft[maxIdx].subtotal) maxIdx = i;
-      perDraft.forEach((pd, i) => {
+      for (let i = 1; i < fed.length; i++) if (fed[i].subtotal > fed[maxIdx].subtotal) maxIdx = i;
+      fed.forEach((pd, i) => {
         pd.shippingFee = i === maxIdx ? orderFee : 0;
       });
     }
@@ -1992,8 +1992,7 @@ export class InvoicesService {
     if (opts?.planOnly)
       return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of perDraft) {
-      if (opts?.leaveIssued && pd.draft.status !== InvoiceStatus.DRAFT) continue;
+    for (const pd of fed) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new

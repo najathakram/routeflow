@@ -3432,6 +3432,8 @@ export class OrdersService implements OnApplicationBootstrap {
           priorOrderTotal,
           total,
           postDeliveryEdit,
+          order.shippingFee,
+          shippingFee,
         );
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
@@ -3591,13 +3593,16 @@ export class OrdersService implements OnApplicationBootstrap {
     orderId: string,
     customerId: string,
     appliedCreditNotes: AppliedCreditNoteDto[] | undefined,
+    user?: JwtPayload,
   ): Promise<void> {
+    const switchedOff = switchedOffOrderEdit(this.prisma, user, orderId); // W-2915
     return replayMergeReconcile(
       {
         prisma: this.prisma,
         featureConfig: this.featureConfig,
         logger: this.logger,
-        reconcile: (...a) => this.reconcileOrderAfterEdit(...a),
+        reconcile: async (o, c, a, r) =>
+          this.reconcileOrderAfterEdit(o, c, a, { ...r, leaveIssued: await switchedOff.isOff() }),
       },
       orderId,
       customerId,

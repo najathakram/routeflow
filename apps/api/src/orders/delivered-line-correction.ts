@@ -181,8 +181,8 @@ export interface DeliveredLineEdit {
     corrected: Map<string, number> | undefined,
     /** The after-save resync will run: it rebuilds an emptied draft to 0.00 (W-2646). */
     resyncFollows?: boolean,
-    /** W-2915, a switched-off person: true restates nothing, "drafts" leaves every issued invoice alone. */
-    keepsSent?: () => Promise<boolean | "drafts">,
+    /** W-2915, a switched-off person: "drafts" leaves every issued invoice alone. */
+    keepsSent?: () => Promise<false | "drafts">,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -374,7 +374,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         return ended(tx);
       }
       const keep = await keepsSent?.();
-      if (keep === true) return ended(tx); // W-2915: a switched-off person, billed lines untouched
       const live: Array<{
         id: string;
         invoiceNumber: string | null;

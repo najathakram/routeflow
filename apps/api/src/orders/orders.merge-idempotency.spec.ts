@@ -430,7 +430,12 @@ describe("OrdersController.create — staff merge same-key retry (REG-B215 T1-T3
     // order's linked invoice and applied credits stay out of sync forever.
     expect(replayed).toEqual(expect.objectContaining({ id: order.id }));
     expect(svc.replayMergeReconcile).toHaveBeenCalledTimes(1);
-    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(order.id, "cust-1", undefined);
+    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(
+      order.id,
+      "cust-1",
+      undefined,
+      operatorPayload,
+    );
   });
 
   it("REG-B215 T3: the same key with a different cart is refused, never folded", async () => {
@@ -1000,7 +1005,12 @@ describe("OrdersController.create — a replay applies the retry's credits only 
 
     expect(svc.updateOrderItems).not.toHaveBeenCalled();
     expect(svc.replayMergeReconcile).toHaveBeenCalledTimes(1);
-    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(order.id, "cust-1", undefined);
+    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(
+      order.id,
+      "cust-1",
+      undefined,
+      operatorPayload,
+    );
   });
 
   it("REG-B215 T2c (positive control): a VERIFIED table hit forwards the body's selection", async () => {
@@ -1014,9 +1024,12 @@ describe("OrdersController.create — a replay applies the retry's credits only 
 
     expect(svc.updateOrderItems).toHaveBeenCalledTimes(1);
     expect(svc.replayMergeReconcile).toHaveBeenCalledTimes(1);
-    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(order.id, "cust-1", [
-      { creditNoteId: "cn-1" },
-    ]);
+    expect(svc.replayMergeReconcile).toHaveBeenCalledWith(
+      order.id,
+      "cust-1",
+      [{ creditNoteId: "cn-1" }],
+      operatorPayload,
+    );
   });
 
   it("REG-B215 T2c (service half): appliedCreditNotes=undefined settles WITHOUT syncing the selection", async () => {
