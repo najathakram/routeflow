@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LEGACY_CONFIG } from "./legacy-config.mjs";
@@ -442,3 +442,26 @@ test(
       assert.equal(onRemote().filter((t) => t.includes(id)).length, 1, id);
   },
 );
+
+test("a waiter paused after judging a holder dead leaves the next holder's lock", T, async (t) => {
+  const home = join(tmp, "paused-home");
+  const lock = join(home, "specs.lock");
+  const DEAD = 999999999;
+  const own = (token, pid) => {
+    mkdirSync(lock, { recursive: true });
+    const owner = { token, pid, host: hostname(), gits: [] };
+    writeFileSync(join(lock, "owner.json"), JSON.stringify(owner));
+  };
+  own("old", DEAD);
+  const kill = process.kill.bind(process);
+  t.mock.method(process, "kill", (pid, signal) => {
+    if (pid !== DEAD) return kill(pid, signal);
+    own("new", process.pid); // someone else takes over while this waiter is still judging
+    throw Object.assign(new Error("gone"), { code: "ESRCH" });
+  });
+  await assert.rejects(
+    withSpecsLock(() => {}, { home, waitMs: 300 }),
+    { code: "SPECS_BUSY" },
+  );
+  assert.equal(JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")).token, "new");
+});

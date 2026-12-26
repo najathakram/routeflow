@@ -234,7 +234,7 @@ async function acquireLock(
         // differs from the one judged stale (a new holder), or its owner.json is fresher than
         // the stale threshold (the same holder heartbeated; a spent lease is not revived by a beat).
         // Either way give it back and wait.
-        const judged = readOwner(lock)?.token ?? null;
+        const judged = owner?.token ?? null;
         _beforeReclaim?.();
         const trash = `${lock}.stale-${process.pid}-${Date.now()}`;
         try {
@@ -309,7 +309,7 @@ async function acquireLock(
     try {
       if (readOwner(lock)?.token === token) writeFileSync(ownerPath, JSON.stringify(owner));
     } catch {
-      /* unrecorded: a waiter falls back to the stale time only if this git outlives us */
+      /* unrecorded: the file still lists only dead gits, so a waiter could take over while this one runs */
     }
   };
   return release;
