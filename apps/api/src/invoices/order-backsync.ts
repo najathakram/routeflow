@@ -18,6 +18,7 @@ import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import { logSkippedMatches } from "./order-item-provenance";
+import { revivedLineColumns, takenOffLinesToRevive } from "./revive-taken-off-line";
 
 /**
  * R-1711 PR-1: the invoice -> order back-sync, moved here verbatim from InvoicesService (no behaviour change).
@@ -100,10 +101,12 @@ export async function recomputeOrderFromInvoices(
     return coverage.totals;
   }
 
+  const revive = await takenOffLinesToRevive(db, orderId, order.lineItems as any[], byTarget); // W-3158
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of byTarget) {
-    const existing = agg.line;
+    const back = revive.get(key); // W-3158: a taken-off line brought back is written as a new line would be
+    const existing = agg.line ?? back;
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
@@ -111,7 +114,7 @@ export async function recomputeOrderFromInvoices(
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
-    const shape = orderLineShape(existing, agg);
+    const shape = orderLineShape(back ? undefined : existing, agg);
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (!orderLineUnchanged(existing, shape, agg)) {
@@ -120,6 +123,7 @@ export async function recomputeOrderFromInvoices(
         await db.orderItem.update({
           where: { id: existing.id },
           data: {
+            ...(back ? revivedLineColumns(agg.sample, await backSyncSlots.next()) : {}),
             qty: shape.qty,
             boxes: shape.boxes,
             pieces: shape.pieces,
@@ -190,7 +194,9 @@ export async function recomputeOrderFromInvoices(
     touched,
   });
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
-  if (touched.lines) await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
+  const revived = new Set([...revive.values()].map((l) => l.id as string));
+  if (touched.lines)
+    await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId, revived);
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
   return totals;

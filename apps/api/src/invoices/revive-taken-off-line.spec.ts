@@ -1,0 +1,50 @@
+import { takenOffLinesToRevive } from "./revive-taken-off-line";
+
+/** W-3158: the line comes back only when every condition holds; each case breaks exactly one. */
+describe("takenOffLinesToRevive", () => {
+  const LINE = { id: "l1", productId: "p", status: "CANCELLED", qty: 0, deliveredQty: 40 };
+  const AGG = { line: null, productId: "p", qty: 10, n: 1, packs: new Set([0]), sample: {} };
+  async function run(
+    opts: {
+      lines?: object[];
+      line?: object;
+      agg?: object;
+      targets?: number;
+      mutations?: number;
+      booked?: number;
+    } = {},
+  ) {
+    const db = {
+      deliveryMutation: { count: async () => opts.mutations ?? 0 },
+      stockMovement: {
+        findMany: async () => [{ productId: "p", quantity: -(opts.booked ?? 40) }],
+      },
+      product: { findUnique: async () => ({ unitsPerBox: null }) },
+    };
+    const agg = { ...AGG, ...opts.agg };
+    const byTarget = new Map(
+      Array.from({ length: opts.targets ?? 1 }, (_, i) => [`k${i}`, agg as any]),
+    );
+    const lines = opts.lines ?? [{ ...LINE, ...opts.line }];
+    return (await takenOffLinesToRevive(db, "o", lines, byTarget)).size;
+  }
+
+  it("brings the line back when all hold", async () => {
+    expect(await run()).toBe(1);
+  });
+
+  it.each([
+    ["the only line of the product is live", { line: { status: "PENDING" } }],
+    ["two cancelled lines", { lines: [LINE, { ...LINE, id: "l2" }] }],
+    ["two new targets", { targets: 2 }],
+    ["the cancelled line still has a quantity", { line: { qty: 40 } }],
+    ["nothing was delivered", { line: { deliveredQty: 0 }, booked: 0 }],
+    ["another unit label", { line: { unitLabel: "Case" } }],
+    ["another pack", { line: { unitsPerBox: 12 } }],
+    ["another tax snapshot", { line: { trackedCategoryId: "c" } }],
+    ["a delivery row", { mutations: 1 }],
+    ["stock rows say something else", { booked: 30 }],
+  ])("leaves a new line when %s", async (_name, opts) => {
+    expect(await run(opts)).toBe(0);
+  });
+});

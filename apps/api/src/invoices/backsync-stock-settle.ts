@@ -44,19 +44,26 @@ export async function settleBackSyncStock(
   order: { id: string; status: string },
   held: Array<HeldLine & StockLineUnits>,
   actorId: string | null = null,
+  /** W-3158: cancelled lines the back-sync brought back; their delivered goods are still booked out. */
+  revived: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   if (order.status === OrderStatus.DRAFT || order.status === OrderStatus.CANCELLED) return;
-  const heldFloored = isPostDeliveryOrderStatus(order.status)
-    ? held.map((h) =>
-        h.status === "CANCELLED"
-          ? h
-          : { ...h, deliveredQty: Math.max(Number(h.deliveredQty ?? 0), Number(h.qty)) },
-      )
-    : held;
   const finalActive = await db.orderItem.findMany({
     where: { orderId: order.id, status: { not: "CANCELLED" } },
     select: { id: true, productId: true, qty: true, ...STOCK_LINE_UNIT_SELECT },
   });
+  // W-3158: a brought-back line is held at its delivered count, read in the shape it has now.
+  const before: typeof held = held.map((h) => {
+    const now = revived.has(h.id) ? finalActive.find((f) => f.id === h.id) : undefined;
+    return now ? { ...h, ...now, qty: h.deliveredQty, status: "PENDING" } : h;
+  });
+  const heldFloored = isPostDeliveryOrderStatus(order.status)
+    ? before.map((h) =>
+        h.status === "CANCELLED"
+          ? h
+          : { ...h, deliveredQty: Math.max(Number(h.deliveredQty ?? 0), Number(h.qty)) },
+      )
+    : before;
   await settleStockForEdit(
     deps,
     db,
