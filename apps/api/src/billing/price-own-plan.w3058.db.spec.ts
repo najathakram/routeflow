@@ -2003,6 +2003,26 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
                 expect((await row(id)).cancelAtPeriodEnd).toBe(false);
               });
 
+              it.each([
+                ["its own move", true],
+                ["a back office move", false],
+              ])("%s to Growth is saved meanwhile: only $249 is told", async (_n, own) => {
+                const { id, card } = own
+                  ? await cancelled()
+                  : await paying({ plan: "SCALE", monthly: null }, SCALE);
+                if (!own) await api.cancel(user(id));
+                await atStripe(card, false);
+                (billing as any).syncCoupon.mockImplementationOnce(async () => {
+                  if (own) await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+                  else await adminMoves(id, "GROWTH");
+                });
+                await stripeSays(card);
+                expect(keptMails()).toEqual([]);
+                expect(mails).toHaveLength(1);
+                expect(JSON.stringify(mails)).toContain("$249.00");
+                expect(await nextCharge(id)).toBe(GROWTH);
+              });
+
               it("the business is locked here: it is not told that it keeps its plan", async () => {
                 const { id, card } = await cancelled();
                 await prisma.tenant.update({ where: { id }, data: { status: "READ_ONLY" } });

@@ -4623,7 +4623,9 @@ export class BillingService {
         where: { tenantId },
         include: { tenant: { select: { status: true } } },
       });
-      if (row.cancelAtPeriodEnd || !["ACTIVE", "TRIAL"].includes(row.tenant.status)) return [null];
+      // a waiting move's own mail tells its price: "You keep" would be wrong
+      if (row.cancelAtPeriodEnd || row.downgradeToPlanKey) return [null];
+      if (!["ACTIVE", "TRIAL"].includes(row.tenant.status)) return [null];
       const plan = await this.pricing.resolveTenantPricing(tenantId);
       const due = billingIntervalOf(row) === "year" ? plan.annual : plan.monthly;
       const after = { now: null, due };
