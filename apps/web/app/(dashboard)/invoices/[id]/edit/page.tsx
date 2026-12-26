@@ -108,6 +108,8 @@ import {
   customerLinePrice,
   customerTierFor,
   isNsfLine,
+  perUnitPrice,
+  unitWords,
   roundMoney,
   storedUnitSplit,
   TAX_PERCENT_DECIMALS,
@@ -559,6 +561,10 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
  *  carries the same name as its aria-label, so it is named at every width. */
+/** W-3149: a boxed product sold by the piece: its price is still per box, so both fields say so (as New sale). */
+const byPiece = (it: LineItemState) =>
+  it.sellBy === "unit" && Number(it.unitsPerBox) > 1 && !it.unitLabel;
+
 function MobileField({
   label,
   children,
@@ -1842,6 +1848,7 @@ export default function EditInvoicePage() {
                           ) : (
                             <DecimalInput
                               aria-label="Qty"
+                              aria-describedby={byPiece(item) ? `${item.key}-pcs` : undefined}
                               disabled={orderLines && isNsfLine(item)}
                               decimals={item.sellBy === "unit" ? 0 : 3}
                               min={0}
@@ -1849,6 +1856,14 @@ export default function EditInvoicePage() {
                               onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
                               className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
+                          )}
+                          {byPiece(item) && (
+                            <span
+                              id={`${item.key}-pcs`}
+                              className="text-right text-xs text-navy/70"
+                            >
+                              {unitWords().base.short.other}
+                            </span>
                           )}
                           {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
                         </MobileField>
@@ -1862,6 +1877,7 @@ export default function EditInvoicePage() {
                         >
                           <MoneyInput
                             aria-label="Unit price"
+                            aria-describedby={byPiece(item) ? `${item.key}-each` : undefined}
                             disabled={orderLines && isNsfLine(item)}
                             min={0}
                             value={item.unitPrice}
@@ -1874,6 +1890,15 @@ export default function EditInvoicePage() {
                             }
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
+                          {byPiece(item) && item.unitPrice > 0 && (
+                            <p
+                              id={`${item.key}-each`}
+                              className="text-right text-[11px] text-navy/70"
+                            >
+                              ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                              {unitWords().base.short.one}
+                            </p>
+                          )}
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
                           {!item.unitLabel && (
                             <EditPriceAids
