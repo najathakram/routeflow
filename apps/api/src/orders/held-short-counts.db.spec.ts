@@ -963,10 +963,61 @@ describeDb(
       );
 
       it("10 delivered, 4 billed on purpose, invoice sent: a plain save bills no more", async () => {
-        const s = await seed({ invoice: "SENT", lines: [{ qty: 10, billed: 4, price: 5 }] });
+        const s = await seed({
+          invoice: "SENT",
+          lines: [{ qty: 10, billed: 4, price: 5, delivered: 10 }],
+        });
         for (let i = 0; i < 2; i++) expect(await save(s, orderNote())).toBe("saved");
         expect([await total(s), await billed(s)]).toEqual([[20], ["4 of 10"]]);
       }, 120_000);
+
+      it("nothing delivered left to bill: split says so, and the page offers none", async () => {
+        const s = await seed();
+        const split = h.invoicesService.createPartialFromOrder.bind(h.invoicesService);
+        const items = [{ orderItemId: s.a.id, qty: 4 }];
+        await expect(
+          h.tenantCtx.run(s.tenantId, () => split(s.orderId, { items }, {})),
+        ).rejects.toThrow("Everything delivered on this order is already invoiced.");
+        const page: any = await h.tenantCtx.run(s.tenantId, () =>
+          h.orders.findOne(s.orderId, s.principal("TENANT_ADMIN") as any),
+        );
+        expect(page.lineItems.map((l: any) => l.toBill)).toEqual([0, 0]);
+      }, 120_000);
+
+      it.each<[string, Line, (s: Seeded) => Promise<Record<string, unknown>>]>([
+        ["a new price", B, async (s) => ({ id: s.a.id, unitPrice: 33, overrideReason: "deal" })],
+        ["another product", B, async (s) => ({ id: s.b.id, substituteProductId: s.a.productId })],
+      ])(
+        "delivered, split after an edit: %s is refused as before, a note is saved",
+        async (_n, other, change) => {
+          const s = await seed({ status: "CONFIRMED", on: false, lines: [A, other] });
+          await save(s, { items: [{ id: s.b.id, qty: other.qty + 1 }] });
+          const rest = (await h.prisma.orderItem.findMany({ where: { orderId: s.orderId } }))
+            .map((l) => ({ orderItemId: l.id, qty: Number(l.qty) - Number(l.invoicedQty) }))
+            .filter((l) => l.qty > 0);
+          await h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.createPartialFromOrder(s.orderId, { items: rest } as any, {}),
+          );
+          const admin = s.principal("TENANT_ADMIN") as any;
+          // the split can leave the order waiting for its confirmation
+          const { status } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+          if (status === "PENDING")
+            await h.tenantCtx.run(s.tenantId, () =>
+              h.orders.changeStatus(s.orderId, { status: "CONFIRMED" } as any, admin),
+            );
+          await h.tenantCtx.run(s.tenantId, () =>
+            h.orders.changeStatus(s.orderId, { status: "DELIVERED" } as any, admin),
+          );
+          expect(await save(s, orderNote())).toBe("saved");
+          const before = [await total(s), await billed(s)];
+          // swapping a delivered product is refused earlier, by the delivered line's own rule
+          await expect(save(s, { items: [await change(s)] })).resolves.toMatch(
+            /ORDER_INVOICES_NEED_REVIEW|LINE_ALREADY_DELIVERED/,
+          );
+          expect([await total(s), await billed(s)]).toEqual(before);
+        },
+        120_000,
+      );
 
       it("A short on purpose, C pending: the next save bills C and holds A", async () => {
         const s = await seed({ status: "CONFIRMED", on: false });
@@ -1767,11 +1818,14 @@ describeDb(
               expect(await save(s, orderNote())).toBe("saved");
               await splitOff(s);
               await handedOver(s);
-              for (const dto of [orderNote(), bToThree(s), orderNote(), aAt(s, 36)]) {
+              for (const dto of [orderNote(), bToThree(s), orderNote()]) {
                 expect(await save(s, dto)).toBe("saved");
                 says(s);
                 expect(await total(s)).toEqual([120, 10]);
               }
+              // a new price on the delivered split bill: refused, as before W-2846
+              expect(await save(s, aAt(s, 36))).toContain("ORDER_INVOICES_NEED_REVIEW");
+              expect(await total(s)).toEqual([120, 10]);
               expect(await billed(s)).toEqual(["48 of 48", "2 of 3"]);
             },
             120_000,

@@ -487,7 +487,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         // W-2938: split after an edit that kept a count: saved, the invoices stay as they are and the answer says so
-        const second = !i.sale && !i.correction && (await splitAfterEdit(tx, i.order.id, led));
+        const second =
+          !i.sale &&
+          !i.correction &&
+          (await splitAfterEdit(tx, i.order.id, led, i.order.lineItems));
         if (!second) throw needReview("the invoices cannot be restated"); // an unclean partition
         kept = restatedByEdit = true;
         if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);

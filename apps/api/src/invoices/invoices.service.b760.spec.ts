@@ -244,14 +244,14 @@ describe("InvoicesService — B760", () => {
       expect(Number(createdLines[0].qty)).toBe(2);
     });
 
-    it("invoiced past the delivered basis (8 invoiced, 6 delivered) reports remaining 0, never a negative", async () => {
+    it("invoiced past the delivered basis (8 invoiced, 6 delivered) says nothing delivered is left, never a negative", async () => {
       withLine({ invoicedQty: 8 });
       prisma.deliveryMutation.findMany.mockResolvedValue(delivered(6));
       await expect(
         service.createPartialFromOrder("ord-b760", {
           items: [{ orderItemId: "oi-b760", qty: 1 }],
         } as any),
-      ).rejects.toThrow(/exceeds remaining 0 /);
+      ).rejects.toThrow("Everything delivered on this order is already invoiced.");
     });
   });
 });

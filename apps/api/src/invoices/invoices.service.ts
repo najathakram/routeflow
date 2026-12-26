@@ -84,7 +84,7 @@ import {
   deliveredBasisByLine,
   deliveredQtyFromBasis,
 } from "./delivered-basis-by-line";
-import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
+import { assertDeliveryLeft, readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
@@ -2412,6 +2412,7 @@ export class InvoicesService {
     const deliveredBasis = await deliveredBasisByLine(this.prisma.forTenant(), orderId);
     const itemsData: any[] = [];
     let subtotal = 0;
+    assertDeliveryLeft(order.lineItems, deliveredBasis);
     for (const req of dto.items) {
       const li: any = itemById.get(req.orderItemId);
       if (!li) {
@@ -2422,7 +2423,6 @@ export class InvoicesService {
       const billable = billableQtyFromBasis(li, deliveredBasis);
       const remaining = remainingToBill(li, deliveredBasis, "evidence");
       if (req.qty > remaining + 0.001) {
-        // SA-106: when the delivered basis is what caps the line, say so.
         const delivered = billable < Number(li.qty) ? ` (delivered ${billable})` : "";
         throw new BadRequestException(
           `Requested qty ${req.qty} exceeds remaining ${Math.max(0, remaining)} for ${li.product?.name ?? li.productId}${delivered}`,

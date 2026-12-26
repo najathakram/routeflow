@@ -1,6 +1,9 @@
+import { BadRequestException } from "@nestjs/common";
+import type { TxOrClient } from "../prisma/prisma.service";
 import {
   basisFromRows,
   billableQtyFromBasis,
+  deliveredBasisByLine,
   evidenceOrigin,
   type DeliveredBasis,
 } from "./delivered-basis-by-line";
@@ -38,6 +41,21 @@ export function remainingToBill(
       ? billableQtyFromBasis(li, basis)
       : Number(li.qty ?? 0);
   return billable - Number(li.invoicedQty ?? 0);
+}
+
+/** W-2938: nothing left on any line because of what was delivered: one plain sentence, not a per-line one. */
+export function assertDeliveryLeft(lines: any[], basis: DeliveredBasis): void {
+  if (lines.some((li) => remainingToBill(li, basis, "evidence") > 0.001)) return;
+  if (lines.some((li) => billableQtyFromBasis(li, basis) < Number(li.qty)))
+    throw new BadRequestException("Everything delivered on this order is already invoiced.");
+}
+
+/** W-2938: each billed line's delivered-capped remaining, so the order page offers Split only when it would work. */
+export async function attachToBill(db: TxOrClient, order: any, role: string): Promise<void> {
+  if (role === "CUSTOMER" || !order.lineItems?.some((li: any) => Number(li.invoicedQty) > 0))
+    return;
+  const basis = await deliveredBasisByLine(db, order.id);
+  for (const li of order.lineItems) li.toBill = remainingToBill(li, basis, "evidence");
 }
 
 /** The order's evidence rows folded once for the `routeHeld` scope (no read on the hand-over: it bills qty). */

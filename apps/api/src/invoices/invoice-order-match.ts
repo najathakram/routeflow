@@ -1,5 +1,5 @@
 import { ConflictException, Logger } from "@nestjs/common";
-import { InvoiceStatus, UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import type { OrderEditNextStep } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
@@ -203,12 +203,27 @@ export async function orderInvoiceReach(
   const { invoiceId, reason } = answer;
   const [first] = invoices;
   const shared = invoices.find((i) => i.id === invoiceId)?.createdAt;
+  if (first.order?.deliveredAt && (await termsChanged(db, orderId, heldLines))) return answer;
   const until = invoiceLed ? [shared] : [shared, first.order?.deliveredAt ?? shared];
   const between = { gt: first.createdAt, lt: new Date(Math.min(...until.map(Number))) };
   const source = { in: ["EDIT", "CHANGE_REQUEST"] };
   if (!(await db.orderRevision.count({ where: { orderId, source, createdAt: between } })))
     return answer;
   return countMismatch(invoices, heldLines) ?? { reach: "PART_IN_STEP", invoiceId, reason };
+}
+
+/**
+ * W-2938: did the edit change a billed line's price, product or unit? Such a delivered split bill is not kept: no one step
+ * puts it right. Reads without a price (the doors, before their write) have nothing to compare.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the edit transaction
+async function termsChanged(db: any, orderId: string, before: ReadonlyArray<object>) {
+  const terms = (l: any) =>
+    [l.productId, Number(l.unitPrice), l.unitsPerBox, l.unitLabel, Number(l.promoFreeUnits)].join();
+  const billed = before.filter((l: any) => "unitPrice" in l && Number(l.invoicedQty) > 0);
+  if (!billed.length) return false;
+  const now = new Set((await db.orderItem.findMany({ where: { orderId } })).map(terms));
+  return billed.some((l) => !now.has(terms(l)));
 }
 
 /**
@@ -221,13 +236,16 @@ export async function splitAfterEdit(
   db: any,
   orderId: string,
   invoiceLed: boolean,
+  before: ReadonlyArray<object> = [],
 ): Promise<string | undefined> {
   const [first, second] = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
-    select: { id: true, createdAt: true, order: { select: { deliveredAt: true } } },
+    select: { id: true, createdAt: true, order: { select: { deliveredAt: true, status: true } } },
   });
   if (!second) return undefined;
+  const done = first.order?.deliveredAt || first.order?.status === OrderStatus.DELIVERED;
+  if (done && (await termsChanged(db, orderId, before))) return undefined;
   const delivered = invoiceLed ? null : first.order?.deliveredAt;
   const until = new Date(Math.min(Number(second.createdAt), Number(delivered ?? second.createdAt)));
   const where = {

@@ -3318,9 +3318,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await anyNote(s)).toBe("saved");
       await offRun(s);
       expect(await outcome(pickup(s))).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" }); // as on master
-      expect(await rowNow(id)).toEqual([1, 7, null]);
+      // W-2846: E's typed row is the one row for the order line the list added: it takes the link
+      const where = { orderId: s.order.id, productId: s.pE.id };
+      const own = what === "E" && (await h.prisma.orderItem.findFirstOrThrow({ where })).id;
+      expect(await rowNow(id)).toEqual([1, 7, own || null]);
       const loose = { invoice: { orderId: s.order.id }, orderItemId: null };
-      expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(1);
+      expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(own ? 0 : 1);
     },
     90_000,
   );
