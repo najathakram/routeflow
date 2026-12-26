@@ -7,6 +7,7 @@
 // SPEC-inline-returns-capture-web-PR1.md for the full contract.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { invalidateInvoiceMoney } from "./invoices";
 import type {
   CaptureInlineReturnRequest,
   InlineReturnQuoteResponse,
@@ -68,7 +69,7 @@ export function useCaptureInlineReturn() {
     mutationFn: (dto) => apiClient.post("/returns/inline/capture", dto).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["orders", data.orderId] });
-      qc.invalidateQueries({ queryKey: ["orders"] });
+      invalidateInvoiceMoney(qc); // W-3140: invoices and orders, so an open invoice shows the new balance
       qc.invalidateQueries({ queryKey: ["customers", data.customerId] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
       qc.invalidateQueries({ queryKey: ["returns"] });
