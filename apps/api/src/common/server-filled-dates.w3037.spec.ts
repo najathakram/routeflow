@@ -89,18 +89,31 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
       return { run, stored, vendorBills };
     }
 
-    it("a row with no date gets the business's today; its supplier bill keeps the moment", async () => {
+    it("a row with no date gets the business's today; so does its supplier bill (W-3087)", async () => {
       const { run, stored, vendorBills } = await setup();
       await run("Expense Category,Total\nInventory Purchase,10.00\n");
       expect(stored[0].date).toEqual(stamp(day));
-      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(now);
+      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stamp(day).toISOString());
+      expect(vendorBills.create.mock.calls[0][3]).toEqual([new Date(now)]); // looked for as before
+    });
+
+    it("east of UTC on the 1st the expense keeps its day, its supplier bill keeps now", async () => {
+      const at = new Date("2026-11-30T22:00:00.000Z");
+      setClock(at.toISOString());
+      const { run, stored, vendorBills } = await setup();
+      await run("Expense Category,Total\nInventory Purchase,10.00\n");
+      const east = zone === "Australia/Sydney";
+      expect(stored[0].date).toEqual(stamp(east ? "2026-12-01" : "2026-11-30"));
+      const billed = east ? at : stored[0].date;
+      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(billed.toISOString());
     });
 
     it("a date in the file stays", async () => {
       const { run, stored, vendorBills } = await setup();
-      await run("Expense Category,Expense Date,Total\nInventory Purchase,2026-01-05,10.00\n");
-      expect(stored[0].date).toEqual(stamp("2026-01-05"));
+      await run("Expense Category,Expense Date,Total\nInventory Purchase,2027-01-05,10.00\n");
+      expect(stored[0].date).toEqual(stamp("2027-01-05"));
       expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stored[0].date.toISOString());
+      expect(vendorBills.create.mock.calls[0][3]).toEqual([stored[0].date]);
     });
   });
 

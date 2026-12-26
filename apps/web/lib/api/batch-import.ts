@@ -57,6 +57,9 @@ export interface ImportQueueItem {
   total: string | null;
   unmatchedLines: number;
   duplicateOfInvoiceId: string | null;
+  /** The bill a held row points at, and whether a person may say it is not that one. */
+  duplicateBillNumber?: string;
+  canDismiss?: boolean;
   errorMessage: string | null;
   createdAt: string;
   extractedPayload: ImportExtractedPayload | null;

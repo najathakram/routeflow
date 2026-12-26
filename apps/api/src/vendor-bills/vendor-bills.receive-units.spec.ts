@@ -297,6 +297,44 @@ describe("VendorBillsService — receive-path denomination equivalence (WP6)", (
     });
   });
 
+  describe("W-3087 the stock moment", () => {
+    it("receive() books the lot and the movement at the moment given, not the bill's day", async () => {
+      const { service, prisma } = await makeService();
+      prisma.vendorBill.findUnique.mockResolvedValueOnce(bill());
+      prisma.product.findFirst.mockResolvedValue({ currentStock: D(0), costingMethod: "AVCO" });
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: D(0), averageCost: null })));
+      const moment = new Date("2026-12-25T02:00:00.000Z");
+
+      await service.receive("bill-1", undefined, "user-1", moment);
+
+      expect(prisma.stockLot.create.mock.calls[0][0].data.purchaseDate).toEqual(moment);
+      expect(prisma.stockMovement.create.mock.calls[0][0].data.effectiveAt).toEqual(moment);
+    });
+  });
+
+  describe("W-3087 a bill dated ahead of now", () => {
+    afterEach(() => jest.useRealTimers());
+
+    it.each([
+      ["later this UTC month: booked now", "2026-12-27", "2026-12-25T02:00:00.000Z"],
+      ["in a later month: the bill's day, as before", "2027-01-02", "2027-01-02T00:00:00.000Z"],
+      ["already past: the bill's day", "2026-12-01", "2026-12-01T00:00:00.000Z"],
+    ])("%s", async (_name, day, booked) => {
+      jest.useFakeTimers({ now: new Date("2026-12-25T02:00:00.000Z"), advanceTimers: true });
+      const { service, prisma } = await makeService();
+      const billDate = new Date(`${day}T00:00:00.000Z`);
+      prisma.vendorBill.findUnique.mockResolvedValueOnce({ ...bill(), billDate });
+      prisma.product.findFirst.mockResolvedValue({ currentStock: D(0), costingMethod: "AVCO" });
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: D(0), averageCost: null })));
+
+      await service.receive("bill-1", undefined, "user-1");
+
+      const at = new Date(booked);
+      expect(prisma.stockLot.create.mock.calls[0][0].data.purchaseDate).toEqual(at);
+      expect(prisma.stockMovement.create.mock.calls[0][0].data.effectiveAt).toEqual(at);
+    });
+  });
+
   describe("W-2347: the line the bill form sends after the case hint is tapped", () => {
     it("15 cases of 30 at 30.00 books 450 pieces at 1.00 a piece", async () => {
       const r = await receiveLine(

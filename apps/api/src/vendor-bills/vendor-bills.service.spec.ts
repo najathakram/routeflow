@@ -1608,6 +1608,20 @@ describe("VendorBillsService", () => {
       expect(prisma.vendorBill.create).toHaveBeenCalled();
     });
 
+    it("W-3087: the bills a person said it is not are left out of both checks, nothing else", async () => {
+      dupMatch.findVendorBillDuplicate.mockResolvedValue(null);
+      dupMatch.findScanDuplicate.mockResolvedValue(null);
+
+      await service.create(scanned({ totalOwed: 100 }), undefined, undefined, undefined, ["vb-7"]);
+
+      expect(dupMatch.findVendorBillDuplicate).toHaveBeenCalledWith(
+        expect.objectContaining({ excludeId: ["vb-7"] }),
+      );
+      expect(dupMatch.findScanDuplicate).toHaveBeenCalledWith(
+        expect.objectContaining({ excludeBillIds: ["vb-7"] }),
+      );
+    });
+
     it("records the bill anyway when the operator sends allowDuplicate", async () => {
       dupMatch.findVendorBillDuplicate.mockResolvedValue(duplicateMatch());
 

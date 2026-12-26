@@ -2446,11 +2446,16 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               const had = (await rows()).length;
               await down(() => save(id, { monthly: 420, annual: null, planKey: "SCALE" }));
               const added = (await rows()).slice(had);
-              expect(added.map((e) => [e.type, e.amountDelta && Number(e.amountDelta)])).toEqual([
-                ["price.changed", null],
+              // one save writes both rows, which can share a createdAt: no order is asked of them
+              expect(
+                added.map((e) => [e.type, e.amountDelta && Number(e.amountDelta)]).sort(),
+              ).toEqual([
                 ["plan.changed", 20], // the MRR booking of every price save, as on master
+                ["price.changed", null],
               ]);
-              expect(added[0].payload).toMatchObject({ before: { now: 400, due: 400 } });
+              expect(added.find((e) => e.type === "price.changed")!.payload).toMatchObject({
+                before: { now: 400, due: 400 },
+              });
               const exporter = new SubscriptionService(
                 prisma as any,
                 {} as any,

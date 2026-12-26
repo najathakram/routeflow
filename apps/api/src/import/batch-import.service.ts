@@ -9,11 +9,17 @@ import { ImportFileStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
-import { DuplicateMatchService, formatSupplierInvoiceNote } from "./duplicate-match.service";
+import {
+  DuplicateMatchService,
+  formatSupplierInvoiceNote,
+  normalizeInvoiceNumber,
+} from "./duplicate-match.service";
 import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
+import { startOfCalendarDay, undatedDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
 type ScanConfidence = "high" | "medium" | "low" | "none";
@@ -41,6 +47,29 @@ interface ExtractedInvoice {
   total?: number | null;
   items?: ScanLine[];
   notes?: string | null;
+  /** Bills a person said this invoice is not (W-3087). */
+  notDuplicateOf?: string[];
+}
+
+type HeldBill = { id: string; billNumber: string; supplierInvoiceNumber: string | null };
+
+/** The bills that held rows point at. */
+async function heldBills(prisma: PrismaService, ids: Array<string | null | undefined>) {
+  const rows: HeldBill[] = await prisma.forTenant().vendorBill.findMany({
+    where: { id: { in: ids.filter((id): id is string => !!id) } },
+    select: { id: true, billNumber: true, supplierInvoiceNumber: true },
+  });
+  return new Map(rows.map((b) => [b.id, b]));
+}
+
+/**
+ * A duplicate match is closed only when the row's number is STORED on that bill. Without a number it
+ * is a guess, and a number read out of a bill's notes is a reading: a person can overrule both.
+ */
+function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): boolean {
+  if (!invoiceNumber) return true;
+  const number = normalizeInvoiceNumber(invoiceNumber);
+  return !!bill && normalizeInvoiceNumber(bill.supplierInvoiceNumber) !== number;
 }
 
 /**
@@ -50,6 +79,12 @@ interface ExtractedInvoice {
 export function packSizeOf(raw: unknown): { packSize?: number } {
   const n = Number(raw);
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
+}
+
+/** The date the scan read, or null when it read none or an unreadable one. */
+function invoiceDateOf(raw: string | null | undefined): Date | null {
+  const date = raw ? new Date(raw) : null;
+  return date && !isNaN(date.getTime()) ? date : null;
 }
 
 /**
@@ -72,13 +107,21 @@ const CONF_SCORE: Record<ScanConfidence, number> = { high: 1, medium: 0.66, low:
 interface DuplicateVendorBill {
   billId: string;
   billNumber?: string;
+  billDate?: Date | null;
   resumable: boolean;
-  matchedBy?: "number" | "fuzzy";
+  matchedBy?: "number" | "fuzzy" | "own";
 }
 
 function duplicateVendorBillConflict(err: unknown): DuplicateVendorBill | null {
   if (!(err instanceof ConflictException)) return null;
-  const response = err.getResponse() as { code?: string; duplicate?: DuplicateVendorBill };
+  const response = err.getResponse() as {
+    code?: string;
+    duplicate?: DuplicateVendorBill;
+    savedBillId?: string;
+  };
+  // The row's key already made a bill (from a body that has since changed): that bill is the row's.
+  if (response?.code === API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT && response.savedBillId)
+    return { billId: response.savedBillId, resumable: true, matchedBy: "own" };
   if (response?.code !== API_ERROR_CODES.DUPLICATE_VENDOR_BILL || !response.duplicate?.billId)
     return null;
   return response.duplicate;
@@ -91,6 +134,16 @@ function isAlreadyReceived(err: unknown): boolean {
   const message =
     typeof response === "string" ? response : (response as { message?: unknown })?.message;
   return typeof message === "string" && message.toLowerCase().includes("already received");
+}
+
+const BILL_GONE_MESSAGE =
+  "This row's bill was voided or deleted while it was being posted. Post it again to make a new one.";
+
+/** receive()'s answer for a bill voided, or deleted, since this post made or found it. */
+function isBillGone(err: unknown): boolean {
+  if (err instanceof NotFoundException) return err.message === "Bill not found";
+  const response = err instanceof ConflictException && (err.getResponse() as { code?: string });
+  return !!response && response.code === API_ERROR_CODES.BILL_VOID;
 }
 
 /**
@@ -186,7 +239,9 @@ export class BatchImportService {
   private async classifyAndPersist(itemId: string, batchId: string, extracted: ExtractedInvoice) {
     const invoiceNumber = extracted.invoiceNumber ?? null;
     const total = Number(extracted.total ?? 0);
-    const issueDate = extracted.invoiceDate ? new Date(extracted.invoiceDate) : new Date();
+    const issueDate =
+      invoiceDateOf(extracted.invoiceDate) ??
+      undatedDay(startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma)));
     const lines = extracted.items ?? [];
 
     // A line is unmatched if the scanner found no product for it (confidence "none").
@@ -271,7 +326,22 @@ export class BatchImportService {
       where: { batchId: id, tenantId },
       orderBy: { createdAt: "asc" },
     });
-    return { batch, items: items.map((item) => this.annotateItem(item)) };
+    const isHeld = (i: { status: string }) => i.status === "DUPLICATE";
+    const bills = await heldBills(
+      this.prisma,
+      items.filter(isHeld).map((i) => i.duplicateOfInvoiceId),
+    );
+    return {
+      batch,
+      items: items.map((item) => {
+        const bill = bills.get(item.duplicateOfInvoiceId!);
+        return {
+          ...this.annotateItem(item),
+          duplicateBillNumber: bill?.billNumber,
+          canDismiss: isHeld(item) && canDismiss(item.invoiceNumber, bill),
+        };
+      }),
+    };
   }
 
   /** Recent batches, most-active first (restores the operator's place after a page refresh). */
@@ -292,11 +362,7 @@ export class BatchImportService {
    * replacing the old blind "flip to CLEAN" resolve.
    */
   async updateItemLines(itemId: string, dto: UpdateBatchItemDto) {
-    const tenantId = requireTenantContext(this.prisma);
-    const item = await this.getItemOrThrow(itemId, tenantId);
-    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
-
-    const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
+    const { tenantId, item, payload } = await this.openItem(itemId);
     const lines: ScanLine[] = (payload.items ?? []).map((l) => ({ ...l }));
 
     if (dto.lines?.length) {
@@ -385,17 +451,36 @@ export class BatchImportService {
    * silently skipping stock/cost updates).
    */
   async resolveItem(itemId: string) {
-    const tenantId = requireTenantContext(this.prisma);
-    const item = await this.getItemOrThrow(itemId, tenantId);
-    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
+    const { item, payload } = await this.openItem(itemId);
+    const lines = payload.items ?? [];
+    const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
     if (item.status === "DUPLICATE") {
-      throw new BadRequestException(
-        "This item matches an existing vendor bill — resolve the duplicate first.",
-      );
+      const bills = await heldBills(this.prisma, [item.duplicateOfInvoiceId]);
+      if (!canDismiss(item.invoiceNumber, bills.get(item.duplicateOfInvoiceId!))) {
+        throw new BadRequestException(
+          "This item matches an existing vendor bill — resolve the duplicate first.",
+        );
+      }
+      // W-3087 "Not a duplicate": the row remembers each bill it is not; posting leaves out only those.
+      const notDuplicateOf = [...(payload.notDuplicateOf ?? []), item.duplicateOfInvoiceId!];
+      const status = this.deriveStatus({
+        unmatchedLines,
+        supplierUnresolved: !!payload.supplier && !item.supplierMatchId,
+        lowConfidence: lines.some(lineNeedsReview),
+      });
+      const freed = await this.prisma.forTenant().importQueueItem.update({
+        where: { id: itemId },
+        data: {
+          status,
+          duplicateOfInvoiceId: null,
+          errorMessage: null,
+          extractedPayload: { ...payload, notDuplicateOf } as object,
+        },
+      });
+      await this.recomputeBatch(item.batchId);
+      return freed;
     }
 
-    const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
-    const lines = payload.items ?? [];
     const unreviewed = lines.filter(lineNeedsReview).length;
     if (unreviewed > 0) {
       throw new BadRequestException(
@@ -408,7 +493,7 @@ export class BatchImportService {
 
     const updated = await this.prisma.forTenant().importQueueItem.update({
       where: { id: itemId },
-      data: { status: "CLEAN", unmatchedLines: lines.filter((l) => !l.matchedProductId).length },
+      data: { status: "CLEAN", unmatchedLines },
     });
     await this.recomputeBatch(item.batchId);
     return updated;
@@ -436,6 +521,7 @@ export class BatchImportService {
     let adopted = 0;
     let duplicates = 0;
     let backToReview = 0;
+    const zone = await tenantTimeZone(this.prisma);
     for (const item of clean) {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
       // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
@@ -462,27 +548,50 @@ export class BatchImportService {
         // by the pack. The line's OWN packSize only, never the live product's.
         ...packSizeOf(l.packSize),
       }));
-      // Use the invoice's OWN date for costing/AP aging — falling back to
-      // today only when the scan genuinely didn't extract one.
-      const extractedDate = payload.invoiceDate ? new Date(payload.invoiceDate) : null;
-      const billDate =
-        extractedDate && !isNaN(extractedDate.getTime()) ? extractedDate : new Date();
+      // Use the invoice's OWN date for costing/AP aging. Without one the bill takes the business's
+      // day, and its stock still moves at this moment (W-3087).
+      const extractedDate = invoiceDateOf(payload.invoiceDate);
+      const now = new Date();
+      const billDate = extractedDate ?? undatedDay(startOfCalendarDay(now, zone), now);
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
       let billId: string;
       let existing: DuplicateVendorBill | null = null;
+      // W-3087: one bill per row. The row remembers its bill; the key covers two posts at once.
+      const ownBill = item.vendorBillId
+        ? await this.prisma.forTenant().vendorBill.findFirst({
+            where: { id: item.vendorBillId, status: { not: "VOID" } },
+            select: { id: true, receivedDate: true },
+          })
+        : null;
       try {
-        const bill = await this.vendorBills.create({
-          requireSupplier: false,
-          supplierId: item.supplierMatchId ?? undefined,
-          supplierInvoiceNumber: item.invoiceNumber ?? undefined,
-          totalOwed: item.total != null ? Number(item.total) : undefined,
-          billDate,
-          items: billItems,
-          notes,
+        const bill = (
+          ownBill
+            ? { ...ownBill, replayed: true }
+            : await this.vendorBills.create(
+                {
+                  requireSupplier: false,
+                  supplierId: item.supplierMatchId ?? undefined,
+                  supplierInvoiceNumber: item.invoiceNumber ?? undefined,
+                  totalOwed: item.total != null ? Number(item.total) : undefined,
+                  billDate,
+                  items: billItems,
+                  notes,
+                },
+                undefined,
+                `batch-item:${item.id}:${item.vendorBillId ?? ""}`,
+                extractedDate ? undefined : [now, billDate],
+                payload.notDuplicateOf ?? [],
+              )
+        ) as { id: string; receivedDate?: Date | null; replayed?: boolean };
+        billId = bill.id;
+        // By the received date: a payment takes a bill out of DRAFT before its stock is in (W-3087).
+        if (bill.replayed) existing = { billId, resumable: !bill.receivedDate };
+        await this.prisma.forTenant().importQueueItem.update({
+          where: { id: item.id },
+          data: { vendorBillId: billId },
         });
-        billId = (bill as { id: string }).id;
       } catch (err) {
         // A retry after the create landed but the POSTED update never ran finds
         // its OWN bill here. Adopting it is what makes posting resumable
@@ -493,10 +602,20 @@ export class BatchImportService {
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
-        if (existing.matchedBy !== "number") {
+        // Number from the bill's notes, on a bill only the business's day reaches, not a day around
+        // now: ask, for without that day this row made its own bill (W-3087).
+        const asks = async ({ billId, billDate }: DuplicateVendorBill) =>
+          !extractedDate &&
+          Math.abs(Number(billDate) - Number(now)) > 86_400_000 &&
+          canDismiss(item.invoiceNumber, (await heldBills(this.prisma, [billId])).get(billId));
+        if (
+          existing.matchedBy !== "own" &&
+          (existing.matchedBy !== "number" || (await asks(existing)))
+        ) {
           const document = existing.billNumber ?? existing.billId;
-          await this.prisma.forTenant().importQueueItem.update({
-            where: { id: item.id },
+          // Only while it waits: another post may just have posted the row with this very bill (W-3087).
+          const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+            where: { id: item.id, status: "CLEAN" },
             data: {
               status: "DUPLICATE",
               duplicateOfInvoiceId: existing.billId,
@@ -505,7 +624,7 @@ export class BatchImportService {
                 "invoice number — confirm this is a separate delivery before posting it.",
             },
           });
-          duplicates++;
+          duplicates += count;
           continue;
         }
         billId = existing.billId;
@@ -514,12 +633,25 @@ export class BatchImportService {
         );
       }
 
-      if (!existing) {
-        await this.vendorBills.receive(billId, { acknowledgeUnlinked: true }, performedById);
-      } else if (existing.resumable) {
+      if (!existing || existing.resumable) {
+        const stockMoment = existing || extractedDate ? undefined : now;
+        const ack = { acknowledgeUnlinked: true };
+        const receive = () => this.vendorBills.receive(billId, ack, performedById, stockMoment);
+        // Another post can move the bill mid-receive: go again, once, on it as it is now (W-3087).
         try {
-          await this.vendorBills.receive(billId, { acknowledgeUnlinked: true }, performedById);
+          await receive().catch((err) => {
+            if (err?.response?.code !== API_ERROR_CODES.BILL_STATE_CHANGED) throw err;
+            return receive();
+          });
         } catch (err) {
+          if (isBillGone(err)) {
+            // The row stays Clean, so the next post makes a new bill.
+            await this.prisma.forTenant().importQueueItem.update({
+              where: { id: item.id },
+              data: { errorMessage: BILL_GONE_MESSAGE },
+            });
+            continue;
+          }
           if (!isAlreadyReceived(err)) throw err;
         }
       }
@@ -529,6 +661,7 @@ export class BatchImportService {
         data: {
           status: "POSTED",
           vendorBillId: billId,
+          errorMessage: null,
           ...(existing ? { duplicateOfInvoiceId: existing.billId } : {}),
         },
       });
@@ -586,6 +719,14 @@ export class BatchImportService {
     const batch = await this.prisma.forTenant().importBatch.findFirst({ where: { id, tenantId } });
     if (!batch) throw new NotFoundException("Import batch not found");
     return batch;
+  }
+
+  /** A row a person may still change: not posted yet. */
+  private async openItem(itemId: string) {
+    const tenantId = requireTenantContext(this.prisma);
+    const item = await this.getItemOrThrow(itemId, tenantId);
+    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
+    return { tenantId, item, payload: (item.extractedPayload ?? {}) as ExtractedInvoice };
   }
 
   private async getItemOrThrow(itemId: string, tenantId: string) {
