@@ -281,12 +281,8 @@ function withSupplierNumber<
 }
 
 /** What POST :id/receive answers with, first time or replayed. */
-const RECEIVED_BILL_VIEW = {
-  supplier: { select: { id: true, name: true } },
-  items: {
-    include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-  },
-} satisfies Prisma.VendorBillInclude;
+const { supplier, items } = BILL_WITH_PAYMENTS_INCLUDE;
+const RECEIVED_BILL_VIEW = { supplier, items };
 
 const alreadyReceived = () =>
   new ConflictException({
