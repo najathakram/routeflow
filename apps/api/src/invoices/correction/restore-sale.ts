@@ -9,6 +9,8 @@ import type { CustomersService } from "../../customers/customers.service";
 import type { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { hasDeliveryEvidence, markSaleDelivered } from "../../orders/delivered-stamp";
 import { restateLineEvidence } from "../../orders/delivered-line-correction";
+import { tenantTimeZone } from "../../common/tenant-time-zone";
+import { lockOrderRow } from "../../credit-notes/credit-note-locks";
 import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { underKey } from "../../orders/invoice-first-sale";
 import { judgeUnlessDraft, reopenTarget } from "../../orders/offline/reopen-target";
@@ -20,7 +22,9 @@ import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import type { UnvoidInvoiceDto } from "../dto/unvoid-invoice.dto";
 import { confirmedBalance } from "../invoice-balance-classify";
 import type { InvoiceLedConfig } from "../invoice-led";
+import { statusFromPayments } from "../invoice-status";
 import { auditInvoiceMarkedSent } from "../invoice-audit";
+import * as du from "../invoice-display-unit";
 import * as iGate from "../invoice-restriction-gate";
 import * as uGate from "../invoice-unvoid-gate";
 import type { InvoicesService } from "../invoices.service";
@@ -40,15 +44,22 @@ const newestMeta = async (db: any, action: string, entityId: string) =>
     })
   )?.meta as any;
 
+/** What makes a line the line that was billed. */
+const SOLD_AS = ["qty", "unitPrice", "productId", "unitLabel", "unitsPerBox", "boxes"] as const;
+type SoldKey = (typeof SOLD_AS)[number];
+
 /** Everything one restore follows; kept on its start row, so a resume reads the same figures. */
 interface Plan {
   invoiceId: string;
   voidRowId: string | null;
   /** Credit memo money the void took off; it is not put back, the screen says the amount. */
-  memo?: number;
+  memos?: Array<{ creditNoteId: string; amount: number }>;
+  /** Older customer credit used on the invoice: it stays the customer's, and the screen says the amount. */
+  older?: Plan["payments"];
+  total?: number;
   fromStatus?: string;
   invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
-  lines: Array<{ id: string; deliveredQty: number; qty?: number }>;
+  lines: Array<{ id: string; deliveredQty: number } & Partial<Record<SoldKey, unknown>>>;
   payments: Array<{ creditId: string; amount: number }>;
   orderCredits?: Array<{ creditNoteId: string; amount: number | null }>;
   officeRows?: Array<{ id: string; orderItemId: string; quantity: number }>;
@@ -137,57 +148,68 @@ export async function restoreAsDraft(db: any, orderId: string, invoiceId: string
 }
 
 /**
- * This sale's own money, by credit: what the take-back turned into credit, and such a credit applied back on (an
- * earlier void and restore). Any other credit used stays the customer's.
+ * The invoice's credit money, by credit. `own` is this sale's: what the take-back turned into credit, and such a credit
+ * applied back on (an earlier void and restore). `older` is any other credit used: it stays the customer's.
  */
-async function saleMoney(db: any, payments: any[]): Promise<Plan["payments"]> {
-  const own: Array<{ id: string }> = await db.advancePayment.findMany({
+async function saleMoney(db: any, payments: any[]) {
+  const mine: Array<{ id: string }> = await db.advancePayment.findMany({
     where: {
       id: { in: payments.map((p) => p.advancePaymentId).filter(Boolean) },
       sourcePaymentId: { in: payments.map((p) => p.id) },
     },
     select: { id: true },
   });
-  const owed = new Map<string, number>();
+  const own = new Map<string, number>();
+  const older = new Map<string, number>();
   for (const p of payments) {
-    const id = p.creditId ?? own.find((c) => c.id === p.advancePaymentId)?.id;
-    if (id) owed.set(id, roundMoney((owed.get(id) ?? 0) + p.amount));
+    const made = p.creditId ?? mine.find((c) => c.id === p.advancePaymentId)?.id;
+    const [into, id] = made ? [own, made] : [older, p.advancePaymentId];
+    if (id) into.set(id, roundMoney((into.get(id) ?? 0) + p.amount));
   }
-  return [...owed].map(([creditId, amount]) => ({ creditId, amount }));
+  const list = (m: Map<string, number>) =>
+    [...m].map(([creditId, amount]) => ({ creditId, amount }));
+  return { own: list(own), older: list(older) };
 }
 
 async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<Plan> {
   const row = await voidRowOf(db, orderId, invoiceId);
   if (row) {
     const { invoice, lines, payments } = row.meta.voidSale;
-    let memo = 0;
-    for (const p of payments) if (p.creditNoteId) memo = roundMoney(memo + p.amount);
+    const money = await saleMoney(db, payments);
     return {
       invoiceId,
-      memo,
+      memos: payments.filter((p: any) => p.creditNoteId),
+      older: money.older,
+      total: row.meta.voidSale.total,
       voidRowId: row.id,
       fromStatus: row.meta.fromStatus,
       invoice,
       lines,
-      payments: await saleMoney(db, payments),
+      payments: money.own,
       orderCredits: row.meta.voidSale.orderCredits,
       officeRows: row.meta.voidSale.officeRows,
       exact: true,
     };
   }
-  const billed: Array<{ orderItemId: string; qty: unknown }> = await db.invoiceItem.findMany({
+  const billed: any[] = await db.invoiceItem.findMany({
     where: { invoiceId, orderItemId: { not: null } },
-    select: { orderItemId: true, qty: true },
+    select: { orderItemId: true, qty: true, unitPrice: true, productId: true },
   });
-  const sums = new Map<string, number>();
-  for (const i of billed) sums.set(i.orderItemId, (sums.get(i.orderItemId) ?? 0) + Number(i.qty));
+  const sums = new Map<string, Plan["lines"][number]>();
+  for (const i of billed) {
+    const qty = (sums.get(i.orderItemId)?.deliveredQty ?? 0) + Number(i.qty);
+    const line = { id: i.orderItemId, deliveredQty: qty, qty, productId: i.productId };
+    sums.set(i.orderItemId, { ...line, unitPrice: Number(i.unitPrice) });
+  }
+  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, select: { total: true } });
   const before = (await newestMeta(db, "invoice.voided", invoiceId))?.before;
   return {
     invoiceId,
     voidRowId: null,
     fromStatus: (await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId))?.fromStatus,
     invoice: { status: before?.status },
-    lines: [...sums].map(([id, deliveredQty]) => ({ id, deliveredQty })),
+    total: Number(inv.total),
+    lines: [...sums.values()],
     payments: (await takenBackCredits(db, invoiceId)).map((c) => ({
       creditId: c.id,
       amount: Number(c.amount),
@@ -277,12 +299,20 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
 
   const after = (await invoices.findOne(id, user)) as Record<string, any>;
   const draft = after.status === InvoiceStatus.DRAFT;
-  const held = draft || !done ? await creditsLeft(db, plan) : 0;
+  const held = draft || !done ? await creditsLeft(db, plan.invoiceId, plan.payments) : 0;
+  const older = await creditsLeft(db, plan.invoiceId, plan.older ?? []);
+  // a memo a person has applied since is left out
+  const memos = plan.memos ?? [];
+  const byMemo = { creditNoteId: { in: memos.map((m) => m.creditNoteId) } };
+  const owed = memos.reduce((n, m) => n + m.amount, 0);
+  const memo = Math.max(0, roundMoney(owed - (await applied(db, plan.invoiceId, byMemo))));
   return {
     ...after,
     amendedPeriod,
     ...(plan.exact ? {} : { noRecord: true }),
-    ...(plan.memo ? { creditMemoNotApplied: plan.memo } : {}),
+    ...(memo ? { creditMemoNotApplied: memo } : {}),
+    ...(older ? { customerCreditNotApplied: older } : {}),
+    ...(done?.changed ? { changedSinceVoid: true } : {}),
     ...(done ? {} : { unfinished: { creditNotApplied: held } }),
     ...(done && draft
       ? {
@@ -319,16 +349,28 @@ const mark = (
     },
   });
 
-/** How much of the planned payments is not on the invoice. */
-async function creditsLeft(db: any, plan: Plan): Promise<number> {
+/** How much of the planned payments is not on the invoice, and is still there to put on it. */
+async function creditsLeft(
+  db: any,
+  invoiceId: string,
+  payments: Plan["payments"],
+): Promise<number> {
   let left = 0;
-  for (const p of plan.payments) left += Math.max(0, p.amount - (await appliedFrom(db, plan, p)));
+  for (const p of payments) {
+    const credit = await db.advancePayment.findUnique({
+      where: { id: p.creditId },
+      select: { balance: true },
+    });
+    const missing = p.amount - (await applied(db, invoiceId, { advancePaymentId: p.creditId }));
+    left += Math.max(0, Math.min(missing, Number(credit?.balance ?? 0)));
+  }
   return roundMoney(left);
 }
 
-async function appliedFrom(db: any, plan: Plan, p: { creditId: string }): Promise<number> {
+/** What the invoice's live payment rows of one credit, or of some credit memos, add up to. */
+async function applied(db: any, invoiceId: string, by: object): Promise<number> {
   const rows: Array<{ amount: unknown }> = await db.invoicePayment.findMany({
-    where: { invoiceId: plan.invoiceId, advancePaymentId: p.creditId, status: { not: "VOID" } },
+    where: { invoiceId, ...by, status: { not: "VOID" } },
     select: { amount: true },
   });
   return roundMoney(rows.reduce((s, r) => s + Number(r.amount), 0));
@@ -350,33 +392,54 @@ async function finish(
       where: { id: orderId },
       select: { status: true, deliveredAt: true },
     }))!;
-  const none = { used: 0, bounced: 0 };
-  // lines added, removed or raised by hand since the void: nothing is delivered or issued for the person
-  const changed = plan.exact && (await linesChanged(db, orderId, plan));
+  const none = { used: 0, bounced: 0, changed: false };
+  // the order changed by hand since the void: nothing is delivered or issued for the person
+  const changed = await linesChanged(db, orderId, plan);
   let order = await readOrder();
   const wasDelivered = plan.fromStatus === OrderStatus.DELIVERED;
   if (wasDelivered && !changed && order.status === OrderStatus.PENDING) {
     await raiseAndDeliver(prisma, orderId, plan, order.deliveredAt ?? new Date());
     order = await readOrder();
   }
-  if (changed || (wasDelivered && order.status !== OrderStatus.DELIVERED)) return none;
   await chooseCredits(db, orderId, plan);
+  if (changed) return { ...none, changed };
+  if (wasDelivered && order.status !== OrderStatus.DELIVERED) return none;
+  // Reopen leaves it Pending, which the customer may cancel; a Confirmed sale they could not
+  if (plan.fromStatus === OrderStatus.CONFIRMED && order.status === OrderStatus.PENDING)
+    await db.order.updateMany({
+      where: { id: orderId, status: OrderStatus.PENDING },
+      data: { status: OrderStatus.CONFIRMED },
+    });
   if (!plan.exact && !wasDelivered) return none; // no record: the credit stays the customer's
   const { status } = plan.invoice;
   if (!status || status === InvoiceStatus.DRAFT) return none;
 
   // Its own write, not Send: no email, and a sale sent before delivery gets back what it had.
+  const tenantId = prisma.getTenantId() as string;
+  const tz = await tenantTimeZone(prisma);
+  const units = await du.resolveDraftIssueUnits(db, id, deps.invoices["entitlements"]);
+  const words = await du.loadDraftBaseLabels(db, tenantId, id);
   await prisma.tenantTransaction(async (tx) => {
-    const tenantId = prisma.getTenantId() as string;
+    const row = await tx.invoice.findUnique({
+      where: { id },
+      select: { total: true, dueDate: true },
+    });
+    // a paid 0.00 invoice has no payment to make it Paid again: ask what Send asks
+    const nothingOwed =
+      status === InvoiceStatus.PAID && Number(row!.total) === 0
+        ? statusFromPayments(0, 0, row!.dueDate, InvoiceStatus.SENT, tz, "NOT_PAID")
+        : undefined;
     const paid = status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL;
     const moved = await tx.invoice.updateMany({
       where: { id, status: InvoiceStatus.DRAFT },
       data: {
-        status: paid ? InvoiceStatus.SENT : (status as InvoiceStatus),
+        status: nothingOwed ?? (paid ? InvoiceStatus.SENT : (status as InvoiceStatus)),
         ...(plan.invoice.sentAt ? { sentAt: new Date(plan.invoice.sentAt) } : {}),
       },
     });
     if (moved.count) {
+      await du.writeIssueDisplayUnits(tx, id, units);
+      await du.writeIssueBaseLabels(tx, id, tenantId, words);
       await auditInvoiceMarkedSent(tx, { id, tenantId }, auditActorOf(user));
       await deps.commission?.syncInvoiceCommissionSafe(id, tx);
     }
@@ -385,7 +448,7 @@ async function finish(
   let used = 0;
   let bounced = 0;
   for (const p of plan.payments) {
-    const want = roundMoney(p.amount - (await appliedFrom(db, plan, p)));
+    const want = roundMoney(p.amount - (await applied(db, id, { advancePaymentId: p.creditId })));
     if (want <= 0) continue;
     const credit = await db.advancePayment.findUnique({
       where: { id: p.creditId },
@@ -421,19 +484,21 @@ async function finish(
       where: { id, status: InvoiceStatus.PAID },
       data: { paidAt: new Date(plan.invoice.paidAt) },
     });
-  return { used, bounced };
+  return { used, bounced, changed: false };
 }
 
 async function linesChanged(db: any, orderId: string, plan: Plan): Promise<boolean> {
-  const lines: Array<{ id: string; qty: unknown }> = await db.orderItem.findMany({
+  const order = await db.order.findUnique({ where: { id: orderId }, select: { total: true } });
+  if (plan.total != null && Number(order.total) !== plan.total) return true;
+  const lines: any[] = await db.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, qty: { gt: 0 } },
-    select: { id: true, qty: true },
   });
   const was = new Map(plan.lines.map((l) => [l.id, l]));
+  const plain = (v: unknown) => (v !== null && typeof v === "object" ? Number(v) : v);
   return (
     lines.some((l) => {
       const w = was.get(l.id);
-      return !w || (w.qty != null && w.qty !== Number(l.qty));
+      return !w || SOLD_AS.some((k) => w[k] !== undefined && w[k] !== plain(l[k]));
     }) || plan.lines.some((w) => w.qty && !lines.some((l) => l.id === w.id))
   );
 }
@@ -552,6 +617,8 @@ async function chooseCredits(db: any, orderId: string, plan: Plan) {
  */
 async function raiseAndDeliver(prisma: PrismaService, orderId: string, plan: Plan, at: Date) {
   await prisma.tenantTransaction(async (tx) => {
+    // the Order row first, as an order save takes it: lines before it deadlock
+    await lockOrderRow(tx, prisma.getTenantId() ?? null, orderId);
     const lines: Array<{ id: string; productId: string; tenantId: string; deliveredQty: unknown }> =
       await tx.orderItem.findMany({
         where: { orderId, productId: { not: null } },

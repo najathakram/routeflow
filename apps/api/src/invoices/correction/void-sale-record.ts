@@ -2,7 +2,7 @@
 type SoldAs = Record<"productId" | "unitLabel", string | null> &
   Record<"unitsPerBox" | "boxes", number | null>;
 
-/** W-2697: what one Void sale undid, on that void's `order.cancelled` row. Ids, figures and dates only. */
+/** W-2697: what one Void sale undid, on that void's `order.cancelled` row. Ids, figures, dates and unit labels only. */
 export interface VoidSaleRecord {
   /** The order's total and each line's price, so a restore can tell the order was changed by hand since. */
   total: number;
