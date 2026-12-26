@@ -285,6 +285,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await tap(user, "Make it $12.00 too");
+    await waitFor(() => expect(scanBox()).toHaveFocus()); // the first press's own cursor move
     await press(user, /^Undo/, key);
     expect(values()).toEqual(["12.00", "12.50"]);
     await wedge(user);
@@ -354,7 +355,10 @@ describe("W-3138 New sale: one price for all flavors", () => {
     const user = await open();
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
-    if (name.source.includes("Undo")) await tap(user, "Make it $12.00 too");
+    if (name.source.includes("Undo")) {
+      await tap(user, "Make it $12.00 too");
+      await waitFor(() => expect(scanBox()).toHaveFocus()); // the first press's own cursor move
+    }
     await leftover(user, name);
     const before = inputs();
     await user.keyboard("{Enter}");
@@ -536,6 +540,8 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make the other 2 $1,199.50");
     expect(screen.getByText("You set 2 Cola flavors to $1,199.50.")).toBeInTheDocument();
     const undo = screen.getByRole("button", { name: "Undo: back to $1,250.00" });
+    // the first press's own cursor move (30 ms) is over
+    await waitFor(() => expect(scanBox()).toHaveFocus());
     clock += 700;
     act(() => undo.focus());
     await user.keyboard("{Enter}");

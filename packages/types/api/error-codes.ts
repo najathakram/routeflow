@@ -1307,6 +1307,8 @@ export const API_ERROR_CODES = {
   ACTIVATION_PERIOD_ALREADY_ENDED: "ACTIVATION_PERIOD_ALREADY_ENDED",
   /** Back office: a manual activation's window would run over an already PAID RouteFlow invoice. 409. */
   ACTIVATION_OVERLAPS_PAID_PERIOD: "ACTIVATION_OVERLAPS_PAID_PERIOD",
+  /** Back office: the payment a manual activation should replace is no longer the last one. 409. */
+  ACTIVATION_LAST_PAYMENT_CHANGED: "ACTIVATION_LAST_PAYMENT_CHANGED",
   /** 403 `code` when an operator holds none of the feature groups an endpoint needs; `groups` lists them. */
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
@@ -1545,6 +1547,12 @@ export const API_ERROR_CODES = {
   SUPPLIER_PAYMENT_KEY_CONFLICT: "SUPPLIER_PAYMENT_KEY_CONFLICT",
   /** 410 from the two supplier-payment routes (W-3005): the payment this Idempotency-Key saved has been removed from its bills. Nothing was written. */
   SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED: "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED",
+  /** 409 from POST /vendor-bills/:id/receive (W-2018): nothing is left to receive. Nothing was written. */
+  VENDOR_BILL_ALREADY_RECEIVED: "VENDOR_BILL_ALREADY_RECEIVED",
+  /** 409 from the same route: this Idempotency-Key already received a DIFFERENT delivery. Nothing was written. */
+  VENDOR_BILL_RECEIVE_KEY_CONFLICT: "VENDOR_BILL_RECEIVE_KEY_CONFLICT",
+  /** 410 from the same route: the receipt this key saved has since been reverted or voided. Nothing was written. */
+  VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED: "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

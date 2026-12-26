@@ -953,6 +953,8 @@ export function createCollector({
           if (!r.ok) fail(r.error);
         });
       } else {
+        // The network runs outside the hold: rf waited behind slow pulls (W-3170).
+        const fetched = await store.fetchSpecs?.(specsDir);
         lockResult = await underLock(async () => {
           const lockStartedAt = now();
           if (store.ensureClone) {
@@ -962,7 +964,7 @@ export function createCollector({
             });
           }
           const pullStartedAt = now();
-          const pulled = await store.syncSpecs(specsDir);
+          const pulled = await store.syncSpecs(specsDir, { fetched });
           const pullMs = now() - pullStartedAt;
           // Piggyback on the lock this pass already holds (a timer would lose to us). A failing
           // hook never fails the source; the lock is released by underLock's finally.

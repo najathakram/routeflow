@@ -222,8 +222,9 @@ export class VendorBillsController {
     @Param("id") id: string,
     @Body() dto: ReceiveVendorBillDto | undefined,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.vendorBillsService.receive(id, dto, user.id);
+    return this.vendorBillsService.receive(id, dto, user.id, optionalIdempotencyKey(rawKey));
   }
 
   @Post(":id/revert-to-draft") revertToDraft(

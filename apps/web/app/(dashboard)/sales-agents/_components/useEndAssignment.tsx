@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { useCloseAssignment } from "@/lib/api/sales-agents";
+import { STATEMENTS_STAY_TEXT, useCloseAssignment } from "@/lib/api/sales-agents";
 import { calendarDayInZone } from "@/lib/calendar-date";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -71,8 +71,8 @@ export function useEndAssignment(doneTitle: string) {
       title={asked?.today ? `End ${asked.agentName}'s assignment?` : (asked?.question ?? "")}
       description={
         asked?.today
-          ? `${asked.agentName} started today. Today's sales go back to who had them before, or to nobody.`
-          : ""
+          ? `${asked.agentName} started today. Today's sales go back to who had them before, or to nobody. ${STATEMENTS_STAY_TEXT}`
+          : `Sales up to and including today keep their agent. ${STATEMENTS_STAY_TEXT}`
       }
       confirmLabel="End assignment"
       loading={closeAssignment.isPending}

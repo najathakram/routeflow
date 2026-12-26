@@ -3,6 +3,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../../prisma/prisma.service";
 import { billableAddonWhere } from "../addon-row";
 import { annualPrice, cyclePrice, periodMonths, type Cycle } from "../billing-math";
+import { spanFactor } from "../catchup-plan";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PlatformPricingService } from "../platform-pricing.service";
 import { nextBoundaryAfter, windowParts, type WindowPart } from "./calendar-windows";
@@ -43,12 +44,20 @@ export class RfInvoiceBuilder {
   async build(
     tenantId: string,
     cycle: Cycle,
-    window?: { periodStart: Date; periodEnd: Date },
+    window?: { periodStart: Date; periodEnd: Date; byDays?: boolean },
   ): Promise<RfInvoiceDraft> {
     // SA-744r2 M3: a window the calendar helper produces is priced by its parts (whole calendar months at
     // the full price, an alignment stretch prorated exactly). Any other shape keeps the length-based months
     // and is flagged IRREGULAR_PERIOD - a defensive notice, not normal flow.
-    const parts = window ? windowParts(window.periodStart, window.periodEnd, cycle) : null;
+    const parts = !window
+      ? null
+      : window.byDays
+        ? spanFactor(window.periodStart, window.periodEnd).map((s): WindowPart => ({
+            kind: "ALIGN",
+            daysRemaining: s.days,
+            daysInCycle: s.monthDays,
+          }))
+        : windowParts(window.periodStart, window.periodEnd, cycle);
 
     let resolved, joined;
     try {
