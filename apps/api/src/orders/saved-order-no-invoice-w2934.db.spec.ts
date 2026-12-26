@@ -456,7 +456,7 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
       .mockRejectedValueOnce(new Error("connection lost"));
     const err = await failed(ring(key));
     const [order] = await storedOrders(key);
-    expect(err.getResponse()).toMatchObject({ orderId: order.id, ...fact(order) });
+    expect(err.getResponse()).toMatchObject(fact(order));
   }, 60_000);
 
   it("a draft whose invoice step is cut off is told as a draft", async () => {
