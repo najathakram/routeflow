@@ -74,7 +74,12 @@ describeDb("W-3129: the preview of a customer's edit is what the save stores", (
       products.push(id);
     }
   }, 120_000);
-  afterAll(async () => w?.cleanup(), 120_000);
+  afterAll(async () => {
+    // cleanup() knows no bills
+    for (const table of ["creditNoteItem", "creditNote", "invoiceItem", "invoice"] as const)
+      await (w?.prisma[table] as any).deleteMany({ where: T }).catch(() => undefined);
+    await w?.cleanup();
+  }, 120_000);
 
   const setPrices = (factor: number) =>
     Promise.all(
@@ -136,10 +141,53 @@ describeDb("W-3129: the preview of a customer's edit is what the save stores", (
   const asItems = (lines: any[], more = 0) =>
     lines.map((l) => ({ orderItemId: l.id, productId: l.productId, qty: Number(l.qty) + more }));
 
+  /** A draft bill for one line, `qty` of it credited: the credit floor then judges the save. */
+  let bills = 0;
+  const billCredited = async (orderId: string, l: Line, qty: number) => {
+    const amount = roundMoney(qty * Number(l.unitPrice));
+    const bill = await w.prisma.invoice.create({
+      data: {
+        ...T,
+        customerId: w.customerId,
+        orderId,
+        invoiceNumber: `INV-${w.slug}-${++bills}`,
+        status: "DRAFT",
+        subtotal: l.subtotal,
+        total: l.subtotal,
+        items: {
+          create: [
+            {
+              ...T,
+              orderItemId: l.id,
+              productId: l.productId,
+              description: "billed",
+              qty: l.qty,
+              unitPrice: l.unitPrice,
+              subtotal: l.subtotal,
+            },
+          ],
+        } as any,
+      },
+      include: { items: true },
+    });
+    await w.prisma.creditNote.create({
+      data: {
+        ...T,
+        customerId: w.customerId,
+        invoiceId: bill.id,
+        creditNoteNumber: `CN-${w.slug}-${bills}`,
+        amount,
+        status: "ISSUED",
+        items: { create: [{ ...T, invoiceItemId: bill.items[0].id, qty, amount }] },
+      },
+    });
+  };
+
   it("300 random orders, then things change and the customer edits: 0 different", async () => {
     const different: any[] = [];
     let ran = 0;
-    for (let c = 0; c < 400 && ran < 300; c++) {
+    const credited = { n: 0, refused: 0 };
+    for (let c = 0; c < 450 && ran < 300; c++) {
       state.promos = DEALS[rnd(4)];
       await setPrices(1);
       await w.prisma.customer.update({
@@ -179,15 +227,32 @@ describeDb("W-3129: the preview of a customer's edit is what the save stores", (
       const unused = products.filter((p) => !picked.includes(p));
       if (unused.length && rnd(3) === 0) items.push({ productId: unused[0], qty: 2 });
       if (!items.length) continue;
+      // a bill with a credit: no figures, and Save takes it or refuses it by its credit floor
+      if (rnd(10) === 0) {
+        const [line] = await linesOf(id);
+        await billCredited(id, line, Math.ceil(Number(line.qty) / 2));
+        expect(await preview(id, items)).toEqual({ estimate: true });
+        const code = await save(id, items).then(
+          () => null,
+          (e) => e.response?.code ?? String(e.message),
+        );
+        if (code && code !== "ORDER_EDIT_BELOW_CREDIT") different.push({ c, code });
+        credited.n++;
+        if (code) credited.refused++;
+        continue;
+      }
       const shown = shownAs(await preview(id, items));
       await save(id, items);
       ran++;
       const stored = await storedAs(id);
       if (JSON.stringify(shown) !== JSON.stringify(stored)) different.push({ c, shown, stored });
     }
-    process.stdout.write(`PREVIEW ran=${ran} different=${different.length}\n`);
+    process.stdout.write(
+      `PREVIEW ran=${ran} different=${different.length} credited=${credited.n} refusedByCredit=${credited.refused}\n`,
+    );
     expect(different.slice(0, 3)).toEqual([]);
     expect(ran).toBeGreaterThanOrEqual(300);
+    expect(credited.n).toBeGreaterThanOrEqual(10);
   }, 900_000);
 
   // The guard for the preview's copy of the save's checks: every kind of edit, previewed then saved. Refused by the save
@@ -476,59 +541,17 @@ describeDb("W-3129: the preview of a customer's edit is what the save stores", (
       ),
     );
     const [l] = await linesOf(id);
-    const figures = { subtotal: l.subtotal, total: l.subtotal };
-    const item = { ...T, productId: l.productId!, description: "billed", qty: l.qty };
-    const bill = await w.prisma.invoice.create({
-      data: {
-        ...T,
-        ...figures,
-        customerId: w.customerId,
-        orderId: id,
-        invoiceNumber: `INV-W3129-${w.slug}`,
-        status: "DRAFT",
-        items: {
-          create: [{ ...item, orderItemId: l.id, unitPrice: l.unitPrice, subtotal: l.subtotal }],
-        } as any,
-      },
-      include: { items: true },
+    await billCredited(id, l, 6);
+    const items = [{ orderItemId: l.id, productId: l.productId!, qty: 10 }];
+    // 6 of 10 are credited: a cut to 5 is below that, a cut to 8 is not
+    const cut = (qty: number) => [{ ...items[0], qty }];
+    expect(await preview(id, cut(5))).toEqual({ estimate: true });
+    await expect(save(id, cut(5))).rejects.toMatchObject({
+      response: { code: "ORDER_EDIT_BELOW_CREDIT" },
     });
-    const note = await w.prisma.creditNote.create({
-      data: {
-        ...T,
-        customerId: w.customerId,
-        invoiceId: bill.id,
-        creditNoteNumber: `CN-W3129-${w.slug}`,
-        amount: roundMoney(6 * Number(l.unitPrice)),
-        status: "ISSUED",
-        items: {
-          create: [
-            {
-              ...T,
-              invoiceItemId: bill.items[0].id,
-              qty: 6,
-              amount: roundMoney(6 * Number(l.unitPrice)),
-            },
-          ],
-        },
-      },
-    });
-    try {
-      const items = [{ orderItemId: l.id, productId: l.productId!, qty: 10 }];
-      // 6 of 10 are credited: a cut to 5 is below that, a cut to 8 is not
-      const cut = (qty: number) => [{ ...items[0], qty }];
-      expect(await preview(id, cut(5))).toEqual({ estimate: true });
-      await expect(save(id, cut(5))).rejects.toMatchObject({
-        response: { code: "ORDER_EDIT_BELOW_CREDIT" },
-      });
-      expect(await preview(id, cut(8))).toEqual({ estimate: true });
-      await save(id, cut(8));
-      expect((await linesOf(id)).map((x) => Number(x.qty))).toEqual([8]);
-    } finally {
-      await w.prisma.creditNoteItem.deleteMany({ where: { creditNoteId: note.id } });
-      await w.prisma.creditNote.delete({ where: { id: note.id } });
-      await w.prisma.invoiceItem.deleteMany({ where: { invoiceId: bill.id } });
-      await w.prisma.invoice.delete({ where: { id: bill.id } });
-    }
+    expect(await preview(id, cut(8))).toEqual({ estimate: true });
+    await save(id, cut(8));
+    expect((await linesOf(id)).map((x) => Number(x.qty))).toEqual([8]);
   });
 
   it("a staff shipping fee: the preview's total is the saved one, the fee its own figure", async () => {
