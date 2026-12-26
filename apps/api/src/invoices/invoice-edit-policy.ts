@@ -320,7 +320,7 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
     "A payment on this invoice is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit memo instead.",
   CREDIT: "A credit memo or return on this invoice doesn't allow this change.",
-  VOID: "This invoice is void. Restore it first, then edit it.",
+  VOID: "This invoice is void. Unvoid it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice sits in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't be changed on a sent invoice yet.",

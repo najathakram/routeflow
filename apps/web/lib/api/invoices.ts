@@ -1352,21 +1352,21 @@ export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean })
 
 export function useUnvoidInvoice() {
   const qc = useQueryClient();
-  return useMutation<any, Error, IdWithAck | (Exclude<IdWithAck, string> & { reason?: string })>({
+  type Target = Exclude<IdWithAck, string> & { reason?: string; sale?: boolean };
+  return useMutation<any, Error, IdWithAck | Target>({
     // SA-814: the invoice page toasts every unvoid refusal itself (copy from the body's `reason`): no second, global one.
     meta: { localErrorToast: true },
     mutationFn: (v) => {
       // W-1504 PR-8a: `reason` is the staff member's words for the audit row; it is not part of the ack.
-      const { reason, ...target } = (typeof v === "string" ? { id: v } : v) as Exclude<
-        IdWithAck,
-        string
-      > & { reason?: string };
+      // W-2697: `sale` brings back a voided sale (its order was cancelled with it), not just the invoice.
+      const { reason, sale, ...target } = (typeof v === "string" ? { id: v } : v) as Target;
+      const path = sale ? "restore-sale" : "unvoid";
       const { id, ack } = splitIdAck(target); // row 460: an unvoid re-sells the whole invoice, so it can carry an ack
       const body = ack || reason ? { ...ack, ...(reason ? { reason } : {}) } : undefined;
       return (
         body
-          ? apiClient.post(`/invoices/${id}/unvoid`, body)
-          : apiClient.post(`/invoices/${id}/unvoid`)
+          ? apiClient.post(`/invoices/${id}/${path}`, body)
+          : apiClient.post(`/invoices/${id}/${path}`)
       ).then((r) => r.data);
     },
     onSuccess: (_, v) => {

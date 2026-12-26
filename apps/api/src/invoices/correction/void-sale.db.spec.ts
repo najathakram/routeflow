@@ -24,6 +24,7 @@ import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { InvoiceSaleVoider, voidSaleAccepts } from "./void-sale";
+import { CustomersService } from "../../customers/customers.service";
 import { Test } from "@nestjs/testing";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
@@ -99,6 +100,16 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       (h.orders as any).featureConfig,
       { emitOrderStatusChanged: emitted } as any,
       new IdempotencyService(),
+      // W-2697: applyAdvancePaymentToInvoice reads only prisma and the commission hook
+      new (CustomersService as any)(
+        h.prisma,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (h.invoicesService as any).commissionEngine,
+      ),
     );
   }, 120_000);
 
@@ -1684,4 +1695,256 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect([Number(again.total), Number(sold.total)]).toEqual([65, 65]);
       expect([100 - afterReopened, afterReopened - (await onHand(s.pA.id))]).toEqual([10, 10]);
     }, 120_000);
+
+  // ── W-2697: restore-sale, the undo of a Void sale ──
+  const DAY = new Date("2026-01-05T15:00:00.000Z");
+
+  async function delivered(opts: Parameters<typeof seed>[0] = {}) {
+    const s = await seed(opts);
+    if (opts.shipped !== false)
+      await h.prisma.order.update({ where: { id: s.order.id }, data: { deliveredAt: DAY } });
+    return s;
+  }
+  const picture = async (s: Seeded) => {
+    const order = await h.prisma.order.findUniqueOrThrow({
+      where: { id: s.order.id },
+      include: { lineItems: { orderBy: { unitPrice: "desc" } } },
+    });
+    const inv = await h.prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoice.id },
+      include: { payments: true },
+    });
+    const rows = await h.prisma.deliveryMutation.findMany({ where: { orderId: s.order.id } });
+    const paid = inv.payments
+      .filter((p) => p.status === "PAID")
+      .reduce((n, p) => n + Number(p.amount), 0);
+    return {
+      order: order.status,
+      day: order.deliveredAt?.toISOString() ?? null,
+      lines: order.lineItems.map((l) => ({
+        qty: Number(l.qty),
+        delivered: Number(l.deliveredQty),
+        billed: Number(l.invoicedQty),
+        record: rows
+          .filter((r) => r.orderItemId === l.id)
+          .reduce((n, r) => n + Number(r.quantityDelivered), 0),
+      })),
+      invoice: inv.status,
+      number: inv.invoiceNumber,
+      issued: inv.issueDate.toISOString(),
+      total: Number(inv.total),
+      due: Math.round((Number(inv.total) - paid) * 100) / 100,
+      stock: [await onHand(s.pA.id), await onHand(s.pB.id)],
+      credit: (await credits(s)).reduce((n, c) => n + c.balance, 0),
+    };
+  };
+  const restore = (s: Seeded) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      voider.restoreSale(s.invoice.id, { reason: "voided by mistake" }, s.principal),
+    ) as Promise<Record<string, any>>;
+  const voided = async (s: Seeded, answer: "KEPT" | "CAME_BACK" = "CAME_BACK", extra = {}) =>
+    run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer }], ...extra });
+  const roundTrip = async (s: Seeded, answer: "KEPT" | "CAME_BACK" = "CAME_BACK") => {
+    const before = await picture(s);
+    await voided(s, answer);
+    const out = await restore(s);
+    expect(await picture(s)).toEqual(before);
+    return { before, out };
+  };
+
+  for (const answer of ["CAME_BACK", "KEPT"] as const)
+    it(`W-2697 rows 1/2/5: sent and delivered, ${answer}, undo puts it all back`, async () => {
+      const s = await delivered();
+      const { before, out } = await roundTrip(s, answer);
+      expect(before).toMatchObject({
+        order: "DELIVERED",
+        invoice: "SENT",
+        due: 50,
+        stock: [90, 100],
+      });
+      expect(before.lines[0]).toMatchObject({ delivered: 10, record: 10 });
+      expect(out.leftAsDraft).toBeUndefined();
+    }, 120_000);
+
+  it("W-2697 row 3: two lines, one kept and one back", async () => {
+    const s = await delivered({ withB: true });
+    const before = await picture(s);
+    await run(s, {
+      shippedLines: [
+        { orderItemId: s.lineA.id, answer: "KEPT" },
+        { orderItemId: s.lineB.id, answer: "CAME_BACK" },
+      ],
+    });
+    await restore(s);
+    expect(await picture(s)).toEqual(before);
+  }, 120_000);
+
+  it("W-2697 row 4: delivered 6 of 10 and billed 6, kept, stays 6", async () => {
+    const s = await delivered();
+    await h.prisma.orderItem.update({
+      where: { id: s.lineA.id },
+      data: { deliveredQty: 6, invoicedQty: 6 },
+    });
+    await h.prisma.deliveryMutation.updateMany({
+      where: { orderId: s.order.id },
+      data: { quantityDelivered: 6 },
+    });
+    await h.prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice.id },
+      data: { qty: 6, subtotal: 30 },
+    });
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { subtotal: 30, total: 30 },
+    });
+    const { out } = await roundTrip(s, "KEPT");
+    expect(out.leftAsDraft).toBeUndefined();
+  }, 120_000);
+
+  it("W-2697 an old delivery with nothing recorded: the invoice is sent again", async () => {
+    const s = await delivered({ legacy: true });
+    await voided(s);
+    const out = await restore(s);
+    expect(out.leftAsDraft).toBeUndefined();
+    expect(await picture(s)).toMatchObject({
+      order: "DELIVERED",
+      invoice: "SENT",
+      stock: [90, 100],
+    });
+  }, 120_000);
+
+  for (const [name, paid, status] of [
+    ["row 6: paid in full", 50, "PAID"],
+    ["row 8: part paid", 20, "PARTIAL"],
+  ] as const)
+    it(`W-2697 ${name}, taken back as credit: it goes back on the invoice`, async () => {
+      const s = await delivered({ paid });
+      await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status } });
+      const before = await picture(s);
+      await voided(s, "CAME_BACK", { takeBack: true, expectedUpdatedAt: await token(s) });
+      const out = await restore(s);
+      expect(await picture(s)).toEqual(before);
+      expect(out.creditUsed).toBeUndefined();
+    }, 120_000);
+
+  it("W-2697 row 7: 30.00 of the credit spent since: 20.00 applied, 30.00 due, and it says so", async () => {
+    const s = await delivered({ paid: 50 });
+    await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PAID" } });
+    await voided(s, "CAME_BACK", { takeBack: true, expectedUpdatedAt: await token(s) });
+    await h.prisma.advancePayment.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { balance: 20 },
+    });
+    const out = await restore(s);
+    expect(out).toMatchObject({ creditUsed: 30, creditShort: 30, status: "PARTIAL" });
+    expect(await picture(s)).toMatchObject({ due: 30, credit: 0 });
+  }, 120_000);
+
+  it("W-2697 row 13: the goods were sold on since: saves, stock goes below 0", async () => {
+    const s = await delivered();
+    await voided(s);
+    await h.prisma.product.update({ where: { id: s.pA.id }, data: { currentStock: 0 } });
+    await restore(s);
+    expect(await onHand(s.pA.id)).toBe(-10);
+  }, 120_000);
+
+  it("W-2697 row 14: not delivered yet: order Pending, invoice a draft, goods out again", async () => {
+    const s = await delivered({ shipped: false });
+    await run(s, {});
+    const out = await restore(s);
+    expect(out.leftAsDraft).toBe(true);
+    expect(await picture(s)).toMatchObject({
+      order: "PENDING",
+      invoice: "DRAFT",
+      stock: [90, 100],
+    });
+  }, 120_000);
+
+  it("W-2697 row 16: regulated, open month: void and undo add up to the sale once", async () => {
+    const s = await delivered();
+    const cat = await h.prisma.trackedCategory.create({
+      data: { tenantId: s.tenantId, name: "Acme regulated" } as any,
+    });
+    const item = await h.prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id },
+    });
+    await h.prisma.invoiceItem.update({
+      where: { id: item.id },
+      data: { trackedCategoryId: cat.id },
+    });
+    await h.prisma.regulatedSalesLedger.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: cat.id,
+        entryType: "SALE",
+        qty: 10,
+        netSales: 50,
+        soldAt: new Date(),
+        periodBucket: new Date().toISOString().slice(0, 7),
+        invoiceId: s.invoice.id,
+        invoiceItemId: item.id,
+        orderId: s.order.id,
+        orderItemId: s.lineA.id,
+      } as any,
+    });
+    await voided(s);
+    await restore(s);
+    const rows = await h.prisma.regulatedSalesLedger.findMany({ where: { tenantId: s.tenantId } });
+    expect(rows.reduce((n, r) => n + Number(r.qty), 0)).toBe(10);
+    expect(rows.reduce((n, r) => n + Number(r.netSales), 0)).toBe(50);
+  }, 120_000);
+
+  it("W-2697 row 18: past its due date comes back Overdue", async () => {
+    const s = await delivered();
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { status: "OVERDUE", dueDate: new Date("2026-01-20T00:00:00.000Z") },
+    });
+    await roundTrip(s);
+  }, 120_000);
+
+  it("W-2697 rows 19/21: pressed twice at once is one restore; void and undo again is the same", async () => {
+    const s = await delivered();
+    const before = await picture(s);
+    await voided(s);
+    const [a, b] = await Promise.all([restore(s), restore(s)]);
+    expect([a.status, b.status]).toEqual(["SENT", "SENT"]);
+    expect(await picture(s)).toEqual(before);
+    await voided(s);
+    await restore(s);
+    expect(await picture(s)).toEqual(before);
+  }, 120_000);
+
+  it("W-2697 row 22: stopped after the reopen: the same try again finishes it, stock taken once", async () => {
+    const s = await delivered();
+    const before = await picture(s);
+    await voided(s);
+    const spy = jest
+      .spyOn(h.invoicesService, "unvoidInvoice")
+      .mockRejectedValueOnce(new Error("lost"));
+    await expect(restore(s)).rejects.toThrow("lost");
+    spy.mockRestore();
+    expect((await stateOf(s)).order).toBe("PENDING");
+    await restore(s);
+    expect(await picture(s)).toEqual(before);
+  }, 120_000);
+
+  it("W-2697 row 24: over a blocking credit limit still saves", async () => {
+    const s = await delivered();
+    await voided(s);
+    await h.prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit: 1 } });
+    const gate = jest.spyOn(h.orders, "creditGate");
+    await restore(s);
+    expect(gate).not.toHaveBeenCalled();
+    gate.mockRestore();
+    expect((await stateOf(s)).invoice).toBe("SENT");
+  }, 120_000);
+
+  it("W-2697 the switch off: the plain unvoid, so a cancelled order still refuses", async () => {
+    const s = await delivered();
+    await voided(s);
+    h.switchOn.delete(s.tenantId);
+    expect(await refusal(restore(s))).toEqual({ status: 409, code: "UNVOID_ORDER_CANCELLED" });
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+  }, 120_000);
 });

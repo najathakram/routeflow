@@ -1878,7 +1878,7 @@ export class OrdersService implements OnApplicationBootstrap {
     assertCancelImpactAllows(await this.cancelImpact(id)); // see that judgment in order-cancel-impact.ts
   }
 
-  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack) {
+  async reopenOrder(id: string, user?: JwtPayload, ack?: rGate.Ack, undo?: true) {
     const order = await this.prisma.forTenant().order.findUnique({
       where: { id },
       include: { lineItems: true },
@@ -1911,7 +1911,7 @@ export class OrdersService implements OnApplicationBootstrap {
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
-    const creditHold = await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
+    const creditHold = undo ? undefined : await reopenCreditHold(this, order, target, user); // C4; W-2697: an undo takes none
     return this.stockTx(
       "orders.reopen",
       async (tx) => {

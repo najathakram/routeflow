@@ -7,6 +7,7 @@ import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../../auth/guards/roles.guard";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { RequirePermission } from "../../auth/permissions/permission.decorators";
+import { UnvoidInvoiceDto } from "../dto/unvoid-invoice.dto";
 import { VoidSaleDto } from "../dto/void-sale.dto";
 import { InvoiceSaleVoider } from "./void-sale";
 import { optionalIdempotencyKey } from "../../orders/counter-sale/required-idempotency-key";
@@ -32,5 +33,15 @@ export class InvoiceVoidSaleController {
   ) {
     assertReasonGiven(dto?.reason); // a helper does not inherit through VoidSaleDto: its own call
     return this.voider.voidSale(id, dto, user, optionalIdempotencyKey(rawKey));
+  }
+
+  @Post(":id/restore-sale")
+  restoreSale(
+    @Param("id") id: string,
+    @Body() dto: UnvoidInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    assertReasonGiven(dto?.reason);
+    return this.voider.restoreSale(id, dto, user);
   }
 }

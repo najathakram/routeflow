@@ -89,20 +89,28 @@ export function UnvoidConfirmModal({
   onConfirm,
   invoiceNumber,
   isPending,
-}: ConfirmProps) {
+  sale,
+}: ConfirmProps & {
+  /** W-2697: the void cancelled a sale, so Unvoid brings the whole sale back. */
+  sale?: boolean;
+}) {
   const [reason, setReason] = useReasonText(isOpen);
   return (
     <Modal
       open={isOpen}
       onClose={onClose}
       title="Unvoid invoice?"
-      description={`Invoice ${invoiceNumber} will be moved back to Draft status.`}
+      description={
+        sale
+          ? `Invoice ${invoiceNumber} will come back with its sale.`
+          : `Invoice ${invoiceNumber} will be moved back to Draft status.`
+      }
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button
+          <WriteButton
             variant="primary"
             onClick={() => onConfirm(reason.trim())}
             loading={isPending}
@@ -110,13 +118,14 @@ export function UnvoidConfirmModal({
           >
             <RotateCcw className="mr-1.5 h-4 w-4" />
             Unvoid
-          </Button>
+          </WriteButton>
         </>
       }
     >
       <p className="mb-3 text-sm text-navy/70">
-        Are you sure you want to unvoid this invoice? It will return to Draft status and can be
-        edited and re-sent.
+        {sale
+          ? "This brings back the sale. Items that came back leave your stock again, and what the customer paid goes back on the invoice."
+          : "Are you sure you want to unvoid this invoice? It will return to Draft status and can be edited and re-sent."}
       </p>
       <ReasonField
         question="Why are you unvoiding this invoice?"

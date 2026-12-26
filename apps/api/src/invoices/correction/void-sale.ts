@@ -34,11 +34,14 @@ import { OrdersService } from "../../orders/orders.service";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
+import type { UnvoidInvoiceDto } from "../dto/unvoid-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
 import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { restoreSale } from "./restore-sale";
+import { CustomersService } from "../../customers/customers.service";
 import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import type { UnissuedSaleVoider } from "./sale-revision";
@@ -406,6 +409,7 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
     @Optional() readonly featureConfig?: FeatureConfigService,
     @Optional() readonly gateway?: RouteFlowGateway,
     @Optional() readonly idempotency?: IdempotencyService,
+    readonly customers?: CustomersService,
   ) {}
 
   onModuleInit(): void {
@@ -449,6 +453,17 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
       const goodsOut = status && status !== OrderStatus.DRAFT && status !== OrderStatus.CANCELLED;
       return goodsOut ? { ...voided, saleNotCancelled: true } : voided;
     });
+  }
+
+  /** W-2697: undo a Void sale (restore-sale.ts). */
+  restoreSale(id: string, dto: UnvoidInvoiceDto, user: JwtPayload) {
+    const { prisma, featureConfig, orders, invoices, customers } = this;
+    return restoreSale(
+      { prisma, featureConfig, orders, invoices, customers: customers! },
+      id,
+      dto,
+      user,
+    );
   }
 
   voidSale(id: string, dto: VoidSaleDto, user: JwtPayload, key?: string) {

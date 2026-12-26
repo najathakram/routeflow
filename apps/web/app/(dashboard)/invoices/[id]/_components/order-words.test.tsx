@@ -302,13 +302,13 @@ describe("invoice page: order words for an invoice-first business", () => {
     [
       "invoice-first",
       INVOICE_FIRST,
-      "This cancels the sale and voids invoice INV-0014 in one step. You can't undo this.",
+      "This cancels the sale and voids invoice INV-0014 in one step. You can undo this from the invoice.",
       "Invoice INV-0014 is void.",
     ],
     [
       "orders first",
       { invoiceLed: false },
-      "This cancels the order and voids invoice INV-0014 in one step. You can't undo this.",
+      "This cancels the order and voids invoice INV-0014 in one step. You can undo this from the invoice.",
       "Invoice INV-0014 is void and its order is cancelled.",
     ],
   ])("Void sale wording, %s", async (_n, s, warning, done) => {
@@ -325,5 +325,41 @@ describe("invoice page: order words for an invoice-first business", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Void sale" }));
     expect(await screen.findByText(done)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["all back", {}, undefined],
+    [
+      "a draft, credit used",
+      { leftAsDraft: true, creditUsed: 80, creditShort: 80 },
+      "Its invoice is a draft: check it, then send it. $80.00 of the credit was already used, so $80.00 is due.",
+    ],
+  ])("W-2697 Unvoid on a voided sale brings the sale back, %s", async (_n, res, note) => {
+    mockInvoice = invoice({
+      status: "VOID",
+      balanceDue: "0.00",
+      order: { status: "CANCELLED", orderNumber: "ORD-9" },
+    });
+    mockPost.mockResolvedValue({ data: res });
+    await settled(await show());
+    fireEvent.click(await screen.findByRole("button", { name: "Unvoid" }));
+    const dialog = await screen.findByRole("dialog", { name: "Unvoid invoice?" });
+    expect(dialog).toHaveTextContent("This brings back the sale.");
+    fireEvent.change(within(dialog).getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unvoid" }));
+    expect(await screen.findByText("The sale is back.")).toBeInTheDocument();
+    expect(mockPost).toHaveBeenCalledWith("/invoices/inv-1/restore-sale", {
+      reason: "Voided by mistake",
+    });
+    if (note) expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
+  it("W-2697 switch off: no Unvoid on a cancelled order, as before", async () => {
+    answer({ invoiceLed: false });
+    mockInvoice = invoice({ status: "VOID", order: { status: "CANCELLED", orderNumber: "ORD-9" } });
+    await settled(await show());
+    expect(screen.queryByRole("button", { name: "Unvoid" })).not.toBeInTheDocument();
   });
 });
