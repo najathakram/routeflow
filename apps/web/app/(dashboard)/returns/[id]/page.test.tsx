@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import ReturnDetailPage from "./page";
 import { seedSession } from "@/test-utils/session";
 import type { Return } from "@/lib/api/returns";
@@ -297,6 +297,34 @@ describe("ReturnDetailPage (#2406)", () => {
     await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
+  });
+
+  it("refunded in a second tab: says so, and the read after it takes Resolve Return away", async () => {
+    mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
+    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) => {
+      mockReturn = { ...mockReturn, status: "REFUNDED" } as Return; // what the hook's re-read brings
+      opts.onError({
+        response: {
+          status: 400,
+          data: {
+            code: "RETURN_ALREADY_RESOLVED",
+            message: "Only RECEIVED returns can be refunded",
+          },
+        },
+      });
+    });
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(<ReturnDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
+    expect(
+      await screen.findByText("This return was already settled or changed. Refresh to see it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was refunded/)).not.toBeInTheDocument();
+    rerender(<ReturnDetailPage />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Resolve Return" })).not.toBeInTheDocument();
   });
 
   // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.

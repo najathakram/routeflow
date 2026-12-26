@@ -29,7 +29,6 @@ import {
   useSetCheckStatus,
   useUpdateInvoicePayment,
 } from "./api/invoices";
-import { useProcessRefund } from "./api/returns";
 
 jest.mock("./api-client", () => ({
   apiClient: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
@@ -162,6 +161,7 @@ describe("the web payment / refund hooks keep the global toast quiet for a day-c
     readonly [string, () => { mutateAsync: (v: never) => Promise<unknown> }, unknown]
   > = [
     ["useRecordInvoicePayment", useRecordInvoicePayment, { id: "i1", method: "CASH", amount: 1 }],
+    // W-3008: useProcessRefund owns every refusal too; pinned in lib/api/returns.refund-invalidate.test.tsx.
     // useDeleteInvoicePayment owns EVERY refusal (R-1311 ruling (a): localErrorToast is `true`, not this
     // predicate); its closed-day case is pinned in lib/api/delete-invoice-payment.one-toast.test.ts.
     [
@@ -169,7 +169,6 @@ describe("the web payment / refund hooks keep the global toast quiet for a day-c
       useSetCheckStatus,
       { invoiceId: "i1", paymentId: "p1", status: "DEPOSITED", nsfFeeAmount: 0 },
     ],
-    ["useProcessRefund", useProcessRefund, { id: "r1", method: "EXTERNAL_REFUND" }],
   ] as never;
 
   it.each(cases)("%s", async (_name, useHook, vars) => {
