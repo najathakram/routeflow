@@ -9,6 +9,7 @@ import {
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { roundQty } from "../common/invoiced-sales";
+import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { sameAxis } from "../invoices/kept-invoice-lines";
 import {
   belowCreditedMessage,
@@ -23,6 +24,8 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { markInvoiceSoldPack } from "../products/sold-pack";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { atOwnPack, ownPacksOf } from "../products/pack-history";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
@@ -546,12 +549,24 @@ export async function assertNoCutBelowCredit(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
+      let fewer = Math.max(0, was.qty - now.qty);
+      const both: any[] = [...wasRows, ...nowRows].map((l) => ({ ...l }));
+      // W-3008: a boxed line counts pieces, a plain one its packs, so side by side they are compared in pieces as sold
+      if (fewer > 0 && !s.orderItemId && new Set(both.map((l) => l.boxes == null)).size > 1) {
+        const sold: any = { ...s };
+        await billedAtSoldSize(tx, [sold]);
+        const sized: any[] = atOwnPack(both, await ownPacksOf(tx, both));
+        for (const l of sized) l.qty *= piecesPerQtyOf({ ...l, product: sold.product });
+        const gone =
+          figure(sized.slice(0, wasRows.length)).qty - figure(sized.slice(wasRows.length)).qty;
+        fewer = Math.max(0, Math.min(fewer, gone / piecesPerQtyOf(sold)));
+      }
       freed[s.id] = {
         units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
         price: Number(nowRows[0]?.unitPrice ?? 0),
       };
       changes[s.id] = {
-        qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
+        qty: roundQty(Math.max(0, Number(s.qty) - fewer)),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
