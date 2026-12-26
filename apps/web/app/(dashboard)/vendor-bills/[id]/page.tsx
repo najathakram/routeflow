@@ -110,7 +110,8 @@ function RecordPaymentModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onRecord: (data: PaymentFormState) => void;
+  /** Resolves to true when the answer was lost: the form then stays as sent. */
+  onRecord: (data: PaymentFormState) => Promise<boolean | void>;
   balance: number;
   isPending: boolean;
   defaultMethod?: PaymentFormState["method"];
@@ -123,12 +124,12 @@ function RecordPaymentModal({
   });
   const [amountError, setAmountError] = React.useState("");
 
-  // Follows the bill and the usual method until the person types or presses Record payment; from then on
-  // nothing changes until the form is opened again.
+  // Follows the bill and the usual method until the person types, or a press loses its answer: then it
+  // stays until the form is opened again. A refused press changes nothing.
   const touched = React.useRef(false);
   React.useEffect(() => {
     if (!isOpen) touched.current = false;
-    else if (!touched.current) {
+    else if (!touched.current && !isPending) {
       setForm({
         method: defaultMethod ?? "ACH",
         amount: balance > 0 ? balance.toFixed(2) : "",
@@ -137,18 +138,19 @@ function RecordPaymentModal({
       });
       setAmountError("");
     }
-  }, [isOpen, balance, defaultMethod]);
+  }, [isOpen, balance, defaultMethod, isPending]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    touched.current = true;
     const amt = parseFloat(form.amount);
     if (!form.amount || isNaN(amt) || amt <= 0) {
       setAmountError("Enter an amount greater than 0.");
       return;
     }
     setAmountError("");
-    onRecord(form);
+    void onRecord(form).then((lost) => {
+      if (lost) touched.current = true;
+    });
   }
 
   return (
@@ -439,6 +441,7 @@ function ReceiveBillModal({
   onClose,
   onConfirm,
   isPending,
+  answerLost,
 }: {
   bill: VendorBill;
   isOpen: boolean;
@@ -446,20 +449,24 @@ function ReceiveBillModal({
   /** undefined = no linked lines to quantify (expense-only bill). */
   onConfirm: (items: ReceiveVendorBillLine[] | undefined) => void;
   isPending: boolean;
+  answerLost: boolean;
 }) {
   const linked = (bill.items ?? []).filter((i) => i.productId);
   const unlinkedCount = (bill.items ?? []).length - linked.length;
   const [qtys, setQtys] = React.useState<Record<string, string>>({});
 
-  // "Everything outstanding", following the bill until the person types or presses Receive; from then on
-  // the window stays as it is until it is opened again.
+  // "Everything outstanding", following the bill until the person types, or a press loses its answer: then it
+  // stays until the window is opened again. A refused press changes nothing.
   const touched = React.useRef(false);
   React.useEffect(() => {
+    if (answerLost) touched.current = true;
+  }, [answerLost]);
+  React.useEffect(() => {
     if (!isOpen) touched.current = false;
-    if (!isOpen || touched.current) return;
+    if (!isOpen || touched.current || isPending) return;
     setQtys(Object.fromEntries(linked.map((i) => [i.id, String(lineRemaining(bill, i))])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, bill]);
+  }, [isOpen, bill, isPending]);
 
   const parsed = linked.map((item) => {
     const remaining = lineRemaining(bill, item);
@@ -484,14 +491,13 @@ function ReceiveBillModal({
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              touched.current = true;
+            onClick={() =>
               onConfirm(
                 linked.length === 0
                   ? undefined
                   : parsed.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty })),
-              );
-            }}
+              )
+            }
             loading={isPending}
             disabled={anyInvalid || (linked.length > 0 && totalEntered <= 0)}
             data-testid="receive-confirm"
@@ -1270,6 +1276,7 @@ export default function VendorBillDetailPage() {
           bill.billNumber,
         ),
       );
+      return outcomeUnknown(err);
     }
   };
 
@@ -1971,6 +1978,7 @@ export default function VendorBillDetailPage() {
           handleReceive(false, items);
         }}
         isPending={receiveBill.isPending}
+        answerLost={!!receiveBill.error && outcomeUnknown(receiveBill.error)}
       />
 
       <UnlinkedItemsModal

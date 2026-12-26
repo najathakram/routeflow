@@ -251,14 +251,52 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     await waitFor(() => expect(box()).toHaveValue(shown));
   });
 
-  it("a window pressed without typing and refused stays as it was", async () => {
-    mockPost.mockImplementationOnce(refused(400, "SOMETHING_ELSE"));
-    const f = await page(appClient());
+  const reread = async (client: QueryClient) => {
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+    await waitFor(() => expect(screen.getByText(/4 of 10 already received/)).toBeInTheDocument());
+  };
+  /** A press whose answer the test hands back when it chooses, so a re-read can come first. */
+  const held = (reply: () => Promise<unknown>) => {
+    const answerNow = { run: () => {} };
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise(
+          (resolve, reject) =>
+            (answerNow.run = () => void (reply() as Promise<never>).then(resolve, reject)),
+        ),
+    );
+    return answerNow;
+  };
+
+  it.each([
+    ["before", true],
+    ["after", false],
+  ])("an untouched window refused, re-read %s the refusal, follows", async (_, first) => {
+    const answerIt = held(refused(400, "SOMETHING_ELSE"));
+    const client = createTestQueryClient();
+    const f = await page(client);
     qtyReceived = 4; // someone else
-    const before = reads.mock.calls.length;
     await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(1));
+    if (first) await reread(client);
+    answerIt.run();
     await f.sent(1);
-    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(box()).toHaveValue(6));
+    await f.press();
+    await f.sent(2);
+    expect(receipts()[1][1]).toMatchObject({ items: [{ itemId: "item-1", qty: 6 }] });
+  });
+
+  it("a lost press keeps the window as sent, though the bill was re-read while it was out", async () => {
+    const answerIt = held(lost);
+    const client = createTestQueryClient();
+    const f = await page(client);
+    qtyReceived = 4;
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(1));
+    await reread(client);
+    answerIt.run();
+    await f.sent(1);
     await new Promise((r) => setTimeout(r, 0));
     expect(box()).toHaveValue(10);
   });

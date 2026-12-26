@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/supplier-payments";
 import { clampAllocationInput } from "@/lib/payment-allocation";
 import { isSpentKey } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -83,8 +84,8 @@ export function RecordSupplierPaymentModal({
   }, [billsData]);
 
   // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays editable below. A split nobody has
-  // edited or sent is planned again when the bills change. An edited or sent one stays, with new amounts
-  // due, until the person changes the total.
+  // edited is planned again when the bills change. An edited one, or one whose answer was lost, stays,
+  // with new amounts due, until the person changes the total.
   const touched = React.useRef(false);
   const plannedTotal = React.useRef<string | null>(null);
   // eligibleBills is a new array on every new answer: the effect goes by what is open and owed.
@@ -97,7 +98,7 @@ export function RecordSupplierPaymentModal({
       amountDue: roundOwed(b),
       amount,
     });
-    if (touched.current && plannedTotal.current === totalAmount) {
+    if ((touched.current || record.isPending) && plannedTotal.current === totalAmount) {
       const due = new Map(eligibleBills.map((b) => [b.id, roundOwed(b)]));
       setAllocations((prev) => [
         ...prev.map((a) => ({ ...a, amountDue: due.get(a.vendorBillId) ?? 0 })),
@@ -118,7 +119,7 @@ export function RecordSupplierPaymentModal({
     const byId = new Map(plan.ok ? plan.rows.map((r) => [r.id, r.amount]) : []);
     setAllocations(eligibleBills.map((b) => row(b, byId.has(b.id) ? String(byId.get(b.id)) : "")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openKey, totalAmount]);
+  }, [openKey, totalAmount, record.isPending]);
 
   const total = parseFloat(totalAmount) || 0;
   const totals = allocationTotals(
@@ -137,7 +138,6 @@ export function RecordSupplierPaymentModal({
   };
 
   const handleSubmit = async () => {
-    touched.current = true;
     if (!total || total <= 0) {
       toast({ title: "Enter a valid amount", variant: "error" });
       return;
@@ -176,6 +176,7 @@ export function RecordSupplierPaymentModal({
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
+      if (outcomeUnknown(err)) touched.current = true; // the same split must go out again
       if (isSpentKey(err)) onClose(); // the first try is saved: look first
       ownedErrorToast(toast, err, () =>
         paymentFailureToast(err, "Check this supplier's account activity before you pay again."),
