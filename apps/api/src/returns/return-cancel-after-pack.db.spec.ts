@@ -528,6 +528,22 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       ]);
     });
 
+    it.each([
+      ["before", 1],
+      ["after", 24],
+    ])(
+      "4 singles billed %s the pack of 24, and a new box: the box is 5.00, a single is 5.00",
+      async (_, unitsPerBox) => {
+        const w = await twoSizes(1, 24);
+        const old = Object.keys(w.names).find((id) => w.names[id] === "old")!;
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: old }, data: { unitsPerBox } });
+        expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["new", 24, 5]]); // was the 4 singles first: 24.17
+        expect(await record(w, pcs(1))).toEqual([["old", 1, 5]]);
+        const other = await twoSizes(1, 24);
+        expect(await record(other, pcs(24))).toEqual([["new", 24, 5]]);
+      },
+    );
+
     it("more than the older line has left: the other line if it holds them all, else the older one first", async () => {
       const w = await twoSizes(12, 24);
       expect(await record(w, pcs(40))).toEqual([["old", 40, 16.67]]);
@@ -1040,14 +1056,17 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       });
 
       it.each([
-        ["all that is left", 24, null, 24, 5, 15.42, 74, "OPERATOR"],
-        ["one less", 24, null, 24, 4, 15.21, 73, "OPERATOR"],
-        ["a driver", 24, null, 24, 5, 15.42, 74, "DRIVER"],
-        ["2 packs recorded", 24, null, 48, 4, 10.42, 50, "OPERATOR"],
+        ["all that is left", 24, null, 24, 5, 25, 74, "OPERATOR"],
+        ["one less", 24, null, 24, 4, 20, 73, "OPERATOR"],
+        ["a driver", 24, null, 24, 5, 25, 74, "DRIVER"],
+        ["2 packs recorded", 24, null, 48, 4, 20, 50, "OPERATOR"],
         ["5 pieces recorded", 24, null, 5, 5, 15.41, 74, "OPERATOR"],
-        ["a pack of 12", 12, null, 12, 5, 15.83, 38, "OPERATOR"],
-        ["the pack set to 1", 24, 1, 24, 5, 15.42, 74, "OPERATOR"],
-        ["its lines named", 24, null, 24, 0, 15.42, 74, "OPERATOR"],
+        ["a pack of 12", 12, null, 12, 5, 25, 38, "OPERATOR"],
+        ["the pack set to 1", 24, 1, 24, 5, 25, 74, "OPERATOR"],
+        ["its lines named", 24, null, 24, 0, 25, 74, "OPERATOR"],
+        ["the 2 singles recorded", 24, null, 2, 4, 20, 96, "OPERATOR"],
+        ["the 2 singles recorded, lines named", 24, null, 2, 0, 15.42, 74, "OPERATOR"], // 25.00 asked
+        ["the 2 singles recorded, a driver", 24, null, 2, 0, 15.42, 74, "DRIVER"],
       ])(
         "no line named after a Record return, %s: all of it comes in, credited up to what is still billed",
         async (_, pack, to, first, qty, credit, back, role) => {
@@ -1057,17 +1076,21 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             ["old", { qty: 3 }],
             ["new", { qty: 2 }],
           ];
-          // Record return has credited the singles' bill, so their pieces are credited on the old line's
+          // 24 pieces are a pack; once the singles' bill is used up, their pieces are credited on the old line's
           expect(await through(w, qty ? [["", { qty }]] : named, role)).toEqual([credit, back]);
         },
       );
 
       it.each([
-        ["15.42 left on two bills", 15.42, () => onTwoBills()],
-        ["nothing left on one bill", 0, () => billedAfterClear(2)],
+        ["15.42 left for them on two bills", 15.42, 2, () => onTwoBills()],
+        ["nothing left on one bill", 0, 24, () => billedAfterClear(2)],
       ])(
         "a driver's return with %s: saved at that, as a credit memo or in cash",
-        async (_, left, sale) => {
+        async (_, left, first, sale) => {
+          const rest: Array<[string, object]> = [
+            ["old", { qty: 3 }],
+            ["new", { qty: 2 }],
+          ];
           for (const dto of [undefined, { method: "EXTERNAL_REFUND" as const }]) {
             const w = await sale();
             if (dto)
@@ -1076,8 +1099,8 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
                 await prisma.invoicePayment.create({ data: { ...cash, amount: bill.total } });
                 await prisma.invoice.update({ where: { id: bill.id }, data: { status: "PAID" } });
               }
-            await record(w, pcs(24));
-            expect(await through(w, [["", { qty: 5 }]], "DRIVER", dto)).toEqual([left, 74]);
+            await record(w, pcs(first));
+            expect(await through(w, rest, "DRIVER", dto)).toEqual([left, 74]);
           }
         },
       );

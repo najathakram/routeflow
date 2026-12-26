@@ -253,6 +253,7 @@ const takenOff = (l: CandidateInvoiceLine) =>
  * W-3008: a sale can hold a product in two sizes (the pack changed between its lines). A return that names no line takes the
  * oldest line whose pieces still cover it, each at its own size and price; if none does, the oldest first, then the next.
  * A box is a box of the line it comes off (`pieces` = the whole ask), and never comes off a line sold loose.
+ * Whole packs never do either, typed as pieces: 24 pieces of 4 singles and a pack of 24 are the pack.
  * Such a sale counts at its oldest line's size against the customer's other sales, so those still conflict as before.
  */
 export function returnLinesBySize(
@@ -269,9 +270,15 @@ export function returnLinesBySize(
   );
   const two = sales.filter((s) => resolveReturnPackFactor(packsOf(s), null).conflictingPacks);
   const ask = (unitsPerBox: number | null) => returnRequestPieces({ ...request, unitsPerBox });
+  const loose = (l: CandidateInvoiceLine) => (l.unitsPerBox ?? 0) <= 1;
+  const split = request.boxes != null || request.pieces != null;
+  let boxes = Math.trunc(Number((split ? request.boxes : request.qty) ?? 0));
   if (!two.length) {
     const pack = resolveReturnPackFactor(packsOf(own), livePack);
-    return { ...pack, lines: own, pieces: ask(pack.factor) };
+    const pieces = ask(pack.factor);
+    if ((split && boxes > 0) || pieces % (pack.factor || Infinity) === 0)
+      own.sort((a, b) => Number(loose(a)) - Number(loose(b)));
+    return { ...pack, lines: own, pieces };
   }
 
   const supply = remainingByKey.filter((r) => r.productId === productId);
@@ -280,9 +287,6 @@ export function returnLinesBySize(
       supply.find((r) => r.sourceOrderId === l.sourceOrderId)?.remainingPieces ?? 0,
       l.piecesQty - takenOff(l),
     );
-  const split = request.boxes != null || request.pieces != null;
-  let boxes = Math.trunc(Number((split ? request.boxes : request.qty) ?? 0));
-  const loose = (l: CandidateInvoiceLine) => (l.unitsPerBox ?? 0) <= 1;
   const rank = (l: CandidateInvoiceLine) =>
     boxes > 0 && loose(l) ? 0 : left(l) >= ask(l.unitsPerBox) ? 2 : 1;
   for (const sale of two) sale.sort((a, b) => Number(a.soldAt) - Number(b.soldAt));
