@@ -1902,7 +1902,7 @@ describeDb(
             return draftWriter(...a);
           }) as any),
           jest.spyOn(svc, "resyncOrderInvoicesForEdit").mockImplementation((async (...a: any[]) => {
-            await ask(a[1] ?? prisma.forTenant(), { resync: true });
+            await ask(a[2] ?? prisma.forTenant(), { resync: true });
             return resyncWriter(...a);
           }) as any),
         ];
