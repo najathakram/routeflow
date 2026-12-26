@@ -962,6 +962,12 @@ describeDb(
         120_000,
       );
 
+      it("10 delivered, 4 billed on purpose, invoice sent: a plain save bills no more", async () => {
+        const s = await seed({ invoice: "SENT", lines: [{ qty: 10, billed: 4, price: 5 }] });
+        for (let i = 0; i < 2; i++) expect(await save(s, orderNote())).toBe("saved");
+        expect([await total(s), await billed(s)]).toEqual([[20], ["4 of 10"]]);
+      }, 120_000);
+
       it("A short on purpose, C pending: the next save bills C and holds A", async () => {
         const s = await seed({ status: "CONFIRMED", on: false });
         await failed(s, await addC(s));
