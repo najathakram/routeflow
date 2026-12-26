@@ -174,11 +174,13 @@ export function judgeInvoiceRaise(
   preview = false,
   /** Given only by a real write (in its transaction): a Watch hit is recorded against it. A preview or pre-flight omits it. */
   entity?: CreditEntity,
+  /** W-3068: the tax put right that `raise` leaves out (`CreditFacts.leftOut`). */
+  leftOut = 0,
 ): Promise<unknown> {
   return judgeCreditAt(
     "invoice.raise",
     { db, check, logger, record: entity && !preview ? true : undefined },
-    { customerId, projectedTotal: raise, entity, preview },
+    { customerId, projectedTotal: raise, leftOut, entity, preview },
   );
 }
 
@@ -204,10 +206,15 @@ export async function assertIssuedRaiseCredit(
   record = false,
   /** The lines the save writes: a tax it only puts right is no raise (W-3068, `creditTotalOf`). */
   lines: readonly any[] = [],
+  /** W-3068: the tax a bulk run already put right on its other invoices: no part of this raise. */
+  righted = 0,
 ): Promise<void> {
   if (!check || inv.orderId || newTotal === undefined) return;
-  if (roundMoney(newTotal - Number(inv.total)) <= 0) return;
-  const raise = roundMoney((await creditTotalOf(tx, lines, newTotal)) - Number(inv.total));
+  const own = roundMoney(newTotal - Number(inv.total));
+  if (own <= 0) return;
+  const raise = roundMoney(
+    (await creditTotalOf(tx, lines, newTotal)) - righted - Number(inv.total),
+  );
   if (raise <= 0) return;
   await judgeInvoiceRaise(
     tx,
@@ -216,5 +223,6 @@ export async function assertIssuedRaiseCredit(
     raise,
     preview,
     record && inv.id ? { type: "Invoice", id: inv.id } : undefined,
+    roundMoney(own - raise),
   );
 }

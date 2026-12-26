@@ -472,6 +472,22 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       expect(await w.figures()).toMatchObject({ tax: 4.8, total: 76.8 });
     });
 
+    // The refusal names the balance the save would leave, not the lower one it is judged on [41.10, two of 24 to 12: 74.40].
+    it.each<[string, number, (w: World) => Promise<unknown>]>([
+      ["price 41.00", 43.4, (w) => w.edit({ unitPrice: 41, overrideReason: "x" })],
+      ["quantity 2", 76.8, (w) => w.edit({ qty: 2 })],
+      [
+        "another product at 5.00",
+        43.4,
+        async (w) => w.update({ items: [{ productId: (await w.newProduct(null, 5)).id, qty: 1 }] }),
+      ],
+    ])("limit 40, %s is refused at %d", async (_what, exposure, act) => {
+      const w = await at(40);
+      const refused = { response: { ...OVER.response, limit: 40, exposure } };
+      await expect(act(w)).rejects.toMatchObject(refused);
+      expect(await w.figures()).toMatchObject({ total: 38.4 });
+    });
+
     it("another product at 1.00: 39.40 [37.10]", async () => {
       const w = await at(38.75);
       const other = await w.newProduct(null, 1);

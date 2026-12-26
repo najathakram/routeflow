@@ -296,6 +296,8 @@ export interface CreditFacts {
   refusalTotal?: () => Promise<number>;
   /** W-3068: `projectedTotal` without the wrong tax the save puts right (`creditTotalOf`): what counts as a raise over `storedTotal`. */
   raisedTotal?: () => Promise<number>;
+  /** W-3068: what a caller took off `projectedTotal` as wrong tax the save puts right: not judged, but in the figure a person reads. */
+  leftOut?: number;
   excludeOrderId?: string | null;
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
@@ -347,19 +349,29 @@ export async function judgeCreditAt(
       );
       return "allow";
     }
-    const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-    const { storedTotal } = facts;
-    const raised = async () =>
-      storedTotal == null ||
-      roundMoney((await facts.raisedTotal?.()) ?? facts.projectedTotal) > roundMoney(storedTotal);
-    if (act === "refuse" && (await raised())) {
-      const over = facts.refusalTotal ? await overLimitAt(judge, await facts.refusalTotal()) : e;
-      if (over)
-        throw buildCreditRefusal(
-          { ...(over.getResponse() as { limit: number; exposure: number }), action: row.action },
-          creditFiguresVisible(facts.principal),
-        );
+    const { storedTotal, projectedTotal, leftOut = 0 } = facts;
+    // W-3068: a person reads the balance the save would leave: `more` = the tax put right that the judged total leaves out
+    const figures = async (over: ConflictException, judged: number, more: number) =>
+      (
+        (more > 0 && (await overLimitAt(judge, roundMoney(judged + more)))) ||
+        over
+      ).getResponse() as { limit: number; exposure: number };
+    if (act === "refuse") {
+      const raisedTotal = (await facts.raisedTotal?.()) ?? projectedTotal;
+      if (storedTotal == null || roundMoney(raisedTotal) > roundMoney(storedTotal)) {
+        const judged = (await facts.refusalTotal?.()) ?? projectedTotal;
+        const over = facts.refusalTotal ? await overLimitAt(judge, judged) : e;
+        if (over)
+          throw buildCreditRefusal(
+            {
+              ...(await figures(over, judged, leftOut + projectedTotal - raisedTotal)),
+              action: row.action,
+            },
+            creditFiguresVisible(facts.principal),
+          );
+      }
     }
+    const { limit, exposure } = await figures(e, projectedTotal, leftOut);
     if (facts.preview) return "watch"; // a read-only look: no line, no block, no record
     const hit: CreditWatchHit = {
       site,

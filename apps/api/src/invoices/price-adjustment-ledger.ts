@@ -734,14 +734,18 @@ export async function assertBulkRaiseCredit(
 ): Promise<void> {
   if (!creditCheck) return;
   let raise = 0;
+  let total = 0;
   let customerId: string | undefined;
   for (const { inv } of plans) {
     const own = creditRaiseOf(inv, projected.get(inv.id));
+    total += own;
     raise += Math.max(0, own - (righted?.get(inv.id) ?? 0));
     if (own > 0) customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
+  if (raise <= 0 || !customerId) return;
+  const leftOut = roundMoney(total - raise); // in the figure a person reads, not in what is judged
+  await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview, undefined, leftOut);
 }
 
 /**
@@ -1085,8 +1089,16 @@ export async function commitPriceAdjustment(args: {
   // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
   if (creditCheck && inv.status !== InvoiceStatus.DRAFT) {
     const { run = { righted: 0 } } = args;
-    const owed = total - run.righted;
-    await assertIssuedRaiseCredit(tx, inv, creditCheck, owed, false, true, updatedItems);
+    await assertIssuedRaiseCredit(
+      tx,
+      inv,
+      creditCheck,
+      total,
+      false,
+      true,
+      updatedItems,
+      run.righted,
+    );
     run.righted += total - (await creditTotalOf(tx, updatedItems, total));
   }
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
