@@ -38,7 +38,7 @@ const invoice = (over: Record<string, unknown> = {}, levy = 0) => ({
       unitPrice: 10,
       subtotal: 100,
       categoryTaxAmount: levy,
-      trackedCategory: levy ? { id: "c1", name: "CRV", taxType: "DEPOSIT" } : null,
+      trackedCategory: levy ? { id: "c1", name: "CRV", taxType: "DEPOSIT_PER_CONTAINER" } : null,
     },
   ],
   ...over,
@@ -66,7 +66,7 @@ describe("W-3270 the invoice email adds up", () => {
       2,
       [
         ["Tax", 8],
-        [expect.stringContaining("CRV"), 2],
+        ["CRV deposit", 2],
         ["Discount", -5],
         ["Shipping", 7.5],
       ],
@@ -81,6 +81,25 @@ describe("W-3270 the invoice email adds up", () => {
       expect(out.html).toContain(`>${label}</td>`);
       expect(out.html).toContain(`>${amount < 0 ? "-" : ""}$${Math.abs(amount).toFixed(2)}</td>`);
     }
+  });
+
+  it("names two levies in the order the lines print, as the PDF does", () => {
+    const line = (position: number, name: string) => ({
+      position,
+      description: name,
+      qty: 1,
+      unitPrice: 50,
+      subtotal: 50,
+      categoryTaxAmount: 1,
+      trackedCategory: { id: name, name, taxType: "DEPOSIT_PER_CONTAINER" },
+    });
+    const items = [line(1, "Glass"), line(0, "CRV")]; // stored the other way round
+    const out = render(invoice({ items, taxAmount: 2, total: 102 }));
+    expect(totals(out.text).map(([label]) => label)).toEqual([
+      "CRV deposit",
+      "Glass deposit",
+      "Balance Due",
+    ]);
   });
 
   it("a partly paid invoice: products + rows - paid = balance", () => {

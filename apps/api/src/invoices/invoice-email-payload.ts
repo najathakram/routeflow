@@ -44,7 +44,7 @@ export function emailPaidBasis(inv: { total: unknown; payments?: any[] | null })
  * box. A zero line is left out, and with none the payload carries no key.
  */
 function emailChargeRows(inv: any) {
-  const split = invoiceTaxSplit(inv.taxAmount, inv.items ?? []);
+  const split = invoiceTaxSplit(inv.taxAmount, invoiceLinesInOrder<any>(inv.items ?? []));
   const chargeRows = [
     { label: "Tax", amount: split.tax },
     ...split.charges.map(({ label, amount }) => ({ label, amount })),
