@@ -285,6 +285,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
     await tap(user, "Make it $12.00 too");
+    await waitFor(() => expect(scanBox()).toHaveFocus()); // the first press's own cursor move
     await press(user, /^Undo/, key);
     expect(values()).toEqual(["12.00", "12.50"]);
     await wedge(user);
@@ -354,7 +355,10 @@ describe("W-3138 New sale: one price for all flavors", () => {
     const user = await open();
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
-    if (name.source.includes("Undo")) await tap(user, "Make it $12.00 too");
+    if (name.source.includes("Undo")) {
+      await tap(user, "Make it $12.00 too");
+      await waitFor(() => expect(scanBox()).toHaveFocus()); // the first press's own cursor move
+    }
     await leftover(user, name);
     const before = inputs();
     await user.keyboard("{Enter}");
