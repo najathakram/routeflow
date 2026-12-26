@@ -523,6 +523,70 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  describe("billed while the pack was empty, then a pack of 12: the bill's own pieces come back for its own money", () => {
+    const pcs = (pieces: number) => ({ boxes: 0, pieces });
+    /** 4 packs of 24 for 20.00, the pack cleared, 2 singles for 10.00; no tax. */
+    async function sold(reading = "piece", empty: number | null = null) {
+      const w = await worlds.world({ ...B, price: 5 });
+      const none = { trackedCategoryId: null };
+      await w.p.product.update({ where: { id: w.product.id }, data: none });
+      const bare = { trackedCategoryId: null, categoryTaxType: null, categoryTaxRate: null };
+      await w.pending(0, 4, bare);
+      await w.setPack(empty, "piece");
+      await w.pending(0, 2, bare);
+      await w.merge();
+      await w.deliver();
+      await w.send();
+      const { items, total } = await w.invoice();
+      expect([Number(total), items.map((i) => i.unitsPerBox)]).toEqual([30, [empty, empty]]);
+      await w.setPack(12, reading);
+      return w;
+    }
+
+    it.each([
+      ["piece", 98, null],
+      ["piece", 98, 1],
+      ["box", 1176, null],
+    ])(
+      "%s: all %i pieces 30.00 [68.33], and no more, emptied to %s",
+      async (reading, all, empty) => {
+        const w = await sold(reading, empty);
+        expect(await w.takeBack(pcs(all))).toEqual({ credit: 30, shelf: all });
+        await expect(w.takeBack(pcs(1))).rejects.toThrow();
+      },
+    );
+
+    it.each([
+      [1, 5],
+      [2, 10],
+    ])("%i of its own boxes: %f [32.50, 37.50], then the rest", async (boxes, credit) => {
+      const w = await sold();
+      expect(await w.takeBack({ boxes, pieces: 0 })).toEqual({ credit, shelf: 24 * boxes });
+      expect(await w.takeBack(pcs(98 - 24 * boxes))).toMatchObject({ credit: 30 - credit });
+    });
+
+    it("one came back while it was empty: the rest is the other 25.00", async () => {
+      const w = await sold();
+      await w.setPack(null, "piece");
+      expect(await w.takeBack(pcs(1))).toEqual({ credit: 5, shelf: 1 }); // as on master
+      await w.setPack(12, "piece");
+      expect(await w.takeBack(pcs(97))).toEqual({ credit: 25, shelf: 97 });
+    });
+
+    it("sold as singles, never a pack before: 5.00 each, two in all", async () => {
+      const w = await worlds.world({ ...A, to: 12, reading: "piece" });
+      const none = { trackedCategoryId: null };
+      await w.p.product.update({ where: { id: w.product.id }, data: none });
+      await w.sent(2);
+      const { id } = (await w.invoice()).items[0];
+      await w.p.invoiceItem.update({ where: { id }, data: { unitsPerBox: null } });
+      expect(await w.takeBack(pcs(1))).toEqual({ credit: 5, shelf: 1 });
+      await w.repack();
+      expect(await w.takeBack(pcs(1))).toEqual({ credit: 5, shelf: 1 });
+      await expect(w.takeBack(pcs(1))).rejects.toThrow();
+    });
+  });
+
   it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
     const w = await worlds.world({ ...B, to: 12, reading: "piece" });
     await w.invoiceAlone();
