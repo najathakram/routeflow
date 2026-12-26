@@ -3449,7 +3449,7 @@ export class InvoicesService {
       await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
-      await giveBackTaken(tx, inv, this); // W-2938
+      const invoicesRestated = await giveBackTaken(tx, inv, this); // W-2938
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);
@@ -3467,7 +3467,7 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
-      return { ...restored, amendedPeriod };
+      return { ...restored, amendedPeriod, invoicesRestated };
     });
   }
 

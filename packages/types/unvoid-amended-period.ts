@@ -5,6 +5,8 @@
  * toast adds one line saying so. Web and mobile both build the line here.
  */
 
+import type { InvoiceRestated } from "./api/order-edit-invoice-out-of-step";
+
 /** A filed (GENERATED or LOCKED) regulated filing period, as the API returns it. */
 export interface FiledPeriod {
   periodKey: string; // "YYYY-MM"
@@ -15,6 +17,8 @@ export interface FiledPeriod {
 /** POST /invoices/:id/unvoid: the restored DRAFT invoice plus the filed month of the void it undid. */
 export interface UnvoidInvoiceResult {
   amendedPeriod?: FiledPeriod | null;
+  /** W-2938: the open drafts that gave the restored goods back. */
+  invoicesRestated?: InvoiceRestated[];
 }
 
 const monthLabel = (year: number, monthIndex: number): string =>

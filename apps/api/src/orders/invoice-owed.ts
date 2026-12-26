@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import type { InvoiceRestated } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import { countStanding } from "../invoices/resync-plan";
@@ -210,13 +211,14 @@ const VOIDED = "VoidedInvoice";
 /**
  * W-2938: before an invoice is un-voided. A save made while it was void billed its goods on the order's other draft;
  * that draft gives them back first, so no unit ends up on both. The rebuild leaves alone whatever it may not rewrite.
+ * Returns the drafts whose total it changed, for the un-void's notice.
  */
 export async function giveBackTaken(
   tx: OwedTx,
   { id: invoiceId, orderId }: { id: string; orderId?: string | null },
   invoices: { reconcileOrderDraftInvoice(orderId: string, opts: object): Promise<unknown> },
-): Promise<void> {
-  if (!orderId) return;
+): Promise<InvoiceRestated[]> {
+  if (!orderId) return [];
   const rows = await tx.auditLog.findMany({
     where: { entityType: VOIDED, entityId: invoiceId, action: AUDIT_ACTIONS.ORDER_INVOICE_OWED },
     select: { meta: true },
@@ -226,19 +228,38 @@ export async function giveBackTaken(
       r.meta as unknown as { at: string; lines: Array<{ id: string; was: number; n: number }> },
   );
   const last = voids.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
-  if (!last) return;
+  if (!last) return [];
+  // an invoice made since the void is a person's own billing of the goods: nothing is taken from anyone
+  const since = { orderId, status: { not: "VOID" as const }, createdAt: { gt: new Date(last.at) } };
+  if (await tx.invoice.count({ where: since })) return [];
   const lines = await linesNow(tx, orderId);
   const held = new Map(heldShortCounts(lines));
   let taken = false;
   for (const t of last.lines) {
     const count = Number(lines.find((l) => l.id === t.id)?.invoicedQty ?? 0);
-    // nothing took it over, or all of it is billed: then the un-void is refused as always
-    const room = Number(lines.find((l) => l.id === t.id)?.qty ?? 0) - count;
-    if (count < t.was - QTY_EPSILON || room < t.n - QTY_EPSILON) continue;
+    if (count < t.was - QTY_EPSILON) continue; // nothing took it over
     held.set(t.id, count - t.n);
     taken = true;
   }
-  if (taken) await invoices.reconcileOrderDraftInvoice(orderId, { basis: "order", tx, held });
+  if (!taken) return [];
+  const drafts = () =>
+    tx.invoice.findMany({
+      where: { orderId, status: "DRAFT" },
+      select: { id: true, invoiceNumber: true, total: true },
+    });
+  const was = await drafts();
+  await invoices.reconcileOrderDraftInvoice(orderId, { basis: "order", tx, held });
+  const now = new Map((await drafts()).map((i) => [i.id, Number(i.total)]));
+  return was
+    .map((i) => ({
+      invoiceId: i.id,
+      invoiceNumber: i.invoiceNumber,
+      fromStatus: "DRAFT",
+      toStatus: "DRAFT",
+      totalBefore: Number(i.total),
+      totalAfter: now.get(i.id) ?? 0,
+    }))
+    .filter((r) => r.totalBefore !== r.totalAfter);
 }
 
 async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void> {

@@ -2570,11 +2570,18 @@ export default function InvoiceDetailPage() {
               onSuccess: (res: UnvoidInvoiceResult | undefined) => {
                 setIsUnvoidOpen(false);
                 // SA-839 §3: one more line when the void sat in an already-filed month.
-                const note = unvoidAmendedPeriodNote(res?.amendedPeriod);
+                // W-2938: and the drafts that gave these goods back are named
+                const said = [
+                  ...(res?.invoicesRestated ?? []).map(
+                    (r) =>
+                      `${r.invoiceNumber ?? "A draft invoice"} changed from ${fmt(r.totalBefore)} to ${fmt(r.totalAfter)}.`,
+                  ),
+                  unvoidAmendedPeriodNote(res?.amendedPeriod),
+                ].filter(Boolean);
                 toast({
                   title: "Invoice unvoided — now a draft",
                   variant: "success",
-                  ...(note ? { description: note } : {}),
+                  ...(said.length ? { description: said.join(" ") } : {}),
                 });
               },
               onError: (e: any) => {

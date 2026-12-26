@@ -1509,15 +1509,14 @@ describeDb(
           await stays(s, [145]);
         }, 120_000);
 
-        it("a failed step, C billed by hand and voided: 155.00; the voided one can't bill C twice", async () => {
+        it("a failed step, C billed by hand and voided: 155.00; un-voided, C is billed once", async () => {
           const s = await seed(full);
           await failed(s, { items: [{ id: s.b.id, qty: 3 }, ...(await addC(s)).items] });
           const own = await byHand(s);
           await voided(s, own);
           await stays(s, [155]); // was 130
-          await unvoided(s, own).catch(() => undefined);
-          expect((await total(s)).reduce((n, x) => n + x, 0)).toBe(155);
-          await stays(s, [155]);
+          await unvoided(s, own); // the draft gives C back first
+          await stays(s, [135, 20]);
         }, 120_000);
 
         it("a failed step, C billed by hand, voided and unvoided: C once", async () => {
@@ -1575,6 +1574,38 @@ describeDb(
             where: { orderItemId: c.id, invoice: { status: { not: "VOID" } } },
           });
           expect(rows.map((r) => Number(r.qty))).toEqual([1, 1]);
+        }, 120_000);
+
+        /** C 1 of 4 billed, B raised, the other 3 of C billed by hand and that invoice voided. */
+        const handVoided = async () => {
+          const s = await seed({ ...draft, lines: [A, B, { qty: 4, billed: 1, price: 6 }] });
+          expect(await save(s, otherQty(s))).toBe("saved");
+          const hand = await byHand(s, [{ orderItemId: s.rows[2].id, qty: 3 }]);
+          const before = await total(s);
+          await voided(s, hand);
+          return { s, hand, before };
+        };
+        const unvoid = (s: Seeded, id: string) =>
+          h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.unvoidInvoice(id, s.principal("TENANT_ADMIN") as any),
+          );
+
+        it("the draft took all of the voided goods: un-void takes them back", async () => {
+          const { s, hand, before } = await handVoided();
+          expect(await save(s, orderNote())).toBe("saved");
+          const { invoicesRestated } = await unvoid(s, hand);
+          expect(invoicesRestated).toMatchObject([{ fromStatus: "DRAFT" }]); // the toast names it
+          await notes(s, before);
+        }, 120_000);
+
+        it("a person billed the voided goods again: un-void is refused as before", async () => {
+          const { s, hand } = await handVoided();
+          await byHand(s, [{ orderItemId: s.rows[2].id, qty: 3 }]);
+          const before = await total(s);
+          await expect(unvoid(s, hand)).rejects.toMatchObject({
+            response: { code: "ORDER_BILLING_CHANGED" },
+          });
+          expect(await total(s)).toEqual(before);
         }, 120_000);
 
         it("billed short, edited, then the rest split onto a second invoice: every save is taken", async () => {
