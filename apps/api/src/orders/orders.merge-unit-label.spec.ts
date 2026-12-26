@@ -134,6 +134,7 @@ function fakeOrdersService() {
     findOrderIdByIdempotencyKey: jest.fn().mockResolvedValue(null),
     liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
     liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+    prisma: { forTenant: () => ({ auditLog: { findMany: async () => [] } }) }, // W-3008: no pack change
     updateOrderItems: jest.fn().mockResolvedValue(undefined),
     recordIdempotencyKey: jest.fn().mockResolvedValue(undefined),
     // Post-commit sweep, unrelated to this bug — always reached on a non-replayed merge.

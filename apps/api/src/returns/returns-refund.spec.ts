@@ -585,9 +585,10 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
     expect(dto.invoiceId).toBe("inv-2"); // the VOID invoice is never a credit source
   });
 
-  it("REG-B53 two non-VOID invoices are capped by headroom", async () => {
+  it("REG-B53 two non-VOID invoices are capped by headroom: the refund pays what is left (W-3008)", async () => {
     // Two $50 invoices ($100 billed) already have $90 of non-VOID credit notes against
     // them, leaving only $10 of headroom — this return's $20 (2 × $10/unit) exceeds it.
+    // The goods are in, so the $10 is paid (it was refused before W-3008).
     prisma.return.findUnique.mockResolvedValue({
       id: "ret-53c",
       returnNumber: "RET-2026-055",
@@ -629,9 +630,9 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
     creditNotesCreate.mockResolvedValue({ id: "cn-53c", creditNoteNumber: "CN-2026-0055" });
     prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 90 } });
 
-    await expect(service.processRefund("ret-53c")).rejects.toBeInstanceOf(BadRequestException);
-    expect(creditNotesCreate).not.toHaveBeenCalled();
-    // The refusal must come from a HEADROOM computation, not from a blanket "2+ invoices
+    await service.processRefund("ret-53c");
+    expect(creditNotesCreate.mock.calls.map(([dto]) => dto.amount)).toEqual([10]);
+    // The cap must come from a HEADROOM computation, not from a blanket "2+ invoices
     // are unsupported" bail-out: the sibling case above (same shape, aggregate _sum 0)
     // mints against inv-2, so the aggregate is what discriminates the two. (The exact
     // where-clause of the headroom query is not pinned here — the ruling does not fix
@@ -703,12 +704,10 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
     expect(prisma.return.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it("G-M4 (SA-1051): a refund larger than the SOURCE invoice's own room refuses BEFORE the claim, naming that invoice", async () => {
-    // Order-wide headroom is not the ceiling create() enforces: the credit is minted against the SOURCE invoice (the one the
-    // fill touched last), and credit-notes.create() caps on THAT invoice alone. Invoice A (older) $900 already carries $600 of
-    // notes (room $300); invoice B $600. The $500 refund fills A, clears the order-wide headroom ($1500 - $600), but not A's own
-    // room, so create() would throw AFTER the RECEIVED→REFUNDED claim had committed. Refused here, naming A by its number.
-    (prisma.return.findUnique as unknown as jest.Mock).mockImplementation(async (args: any) => ({
+  it("G-M4 (W-3008): with 2+ invoices the order's room holds the refund, not the SOURCE invoice's own", async () => {
+    // Invoice A (older) $900 already carries $600 of notes (own room $300); invoice B $600. The $500 refund fits the order
+    // ($1500 - $600), so it is one memo; create() checks the same order-wide room for a pooled refund.
+    prisma.return.findUnique.mockResolvedValue({
       id: "ret-53h",
       returnNumber: "RET-2026-059",
       status: "RECEIVED",
@@ -717,7 +716,7 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
       order: {
         id: "ord-53h",
         orderNumber: "ORD-059",
-        invoices: invoicesAsSelected(args, [
+        invoices: [
           {
             id: "inv-a",
             invoiceNumber: "INV-059A",
@@ -738,23 +737,18 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
             createdAt: new Date("2026-02-01"),
             items: [{ productId: "p1", qty: 6, subtotal: 600 }],
           },
-        ]),
+        ],
         lineItems: [{ productId: "p1", qty: 15, unitPrice: 100, subtotal: 1500 }],
       },
-    }));
+    });
     prisma.return.updateMany.mockResolvedValue({ count: 1 });
     prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 600 } });
     creditNotesCreate.mockResolvedValue({ id: "cn-53h", creditNoteNumber: "CN-2026-0059" });
 
-    const err = await service.processRefund("ret-53h").catch((e: any) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    // Names the SOURCE invoice — by its human number, not the row id.
-    expect(err.message).toContain("INV-059A");
-    expect(err.message).not.toContain("INV-059B");
-    expect(err.message).not.toContain("inv-a");
-    // Refused BEFORE the claim: no status write, no mint, no compensation churn.
-    expect(prisma.return.updateMany).not.toHaveBeenCalled();
-    expect(creditNotesCreate).not.toHaveBeenCalled();
+    await service.processRefund("ret-53h");
+    expect(creditNotesCreate).toHaveBeenCalledTimes(1);
+    expect(creditNotesCreate.mock.calls[0][0]).toMatchObject({ amount: 500 });
+    expect(prisma.return.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it("REG-B53 a SINGLE creditable invoice is capped by its OWN remaining room too", async () => {

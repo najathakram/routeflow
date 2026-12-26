@@ -37,6 +37,7 @@ jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: { data: [] 
 jest.mock("./RefundSlipAction", () => ({ RefundSlipAction: () => null }));
 let mockSection: { onStateChange: (s: unknown) => void; waitingFor?: string } | undefined;
 jest.mock("./InlineReturnSection", () => ({
+  ...jest.requireActual("./InlineReturnSection"),
   InlineReturnSection: (p: {
     onStateChange: (s: unknown) => void;
     waitingFor?: string;
@@ -84,7 +85,7 @@ describe("the picker (W-2861)", () => {
 });
 
 describe("the result line (W-2861)", () => {
-  async function record(memo: Record<string, unknown> | undefined) {
+  async function record(memo: Record<string, unknown> | undefined, saved = {}) {
     mockMemo = memo;
     open();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "order-1" } });
@@ -105,9 +106,17 @@ describe("the result line (W-2861)", () => {
         creditNoteId: "cn-1",
         refundAmount: "25.00",
         items: [],
+        ...saved,
       }),
     );
   }
+
+  it("a credit memo made while the form was open (W-3008): the save's amount, and what was credited before", async () => {
+    const memo = { amount: 20, amountUsed: 0, status: "ISSUED" };
+    await record(memo, { refundAmount: "20.00", alreadyCredited: 5 }); // the form said 25.00
+    expect(screen.getByRole("status")).toHaveTextContent("$20.00 given as store credit."); // not 25.00
+    expect(screen.getByText("$5.00 was already credited, so it isn't given again.")).toBeVisible();
+  });
 
   it("says what came off invoices, and store credit only for what is left", async () => {
     await record({ amount: 25, amountUsed: 20, status: "ISSUED" });
@@ -124,5 +133,6 @@ describe("the result line (W-2861)", () => {
   it("nothing came off: store credit, as before", async () => {
     await record({ amount: 25, amountUsed: 0, status: "ISSUED" });
     expect(screen.getByRole("status")).toHaveTextContent("$25.00 given as store credit.");
+    expect(screen.queryByText(/already credited/)).toBeNull();
   });
 });

@@ -5,8 +5,10 @@ import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { resetMarkers } from "../orders/backorder-marker-writes";
 import { linePositionAllocator } from "../orders/line-position";
+import { markBilledPackToday } from "../orders/live-pack-map";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
+import { ownPacksOf } from "../products/pack-history";
 import { settleBackSyncStock } from "./backsync-stock-settle";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 import {
@@ -74,6 +76,7 @@ export async function recomputeOrderFromInvoices(
 
   const tenantId = host.prisma.getTenantId();
   // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
+  await markBilledPackToday(db, order.lineItems); // W-3008
   const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
     order.lineItems as any[],
     invoices as any[],
@@ -103,6 +106,7 @@ export async function recomputeOrderFromInvoices(
   }
 
   const revive = await takenOffLinesToRevive(db, order as any, byTarget); // W-3158
+  const ownPacks = await ownPacksOf(db, order.lineItems as any[]); // W-3008
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of byTarget) {
@@ -115,7 +119,9 @@ export async function recomputeOrderFromInvoices(
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
-    const shape = orderLineShape(back ? undefined : existing, agg);
+    // W-3158: a brought-back line is shaped as a new one. W-3008: an order line keeps the size it was sold in.
+    const ownPack = ownPacks.get(agg.line);
+    const shape = orderLineShape(back ? undefined : existing, { ...agg, ownPack });
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (!orderLineUnchanged(existing, shape, agg)) {

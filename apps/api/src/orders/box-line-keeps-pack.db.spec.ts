@@ -760,7 +760,8 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         await w.repack(x, pack, 2.5);
         await w.atStop(x, at(5));
         expect(await w.read(x)).toEqual(["1 @60 STANDARD =60", "6 @60 STANDARD =360"]);
-        await w.atStop(x, at(24)); // whole boxes of the stored 24 stay a count too, as on master
+        // whole boxes of the stored 24 stay a count too: with the pack emptied as on master, at 1 master read them as one box
+        await w.atStop(x, at(24));
         expect((await w.read(x))[1]).toBe("30 @60 STANDARD =1800");
       },
     );

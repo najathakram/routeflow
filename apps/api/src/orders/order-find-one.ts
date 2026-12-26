@@ -27,6 +27,7 @@ import { attachInvoiceStages } from "./order-invoice-stage";
 import { HANDOVER_SOLD_BY_SELECT, seesHandOverStamp, stampHandedOverBy } from "./handover-stamp";
 import { EDIT_REVISIONS } from "./order-ship-state";
 import { tenantSafeParentView } from "../products/product-parent";
+import { markOwnPack } from "../products/pack-history";
 import * as rGate from "./order-restriction-gate";
 import * as flags from "./offline/review-flags";
 import * as carrierGuard from "./order-carrier-guard";
@@ -180,6 +181,12 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   ); // W-1995 (staff only): each invoice's dueDate, balanceDue, isOverdue
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
+  if (user.role !== UserRole.CUSTOMER) {
+    // W-3008: `ownPack` on a plain line sold before its product's pack changed, so the page shows the size it was sold in
+    const lines = order.lineItems ?? [];
+    const livePacks = new Map(lines.map((l) => [l.productId as string, l.product?.unitsPerBox]));
+    await markOwnPack(self.prisma.forTenant(), lines, livePacks);
+  }
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
 
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here

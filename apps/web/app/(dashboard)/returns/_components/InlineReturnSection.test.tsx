@@ -154,6 +154,16 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     expect(quoteMutate).not.toHaveBeenCalled();
   });
 
+  it("goods credited before (W-3008): the Total is what is left, and the form says why", async () => {
+    renderSection();
+    await addProductAndQuote("10");
+    resolveNextQuote({ ...quoteResponse([chunk()]), alreadyCredited: 5 });
+    await screen.findByText(/from an earlier order/i);
+    expect(screen.getByTestId("return-summary")).toHaveTextContent(
+      "$5.00 was already credited, so it isn't given again.",
+    );
+  });
+
   it("adding a product, entering qty + reason, quotes by itself, shows covered chunks and forwards state", async () => {
     const states = renderSection();
     await addProductAndQuote("10");
@@ -164,6 +174,7 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     resolveNextQuote(quoteResponse([chunk()]));
     await screen.findByText(/from an earlier order/i);
     expect(screen.getByText("Net $20.00")).toBeInTheDocument();
+    expect(screen.queryByText(/already credited/)).toBeNull();
     // subtotal + tax, as the summary's Total and as the line's own credit
     expect(within(screen.getByTestId("return-summary")).getByText("$22.00")).toBeInTheDocument();
     expect(screen.getByTestId("return-line-summary-prod-1")).toHaveTextContent("Credit $22.00");

@@ -14,9 +14,9 @@
  *   AC-5  $10 + $20 at 8.25% (invoice 32.48): the whole sale is captured at 32.48 (guard, unchanged)
  *   AC-6  line 1 stored at the OLD price (7.04): line 2 prices at 2.70 and passes, the total is 9.74
  *   AC-7  RR-6 still exact on one line: a $5 lump on $20 refuses the 4th piece (guard, in the sibling spec)
- *   AC-8  a $5 lump on the taxed sale: the whole sale is refused naming the room left, line 2 alone passes;
- *         a $3 lump refuses line 1 alone (6.74 left)
- *   AC-9  one product on two source orders: the older order's room is what refuses
+ *   AC-8  a $5 lump on the taxed sale: the whole sale credits the room left (W-3008), a lump of all of it refuses;
+ *         after a $3 lump line 1 alone credits 6.74
+ *   AC-9  one product on two source orders: only the older order's part is cut
  *   AC-10 slices of one taxed line (7 pieces, and 2 boxes of 6) add up to the line's charge, then the sale
  *   AC-11 a lump on a line with a levy: the room counts the levy
  *   AC-12 a typed price below the default: the bound passes and the rest of the sale still fits
@@ -396,20 +396,26 @@ describeDb("SA-1091 A-1: inline returns priced as charged — real Postgres", ()
     expect(await credited(s)).toBe(9.74);
   }, 90_000);
 
-  it("AC-8 (guard): a $5 lump on the taxed sale — the whole sale is refused with the room left, line 2 alone (2.71) passes", async () => {
+  it("AC-8 (guard): a $5 lump on the taxed sale — the whole sale, or line 2 (2.71) then line 1, credits the 4.74 left (W-3008); a lump of all of it refuses", async () => {
     const s = await seed("ac8", nine74);
     ok(await lump(s, 5));
-    const whole = await capture(s, [0, 1], "REFUND");
+    ok(await capture(s, [0, 1], "REFUND"));
+    expect(await credited(s)).toBe(4.74);
+    const twice = await seed("ac8t", nine74);
+    ok(await lump(twice, 5));
+    ok(await capture(twice, [1], "REFUND"));
+    expect(await credited(twice)).toBe(2.71);
+    ok(await capture(twice, [0], "REFUND"));
+    expect(await credited(twice)).toBe(4.74);
+    const all = await seed("ac8a", nine74);
+    ok(await lump(all, 9.74));
+    const whole = await capture(all, [0, 1], "REFUND");
     expect(whole.ok).toBe(false);
     if (!whole.ok) {
       expect(status(whole.error)).toBe(409);
       expect(body(whole.error).code).toBe(API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM);
-      expect(body(whole.error)).toMatchObject({ orderBound: true, remaining: 4.74 });
+      expect(body(whole.error)).toMatchObject({ orderBound: true, remaining: 0 });
     }
-    ok(await capture(s, [1], "REFUND"));
-    const line1 = await capture(s, [0], "REFUND");
-    expect(line1.ok).toBe(false);
-    if (!line1.ok) expect(body(line1.error)).toMatchObject({ orderBound: true, remaining: 2.03 });
   }, 120_000);
 
   // ─── the rows the #4127 delta reads asked for: each kills a named mutant (see the PR body) ───
@@ -475,18 +481,14 @@ describeDb("SA-1091 A-1: inline returns priced as charged — real Postgres", ()
     tax: 0.74,
   };
 
-  it("AC-8 ($3): a $3 lump on the taxed sale — line 1 alone is refused with 6.74 left (kills: the capture's gross forgets tax)", async () => {
+  it("AC-8 ($3): a $3 lump on the taxed sale — line 1 alone (7.03) credits the 6.74 left (kills: the capture's gross forgets tax)", async () => {
     const s = await seed("ac8b", nine74);
     ok(await lump(s, 3));
-    const r = await capture(s, [0], "REFUND");
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(status(r.error)).toBe(409);
-      expect(body(r.error)).toMatchObject({ orderBound: true, remaining: 6.74 });
-    }
+    ok(await capture(s, [0], "REFUND"));
+    expect(await credited(s)).toBe(6.74);
   }, 120_000);
 
-  it("AC-9: one product on two source orders — the older $10 order has $1 room, the newer $100 order plenty: refused on the older, with 1 (kills: all source orders lumped under one key)", async () => {
+  it("AC-9: one product on two source orders — the older $10 order has $1 room, the newer $100 order plenty: the older gives its 1, the newer its 10 (kills: all source orders lumped under one key)", async () => {
     const s = await seed("ac9", { lines: [{ price: 10 }], tax: 0 });
     ok(await lump(s, 9)); // the older order keeps $1
     const o2 = await prisma.order.create({
@@ -563,8 +565,8 @@ describeDb("SA-1091 A-1: inline returns priced as charged — real Postgres", ()
     });
     // 2 pieces: $20 against the older order's $1 room. Lumped under one key it would be $20 against $101 and pass.
     const r = await pieces(s, [[0, 2]]);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(body(r.error)).toMatchObject({ orderBound: true, remaining: 1 });
+    ok(r);
+    expect(await credited(s)).toBe(11); // 1 of the older, 10 of the newer
   }, 120_000);
 
   it("AC-10 (7 pieces): 3 then 4 of one taxed line prices 3.02 then 7.03, then line 2 completes the sale at 9.74", async () => {
@@ -592,16 +594,15 @@ describeDb("SA-1091 A-1: inline returns priced as charged — real Postgres", ()
     expect(await credited(s)).toBe(9.74);
   }, 120_000);
 
-  it("AC-11: a $1 lump on a $10 line with a $2 levy — refused with 11 left (kills: the capture's gross forgets the levy)", async () => {
+  it("AC-11: a $1 lump on a $10 line with a $2 levy — credits the 11 left (kills: the capture's gross forgets the levy)", async () => {
     const s = await seed("ac11", { lines: [{ price: 10 }], tax: 2 });
     await prisma.invoiceItem.update({
       where: { id: s.itemIds[0] },
       data: { categoryTaxAmount: 2 } as any,
     });
     ok(await lump(s, 1));
-    const r = await capture(s, [0], "REFUND");
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(body(r.error)).toMatchObject({ orderBound: true, remaining: 11 });
+    ok(await capture(s, [0], "REFUND"));
+    expect(await credited(s)).toBe(11);
   }, 120_000);
 
   it("AC-12: a typed price below the default on a taxed line — the bound passes and the rest of the sale still fits (5.41, then 8.12)", async () => {

@@ -1038,7 +1038,8 @@ describe("ProductsService", () => {
         await service.update("prod-1", { unit: "Box", unitsPerBox: 24 } as any, {
           packPrecondition: "internal",
         });
-        expect(lockCalls(exec).calls).toHaveLength(2);
+        // the two units locks, then the product's stock lock (two statements): W-3008 reads the pack it replaces under it
+        expect(lockCalls(exec).calls).toHaveLength(4);
         expect(prisma.product.update).toHaveBeenCalled();
       });
 

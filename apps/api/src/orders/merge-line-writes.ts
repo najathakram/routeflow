@@ -52,6 +52,9 @@ export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
   backorderedPieces?: unknown;
   /** SA ruling (#3418): the line's author marker; a loser's is RESOLVED first (`loserLinesOf`). Unset = BUYER. */
   authorChannel?: string | null;
+  createdAt?: Date | string | null;
+  /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
+  ownPack?: number;
   /** W-1187: a LOSER line's rank in the sequence the merge appends in (`loserLineRanks`); unset on a winner line. */
   appendRank?: number;
 }
@@ -96,11 +99,13 @@ export interface MergeLineWriteData extends OverrideStamp {
   backorderedPieces?: number;
   /** SA ruling (#3418): the folded line's OWN author: STAFF only when every folded contribution was STAFF. */
   authorChannel: OrderItemAuthorChannel;
+  /** W-3008: the oldest date of the folded lines: what sizes a plain line (products/pack-history.ts). */
+  createdAt?: Date;
 }
 
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
-  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal"
+  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal" | "createdAt"
 > & {
   promoFreeUnits?: number | null;
   backorderedPieces?: number;
@@ -109,7 +114,8 @@ type MergeLineUpdateData = Pick<
 
 export type MergeLineWrite =
   | { kind: "update"; lineId: string; data: MergeLineUpdateData }
-  | { kind: "create"; data: MergeLineWriteData };
+  /** W-3008: `ownPack` is the created line's size when it is not today's pack; read by the free goods step, never stored. */
+  | { kind: "create"; data: MergeLineWriteData; ownPack?: number };
 
 export interface MergeWarning {
   /** SA-124: `packMismatch` is a genuine disagreement (packsSeen has 2+ entries); `livePackFallback`
@@ -128,9 +134,14 @@ export interface BuildMergeLineWritesOptions {
   liveUnitsPerBoxFor: (productId: string) => number;
 }
 
-/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain). */
+/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain) and the same own size (W-3008). */
 const versionKey = (li: MergeLine): string =>
-  li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : "";
+  `${li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : ""}|${li.ownPack ?? ""}`;
+
+const oldestDate = (lines: readonly MergeLine[]): { createdAt?: Date } => {
+  const dates = lines.flatMap((li) => (li.createdAt ? [new Date(li.createdAt).getTime()] : []));
+  return dates.length > 0 ? { createdAt: new Date(Math.min(...dates)) } : {};
+};
 
 /** SA-716: the markers of `lines` summed at the column's 3 decimals; the carried value. */
 const markerSum = (lines: readonly MergeLine[]): number =>
@@ -229,7 +240,8 @@ export function buildMergeLineWrites(
   for (const { productId, winner: winnerLinesForProduct, losers } of buckets) {
     if (losers.length === 0) continue; // nothing contributed by any loser — every winner line is untouched.
 
-    const liveUpb = opts.liveUnitsPerBoxFor(productId);
+    // W-3008: lines of an older size stay plain (their date says the size), so today's pack never splits them.
+    const liveUpb = losers[0].ownPack != null ? 1 : opts.liveUnitsPerBoxFor(productId);
     const { groups, disagreement, packsSeen, usedLivePack } = groupContributionsByPack(
       winnerLinesForProduct,
       losers,
@@ -256,6 +268,7 @@ export function buildMergeLineWrites(
         const c = group.contributions[0];
         writes.push({
           kind: "create",
+          ownPack: c.ownPack,
           data: {
             productId,
             appendRank: rankOf(c),
@@ -281,6 +294,7 @@ export function buildMergeLineWrites(
             ...carryOverrideStamp(c), // row 510: a fold keeps the acknowledged sale
             ...(markerSum([c]) > 0 ? { backorderedPieces: markerSum([c]) } : {}),
             authorChannel: authorOfFold([c]), // the moved line keeps its own author
+            ...oldestDate([c]),
           },
         });
         continue;
@@ -337,11 +351,13 @@ export function buildMergeLineWrites(
             ...(stampFill ? carryOverrideStamp(stampFill) : {}),
             // A buyer's quantity folded into the winner's line makes it BUYER; a staff fold leaves its marker.
             ...(authorOfFold(losersInGroup) === "BUYER" ? { authorChannel: "BUYER" as const } : {}),
+            ...oldestDate([group.winnerInGroup!, ...losersInGroup]),
           },
         });
       } else {
         writes.push({
           kind: "create",
+          ownPack: primary.ownPack,
           data: {
             productId,
             appendRank: Math.min(...losersInGroup.map(rankOf)),
@@ -369,6 +385,7 @@ export function buildMergeLineWrites(
               ? { backorderedPieces: markerSum(losersInGroup) }
               : {}),
             authorChannel: authorOfFold(losersInGroup),
+            ...oldestDate(losersInGroup),
           },
         });
       }

@@ -2,7 +2,8 @@
  * B1660 PR-3c (plan-w1504 ruling, lens, 2026-12-04): the memo quote shows the capture's OWN headroom refusal as a field instead of
  * letting the clerk find it at Save. ONE helper, two uses: `lineHeadroomRefusal` returns the refusal body (or null), and the
  * capture's `assertWithinLineHeadroom` throws that same body as the 409 RETURN_REFUND_OVER_LINE_HEADROOM. These cases prove the
- * two agree, to the byte, for the four ways a line runs out: partial money, money used up, qty over, and the B947 order pool.
+ * two agree, to the byte, for the ways a line runs out: money used up, qty over, and the B947 order pool. Money that is only
+ * partly used up refuses nothing since W-3008: both cut the credit to what is left.
  */
 import { ConflictException } from "@nestjs/common";
 import { InlineReturnsService } from "./inline-returns.service";
@@ -113,12 +114,6 @@ describe("B1660 PR-3c: the quote's headroomRefusal and the capture's 409 are one
     expected: Record<string, unknown>;
   }> = [
     {
-      name: "partial money: a 10 x $10 line with $60 credited still has 10 pieces of room, but only 4 can be taken",
-      tx: () => singleInvoiceTx({ cn: [{ invoiceItemId: "a", amount: 60, qty: 6 }] }),
-      chunks: [chunk("a", 10, 100)],
-      expected: { productId: "pa", requested: 100, remaining: 40 },
-    },
-    {
       name: "money used up: all $100 credited while qty room is left (a $10-per-piece line credited by amount)",
       tx: () => singleInvoiceTx({ cn: [{ invoiceItemId: "a", amount: 100, qty: 5 }] }),
       chunks: [chunk("a", 1, 10)],
@@ -144,6 +139,25 @@ describe("B1660 PR-3c: the quote's headroomRefusal and the capture's 409 are one
     expect(err).toBeInstanceOf(ConflictException);
     // one helper, two uses: the 409's body IS the quote's field, same keys, same numbers, same text
     expect(err.getResponse()).toEqual(refusal);
+  });
+
+  it("partial money (W-3008): $60 of a 10 x $10 line credited by a memo, all 10 back: both cut the credit to $40", async () => {
+    const cn = [{ invoiceItemId: "a", creditNoteId: "cn-1", amount: 60, qty: 6 }];
+    for (const readOnly of [true, false]) {
+      const chunks = [{ ...chunk("a", 10, 100), unitPrice: 10, taxAmount: 0, categoryTax: 0 }];
+      const tx = singleInvoiceTx({ cn });
+      await expect(svc.lineHeadroomRefusal(tx, chunks, { readOnly })).resolves.toBeNull();
+      expect(chunks).toEqual([expect.objectContaining({ pieces: 10, subtotal: 40, unitPrice: 4 })]);
+    }
+  });
+
+  it("the same $60 on 6 pieces a RETURN brought back: 10 more pieces stay refused", async () => {
+    const tx = singleInvoiceTx({
+      cn: [{ invoiceItemId: "a", creditNoteId: "cn-1", amount: 60, qty: 6 }],
+    });
+    tx.return.findMany.mockResolvedValue([{ creditNoteId: "cn-1", items: [] }]);
+    const refusal = await svc.lineHeadroomRefusal(tx, [chunk("a", 10, 100)], { readOnly: true });
+    expect(refusal).toMatchObject({ requestedQty: 10, remainingQty: 4 });
   });
 
   it("a take that fits is null in the quote and passes the capture", async () => {

@@ -47,6 +47,7 @@
 // canonical implementation consumed by apps/api, apps/web, and apps/mobile; the lib keeps its own copy only because
 // the scripts run standalone under plain `node` (via `railway run`) and cannot import the TS package. Any behavioural
 // change belongs in `packages/types/pack-size.ts` first, ported to the lib in step - never the other way around.
+import { randomUUID } from "node:crypto";
 import { createRequire } from "module";
 import { classify, parsePackSize, parsePackSizeDetailed } from "./lib/pack-size-classifier.mjs";
 
@@ -195,6 +196,11 @@ for (const t of tenants) {
       // and its ProductBarcode mirror (or lack of one) can never observably disagree.
       await client.query("BEGIN");
       try {
+        // W-3008: wait for a sale of this product that is still being saved; the UPDATE's own lock lets its line past.
+        await client.query(
+          `SELECT id FROM "Product" WHERE id = $1 AND "tenantId" = $2 FOR UPDATE`,
+          [r.id, t.id],
+        );
         // Re-assert the precondition inside the write: never overwrite a pack size
         // someone set between the report and the run.
         const res = await client.query(
@@ -207,6 +213,20 @@ for (const t of tenants) {
           await client.query(
             `DELETE FROM "ProductBarcode" WHERE "productId" = $1 AND "tenantId" = $2`,
             [r.id, t.id],
+          );
+          // W-3008: the pack history row, a mirror of recordPackChange (src/products/pack-history.ts). The product is
+          // locked, and the UPDATE only took one sold singly, so the old pack is always 1.
+          await client.query(
+            `INSERT INTO "AuditLog" (id, "tenantId", action, "entityType", "entityId", meta, "createdAt")
+             SELECT $1, $2, 'product.pack_changed', 'Product', $3,
+                    jsonb_build_object('from', 1, 'to', $4::int, 'linesUntil',
+                      to_char(COALESCE((SELECT max("createdAt") FROM "OrderItem" WHERE "productId" = $3), 'epoch'),
+                              'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+                    GREATEST(clock_timestamp() AT TIME ZONE 'UTC',
+                      (SELECT max("createdAt") + interval '1 millisecond' FROM "AuditLog"
+                        WHERE "entityType" = 'Product' AND "entityId" = $3
+                          AND action IN ('product.pack_introduced', 'product.pack_changed')))`,
+            [randomUUID(), t.id, r.id, r.packSize],
           );
         }
         await client.query("COMMIT");

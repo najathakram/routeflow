@@ -1431,6 +1431,7 @@ export class RegulatedLedgerService {
   async reverseReturnEntries(params: {
     returnId: string;
     orderId: string;
+    /** By product, or by one order line of it (`lineBasisKey`, W-3008): that line's own sale rows alone are reversed. */
     returnedByProduct: Map<string, number>;
     /** Which unit `returnedByProduct`'s values are in — see the doc above. Required, never
      *  defaulted: the two callers disagree, and guessing wrong silently under- or
@@ -1524,12 +1525,15 @@ export class RegulatedLedgerService {
     const nativeRemByLine = returnedUnit === "PIECES" ? remUnitBasisByLine : remQtyByLine;
 
     const unbookedByProduct: Record<string, number> = {};
-    for (const [productId, returnedQtyRaw] of returnedByProduct.entries()) {
+    for (const [key, returnedQtyRaw] of returnedByProduct.entries()) {
+      const [productId, lineId] = key.split("|");
       const remaining = Number(returnedQtyRaw);
       if (!(remaining > 0)) continue;
       const walked = await this.walkSaleRows({
         db,
-        sales: salesByProduct.get(productId) ?? [],
+        sales: (salesByProduct.get(productId) ?? []).filter(
+          (s) => !lineId || s.orderItemId === lineId,
+        ),
         remaining,
         returnId,
         orderId,
@@ -1547,7 +1551,8 @@ export class RegulatedLedgerService {
         packNowByProduct,
         rows,
       });
-      if (walked.remaining > 0 && !walked.parkedOn) unbookedByProduct[productId] = walked.remaining;
+      if (walked.remaining > 0 && !walked.parkedOn)
+        unbookedByProduct[productId] = (unbookedByProduct[productId] ?? 0) + walked.remaining;
     }
 
     // SA-835: a SALE row that resolves nowhere (its line is gone) is never skipped silently. Raise the

@@ -1,3 +1,4 @@
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { packFromOwnSplit, roundMoney } from "@routeflow/pricing";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { billedPart } from "../returns/never-billed-split";
@@ -741,6 +742,10 @@ export async function loadOrderPool(
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  await billedAtSoldSize(
+    db,
+    invoices.flatMap((inv) => inv.items ?? []),
+  );
   // the replay fills lines in the pricer's order (SA-840 A-2), whatever order the rows came back in
   invoices.sort(compareInvoiceFillOrder);
   const ids = invoices.map((i) => i.id);
@@ -825,6 +830,40 @@ export async function loadOrderPool(
     }
   }
   return { invoiceCount: invoices.length, lines, credited, pinned };
+}
+
+/**
+ * W-3008: an invoice's line credits (`own`) as a return of its goods counts them. A refund over several invoices is one memo on
+ * the newest, so `loadLineCredits` puts all of it on that one's lines; the order pool puts each part on the line it paid for.
+ */
+export async function orderWideCredits(
+  db: any,
+  invoiceId: string,
+  own: Map<string, LineCredit>,
+): Promise<Map<string, LineCredit>> {
+  const one = { where: { id: invoiceId }, select: { orderId: true } };
+  const orderId = (await db.invoice?.findFirst?.(one))?.orderId;
+  if (!orderId || (await countCreditableInvoices(db, orderId)) < 2) return own;
+  const pool = await loadOrderPool(db, orderId);
+  // a written-off invoice isn't in the pool: its own count stands
+  const outside = [...own].filter(([id]) => !pool.lines.some((l) => l.id === id));
+  return new Map([...outside, ...pool.credited]);
+}
+
+/** W-3008: `credited` without the pieces credit memos name: a memo gives money back, only a return gives goods back. */
+export async function withoutMemoPieces(db: any, credited: Map<string, LineCredit>) {
+  const rows: any[] = await db.creditNoteItem.findMany({
+    where: { invoiceItemId: { in: [...credited.keys()] }, creditNote: { status: { not: "VOID" } } },
+    select: { invoiceItemId: true, creditNoteId: true, qty: true },
+  });
+  const ids = rows.map((r) => r.creditNoteId);
+  const refunds: any[] = await db.return.findMany({ where: { creditNoteId: { in: ids } } });
+  const goods = new Map(credited);
+  for (const { invoiceItemId: id, creditNoteId, qty } of rows) {
+    if (refunds.some((r) => r.creditNoteId === creditNoteId)) continue;
+    goods.set(id, { ...goods.get(id)!, qty: goods.get(id)!.qty - Number(qty ?? 0) });
+  }
+  return goods;
 }
 
 /**
