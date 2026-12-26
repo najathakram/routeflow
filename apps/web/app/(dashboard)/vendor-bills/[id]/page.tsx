@@ -733,6 +733,7 @@ function EditLineItems({
           <div>
             <SearchableProductPicker
               async
+              keyedRows
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
