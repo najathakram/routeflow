@@ -1,3 +1,4 @@
+import { fireEvent } from "@testing-library/react";
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
@@ -391,6 +392,22 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     await user.type(qty, "5");
     const [line] = await savedTwice();
     expect(line).toMatchObject({ qty: 5, unitPrice: 3 });
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
+  it.each([
+    ["Qty", "5", { qty: 5, unitPrice: 3 }],
+    ["Unit price", "7", { qty: 1, unitPrice: 7 }],
+  ])("a %s typed meanwhile keeps the unit it was typed against", async (field, value, want) => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    await addMint();
+    // change without focus: the typed-value rule alone, not the Qty field's own guard
+    fireEvent.change(screen.getAllByLabelText(field).at(-1)!, { target: { value } });
+    await answerLadder();
+    expect(picker()).toHaveValue("");
+    const [line] = await savedTwice();
+    expect(line).toMatchObject(want);
     expect(line).not.toHaveProperty("unitLabel");
   });
 
