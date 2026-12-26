@@ -55,6 +55,7 @@ on:
       # scripts/ci/new-clones.mjs imports auditLogFor from verify-seats.mjs (W-1741): its imports follow.
       - "scripts/lib/verify-seats.mjs"
       - "scripts/lib/machine-limits.mjs"
+      - "scripts/lib/visibility-window.mjs"
       - "scripts/lib/push-watch.mjs"
       - "scripts/lib/mkdir-lock.mjs"
       - "scripts/lib/register-freshness.mjs"
