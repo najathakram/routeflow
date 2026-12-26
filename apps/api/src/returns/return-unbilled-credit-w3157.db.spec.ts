@@ -227,7 +227,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       };
     };
     /** A truck return of `qty` naming the first line, up to the goods' arrival. */
-    const receive = async (qty: number) => {
+    const receive = async (qty: number, role = "TENANT_ADMIN") => {
       const r: any = await as(() =>
         returns.create(
           {
@@ -236,7 +236,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
             items: [{ productId: s.product.id, orderItemId: s.lines[0].id, qty, restock: true }],
           },
           s.admin.sub,
-          "TENANT_ADMIN",
+          role as any,
         ),
       );
       await as(() => returns.approve(r.id));
@@ -245,9 +245,9 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     };
     const refund = (id: string) => as(() => returns.processRefund(id, undefined, s.admin));
     /** Returns `qty` and says what that return credited and froze as never billed. */
-    const back = async (qty: number) => {
+    const back = async (qty: number, role?: string) => {
       const before = await credited();
-      const id = await receive(qty);
+      const id = await receive(qty, role);
       await refund(id);
       const item = await h.prisma.returnItem.findFirstOrThrow({ where: { returnId: id } });
       return {
@@ -386,6 +386,17 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       ),
     );
     expect([quote.total, await s.record(1)]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["TENANT_ADMIN", [2, 0], [0, 2]],
+    ["DRIVER", [0, 1], [2, 1]],
+  ])("one line of 4 billed for 2, two returns (%s)", async (role, first, second) => {
+    const s = await sale({ first: 4, billed: 2 });
+    const one = await s.back(1, role);
+    const two = await s.back(2, role);
+    expect([one.credit, one.frozen]).toEqual(first);
+    expect([two.credit, two.frozen]).toEqual(second);
   });
 
   it.each(["DRAFT", "SENT"] as const)(

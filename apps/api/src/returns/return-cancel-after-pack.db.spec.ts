@@ -1049,6 +1049,52 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           });
         });
 
+        // W-3157: never billed pieces over two returns, the first one kept or cancelled
+        const notBilled = async (w: Bills) => {
+          await prisma.orderItem.update({
+            where: { id: lineOf(w, "old") },
+            data: { invoicedQty: 0 },
+          });
+          await prisma.invoiceItem.deleteMany({ where: { invoiceId: w.invoiceId } });
+          await prisma.invoice.delete({ where: { id: w.invoiceId } });
+        };
+        it("never billed first over two returns", async () => {
+          const w = await onTwoBills(24, 12);
+          await notBilled(w);
+          expect((await through(w, old1))[0]).toBe(0);
+          const two: typeof both = [
+            ["old", { qty: 1 }],
+            ["new", { qty: 1 }],
+          ];
+          expect((await through(w, two))[0]).toBe(5);
+          // a driver never gets here: this order's pack is not known, as on master
+          await expect(create(w, old1, "DRIVER")).rejects.toMatchObject({ status: 409 });
+        });
+        it("a cancelled return frees its never billed pieces", async () => {
+          const w = await onTwoBills(24, 12);
+          await notBilled(w);
+          const { id } = await create(w, old4);
+          await inTenant(w, () => returns.approve(id));
+          await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
+          await inTenant(w, () => returns.cancel(id, staff(w)));
+          expect((await through(w, old4))[0]).toBe(0);
+        });
+        it("one line billed for 2 of its 4: the billed ones first, then the never billed", async () => {
+          const w = await onTwoBills(24, 12);
+          const id = lineOf(w, "old");
+          await prisma.orderItem.update({ where: { id }, data: { invoicedQty: 2 } });
+          await prisma.invoiceItem.updateMany({
+            where: { orderItemId: id },
+            data: { qty: 2, subtotal: 10 },
+          });
+          await prisma.invoice.update({
+            where: { id: w.invoiceId },
+            data: { subtotal: 10, total: 10 },
+          });
+          expect((await through(w, old1))[0]).toBe(5);
+          expect((await through(w, [["old", { qty: 2 }]]))[0]).toBe(0);
+        });
+
         it("with 10% tax", async () => {
           const w = await onTwoBills();
           const taxed = (id: string, net: number) =>
