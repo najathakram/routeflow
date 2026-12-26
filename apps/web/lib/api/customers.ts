@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import type { SelectablePaymentMethod } from "../payment-methods";
 import type {
   AdvanceUnavailableReason,
@@ -156,6 +157,7 @@ export function useUpdateCustomer(options?: { localErrorToast?: boolean }) {
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
       apiClient.patch(`/customers/${id}`, data).then((r) => r.data),
     onSuccess: (_d, vars) => {
+      void qc.invalidateQueries({ queryKey: auditHistoryKey("Customer", vars.id) }); // W-3030
       qc.invalidateQueries({ queryKey: ["customers", vars.id] });
       qc.invalidateQueries({ queryKey: ["customers"] });
     },

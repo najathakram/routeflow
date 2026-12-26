@@ -106,6 +106,7 @@ import { NumberingService } from "../import/numbering.service";
 import {
   PACK_LINE_SELECT,
   capBasis,
+  leftAtTheDoor,
   returnedPiecesByLine,
   returnedPiecesByProduct,
   shippedQtyOf,
@@ -117,12 +118,14 @@ import {
   bookedOutByProduct,
   shelfGapByProduct,
   shelfPiecesOf,
+  type ReturnedCount,
 } from "./returns-pieces.util";
 import {
   assertLineCaps,
   groupInvoiceItems,
   groupReturnItems,
   lineOfItem,
+  nameUnnamedLines,
   resolveLineItems,
   withLines,
 } from "./return-line-items";
@@ -559,7 +562,8 @@ export class ReturnsService {
       // per order (only ambiguous lines query) and shared, so a mixed or unknown basis refuses (409)
       // before anything is written.
       const packBases = await standardPackBases(tx, dto.orderId, order.lineItems as any);
-      const alreadyReturned = await returnedPiecesByProduct(tx, dto.orderId, packBases);
+      const counts: ReturnedCount[] = []; // W-3008: every return as it was counted, this payload's items added as they pass
+      const alreadyReturned = await returnedPiecesByProduct(tx, dto.orderId, packBases, counts);
       // B1531: both caps also hold each product's shelf gap (pieces its SALE rows booked out beyond what its lines say), so a
       // draft saved after delivery (which lowers lines to what was billed) never shrinks what may come back below what left
       // the shelf. Read under the Order lock above.
@@ -575,10 +579,32 @@ export class ReturnsService {
         chargedByProductOf(lockedStatus.invoices),
       );
       const droppedUsed = new Map<string, number>();
+      const door = (productId: string, lineId: string | null, sold: number) =>
+        leftAtTheDoor(counts, packBases, bookedOut, productId, lineId, sold);
+      const took = (i: any, pieces: number | null) =>
+        counts.push({
+          productId: i.productId,
+          lineId: i.sourceOrderItemId ?? null,
+          inline: false,
+          qty: Number(i.qty),
+          pieces,
+        });
+      // W-3008: what a line can still take, in its own unit
+      const leftOn = (line: any): number => {
+        const key = basisKeyOf(packBases, line.productId, line.id);
+        const cap = capBasis(packBases, key);
+        const size = (cap.mode === "pieces" ? cap.factor : cap.size) ?? 1;
+        const p = alreadyReturned[key];
+        const back = !p ? 0 : "unknown" in p ? p.lineUnits * size + p.inlinePieces : p.pieces;
+        const sold = shippedQtyOf(line) * size;
+        const atDoor = Math.floor(door(line.productId, line.id, sold) / size + 1e-9);
+        return Math.max((sold - back) / size, atDoor);
+      };
+      const sent = nameUnnamedLines<any>(dto.items, order.lineItems as any[], packBases, leftOn);
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
-      const lineItems = resolveLineItems(order as any, dto.items, packBases);
+      const lineItems = resolveLineItems(order as any, sent, packBases);
       const resolvedAt = new Map(lineItems.map((r) => [r.index, r]));
       if (lineItems.length)
         assertLineCaps(
@@ -591,9 +617,10 @@ export class ReturnsService {
           ),
           packBases,
           shelf,
+          door,
         );
       // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).
-      const items: any[] = dto.items.map((it: any, i: number) => {
+      const items: any[] = sent.map((it: any, i: number) => {
         const r = resolvedAt.get(i);
         return r
           ? { ...it, qty: r.qty, sourceOrderItemId: r.orderItemId }
@@ -675,7 +702,10 @@ export class ReturnsService {
           const returnedUnits =
             (prior && "unknown" in prior ? prior.lineUnits : 0) +
             (cap.size ? inlinePieces / cap.size : 0); // W-3008: a known size counts them
-          const remainingUnits = soldLineUnits - returnedUnits;
+          const size = cap.size ?? 1;
+          const atDoor = door(item.productId, own?.id ?? null, soldLineUnits * size) / size;
+          const remainingUnits = Math.max(soldLineUnits - returnedUnits, Math.floor(atDoor + 1e-9));
+          took(item, cap.size ? Number(item.qty) * cap.size : null);
           if (Number(item.qty) > remainingUnits)
             throw new BadRequestException(
               `Return qty (${Number(item.qty)}) exceeds remaining returnable qty (${remainingUnits}) for product ${item.productId}. Already returned: ${returnedUnits} of ${soldLineUnits}.`,
@@ -696,7 +726,11 @@ export class ReturnsService {
         );
         const orderedQty = soldLineUnits * cap.factor + shelfPiecesOf(shelf, item.productId);
         const previouslyReturned = prior?.pieces ?? 0;
-        const remaining = orderedQty - previouslyReturned;
+        const remaining = Math.max(
+          orderedQty - previouslyReturned,
+          door(item.productId, own?.id ?? null, orderedQty),
+        );
+        took(item, returnPieces);
         if (returnPieces > remaining)
           throw new BadRequestException(
             `Return qty (${toLineUnit(returnPieces)}) exceeds remaining returnable qty (${toLineUnit(remaining)}) for product ${item.productId}. Already returned: ${toLineUnit(previouslyReturned)} of ${toLineUnit(orderedQty)}.`,

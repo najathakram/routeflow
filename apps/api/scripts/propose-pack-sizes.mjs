@@ -196,6 +196,11 @@ for (const t of tenants) {
       // and its ProductBarcode mirror (or lack of one) can never observably disagree.
       await client.query("BEGIN");
       try {
+        // W-3008: wait for a sale of this product that is still being saved; the UPDATE's own lock lets its line past.
+        await client.query(
+          `SELECT id FROM "Product" WHERE id = $1 AND "tenantId" = $2 FOR UPDATE`,
+          [r.id, t.id],
+        );
         // Re-assert the precondition inside the write: never overwrite a pack size
         // someone set between the report and the run.
         const res = await client.query(
@@ -209,8 +214,8 @@ for (const t of tenants) {
             `DELETE FROM "ProductBarcode" WHERE "productId" = $1 AND "tenantId" = $2`,
             [r.id, t.id],
           );
-          // W-3008: the pack history row, a mirror of recordPackChange (src/products/pack-history.ts). The UPDATE above
-          // locked the product and only took one sold singly, so the old pack is always 1.
+          // W-3008: the pack history row, a mirror of recordPackChange (src/products/pack-history.ts). The product is
+          // locked, and the UPDATE only took one sold singly, so the old pack is always 1.
           await client.query(
             `INSERT INTO "AuditLog" (id, "tenantId", action, "entityType", "entityId", meta, "createdAt")
              SELECT $1, $2, 'product.pack_changed', 'Product', $3,

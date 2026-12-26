@@ -19,6 +19,7 @@ import {
 import {
   basisKeyOf,
   isLive,
+  lineBasisKey,
   noLiveLineProducts,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
@@ -152,6 +153,43 @@ export function resolveLineItems(
 }
 
 /**
+ * W-3008: a count that names no line, of a product whose lines each count by themselves: it goes to the oldest line that can
+ * still take all of it (`leftOn`, in the line's own unit), else over the lines, oldest first. What no line can take stays on
+ * the last one, whose cap refuses it. Every other item is untouched, and so is a product with a line of unknown size
+ * (SA-158: it is refused until a line is named).
+ */
+export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
+  items: readonly T[],
+  lines: ReadonlyArray<OrderLineForPieces & { createdAt?: Date }>,
+  packBases: Map<string, ProductPackBasis>,
+  leftOn: (line: OrderLineForPieces) => number,
+): T[] {
+  const used = new Map<string, number>();
+  return items.flatMap((item) => {
+    const mine = lines
+      .filter((l) => l.productId === item.productId && isLive(l))
+      .filter((l) => packBases.has(lineBasisKey(item.productId, l.id!)))
+      .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
+    const named = items.some((i) => i.productId === item.productId && isLineItem(i));
+    let rest = Number(item.qty);
+    const sizeless = mine.some((l) => {
+      const cap = capBasis(packBases, lineBasisKey(item.productId, l.id!));
+      return cap.mode === "lineUnit" && cap.size == null;
+    });
+    if (mine.length < 2 || sizeless || named || item.unit != null || !(rest > 0)) return [item];
+    const left = (l: OrderLineForPieces) => Math.max(0, leftOn(l) - (used.get(l.id!) ?? 0));
+    const holds = mine.find((l) => left(l) >= rest);
+    const last = mine[mine.length - 1];
+    return (holds ? [holds] : mine).flatMap((l) => {
+      const qty = l === holds || l === last ? rest : Math.min(rest, left(l));
+      rest -= qty;
+      used.set(l.id!, (used.get(l.id!) ?? 0) + qty);
+      return qty > 0 ? [{ ...item, orderItemId: l.id!, qty }] : [];
+    });
+  });
+}
+
+/**
  * What is left on a line, in the text the form shows (SA-1042 A-8), words from the line's snapshot: a split line "100 pcs
  * (10 boxes)", a factor-1 unit line "5 Cases", a legacy line the bare count in its own unit, as the invoice prints it.
  * `factor` turns the pieces back into the line's unit.
@@ -188,6 +226,8 @@ export function assertLineCaps(
   priorByLine: Map<string, number>,
   packBases: Map<string, ProductPackBasis>,
   shelf: ReadonlyMap<string, ShelfGap> = new Map(),
+  /** W-3008: `leftAtTheDoor`, before this payload */
+  door: (productId: string, lineId: string, sold: number) => number = () => 0,
 ): void {
   const used = new Map<string, number>();
   for (const r of resolved) {
@@ -198,8 +238,9 @@ export function assertLineCaps(
     // IF-1S PR 2 amendment: what left on the line (`shippedQtyOf`), never only what is billed; B1531: plus the product's
     // shelf gap, which is measured against that same figure, so a piece is never counted twice.
     const total = shippedQtyOf(line) * factor + shelfPiecesOf(shelf, r.productId);
-    const taken = (priorByLine.get(r.orderItemId) ?? 0) + (used.get(r.orderItemId) ?? 0);
-    const left = Math.max(0, total - taken);
+    const before = priorByLine.get(r.orderItemId) ?? 0;
+    const open = Math.max(total - before, door(r.productId, r.orderItemId, total));
+    const left = Math.max(0, open - (used.get(r.orderItemId) ?? 0));
     if (r.pieces > left + 1e-9)
       throw new BadRequestException(
         `Return qty exceeds what is left on this line: ${lineLeftText(line, left, factor)}.`,

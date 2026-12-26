@@ -13,6 +13,7 @@ import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing
 import { recomputeOrderFromInvoices } from "../invoices/order-backsync";
 import { lowStockProductIds } from "../products/low-stock-ids";
 import { ProductFamiliesService } from "../products/product-families.service";
+import { recordPackChange } from "../products/pack-history";
 import { ProductsService } from "../products/products.service";
 
 describeDb("W-3008: a plain line keeps the size it was sold in", () => {
@@ -79,8 +80,8 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       ),
     );
   };
-  const draft = (productId: string, qty: number) =>
-    w.prisma.order.create({
+  const draftIn = (db: Pick<typeof w.prisma, "order">, productId: string, qty: number) =>
+    db.order.create({
       data: {
         tenantId: w.tenantId,
         customerId: w.customerId,
@@ -95,6 +96,7 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       },
       include: { lineItems: true },
     });
+  const draft = (productId: string, qty: number) => draftIn(w.prisma, productId, qty);
   type Order = Awaited<ReturnType<typeof draft>>;
   const status = (o: { id: string }, to: string) =>
     w.inTenant(() => w.orders.changeStatus(o.id, { status: to, reason: "w3008" }, w.jwt));
@@ -214,6 +216,56 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
         for (const to of changes) await setPack(p, to, "box");
         await cancel(o);
         expect(await w.stockOf(p)).toBe(want);
+      },
+      60_000,
+    );
+  });
+
+  describe("a count-only line of 2 packs of 24, saved through the API: 48 leave and 48 come back", () => {
+    const ways: Record<string, (o: { id: string }, lineId: string) => Promise<unknown>> = {
+      cancel: (o) => cancel(o),
+      delete: (o) => remove(o),
+      "line removal": (o, id) => edit(o as Order, { items: [{ action: "CANCEL", id }] }),
+      "left off a full save": async (o, id) => {
+        const items = (await lines(o))
+          .filter((l) => l.id !== id)
+          .map((l) => ({
+            id: l.id,
+            productId: l.productId!,
+            qty: Number(l.qty),
+            unitPrice: String(l.unitPrice),
+          }));
+        await edit(o as Order, { replaceAll: true, items });
+      },
+      "a count of 1": (o, id) => edit(o as Order, { items: [{ id, qty: 1 }] }),
+    };
+    // a full save beside a box line of the old pack asks for that line's pack first, on master too
+    const besides = (way: string) => (way === "left off a full save" ? [false] : [false, true]);
+    it.each(
+      Object.keys(ways).flatMap((way) =>
+        [12, 48, 1, null].flatMap((to) => besides(way).map((box) => [way, to, box] as const)),
+      ),
+    )(
+      "%s, the pack now %s, beside a box line: %s",
+      async (way, to, besideBox) => {
+        const p = await product(24, 1000);
+        const other = { productId: await product(null, 1000), qty: 1, unitPrice: 5 };
+        const box = { productId: p, boxes: 1, pieces: 0, unitPrice: 60 };
+        const items = [{ productId: p, qty: 2, unitPrice: 60 }, other, ...(besideBox ? [box] : [])];
+        const made: any = await w.inTenant(() =>
+          w.orders.create({ customerId: w.customerId, items } as any, w.jwt),
+        );
+        const saved = await lines(made);
+        const plain = saved.find((l) => l.productId === p && l.boxes == null)!;
+        expect([Number(plain.qty), plain.unitsPerBox]).toEqual([2, null]);
+        const boxPcs = besideBox ? 24 : 0;
+        expect(await w.stockOf(p)).toBe(1000 - 48 - boxPcs);
+        await setPack(p, to);
+        await ways[way](made, plain.id);
+        const whole = way === "cancel" || way === "delete";
+        const still = whole ? 0 : boxPcs + (way === "a count of 1" ? 24 : 0);
+        expect(await w.stockOf(p)).toBe(1000 - still); // master with 12, cancel: 976
+        await expectLedgerConsistent(w.tenantId, [p]);
       },
       60_000,
     );
@@ -817,6 +869,36 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       120_000,
     );
   });
+
+  it("a sale still being saved: the pack change waits for its line, and 48 come back (W-2949)", async () => {
+    const p = await product(24);
+    let change: Promise<unknown> | undefined;
+    let changed = false;
+    const o = await w.prisma.$transaction(
+      async (tx: any) => {
+        const made = await draftIn(tx, p, 2);
+        // a line dated later than the change's own clock: only `linesUntil` can tell it was there first
+        const createdAt = new Date(Date.now() + 5_000);
+        await tx.orderItem.updateMany({ where: { orderId: made.id }, data: { createdAt } });
+        // not through the product form: that takes the strong lock itself, the other doors don't
+        change = w
+          .inTenant(() =>
+            w.prisma.tenantTransaction(async (own: any) => {
+              await recordPackChange(own, { tenantId: w.tenantId, productId: p, to: 12 });
+              await own.product.update({ where: { id: p }, data: { unitsPerBox: 12 } });
+            }),
+          )
+          .then(() => (changed = true));
+        await new Promise((r) => setTimeout(r, 700));
+        expect(changed).toBe(false);
+        return made;
+      },
+      { timeout: 20_000 },
+    );
+    await change;
+    await status(o, "PENDING");
+    expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
+  }, 60_000);
 
   it("two servers 50 ms apart: the sale's date is ahead of the pack change's, and it still reads as singles", async () => {
     const p = await product();

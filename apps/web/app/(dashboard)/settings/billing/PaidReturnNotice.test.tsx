@@ -229,3 +229,18 @@ describe("PaidReturnNotice", () => {
     });
   });
 });
+
+it.each(["paid=1&card=1", "checkout=success"])(
+  "W-3011: back from Stripe (%s) and still TRIAL says what it is finishing, and keeps asking",
+  (query) => {
+    mockQuery = query;
+    mockSub = { status: "TRIAL", billingState: "current" };
+    renderWithProviders(<PaidReturnNotice />);
+    // a card only, or money taken: the return address already says which
+    expect(screen.getByRole("status")).toHaveTextContent(
+      query.includes("card=1") ? "Saving your card..." : "Finishing your payment...",
+    );
+    expect(document.querySelector(".lucide-clock")).not.toBeNull();
+    expect(lastOpts.refetchInterval?.({ state: { data: mockSub } })).toBe(15_000);
+  },
+);

@@ -160,6 +160,48 @@ describe("resolveBuyerEditLines", () => {
       expect(err.getResponse()).toMatchObject({ code: "ORDER_EDIT_NEEDS_LINE_IDS" });
     });
 
+    describe("two lines that differ only in the size they were sold in (W-3008: one line before)", () => {
+      const singles = line("OLD", 0.05, { qty: 4, ownPack: 1, position: 0 });
+      const packs = line("NEW", 0.05, { qty: 1, position: 1 });
+      const pairs = (items: any[], lines = [packs, singles], role = "BUYER") =>
+        run(items, lines, { role, liveTrioByProduct: new Map([["p1", T(0.05)]]) }).map((i) => [
+          i.sourceLineId,
+          i.qty,
+        ]);
+
+      it("one entry per line: each its own, in the order the page lists them", () => {
+        expect(
+          pairs([
+            { productId: "p1", qty: 4 },
+            { productId: "p1", qty: 2 },
+          ]),
+        ).toEqual([
+          ["OLD", 4],
+          ["NEW", 2],
+        ]);
+      });
+
+      it("one entry for both: the older line takes it", () => {
+        expect(pairs([{ productId: "p1", qty: 5 }])).toEqual([["OLD", 5]]);
+      });
+
+      it.each([
+        ["more entries than lines", [1, 2, 3], [packs, singles], "BUYER"],
+        ["another tax rate too", [4], [{ ...packs, ...T(0.07) }, singles], "BUYER"],
+        ["two lines of one size", [4], [packs, singles, { ...singles, id: "OLD2" }], "BUYER"],
+        ["the office", [4, 1], [packs, singles], "STAFF"],
+        ["the driver", [4, 1], [packs, singles], "DRIVER"],
+      ])("%s: still 409", (_, qtys, lines, role) => {
+        expect(() =>
+          pairs(
+            qtys.map((qty) => ({ productId: "p1", qty })),
+            lines,
+            role,
+          ),
+        ).toThrow(ConflictException);
+      });
+    });
+
     it("a line already named by another entry is not a candidate: the id-less entry is new", () => {
       const out = run(
         [

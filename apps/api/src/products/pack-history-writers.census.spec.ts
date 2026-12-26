@@ -143,6 +143,10 @@ describe("W-3008 census: the pack history", () => {
     const raw = ALL.filter((f) => /UPDATE\s+"Product"[^;`]*"unitsPerBox"\s*=/.test(f.text));
     expect(raw.map((f) => f.file)).toEqual(["scripts/propose-pack-sizes.mjs"]);
     expect(raw[0].text).toMatch(/INSERT INTO "AuditLog"[\s\S]*product\.pack_changed/);
+    // and waits for a sale that is still being saved, as recordPackChange does
+    expect(raw[0].text).toMatch(
+      /FROM "Product"[^`]*FOR UPDATE`[\s\S]*UPDATE "Product" SET "unitsPerBox"/,
+    );
   });
 
   it("nothing deletes or rewrites audit rows, so no pack row can go", () => {

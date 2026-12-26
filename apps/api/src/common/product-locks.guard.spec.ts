@@ -71,7 +71,10 @@ describe("SA-767 L-1 — lockProductsForStock is the one Product stock lock", ()
   it("the rank fragment is exported, by role, and the ONLY ORDER BY expression in the helper", () => {
     expect(helper).toMatch(/export const PRODUCT_LOCK_RANK_SQL\s*=\s*Prisma\.sql`/);
     // Exactly one ORDER BY in the whole helper: ORDER BY <rank>, id; the fragment has none.
-    expect((helper.match(/ORDER BY/gi) ?? []).length).toBe(1);
+    expect((helper.match(/ORDER BY/gi) ?? []).length).toBe(2);
+    expect((helper.match(/ORDER BY\s+\$\{PRODUCT_LOCK_RANK_SQL\}\s*,\s*p\.id/g) ?? []).length).toBe(
+      2,
+    );
     const fragment = helper.slice(
       helper.indexOf("export const PRODUCT_LOCK_RANK_SQL"),
       helper.indexOf("export async function lockProductsForStock"),
@@ -333,5 +336,57 @@ describe("SA-767 fold 5 / H2: assignToVariants takes the label lock BEFORE any P
     expect(label).toBeGreaterThan(bound);
     expect(family).toBeGreaterThan(label);
     expect(stock).toBeGreaterThan(family);
+  });
+});
+
+/**
+ * W-2949: every caller of the stock lock, by the strength it takes. `FOR UPDATE` is for a caller that deletes the
+ * product, or reads the rows pointing at it and must have no new one appear before it commits; everyone else takes the
+ * weaker lock, which lets a sale's line insert through. A new call, or one that changes strength, fails here until it
+ * is classified. (There is no product merge in the app; `scripts/merge-duplicate-products.js` takes no stock lock.)
+ */
+describe("W-2949: every caller of the stock lock is classified by strength", () => {
+  const CALLERS: Record<string, { update?: number; noKeyUpdate?: number }> = {
+    // FOR UPDATE: counts or reads what points at the product, or deletes it
+    "products/product-delete-classify.ts": { update: 1 }, // product delete (single and bulk)
+    "products/pack-intro-apply.ts": { update: 1 }, // open order lines in their own unit, stock lots
+    "products/pack-history.ts": { update: 1 }, // the newest order line at a pack change
+    "products/product-price-write.service.ts": { update: 1 }, // unit and customer price rows
+    "inventory/b562-repair/d2-repair.ts": { update: 1 }, // plan re-derived from order lines and ledger
+    "inventory/unit-repair/unit-repair.ts": { update: 2 }, // apply and reverse re-read the ledger
+    // FOR NO KEY UPDATE: writes stock or cost; every writer it must not race takes this same lock
+    "customers/customer-delete-stock.ts": { noKeyUpdate: 1 },
+    "inventory/inventory.service.ts": { noKeyUpdate: 10 }, // the lockProducts delegate and its 9 calls
+    "inventory/landed-cost-posting.ts": { noKeyUpdate: 2 },
+    "inventory/stock-movements.ts": { noKeyUpdate: 1 },
+    "orders/order-stock.ts": { noKeyUpdate: 2 },
+    "returns/inline-returns.service.ts": { noKeyUpdate: 1 },
+    "returns/returns-restock.util.ts": { noKeyUpdate: 1 },
+    "returns/returns.service.ts": { noKeyUpdate: 1 },
+    "vendor-bills/vendor-bills.service.ts": { noKeyUpdate: 3 }, // through inventory.lockProducts
+  };
+
+  it("matches the callers in the source, one by one", () => {
+    const found: typeof CALLERS = {};
+    for (const file of walk(SRC)) {
+      const rel = path.relative(SRC, file).split(path.sep).join("/");
+      if (rel === "common/product-locks.ts") continue;
+      const code = strip(fs.readFileSync(file, "utf8"));
+      // Every call, awaited or not; never the helper's or the delegate's own declaration.
+      for (const m of code.matchAll(/(?<!function |async )\blockProducts(?:ForStock)?\(/g)) {
+        let depth = 1;
+        let end = m.index + m[0].length;
+        for (; depth > 0 && end < code.length; end++) {
+          if (code[end] === "(") depth++;
+          if (code[end] === ")") depth--;
+        }
+        const kind = /\bforUpdate:\s*true\b/.test(code.slice(m.index, end))
+          ? "update"
+          : "noKeyUpdate";
+        const row = (found[rel] ??= {});
+        row[kind] = (row[kind] ?? 0) + 1;
+      }
+    }
+    expect(found).toEqual(CALLERS);
   });
 });

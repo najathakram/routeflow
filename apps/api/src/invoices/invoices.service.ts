@@ -144,6 +144,7 @@ import {
 } from "../regulated/regulated-ledger.service";
 import {
   applyBulkPriceAdjustment,
+  bulkWriteOrder,
   bulkChangedPrices,
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
@@ -153,6 +154,7 @@ import {
   preflightBulkPriceAdjustment,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
+import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
 import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 import {
@@ -218,6 +220,7 @@ import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
+import { tenantCalendarDayStart } from "./paid-window-bounds";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
 import {
@@ -4009,10 +4012,7 @@ export class InvoicesService {
 
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
-  async applyPriceAdjustment(
-    id: string,
-    dto: { items: { itemId: string; newUnitPrice: number }[]; scope: string; sinceDate?: string },
-  ) {
+  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const invoice = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -4064,7 +4064,7 @@ export class InvoicesService {
       localPriceMap: Map<string, number>,
       onCommitted?: () => void, // bulk: the tx committed (SA-651 MED-1), before the post-commit syncs
     ) => {
-      const auditLine = `[${new Date().toLocaleDateString()} — Price adjusted by operator]`;
+      const auditLine = `[${new Date().toLocaleDateString("en-US", { timeZone: tz ?? "UTC" })} — Price adjusted by operator]`;
       // B297 PR5 (D4a): a price change moves money on every adjusted line, so it is refused (409
       // FILED_PERIOD_LOCKED) when the invoice's regulated SALE rows sit in a LOCKED filing period.
       await assertSalesNotLockedForEdit(this.prisma.forTenant(), {
@@ -4149,7 +4149,8 @@ export class InvoicesService {
       const targetInvoices = await this.prisma.forTenant().invoice.findMany({
         where: {
           customerId: invoice.customerId,
-          createdAt: { gte: new Date(dto.sinceDate) },
+          // W-3064: from that day's midnight in the business's zone, not UTC's
+          createdAt: { gte: tenantCalendarDayStart(new Date(dto.sinceDate).toISOString(), tz) },
           status: {
             notIn: [InvoiceStatus.PAID, InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF],
           },
@@ -4177,27 +4178,31 @@ export class InvoicesService {
       }
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
-      if (plans.length === 0) {
+      const leaveOut = new Set(dto.leaveOutInvoiceIds); // W-3095
+      if (plans.every((p) => leaveOut.has(p.inv.id))) {
         throw new BadRequestException(
           `No invoices match from ${dto.sinceDate!.slice(0, 10)}. Nothing was changed.`,
         );
       }
-      sourceInScope = plans.some((p) => p.inv.id === invoice.id);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),
         plans.map((p) => p.inv.orderId),
       ); // SA-814e: the guard's per-order allocation tolerance
-      await preflightBulkPriceAdjustment(
+      const toWrite = await preflightBulkPriceAdjustment(
         plans,
         isTaxExempt,
         this.prisma.forTenant(),
         iGate.tenantId(this.prisma),
         orderCounts,
         creditOn,
+        leaveOut,
       );
+      const toKeep = plans.filter((p) => toWrite.has(p.inv.id));
+      const kept = await bulkWriteOrder(this.prisma.forTenant(), toKeep, toWrite, creditOn);
+      sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
-      await applyBulkPriceAdjustment(plans, applyToInvoice, invoice.id);
+      await applyBulkPriceAdjustment(kept, applyToInvoice, invoice.id);
     }
 
     const result = await this.prisma.forTenant().invoice.findUnique({

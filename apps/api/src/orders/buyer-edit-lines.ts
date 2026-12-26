@@ -9,8 +9,11 @@ import {
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { denominationGate } from "./buyer-denomination";
 import { assertBuyerLinesWithinCap } from "./buyer-line-cap";
+// Import cycle (buyer-replace-keep -> split-promo-group -> here) is safe: these modules only declare functions at load time.
+import { linePackOf } from "./buyer-replace-keep";
 import { carriedLineFor } from "./carry-line-category";
 import { foldTarget, liveTrioFor, type FoldTrio } from "./fold-target";
+import { sortOrderLines } from "./line-position";
 // SA-1118 MUST-1: the pack-or-pieces decision lives in the pure `buyer-denomination` module (shared with the selling-limit mirror).
 export { denominationGate, piecesDenominated } from "./buyer-denomination";
 
@@ -28,7 +31,8 @@ export { denominationGate, piecesDenominated } from "./buyer-denomination";
  *  - no id: a new line stamped live. LEGACY FALLBACK (one dated release, `BUYER_EDIT_IDLESS_FALLBACK`), ONLY
  *    for a client that does not say `namesLines`: an id-less entry with exactly ONE unclaimed line of the
  *    same product and unit is that line; with two or more it is refused 409 ORDER_EDIT_NEEDS_LINE_IDS (a
- *    refresh gives the client the ids), never guessed;
+ *    refresh gives the client the ids), never guessed. A CUSTOMER's two lines that differ ONLY in the size they were
+ *    sold in (W-3008) were one line before: they take the entries in the order the page lists them (`soldInOneRow`);
  *  - an id that is not a live line of this order, or belongs to another product: 400, nothing written.
  *
  * Pure: the caller (updateOrderItems' buyer branch) hands it the pre-edit lines and the live trios already
@@ -53,6 +57,10 @@ export interface StoredEditLine extends FoldTrio {
   overrideReason?: string | null;
   unitPrice?: unknown;
   createdAt?: Date | string | null;
+  position?: number | null;
+  unitsPerBox?: unknown;
+  /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
+  ownPack?: number;
 }
 
 export interface BuyerEditEntry {
@@ -69,6 +77,8 @@ export interface BuyerEditEntry {
    * `sourceLineId` through `existingLineById` (the unit-aware `createUnitLine`) overlays this instead.
    */
   carriedLine?: Record<string, unknown>;
+  /** INTERNAL likewise (W-3100): added quantity sold in this repacked line's pack, from its price before any deal. */
+  packLineId?: string;
   unitPrice?: number;
   overrideReason?: string | null;
 }
@@ -84,6 +94,12 @@ export interface ResolveBuyerEditArgs {
   upbByProduct: ReadonlyMap<string, number>;
   allowIdlessFallback?: boolean;
 }
+
+/** W-3008: these lines of one product differ in the size they were sold in and in nothing a fold looks at. */
+const soldInOneRow = (lines: readonly StoredEditLine[]): boolean =>
+  lines.some((l) => l.ownPack != null) &&
+  new Set(lines.map((l) => Number(l.unitsPerBox) || l.ownPack || 0)).size === lines.length &&
+  lines.every((l) => foldTarget(lines[0], l) === "ADD");
 
 const isBoxSplit = (l: { boxes?: unknown; pieces?: unknown }) =>
   l.boxes != null || l.pieces != null;
@@ -125,7 +141,7 @@ function withQty(
 export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntry[] {
   const { items, lineItems, liveTrioByProduct, upbByProduct } = args;
   const allowFallback = args.allowIdlessFallback ?? BUYER_EDIT_IDLESS_FALLBACK;
-  const live = lineItems.filter((l) => l.productId && l.status !== "CANCELLED");
+  const live = sortOrderLines(lineItems.filter((l) => l.productId && l.status !== "CANCELLED"));
   const byId = new Map(live.map((l) => [l.id, l]));
   const claimed = new Set<string>();
   // A pre-paired entry (a fold's `sourceLineId`) keeps its line: nothing else may claim it by the fallback.
@@ -144,6 +160,7 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
     }
     claimed.add(own.id);
   }
+  const named = new Set(claimed);
   const idlessCount = new Map<string, number>();
   for (const it of items) {
     if (it.productId && !it.orderItemId && !it.sourceLineId) {
@@ -166,13 +183,18 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
     const productId = it.productId;
     let own: StoredEditLine | undefined = it.orderItemId ? byId.get(it.orderItemId) : undefined;
     if (!own && allowFallback) {
-      const candidates = live.filter(
+      const unnamed = live.filter(
         (l) =>
           l.productId === productId &&
-          !claimed.has(l.id) &&
+          !named.has(l.id) &&
           (l.unitLabel ?? null) === (it.unitLabel ?? null),
       );
-      if (candidates.length > 1 || (candidates.length === 1 && idlessCount.get(productId)! > 1)) {
+      const candidates = unnamed.filter((l) => !claimed.has(l.id));
+      const entries = idlessCount.get(productId)!;
+      if (
+        (candidates.length > 1 || (candidates.length === 1 && entries > 1)) &&
+        !(args.role === "BUYER" && entries <= unnamed.length && soldInOneRow(unnamed))
+      ) {
         throw new ConflictException({
           code: API_ERROR_CODES.ORDER_EDIT_NEEDS_LINE_IDS,
           message: "This order has more than one line for the same product. Refresh and try again.",
@@ -187,7 +209,12 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
       push(rest); // a new line: stamps live in the write
       continue;
     }
-    const upb = upbByProduct.get(productId) ?? 0;
+    const livePack = upbByProduct.get(productId) ?? 0;
+    // W-3100: a customer's and a driver's line is counted in the pack it was sold in, as the write reads it
+    const upb =
+      args.role === "STAFF"
+        ? livePack
+        : linePackOf({ productId, sourceLineId: own.id }, byId, livePack);
     // Row 355: the write path reads the entry like its OWN line (an explicit split is pieces too).
     // The unit `qty` is written in is decided exactly as the write path decides it:
     //  - BUYER (piecesDenominated, isBuyerEdit): pieces when the entry carries ANY boxes/pieces split or its paired
@@ -258,7 +285,10 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
       push(
         driverAdded !== null
           ? { ...base, qty: driverAdded }
-          : withQty(base, wantCmp - haveCmp, upb, piecesCompare || payloadInPieces),
+          : {
+              ...withQty(base, wantCmp - haveCmp, upb, piecesCompare || payloadInPieces),
+              ...(upb !== livePack ? { packLineId: own.id } : {}),
+            },
       );
       continue;
     }
@@ -284,6 +314,7 @@ export function preflightBuyerEditLines(
     liveTrioByProduct: new Map(),
     upbByProduct: new Map(),
     allowIdlessFallback: !namesLines,
+    role: "BUYER",
   });
 }
 

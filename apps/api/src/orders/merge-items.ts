@@ -321,20 +321,11 @@ export function foldMergeItems(
     if (!acc.notes && item.notes) acc.notes = item.notes;
   };
 
-  // W-3008: beside a line of another size a bare staff scan opens its own line. It still means loose pieces (REG-B199).
-  const besideOtherSize = (productId?: string) =>
-    !!productId && !!bucketsByProduct.get(productId)?.some((b) => b.otherSize);
-  const sent = incoming.map((item) =>
-    opts.bare === "pieces" &&
-    item.boxes == null &&
-    item.pieces == null &&
-    besideOtherSize(item.productId) &&
-    Number(liveUnitsPerBoxByProductId.get(item.productId as string) ?? 0) > 1
-      ? { ...item, boxes: 0, pieces: item.qty }
-      : item,
-  );
+  // W-3008: does the order hold a plain line of the product sold in another size?
+  const besideOtherSize = (productId: string) =>
+    !!bucketsByProduct.get(productId)?.some((b) => b.otherSize);
 
-  for (const item of sent) {
+  for (let item of incoming) {
     if (!item.productId) {
       unlisted.push({
         name: item.name,
@@ -344,7 +335,8 @@ export function foldMergeItems(
       });
       continue;
     }
-    const incomingHasBoxData = item.boxes != null || item.pieces != null;
+    const { productId } = item;
+    let incomingHasBoxData = item.boxes != null || item.pieces != null;
     // A scanned case arrives as {qty: totalPieces, boxes, pieces}, so the
     // incoming item states its own box size even for a product that isn't on
     // the order yet — no lookup needed.
@@ -358,11 +350,25 @@ export function foldMergeItems(
       live && allBuckets
         ? allBuckets.filter((b) => b.trio === undefined || foldTarget(b.trio, live) === "ADD")
         : allBuckets;
-    // W-3008: a line of another size is no candidate, and nor is a split line that today's pack can't go into: the
-    // quantity opens its own line where the old size used to take it, never a refusal.
-    if (buckets && besideOtherSize(item.productId)) {
-      const livePack = liveUnitsPerBoxByProductId.get(item.productId) ?? 0;
-      buckets = buckets.filter(
+    // W-3100: nor is a line sold in another pack than today's, nor (W-3008) a plain line of another size. The quantity
+    // never mixes into it: it goes to a line of today's pack, else opens its own at today's pack and price. (An item of
+    // that same old pack still joins it.)
+    const livePack = liveUnitsPerBoxByProductId.get(item.productId) ?? 0;
+    const besideOldPack =
+      besideOtherSize(item.productId) ||
+      (liveUnitsPerBoxByProductId.has(item.productId) &&
+        !!buckets?.some(
+          (b) => b.unitsPerBox > 1 && ![livePack, incomingUnitsPerBox].includes(b.unitsPerBox),
+        ));
+    // A count sent with an empty split (0 boxes, 0 pieces) is no quantity of a boxed product: the held line refuses it
+    // (EMPTY_ADD). With no pack today it is a plain count of singles.
+    const emptySplit = incomingHasBoxData && !Number(item.boxes ?? 0) && !Number(item.pieces ?? 0);
+    if (besideOldPack && emptySplit && livePack <= 1) {
+      item = { ...item, boxes: undefined, pieces: undefined };
+      incomingHasBoxData = false;
+    }
+    if (besideOldPack && !(emptySplit && livePack > 1)) {
+      buckets = buckets?.filter(
         (b) =>
           !b.otherSize &&
           (b.unitsPerBox <= 1 || [livePack, incomingUnitsPerBox].includes(b.unitsPerBox)),
@@ -385,11 +391,13 @@ export function foldMergeItems(
 
     if (!buckets || buckets.length === 0) {
       // Brand-new line for this merge — no existing accumulator to fold into.
-      bucketsFor(item.productId).push({
+      // W-3100: beside an old pack a bare staff scan is still loose pieces (REG-B199), of today's pack.
+      const loose = besideOldPack && opts.bare === "pieces" && !incomingHasBoxData && livePack > 1;
+      bucketsFor(productId).push({
         boxes: incomingHasBoxData ? Number(item.boxes ?? 0) : 0,
         pieces: incomingHasBoxData ? Number(item.pieces ?? 0) : Number(item.qty ?? 0),
-        unitsPerBox: incomingUnitsPerBox,
-        boxAware: incomingHasBoxData,
+        unitsPerBox: loose ? livePack : incomingUnitsPerBox,
+        boxAware: incomingHasBoxData || loose,
         hadExisting: false,
         existingBoxAware: false,
         contributions: [item],
@@ -426,7 +434,7 @@ export function foldMergeItems(
           incomingPack: incomingUnitsPerBox,
         });
       }
-      foldInto(acc, item, incomingHasBoxData, item.productId);
+      foldInto(acc, item, incomingHasBoxData, productId);
       continue;
     }
 
@@ -446,7 +454,7 @@ export function foldMergeItems(
     if (incomingUnitsPerBox > 1) {
       const acc = buckets.find((b) => b.unitsPerBox === incomingUnitsPerBox);
       if (acc) {
-        foldInto(acc, item, incomingHasBoxData, item.productId);
+        foldInto(acc, item, incomingHasBoxData, productId);
         continue;
       }
       const knownPacks = [...new Set(buckets.map((b) => b.unitsPerBox).filter((p) => p > 1))].sort(
@@ -462,7 +470,7 @@ export function foldMergeItems(
         });
       }
     }
-    foldInto(buckets[0], item, incomingHasBoxData, item.productId);
+    foldInto(buckets[0], item, incomingHasBoxData, productId);
   }
 
   const merged: Array<Record<string, unknown>> = [];
@@ -509,8 +517,11 @@ export function foldMergeItems(
       // catalog, which prices at the LIVE pack. Re-derivation (R0's original rule) still
       // applies only when this bucket's own pack MATCHES the live pack, or when there is no
       // live-pack info supplied at all (unchanged legacy behavior for a caller that omits it).
+      // W-3100: and when the product has no pack today (a live pack of 0 the caller did supply).
       const packDiffersFromLive =
-        acc.unitsPerBox > 1 && livePack > 1 && acc.unitsPerBox !== livePack;
+        acc.unitsPerBox > 1 &&
+        liveUnitsPerBoxByProductId.has(productId) &&
+        acc.unitsPerBox !== livePack;
       // W-3008: so does the price of a plain line of another size: today's price is for today's pack.
       const overrideOk =
         !acc.hadExisting ||

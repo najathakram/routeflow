@@ -211,6 +211,60 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
     return w.inTenant(() => w.orders.updateOrderItems(o.id, { items, replaceAll: true }, who));
   };
 
+  describe("a customer's tab from before the lists named their lines, after the cart added the new size", () => {
+    const setUp = async () => {
+      const p = await product(24, 60);
+      const o = await sell(p, { qty: 2, unitPrice: 60, subtotal: 120 });
+      await setPack(p, null, 5);
+      await fold(o, p, { qty: 1 }, "customer");
+      expect(await bill(o)).toEqual([
+        [2, 5, 0, 10],
+        [1, 5, 0, 5],
+      ]);
+      return { p, o };
+    };
+    const send = (o: { id: string }, p: string, qtys: number[], who: any, more = {}, opts?: any) =>
+      w.inTenant(() =>
+        w.orders.updateOrderItems(
+          o.id,
+          { items: qtys.map((qty) => ({ productId: p, qty })), ...more },
+          who,
+          opts,
+        ),
+      );
+
+    it.each([
+      [
+        "both rows, one more single",
+        [2, 2],
+        [
+          [2, 5, 0, 10],
+          [2, 5, 0, 10],
+        ],
+        950,
+      ],
+      ["loaded before the cart: only the old row", [2], [[2, 5, 0, 10]], 952],
+    ])(
+      "%s: saved as on master, each at its own size",
+      async (_, qtys, billed, shelf) => {
+        const { p, o } = await setUp();
+        await send(o, p, qtys, buyer, {}, { buyerLineIds: true });
+        expect([await bill(o), await w.stockOf(p)]).toEqual([billed, shelf]);
+        await w.inTenant(() => w.orders.changeStatus(o.id, { status: "CANCELLED" }, w.jwt));
+        expect(await w.stockOf(p)).toBe(1000);
+      },
+      60_000,
+    );
+
+    it("an office list that names no line, which no page sends, is refused and writes nothing", async () => {
+      const { p, o } = await setUp();
+      await expect(send(o, p, [2, 1], w.jwt, { replaceAll: true })).rejects.toMatchObject({
+        response: { code: "ORDER_EDIT_NEEDS_LINE_IDS" },
+      });
+      expect([(await bill(o)).length, await w.stockOf(p)]).toEqual([2, 951]);
+    }, 60_000);
+  });
+
   describe("a scan into the open order", () => {
     it("another product: only the line whose pack changed keeps its price, the rest are priced again as before", async () => {
       const [changed, same, scanned] = [
@@ -372,6 +426,35 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
         [24, 100, 0, 100],
       ]);
     }, 60_000);
+  });
+
+  describe("a count of 2 with 0 boxes and 0 pieces beside a line of another size (W-3100)", () => {
+    const split = { qty: 2, boxes: 0, pieces: 0 };
+    const doors: Record<string, (o: { id: string }, p: string) => Promise<unknown>> = {
+      "staff scan": (o, p) => fold(o, p, split),
+      cart: (o, p) => fold(o, p, split, "customer"),
+      "at the stop": (o, p) => atDoor(o, "ADD_ITEM", { productId: p, ...split }),
+    };
+    it.each(Object.keys(doors))(
+      "%s: refused at a pack of 24, 2 singles with the pack emptied",
+      async (door) => {
+        const p = await product(null, 5);
+        const o = await sell(p, { qty: 4, unitPrice: 5, subtotal: 20 });
+        await setPack(p, 24, 60);
+        await expect(doors[door](o, p)).rejects.toMatchObject({ status: 409 });
+        expect(await bill(o)).toEqual([[4, 5, 0, 20]]);
+        const q = await product(24, 60);
+        const old = await sell(q, { qty: 2, unitPrice: 60, subtotal: 120 });
+        await setPack(q, null, 60);
+        await doors[door](old, q);
+        expect(await bill(old)).toEqual([
+          [2, 60, 0, 120],
+          [2, 60, 0, 120],
+        ]);
+        expect(await w.stockOf(q)).toBe(1000 - 48 - 2);
+      },
+      60_000,
+    );
   });
 
   describe("3 packs added in steps earn what 3 at once earn, and never cost more than on master", () => {
