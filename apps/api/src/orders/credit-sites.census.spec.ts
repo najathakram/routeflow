@@ -159,6 +159,10 @@ const STATUS_WRITES: Record<string, Classified> = {
     n: 1,
     exempt: "stamps the delivery on an order already out",
   },
+  "invoices/correction/restore-sale.ts order.updateMany": {
+    n: 1,
+    exempt: "W-2697: a restored sale's PENDING back to CONFIRMED: live and already counted",
+  },
   "orders/driver-edit-access.ts order.updateMany": {
     n: 1,
     exempt: "a driver's PENDING to CONFIRMED: the order is live and already counted",

@@ -79,6 +79,12 @@ const INVENTORY: Record<string, Row> = {
     why: "the driver's PENDING -> CONFIRMED CAS",
     needs: ["PENDING"],
   },
+  "invoices/correction/restore-sale.ts::finish": {
+    how: "NOT_FROM_DRAFT",
+    n: 1,
+    why: "W-2697: a restored sale that was Confirmed, a PENDING -> CONFIRMED CAS",
+    needs: ["PENDING"],
+  },
   "orders/deliver-again.ts::deliverAgainInTx": {
     how: "NOT_FROM_DRAFT",
     n: 1,
