@@ -6,6 +6,8 @@ import { paidEndFrom, type CoverageWindow } from "../catchup-plan";
 import { writeAdminNotice } from "../manual-invoice-notice";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Why an invoice is void: a payment by hand closed it. The tick box opens no other. */
+const COVERED = "Covered by manual activation";
 
 export interface ActivationWindow {
   windowStart: Date;
@@ -54,7 +56,7 @@ export function placePayment(paid: PaidTime, i: PaymentPlace) {
   const paidFrom = startOfRun(windowStart, covered);
   const closed = i.replaces ? closedSince(paid, i.replaces) : [];
   const openAfter = paid.invoices
-    .filter((w) => w.status === "OPEN" || (w.status === "VOID" && closed.includes(w.id!)))
+    .filter((w) => w.status === "OPEN" || closed.includes(w.id!))
     .filter((w) => w.periodStart < paidFrom || w.periodEnd > windowEnd);
   return { windowStart, windowEnd, paidFrom, openAfter };
 }
@@ -65,11 +67,15 @@ export function replaceablePayment(paid: PaidTime): RecordedPayment | null {
   return last?.periodStart && last.periodEnd ? last : null;
 }
 
-/** The invoices this payment closed, and the later ones: none of those counts, so none pays for an invoice. */
-const closedSince = (paid: PaidTime, payment: RecordedPayment) =>
-  paid.payments
-    .slice(paid.payments.indexOf(payment))
-    .flatMap((p) => (p.meta.voidedInvoiceIds as string[] | undefined) ?? []);
+/** The invoices this payment closed, and the later ones: none of those counts. Not one that a person voided since. */
+function closedSince(paid: PaidTime, payment: RecordedPayment): string[] {
+  const since = paid.payments.slice(paid.payments.indexOf(payment));
+  const closed = since.flatMap((p) => (p.meta.voidedInvoiceIds as string[] | undefined) ?? []);
+  const voids = paid.invoices.filter(
+    (w) => w.status === "VOID" && w.voidReason?.startsWith(COVERED),
+  );
+  return voids.map((w) => w.id!).filter((id) => closed.includes(id));
+}
 
 /** A recorded payment as a person knows it: when it was recorded, and for how many days. */
 export function describePayment(p: RecordedPayment | null | undefined) {
@@ -397,7 +403,7 @@ export async function voidCoveredRfInvoices(
   });
 
   const day = now.toISOString().slice(0, 10);
-  const reason = `Covered by manual activation on ${day}`;
+  const reason = `${COVERED} on ${day}`;
   const isFull = (row: { periodStart: Date; periodEnd: Date }) =>
     row.periodStart.getTime() >= paidFrom.getTime() &&
     row.periodEnd.getTime() <= windowEnd.getTime();

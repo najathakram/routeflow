@@ -814,6 +814,27 @@ describe("round 3: the correction script and a payment that has a later one behi
       "2027-05-01",
     ]);
   });
+
+  it("an invoice a person voided stays void: May is billed once, April opens", async () => {
+    const b = handPayments();
+    const [, , , , may] = [1, 2, 3, 4, 5].map((m) =>
+      b.invoice(`2027-0${m}-01T12:00:00Z`, `2027-0${m + 1}-01T12:00:00Z`),
+    );
+    await b.pay("2027-03-28T12:00:00Z", 90);
+    await b.pay("2027-03-28T13:00:00Z", 90, { paymentRef: "2" });
+    await b.pay("2027-03-28T13:05:00Z", 30, { ...replace, paymentRef: "3" });
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["05"]);
+    Object.assign(may, { status: "VOID", voidReason: "Wrong amount" });
+    b.invoice("2027-05-01T12:00:00Z", "2027-06-01T12:00:00Z"); // the corrected one
+    voided(b, b.markers()[2].id);
+    b.at("2027-04-27T12:00:00Z");
+    const { replace: box } = (await preview(b)).covers[30];
+    const tick = { ...replace, lastPaymentId: b.markers()[0].id, paymentRef: "4" };
+    await b.pay("2027-04-27T12:00:00Z", 30, tick);
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["01", "02", "03", "04", "05"]);
+    expect(starts(box.openAfter)).toEqual(open(b));
+    expect(may).toMatchObject({ status: "VOID", voidReason: "Wrong amount" });
+  });
 });
 
 describe("round 3: the box offers the last payment that still counts", () => {

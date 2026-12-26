@@ -82,6 +82,7 @@ export interface RecordedPayment extends MarkerView {
 export interface PaidWindow extends CoverageWindow {
   id?: string;
   status: string;
+  voidReason?: string | null;
 }
 
 export type PaidTime = Awaited<ReturnType<typeof coveredFromNow>>;
@@ -249,7 +250,7 @@ export async function coveredFromNow(
       periodEnd: { gt: from },
     },
     orderBy: { periodStart: "asc" },
-    select: { id: true, status: true, periodStart: true, periodEnd: true },
+    select: { id: true, status: true, voidReason: true, periodStart: true, periodEnd: true },
   });
   const { markers, activations } = readCatchupMarkers(rows, byHand);
   const paid = activations.flatMap((a) =>
