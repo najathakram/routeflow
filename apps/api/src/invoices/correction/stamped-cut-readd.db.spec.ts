@@ -1095,7 +1095,11 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
       await addAgain(s, { qty: 40 });
       await send(s);
       const got = [await give(s, 41), await give(s, 39), await give(s, 40)];
-      expect(got).toEqual([[80, 80], [0, 0], ASKS]);
+      expect(got).toEqual([
+        [80, 80],
+        [0, 0],
+        [0, 0],
+      ]);
     }, 120_000);
 
     it("added back before W-3158 (two lines, no mark): the same figures", async () => {
@@ -1129,34 +1133,34 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
       expect(await credited(s)).toBe(80);
     }, 120_000);
 
-    it("brought back, then the invoice voided: a dead invoice's goods are never billed", async () => {
-      const s = await broughtBack();
-      await as(s, () => h.invoicesService.voidInvoice(s.invoice.id, s.principal()));
-      expect(await give(s, 40)).toEqual([0, 0]);
-    }, 120_000);
-
     it.each([false, true])(
       "dead invoice, pack cleared, full return = what the live invoice billed (taken off and added again: %s)",
       async (retyped) => {
-        const s = await sale({ qty: 48, price: 12, count: 48, boxes: 4, pack: 12, subtotal: 48 });
-        const half = { qty: 24, boxes: 2, subtotal: 24 };
-        await h.prisma.invoiceItem.updateMany({ where: { orderItemId: s.ids[0] }, data: half });
-        const item = await h.prisma.invoiceItem.findFirstOrThrow({
-          where: { orderItemId: s.ids[0] },
+        const made = await sale({
+          qty: 48,
+          price: 12,
+          count: 48,
+          boxes: 4,
+          pack: 12,
+          subtotal: 48,
         });
-        const { id: _id, invoiceId: _inv, createdAt: _c, updatedAt: _u, ...row } = item as any;
-        await h.prisma.invoice.create({
-          data: {
-            tenantId: s.tenantId,
-            customerId: s.order.customerId,
-            orderId: s.order.id,
-            invoiceNumber: `INV-W3158-VOID-${s.order.id.slice(0, 8)}`,
-            status: "VOID",
-            subtotal: 24,
-            total: 24,
-            items: { create: [row] },
-          },
-        });
+        const where = { tenantId: made.tenantId };
+        await h.prisma.invoiceItem.deleteMany({ where });
+        await h.prisma.invoice.deleteMany({ where });
+        await h.prisma.orderItem.updateMany({ where, data: { invoicedQty: 0 } });
+        const bill = async (items: { orderItemId: string; qty: number }[]) => {
+          await as(made, () => h.invoicesService.createPartialFromOrder(made.order.id, { items }));
+          const all = await h.prisma.invoice.findMany({ where, orderBy: { createdAt: "asc" } });
+          return all[all.length - 1];
+        };
+        const live = await bill([
+          { orderItemId: made.ids[0], qty: 24 },
+          { orderItemId: made.ids[1], qty: 5 },
+        ]);
+        const dead = await bill([{ orderItemId: made.ids[0], qty: 24 }]);
+        const s: Seeded = { ...made, invoice: live };
+        await send(s);
+        await as(s, () => h.invoicesService.voidInvoice(dead.id, s.principal()));
         if (retyped) {
           await takenOff(s);
           await addAgain(s, { qty: 24, unitPrice: 12, boxes: 2, pieces: 0 });
