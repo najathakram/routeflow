@@ -86,7 +86,8 @@ describe("qa- saved draft bill: the line says what it books", () => {
     ["allows 450", order("450"), true],
     ["allows 15", order("15"), false],
     ["is still loading", () => new Promise(() => {}), false],
-    ["may not be read", () => Promise.reject({ response: { status: 403 } }), false],
+    ["may not be read", () => Promise.reject({ response: { status: 403 } }), true],
+    ["cannot be read", () => Promise.reject(new Error("offline")), true],
   ])("d: a linked order that %s", async (_name, po, offered) => {
     await edit({ unitCost: 30 }, po);
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(PO_URL));

@@ -42,10 +42,15 @@ export const orderItemsOf = (
   return (found as { items?: OrderItems } | undefined)?.items ?? null;
 };
 
-/** A saved bill's order, read by id. Loading, failed or not allowed to read it: null, and nothing is said. */
+/**
+ * A saved bill's order, read by id. While loading: null, so no button appears and then vanishes. Failed or not
+ * allowed to read it: as with no order, and Save judges it.
+ */
 export function useOrderItems(id?: string): OrderItems | null | undefined {
-  const { data } = usePurchaseOrder(id ?? null);
-  return id ? ((data as { items?: OrderItems } | undefined)?.items ?? null) : undefined;
+  const { data, isError } = usePurchaseOrder(id ?? null);
+  const items = (data as { items?: OrderItems } | undefined)?.items;
+  if (!id || (isError && !items)) return undefined;
+  return items ?? null;
 }
 
 /**
