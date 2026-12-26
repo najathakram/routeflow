@@ -10,7 +10,8 @@ import { Button } from "@routeflow/ui/web";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useOrder } from "@/lib/api/orders";
-import { RecordInlineReturnDialog } from "./RecordInlineReturnDialog";
+import type { InlineReturnRecord } from "@/lib/api/inline-returns";
+import { RecordInlineReturnDialog, type RecordedInfo } from "./RecordInlineReturnDialog";
 
 export interface RecordReturnActionProps {
   customerId: string;
@@ -27,8 +28,8 @@ export interface RecordReturnActionProps {
   onOpenChange?: (open: boolean) => void;
   /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
   note?: string;
-  onCaptured?: () => void;
-  onRecorded?: () => void;
+  onCaptured?: (ret: InlineReturnRecord) => void;
+  onRecorded?: (ret: InlineReturnRecord, info?: RecordedInfo) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
 

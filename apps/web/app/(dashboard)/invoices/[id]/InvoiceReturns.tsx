@@ -9,6 +9,7 @@ import { usePlanFlag } from "@/lib/api/plan-flags";
 import type { Invoice } from "@/lib/api/invoices";
 import { useReturns, type Return } from "@/lib/api/returns";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
+import { orderLineName } from "@/lib/product-display";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
@@ -31,7 +32,8 @@ const qtyOf = (r: Return) =>
   r.items
     .map((i) => {
       const qty = returnedItemQtyText({ ...i, kind: r.kind });
-      return r.items.length > 1 ? `${i.product?.name ?? "Item"} ${qty}` : qty;
+      const name = r.items.length > 1 && orderLineName(i);
+      return name ? `${name} ${qty}` : qty;
     })
     .join(", ");
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
