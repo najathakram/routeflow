@@ -686,7 +686,8 @@ describe("OrdersService — credit-limit exposure (D6 / B462, option B)", () => 
 
       await service.updateOrderItems("ord-1", editDto, operatorPayload);
 
-      const args = prisma.invoice.findMany.mock.calls[0][0];
+      const calls = prisma.invoice.findMany.mock.calls.map(([args]: any[]) => args);
+      const args = calls.find((a: any) => a.where.OR); // W-3086: the edit reads the order's own invoices too
       // Settled only — DRAFT must come back so the derivation can judge each draft's backing —
       // plus (B577) the PAID invoices of OPEN orders, which cover their order.
       const [issued, cover] = args.where.OR;

@@ -28,6 +28,11 @@ jest.mock("../invoices/correction/sibling-group", () => ({
   ...jest.requireActual("../invoices/correction/sibling-group"),
   assertEachSiblingKeepsALine: jest.fn(),
 }));
+// W-3086: which invoices were behind the order before the edit is not asked here.
+jest.mock("../invoices/resync-plan", () => ({
+  ...jest.requireActual("../invoices/resync-plan"),
+  loadResyncInputs: jest.fn().mockResolvedValue(null),
+}));
 jest.mock("../returns/return-customer-lock", () => ({ lockReturnCustomersOf: jest.fn() }));
 
 const TX = { marker: "tx" };

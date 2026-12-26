@@ -55,6 +55,9 @@ export const EXCESS_HOLD_SENTENCES: Record<ExcessHold, string> = {
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
 export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
-  /** W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591). */
+  /**
+   * W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591).
+   * W-3086: or changed a draft that did not match the order before the edit (`fromStatus` DRAFT).
+   */
   invoicesRestated?: InvoiceRestated[] | null;
 }

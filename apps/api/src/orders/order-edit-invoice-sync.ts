@@ -22,21 +22,24 @@ export interface InvoiceSyncResult {
  * W-1763: the restated rows (from `rebuildSiblingDrafts`, carrying the non-persisted `restatedFrom`) whose stored total
  * changed. A status-only change (every rebuild recomputes status: SENT to OVERDUE, an overpaid PAID to SENT) leaves the
  * customer's total as it was, so it is not reported (unless its money moved). Stored numbers only, no new arithmetic.
+ * `behind` (W-3086): the invoices that did not match the order before the edit; of the drafts only these are reported.
  */
-export function restatedOf(rows: ReadonlyArray<any> | null | undefined): InvoiceRestated[] {
+export function restatedOf(rows?: any[] | null, behind: any[] = []): InvoiceRestated[] {
   const out: InvoiceRestated[] = [];
   for (const r of rows ?? []) {
-    const from = r?.restatedFrom;
+    const from = r?.restatedFrom ?? behind.find((p) => p.draft.id === r?.id)?.draft;
     if (!from) continue;
+    const totalBefore = Number(from.total);
     const totalAfter = Number(r.total);
     // W-2591: an invoice can keep its total and still have money move (extra into credit, a picked memo paying): reported too
-    if (from.total === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed) continue;
+    if (totalBefore === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed)
+      continue;
     out.push({
       invoiceId: r.id,
       invoiceNumber: r.invoiceNumber ?? null,
       fromStatus: from.status,
       toStatus: r.status,
-      totalBefore: from.total,
+      totalBefore,
       totalAfter,
       ...(r.creditCreated ? { creditCreated: r.creditCreated } : {}), // W-1900
       ...(r.creditReturned ? { creditReturned: r.creditReturned } : {}), // W-2591
@@ -78,6 +81,7 @@ export async function syncInvoicesAfterEdit(
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
     fullyBilledBefore?: boolean;
     unbilled?: number; // W-3086: `unbilledDiscount` before the edit
+    behind?: any[]; // W-3086: what did not match the order before it
   },
   actor: string | null,
   staffEdit: boolean,
@@ -101,14 +105,14 @@ export async function syncInvoicesAfterEdit(
     // SA-1544 (ar) / A9 9.3 item 10: the edit transaction already restated every invoice (a correction), and queued the
     // emits: neither the post-commit resync nor the price follow runs for it.
     rebuilt = true;
-    invoicesRestated = restatedOf(routing.restatedRows);
+    invoicesRestated = restatedOf(routing.restatedRows, routing.behind);
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor
         ? invoices.resyncOrderInvoicesForEdit(orderId, unbilled, undefined, undefined, actor)
         : invoices.resyncOrderInvoicesForEdit(orderId, unbilled));
       rebuilt = resynced !== null; // null: nothing linked, or an unclean partition (bailed)
-      invoicesRestated = restatedOf(resynced);
+      invoicesRestated = restatedOf(resynced, routing.behind);
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
     } else {
       rebuilt = false; // partially invoiced and in step (the judge's PART_IN_STEP): the in-place re-sync is skipped

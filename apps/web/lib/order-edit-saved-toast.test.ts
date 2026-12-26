@@ -117,6 +117,28 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
   });
 
+  const draft = { ...one, invoiceId: "inv-5", invoiceNumber: "INV-5", fromStatus: "DRAFT" };
+
+  it("W-3086: a kept draft that follows the order again: its own words, and Open invoice", () => {
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: [draft] }, { push }) as any;
+    expect(t.title).toBe("Saved. The draft invoice follows the order again.");
+    expect(t.description).toBe("INV-5 changed from $41.50 to $44.50.");
+    expect(t.action?.label).toBe("Open invoice");
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-5");
+  });
+
+  it("W-3086: beside a sent invoice the draft is named too, and the sent one keeps the title and the control", () => {
+    const saved = { invoicesRestated: [draft, one] };
+    const t = orderEditSavedToast("Order updated", saved, { push }) as any;
+    expect(t.title).toBe("Saved. The customer still has the earlier invoice.");
+    expect(t.description).toBe(
+      "INV-5 changed from $41.50 to $44.50. INV-3 changed from $41.50 to $44.50.",
+    );
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
+  });
+
   it("W-2591: says where the money went, in one short sentence each", () => {
     const say = (rows: any[]) =>
       (orderEditSavedToast("Order updated", { invoicesRestated: rows }, { push }) as any)

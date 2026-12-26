@@ -1609,6 +1609,34 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       60_000,
     );
 
+    it("switch on: the save that brings a kept line back in step says so, an ordinary draft edit does not", async () => {
+      const whole = await world({ delivered: true, led: true });
+      await whole.rest();
+      const quiet: any = await whole.edit({ id: whole.ids[2], qty: 2, unitPrice: 4 });
+      expect(Number((await whole.at(0)).total)).toBe(67.98);
+      expect(quiet.invoicesRestated).toBeUndefined();
+
+      const s = await world({ delivered: true, led: true });
+      await each(s, [BC, (w) => w.undeliver(0)]);
+      const plain = { id: s.ids[2], qty: 2 };
+      await s.lineTo(0, 4, 1);
+      await s.withInvoice(0, { qty: 9 }, "KEEP_INVOICE");
+      const said: any = await s.edit({ ...plain, notes: "n" });
+      const { id: invoiceId, invoiceNumber } = await s.at(0);
+      expect(said.invoicesRestated).toEqual([
+        {
+          invoiceId,
+          invoiceNumber,
+          fromStatus: "DRAFT",
+          toStatus: "DRAFT",
+          totalBefore: 56.96,
+          totalAfter: 60.4,
+        },
+      ]);
+      const again: any = await s.edit({ ...plain, notes: "m" });
+      expect(again.invoicesRestated).toBeUndefined();
+    }, 60_000);
+
     it("goods the customer takes off may still not go below a credit memo, as on master", async () => {
       const s = await world({ delivered: true });
       await each(s, [(w) => w.rest(), (w) => w.memo(0, 60), (w) => w.undeliver()]);

@@ -209,7 +209,7 @@ export function planResyncPairs(
 
 /** Does this invoice bill other pieces or another amount than its order lines now have? */
 function isBehind({ draft, lines }: { draft: any; lines: any[] }): boolean {
-  const billed = draft.items.filter((it: any) => it.orderItemId);
+  const billed = (draft.items ?? []).filter((it: any) => it.orderItemId);
   const sum = (rows: any[], of: string) => rows.reduce((t, r) => t + Number(r[of]), 0);
   return ["qty", "subtotal"].some((of) => Math.abs(sum(billed, of) - sum(lines, of)) > 0.005);
 }
@@ -224,7 +224,7 @@ function isBehind({ draft, lines }: { draft: any; lines: any[] }): boolean {
 export async function loadResyncInputs(
   db: any,
   orderId: string,
-  written?: string, // W-3086: leave out this invoice, and the others that already match
+  written?: string, // W-3086: leave out this invoice ("": none), and the others that already match
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -270,7 +270,7 @@ export async function loadResyncInputs(
   const feeIdsOf = (inv: any): string[] =>
     (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
   const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine).filter(
-    (p) => !written || (p.draft.id !== written && isBehind(p)),
+    (p) => written === undefined || (p.draft.id !== written && isBehind(p)),
   );
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
 }

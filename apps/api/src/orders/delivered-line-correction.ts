@@ -80,6 +80,7 @@ import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { unbilledDiscount } from "../invoices/order-discount-share";
+import { loadResyncInputs } from "../invoices/resync-plan";
 
 /**
  * SA-1506 PR-1a (Amendment 1, C1-C2, B2-B5, B8): the edit-side glue of a delivered-line correction, kept out of
@@ -199,6 +200,7 @@ export interface DeliveredLineEdit {
     skipInvoiceSync: boolean;
     fullyBilledBefore: boolean;
     unbilled: number;
+    behind: any[];
   };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
@@ -305,6 +307,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let unbilled = 0; // W-3086: read under the Order lock, before the line writes
+  let behind: any[] = []; // the same: a draft that then follows the order again is named
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
@@ -340,6 +343,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
       fullyBilledBefore,
       unbilled,
+      behind,
     }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
@@ -523,6 +527,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       lockedStatus = locked?.status ?? i.order.status;
       partsBefore = await readPartLines(tx, i.order.id);
       unbilled = await unbilledDiscount(tx, i.order.id);
+      behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
       const counted = await countsOf(tx, held, lockedStatus);
