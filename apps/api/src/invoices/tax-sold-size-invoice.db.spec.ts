@@ -663,7 +663,7 @@ describeDb("W-3068: the invoice doors", () => {
     [null, "box", 24],
     [1, "piece", 1],
     [1, "box", 24], // W-3008 alone: it counts 24, so a list of 3 is refused
-  ])(
+  ] as const)(
     "the invoice row stored %s, then a pack of 24 (%s), a whole list saved",
     (stored, reading, one) => {
       it.each(["customer", "driver"])(
