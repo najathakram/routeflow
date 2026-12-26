@@ -474,7 +474,8 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         60,
       ],
       ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @60 STANDARD =120", 120],
-      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 STANDARD =360", 360],
+      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 free 1 STANDARD =300", 300],
+      ["buy 2 get 1 ended, 3 boxes unchanged", [], THREE, 72, "3+0/24 @60 free 1 PROMO =120", 120],
       [
         "loose pieces only added",
         FROM48,
@@ -1056,13 +1057,26 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
   describe("stays as it was", () => {
     it.each<[string, StoredLine, number | null, number, string]>([
       ["pack kept", BOX, 24, 60, "1+0/24 @60 STANDARD =60"],
-      ["pack kept, list price now 72.00 (SA-507b)", BOX, 24, 72, "1+0/24 @72 STANDARD =72"],
+      [
+        "pack kept, list price now 72.00: untouched, stays (W-3131)",
+        BOX,
+        24,
+        72,
+        "1+0/24 @60 STANDARD =60",
+      ],
       ["a bare quantity", { qty: 1, unitPrice: 60 }, null, 60, "1 @60 STANDARD =60"],
     ])("%s", async (_name, line, pack, price, after) => {
       const x = await w.sell([line]);
       await w.repack(x, pack, price);
       await w.page(x);
       expect(await w.read(x)).toEqual([after]);
+    });
+
+    it("pack kept, list price now 72.00: a changed quantity re-prices (SA-507b)", async () => {
+      const x = await w.sell();
+      await w.repack(x, 24, 72);
+      await w.page(x, [48]);
+      expect(await w.read(x)).toEqual(["2+0/24 @72 STANDARD =144"]);
     });
   });
 

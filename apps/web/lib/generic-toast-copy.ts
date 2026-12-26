@@ -32,7 +32,11 @@ import {
   noResponse,
   orderBoundCopy,
 } from "./credit-note-error-copy";
-import { activationEndedCopy, activationOverlapsPaidCopy } from "./activation-error-copy";
+import {
+  activationEndedCopy,
+  activationOverlapsPaidCopy,
+  lastPaymentChangedCopy,
+} from "./activation-error-copy";
 import { creditLimitSentence, creditRefusedSentence } from "./credit-limit-copy";
 import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
@@ -905,6 +909,7 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.ACTIVATION_PERIOD_ALREADY_ENDED) return activationEndedCopy(err);
   if (code === API_ERROR_CODES.ACTIVATION_OVERLAPS_PAID_PERIOD)
     return activationOverlapsPaidCopy(err);
+  if (code === API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED) return lastPaymentChangedCopy(err);
   // CQ-06 review: a selling-restriction refusal with no dialog of its own says what is wrong and the next step.
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).

@@ -211,11 +211,13 @@ describe("RfInvoiceBuilder", () => {
       end: string,
       cycle: "MONTHLY" | "ANNUAL" = "MONTHLY",
       addons: any[] = [addon({ priceSnapshot: 19.99, quantity: 2 })],
+      byDays?: boolean,
     ) => {
       const { builder } = make({ addons });
       const r = await builder.build("tenant-acme", cycle, {
         periodStart: D(start),
         periodEnd: D(end),
+        byDays,
       });
       if (!r.ok) throw new Error("expected a draft");
       return r;
@@ -291,6 +293,24 @@ describe("RfInvoiceBuilder", () => {
       expect(r.needsReview).toBe(true);
       expect(r.lines).toHaveLength(2);
     });
+
+    it.each([
+      // plan 149 x 19/31 and add-on 39.98 x 19/31; the days up to the 20th, not a month
+      ["MONTHLY", "2027-08-01", "2027-08-20", [91.32, 24.5]],
+      // over a month's end: 149 x 12/31 + 149 x 9/30
+      ["MONTHLY", "2027-08-20", "2027-09-10", [57.68, 44.7, 15.48, 11.99]],
+      // a year: 1490 / 12 x 19/31, and the add-on's year / 12
+      ["ANNUAL", "2027-08-01", "2027-08-20", [76.1, 20.42]],
+    ] as const)(
+      "W-3061: days left of a %s period, %s to %s, are priced by the day",
+      async (...c) => {
+        const [cycle, from, to, amounts] = c;
+        const at = (d: string) => `${d}T12:00:00.000Z`;
+        const r = await run(at(from), at(to), cycle, undefined, true);
+        expect(r.lines.map((l) => l.amount)).toEqual(amounts);
+        expect(r).toMatchObject({ irregularPeriod: false, needsReview: false });
+      },
+    );
 
     it("a null add-on snapshot is a 0 line per part and needsReview", async () => {
       const r = await run("2026-11-29T00:00:00.000Z", "2027-01-01T12:00:00.000Z", "MONTHLY", [

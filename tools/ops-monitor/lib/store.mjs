@@ -149,6 +149,10 @@ const HEARTBEAT_MS = 15000;
 export const LEASE_MS = 180000;
 export const LEASE_GRACE_MS = 2000;
 const WAIT_MS = LEASE_MS + LEASE_GRACE_MS + 13000; // a writer outlasts the longest legal hold
+const WAIT_NOTE_MS = 15000;
+
+/** A write that could not be made in time; `code` lets the CLI say that nothing was saved. */
+const specsBusy = (message) => Object.assign(new Error(message), { code: "SPECS_BUSY" });
 
 /** True when the owner's lease (plus grace) has run out. Owners without a lease never expire here. */
 function leaseOver(owner, graceMs) {
@@ -184,11 +188,22 @@ function lockAgeMs(lock) {
  */
 async function acquireLock(
   home,
-  { staleMs, waitMs, pollMs, heartbeatMs, leaseMs, leaseGraceMs, tryOnly, _beforeReclaim },
+  {
+    staleMs,
+    waitMs,
+    pollMs,
+    heartbeatMs,
+    leaseMs,
+    leaseGraceMs,
+    tryOnly,
+    waitNoteMs = WAIT_NOTE_MS,
+    _beforeReclaim,
+  },
 ) {
   mkdirSync(home, { recursive: true });
   const lock = join(home, "specs.lock");
   const start = Date.now();
+  let saidAt = start;
   for (;;) {
     try {
       mkdirSync(lock);
@@ -233,7 +248,11 @@ async function acquireLock(
       }
       if (tryOnly) return null;
       if (Date.now() - start > waitMs)
-        throw new Error(`could not acquire specs lock ${lock} within ${waitMs} ms`);
+        throw specsBusy(`could not acquire specs lock ${lock} within ${waitMs} ms`);
+      if (Date.now() - saidAt >= waitNoteMs) {
+        saidAt = Date.now();
+        process.stderr.write(`waiting for the lock (${Math.round((saidAt - start) / 1000)} s)\n`);
+      }
       await sleep(pollMs);
     }
   }
@@ -289,6 +308,7 @@ export async function withSpecsLock(
     heartbeatMs = HEARTBEAT_MS,
     leaseMs = LEASE_MS,
     leaseGraceMs = LEASE_GRACE_MS,
+    waitNoteMs,
     _beforeReclaim,
   } = {},
 ) {
@@ -300,6 +320,7 @@ export async function withSpecsLock(
     leaseMs,
     leaseGraceMs,
     tryOnly: false,
+    waitNoteMs,
     _beforeReclaim,
   });
   try {
@@ -351,6 +372,57 @@ async function abortRebase(dir) {
   if (existsSync(join(g, "rebase-merge")) || existsSync(join(g, "rebase-apply"))) {
     await git(dir, ["rebase", "--abort"]);
   }
+}
+
+/** git options that stop a network call at a write's deadline (never under `floorMs`). */
+const until = (deadline, floorMs) =>
+  deadline ? { timeoutMs: Math.max(floorMs, deadline - Date.now()) } : {};
+
+/** The clone's upstream, read from the branch config so a writer's detached HEAD does not hide it. */
+async function upstreamOf(dir) {
+  const r = await git(dir, [
+    "for-each-ref",
+    "--format=%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)",
+    "refs/heads",
+  ]);
+  const row = r.stdout.split(/\r?\n/).find((l) => l.startsWith("refs/"));
+  if (r.code !== 0 || !row) return null;
+  const [tracking, remote, branch] = row.split("\t");
+  return { tracking, remote, branch };
+}
+
+/**
+ * The network half of a sync, safe outside the lock: the commits land on a private ref and the
+ * tracking ref does not move, because whoever holds the lock relies on `@{u}` standing still.
+ * `{ ok, error, sha, tracking }`, or null when there is nothing to fetch for (syncSpecs then pulls).
+ */
+export async function fetchSpecs(dir) {
+  if (!existsSync(join(dir, ".git"))) return null;
+  const up = await upstreamOf(dir);
+  if (!up) return null;
+  const mine = `refs/ops/incoming/${process.pid}`;
+  // --refmap= stops git updating the tracking ref on its own; --no-write-fetch-head leaves a
+  // writer's FETCH_HEAD alone.
+  const r = await git(dir, [
+    "fetch",
+    "--quiet",
+    "--no-write-fetch-head",
+    "--no-tags",
+    "--refmap=",
+    up.remote,
+    `+${up.branch}:${mine}`,
+  ]);
+  if (r.code !== 0) return { ok: false, error: r.stderr.trim() || `git fetch exited ${r.code}` };
+  const sha = (await git(dir, ["rev-parse", "--verify", mine])).stdout.trim();
+  await git(dir, ["update-ref", "-d", mine]);
+  return { ok: true, error: null, sha, tracking: up.tracking };
+}
+
+/** Under the lock: moves the tracking ref forward to what fetchSpecs brought, never back. */
+async function takeFetched(dir, { sha, tracking }) {
+  if (!sha) return;
+  if ((await git(dir, ["merge-base", "--is-ancestor", tracking, sha])).code === 0)
+    await git(dir, ["update-ref", tracking, sha]);
 }
 
 /** Subject prefix of the disposable commit that holds only regenerated view files. */
@@ -493,12 +565,21 @@ async function viewsHookFor(dir, afterCommit) {
  * read from ops/config.json) it first drops a leftover unpushed views commit and, after the pull,
  * regenerates the views into a fresh views-only commit that rides along with the push.
  */
-export async function syncSpecs(dir, { bugIds = new Set(), afterCommit: given } = {}) {
+export async function syncSpecs(
+  dir,
+  { bugIds = new Set(), afterCommit: given, fetched, deadline } = {},
+) {
   let error = null;
   await ensureAttached(dir);
   let afterCommit = await viewsHookFor(dir, given);
   if (afterCommit) await dropUnpushedViews(dir);
-  const pull = await git(dir, ["pull", "--rebase", "--quiet"]);
+  if (fetched?.ok) await takeFetched(dir, fetched);
+  // `fetched` (fetchSpecs, or a caller that just pulled): only rebase here, no network in the hold.
+  const pull = !fetched
+    ? await git(dir, ["pull", "--rebase", "--quiet"], until(deadline, 1000))
+    : fetched.ok
+      ? await git(dir, ["rebase", "--quiet", "@{u}"])
+      : { code: 1, stderr: fetched.error ?? "fetch failed" };
   if (pull.code !== 0) {
     await abortRebase(dir);
     error = pull.stderr.trim() || `git pull exited ${pull.code}`;
@@ -530,7 +611,7 @@ export async function syncSpecs(dir, { bugIds = new Set(), afterCommit: given } 
     }
   }
   if (canPush && (await aheadCount()) > 0) {
-    const p = await git(dir, ["push", "--quiet"]);
+    const p = await git(dir, ["push", "--quiet"], until(deadline, 5000));
     pushed = p.code === 0;
     if (!pushed && !error) error = p.stderr.trim() || `git push exited ${p.code}`;
     // The views commit above the events is disposable: leave none behind for a later append to
@@ -596,49 +677,88 @@ function rewriteDurable(abs, text) {
   }
 }
 
+const SETTLE_TRIES = 10;
+const SETTLE_MS = 100;
+const IN_FLUX = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY"]);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * One events file, tried again for about a second while a writer's git is replacing it. `expected`
+ * (a read without the lock): an empty or missing file is retried too, and one that stays that way
+ * is reported and read as empty instead of failing the whole command.
+ */
+function readSettled(abs, rel, expected) {
+  for (let i = 1; ; i++) {
+    let text = "";
+    let error = null;
+    try {
+      text = readFileSync(abs, "utf8");
+    } catch (e) {
+      if (!IN_FLUX.has(e.code)) throw e;
+      error = e;
+    }
+    if (!error && (text !== "" || !expected)) return text;
+    if (i >= SETTLE_TRIES) {
+      if (!expected) throw error;
+      process.stderr.write(
+        `warning: ${rel} cannot be read right now (a write is changing it); this answer may be incomplete\n`,
+      );
+      return "";
+    }
+    pause(SETTLE_MS);
+  }
+}
+
+/** The events files git tracks: what a read without the lock expects to find. */
+export async function trackedEventFiles(dir) {
+  const r = await git(dir, ["ls-files", "-z", "--", "events"]);
+  return r.code === 0 ? r.stdout.split("\0").filter((f) => f.endsWith(".jsonl")) : [];
+}
+
 /** Every events/<machine>/*.jsonl line; unparseable lines come back as `{ __invalid: true, … }`. */
 /** A file holding NUL bytes also yields one `{ __invalid, __corrupt, nul }` marker; its other lines still load. */
-export function readAllEvents(dir) {
+export function readAllEvents(dir, { expect } = {}) {
   const root = join(dir, "events");
   const out = [];
-  if (!existsSync(root)) return out;
-  for (const m of readdirSync(root).sort()) {
-    const mdir = join(root, m);
-    let files;
+  const found = new Set(expect);
+  for (const m of existsSync(root) ? readdirSync(root) : []) {
     try {
-      files = readdirSync(mdir)
-        .filter((f) => f.endsWith(".jsonl"))
-        .sort();
+      for (const f of readdirSync(join(root, m)))
+        if (f.endsWith(".jsonl")) found.add(`events/${m}/${f}`);
     } catch {
       continue; // a stray file in events/
     }
-    for (const f of files) {
-      const rel = `events/${m}/${f}`;
-      let text = readFileSync(join(mdir, f), "utf8");
-      const nul = nulCount(text);
-      if (nul) {
-        out.push({
-          __invalid: true,
-          __corrupt: true,
-          nul,
-          raw: `${nul} NUL bytes`,
-          file: rel,
-          line: 1,
-        });
-        text = text.replaceAll("\0", "");
-      }
-      const lines = text.split(/\r?\n/);
-      lines.forEach((raw, i) => {
-        if (raw.trim() === "") return;
-        try {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push(parsed);
-          else out.push({ __invalid: true, raw, file: rel, line: i + 1 });
-        } catch {
-          out.push({ __invalid: true, raw, file: rel, line: i + 1 });
-        }
+  }
+  const byMachineThenFile = (x, y) => {
+    const [, mx, fx] = x.split("/");
+    const [, my, fy] = y.split("/");
+    return mx === my ? (fx < fy ? -1 : 1) : mx < my ? -1 : 1;
+  };
+  for (const rel of [...found].sort(byMachineThenFile)) {
+    let text = readSettled(join(dir, rel), rel, Boolean(expect));
+    const nul = nulCount(text);
+    if (nul) {
+      out.push({
+        __invalid: true,
+        __corrupt: true,
+        nul,
+        raw: `${nul} NUL bytes`,
+        file: rel,
+        line: 1,
       });
+      text = text.replaceAll("\0", "");
     }
+    const lines = text.split(/\r?\n/);
+    lines.forEach((raw, i) => {
+      if (raw.trim() === "") return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push(parsed);
+        else out.push({ __invalid: true, raw, file: rel, line: i + 1 });
+      } catch {
+        out.push({ __invalid: true, raw, file: rel, line: i + 1 });
+      }
+    });
   }
   return out;
 }
@@ -821,10 +941,11 @@ function remapRefs(ev, remap) {
   return touched;
 }
 
-/** The events added by our unpushed commits (`@{u}...HEAD`), in ts order. */
-async function unpushedEvents(dir) {
-  const d = await git(dir, ["diff", "--unified=0", "--no-color", "@{u}...HEAD", "--", "events"]);
-  if (d.code !== 0) throw new Error(`git diff @{u}...HEAD failed: ${d.stderr.trim()}`);
+/** The events added by our unpushed commits (`<base>...HEAD`), in ts order. */
+async function unpushedEvents(dir, base) {
+  const range = `${base}...HEAD`;
+  const d = await git(dir, ["diff", "--unified=0", "--no-color", range, "--", "events"]);
+  if (d.code !== 0) throw new Error(`git diff ${range} failed: ${d.stderr.trim()}`);
   const ours = [];
   let file = null;
   for (const line of d.stdout.split(/\r?\n/)) {
@@ -857,7 +978,12 @@ async function unpushedEvents(dir) {
  */
 export async function reconcileUnpushed(dir, { bugIds = new Set() } = {}) {
   const out = { rewrote: false, changes: new Map(), edited: new Map(), dropped: [], refused: [] };
-  const ours = await unpushedEvents(dir);
+  // One sha for the whole repair: `@{u}` read twice could name two commits, and a reset to the
+  // newer one would delete what arrived in between.
+  const mb = await git(dir, ["merge-base", "@{u}", "HEAD"]);
+  if (mb.code !== 0) throw new Error(`git merge-base @{u} HEAD failed: ${mb.stderr.trim()}`);
+  const base = mb.stdout.trim();
+  const ours = await unpushedEvents(dir, base);
   if (ours.length === 0) return out;
   const ourIds = new Set(ours.map((o) => o.ev.id));
   const others = readAllEvents(dir).filter((e) => !e.__invalid && !ourIds.has(e.id));
@@ -902,18 +1028,18 @@ export async function reconcileUnpushed(dir, { bugIds = new Set() } = {}) {
   refuseIfNul(dir, [...new Set(ours.map((o) => o.file))], "repair");
   // Fence before the rewind too: a refusal here leaves the unpushed commits as they were.
   fenceWrites("the reconcile rewrite");
-  const reset = await git(dir, ["reset", "--soft", "@{u}"]);
+  const reset = await git(dir, ["reset", "--soft", base]);
   if (reset.code !== 0)
     throw new Error(`could not rewind to repair events: ${reset.stderr.trim()}`);
   if (isGeneratedMode(dir)) {
     // The soft reset staged every unpushed change, generated views included: restore those from
     // upstream so the re-committed events commit holds events only (the hook regenerates views).
-    const staged = await git(dir, ["diff", "--cached", "--name-only", "@{u}"]);
+    const staged = await git(dir, ["diff", "--cached", "--name-only", base]);
     for (const v of staged.stdout.split(/\r?\n/).filter((x) => DROPPABLE_VIEW_PATHS.has(x))) {
-      const inUp = await git(dir, ["cat-file", "-e", `@{u}:${v}`]);
+      const inUp = await git(dir, ["cat-file", "-e", `${base}:${v}`]);
       const r =
         inUp.code === 0
-          ? await git(dir, ["checkout", "@{u}", "--", v])
+          ? await git(dir, ["checkout", base, "--", v])
           : await git(dir, ["rm", "-q", "-f", "--", v]);
       if (r.code !== 0) throw new Error(`could not restore ${v}: ${r.stderr.trim()}`);
     }
@@ -962,10 +1088,13 @@ function noteReconciled(rec, warnings) {
     warnings.push(`dropped ${r.event.kind} ${r.event.item ?? "-"} (${r.event.id}): ${r.error}`);
 }
 
-async function doAppend(events, { dir, push, retries, bugIds, _beforePush, afterCommit }) {
+async function doAppend(
+  events,
+  { dir, push, retries, bugIds, _beforePush, afterCommit, fetched, deadline },
+) {
   const warnings = [];
   const refused = []; // our events dropped after the rebase: another lane holds the claim
-  const sync = await syncSpecs(dir, { bugIds, afterCommit });
+  const sync = await syncSpecs(dir, { bugIds, afterCommit, fetched, deadline });
   if (!sync.ok) warnings.push(`sync: ${sync.error}`);
   if (sync.reconciled?.rewrote) noteReconciled(sync.reconciled, warnings);
 
@@ -994,6 +1123,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
     files.set(f, (files.get(f) ?? "") + JSON.stringify(ev) + "\n");
   }
   refuseIfNul(dir, [...files.keys()], "append");
+  if (deadline && Date.now() >= deadline) throw specsBusy("the write ran out of time");
   fenceWrites("the events append");
   for (const [f, text] of files) {
     const abs = join(dir, f);
@@ -1021,43 +1151,50 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
   let attempts = 0;
   if (push) {
     if (_beforePush) await _beforePush();
-    for (attempts = 1; attempts <= retries; attempts++) {
-      const p = await git(dir, ["push", "--quiet", "origin", "HEAD"]);
-      if (p.code === 0) {
-        pushed = true;
-        break;
-      }
-      if (!REJECTED_RE.test(p.stderr)) {
-        warnings.push(`push failed (kept local): ${p.stderr.trim().split("\n").pop()}`);
-        break;
-      }
-      await sleep(50 + Math.floor(Math.random() * 250));
-      // A rejected push with a views-only commit on top: drop it (disposable, regenerated below)
-      // so the events replay on their own. Only an otherwise clean tree is touched.
-      if (afterCommit) await dropUnpushedViews(dir);
-      const pl = await git(dir, ["pull", "--rebase", "--quiet"]);
-      if (pl.code !== 0) {
-        await abortRebase(dir);
-        throw new Error(`pull --rebase failed after a rejected push: ${pl.stderr.trim()}`);
-      }
-      let rec;
-      try {
-        rec = await reconcileUnpushed(dir, { bugIds });
-      } catch (e) {
-        warnings.push(`push skipped (kept local): ${e.message}`);
-        break;
-      }
-      if (rec.rewrote) {
-        noteReconciled(rec, warnings);
-        for (let i = accepted.length - 1; i >= 0; i--) {
-          const ev = accepted[i];
-          if (rec.edited.has(ev.id)) accepted[i] = rec.edited.get(ev.id);
-          if (rec.dropped.includes(ev.id)) accepted.splice(i, 1);
+    // The events are committed: nothing from here on may report the write as failed.
+    try {
+      for (attempts = 1; attempts <= retries; attempts++) {
+        const p = await git(dir, ["push", "--quiet", "origin", "HEAD"], until(deadline, 5000));
+        if (p.code === 0) {
+          pushed = true;
+          break;
         }
-        const mine = new Set(events.map((e) => e.id));
-        for (const r of rec.refused) if (mine.has(r.event.id)) refused.push(r);
+        if (!REJECTED_RE.test(p.stderr)) {
+          warnings.push(`push failed (kept local): ${p.stderr.trim().split("\n").pop()}`);
+          break;
+        }
+        if (deadline && Date.now() >= deadline) break; // committed: the next rf call pushes it
+        await sleep(50 + Math.floor(Math.random() * 250));
+        // A rejected push with a views-only commit on top: drop it (disposable, regenerated below)
+        // so the events replay on their own. Only an otherwise clean tree is touched.
+        if (afterCommit) await dropUnpushedViews(dir);
+        const pl = await git(dir, ["pull", "--rebase", "--quiet"], until(deadline, 5000));
+        if (pl.code !== 0) {
+          await abortRebase(dir);
+          warnings.push(`pull failed (kept local): ${pl.stderr.trim().split("\n").pop()}`);
+          break;
+        }
+        let rec;
+        try {
+          rec = await reconcileUnpushed(dir, { bugIds });
+        } catch (e) {
+          warnings.push(`push skipped (kept local): ${e.message}`);
+          break;
+        }
+        if (rec.rewrote) {
+          noteReconciled(rec, warnings);
+          for (let i = accepted.length - 1; i >= 0; i--) {
+            const ev = accepted[i];
+            if (rec.edited.has(ev.id)) accepted[i] = rec.edited.get(ev.id);
+            if (rec.dropped.includes(ev.id)) accepted.splice(i, 1);
+          }
+          const mine = new Set(events.map((e) => e.id));
+          for (const r of rec.refused) if (mine.has(r.event.id)) refused.push(r);
+        }
+        await regenerate();
       }
-      await regenerate();
+    } catch (e) {
+      warnings.push(`push skipped (kept local): ${e.message}`);
     }
     if (!pushed && attempts > retries)
       warnings.push(`push still rejected after ${retries} attempts (kept local)`);
@@ -1080,7 +1217,8 @@ export async function appendEvents(
     bugIds = new Set(),
     _beforePush,
     afterCommit,
-    lockHeld = false, // the caller already holds the specs lock (runStatusSync plans + appends in one hold)
+    lockHeld = false, // the caller already holds the specs lock and just pulled (runStatusSync)
+    deadline, // ms: give up with nothing written rather than start writing later
   } = {},
 ) {
   if (!events || events.length === 0)
@@ -1093,6 +1231,9 @@ export async function appendEvents(
       bugIds,
       _beforePush,
       afterCommit: await viewsHookFor(dir, afterCommit),
+      fetched: lockHeld ? { ok: true } : undefined,
+      deadline,
     });
-  return lockHeld ? go() : withSpecsLock(go, { home });
+  if (lockHeld) return go();
+  return withSpecsLock(go, { home, waitMs: deadline && Math.max(0, deadline - Date.now()) });
 }

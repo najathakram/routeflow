@@ -6936,7 +6936,7 @@ describe("PlatformAdminService — audit provenance", () => {
 
       await service.activateManualSubscription(TENANT_ID, activateDto, ADMIN_ID);
 
-      const where = (prisma as any).rfInvoice.findMany.mock.calls[0][0].where;
+      const where = (prisma as any).rfInvoice.findMany.mock.calls.at(-1)[0].where;
       expect(where).toMatchObject({ tenantId: TENANT_ID, status: "OPEN" });
       // the overlap read: the recorded period [now, now+30d) is the window
       expect(where.periodStart.lt.getTime() - where.periodEnd.gt.getTime()).toBe(30 * 86_400_000);
@@ -6982,7 +6982,7 @@ describe("PlatformAdminService — audit provenance", () => {
         expect(branch.periodEnd).toEqual(new Date(P.getTime() + 30 * DAY));
       }
       // the void sees the SAME window, so the invoice is covered and voided
-      const where = (prisma as any).rfInvoice.findMany.mock.calls[0][0].where;
+      const where = (prisma as any).rfInvoice.findMany.mock.calls.at(-1)[0].where;
       expect(where.periodStart.lt).toEqual(new Date(P.getTime() + 30 * DAY));
       expect(where.periodEnd.gt).toEqual(P);
       expect((prisma as any).rfInvoice.updateMany.mock.calls[0][0].data.status).toBe("VOID");
@@ -7105,7 +7105,7 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(out.periodEnd).toEqual(new Date(start.getTime() + 30 * DAY));
       expect((prisma as any).tenantSubscription.upsert).not.toHaveBeenCalled();
       expect(prisma.tenant.update).not.toHaveBeenCalled();
-      expect((prisma as any).rfInvoice.findMany).not.toHaveBeenCalled();
+      expect((prisma as any).rfInvoice.findMany).toHaveBeenCalledTimes(1); // what is paid, no overlap read
       expect((prisma as any).auditLog.create).not.toHaveBeenCalled();
       expect(auditLog).not.toHaveBeenCalled(); // no second TENANT_SUBSCRIPTION_ACTIVATED trail row
     });
@@ -7151,7 +7151,7 @@ describe("PlatformAdminService — audit provenance", () => {
       // refused before any write of the transaction
       expect(prisma.tenant.update).not.toHaveBeenCalled();
       expect((prisma as any).tenantSubscription.upsert).not.toHaveBeenCalled();
-      expect((prisma as any).rfInvoice.findMany).not.toHaveBeenCalled();
+      expect((prisma as any).rfInvoice.findMany).toHaveBeenCalledTimes(1); // what is paid, no overlap read
       expect((prisma as any).rfInvoice.updateMany).not.toHaveBeenCalled();
       expect((prisma as any).auditLog.create).not.toHaveBeenCalled();
     });
