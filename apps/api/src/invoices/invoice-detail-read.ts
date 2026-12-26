@@ -46,8 +46,8 @@ export function deriveInvoiceDetailFields(
 
 /**
  * SA-763r P-3 (R5.1): the derived `revisedAt` — when the invoice's final document was last restated by an
- * order edit (the latest `invoice.revised` audit row), keyed by invoice id. The issue date is never moved
- * by a revision. One grouped read; `db` is the tenant client.
+ * order edit (the latest `invoice.revised` audit row), keyed by invoice id. It is not the issue date (W-3148:
+ * a sent sale's edit can move that too). One grouped read; `db` is the tenant client.
  */
 export async function revisedAtByInvoice(
   db: { auditLog: { groupBy(args: any): Promise<any[]> } },

@@ -94,6 +94,16 @@ const priceTable = (label: string): LegacyAdapter => ({
   },
 });
 
+/** W-3148: the invoice date and the due date of a revision that moved them (nested under `before`/`after`). */
+function withDays(m: Meta, side: "before" | "after", shown: AuditSnapshot | null) {
+  const days: AuditSnapshot = {};
+  for (const key of ["issueDate", "dueDate"] as const) {
+    const [was, is] = [m.before, m.after].map((v) => (v as Meta | undefined)?.[key]);
+    if (was !== is) days[key] = (m[side] as Meta | undefined)?.[key];
+  }
+  return Object.keys(days).length ? { ...shown, ...days } : shown;
+}
+
 /** One adapter per stored pre-v1 action, keyed by that action. */
 export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   // meta {to, fp, sentAt, ...}; a row with `note` corrects the email already listed (invoice-send-state.ts).
@@ -120,13 +130,21 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
     area: "INVOICES",
     label: "Invoice changed",
     map: (m) => ({
-      before: snap(m, { total: "totalBefore", status: "fromStatus", tax: "taxBefore" }),
-      after: snap(m, {
-        total: "totalAfter",
-        status: "toStatus",
-        tax: "taxAfter",
-        linesChanged: "linesChanged",
-      }),
+      before: withDays(
+        m,
+        "before",
+        snap(m, { total: "totalBefore", status: "fromStatus", tax: "taxBefore" }),
+      ),
+      after: withDays(
+        m,
+        "after",
+        snap(m, {
+          total: "totalAfter",
+          status: "toStatus",
+          tax: "taxAfter",
+          linesChanged: "linesChanged",
+        }),
+      ),
       reason: reason(m),
       refs: ref("Order", m.orderId),
     }),
