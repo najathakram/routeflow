@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { renderWithProviders, screen, fireEvent, waitFor, within } from "@/test-utils/render";
 import ReturnDetailPage from "./page";
 import { seedSession } from "@/test-utils/session";
 import type { Return } from "@/lib/api/returns";
@@ -340,8 +340,8 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
   });
 
-  // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
-  it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
+  // W-3157: a $0.00 capture (never billed) stays RECEIVED with no memo; a mistyped one must still be undoable.
+  it("INLINE closed at 0.00 with no memo: OPERATOR sees 'Undo this return'", async () => {
     mockReturn = {
       ...baseReturn,
       kind: "INLINE",
@@ -349,8 +349,87 @@ describe("ReturnDetailPage (#2406)", () => {
       refundAmount: 0,
     } as unknown as Return;
     renderWithProviders(<ReturnDetailPage />);
-    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+  });
+
+  it("W-3157: the resolve dialog says what gets no credit before saving", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "RECEIVED",
+      refundEstimate: 0,
+      items: [
+        { id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: true },
+        { id: "ri-2", productId: "p-b", qty: 2, neverBilledQty: null, restock: true },
+      ],
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
+    expect(await screen.findByText("34 not billed · no credit")).toBeInTheDocument();
+    expect(
+      screen.getByText("No credit memo is made. The goods stay in stock."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Mints a/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /refund \(cash/i }));
+    expect(screen.queryByText(/was returned to the customer/)).not.toBeInTheDocument();
+  });
+
+  it("W-3157: a counter sale at 0.00 closes without a 'Refund by'", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "RECEIVED",
+      refundEstimate: 0,
+      order: { counterSale: true },
+      customer: { isWalkIn: true },
+      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: true }],
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
+    expect(await screen.findByText("Nothing to pay back.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Refund by")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Resolve Return" }).pop()).toBeEnabled();
+  });
+
+  it("W-3157: a 0.00 close with no memo reads 'No credit' as its method", () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "REFUNDED",
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: 0,
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(screen.getByText("No credit")).toBeInTheDocument();
+  });
+
+  it("W-3157: at 0.00 with nothing restocked the dialog claims no stock", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "RECEIVED",
+      refundEstimate: 0,
+      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: false }],
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
+    expect(await screen.findByText("No credit memo is made.")).toBeInTheDocument();
+  });
+
+  it("W-3157: a 0.00 return closed as cash offers Undo and never says it was paid back", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "REFUNDED",
+      refundMethod: "EXTERNAL_REFUND",
+      refundAmount: 0,
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+    expect(screen.queryByText(/paid back|Refunded \(cash/)).not.toBeInTheDocument();
+    expect(screen.getByText("No credit")).toBeInTheDocument();
   });
 });
 

@@ -151,6 +151,7 @@ import {
   noLiveLineProducts,
   standardRestockResolver,
   type ProductPackBasis,
+  packEmptied,
 } from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
@@ -162,7 +163,13 @@ import {
   splitReturnItems,
   overDeliveryLeft,
 } from "./never-billed-split";
-import { freezeFromGap, gapFactorOf, readNeverBilledGap } from "./never-billed-gap";
+import {
+  freezeFromGap,
+  gapFactorOf,
+  readNeverBilledGap,
+  unbilledFirstItems,
+  neverBilledOwnLines,
+} from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
   CHARGE_ITEM_SELECT,
@@ -1139,14 +1146,23 @@ export class ReturnsService {
       (p) => gapFactorOf(gap, p),
       gap.basis,
     );
+    // W-3157: more coming back than is still billed: the unbilled pieces come first
+    const first = droppedOnly ? unbilledFirstItems(gap, ret.items) : new Set<string>();
     const scope = droppedOnly
-      ? ret.items.filter((it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0)
+      ? ret.items.filter(
+          (it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0 || first.has(it.id),
+        )
       : ret.items;
-    if (scope.length === 0) return ret.items;
+    const ownLines = neverBilledOwnLines(gap, ret.items, !droppedOnly);
+    if (scope.length === 0 && ownLines.size === 0) return ret.items;
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
-        if (!gone.has(productId)) gap.offLine.delete(productId);
-    const frozen = freezeFromGap(gap, scope, droppedOnly);
+        if (
+          !gone.has(productId) &&
+          !ret.items.some((i) => i.productId === productId && first.has(i.id))
+        )
+          gap.offLine.delete(productId);
+    const frozen = freezeFromGap(gap, scope, droppedOnly, first);
     // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
     // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
     for (const it of scope) {
@@ -1163,7 +1179,7 @@ export class ReturnsService {
     }
     const out: any[] = [];
     for (const it of ret.items) {
-      const take = frozen.get(it.id) ?? 0;
+      const take = Math.max(frozen.get(it.id) ?? 0, ownLines.get(it.id) ?? 0);
       if (take > 0) {
         await tx.returnItem.update({ where: { id: it.id }, data: { neverBilledQty: take } });
         out.push({ ...it, neverBilledQty: take });
@@ -1376,8 +1392,13 @@ export class ReturnsService {
     // SA-840: the itemised rows carry the NET slice with its tax shares beside it; what is paid out is their total.
     let refundItems: RefundItem[] | undefined;
     let effectiveSplit = split;
+    // W-3068: the pack emptied, a dead invoice's goods credit what is left on the live ones, 0.00 too: no refusal, as on master
+    const dead: any[] = (order.invoices ?? []).filter((inv: any) => !creditable.includes(inv));
+    const upToRoom = (id: string) =>
+      packEmptied(packBases, id) &&
+      dead.some((inv) => (inv.items ?? []).some((it: any) => it.productId === id));
     if (creditable.length === 1 && source) {
-      const itemised = await this.itemiseRefund(items, source, packBases, credited, db);
+      const itemised = await this.itemiseRefund(items, source, packBases, credited, db, upToRoom);
       if (itemised.length > 0) {
         refundItems = itemised;
         effectiveSplit = splitOfItems(itemised);
@@ -1403,7 +1424,7 @@ export class ReturnsService {
         // B967: the pool and the mint count in PIECES; a standard qty is in the line's unit, so it is converted here, once.
         const qty = this.poolPieces(packBases, pool, group);
         const refused = pooledRefundRefusal(goods, group, qty);
-        if (refused)
+        if (refused && !upToRoom(group.productId))
           throw new ConflictException({
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
@@ -1421,7 +1442,7 @@ export class ReturnsService {
         pooledRefund.push({
           productId: group.productId,
           orderItemId: group.orderItemId,
-          qty,
+          qty: refused?.remainingQty ?? qty,
           net,
         });
       }
@@ -1609,6 +1630,7 @@ export class ReturnsService {
     // what the invoice's lines already carry (`creditsForPricing`: the same read the price used)
     creditedBefore: ReadonlyMap<string, LineCredit>,
     db: any = this.prisma.forTenant(),
+    upToRoom: (productId: string) => boolean = () => false,
   ): Promise<RefundItem[]> {
     const lines: HeadroomLine[] = (invoice?.items ?? []).map(toHeadroomLine);
     if (lines.length === 0 || lines.some((l) => !l.id)) return [];
@@ -1627,7 +1649,8 @@ export class ReturnsService {
       if ("unresolved" in axis) throw this.mixedUnitRefusal(productId);
       // SA-840: the qty FILL and its refusals are planProductRefund's; every figure paid out is refundableLineShare's
       const slice = { lines: mine, invoiceOf: () => refundable, credited, productId, axis };
-      const { items, refusal } = priceProductSlice({ ...slice, mode: "refund" });
+      const mode = upToRoom(productId) ? "count" : "refund";
+      const { items, refusal } = priceProductSlice({ ...slice, mode });
       if (refusal) {
         // W-3198: only a credit memo took the pieces: no rows, so what is left is given as one lump
         const goods = await withoutMemoPieces(db, new Map(credited));

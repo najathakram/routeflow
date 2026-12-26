@@ -234,6 +234,18 @@ async function buildHarness() {
     await prisma.return.update({ where: { id }, data: { status: "RECEIVED" } });
     return id;
   }
+  /** `n` pieces of a line were ordered and handed over, whatever was billed; `qty` come back through the real receive. */
+  async function takenIn(s: Seed, line: string, n: number, qty: number) {
+    await prisma.orderItem.update({
+      where: { id: s.lines[line] },
+      data: { qty: n, deliveredQty: n } as any,
+    });
+    const id = await received(s, [[line, qty]]);
+    await prisma.return.update({ where: { id }, data: { status: "APPROVED" } });
+    await inTenant(s, () => returns.receive(id, s.userId, { restock: false }));
+    const [item] = await prisma.returnItem.findMany({ where: { returnId: id } });
+    return { id, neverBilled: Number(item.neverBilledQty ?? 0) };
+  }
   const shownOf = async (s: Seed, id: string) =>
     Number(((await inTenant(s, () => returns.findOne(id))) as any).refundEstimate);
   /** What the return page sends on the first press: the choice, and in cash the amount it shows (with less left, that). */
@@ -291,6 +303,7 @@ async function buildHarness() {
     prisma,
     seed,
     received,
+    takenIn,
     shownOf,
     windowOf,
     olderMemo,
@@ -581,6 +594,34 @@ describeDb(
       await h.refund(s, second, press);
       const row = await h.prisma.return.findUniqueOrThrow({ where: { id: second } });
       expect([press.expectedAmount, Number(row.refundAmount)]).toEqual([2.14, 2.15]);
+    });
+
+    describe("W-3157 decides which pieces are billed, then the room and the question work on their credit", () => {
+      const ways = [undefined, "CASH", "CARD", "CHECK"] as const;
+      const backs = [
+        { name: "8 back of 10, 4 billed: 6 never billed", ordered: 10, qty: 8, neverBilled: 6 },
+        { name: "2 back, all billed", ordered: 4, qty: 2, neverBilled: 0 },
+      ];
+      it.each(backs.flatMap((b) => ways.map((tender) => ({ ...b, tender }))))(
+        "$name, $tender: 10.00 shown, a memo of 15.00 in between, 5.00 given",
+        async ({ ordered, qty, neverBilled, tender }) => {
+          const bill = { lines: [{ p: "A", qty: 4, price: 5 }], paid: tender ? 999 : 0 };
+          const s = await h.seed([bill]);
+          const got = await h.takenIn(s, "A", ordered, qty);
+          expect(got.neverBilled).toBe(neverBilled);
+          expect(await h.shownOf(s, got.id)).toBe(10);
+          const press = await h.windowOf(s, got.id, tender);
+          await h.memo(s, 0, 15);
+          if (tender)
+            await expect(h.refund(s, got.id, press)).rejects.toMatchObject({
+              response: { code: "REFUND_AMOUNT_CHANGED", amount: 5 },
+            });
+          const answer: any = await h.refund(s, got.id, await h.windowOf(s, got.id, tender));
+          if (tender) expect(answer.notPaid).toBe(5); // of the 10.00 that was billed, not of the pieces that never were
+          const row = await h.prisma.return.findUniqueOrThrow({ where: { id: got.id } });
+          expect([row.status, Number(row.refundAmount)]).toEqual(["REFUNDED", 5]);
+        },
+      );
     });
 
     describe("a credit memo on the order", () => {

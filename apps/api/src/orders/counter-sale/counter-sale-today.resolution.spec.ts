@@ -289,3 +289,19 @@ describe("(b) the summary over two days", () => {
     expect(s.refunds.total).toBe(10);
   });
 });
+
+describe("W-3157: a 0.00 return with nothing owed reads as done", () => {
+  const free = (over: Partial<Ret> = {}) =>
+    ret({ refundMethod: null, refundAmount: "0.00", creditSubtotal: "0", creditTax: "0", ...over });
+
+  it("is 'returned, no credit', never pending, and the receipt has no return in progress", () => {
+    const row = toTodaysSaleRow(order([free()]));
+    expect(row.returned.state).toBe("NO_CREDIT");
+    expect(row.returnLines?.pending).toBe(false);
+  });
+
+  it("a return that still owes something keeps the sale pending", () => {
+    const row = toTodaysSaleRow(order([free(), ret({ id: "r-2" })]));
+    expect(row.returned.state).toBe("PENDING");
+  });
+});

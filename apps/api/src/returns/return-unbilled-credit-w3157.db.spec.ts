@@ -1,0 +1,732 @@
+/**
+ * W-3157, real Postgres (owner 12-26 "credit nothing"): 40 pieces handed over at pickup, the invoice cut to 6, pieces come
+ * back through a truck return. More back than is still billed: the never-billed ones come first, at no credit.
+ * Only the gateway is a stand-in; the credit, return, undo and invoice services are the real ones.
+ *
+ * Collected only by jest.db.config.js. SAFETY: throwaway `qa-w3157-<run>-<n>` tenants approved by `assertTestTenant`.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { describeDb } from "../common/testing/db-spec";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { NumberingService } from "../import/numbering.service";
+import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { ReturnUndoService } from "./return-undo";
+import { ReturnsService } from "./returns.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import {
+  counterReturnSplit,
+  pageQuery,
+  toTodaysSaleRow,
+} from "../orders/counter-sale/counter-sale-today";
+import { EncryptionService } from "../common/encryption.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { InlineReturnsService } from "./inline-returns.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+
+describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  const tenants: string[] = [];
+
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+  }, 120_000);
+
+  afterAll(async () => {
+    for (const tenantId of tenants) {
+      const w = { where: { tenantId } };
+      const p = h.prisma;
+      for (const table of [
+        p.regulatedSalesLedger,
+        p.auditLog,
+        p.systemConfig,
+        p.stockMovement,
+        p.invoicePayment,
+        p.creditNoteItem,
+        p.creditNote,
+        p.returnItem,
+        p.return,
+        p.invoiceItem,
+        p.invoice,
+        p.orderRevision,
+        p.orderItem,
+        p.order,
+        p.customer,
+        p.product,
+        p.user,
+      ] as any[])
+        await table.deleteMany(w).catch(() => undefined);
+      await p.tenant.delete({ where: { id: tenantId } }).catch(() => undefined);
+    }
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  /** 40 (plus `second`) handed over, stamped, on a DELIVERED order with a draft invoice; shelf 100 less what left. */
+  async function seed({ first = 40, second = 0, taxRate = 0 } = {}) {
+    const { prisma } = h;
+    const slug = assertTestTenant(
+      `qa-w3157-${RUN}-${tenants.length + 1}`,
+      "return-unbilled-credit-w3157.db.spec.ts",
+    );
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: slug } })).id;
+    tenants.push(tenantId);
+    const user = async (tag: string, role: "CUSTOMER" | "TENANT_ADMIN") =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role,
+            tenantId,
+          },
+        })
+      ).id;
+    const customer = await prisma.customer.create({
+      data: {
+        userId: await user("c", "CUSTOMER"),
+        businessName: "Acme Retail",
+        contactName: "Tester",
+        tenantId,
+      },
+    });
+    const subtotal = (first + second) * 2;
+    const taxAmount = Math.round(subtotal * taxRate * 100) / 100;
+    const money = { subtotal, taxAmount, total: subtotal + taxAmount };
+    const order = await prisma.order.create({
+      data: {
+        customerId: customer.id,
+        status: "DELIVERED",
+        tenantId,
+        subtotal,
+        tax: taxAmount,
+        total: subtotal + taxAmount,
+      },
+    });
+    const product = await prisma.product.create({
+      data: { name: `P ${slug}`, unit: "ea", pricePerUnit: 2, currentStock: 100, tenantId },
+    });
+    const qtys = second ? [first, second] : [first];
+    const lines: Array<{ id: string }> = [];
+    for (const [position, qty] of qtys.entries())
+      lines.push(
+        await prisma.orderItem.create({
+          data: {
+            tenantId,
+            orderId: order.id,
+            productId: product.id,
+            position,
+            status: "DELIVERED",
+            qty,
+            deliveredQty: qty,
+            invoicedQty: qty,
+            unitPrice: 2,
+            subtotal: qty * 2,
+          },
+        }),
+      );
+    await h.bookSale(
+      tenantId,
+      order.id,
+      qtys.map((qty) => ({ productId: product.id, qty })),
+    );
+    const invoice = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        orderId: order.id,
+        invoiceNumber: `INV-W3157-${RUN}-${tenants.length}`,
+        status: "DRAFT",
+        ...money,
+        items: {
+          create: qtys.map((qty, i) => ({
+            tenantId,
+            orderItemId: lines[i].id,
+            productId: product.id,
+            description: "P",
+            qty,
+            unitPrice: 2,
+            taxRate,
+            subtotal: qty * 2,
+          })),
+        } as any,
+      },
+      include: { items: { orderBy: { qty: "desc" } } },
+    });
+    const sub = await user("a", "TENANT_ADMIN");
+    const admin = {
+      sub,
+      username: `a-${slug}`,
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    } as JwtPayload;
+    return { tenantId, order, product, lines, invoice, admin, taxRate };
+  }
+
+  /** The measured sale: the first line's bill cut to `billed`; SENT unless asked to stay a draft. */
+  async function sale({ billed = 6, send = true, ...rest } = {} as any) {
+    const gateway: any = new Proxy({}, { get: () => () => undefined });
+    const credits = new CreditNotesService(
+      h.prisma,
+      gateway,
+      h.module.get(RegulatedLedgerService),
+      h.module.get(CommissionEngineService),
+      h.module.get(NumberingService),
+    );
+    const returns: any = h.module.get(ReturnsService);
+    returns.creditNotes = credits;
+    (h.invoicesService as any).creditNotes = credits;
+    const undo = new ReturnUndoService(h.prisma, returns, credits, gateway);
+    const s = await seed(rest);
+    const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
+    if (rest.offAndAgain) await rest.offAndAgain(s);
+    else
+      await as(() =>
+        h.invoicesService.update(
+          s.invoice.id,
+          {
+            expectedUpdatedAt: s.invoice.updatedAt.toISOString(),
+            items: s.invoice.items.map((it: any, i: number) => ({
+              id: it.id,
+              productId: s.product.id,
+              description: "P",
+              qty: i === 0 ? billed : Number(it.qty),
+              unitPrice: 2,
+              taxRate: s.taxRate,
+            })),
+          } as any,
+          s.admin,
+        ),
+      );
+    if (send && !rest.offAndAgain) await as(() => h.invoicesService.send(s.invoice.id));
+    const where = { tenantId: s.tenantId };
+    const notes = () => h.prisma.creditNote.findMany({ where });
+    const credited = async () => (await notes()).reduce((n, c) => n + Number(c.amount), 0);
+    const now = async () => {
+      const note = (await notes())[0];
+      const inv = await h.prisma.invoice.findFirstOrThrow({ where });
+      const ret = await h.prisma.return.findFirst({ where });
+      const product = await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } });
+      return {
+        shelf: Number(product.currentStock),
+        credit: note ? `${note.status} ${Number(note.amount)}/${Number(note.amountUsed)}` : "none",
+        invoice: `${inv.status} ${Number(inv.total)}`,
+        return: ret?.status ?? "none",
+      };
+    };
+    /** A truck return of `qty` naming the first line, up to the goods' arrival. */
+    const receive = async (qty: number, role = "TENANT_ADMIN") => {
+      const r: any = await as(() =>
+        returns.create(
+          {
+            orderId: s.order.id,
+            reason: "EXCESS_ORDER",
+            items: [{ productId: s.product.id, orderItemId: s.lines[0].id, qty, restock: true }],
+          },
+          s.admin.sub,
+          role as any,
+        ),
+      );
+      await as(() => returns.approve(r.id));
+      await as(() => returns.receive(r.id, s.admin.sub, { restock: true }));
+      return r.id as string;
+    };
+    const refund = (id: string) => as(() => returns.processRefund(id, undefined, s.admin));
+    /** Returns `qty` and says what that return credited and froze as never billed. */
+    const back = async (qty: number, role?: string) => {
+      const before = await credited();
+      const id = await receive(qty, role);
+      await refund(id);
+      const item = await h.prisma.returnItem.findFirstOrThrow({ where: { returnId: id } });
+      return {
+        credit: Math.round(((await credited()) - before) * 100) / 100,
+        frozen: Number(item.neverBilledQty ?? 0),
+      };
+    };
+    /** The delivery count of each line, in line order. */
+    const counted = async (...qtys: number[]) => {
+      for (const [i, quantityDelivered] of qtys.entries())
+        await h.prisma.deliveryMutation.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.order.id,
+            orderItemId: s.lines[i].id,
+            productId: s.product.id,
+            type: "DELIVERED",
+            quantityDelivered,
+          },
+        });
+    };
+    const config = new SystemConfigService(
+      h.prisma,
+      new EncryptionService({ get: () => "" } as any),
+    );
+    const inline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma: h.prisma,
+      gateway: new Proxy({}, { get: (_t, p) => (p === "then" ? undefined : () => undefined) }),
+      ledger: h.module.get(RegulatedLedgerService),
+      creditNotes: credits,
+      numbering: { reserveNext: async () => `W3157-${randomUUID()}` },
+      addonService: { hasAddon: async () => true },
+      quoteService: new InlineReturnsQuoteService(h.prisma, config),
+      idempotency: new IdempotencyService(),
+    });
+    /** A Record return of `qty`: what it credited. */
+    const record = async (qty: number, resolution = "STORE_CREDIT") => {
+      const before = await credited();
+      await as(() =>
+        inline.capture(
+          {
+            customerId: s.order.customerId,
+            orderId: s.order.id,
+            items: [{ productId: s.product.id, qty, boxes: 0, pieces: qty }],
+            returnKey: `w3157-${randomUUID()}`,
+            resolution,
+          },
+          s.admin,
+        ),
+      );
+      return Math.round(((await credited()) - before) * 100) / 100;
+    };
+    return { ...s, as, now, receive, refund, back, record, counted, notes, undo, credited, inline };
+  }
+
+  /**
+   * A second sale by the real doors: delivered on a draft, then the line taken off that draft and added again (`cancels` times),
+   * which books one delivery out again each time. Leaves the sale on `s`.
+   */
+  const offAndAgain =
+    ({
+      qty = 40,
+      price = 2,
+      pack = 1,
+      again = 40,
+      cancels = 1,
+      sent = false,
+      on = false,
+      cleared = false,
+    }) =>
+    async (s: any) => {
+      const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
+      const where = { tenantId: s.tenantId };
+      if (on) h.switchOn.add(s.tenantId);
+      const make = (name: string, pricePerUnit: number, unitsPerBox: number | null) =>
+        h.prisma.product.create({
+          data: { name, unit: "ea", pricePerUnit, unitsPerBox, currentStock: 500, ...where },
+        });
+      const product = await make(`Off ${s.tenantId}`, price, pack > 1 ? pack : null);
+      const filler = await make(`Filler ${s.tenantId}`, 2, null);
+      const item = (n: number) =>
+        pack > 1
+          ? { productId: product.id, qty: n, boxes: n / pack, pieces: 0 }
+          : { productId: product.id, qty: n };
+      const items = [item(qty), { productId: filler.id, qty: 5 }];
+      const dto: any = { customerId: s.order.customerId, items, deliveredNow: false };
+      await as(() => h.orders.createSale(dto, s.admin));
+      const order = await h.prisma.order.findFirstOrThrow({
+        where: { ...where, id: { not: s.order.id } },
+      });
+      for (const status of ["CONFIRMED", "OUT_FOR_DELIVERY", "DELIVERED"])
+        await as(() => h.orders.changeStatus(order.id, { status } as any, s.admin));
+      const invoice = () =>
+        h.prisma.invoice.findFirstOrThrow({
+          where: { orderId: order.id },
+          include: { items: true },
+        });
+      const put = async (change: (rows: any[]) => any[]) => {
+        const inv: any = await invoice();
+        const rows = inv.items.map((it: any) => ({
+          id: it.id,
+          productId: it.productId,
+          description: it.description,
+          qty: Number(it.qty),
+          ...(it.boxes == null ? {} : { boxes: it.boxes, pieces: it.pieces ?? 0 }),
+          unitPrice: Number(it.unitPrice),
+          taxRate: 0,
+        }));
+        const next: any = {
+          expectedUpdatedAt: inv.updatedAt.toISOString(),
+          items: change(rows),
+        };
+        await as(() => h.invoicesService.update(inv.id, next, s.admin));
+      };
+      for (let i = 0; i < cancels; i++) {
+        await put((rows) => rows.filter((r) => r.productId !== product.id));
+        await put((rows) => [
+          ...rows,
+          { ...item(again), description: "P", unitPrice: price, taxRate: 0 },
+        ]);
+      }
+      if (sent) await as(async () => h.invoicesService.send((await invoice()).id));
+      const line = await h.prisma.orderItem.findFirstOrThrow({
+        where: { orderId: order.id, productId: product.id, status: { not: "CANCELLED" } },
+      });
+      if (cleared)
+        await h.prisma.product.update({ where: { id: product.id }, data: { unitsPerBox: null } });
+      Object.assign(s, { product, order, lines: [line] });
+    };
+
+  /** Returns each part, the first through `door` and the rest by Record return (a second truck return is refused, as on master). */
+  const inParts = async (make: any, door: string, parts: number[]) => {
+    const s = await sale({ offAndAgain: offAndAgain(make) });
+    const out: number[] = [];
+    for (const n of parts)
+      out.push(
+        door === "Create Return" && !out.length ? (await s.back(n)).credit : await s.record(n),
+      );
+    return out;
+  };
+
+  it.each([{}, { on: true }])("an unsent bill, 41 of 40 by Record return (%o)", async (make) => {
+    expect(await inParts(make, "Record return", [41])).toEqual([80]);
+  });
+
+  it.each([
+    [40, 2, 1, 30, 40, 60],
+    [24, 12, 12, 12, 24, 12],
+  ])(
+    "%i sold at %i (pack %i), added again as %i: Record return %i, then Create Return the rest is refused at the refund, as on master",
+    async (qty, price, pack, again, back, first) => {
+      const s = await sale({ offAndAgain: offAndAgain({ qty, price, pack, again, sent: true }) });
+      expect(await s.record(back)).toBe(first);
+      await expect(s.back(again)).rejects.toThrow("credit more than the invoice line is worth");
+    },
+  );
+
+  // the never-billed pieces Create Return froze are not lent again to the step before the billed lines
+  it.each([
+    [40, 2, 1, 30, [34, 6], [48, 12]],
+    [40, 2, 1, 30, [31, 9], [42, 18]],
+    [24, 12, 12, 12, [13, 11], [1, 11]],
+  ])(
+    "%i sold at %i (pack %i), added again as %i: Create Return then Record return pay the whole bill (%j)",
+    async (qty, price, pack, again, parts, paid) => {
+      const make = { qty, price, pack, again, sent: true };
+      expect(await inParts(make, "Create Return", parts)).toEqual(paid);
+    },
+  );
+
+  describe.each(["Create Return", "Record return"])(
+    "a line taken off the draft and added again is one delivery (%s)",
+    (door) => {
+      // [sold, price, pack, back, the bill, what the first pieces past a part are worth]
+      it.each([
+        [40, 2, 1, 41, 80, 2],
+        [40, 2, 1, 80, 80, 80],
+        [4, 5, 1, 5, 20, 5],
+        [24, 12, 12, 25, 24, 1],
+      ])(
+        "%i sold at %i (pack %i), %i back: the bill, %i",
+        async (qty, price, pack, back, bill, one) => {
+          const make = { qty, again: qty, price, pack, sent: true };
+          expect(await inParts(make, door, [back])).toEqual([bill]);
+          expect(await inParts(make, door, [qty, back - qty])).toEqual([bill, 0]);
+          expect(await inParts(make, door, [back - qty, qty])).toEqual([one, bill - one]);
+        },
+        120_000,
+      );
+
+      it("24 sold at 12 (pack 12), the pack cleared since: the same money", async () => {
+        const make = { qty: 24, again: 24, price: 12, pack: 12, sent: true, cleared: true };
+        const got: any[] = [];
+        for (const parts of [[25], [24, 1], [1, 24]])
+          got.push(await inParts(make, door, parts).catch((e) => e.message));
+        expect(got).toEqual([[24], [24, 0], [1, 23]]);
+      }, 120_000);
+
+      it.each([
+        ["switch on", { on: true, sent: true }],
+        ["two cancelled lines", { cancels: 2, sent: true }],
+      ])("41 of 40, %s", async (_, make) => {
+        expect(await inParts(make, door, [41])).toEqual([80]);
+      });
+
+      // an unsent bill: Record return saves as above; Create Return is refused here as on master, so it is not asked
+      // past everything handed over, and saved with no question on master: still saved, at 0.00
+      (door === "Create Return" ? it.each : it.skip.each)([
+        [40, 2, 1, 30, 40, 60],
+        [24, 12, 12, 12, 24, 12],
+      ])(
+        "%i sold at %i (pack %i), added again as %i: %i back twice asks nothing",
+        async (qty, price, pack, again, back, first) => {
+          const make = { qty, price, pack, again, sent: true };
+          expect(await inParts(make, door, [back, back])).toEqual([first, 0]);
+        },
+      );
+
+      it("added again larger or smaller: only what is beyond the larger one is unbilled", async () => {
+        expect(await inParts({ again: 50, sent: true }, door, [51])).toEqual([100]);
+        // 40 handed over, 30 billed: the other 10 were on no bill, so they still come first at 0.00
+        expect(await inParts({ again: 30, sent: true }, door, [31])).toEqual([42]);
+      });
+    },
+  );
+
+  it("a mistyped 0.00 return is undone and recorded again, also after the goods were sold on", async () => {
+    const s = await sale();
+    const shelf = async () =>
+      Number(
+        (await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } })).currentStock,
+      );
+    const before = await shelf();
+    const id = await s.receive(34);
+    await s.refund(id);
+    await s.as(() => s.undo.undo(id, s.admin));
+    expect([await shelf(), (await s.notes()).length]).toEqual([before, 0]);
+    const again = await s.receive(34);
+    await s.refund(again);
+    expect(await shelf()).toBe(before + 34);
+    const item = await h.prisma.returnItem.findFirstOrThrow({ where: { returnId: again } });
+    expect(Number(item.neverBilledQty)).toBe(34);
+    // sold on: the undo takes the pieces off whatever is there, as the credited path does
+    await h.prisma.product.update({ where: { id: s.product.id }, data: { currentStock: 0 } });
+    await s.as(() => s.undo.undo(again, s.admin));
+    expect(await shelf()).toBe(-34);
+  });
+
+  it.each(["CASH", "CARD", "CHECK"])("a 0.00 return closed by %s is undone", async (tender) => {
+    const s = await sale();
+    const before = await s.now();
+    const id = await s.receive(34);
+    await s.as(() =>
+      h.module
+        .get(ReturnsService)
+        .processRefund(id, { method: "EXTERNAL_REFUND", tender } as any, s.admin),
+    );
+    await s.as(() => s.undo.undo(id, s.admin));
+    expect(await s.now()).toEqual({ ...before, return: "CANCELLED" });
+  });
+
+  it("W-3008 meets W-3157: 6 ordered, billed 4 + 1, 1 never billed: quote = save at every step", async () => {
+    const s: any = await sale({ first: 6, billed: 4 });
+    const second = await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV2-W3157-${RUN}`,
+        status: "SENT",
+        subtotal: 2,
+        total: 2,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              orderItemId: s.lines[0].id,
+              productId: s.product.id,
+              description: "P",
+              qty: 1,
+              unitPrice: 2,
+              subtotal: 2,
+            },
+          ],
+        } as any,
+      },
+    });
+    expect(second.id).toBeTruthy();
+    const returns: any = h.module.get(ReturnsService);
+    const truck = async (qty: number) => {
+      const id = await s.receive(qty);
+      const quoted = Number(((await s.as(() => returns.findOne(id))) as any).refundEstimate);
+      const before = await s.credited();
+      await s.refund(id);
+      return [quoted, (await s.credited()) - before];
+    };
+    expect(await truck(4)).toEqual([8, 8]);
+    expect(await truck(1)).toEqual([2, 2]);
+    const quote: any = await s.as(() =>
+      s.inline.quoteService.quote(
+        {
+          customerId: s.order.customerId,
+          orderId: s.order.id,
+          items: [{ productId: s.product.id, qty: 1, boxes: 0, pieces: 1 }],
+        },
+        s.admin,
+      ),
+    );
+    expect([quote.total, await s.record(1)]).toEqual([0, 0]);
+  });
+
+  // R-4741-B3: read the SAVED row, never a hand-made one
+  it.each([
+    ["a named customer", false, "STORE_CREDIT"],
+    ["a walk-in", true, "REFUND"],
+  ])("a 0.00 Record return reads as done for %s", async (_, isWalkIn, resolution) => {
+    const s = await sale();
+    await h.prisma.customer.update({ where: { id: s.order.customerId }, data: { isWalkIn } });
+    expect(await s.record(34, resolution)).toBe(0);
+    const o = await h.prisma.order.findUniqueOrThrow({
+      where: { id: s.order.id },
+      select: pageQuery(s.tenantId, { start: new Date(), end: new Date() } as any, 1, 1).select,
+    });
+    expect(Number(o.returns[0].refundAmount)).toBe(0);
+    expect(o.returns[0].refundAmount).not.toBeNull();
+    expect(toTodaysSaleRow(o).returned.state).toBe("NO_CREDIT");
+    const receipt = counterReturnSplit({
+      orderId: o.id,
+      invoiceIds: o.invoices.map((i) => i.id),
+      payments: o.invoices.flatMap((i) => i.payments),
+      returns: o.returns,
+      carriedReturns: [],
+      creditNotes: new Map(),
+    });
+    expect(receipt.returnLines.pending).toBe(false);
+  });
+
+  it.each([
+    ["TENANT_ADMIN", [2, 0], [0, 2]],
+    ["DRIVER", [0, 1], [2, 1]],
+  ])("one line of 4 billed for 2, two returns (%s)", async (role, first, second) => {
+    const s = await sale({ first: 4, billed: 2 });
+    const one = await s.back(1, role);
+    const two = await s.back(2, role);
+    expect([one.credit, one.frozen]).toEqual(first);
+    expect([two.credit, two.frozen]).toEqual(second);
+  });
+
+  it.each(["DRAFT", "SENT"] as const)(
+    "T1: 34 unbilled pieces back, invoice %s: no credit, the invoice still owes 12.00",
+    async (kind) => {
+      const s = await sale({ send: kind === "SENT" });
+      expect(await s.now()).toMatchObject({ shelf: 60, credit: "none", invoice: `${kind} 12` });
+      await s.back(34);
+      expect(await s.now()).toEqual({
+        shelf: 94,
+        credit: "none",
+        invoice: `${kind} 12`,
+        return: "REFUNDED",
+      });
+      if (kind === "DRAFT") {
+        await s.as(() => h.invoicesService.send(s.invoice.id));
+        expect(await s.now()).toMatchObject({ credit: "none", invoice: "SENT 12" });
+      }
+    },
+    90_000,
+  );
+
+  it.each([
+    ["40 back (guard)", [40], [[12, 34]]],
+    ["35 back", [35], [[2, 34]]],
+    ["6 back, no proof they left unbilled (guard)", [6], [[12, 0]]],
+    [
+      "20 then 14",
+      [20, 14],
+      [
+        [0, 20],
+        [0, 14],
+      ],
+    ],
+    [
+      "34 then 6",
+      [34, 6],
+      [
+        [0, 34],
+        [12, 0],
+      ],
+    ],
+    [
+      "3 then 34",
+      [3, 34],
+      [
+        [6, 0],
+        [0, 34],
+      ],
+    ],
+  ])(
+    "T2: %s",
+    async (_name, returns, want) => {
+      const s = await sale();
+      const got: number[][] = [];
+      for (const qty of returns) {
+        const r = await s.back(qty);
+        got.push([r.credit, r.frozen]);
+      }
+      expect(got).toEqual(want);
+    },
+    90_000,
+  );
+
+  it("T3: an old wrong credit is put right by Undo, then the same return again", async () => {
+    const s = await sale();
+    const id = await s.receive(34);
+    // as a row from before this rule: all billed
+    await h.prisma.returnItem.updateMany({
+      where: { returnId: id },
+      data: { neverBilledQty: null },
+    });
+    await s.refund(id);
+    expect(await s.now()).toMatchObject({ shelf: 94, credit: "APPLIED 12/12" });
+    await s.as(() => s.undo.undo(id, s.admin));
+    expect(await s.now()).toMatchObject({ shelf: 60, credit: "VOID 12/0", invoice: "SENT 12" });
+    expect((await s.back(34)).frozen).toBe(34);
+    expect(await s.now()).toMatchObject({ shelf: 94, invoice: "SENT 12" });
+    expect((await s.notes()).map((n) => n.status)).toEqual(["VOID"]);
+  }, 90_000);
+
+  it("T7: two lines of one product (40 billed 6, 10 billed 10), 12 back naming the first: no credit", async () => {
+    const s = await sale({ second: 10 });
+    expect(await s.back(12)).toEqual({ credit: 0, frozen: 12 });
+  }, 90_000);
+
+  it("T8: tax 10%, 35 back: 2.20", async () => {
+    const s = await sale({ taxRate: 0.1 });
+    expect(await s.back(35)).toEqual({ credit: 2.2, frozen: 34 });
+  }, 90_000);
+
+  it.each([4, 0])(
+    "R-4740: first line 40 billed 6, second billed 10 and counted %i: 34 back is 0.00 at both doors",
+    async (short) => {
+      const truck = await sale({ second: 10 });
+      await truck.counted(40, short);
+      expect(await truck.back(34)).toEqual({ credit: 0, frozen: 34 });
+      const office = await sale({ second: 10 });
+      await office.counted(40, short);
+      expect(await office.record(34)).toBe(0);
+    },
+    90_000,
+  );
+
+  it("a line with no delivery stamp: 34 back is 0.00", async () => {
+    const s = await sale();
+    // the line cut to 6 with 40 booked out: only the shelf gap says 34 more left
+    await h.prisma.orderItem.update({
+      where: { id: s.lines[0].id },
+      data: { qty: 6, invoicedQty: 6, deliveredQty: 0, status: "PENDING" },
+    });
+    expect(await s.back(34)).toEqual({ credit: 0, frozen: 34 });
+  }, 90_000);
+
+  it("20 back then 3: the 3 are still billed, 6.00", async () => {
+    const s = await sale();
+    expect(await s.back(20)).toEqual({ credit: 0, frozen: 20 });
+    expect(await s.back(3)).toEqual({ credit: 6, frozen: 0 });
+  }, 90_000);
+
+  it("two receives at once, 34 and 6: 12.00 in all, 34 frozen once", async () => {
+    const s = await sale();
+    const ids = await Promise.all([34, 6].map((qty) => s.receive(qty)));
+    for (const id of ids) await s.refund(id);
+    const items = await h.prisma.returnItem.findMany({ where: { tenantId: s.tenantId } });
+    expect(items.reduce((n, i) => n + Number(i.neverBilledQty ?? 0), 0)).toBe(34);
+    expect((await s.notes()).reduce((n, c) => n + Number(c.amount), 0)).toBe(12);
+  }, 90_000);
+});

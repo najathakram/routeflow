@@ -44,6 +44,21 @@ export interface SettlementReturn extends OwnReturnShape {
   /** EXTERNAL_REFUND = money returned outside RouteFlow; `refundedAt` null = chosen but not yet recorded */
   refundMethod?: string | null;
   refundedAt?: Date | string | null;
+  refundAmount?: unknown;
+  holdReason?: string | null;
+}
+
+/** W-3157: a return that owes nothing: received or refunded at a recorded 0.00, no credit note, not held. */
+export function isNothingOwedReturn(
+  r: Pick<SettlementReturn, "status" | "refundAmount" | "creditNoteId" | "holdReason">,
+): boolean {
+  return (
+    ["RECEIVED", "REFUNDED", "PROCESSED"].includes(r.status) &&
+    !r.creditNoteId &&
+    !r.holdReason &&
+    r.refundAmount != null &&
+    Number(r.refundAmount) <= 0.001
+  );
 }
 
 export interface SettlementPayment {
@@ -112,7 +127,7 @@ export function returnSettlement(
   const refundDone = ret.refundMethod === EXTERNAL_REFUND && ret.refundedAt != null;
   if (!refundDone && creditNoteId && ret.creditNote?.status === "VOID") return DEAD;
   const creditSeen = !!creditNoteId && !!ret.creditNote;
-  if (!refundDone && !creditSeen) {
+  if (!refundDone && !creditSeen && !isNothingOwedReturn(ret)) {
     // not settled (or a note nobody could see): whatever was applied is still money on the invoice, nothing else is shown
     return { state: "PENDING", creditNoteId, applied, refunded: 0, appliedElsewhere: 0, kept: 0 };
   }

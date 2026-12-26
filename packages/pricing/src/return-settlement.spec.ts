@@ -254,6 +254,18 @@ describe("returnSettlement (SA-838a): the pinned fixtures", () => {
     expect(state({ creditNoteId: "cn-1", creditNote: note("VOID") })).toBe("DEAD");
   });
 
+  it("W-3157: a return that owes nothing (0.00 recorded, no note) is SETTLED; one that still owes is not", () => {
+    const state = (over: Partial<SettlementReturn>) =>
+      returnSettlement(standard(over), [], THIS).state;
+    expect(state({ status: "RECEIVED", refundAmount: "0.00" })).toBe("SETTLED");
+    expect(state({ refundMethod: "CREDIT_NOTE", refundAmount: 0 })).toBe("SETTLED");
+    expect(state({ status: "RECEIVED", refundAmount: null })).toBe("PENDING");
+    expect(state({ status: "RECEIVED", refundAmount: 0, holdReason: "DRIVER_CAP" })).toBe(
+      "PENDING",
+    );
+    expect(state({ status: "APPROVED", refundAmount: 0 })).toBe("PENDING");
+  });
+
   it("PENDING, APPROVED and IN_TRANSIT are not settled; a refund chosen but not recorded is not complete", () => {
     for (const status of ["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"]) {
       expect(returnSettlement(standard({ status }), [], THIS).state).toBe("PENDING");

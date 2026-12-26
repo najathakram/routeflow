@@ -49,3 +49,7 @@ export function useCreateCreditMemo() {
     },
   });
 }
+
+/** W-3157: the piece count when everything quoted was never billed, else 0. */
+export const unbilledPieces = (chunks: CreditMemoQuoteChunk[]) =>
+  chunks.every((c) => c.neverBilled) ? chunks.reduce((n, c) => n + c.pieces, 0) : 0;

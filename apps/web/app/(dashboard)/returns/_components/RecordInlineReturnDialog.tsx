@@ -66,6 +66,10 @@ import {
   refundErrorKind,
   takeBackCreditLabel,
   takeBackRefundLabel,
+  NO_CREDIT_MEMO,
+  NOTHING_TO_PAY_BACK,
+  RECORD_NO_CREDIT,
+  isNothingBilled,
   tenderFromPaidMethods,
   TERMINAL_REFUND_ERRORS,
   type CreditContext,
@@ -273,13 +277,15 @@ export function RecordInlineReturnDialog({
   // F4: a sale paid with store credit goes back as store credit: show the refund as unavailable, not hidden.
   const paidWithCredit =
     allowRefund && !quoted?.canRefund && !!quoted?.paidWithStoreCredit && !quoted?.customerIsWalkIn;
-  const showChoice = allowRefund && (!!quoted?.canRefund || paidWithCredit);
-  const walkIn = showChoice && !!quoted?.canRefund && !!quoted?.customerIsWalkIn;
+  // a saved pending refund is still owed, whatever the quote said before the press
+  const showChoice = allowRefund && (!!saved || !!quoted?.canRefund || paidWithCredit);
+  const walkIn = showChoice && (!!saved || !!quoted?.canRefund) && !!quoted?.customerIsWalkIn;
   const effResolution: InlineReturnResolution =
     !showChoice || paidWithCredit ? "STORE_CREDIT" : walkIn ? "REFUND" : resolution;
   // SA-959: a walk-in return is never a credit note (the shared walk-in row cannot hold one). A walk-in that cannot be
   // refunded here (not fully paid, a role, a host with no refund) is told so and offered no take-back.
-  const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn;
+  const nothingBilled = !saved && isNothingBilled(quoted);
+  const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn && !nothingBilled;
   // Which order the credit lands on decides how far the note can go: only the settled counter sale is "the next order".
   const creditContext: CreditContext = sourceOrderId ? "nextOrder" : "account";
   const effTender: InlineRefundTender = tender ?? tenderFromPaidMethods(quoted?.paidMethods);
@@ -447,10 +453,12 @@ export function RecordInlineReturnDialog({
         }),
         ...(preferOrderId ? { preferOrderId } : {}),
         ...(showChoice ? { resolution: effResolution } : {}),
+        // a walk-in cannot hold store credit, so its 0.00 return is sent as a refund (the server pays nothing)
+        ...(nothingBilled && quoted?.customerIsWalkIn ? { resolution: "REFUND" as const } : {}),
       },
       {
         onSuccess: (data) => {
-          if (showChoice && effResolution === "REFUND") {
+          if (data.refundPending ?? (showChoice && !nothingBilled && effResolution === "REFUND")) {
             setSaved(data);
             doRefund(data);
             return;
@@ -546,16 +554,20 @@ export function RecordInlineReturnDialog({
         // The money sentence: under the Total only when there is no choice block (a walk-in's one sentence, or no refund
         // offered); with the Store credit / Refund choice it sits with the radio and follows it (mm-ux 93.8%).
         quoteNote={
-          walkInNoRefund
-            ? null
-            : walkIn
-              ? REFUND_COPY.walkIn
-              : showChoice
-                ? null
-                : creditOutcomeLine(money(shownAmount), creditContext, customerName)
+          nothingBilled
+            ? quoted?.customerIsWalkIn
+              ? NOTHING_TO_PAY_BACK
+              : NO_CREDIT_MEMO
+            : walkInNoRefund
+              ? null
+              : walkIn
+                ? REFUND_COPY.walkIn
+                : showChoice
+                  ? null
+                  : creditOutcomeLine(money(shownAmount), creditContext, customerName)
         }
         renderQuoteFooter={() =>
-          showChoice ? (
+          showChoice && !nothingBilled ? (
             <RefundChoice
               amount={money(shownAmount)}
               note={
@@ -652,9 +664,11 @@ export function RecordInlineReturnDialog({
               >
                 {refunding
                   ? "Refunding…"
-                  : showChoice && effResolution === "REFUND"
-                    ? takeBackRefundLabel(money(shownAmount))
-                    : takeBackCreditLabel(money(shownAmount))}
+                  : nothingBilled
+                    ? RECORD_NO_CREDIT
+                    : showChoice && effResolution === "REFUND"
+                      ? takeBackRefundLabel(money(shownAmount))
+                      : takeBackCreditLabel(money(shownAmount))}
               </Button>
             </>
           )
@@ -719,9 +733,13 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+                : !outcome.amount
+                  ? quoted?.customerIsWalkIn
+                    ? NOTHING_TO_PAY_BACK
+                    : NO_CREDIT_MEMO
+                  : memoLoading
+                    ? null
+                    : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

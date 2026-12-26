@@ -115,7 +115,11 @@ export async function recomputeOrderFromInvoices(
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
-    const shape = orderLineShape(existing, { ...agg, ownPack: ownPacks.get(existing) });
+    const shape = orderLineShape(existing, {
+      ...agg,
+      // W-3068: a plain line sold before its pack changed never gets one: its history gives what was sold and what is on the shelf
+      ownPack: ownPacks.has(existing) ? 0 : undefined,
+    });
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (!orderLineUnchanged(existing, shape, agg)) {

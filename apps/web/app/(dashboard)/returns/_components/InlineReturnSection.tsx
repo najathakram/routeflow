@@ -55,7 +55,12 @@ import {
 } from "@routeflow/returns";
 import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
-import { creditOutcomeLine, type CreditContext } from "./refund-copy";
+import {
+  creditOutcomeLine,
+  isNothingBilled,
+  NO_CREDIT_MEMO,
+  type CreditContext,
+} from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 
@@ -689,7 +694,9 @@ export function InlineReturnSection({
                 {current && quoteNote !== null && !refusal && (
                   <p className="mt-2 text-xs text-navy/70">
                     {quoteNote ??
-                      creditOutcomeLine(money(detailQuote.total), creditContext, customerName)}
+                      (isNothingBilled(detailQuote)
+                        ? NO_CREDIT_MEMO
+                        : creditOutcomeLine(money(detailQuote.total), creditContext, customerName))}
                   </p>
                 )}
               </>
@@ -825,15 +832,18 @@ function ReturnLine({
     stocks === null ? null : stocks ? "Back to stock" : "Not added to stock",
   ].filter(Boolean);
 
+  const freePieces = facts?.extraDeliveryPieces ?? 0;
+  const excessPick = onlyBoughtActive ? "Return only what was bought" : "Credit at current price";
+  const both = freePieces > 0 && hasExcess; // W-3157: one heading, split by what each part gets
   const flagWords = [
-    facts && facts.extraDeliveryPieces > 0
-      ? `${facts.extraDeliveryPieces} extra from the delivery · no credit`
-      : null,
+    both
+      ? `${freePieces + facts!.notOnInvoicePieces} not billed · ${freePieces} no credit · ${facts!.notOnInvoicePieces} ${onlyBoughtActive ? "not returned" : "at current price"}`
+      : freePieces > 0
+        ? `${freePieces} not billed · no credit`
+        : null,
     hasAlreadyReturned ? ALREADY_RETURNED_LABEL : null,
-    hasExcess
-      ? `${facts!.notOnInvoicePieces} not on any invoice · ${
-          onlyBoughtActive ? "Return only what was bought" : "Credit at current price"
-        }`
+    hasExcess && !both
+      ? `${facts!.notOnInvoicePieces} not on any invoice · ${excessPick}`
       : onlyBoughtActive
         ? "Returning only what was bought"
         : null,

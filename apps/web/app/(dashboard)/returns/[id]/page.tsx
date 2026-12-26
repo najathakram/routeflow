@@ -21,6 +21,8 @@ import { useAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
 import type { InlineRefundTender } from "@routeflow/types";
 import { undoAmendedPeriodNote } from "@routeflow/types";
+import { isNothingOwedReturn } from "@routeflow/pricing";
+import { NOTHING_TO_PAY_BACK } from "../_components/refund-copy";
 import { refundSuccessToast } from "@/lib/refund-toast";
 import { TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
@@ -120,10 +122,15 @@ function ResolveReturnModal({
   noTenderIsCash,
   tenderRequired = false,
   walkIn = false,
+  neverBilled = 0,
+  restocked = false,
 }: {
   isOpen: boolean;
   /** W-913: a walk-in return is refunded at the till; store credit is not offered (the server refuses it). */
   walkIn?: boolean;
+  /** W-3157: pieces frozen as never billed at receive; they get no credit. */
+  neverBilled?: number;
+  restocked?: boolean;
   /** SA-740r2: a COUNTER order's recorded refund must say how it was paid (the cash cap treats none as cash). */
   tenderRequired?: boolean;
   onClose: () => void;
@@ -161,6 +168,7 @@ function ResolveReturnModal({
     method === "EXTERNAL_REFUND" ? (changedTo ?? (inCash ? enough : refundEstimate)) : undefined;
   const lessCash = inCash && !!amount && amount === cashLeft && amount < (refundEstimate ?? 0);
   const amountLabel = fmtMoney(refundEstimate);
+  const noCredit = neverBilled > 0 && refundEstimate === 0;
   // The server reports 0 WITH a reason when the basis is not creditable (nothing
   // billed / no headroom left). Showing it here is the difference between a genuine
   // $0 and a store-credit attempt that can only ever be refused.
@@ -191,7 +199,7 @@ function ResolveReturnModal({
               )
             }
             loading={isPending}
-            disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender}
+            disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender && !noCredit}
           >
             {lessCash
               ? `Refund ${fmtMoney(amount)} in cash`
@@ -204,6 +212,9 @@ function ResolveReturnModal({
     >
       <div className="space-y-3">
         {estimateReasonLabel && <p className="text-xs text-navy/70">{estimateReasonLabel}</p>}
+        {neverBilled > 0 && (
+          <p className="text-xs text-navy/70">{neverBilled} not billed · no credit</p>
+        )}
         {!walkIn && (
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-surface-border p-3 hover:bg-surface-raised">
             <input
@@ -218,7 +229,9 @@ function ResolveReturnModal({
                 Issue store credit (credit memo)
               </span>
               <span className="block text-xs text-navy/70">
-                Mints a {amountLabel} credit memo for the customer, linked to this return.
+                {noCredit
+                  ? `No credit memo is made.${restocked ? " The goods stay in stock." : ""}`
+                  : `Mints a ${amountLabel} credit memo for the customer, linked to this return.`}
               </span>
             </span>
           </label>
@@ -236,12 +249,13 @@ function ResolveReturnModal({
               Refund (cash / card / check)
             </span>
             <span className="block text-xs text-navy/70">
-              Records that {lessCash ? fmtMoney(amount) : amountLabel} was returned to the customer.
-              Nothing is minted.
+              {noCredit
+                ? NOTHING_TO_PAY_BACK
+                : `Records that ${lessCash ? fmtMoney(amount) : amountLabel} was returned to the customer. Nothing is minted.`}
             </span>
           </span>
         </label>
-        {method === "EXTERNAL_REFUND" && (
+        {method === "EXTERNAL_REFUND" && !noCredit && (
           <Select
             label="Refund by"
             value={tender}
@@ -464,16 +478,23 @@ export default function ReturnDetailPage() {
   // REG-B1: approve, reject, in transit, receive and resolve are staff-only in the API; one guard for the whole group.
   // A customer keeps Cancel (the API lets the owner of a return cancel it).
   const staffActions = !isInline && seesStaffControls(user?.role);
-  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received
-  // held or awaiting its refund. A $0.00 capture (RECEIVED, no hold, no memo, no refund) was never billed: nothing to undo.
+  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received,
+  // held or not. W-3157: a $0.00 capture (never billed) counts too, so a mistyped count can be undone.
   // PR-2b: a STANDARD return can be undone once it is refunded to credit (the server decides the rest, by code).
+  const noMoneyRefund =
+    ret.refundMethod === "EXTERNAL_REFUND" &&
+    ret.refundAmount != null &&
+    Number(ret.refundAmount) <= 0.001;
   const canUndoInline = isInline
     ? (status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
-      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod))
-    : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
+      status === "RECEIVED"
+    : status === "REFUNDED" && (ret.refundMethod === "CREDIT_NOTE" || noMoneyRefund);
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =
-    ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
+    !(noMoneyRefund && !isInline) &&
+    ret.refundMethod === "EXTERNAL_REFUND" &&
+    !!ret.refundedAt &&
+    status === "REFUNDED";
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -872,7 +893,11 @@ export default function ReturnDetailPage() {
                 <div className="flex justify-between">
                   <dt className="text-navy/70">Method</dt>
                   <dd className="font-medium text-navy">
-                    {ret.refundMethod ? REFUND_METHOD_LABELS[ret.refundMethod] : "—"}
+                    {isNothingOwedReturn(ret)
+                      ? "No credit"
+                      : ret.refundMethod
+                        ? REFUND_METHOD_LABELS[ret.refundMethod]
+                        : "—"}
                   </dd>
                 </div>
                 <div className="flex justify-between">
@@ -936,6 +961,8 @@ export default function ReturnDetailPage() {
         noTenderIsCash={ret.noTenderIsCash}
         tenderRequired={ret.order?.counterSale === true}
         walkIn={ret.customer?.isWalkIn === true}
+        neverBilled={ret.items.reduce((n, i) => n + Number(i.neverBilledQty ?? 0), 0)}
+        restocked={ret.items.some((i) => i.restock)}
       />
 
       <ConfirmActionModal

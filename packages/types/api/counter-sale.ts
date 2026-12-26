@@ -327,7 +327,7 @@ export const TODAYS_SALE_METHOD_VALUES = [
 ] as const;
 export type TodaysSaleMethod = (typeof TODAYS_SALE_METHOD_VALUES)[number];
 export type TodaysSalePaymentState = "PAID" | "PARTLY_PAID" | "ON_ACCOUNT" | "UNPAID";
-export type TodaysSaleReturnState = "NONE" | "PARTLY" | "FULL" | "PENDING";
+export type TodaysSaleReturnState = "NONE" | "PARTLY" | "FULL" | "PENDING" | "NO_CREDIT";
 /** null = settled with no stored resolution (a legacy return with neither a refund method nor a credit note). */
 export type TodaysSaleReturnResolution = "STORE_CREDIT" | "REFUND" | "PENDING" | null;
 

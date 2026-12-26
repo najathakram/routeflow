@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { resolveLineUnits } from "../products/line-units";
+import { markInvoiceSoldPack } from "../products/sold-pack";
 import { requestsUnit } from "../orders/unit-line-build";
 import {
   buildEditedLines,
@@ -79,6 +80,7 @@ export async function planEditedLines(a: {
   warn: (m: string) => void;
   beforeBuild?: (matches: ReturnType<typeof matchEditLines>) => void;
 }): Promise<{ matches: ReturnType<typeof matchEditLines>; editLines: EditedLine[] }> {
+  await markInvoiceSoldPack(a.readDb, a.storedRows); // W-3068
   const matches = matchEditLines(a.items, a.storedRows, a.restampRate);
   a.beforeBuild?.(matches);
   const sent = inheritHeldUnit(a.items, matches); // SA-070: an absent label keeps a row's unit

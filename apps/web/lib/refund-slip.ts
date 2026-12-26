@@ -26,6 +26,7 @@ export interface RefundSlipLine {
 export type RefundSlipPayout =
   | { kind: "TENDER"; label: string; amount: number }
   | { kind: "STORE_CREDIT"; label: string; amount: number }
+  | { kind: "NOTHING"; label: string }
   | { kind: "NONE" };
 
 export interface RefundSlipModel {
@@ -69,6 +70,8 @@ export function buildRefundSlip(input: {
   let payout: RefundSlipPayout = { kind: "NONE" };
   if (!settled) {
     payout = { kind: "NONE" };
+  } else if (amount <= 0.001) {
+    payout = { kind: "NOTHING", label: "Nothing to pay back." };
   } else if (ret.refundMethod === "CREDIT_NOTE") {
     const number = clean(ret.creditNote?.creditNoteNumber);
     payout = {
