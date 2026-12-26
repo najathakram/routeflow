@@ -1,5 +1,7 @@
 import * as React from "react";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { createTestQueryClient, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { handleMutationError } from "@/lib/mutation-error-toast";
 import userEvent from "@testing-library/user-event";
 import VendorBillDetailPage from "./page";
 
@@ -17,6 +19,7 @@ jest.mock("@routeflow/ui/web", () => ({
 
 let paid = 0;
 let readFails = false;
+let gone = false;
 const reads = jest.fn();
 const bill = () => ({
   id: mockId,
@@ -44,6 +47,7 @@ jest.mock("@/lib/api-client", () => ({
     get: (url: string) => {
       if (url !== `/vendor-bills/${mockId}`) return Promise.resolve({ data: [] });
       reads();
+      if (gone) return Promise.reject({ response: { status: 404 } });
       return readFails
         ? Promise.reject({ response: { status: 403 } })
         : Promise.resolve({ data: bill() });
@@ -58,6 +62,7 @@ const lost = () => Promise.reject({ request: {}, message: "Network Error" });
 const refused = (status: number, code?: string) => () =>
   Promise.reject({ response: { status, data: code ? { code, savedPaymentId: "p-1" } : {} } });
 
+const replayed = () => Promise.resolve({ data: { replayed: true } as unknown });
 const payments = () => mockPost.mock.calls.filter(([url]) => url.endsWith("/payments"));
 const keys = () => payments().map(([, , config]) => config?.headers?.["Idempotency-Key"]);
 
@@ -66,13 +71,14 @@ beforeEach(() => {
   mockId = `bill-${++n}`; // the key is held per bill for the whole session
   paid = 0;
   readFails = false;
+  gone = false;
   jest.clearAllMocks();
   mockPost.mockImplementation(() => Promise.resolve({ data: {} }));
 });
 
-async function openForm() {
+async function openForm(queryClient: QueryClient = createTestQueryClient()) {
   const user = userEvent.setup();
-  renderWithProviders(<VendorBillDetailPage />);
+  const view = renderWithProviders(<VendorBillDetailPage />, { queryClient });
   const open = async () => {
     const [button] = await screen.findAllByRole("button", { name: "Record payment" });
     await user.click(button);
@@ -92,7 +98,7 @@ async function openForm() {
     await waitFor(() => expect(payments()).toHaveLength(count));
     await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(count));
   };
-  return { user, open, type, press, submit, sent, amount };
+  return { user, open, type, press, submit, sent, amount, leave: view.unmount };
 }
 
 describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)", () => {
@@ -105,7 +111,7 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     await f.sent(1);
     expect(mockToast).toHaveBeenCalledWith({
       title: "We don't know if this payment was saved",
-      description: "Check the payments on this bill before you pay again.",
+      description: "Check the payments on bill BILL-000001 before you pay again.",
       variant: "error",
     });
     await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
@@ -115,17 +121,19 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(keys()[1]).toBe(keys()[0]);
   });
 
-  it("success on a kept key says it is already saved; the next payment has a new key, never a third", async () => {
+  it("a replayed answer says it is already saved, with the amount; the next payment has a new key, never a third", async () => {
     mockPost.mockImplementationOnce(lost);
     const f = await openForm();
     await f.type("40");
     await f.press();
     await f.sent(1);
+    mockPost.mockImplementationOnce(replayed);
     await f.press();
     await f.sent(2);
+    expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
       title: "This payment is already saved",
-      description: "Record it again only if you paid twice.",
+      description: "Your tries count as one payment of $40.00.",
       variant: "success",
     });
     // The second payment's answer is lost too: its key is kept, so there is no third.
@@ -165,7 +173,7 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     await f.sent(2);
     expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Failed to record payment",
+      title: "Failed to record payment on BILL-000001",
       description: expect.stringContaining("Your first try was saved as a supplier payment"),
       variant: "error",
     });
@@ -201,7 +209,7 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     await f.press();
     await f.sent(1);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Failed to record payment",
+      title: "Failed to record payment on BILL-000001",
       description: expect.stringContaining("That's more than is left to pay on this bill"),
       variant: "error",
     });
@@ -258,4 +266,125 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(screen.queryByText("Supplier bill not found.")).not.toBeInTheDocument();
     expect(f.amount()).toBeInTheDocument();
   });
+
+  it.each([
+    [
+      "a lost answer",
+      lost,
+      {
+        title: "We don't know if this payment was saved",
+        description: "Check the payments on bill BILL-000001 before you pay again.",
+      },
+    ],
+    [
+      "a refusal",
+      refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE"),
+      {
+        title: "Failed to record payment on BILL-000001",
+        description: expect.stringContaining("That's more than is left to pay on this bill"),
+      },
+    ],
+  ])("%s after the page is left is still told once, with the bill", async (_, answer, said) => {
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (finish = () => void answer().then(resolve, reject))),
+    );
+    const f = await openForm(appClient());
+    await f.type("40");
+    await f.press();
+    await waitFor(() => expect(payments()).toHaveLength(1));
+    f.leave();
+    finish();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    expect(mockToast.mock.calls).toEqual([[{ ...said, variant: "error" }]]);
+  });
+
+  it("a refusal with the page open is one message: the app-wide toast stays quiet", async () => {
+    mockPost.mockImplementationOnce(refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE"));
+    const f = await openForm(appClient());
+    await f.press();
+    await f.sent(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("a read-only refusal is the app-wide toast alone", async () => {
+    mockPost.mockImplementationOnce(refused(403, "READ_ONLY"));
+    const f = await openForm(appClient());
+    await f.press();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a refusal the form keeps everything typed, though the balance changed", async () => {
+    mockPost.mockImplementationOnce(refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE"));
+    const f = await openForm();
+    const method = () => screen.getByRole("combobox") as HTMLSelectElement;
+    await f.user.selectOptions(method(), "CHECK");
+    await f.type("100");
+    await f.user.type(screen.getByPlaceholderText("Check number, ACH ID…"), "CHK-1234");
+    await f.user.type(screen.getByPlaceholderText("Additional payment notes…"), "first half");
+    paid = 40; // someone else
+    const before = reads.mock.calls.length;
+    await f.press();
+    await f.sent(1);
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.getAllByText("$60.00").length).toBeGreaterThan(0));
+    expect(method().value).toBe("CHECK");
+    expect(f.amount()).toHaveValue(100);
+    expect(screen.getByPlaceholderText("Check number, ACH ID…")).toHaveValue("CHK-1234");
+    expect(screen.getByPlaceholderText("Additional payment notes…")).toHaveValue("first half");
+  });
+
+  it("40 lost and not saved, then 25: the usual words with $25.00", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const f = await openForm();
+    await f.type("40");
+    await f.press();
+    await f.sent(1);
+    await f.type("25");
+    await f.press();
+    await f.sent(2);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Payment recorded",
+      description: "Payment of $25.00 recorded.",
+      variant: "success",
+    });
+  });
+
+  it("another bill has its own key while the first is unknown", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const f = await openForm();
+    await f.type("40");
+    await f.press();
+    await f.sent(1);
+    f.leave();
+    mockId = `${mockId}-other`;
+    mockToast.mockClear();
+    const g = await openForm();
+    await g.type("40");
+    await g.press();
+    await waitFor(() => expect(payments()).toHaveLength(2));
+    expect(keys()[1]).not.toBe(keys()[0]);
+  });
+
+  it("a bill that is gone on the re-read says so", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const f = await openForm();
+    gone = true;
+    await f.press();
+    expect(await screen.findByText("Supplier bill not found.")).toBeInTheDocument();
+  });
 });
+
+/** The app's own wiring: the app-wide error toast, unless the mutation says it owns it. */
+function appClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    mutationCache: new MutationCache({
+      onError: (error, _v, _c, mutation) =>
+        handleMutationError(error, mutation, mockToast, { push: jest.fn() }),
+    }),
+  });
+}

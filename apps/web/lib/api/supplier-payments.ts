@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { targetKeys, postWithKey, type Keyed } from "../create-key";
+import { targetKeys, postWithKey } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { genericToastCopy } from "../generic-toast-copy";
 import { roundMoney } from "@routeflow/pricing";
@@ -61,13 +61,13 @@ export interface SupplierBillPaymentResult {
 export function useRecordSupplierPayment() {
   const qc = useQueryClient();
   return useMutation<
-    Keyed<RecordSupplierPaymentResult>,
+    RecordSupplierPaymentResult & { replayed?: true },
     Error,
     // X1: bind TMethod to web's enterable subset at the use site.
     RecordSupplierPaymentDto<SelectablePaymentMethod>
   >({
     mutationFn: (dto) =>
-      postWithKey<RecordSupplierPaymentResult>(
+      postWithKey<RecordSupplierPaymentResult & { replayed?: true }>(
         "/vendor-bills/payments/record",
         dto,
         targetKeys(`supplier:${dto.supplierId}`),
@@ -83,17 +83,20 @@ export function useRecordSupplierPayment() {
   });
 }
 
-/** W-3005: true whether the earlier try was saved or not. */
-export const ALREADY_SAVED_COPY = {
+/** W-3005: for a `replayed` answer: the server had this payment already. */
+export const alreadySaved = (amount: string) => ({
   title: "This payment is already saved",
-  description: "Record it again only if you paid twice.",
-};
+  description: `Your tries count as one payment of ${amount}.`,
+});
 
 /** W-3005: a lost answer may have saved the payment; only an answered refusal says it failed. */
-export const paymentFailureToast = (err: unknown, check: string) => ({
+export const paymentFailureToast = (err: unknown, check: string, billNumber?: string) => ({
   ...(outcomeUnknown(err)
     ? { title: "We don't know if this payment was saved", description: check }
-    : { title: "Failed to record payment", description: genericToastCopy(err) }),
+    : {
+        title: `Failed to record payment${billNumber ? ` on ${billNumber}` : ""}`,
+        description: genericToastCopy(err),
+      }),
   variant: "error" as const,
 });
 

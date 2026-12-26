@@ -93,6 +93,15 @@ describeDb("W-2018 a lost answer on a bill receipt — real Postgres", () => {
     },
   );
 
+  // The twin that looked before the first committed, then met its "already received".
+  it("a twin that finds the goods already in gets the first answer, not the refusal", async () => {
+    const { w, billId } = await world("late");
+    await receive(w, billId, {}, "t");
+    jest.spyOn(IdempotencyService.prototype, "check").mockResolvedValueOnce(null);
+    expect(await receive(w, billId, {}, "t")).toMatchObject({ replayed: true });
+    expect(await books(w, billId)).toMatchObject({ stock: 10, movements: 1 });
+  });
+
   it("4 and then 4 on purpose are both booked, with two keys and with none", async () => {
     const { w, billId, itemId } = await world("two");
     await receive(w, billId, four(itemId), "one");
