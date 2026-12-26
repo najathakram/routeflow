@@ -280,11 +280,8 @@ export function useFamilyPrice({
     return (
       <FamilyPriceOffer
         key={seq}
-        text={
-          `Your last change set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.` +
-          (same ? "" : " They go back to their earlier prices.")
-        }
-        action={same ? `Undo: back to ${money(was[0])}` : `Undo ${back.size} prices`}
+        text={`You set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.`}
+        action={`Undo: back to ${same ? money(was[0]) : "earlier prices"}`}
         onAction={undo}
       />
     );

@@ -247,7 +247,7 @@ it("the done words count only the lines Undo still covers", () => {
   type("Lime", 12);
   tap(/^Make /);
   type("Mango", 11);
-  expect(screen.getByText("Your last change set 1 Cola flavor to $12.00.")).toBeTruthy();
+  expect(screen.getByText("You set 1 Cola flavor to $12.00.")).toBeTruthy();
 });
 
 it("Undo leaves the newer offer in place", () => {
@@ -258,14 +258,13 @@ it("Undo leaves the newer offer in place", () => {
   expect(rows[2].contains(offer())).toBe(true);
 });
 
-it("earlier prices that differ: Undo says how many, and that they go back", () => {
+it("earlier prices that differ: the button says so, with no second sentence", () => {
   render(<Harness start={[line("Lime"), line("Mango"), line("Peach", 14)]} />);
   type("Lime", 12);
   tap(/^Make /);
-  const said =
-    "Your last change set 2 Cola flavors to $12.00. They go back to their earlier prices.";
+  const said = "You set 2 Cola flavors to $12.00.";
   expect(screen.getByText(said)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Undo 2 prices" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo: back to earlier prices" })).toBeTruthy();
 });
 
 it("Undo ends at every customer change: first pick, taken away, picked again", () => {

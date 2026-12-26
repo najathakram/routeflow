@@ -134,7 +134,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     expect(values()).toEqual(["12.00", "12.50", "12.50", "12.50", "12.50"]);
     await tap(user, "Make the other 4 $12.00");
     expect(values()).toEqual(["12.00", "12.00", "12.00", "12.00", "12.00"]);
-    expect(screen.getByText("Your last change set 4 Cola flavors to $12.00.")).toBeInTheDocument();
+    expect(screen.getByText("You set 4 Cola flavors to $12.00.")).toBeInTheDocument();
   });
 
   it("Undo ignores a double tap, puts the prices back and offers again", async () => {
@@ -372,9 +372,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await add(user, "Lime", "Mango", "Peach");
     await type(user, 0, "1199.50");
     await tap(user, "Make the other 2 $1,199.50");
-    expect(
-      screen.getByText("Your last change set 2 Cola flavors to $1,199.50."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("You set 2 Cola flavors to $1,199.50.")).toBeInTheDocument();
     const undo = screen.getByRole("button", { name: "Undo: back to $1,250.00" });
     clock += 700;
     act(() => undo.focus());
