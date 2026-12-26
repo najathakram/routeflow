@@ -545,9 +545,9 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     const q = await quote(c, p, 1);
     const line = q.chunks.find((ch: any) => ch.sourceInvoiceItemId);
     expect(line.sourceInvoiceItemId).not.toBe(xLine.id);
-    // the per-line counter (leftToCredit) sees room on the sourced line: it is blind to the pool. The whole capture check
-    // (per line, then the pool, then the order room) refuses the same take, read-only: that refusal is the pool's.
-    expect(line.leftToCredit).toBe(10);
+    // W-3008: leftToCredit counts over the whole order, as the pool does: nothing is left (it said 10, and the save refused).
+    // The whole capture check (per line, then the pool, then the order room) refuses the take: that refusal is the pool's.
+    expect(line.leftToCredit).toBe(0);
     expect(await captureAllows(line.sourceInvoiceItemId, 1, 10)).toBe(false);
 
     const counts = async () => ({

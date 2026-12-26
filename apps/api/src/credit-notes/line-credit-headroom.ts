@@ -833,6 +833,24 @@ export async function loadOrderPool(
 }
 
 /**
+ * W-3008: an invoice's line credits (`own`) as a return of its goods counts them. A refund over several invoices is one memo on
+ * the newest, so `loadLineCredits` puts all of it on that one's lines; the order pool puts each part on the line it paid for.
+ */
+export async function orderWideCredits(
+  db: any,
+  invoiceId: string,
+  own: Map<string, LineCredit>,
+): Promise<Map<string, LineCredit>> {
+  const one = { where: { id: invoiceId }, select: { orderId: true } };
+  const orderId = (await db.invoice?.findFirst?.(one))?.orderId;
+  if (!orderId || (await countCreditableInvoices(db, orderId)) < 2) return own;
+  const pool = await loadOrderPool(db, orderId);
+  // a written-off invoice isn't in the pool: its own count stands
+  const outside = [...own].filter(([id]) => !pool.lines.some((l) => l.id === id));
+  return new Map([...outside, ...pool.credited]);
+}
+
+/**
  * The pool in PIECES (B967): each line's qty and its credited qty times its own `piecesPerQty`, every factor then 1. NO round3
  * before the multiply (1.8333 boxes of room is 22 pieces; rounding to 1.833 first makes it 21.996).
  */

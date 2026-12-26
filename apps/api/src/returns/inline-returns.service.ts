@@ -64,6 +64,7 @@ import {
   loadOrderPool,
   loadOrderRefundRoom,
   orderRoomRefusal,
+  orderWideCredits,
   pooledTakeRefusal,
   toHeadroomLine,
   type HeadroomLine,
@@ -995,10 +996,10 @@ export class InlineReturnsService {
           invoiceProductTakes.set(k, pt);
         }
         // the chunk's pieces, on the line's own qty axis (a boxed selling-unit line counts boxes)
-        const refusal = lineTakeRefusal(line, credited, {
-          qty: take.qty / (line.piecesPerQty ?? 1),
-          amount: take.amount,
-        });
+        const onLine = { qty: take.qty / (line.piecesPerQty ?? 1), amount: take.amount };
+        const refusal =
+          lineTakeRefusal(line, credited, onLine) &&
+          lineTakeRefusal(line, await orderWideCredits(tx, invoiceId, credited), onLine);
         if (refusal) {
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,

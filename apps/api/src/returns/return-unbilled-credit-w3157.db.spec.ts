@@ -74,7 +74,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   }, 120_000);
 
   /** 40 (plus `second`) handed over, stamped, on a DELIVERED order with a draft invoice; shelf 100 less what left. */
-  async function seed({ second = 0, taxRate = 0 } = {}) {
+  async function seed({ first = 40, second = 0, taxRate = 0 } = {}) {
     const { prisma } = h;
     const slug = assertTestTenant(
       `qa-w3157-${RUN}-${tenants.length + 1}`,
@@ -101,7 +101,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         tenantId,
       },
     });
-    const subtotal = 80 + second * 2;
+    const subtotal = (first + second) * 2;
     const taxAmount = Math.round(subtotal * taxRate * 100) / 100;
     const money = { subtotal, taxAmount, total: subtotal + taxAmount };
     const order = await prisma.order.create({
@@ -117,7 +117,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     const product = await prisma.product.create({
       data: { name: `P ${slug}`, unit: "ea", pricePerUnit: 2, currentStock: 100, tenantId },
     });
-    const qtys = second ? [40, second] : [40];
+    const qtys = second ? [first, second] : [first];
     const lines: Array<{ id: string }> = [];
     for (const [position, qty] of qtys.entries())
       lines.push(
@@ -300,7 +300,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       );
       return Math.round(((await credited()) - before) * 100) / 100;
     };
-    return { ...s, as, now, receive, refund, back, record, counted, notes, undo };
+    return { ...s, as, now, receive, refund, back, record, counted, notes, undo, credited, inline };
   }
 
   it("a mistyped 0.00 return is undone and recorded again, also after the goods were sold on", async () => {
@@ -336,6 +336,56 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     );
     await s.as(() => s.undo.undo(id, s.admin));
     expect(await s.now()).toEqual({ ...before, return: "CANCELLED" });
+  });
+
+  it("W-3008 meets W-3157: 6 ordered, billed 4 + 1, 1 never billed: quote = save at every step", async () => {
+    const s: any = await sale({ first: 6, billed: 4 });
+    const second = await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV2-W3157-${RUN}`,
+        status: "SENT",
+        subtotal: 2,
+        total: 2,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              orderItemId: s.lines[0].id,
+              productId: s.product.id,
+              description: "P",
+              qty: 1,
+              unitPrice: 2,
+              subtotal: 2,
+            },
+          ],
+        } as any,
+      },
+    });
+    expect(second.id).toBeTruthy();
+    const returns: any = h.module.get(ReturnsService);
+    const truck = async (qty: number) => {
+      const id = await s.receive(qty);
+      const quoted = Number(((await s.as(() => returns.findOne(id))) as any).refundEstimate);
+      const before = await s.credited();
+      await s.refund(id);
+      return [quoted, (await s.credited()) - before];
+    };
+    expect(await truck(4)).toEqual([8, 8]);
+    expect(await truck(1)).toEqual([2, 2]);
+    const quote: any = await s.as(() =>
+      s.inline.quoteService.quote(
+        {
+          customerId: s.order.customerId,
+          orderId: s.order.id,
+          items: [{ productId: s.product.id, qty: 1, boxes: 0, pieces: 1 }],
+        },
+        s.admin,
+      ),
+    );
+    expect([quote.total, await s.record(1)]).toEqual([0, 0]);
   });
 
   it.each(["DRAFT", "SENT"] as const)(

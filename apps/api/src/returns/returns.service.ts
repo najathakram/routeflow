@@ -84,6 +84,7 @@ import {
   isTransactionExpired,
   isNothingBilledRefusal,
   pricedNothingBilled,
+  REFUND_ALREADY_RESOLVED_MESSAGE,
   refundAlreadyResolved,
   refundBasisChanged,
   refundBusy,
@@ -715,7 +716,7 @@ export class ReturnsService {
           took(item, cap.size ? Number(item.qty) * cap.size : null);
           if (Number(item.qty) > remainingUnits)
             throw new BadRequestException(
-              `Return qty (${Number(item.qty)}) exceeds remaining returnable qty (${remainingUnits}) for product ${item.productId}. Already returned: ${returnedUnits} of ${soldLineUnits}.`,
+              `Return qty (${Number(item.qty)}) exceeds remaining returnable qty (${remainingUnits}) for ${lineNameOf(order.lineItems, item.productId)}. Already returned: ${returnedUnits} of ${soldLineUnits}.`,
             );
           alreadyReturned[key] = {
             unknown: true,
@@ -740,7 +741,7 @@ export class ReturnsService {
         took(item, returnPieces);
         if (returnPieces > remaining)
           throw new BadRequestException(
-            `Return qty (${toLineUnit(returnPieces)}) exceeds remaining returnable qty (${toLineUnit(remaining)}) for product ${item.productId}. Already returned: ${toLineUnit(previouslyReturned)} of ${toLineUnit(orderedQty)}.`,
+            `Return qty (${toLineUnit(returnPieces)}) exceeds remaining returnable qty (${toLineUnit(remaining)}) for ${lineNameOf(order.lineItems, item.productId)}. Already returned: ${toLineUnit(previouslyReturned)} of ${toLineUnit(orderedQty)}.`,
           );
         // Count this line against the running total too: a single payload that
         // lists the same productId twice previously validated every line against
@@ -1860,10 +1861,17 @@ export class ReturnsService {
       where: { id },
       include: REFUND_RETURN_INCLUDE,
     });
-    if (!ret) throw new NotFoundException("Return not found");
+    if (!ret)
+      throw new NotFoundException({
+        code: API_ERROR_CODES.RETURN_ALREADY_RESOLVED,
+        message: "Return not found",
+      });
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
     if (ret.status !== "RECEIVED")
-      throw new BadRequestException("Only RECEIVED returns can be refunded");
+      throw new BadRequestException({
+        code: API_ERROR_CODES.RETURN_ALREADY_RESOLVED,
+        message: REFUND_ALREADY_RESOLVED_MESSAGE,
+      });
     // W-913: store credit on the walk-in account is refused before the claim (the credit note writer refuses it too)
     if (method !== EXTERNAL_REFUND_METHOD)
       await assertCreditCustomerNotWalkIn(this.prisma.forTenant(), ret.customerId);

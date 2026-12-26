@@ -36,6 +36,25 @@ async function invalidatedAfterRefund(creditApplied: unknown): Promise<string[]>
   return spy.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
 }
 
+it.each([
+  ["refused: already settled in a second tab", { response: { status: 400, data: {} } }],
+  ["the answer was lost", Object.assign(new Error("Network Error"), { request: {} })],
+])("useProcessRefund reads the return again when it fails, %s", async (_name, error) => {
+  const qc = createTestQueryClient();
+  const spy = jest.spyOn(qc, "invalidateQueries");
+  (apiClient.post as jest.Mock).mockRejectedValue(error);
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useProcessRefund(), { wrapper });
+  await act(async () => {
+    await result.current.mutateAsync({ id: "ret-1", method: "CREDIT_NOTE" }).catch(() => undefined);
+  });
+  expect(spy.mock.calls.map(([f]) => f?.queryKey)).toEqual([["returns"]]);
+  // the page words every refusal itself: the general toast never covers it
+  expect(qc.getMutationCache().getAll()[0].meta).toEqual({ localErrorToast: true });
+});
+
 describe("useProcessRefund refreshes the invoice it applied credit to (W-1575 C)", () => {
   it("REG-W1575-C credit applied to the source invoice: the invoices and orders keys are refreshed", async () => {
     const keys = await invalidatedAfterRefund({
