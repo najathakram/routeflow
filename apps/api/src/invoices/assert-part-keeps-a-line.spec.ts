@@ -24,6 +24,7 @@ const invoice = (invoiceNumber: string, ids: Array<string | null>, status = "DRA
 const tx = (invoices: any[], lines: any[]) => ({
   invoice: { findMany: jest.fn().mockResolvedValue(invoices) }, // the split rebuild's read
   orderItem: { findMany: jest.fn().mockResolvedValue(lines) },
+  orderRevision: { count: jest.fn().mockResolvedValue(0) }, // never edited since its invoices
   order: { findUnique: jest.fn(async (a: any) => (a?.select?.invoices ? { invoices } : null)) },
 });
 const two = [invoice("INV-1", ["a"]), invoice("INV-2", ["b", null])];
