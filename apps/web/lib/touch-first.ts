@@ -16,3 +16,15 @@ export function isTouchFirst(): boolean {
     return false;
   }
 }
+
+/**
+ * The soft keyboard would rise over the till: a touch-first device, or an open camera on anything with a touch screen. Some
+ * Android phones (Samsung) answer `hover: hover`, so the media query alone misses them; `maxTouchPoints` does not. This
+ * decides the cursor only: the camera button is on every device.
+ */
+export function keyboardWouldCover(cameraOpen: boolean): boolean {
+  return (
+    isTouchFirst() ||
+    (cameraOpen && typeof navigator !== "undefined" && navigator.maxTouchPoints > 0)
+  );
+}

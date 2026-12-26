@@ -56,6 +56,7 @@ import {
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { calendarDayRange, localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { NumberingService } from "../import/numbering.service";
 import {
   assertMoneyInvariantsOrThrow,
@@ -722,7 +723,8 @@ export class EstimatesService {
       { customerId: existing.customerId, items: existing.items ?? [] },
       this.entitlements,
     );
-    const acceptedOn = estimateAcceptedOn(existing, await tenantTimeZone(this.prisma));
+    const zone = await tenantTimeZone(this.prisma);
+    const acceptedOn = estimateAcceptedOn(existing, zone);
     const quotedReason = `Quoted on ${existing.estimateNumber}${acceptedOn ? `, accepted on ${acceptedOn}` : ""}.`;
 
     // B100/F16b: reserved BEFORE the transaction below opens (fix-round-2.md D1).
@@ -848,6 +850,7 @@ export class EstimatesService {
             invoiceNumber,
             customerId: est.customerId,
             status: "DRAFT",
+            issueDate: startOfCalendarDay(new Date(), zone), // W-2840: the business's day, as on every other invoice
             subtotal,
             taxAmount: taxTotal,
             discount,
@@ -879,7 +882,7 @@ export class EstimatesService {
             soldAt: inv.issueDate ?? new Date(),
             lines: toSaleLedgerLines(invItems, packMap),
             db: tx,
-            lockedPeriod: "REFUSE", // W-965: the invoice is dated now, so the mode is moot; the guard stays
+            lockedPeriod: "BOOK_CURRENT", // W-2840: a convert running over midnight can find its month locked; it books in the open one
           });
         }
 
