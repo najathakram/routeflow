@@ -1,6 +1,7 @@
 // Team board fix round (W-1309, #4431 read A): claims are keyed by member, not only by lane; one
 // shared rule for "who is working here" that the CLI and the prompt hook both use (pinned); and a
 // warning when the member's machine is not this one, because the member name is a label.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

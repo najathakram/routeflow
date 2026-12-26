@@ -1,5 +1,6 @@
 // A git process killed mid-commit leaves <store>/.git/index.lock behind; the writer clears it only
 // when it is old AND no live git process could own it.
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";

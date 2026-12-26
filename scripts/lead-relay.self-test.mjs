@@ -169,6 +169,22 @@ writeFileSync(planFile, JSON.stringify([route(1), decision(4)]));
   );
 }
 {
+  const lines = [];
+  const code = main([planFile, "--apply"], {
+    runRf: () => ({ status: 3 }),
+    out: (l) => lines.push(l),
+  });
+  check(
+    "M3b exit 3 is saved: said so, and the send list is printed",
+    [
+      code,
+      lines.includes("Saved on this machine, not sent yet."),
+      lines.some((l) => /send this turn/.test(l)),
+    ],
+    [0, true, true],
+  );
+}
+{
   const big = path.join(dir, "big.json");
   writeFileSync(
     big,

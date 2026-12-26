@@ -1,12 +1,13 @@
 /** W-3064: Payments received ends on the BUSINESS's today, and a row names the day it was found under. */
 import * as React from "react";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import FinanceReportsPage from "./page";
 
 let mockReport = "payments-received";
 let mockQuery = "";
 let mockZone: string | null = null;
 const received = jest.fn();
+const mockReplace = jest.fn();
 const mockOneRow = (row: object) => ({
   data: {
     data: [
@@ -20,7 +21,7 @@ const mockOneRow = (row: object) => ({
 });
 jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(`report=${mockReport}${mockQuery}`),
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
   usePathname: () => "/finance/reports",
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
@@ -63,6 +64,7 @@ beforeEach(() => {
   mockReport = "payments-received";
   mockQuery = "";
   received.mockClear();
+  mockReplace.mockClear();
   jest.useFakeTimers({ now: new Date("2026-12-24T22:30:00.000Z"), advanceTimers: true });
 });
 afterEach(() => jest.useRealTimers());
@@ -97,4 +99,25 @@ it("a date in the address stays, also when it equals the UTC day", async () => {
   renderWithProviders(<FinanceReportsPage />);
   expect(await screen.findByText("Dec 25, 2026")).toBeInTheDocument(); // the zone is in
   expect(received).toHaveBeenLastCalledWith("2026-12-24");
+});
+
+it("a period button puts both its dates in the address; a typed date only its own (W-3103)", async () => {
+  const { container } = renderWithProviders(<FinanceReportsPage />);
+  fireEvent.click(await screen.findByText("Last Month"));
+  expect(mockReplace.mock.calls).toEqual([
+    ["/finance/reports?report=payments-received&from=2026-11-01&to=2026-11-30"],
+  ]);
+  const [from, to] = container.querySelectorAll('input[type="date"]');
+  expect([from, to]).toEqual([
+    expect.objectContaining({ value: "2026-11-01" }),
+    expect.objectContaining({ value: "2026-11-30" }),
+  ]);
+  fireEvent.change(from, { target: { value: "2026-11-05" } });
+  expect(mockReplace).toHaveBeenLastCalledWith(
+    "/finance/reports?report=payments-received&from=2026-11-05",
+  );
+  fireEvent.change(to, { target: { value: "2026-11-20" } });
+  expect(mockReplace).toHaveBeenLastCalledWith(
+    "/finance/reports?report=payments-received&to=2026-11-20",
+  );
 });

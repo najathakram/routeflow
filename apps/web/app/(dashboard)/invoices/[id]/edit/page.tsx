@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { creditMovedWords } from "@/lib/credit-moved-words";
+import { fmtCalendarDate } from "@/lib/formatting";
 import { useOrder } from "@/lib/api/orders";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
@@ -33,6 +34,7 @@ import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { UnitLineQty } from "./_components/UnitLineQty";
+import { NewLineUnit, pickedUnitFields, withChosenUnit } from "./_components/NewLineUnit";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
@@ -107,6 +109,8 @@ import {
   customerLinePrice,
   customerTierFor,
   isNsfLine,
+  perUnitPrice,
+  unitWords,
   roundMoney,
   storedUnitSplit,
   TAX_PERCENT_DECIMALS,
@@ -551,6 +555,12 @@ function changedNotice(
     "This invoice changed while you were editing. You see the newest version, with what you typed."
   );
 }
+/** W-3148: the dates this save moves, old to new. */
+const movedDates = (dates: [string, string | null | undefined, string][]) =>
+  dates
+    .filter(([, was, is]) => (was?.slice(0, 10) ?? "") !== is)
+    .map(([label, was, is]) => [label, `${fmtCalendarDate(was)} → ${fmtCalendarDate(is)}`]);
+
 /** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
@@ -558,17 +568,23 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
  *  carries the same name as its aria-label, so it is named at every width. */
+/** W-3149: a boxed product sold by the piece: its price is still per box, so both fields say so (as New sale). */
+const byPiece = (it: LineItemState) =>
+  it.sellBy === "unit" && Number(it.unitsPerBox) > 1 && !it.unitLabel;
+
 function MobileField({
   label,
   children,
   className,
+  onFocus,
 }: {
+  onFocus?: () => void;
   label: string;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-0.5", className)}>
+    <div onFocus={onFocus} className={cn("flex min-w-0 flex-col gap-0.5", className)}>
       <span aria-hidden="true" className="text-[11px] font-medium text-navy/60 md:hidden">
         {label}
       </span>
@@ -710,6 +726,14 @@ export default function EditInvoicePage() {
     [customer, priceMap, priceLayer.ready, customerPricesData],
   );
 
+  /** W-3149: the tier this product is priced at for this customer. */
+  const tierOfProduct = (productId: string) =>
+    customerTierFor(
+      ((customerPricesData ?? []) as CustomerPrice[]).find((c) => c.productId === productId)
+        ?.pricingTier,
+      customer?.pricingTier,
+    );
+
   const [initialized, setInitialized] = React.useState(false);
   const [issueDate, setIssueDate] = React.useState("");
   const [dueDate, setDueDate] = React.useState("");
@@ -781,7 +805,13 @@ export default function EditInvoicePage() {
   }, [invoice, initialized, orderLines, setTitle]);
 
   // W-2602: the sale's lines as sold, plus products added here.
-  const soldLines: SoldLine[] = [...(invoice?.items ?? []), ...items.filter((it) => !it.id)];
+  const soldLines: SoldLine[] = [
+    ...(invoice?.items ?? []),
+    // W-3149: an added unit line's pack is its unit's size, so stock reads "2 Cases", not the pieces.
+    ...items
+      .filter((it) => !it.id)
+      .map((it) => (it.unitLabel ? { ...it, unitsPerBox: it.unitFactor } : it)),
+  ];
   // The server bills a line added here like the rest of the sale, so the footer does too (when one rate is on record).
   const billedRates = new Set(
     (invoice?.items ?? []).filter((it) => !isNsfLine(it)).map((it) => Number(it.taxRate ?? 0)),
@@ -844,8 +874,14 @@ export default function EditInvoicePage() {
   // ── Item helpers ──────────────────────────────────────────────────────────────
 
   function updateItem(key: string, patch: Partial<LineItemState>) {
+    // W-3149, as New sale: a typed quantity or price keeps the unit it was typed against.
+    const typed = "qty" in patch || "unitPrice" in patch;
     setItems((prev) =>
-      prev.map((it) => (it.key === key ? carryReason(it, { ...it, ...patch }) : it)),
+      prev.map((it) => {
+        if (it.key !== key) return it;
+        const kept = typed && it.startOnDefaultUnit ? { startOnDefaultUnit: false } : {};
+        return carryReason(it, { ...it, ...kept, ...patch });
+      }),
     );
   }
 
@@ -865,13 +901,27 @@ export default function EditInvoicePage() {
     if (days !== null && issueDate) setDueDate(addDaysIso(issueDate, days));
   }
 
+  // W-3148: on a sent sale a due date counted by its term follows the invoice date, as the server counts it.
+  function handleIssueDateChange(v: string) {
+    setIssueDate(v);
+    const days = getDaysForTerms(paymentTermsLabel);
+    if (!saleEdit || !v || days === null || !invoice?.issueDate) return;
+    const stored = addDaysIso(invoice.issueDate.slice(0, 10), days);
+    const typed =
+      paymentTermsLabel === (invoice.paymentTermsLabel ?? "") &&
+      invoice.dueDate?.slice(0, 10) !== stored;
+    if (!typed) setDueDate(addDaysIso(v, days));
+  }
+
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
   // W-2672: not a saved draft, whose order nobody sees: it gets "Add at least one line item."
   const emptied = mirrorEdit && !savedDraft && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
-  React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
+  const issueRef = React.useRef<HTMLInputElement>(null);
+  // a refused Review must not look dead
+  React.useEffect(() => (errors.issueDate ? issueRef : itemsErrorRef).current?.focus(), [errors]);
 
   // ── Validation ────────────────────────────────────────────────────────────────
 
@@ -944,6 +994,11 @@ export default function EditInvoicePage() {
   /** `again`: this Review follows a re-read, so a refusal does not read once more. */
   function handleSubmit(again = false) {
     if (priceBlocked || termsInvalid) return;
+    // W-3149: what the row shows is what is saved: a default unit that arrives from here on changes nothing.
+    if (items.some((it) => it.startOnDefaultUnit))
+      setItems((prev) =>
+        prev.map((it) => (it.startOnDefaultUnit ? { ...it, startOnDefaultUnit: false } : it)),
+      );
     if (!validate()) return;
 
     const dto = editBody({
@@ -1435,6 +1490,10 @@ export default function EditInvoicePage() {
         soldAs={soldLines}
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
+        dates={movedDates([
+          ["Invoice date", invoice.issueDate, issueDate],
+          ["Due date", invoice.dueDate, dueDate],
+        ])}
         saving={updateInvoice.isPending || !!checking}
         saveFailed={updateInvoice.isError}
         lineChanges={
@@ -1540,16 +1599,20 @@ export default function EditInvoicePage() {
                 <input
                   type="date"
                   aria-label="Issue date"
-                  disabled={saleEdit || mirror}
+                  ref={issueRef}
+                  disabled={mirror}
                   value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
+                  onChange={(e) => handleIssueDateChange(e.target.value)}
                   className={cn(
-                    "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                    "h-11 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10",
                     errors.issueDate ? "border-danger" : "border-surface-border",
                   )}
                 />
-                {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
-                {saleEdit && <ReadOnlyWhy>The issue date stays as sent.</ReadOnlyWhy>}
+                {errors.issueDate && (
+                  <p role="alert" className="mt-1 text-xs text-danger">
+                    {errors.issueDate}
+                  </p>
+                )}
                 {mirror && (
                   <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
                 )}
@@ -1563,7 +1626,7 @@ export default function EditInvoicePage() {
                   emptyLabel="Select terms…"
                   onChange={handleTermsChange}
                   onInvalidChange={setTermsInvalid}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="h-11 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10"
                 />
               </div>
               <div>
@@ -1580,7 +1643,7 @@ export default function EditInvoicePage() {
                     setPaymentTermsLabel("");
                     setDueDate(e.target.value);
                   }}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="h-11 sm:h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
                 {initialized && !dueDate && (
                   <p className="mt-1 text-xs text-navy/60">
@@ -1658,7 +1721,7 @@ export default function EditInvoicePage() {
                         keepWording={orderLines || !!item.productId}
                         charge={item.charge}
                         fixedText={
-                          !!item.unitLabel ||
+                          (!!item.unitLabel && !!item.id) ||
                           (orderLines && isNsfLine(item)) ||
                           (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
                         }
@@ -1703,6 +1766,12 @@ export default function EditInvoicePage() {
                               : null;
                           updateItem(item.key, {
                             startedFrom: begin?.startedFrom,
+                            ...(swapped ? pickedUnitFields(picked, scanQty, item.qty) : {}),
+                            // W-3149: a line already on the invoice keeps its count when its product
+                            // changes; only a person's own choice sells it by another unit.
+                            ...(swapped && invoice.items?.some((l) => l.id === item.key)
+                              ? { startOnDefaultUnit: false }
+                              : {}),
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
@@ -1733,6 +1802,22 @@ export default function EditInvoicePage() {
                           });
                         }}
                       />
+                      {orderLines && !item.id && item.productId && (
+                        <NewLineUnit
+                          key={item.productId}
+                          item={item}
+                          tier={tierOfProduct(item.productId)}
+                          layer={priceLayer.layerOf(item.productId)}
+                          onChoose={(key, option, refresh) => {
+                            const tier = tierOfProduct(item.productId!);
+                            setItems((prev) =>
+                              prev.map((it) =>
+                                it.key === key ? withChosenUnit(it, option, refresh, tier) : it,
+                              ),
+                            );
+                          }}
+                        />
+                      )}
                       {orderLines && isNsfLine(item) && (
                         <ReadOnlyWhy>
                           The returned-check fee can&apos;t be changed here.
@@ -1767,8 +1852,16 @@ export default function EditInvoicePage() {
                       </div>
                     ) : (
                       <>
-                        <MobileField label="Qty" className="col-span-2 md:col-span-1">
-                          {Number(item.unitsPerBox ?? 0) > 1 ? (
+                        <MobileField
+                          label="Qty"
+                          className="col-span-2 md:col-span-1"
+                          // W-3149: a unit list that arrives now must not redraw the field under the cursor.
+                          onFocus={() =>
+                            item.startOnDefaultUnit &&
+                            updateItem(item.key, { startOnDefaultUnit: false })
+                          }
+                        >
+                          {Number(item.unitsPerBox ?? 0) > 1 && item.sellBy !== "unit" ? (
                             // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
                             <SoldUnitQty
                               qty={item.qty}
@@ -1784,27 +1877,57 @@ export default function EditInvoicePage() {
                           ) : (
                             <DecimalInput
                               aria-label="Qty"
+                              aria-describedby={byPiece(item) ? `${item.key}-pcs` : undefined}
                               disabled={orderLines && isNsfLine(item)}
-                              decimals={3}
+                              decimals={item.sellBy === "unit" ? 0 : 3}
                               min={0}
                               value={item.qty}
                               onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
                               className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
                           )}
+                          {byPiece(item) && (
+                            <span
+                              id={`${item.key}-pcs`}
+                              className="text-right text-xs text-navy/70"
+                            >
+                              {unitWords().base.short.other}
+                            </span>
+                          )}
                           {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
                         </MobileField>
-                        <MobileField label="Unit price" className="col-span-2 md:col-span-1">
+                        <MobileField
+                          label="Unit price"
+                          className="col-span-2 md:col-span-1"
+                          onFocus={() =>
+                            item.startOnDefaultUnit &&
+                            updateItem(item.key, { startOnDefaultUnit: false })
+                          }
+                        >
                           <MoneyInput
                             aria-label="Unit price"
+                            aria-describedby={byPiece(item) ? `${item.key}-each` : undefined}
                             disabled={orderLines && isNsfLine(item)}
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) =>
-                              updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
+                              updateItem(item.key, {
+                                unitPrice: v ?? 0,
+                                startedFrom: undefined,
+                                priceEdited: true,
+                              })
                             }
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
+                          {byPiece(item) && item.unitPrice > 0 && (
+                            <p
+                              id={`${item.key}-each`}
+                              className="text-right text-[11px] text-navy/70"
+                            >
+                              ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                              {unitWords().base.short.one}
+                            </p>
+                          )}
                           {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
                           {!item.unitLabel && (
                             <EditPriceAids
@@ -2133,6 +2256,7 @@ export default function EditInvoicePage() {
                 i === createProductTargetIdx
                   ? {
                       ...item,
+                      ...pickedUnitFields(product, undefined, item.qty),
                       description: displayProductName(product),
                       productId: product.id,
                       unitPrice: tierPriceFor(product),

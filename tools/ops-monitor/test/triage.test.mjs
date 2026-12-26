@@ -1,6 +1,7 @@
 // Team board, part 3: tester intake. A tester files a bug as a DRAFT item (steps, the screen, an
 // evidence link); the lead or coordinator promotes it into the bug registry (one minter) or rejects
 // it, and the reporter hears back as a comment on the item. The board shows a Triage panel.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

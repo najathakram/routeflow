@@ -1,4 +1,5 @@
 // P9a: rf brief, the plain-words renderers, and per-checkout lane identity.
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
