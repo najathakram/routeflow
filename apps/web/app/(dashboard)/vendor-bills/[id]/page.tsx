@@ -719,7 +719,7 @@ function EditLineItems({
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
               // byCode: the picker found the product by its exact code (a scan), not a pick.
-              onChange={(id, product, byCode?: boolean) => {
+              onChange={(id, product, byCode) => {
                 if (byCode && product) {
                   scheduleScannerRefocus(scanInputRef, 50, {
                     yieldFrom: [{ current: document.activeElement as HTMLElement }],

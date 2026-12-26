@@ -46,7 +46,8 @@ interface PickerProduct {
 
 interface SearchableProductPickerProps {
   value: string;
-  onChange: (productId: string, product?: PickerProduct) => void;
+  /** `byCode` is sent, as true, only when Enter found the product by its exact code. */
+  onChange: (productId: string, product?: PickerProduct, byCode?: boolean) => void;
   /** Static mode source list. Optional so pure-async call sites can omit it. */
   products?: PickerProduct[];
   /** Product IDs to hide (e.g., the products being moved into this picker's parent) */
@@ -245,8 +246,9 @@ export function SearchableProductPicker({
     setPreviewPos({ left, top });
   }, [open, preview, highlight, visibleProducts]);
 
-  const handleSelect = (p: PickerProduct) => {
-    onChange(p.id, p);
+  const handleSelect = (p: PickerProduct, byCode?: boolean) => {
+    if (byCode) onChange(p.id, p, true);
+    else onChange(p.id, p);
     setSearch("");
     setOpen(false);
   };
@@ -265,18 +267,23 @@ export function SearchableProductPicker({
   }, [search, open, value]);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
-  // Exact code first; only with none does the row that was on screen answer, by its name.
-  const pickByCode = async (code: string, row?: PickerProduct) => {
+  // Exact code first; only with none does the row that was on screen answer: by its name, or, on a
+  // settled list, as Enter always picked it there.
+  const pickByCode = async (code: string, row?: PickerProduct, settled?: boolean) => {
     const asked = ++lookup.current;
     setLookupNote("");
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
     if (asked !== lookup.current) return;
     const named = row && displayProductName(row).toLowerCase().includes(code.trim().toLowerCase());
-    const one = hit?.notFound || hit?.ambiguous ? (named ? row : undefined) : hit?.product;
-    if (!hit) setLookupNote(LOOKUP_FAILED);
+    const exact = !!hit && !hit.notFound && !hit.ambiguous && !hit.archived;
+    const fits = (p?: PickerProduct) => !!p && !isFamilyProduct(p) && !excludeSet.has(p.id);
+    if (exact && fits(hit.product)) selectRef.current(hit.product!, true);
+    else if (settled) {
+      if (row) selectRef.current(row);
+    } else if (!hit) setLookupNote(LOOKUP_FAILED);
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    else if (one && !isFamilyProduct(one) && !excludeSet.has(one.id)) selectRef.current(one);
+    else if (!exact && named && fits(row)) selectRef.current(row!);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -296,12 +303,22 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    if (open && e.key === "Enter" && unsettled() && !arrowed && search.trim()) {
+    const code = search.trim();
+    const settled = !unsettled();
+    // A settled list looks up only text that reads as a code; a typed name picks at once.
+    if (
+      open &&
+      e.key === "Enter" &&
+      asyncMode &&
+      !arrowed &&
+      code &&
+      (!settled || /^\S*\d\S*$/.test(code))
+    ) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
-      void pickByCode(search, visibleProducts[highlight]);
+      void pickByCode(search, visibleProducts[highlight], settled);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form

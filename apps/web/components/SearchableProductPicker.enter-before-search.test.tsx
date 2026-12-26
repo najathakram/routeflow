@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import * as React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
@@ -72,7 +74,7 @@ function held() {
 it("scan + Enter picks the scanned product, not the first row of the old list", async () => {
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
@@ -84,7 +86,7 @@ it("the debounce has passed but that search is still loading: same rule", async 
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
 });
 
 it.each([
@@ -172,7 +174,7 @@ it("the answer goes to the caller's latest onChange, not the one from the Enter"
   view.rerender(<SearchableProductPicker async value="" onChange={onChange} />);
   await act(async () => releases[0](SCANNED));
   expect(stale).not.toHaveBeenCalled();
-  expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED);
+  expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true);
 });
 
 it("Enter on a settled list picks the highlighted row, with no lookup", async () => {
@@ -195,7 +197,7 @@ it("an arrow key followed by more typing no longer counts", async () => {
   const { input } = await setup();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
 });
 
 it("static mode filters at once and never looks up", () => {
@@ -247,7 +249,7 @@ it("a rescan after a failed lookup picks the exact product", async () => {
   const { input } = await scanThenSettle();
   byBarcode = () => Promise.resolve({ data: SCANNED });
   await rescan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
@@ -298,13 +300,52 @@ it("Enter after a failed lookup, with an empty list, looks up again", async () =
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
 });
 
 it("a scanned code that is part of another product's SKU is looked up, not taken", async () => {
   listRows = [{ ...OTHER, sku: `${CODE}-12`, barcode: CODE }];
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it("a settled list: Enter on an exact code says so, and picks that product over the first row", async () => {
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: CODE } });
+  await wait(350);
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+});
+
+it("a settled list: digits that are no code pick the row shown, unmarked", async () => {
+  byBarcode = notFound;
+  searchRows = [OTHER];
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: "99999999" } });
+  await wait(350);
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  await waitFor(() => expect(onChange.mock.calls).toEqual([["p-other", expect.anything()]]));
+});
+
+it("only the saved supplier bill reads the third value; the other users ignore it", () => {
+  const readers = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((f) => {
+      const p = path.join(dir, f.name);
+      if (f.isDirectory()) return readers(p);
+      if (!/\.tsx$/.test(f.name) || /\.test\./.test(f.name)) return [];
+      const src = fs.readFileSync(p, "utf8");
+      return src.includes("<SearchableProductPicker") && /\bbyCode\b/.test(src) ? [p] : [];
+    });
+  const web = path.join(__dirname, "..");
+  expect(
+    ["app", "components"]
+      .flatMap((d) => readers(path.join(web, d)))
+      .map((p) => path.relative(web, p)),
+  ).toEqual(["app/(dashboard)/vendor-bills/[id]/page.tsx"]);
 });
