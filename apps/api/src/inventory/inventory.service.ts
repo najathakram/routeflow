@@ -384,7 +384,7 @@ export class InventoryService {
     const limit = Number(query.limit ?? 50);
     const skip = (page - 1) * limit;
 
-    const where = buildMovementsWhere(query);
+    const where = buildMovementsWhere(query, await tenantTimeZone(this.prisma));
 
     const [data, total] = await Promise.all([
       this.prisma.forTenant().stockMovement.findMany({

@@ -9,6 +9,7 @@ import {
 } from "@routeflow/pricing";
 import {
   collectedDayOf,
+  collectedInPeriod,
   daysLateOn,
   endOfCalendarDay,
   tenantPeriod,
@@ -531,7 +532,15 @@ export class AnalyticsService {
       where: {
         productId: { in: productIds },
         // B562: the movement's accounting date (effectiveAt), not its insertion time.
-        effectiveAt: windowEnd ? { gte: windowStart, lte: windowEnd } : { gte: windowStart },
+        // W-3064: a picked range is the business's days
+        ...(ranged
+          ? {
+              OR: collectedInPeriod(
+                "effectiveAt",
+                tenantPeriod({ fromDay: from, toDay: to }, await tenantTimeZone(this.prisma)),
+              ),
+            }
+          : { effectiveAt: { gte: windowStart } }),
       },
       select: { productId: true },
       distinct: ["productId"],

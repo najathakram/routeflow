@@ -11,6 +11,7 @@ import {
   InventoryMovementsExportService,
   MOVEMENTS_EXPORT_HEADER,
 } from "./inventory-movements-export.service";
+import { collectedInPeriod } from "../common/calendar-date";
 import { buildMovementsWhere } from "./movements-where";
 
 /**
@@ -67,6 +68,8 @@ function matches(where: any, r: any): boolean {
       if ("lte" in v && !(x <= val(v.lte))) return false;
       if ("lt" in v && !(x < val(v.lt))) return false;
       if ("gt" in v && !(x > val(v.gt))) return false;
+      if ("not" in v && x === val(v.not)) return false;
+      if ("equals" in v && x !== val(v.equals)) return false;
     } else if (val(r[k]) !== val(v)) return false;
   }
   return true;
@@ -201,18 +204,53 @@ describe("movements export.csv", () => {
     }
   });
 
-  it("buildMovementsWhere: productId/type, effectiveAt from..to with the end day inclusive to 23:59:59.999Z", () => {
+  it("W-3064: from..to are the business's days in the list and the export; a typed day stays that day", async () => {
+    const movements = [
+      mv({ id: "typed-2", effectiveAt: t("2026-09-02T00:00:00Z") }),
+      mv({ id: "evening-2", effectiveAt: t("2026-09-03T01:00:00Z") }), // Sep 2, 8 PM in Chicago
+      mv({ id: "typed-3", effectiveAt: t("2026-09-03T00:00:00Z") }),
+      mv({ id: "evening-3", effectiveAt: t("2026-09-04T01:00:00Z") }), // Sep 3, 8 PM
+      mv({ id: "typed-4", effectiveAt: t("2026-09-04T00:00:00Z") }),
+      mv({ id: "morning-4", effectiveAt: t("2026-09-04T15:00:00Z") }),
+    ];
+    const listed = async (zone: string, filters: object) => {
+      const { exporter, prisma } = build({ movements });
+      prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: zone });
+      const svc = new InventoryService(prisma, {} as any);
+      const { data } = await svc.listMovements({ ...filters, limit: "100" } as any);
+      expect(ids((await run(exporter, filters)).out)).toEqual(
+        data.map((m: any) => m.effectiveAt.toISOString()),
+      );
+      return data.map((m: any) => m.id).sort();
+    };
+    const day = { from: "2026-09-03", to: "2026-09-03" };
+    expect(await listed("America/Chicago", day)).toEqual(["evening-3", "typed-3"]);
+    expect(await listed("Australia/Sydney", day)).toEqual(["evening-2", "typed-3"]);
+    expect(await listed("America/Chicago", { from: "2026-09-04" })).toEqual([
+      "morning-4",
+      "typed-4",
+    ]);
+    expect(await listed("America/Chicago", { to: "2026-09-02" })).toEqual(["evening-2", "typed-2"]);
+  });
+
+  it("buildMovementsWhere: productId/type, from..to on effectiveAt with the end day whole, for a typed day and for a time", () => {
     expect(
-      buildMovementsWhere({
-        productId: "p",
-        type: "PURCHASE" as any,
-        from: "2026-09-01",
-        to: "2026-09-03",
-      }),
+      buildMovementsWhere(
+        {
+          productId: "p",
+          type: "PURCHASE" as any,
+          from: "2026-09-01",
+          to: "2026-09-03",
+        },
+        "America/Chicago",
+      ),
     ).toEqual({
       productId: "p",
       type: "PURCHASE",
-      effectiveAt: { gte: new Date("2026-09-01"), lte: new Date("2026-09-03T23:59:59.999Z") },
+      OR: collectedInPeriod("effectiveAt", {
+        days: { gte: t("2026-09-01T00:00:00Z"), lt: t("2026-09-04T00:00:00Z") },
+        instants: { gte: t("2026-09-01T05:00:00Z"), lt: t("2026-09-04T05:00:00Z") },
+      }),
     });
     expect(buildMovementsWhere({})).toEqual({});
   });

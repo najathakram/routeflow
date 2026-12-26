@@ -3,6 +3,7 @@ import { round4 } from "@routeflow/pricing";
 import { AuditService } from "../audit/audit.service";
 import { CSV_BOM, csvRow } from "../common/csv";
 import { roundQty } from "../common/invoiced-sales";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PrismaService } from "../prisma/prisma.service";
 import { ExportMovementsDto } from "./dto/export-movements.dto";
 import { buildMovementsWhere } from "./movements-where";
@@ -73,7 +74,7 @@ export class InventoryMovementsExportService {
     actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): AsyncGenerator<string> {
     const tenantId = this.prisma.getTenantId();
-    const base = buildMovementsWhere(query);
+    const base = buildMovementsWhere(query, await tenantTimeZone(this.prisma));
     let written = 0;
     let truncated = false;
     let failed = false;
