@@ -104,6 +104,36 @@ describe("W-3230: a new estimate starts on the business's day", () => {
     expect(issue.dates()[0]).toBe("2026-12-20");
   });
 
+  it("typing the very date that was filled in counts as typed", () => {
+    const issue = open(NOON);
+    const [today, expiry] = issue.dates();
+    issue.type(0, "2026-12-20");
+    issue.type(0, today);
+    issue.arrive("Pacific/Kiritimati");
+    expect(issue.dates()).toEqual([today, expiry]);
+  });
+
+  it("a date typed in a form that was closed again doesn't hold the next one back", () => {
+    const form = open(NOON);
+    form.type(0, "2026-12-20");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New estimate" })[0]);
+    form.arrive("Pacific/Kiritimati");
+    const boxes = screen
+      .getByRole("dialog")
+      .querySelectorAll<HTMLInputElement>('input[type="date"]');
+    expect([boxes[0].value, boxes[1].value]).toEqual(["2026-12-25", "2027-01-24"]);
+  });
+
+  it("typing the filled-in expiry date keeps it, the issue date still moves", () => {
+    const form = open(NOON);
+    const [, expiry] = form.dates();
+    form.type(1, "2027-02-01");
+    form.type(1, expiry);
+    form.arrive("Pacific/Kiritimati");
+    expect(form.dates()).toEqual(["2026-12-25", expiry]);
+  });
+
   it("a saved draft keeps its own dates, also when they are the computer's today", () => {
     jest.useFakeTimers({ now: new Date(NOON) });
     const draft = { issueDate: defaultIssueDate() };
