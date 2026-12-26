@@ -1,4 +1,5 @@
 import * as React from "react";
+import { normalizeScanCode } from "@routeflow/scanning";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
@@ -56,13 +57,17 @@ const catalog: Record<string, Record<string, unknown>> = {
 };
 /** Set by a test to answer the next barcode lookups itself. */
 let mockAnswer: ((code: string) => Promise<unknown>) | undefined;
+/** The server's lookup: any form of the code (leading zeros ignored, last digit dropped), closest first. */
+function mockLookup(code: string): Promise<unknown> {
+  const stored = normalizeScanCode(code).find((c) => catalog[c]);
+  return stored
+    ? Promise.resolve({ data: { barcode: stored, ...catalog[stored] } })
+    : Promise.reject({ response: { status: 404 } });
+}
 const mockGet = jest.fn((url: string) => {
   if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: {} });
   const code = url.split("/").pop()!;
-  if (mockAnswer) return mockAnswer(code);
-  return catalog[code]
-    ? Promise.resolve({ data: catalog[code] })
-    : Promise.reject({ response: { status: 404 } });
+  return (mockAnswer ?? mockLookup)(code);
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -140,12 +145,12 @@ describe("W-3205 a scan in a price or count box", () => {
     ]);
   });
 
-  it("is seen behind a typed 3.50, where the digits do not show", async () => {
+  it("is seen behind a typed 3.45, where the digits do not show", async () => {
     const user = await open();
-    await into(user, price(), `3.50${B}{Enter}`);
+    await into(user, price(), `3.45${B}{Enter}`);
     await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
-    await waitFor(() => expect(price().value).toBe("3.50"));
-    expect((await sent(user))[0]).toEqual(["p-a", 3.5, 1]);
+    await waitFor(() => expect(price().value).toBe("3.45"));
+    expect((await sent(user))[0]).toEqual(["p-a", 3.45, 1]);
   });
 
   it("works twice in a row", async () => {
@@ -186,7 +191,7 @@ describe("W-3205 a scan in a price or count box", () => {
 
   it("takes the longest barcode the digits end in, after typed digits too", async () => {
     const user = await open();
-    await into(user, price(), `50${B}{Enter}`); // ends in B and in the 8 digits inside it
+    await into(user, price(), `5${B}{Enter}`); // ends in B and in the 8 digits inside it
     await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
   });
 
@@ -220,21 +225,28 @@ describe("W-3205 a scan in a price or count box", () => {
     expect(names()).toEqual(["Alpha"]);
   });
 
-  it("shows and sends the old price while the lookup runs", async () => {
+  it("keeps what was typed while the lookup runs, and a Save then sends it", async () => {
     const user = await open();
     const release = held();
-    await into(user, price(), `${B}{Enter}`);
-    expect(price().value).toBe("4.00");
-    expect(price()).toHaveFocus();
-    expect(await sent(user)).toEqual([["p-a", 4, 1]]);
-    await release(BETA);
-    expect(names()).toEqual(["Alpha", "Beta"]);
+    await into(user, price(), "12345678{Enter}");
+    expect(price().value).toMatch(/^12345678/);
+    expect(await sent(user)).toEqual([["p-a", 12345678, 1]]);
+    await release();
+  });
+
+  it("changes nothing when a slow lookup finds nothing, and leaves the box as Enter does", async () => {
+    const user = await open();
+    const release = held();
+    await into(user, price(), "12345678{Enter}");
+    await release();
+    expect(price().value).toBe("12345678.00");
+    expect(price()).not.toHaveFocus();
   });
 
   it.each([
-    ["an unknown code", undefined],
-    ["a product", BETA],
-  ])("never overwrites what is typed during the lookup: %s", async (_, product) => {
+    ["an unknown code", undefined, ["Alpha"]],
+    ["a product", BETA, ["Alpha", "Beta"]],
+  ])("never overwrites what is typed during the lookup: %s", async (_, product, after) => {
     const user = await open();
     const release = held();
     await into(user, price(), `${B}{Enter}`);
@@ -242,5 +254,178 @@ describe("W-3205 a scan in a price or count box", () => {
     await release(product);
     expect(price().value).toBe("9");
     expect(price()).toHaveFocus();
+    expect(names()).toEqual(after);
+  });
+
+  it("restores the price and keeps the cursor elsewhere after a click away", async () => {
+    const user = await open();
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await user.click(bar());
+    await release(BETA);
+    await waitFor(() => expect(price().value).toBe("4.00"));
+    expect(bar()).toHaveFocus();
+    expect(names()).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("adds the product when its line is removed during the lookup", async () => {
+    const user = await open();
+    await user.type(bar(), `${SODA_PACK}{Enter}`);
+    await screen.findByDisplayValue("Soda");
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await user.click(screen.getAllByTitle("Remove item")[0]);
+    await release(BETA);
+    expect(names()).toEqual(["Soda", "Beta"]);
+  });
+
+  it.each([
+    ["in order", [0, 1]],
+    ["second first", [1, 0]],
+  ])("adds both of two scans whose lookups answer %s", async (_, order) => {
+    const user = await open();
+    const waiting: Array<() => void> = [];
+    mockAnswer = () => new Promise((ok) => waiting.push(() => ok({ data: BETA })));
+    await into(user, price(), `${B}{Enter}`);
+    await user.keyboard(`${B}{Enter}`);
+    mockAnswer = undefined;
+    for (const n of order) await act(async () => waiting[n]());
+    await waitFor(() => expect(price().value).toBe("4.00"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 1],
+      ["p-b", 7, 2],
+    ]);
+  });
+
+  it("adds both when the first lookup answers while the second scan is being typed", async () => {
+    const user = await open();
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await user.keyboard(B.slice(0, 6));
+    await release(BETA);
+    await user.keyboard(`${B.slice(6)}{Enter}`);
+    await waitFor(() => expect(price().value).toBe("4.00"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 1],
+      ["p-b", 7, 2],
+    ]);
+  });
+
+  it("keeps the family price Undo and offers nothing at the barcode", async () => {
+    const flavor = (name: string) => ({
+      id: `p-${name}`,
+      name,
+      variantName: name,
+      kind: "VARIANT",
+      parentProductId: "fam",
+      parent: { id: "fam", name: "Cola" },
+      pricePerUnit: "13.00",
+    });
+    const [lime, mango] = ["3000000000001", "3000000000002"];
+    catalog[lime] = flavor("Lime");
+    catalog[mango] = flavor("Mango");
+    let clock = 1_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => (clock += 1000));
+    const user = await open(lime, "Cola - Lime");
+    await user.type(bar(), `${mango}{Enter}`);
+    await screen.findByDisplayValue("Cola - Mango");
+    await into(user, price(), "12");
+    await user.tab();
+    await user.click(await screen.findByRole("button", { name: /^Make it \$12/ }));
+    await into(user, price(1), `${B}{Enter}`);
+    await waitFor(() => expect(names()).toContain("Beta"));
+    expect(price(1).value).toBe("12.00");
+    await user.tab();
+    expect(screen.queryByRole("button", { name: /^Make .*12,?345/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Undo: back to \$13/ }));
+    expect(price(1).value).toBe("13.00");
+    jest.restoreAllMocks();
+  });
+});
+
+describe("W-3205 the server's loose matching", () => {
+  /** After these keys nothing is a scan: the number stays in the box and is what is sent. */
+  async function staysTyped(keys: string) {
+    const user = await open();
+    await into(user, price(), `${keys}{Enter}`);
+    await waitFor(() => expect(price()).not.toHaveFocus());
+    expect(price().value).toBe(Number(keys).toFixed(2));
+    expect(names()).toEqual(["Alpha"]);
+    expect(await sent(user)).toEqual([["p-a", Number(keys), 1]]);
+  }
+
+  // INSIDE_B has no leading zero, B has one
+  it.each(["10", "20", "100"].flatMap((typed) => [INSIDE_B, B].map((code) => [typed, code])))(
+    "never shortens a typed %s before %s",
+    async (typed, code) => staysTyped(typed + code),
+  );
+
+  it("never shortens a count of 10", async () => {
+    const user = await open();
+    await into(user, screen.getByLabelText("Qty"), `10${INSIDE_B}{Enter}`);
+    await waitFor(() => expect(screen.getByLabelText("Qty")).not.toHaveFocus());
+    expect(await sent(user)).toEqual([["p-a", 4, Number(`10${INSIDE_B}`)]]);
+    expect(names()).toEqual(["Alpha"]);
+  });
+
+  // typed 1; the scanner sends B's 13-digit form
+  it("stays typed: a typed 1, 12 digits stored, 13 sent", async () => staysTyped(`10${B}`));
+
+  it.each(["5000000012345", "75000000012345"])(
+    "adds nothing for %s, which ends in another product's short code",
+    async (keys) => {
+      catalog["12345"] = GAMMA;
+      await staysTyped(keys);
+      delete catalog["12345"];
+    },
+  );
+
+  // the piece is stored without its check digit; the case code with a good check digit, and with a bad one
+  it.each(["10360002914529", "10360002914527"])(
+    "adds nothing for the unknown case code %s",
+    async (keys) => {
+      catalog["36000291452"] = GAMMA;
+      await staysTyped(keys);
+      delete catalog["36000291452"];
+    },
+  );
+
+  it("adds nothing for an unknown 13-digit barcode that ends in a stored code", async () => {
+    await staysTyped(`77774${INSIDE_B}`);
+  });
+
+  it.each([
+    ["13 digits with a bad check digit", "77771", INSIDE_B, 77771],
+    ["a bare scan of a code with a leading zero", "", B, 4],
+    ["a typed 5, then a code with a leading zero", "5", B, 5],
+    ["a typed 1, then the 12 stored digits", "1", B, 1],
+    ["a typed 5, then a code without one", "5", INSIDE_B, 5],
+  ])("still adds: %s", async (_, typed, code, value) => {
+    const user = await open();
+    await into(user, price(), `${typed}${code}{Enter}`);
+    await waitFor(() => expect(names()).toHaveLength(2));
+    await waitFor(() => expect(price().value).toBe(value.toFixed(2)));
+    expect((await sent(user))[0]).toEqual(["p-a", value, 1]);
+  });
+
+  it.each([
+    ["in order", [0, 1]],
+    ["second first", [1, 0]],
+  ])("ends on the typed 5 when two scans answer %s", async (_, order) => {
+    const user = await open();
+    const waiting: Array<() => void> = [];
+    mockAnswer = (code) =>
+      new Promise((ok, no) => waiting.push(() => void mockLookup(code).then(ok, no)));
+    await into(user, price(), `5${B}{Enter}`);
+    const first = waiting.splice(0);
+    await user.keyboard(`${B}{Enter}`);
+    const scans = [first, waiting.splice(0)];
+    mockAnswer = undefined; // a scan's further lookups answer at once
+    for (const n of order) await act(async () => scans[n].forEach((go) => go()));
+    await waitFor(() => expect(price().value).toBe("5.00"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 5, 1],
+      ["p-b", 7, 2],
+    ]);
   });
 });

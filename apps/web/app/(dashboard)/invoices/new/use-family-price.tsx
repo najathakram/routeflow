@@ -169,12 +169,16 @@ export function useFamilyPrice({
     afterPress.cancel();
     const before = Number(goods.find((g) => g.key === key)?.unitPrice ?? 0);
     forget();
-    // a price typed by hand keeps the Undo, and that line is no longer part of it
-    setDone((d) => d && { ...d, lines: d.lines.filter((l) => l.key !== key) });
     setEditing(true);
     const of = sizeOf(key);
     setAnchor((a) => (a?.key === key && a.before !== null ? a : { key, before, of }));
-    setItems((prev) => prev.map((it) => (it.key === key ? withTypedPrice(it, unitPrice) : it)));
+    // a price typed by hand keeps the Undo, and that line is no longer part of it. On the line itself, so that a
+    // scan into the box (W-3205) takes it back with the price.
+    setItems((prev) =>
+      prev.map((it) =>
+        it.key === key ? { ...withTypedPrice(it, unitPrice), handPriced: true } : it,
+      ),
+    );
   }
 
   // Unread customer prices: who is special is unknown, so nothing is offered.
@@ -190,6 +194,7 @@ export function useFamilyPrice({
         lines.some(
           (l) =>
             l.key === was.key &&
+            !l.item.handPriced &&
             l.productId === was.productId &&
             l.size === was.size &&
             l.price === done.target,
@@ -237,7 +242,7 @@ export function useFamilyPrice({
     setItems((prev) =>
       prev.map((it) =>
         movers.has(it.key)
-          ? { ...withTypedPrice(it, offer.target), overrideReason: undefined }
+          ? { ...withTypedPrice(it, offer.target), overrideReason: undefined, handPriced: false }
           : it,
       ),
     );

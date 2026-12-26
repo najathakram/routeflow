@@ -24,6 +24,8 @@ export interface LineItemState extends InvoiceUnitFields {
   taxable: boolean;
   /** W-2606: added by "Add a charge": a typed fee line with no product. */
   charge?: boolean;
+  /** W-3138: the price was typed by hand, so the family price Undo leaves the line alone. */
+  handPriced?: boolean;
   category?: string; // product category — for the per-category margin floor
 }
 
