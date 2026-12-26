@@ -338,6 +338,23 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     expect(split()).toEqual(["100", "50"]);
   });
 
+  it("a total changed after an edit is planned afresh, and follows the bills again", async () => {
+    two();
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("150");
+    await w.user.clear(boxes()[1]);
+    await w.user.type(boxes()[1], "20");
+    await w.fill("80");
+    expect(split()).toEqual(["80", ""]);
+    openBills = [
+      ["A", "100.00"],
+      ["B", "0.00"],
+    ];
+    await reread(client);
+    await waitFor(() => expect(split()).toEqual(["80"]));
+  });
+
   it("bills that arrive after the total was typed are planned", async () => {
     let release = () => {};
     slow = new Promise((resolve) => (release = () => resolve()));

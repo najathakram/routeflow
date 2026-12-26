@@ -107,6 +107,7 @@ export function RecordSupplierPaymentModal({
       ]);
       return;
     }
+    touched.current = false; // untouched, or a new total: nothing typed is left in the split
     plannedTotal.current = totalAmount;
     // W-1503 A5b: the shared planner, never a local waterfall. A negative or half-typed total plans nothing.
     const plan = planAllocation({
