@@ -132,8 +132,9 @@ export function basisKeyOf(
  * - a plain line of an unknown pack beside a line stored in boxes and pieces: they have no factor in common, and a return
  *   that names no line still finds the product unknown;
  * - lines sold at different sizes;
- * - a plain line whose pack was cleared since. It reads as 1 a unit, so its boxes would be capped and priced as pieces. When
- *   every line is one such size, a return that names no line counts in it too.
+ * - a plain line whose pack changed since. Cleared, it reads as 1 a unit, so its boxes would be capped and priced as pieces;
+ *   singles that became a pack have no size to read at all. When every line is one such size, a return that names no line
+ *   counts in it too.
  */
 export async function addLineBases(
   tx: any,
@@ -146,19 +147,21 @@ export async function addLineBases(
   for (const [productId, product] of [...bases]) {
     const mine = live.filter((l) => l.productId === productId);
     const [size, ...others] = new Set(mine.map((l) => own.get(l)));
-    const cleared = "factor" in product && product.factor === 1 && size != null;
-    if (!others.length && !cleared && !("unknown" in product && !product.singleUnit)) continue;
+    const loose =
+      "factor" in product ? product.factor === 1 : "unknown" in product && product.singleUnit;
+    const changed = loose && size != null;
+    if (!others.length && !changed && !("unknown" in product && !product.singleUnit)) continue;
     for (const li of mine) {
       const basis = productPackBasis([li], packs, productId);
       const at = own.get(li);
       const plain = at != null && ("unknown" in basis || ("factor" in basis && basis.factor === 1));
       bases.set(lineBasisKey(productId, li.id as string), plain ? soldAt(at) : basis);
     }
-    if (cleared && !others.length) bases.set(productId, soldAt(size));
+    if (changed && !others.length) bases.set(productId, soldAt(size));
   }
 }
 
-/** W-3008: `addLineBases` found the product's pack cleared since the sale (its own basis would count 1 a unit). */
+/** W-3008: `addLineBases` found the product's pack changed since the sale (its own basis would count 1 a unit, or none). */
 export const packCleared = (bases: ReadonlyMap<string, ProductPackBasis>, productId: string) => {
   const b = bases.get(productId);
   if (b && "unknown" in b) return b.size != null;
@@ -192,9 +195,9 @@ const DIFFERENT_PACKS = "the product is on order lines with different packs";
  * it restocks is multiplied by the answers the line hasn't crossed yet (A-4, `introsAfterLine`). Lines that disagree
  * park. Sales facts read without it.
  *
- * W-3008: on that path, where the rules above find a factor of 1, a product whose lines were ALL sold plain before its pack
- * changed, at one size, restocks at that size (products/pack-history.ts already counts it in today's pieces): 2 back of a
- * line of 12-packs is 24, not 2, once the pack is cleared. What parks still parks.
+ * W-3008: on that path, where the rules above find a factor of 1 or none, a product whose lines were ALL sold plain before its
+ * pack changed, at one size, restocks at that size (products/pack-history.ts already counts it in today's pieces): 2 back of
+ * a line of 12-packs is 24, not 2, once the pack is cleared, and 4 singles are 4 once it is a pack of 24.
  */
 export function standardRestockResolver(
   tx: any,
@@ -251,23 +254,21 @@ export function standardRestockResolver(
         reason: "no live order line for this product on the order to read a pack from",
       };
     }
-    if ("unknown" in basis)
-      return inTodaysPieces && basis.size != null
-        ? { pieces: qty * basis.size }
-        : { unknown: true, reason: basis.reason };
     if ("mixed" in basis) {
       return { unknown: true, reason: DIFFERENT_PACKS };
     }
-    if (inTodaysPieces) {
-      const mine = lines.filter(
-        (l) =>
-          l.productId === item.productId &&
-          (key === item.productId || l.id === item.sourceOrderItemId),
-      );
+    const mine = lines.filter(
+      (l) =>
+        l.productId === item.productId &&
+        (key === item.productId || l.id === item.sourceOrderItemId),
+    );
+    if (inTodaysPieces && !("factor" in basis && basis.factor !== 1)) {
       const own = await ownPacksOf(tx, mine);
-      const sizes = new Set(mine.map((l) => own.get(l)));
-      const [size] = sizes;
-      if (basis.factor === 1 && sizes.size === 1 && size != null) return { pieces: qty * size };
+      const [size, ...others] = new Set(mine.map((l) => own.get(l)));
+      if (!others.length && size != null) return { pieces: qty * size };
+    }
+    if ("unknown" in basis) return { unknown: true, reason: basis.reason };
+    if (inTodaysPieces) {
       const intros = await boxIntrosOf(tx, item.productId);
       const answers = new Set(
         mine.map((l) => packFactor(introsAfterLine(intros, l, l.product?.unitsPerBox))),
