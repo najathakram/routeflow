@@ -62,7 +62,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useProductsByIds } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { linePrefillFor, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import { CasePackHint, tappedPackLeaves } from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -670,12 +670,8 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                // W-3265 swap: what the first pick filled is judged anew; what was typed since stays.
-                const was = from && row.filled ? linePrefillFor(from, {}) : undefined;
-                const fill = linePrefillFor(product, from ? { touched: !was } : row);
-                if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
-                if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
-                update(i, from ? fill : { ...fill, filled: !row.touched });
+                if (from) return update(i, swapPrefill(product, from, row));
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (

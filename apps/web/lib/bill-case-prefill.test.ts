@@ -1,5 +1,11 @@
 import { readFileSync } from "fs";
-import { caseCostPrefill, linePrefillFor, pickLineUpdate, scanTarget } from "./bill-case-prefill";
+import {
+  caseCostPrefill,
+  linePrefillFor,
+  pickLineUpdate,
+  scanTarget,
+  swapPrefill,
+} from "./bill-case-prefill";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
 const bag = { id: "p1", name: "Acme Bag", averageCost: "2.5", unitsPerBox: 1 };
@@ -113,5 +119,28 @@ describe("W-2135 PR-A2 one home for box-to-piece cost", () => {
       expect(src).toMatch(/pieceCostFromSellingUnit[\s\S]*?from "@routeflow\/pricing"/);
       expect(src).not.toMatch(/function pieceCostFromEntered/);
     }
+  });
+});
+
+describe("swapPrefill (W-3265: an exact code takes over from the name pick)", () => {
+  const first = { filled: true, unitCost: "41.2500", packSize: "5" };
+  it("an untouched line takes the second product's cost and pack", () => {
+    expect(swapPrefill(bag, cola, first)).toMatchObject({
+      productId: "p1",
+      unitCost: "2.5000",
+      packSize: "",
+    });
+  });
+  it("a cost typed in between stays; the pack still follows the second product", () => {
+    expect(swapPrefill(bag, cola, { ...first, unitCost: "9.00" })).toMatchObject({
+      unitCost: "9.00",
+      packSize: "",
+    });
+  });
+  it("a saved line with its own cost changes only the product", () => {
+    expect(swapPrefill(bag, cola, { unitCost: "7.00", packSize: "" })).toEqual({
+      productId: "p1",
+      description: "Acme Bag",
+    });
   });
 });

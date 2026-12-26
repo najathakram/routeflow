@@ -53,6 +53,22 @@ export function linePrefillFor(
   };
 }
 
+/**
+ * W-3265 swap: an exact code takes over from the product first picked by name. What that pick filled
+ * is judged anew; what was typed since stays. A row the pick did not fill keeps its cost and pack.
+ */
+export function swapPrefill(
+  product: Parameters<typeof linePrefillFor>[0],
+  from: Parameters<typeof linePrefillFor>[0],
+  row: { filled?: boolean; unitCost: string; packSize: string },
+) {
+  const was = row.filled ? linePrefillFor(from, {}) : undefined;
+  const fill = linePrefillFor(product, { touched: !was });
+  if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
+  if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
+  return fill;
+}
+
 /** Per-piece average (standard cost when there is none), 4 places, or "". */
 const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
   const n = Number(p.averageCost ?? p.standardCost ?? 0);
