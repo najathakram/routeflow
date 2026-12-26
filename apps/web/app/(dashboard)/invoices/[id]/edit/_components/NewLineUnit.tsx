@@ -62,10 +62,11 @@ export function useUnitList(item: LineItemState) {
   const { enabled, isLoading, isError } = useUnitsFlag();
   const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
   const loading = isLoading || units.isLoading;
-  const failed = !units.data && (isError || units.isError);
+  const failed = enabled && !units.data && (isError || units.isError);
   const size = Number(item.unitsPerBox ?? 0);
   const billedBy =
-    item.unitLabel || (size > 1 ? `${item.unit || "box"} of ${size}` : item.unit || "unit");
+    item.unitLabel ||
+    (size > 1 ? `${item.unit || (item.id ? "pack" : "box")} of ${size}` : item.unit || "unit");
   const status =
     loading || failed ? (
       <p role="status" className="mt-1 text-xs text-navy/70">

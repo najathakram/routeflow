@@ -15,6 +15,7 @@ const toast = jest.fn();
 const push = jest.fn();
 let mockPriceAllowed = true;
 let mockUnitsOn = true;
+let mockFlagFailed = false;
 let mockDefaultSelling = false;
 /** null = a Case with no price of its own: 12 times the each. */
 let mockCasePrice: number | null = 30;
@@ -45,12 +46,13 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => mockUnitsOn,
-  useUnitsFlag: () => ({ enabled: mockUnitsOn, isLoading: false, isError: false }),
+  useUnitsFlag: () => ({ enabled: mockUnitsOn, isLoading: false, isError: mockFlagFailed }),
   useProductUnits: (id: string) => {
     const ladder = jest.requireActual("react").useSyncExternalStore(
       (l: () => void) => (mockListeners.add(l), () => mockListeners.delete(l)),
       () => mockLadder,
     );
+    if (!mockUnitsOn) return { data: undefined, isLoading: false, isError: false };
     if (ladder !== "ok")
       return { data: undefined, isLoading: ladder === "slow", isError: ladder === "failed" };
     return {
@@ -180,6 +182,7 @@ beforeEach(() => {
   mockError = false;
   mockPriceAllowed = true;
   mockUnitsOn = true;
+  mockFlagFailed = false;
   mockDefaultSelling = false;
   mockCasePrice = 30;
   mockTier = undefined;
@@ -574,6 +577,20 @@ describe("W-3151 the unit of a stored line", () => {
     expect(price).toHaveAccessibleDescription("$2.00/pc");
     await user.clear(price);
     expect(price).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("a business without units gets no word about other units", () => {
+    mockUnitsOn = false;
+    mockFlagFailed = true;
+    open();
+    expect(screen.queryByText(/Other units/)).toBeNull();
+  });
+
+  it("a stored plain line is a pack of 12, not a box", () => {
+    mockLadder = "slow";
+    mockInvoice = invoice({ items: [{ ...mint, unitLabel: null }] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Sold by: pack of 12.");
   });
 
   it("R-4758 1: rows rewritten by a save never crash the page", async () => {
