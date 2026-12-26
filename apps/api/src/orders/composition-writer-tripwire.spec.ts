@@ -100,6 +100,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "deliveredQty only; no qty, price or composition column",
   },
+  "invoices/correction/restore-sale.ts::raiseCameBackRecords": {
+    kind: "exempt",
+    reason:
+      "W-2697: the void undone raises deliveredQty of came-back lines back to what the invoice bills; no qty, price or composition column",
+  },
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "exempt",
     reason: "deliveredQty reset to 0 only; no qty, price or composition column",

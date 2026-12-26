@@ -1252,6 +1252,9 @@ const REVISIONS: Record<string, RevisionRow> = {
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
   ),
+  "invoices/correction/restore-sale.ts::raiseCameBackRecords": statusOnly(
+    "W-2697: deliveredQty only, on a sale being brought back",
+  ),
   "orders/delivered-line-correction.ts::applyLineCorrections": statusOnly(
     "delivery evidence (deliveredQty) lowered with a correction; the edit's own EDIT revision covers the sale",
   ),

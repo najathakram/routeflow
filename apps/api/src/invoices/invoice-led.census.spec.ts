@@ -19,6 +19,7 @@ const CALLERS = [
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
   "invoices/correction/mirror-door.ts", // W-2592: the config type only; its own mode row, no stock write of its own
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
+  "invoices/correction/restore-sale.ts", // W-2697: undo of a void sale; its stock writes are reopenOrder's own
   "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
   "order-corrections/order-corrections.service.ts", // W-1726 PR2: the owner-run script's cut report prints the switch (no stock write)
