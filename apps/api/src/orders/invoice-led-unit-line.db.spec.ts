@@ -1025,19 +1025,31 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
   }, 90_000);
 
-  it("guard: a delivered 3 Cases + 8 pcs sent by another unit is refused on both screens, as before", async () => {
-    const s = await seed({ shape: PART });
-    const { id: productId } = s.product;
-    await prisma.productUnit.create({
-      data: { tenantId: s.tenantId, productId, label: "Pack", factorToBase: 6, price: "12.00" },
-    });
-    const asPacks = { unitLabel: "Pack", qty: 3 };
-    await expect(save(s, await sentBody(s, asPacks))).rejects.toMatchObject({ status: 400 });
-    await expect(
-      edit(s, [{ id: s.line.id, correctDelivered: true, ...asPacks }]),
-    ).rejects.toMatchObject({ status: 409 });
-    expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
-  }, 90_000);
+  // W-3151: the invoice screen now changes the unit (master: 400); the order screen still refuses it.
+  it.each([
+    ["KEPT", 0],
+    ["CAME_BACK", 26],
+  ] as const)(
+    "a delivered 3 Cases + 8 pcs sent as 3 Packs, %s: %i pieces back on the shelf, 36.00",
+    async (answer, back) => {
+      const s = await seed({ shape: PART });
+      const { id: productId } = s.product;
+      await prisma.productUnit.create({
+        data: { tenantId: s.tenantId, productId, label: "Pack", factorToBase: 6, price: "12.00" },
+      });
+      const asPacks = { unitLabel: "Pack", qty: 3 };
+      await expect(
+        edit(s, [{ id: s.line.id, correctDelivered: true, ...asPacks }]),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
+
+      const start = await onHand(s);
+      await saveAsPromised(s, await sentBody(s, { ...asPacks, unitPrice: 12 }, answer), answer);
+      expect((await onHand(s)) - start).toBe(back);
+      expect(await lineOf(s)).toMatchObject({ qty: 18, unitLabel: "Pack" });
+    },
+    90_000,
+  );
 
   // --- the setting off: the order page still sends the count beside the price, and the same 44 pieces stay ---------------
 
