@@ -326,8 +326,9 @@ const sameLine = (it: EditItem, row: StoredRow) =>
 
 /**
  * W-3151: a unit line back on the plain pack. The engine can't do that in place, so the old line comes back and a plain
- * one goes on in the same edit: the shelf nets out. Never that pair with "customer has them": the goods would leave
- * twice, so fewer pieces kept goes as the in-place change, which the engine refuses.
+ * one goes on in the same edit: the shelf nets out. A count at or above what left takes the old line's kept pieces back
+ * too, or they would leave twice. A count under what left, raised or "customer has them", can't be said by that pair:
+ * it goes as the in-place change, which the engine refuses.
  */
 function toPack(
   it: EditItem,
@@ -337,10 +338,17 @@ function toPack(
 ): Entry[] {
   const qty = num(it.qty);
   const fewer = qty < num(row.qty) - EPS;
-  if (fewer && answers.get(line.id) === "KEPT" && isShippedLine(line))
+  const raised = qty > num(row.qty) + EPS;
+  const delivered = num(line.deliveredQty);
+  const underLeft = qty < delivered - EPS;
+  const kept = fewer && answers.get(line.id) === "KEPT";
+  if (underLeft && (raised || kept) && isShippedLine(line))
     return [{ id: line.id, unitLabel: "", qty, billOnly: true }];
-  const back = fewer ? answers : new Map([[line.id, "CAME_BACK" as const]]);
-  return [removed(line, back), added({ ...it, id: undefined })];
+  const old: Entry =
+    !underLeft && delivered > EPS
+      ? { id: line.id, action: "CANCEL", deliveredTo: 0 }
+      : removed(line, fewer ? answers : new Map([[line.id, "CAME_BACK"]]));
+  return [old, added({ ...it, id: undefined })];
 }
 
 /**

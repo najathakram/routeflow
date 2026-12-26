@@ -864,4 +864,118 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect(await s.invoice()).toEqual(before);
     expect(await s.stock()).toBe(88);
   }, 120_000);
+
+  // R-4757 1: a typed price is the new unit's price even when it equals the old unit's.
+  it.each<[string, number]>([
+    ["the old unit's price", 20],
+    ["the new unit's list price", 13],
+    ["0.00", 0],
+    ["the family parent's price", 15],
+  ])(
+    "1 Case agreed at 20.00 to 1 Box at %s",
+    async (_n, price) => {
+      const s = await caseSale();
+      const prisma: any = h.prisma;
+      const parent = await prisma.product.create({
+        data: { name: `F ${s.tenantId}`, unit: "ea", pricePerUnit: 15, tenantId: s.tenantId },
+      });
+      await prisma.product.update({
+        where: { id: s.cased.id },
+        data: { parentProductId: parent.id },
+      });
+      await s.save(await sold(s, "Case", 1, 20));
+      const dto = await answered(s, await sold(s, "Box", 1, price), "CAME_BACK");
+      const line = { unitLabel: "Box", unitPrice: price, subtotal: price };
+      await saves(s, dto, { total: 100 + price, stock: 94, line }, "CAME_BACK");
+    },
+    120_000,
+  );
+
+  it("a pack at 19.20 to 5 Cases at 19.20 bills 96.00", async () => {
+    const s = await caseSale({ boxed: true });
+    await s.save(await sold(s, "", 12, 19.2, { boxes: 1, pieces: 0 }));
+    const line = { unitLabel: "Case", boxes: 5, unitPrice: 19.2, subtotal: 96 };
+    await saves(s, await sold(s, "Case", 5, 19.2), { total: 196, stock: 40, line });
+  }, 120_000);
+
+  // R-4757 2: pieces the customer kept are never taken off the shelf again.
+  const SIZE: Record<string, number> = { "": 1, Box: 6, Case: 12 };
+  type Step = [string, number, ("KEPT" | "CAME_BACK")?];
+  const STARTS: [string, Step[]][] = [
+    ["2 Cases", []],
+    ["1 Case, 1 Case kept", [["Case", 1, "KEPT"]]],
+    ["1 Box, 3 Boxes' worth kept", [["Box", 1, "KEPT"]]],
+    ["1 Case after came back", [["Case", 1, "CAME_BACK"]]],
+    [
+      "12 pieces, 12 kept",
+      [
+        ["", 24],
+        ["", 12, "KEPT"],
+      ],
+    ],
+    [
+      "12 pieces after came back",
+      [
+        ["", 24],
+        ["", 12, "CAME_BACK"],
+      ],
+    ],
+  ];
+  const TARGETS: Step[] = [
+    ...[3, 6, 12, 18, 24, 30].map((n): Step => ["", n]),
+    ...[1, 2, 4, 5].map((n): Step => ["Box", n]),
+    ...[1, 2, 3].map((n): Step => ["Case", n]),
+  ];
+  it.each(STARTS)(
+    "shelf after %s, every unit up and down",
+    async (name, steps) => {
+      const bad: string[] = [];
+      const table: string[] = [];
+      for (const [unit, n] of TARGETS)
+        for (const answer of ["KEPT", "CAME_BACK"] as const) {
+          const s = await caseSale();
+          await s.save(await sold(s, "Case", 2, 24));
+          let [billed, out] = [24, 24];
+          let from = "Case";
+          const move = (u: string, c: number, a?: string) => {
+            const p = c * SIZE[u];
+            out = p >= billed ? Math.max(out, p) : a === "CAME_BACK" ? out - (billed - p) : out;
+            [billed, from] = [p, u];
+          };
+          const body = (u: string, c: number) =>
+            sold(s, u, c, u === "Case" ? 24 : u === "Box" ? 13 : 2);
+          for (const [u, c, a] of steps) {
+            const dto: any = await body(u, c);
+            await s.save(a ? await answered(s, dto, a) : dto);
+            move(u, c, a);
+          }
+          const p = n * SIZE[unit];
+          if (answer === "CAME_BACK" && p >= billed) continue; // no question to answer
+          const id = `${name} -> ${n} ${unit || "pc"} ${answer}`;
+          const before = 100 - (await s.stock());
+          expect([id, before]).toEqual([id, out]);
+          // back to pieces can't keep what it no longer bills: refused, nothing written
+          const refused =
+            unit === "" &&
+            from !== "" &&
+            p < out &&
+            (p > billed || (p < billed && answer === "KEPT"));
+          const dto: any = await body(unit, n);
+          const send = p < billed ? await answered(s, dto, answer) : dto;
+          const code = await s.save(send).then(
+            () => null,
+            (e: any) => e?.response?.code ?? e.message,
+          );
+          if (!refused && !code) move(unit, n, answer);
+          const after = 100 - (await s.stock());
+          table.push(`${id}: ${before} ${after} ${out}${code ? ` ${code}` : ""}`);
+          if (after !== out || !!code !== refused) bad.push(table[table.length - 1]);
+          await s.save(await s.bodyOf([], { header: { notes: "again" } }));
+          if (100 - (await s.stock()) !== after) bad.push(`${id}: second save moved`);
+        }
+      process.stdout.write(`${table.join("\n")}\n`);
+      expect(bad).toEqual([]);
+    },
+    900_000,
+  );
 });

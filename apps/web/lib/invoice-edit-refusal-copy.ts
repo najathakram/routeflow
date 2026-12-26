@@ -242,7 +242,7 @@ function refusalFor(
   if (extra.reason === "UNIT_TO_PIECES")
     return {
       sentence:
-        'To bill this line in single pieces, choose "Back on the shelf". Or keep the unit and change its price or count.',
+        'The customer has more pieces than this bills. If asked, choose "Back on the shelf". Or bill them all, or keep the unit.',
       door: "back",
     };
   if (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY)

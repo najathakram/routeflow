@@ -312,7 +312,7 @@ export function assertNoPackRedenomination(
     throw new ConflictException({
       code: API_ERROR_CODES.UNIT_AWARE_LINE,
       reason: "UNIT_TO_PIECES",
-      message: `This line is sold by the ${li.unitLabel}. Answer "Back on the shelf", or keep the ${li.unitLabel} and change its price or count.`,
+      message: `This line is sold by the ${li.unitLabel} and the customer has more pieces than this bills. If asked, answer "Back on the shelf", or bill them all, or keep the ${li.unitLabel}.`,
     });
   throw new ConflictException({
     code: API_ERROR_CODES.UNIT_AWARE_LINE,

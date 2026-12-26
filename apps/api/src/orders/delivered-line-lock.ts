@@ -479,7 +479,9 @@ function withoutUnchangedPriceAndUnit<T extends DeliveredLockEntry>(
   entry: T,
   held: DeliveredLockLine,
 ): T {
+  // W-3151: under another unit the same number is a new price, never a restated one.
   const samePrice =
+    !renamesUnit(entry, held) &&
     entry.unitPrice != null &&
     withinStaffOverrideTolerance(Number(entry.unitPrice), Number(held.unitPrice ?? 0));
   // IF-1S PR 6: a unit line keeps its restated label: the unit writer needs it (UNIT_AWARE_LINE otherwise), and it
