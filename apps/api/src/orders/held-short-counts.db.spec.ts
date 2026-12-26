@@ -1557,6 +1557,67 @@ describeDb(
         const draft: Seed = { status: "CONFIRMED", on: false, invoice: "DRAFT" };
         const says = (s: Seeded) => ({ invoiceId: s.first, reason: "RESYNC_BAILED" });
 
+        // W-2938: two invoices from before the edit, then a third one made by hand
+        it.each<[string, Seed]>([
+          [
+            "a line shared by two",
+            {
+              lines: [{ ...A, billed: 48 }, B, { qty: 4, billed: 1, price: 6 }],
+              split: [
+                [44, 2, 1],
+                [4, 0, 0],
+              ],
+            },
+          ],
+          [
+            "a category's own invoice",
+            {
+              lines: [A, B, { qty: 4, billed: 3, price: 5, levy: 8, separate: true }],
+              split: [
+                [44, 2, 0],
+                [0, 0, 3],
+              ],
+            },
+          ],
+          [
+            "a line shared by two, setting off",
+            {
+              on: false,
+              lines: [{ ...A, billed: 48 }, B, { qty: 4, billed: 1, price: 6 }],
+              split: [
+                [44, 2, 1],
+                [4, 0, 0],
+              ],
+            },
+          ],
+        ])(
+          "%s: after the rest is billed by hand, every save is taken",
+          async (_n, o) => {
+            const s = await seed({ status: "CONFIRMED", invoice: "DRAFT", ...o });
+            // as the replayed chain: the first invoice voided, the edit, then brought back
+            await voided(s, s.first);
+            expect(await save(s, aAt(s, 24))).toBe("saved");
+            await unvoid(s, s.first);
+            expect(await save(s, orderNote())).toBe("saved"); // the note right after Unvoid
+            const c = s.rows[2];
+            const now = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: c.id } });
+            const hand = await byHand(s, [
+              { orderItemId: c.id, qty: Number(now.qty) - Number(now.invoicedQty) },
+            ]);
+            const before = await total(s);
+            for (const _ of [1, 2]) {
+              expect(await save(s, orderNote())).toBe("saved");
+              expect(await total(s)).toEqual(before);
+              if (o.on !== false) expect(marker).toMatchObject({ invoiceId: hand });
+            }
+            const off = { items: [{ id: s.a.id, action: "DELETE" }] };
+            expect(await save(s, off)).toBe("saved");
+            expect(await total(s)).toEqual(before);
+            expect(marker).toBeDefined(); // never saved and silently wrong
+          },
+          120_000,
+        );
+
         // W-2938
         it("a unit of C billed by hand, voided, saved, brought back: it is on one invoice only", async () => {
           const s = await seed({ ...draft, lines: [A, B, { qty: 4, billed: 1, price: 6 }] });

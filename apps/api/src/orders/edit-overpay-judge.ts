@@ -442,7 +442,7 @@ async function judgeOrLeaveSplit(
   return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
     const { keepInvoices } = edit;
     if (!keepInvoices || edit.sale || !isOutOfStepRefusal(e)) throw e;
-    const second = await splitAfterEdit(tx, orderId, !!edit.invoiceLed);
+    const second = await splitAfterEdit(tx, orderId);
     if (!second) throw e;
     edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
     await keepInvoices(tx, [], second);

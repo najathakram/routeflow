@@ -212,30 +212,27 @@ export async function orderInvoiceReach(
 }
 
 /**
- * W-2938: was the order split onto a second invoice after an edit? The edit kept a short count (W-2846), so what the
- * rule can't reach on such an order is left as it is, not refused. As for SHARED_LINE above: without invoice-first, only
- * an edit before delivery counts. Answers that second invoice.
+ * W-2938: an order split onto a second invoice and edited since its first one. The edit kept a short count (W-2846), so
+ * what the rule can't reach on such an order is left as it is, not refused. Answers the newest invoice.
  */
 export async function splitAfterEdit(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the edit transaction
   db: any,
   orderId: string,
-  invoiceLed: boolean,
 ): Promise<string | undefined> {
-  const [first, second] = await db.invoice.findMany({
+  const [first, ...rest] = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
-    select: { id: true, createdAt: true, order: { select: { deliveredAt: true } } },
+    select: { id: true, createdAt: true },
   });
-  if (!second) return undefined;
-  const delivered = invoiceLed ? null : first.order?.deliveredAt;
-  const until = new Date(Math.min(Number(second.createdAt), Number(delivered ?? second.createdAt)));
+  const newest = rest.at(-1);
+  if (!newest) return undefined;
   const where = {
     orderId,
     source: { in: ["EDIT", "CHANGE_REQUEST"] },
-    createdAt: { gt: first.createdAt, lt: until },
+    createdAt: { gt: first.createdAt },
   };
-  return (await db.orderRevision.count({ where })) ? second.id : undefined;
+  return (await db.orderRevision.count({ where })) ? newest.id : undefined;
 }
 
 /** Box 3 (owner queue, recommended texts shipped): the edit refusal in the words of whoever made the edit. */

@@ -6,6 +6,7 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { splitAfterEdit } from "./invoice-order-match";
 import { handSplitDrafts, readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
 
 interface Line {
@@ -91,6 +92,8 @@ export async function assertPartKeepsALine(
   if (plan?.pairs.every((p) => p.lines.some((l) => Number(l.qty) > 0))) return;
   // W-2667: split by hand, the emptied draft follows to 0.00
   if (await handSplitDrafts(tx, orderId)) return;
+  // W-2938: split after an edit that kept a count: saved, the invoices stay as they are
+  if (await splitAfterEdit(tx, orderId)) return;
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;
   const products = emptied.billed.length;
