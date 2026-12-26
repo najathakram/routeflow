@@ -1554,7 +1554,7 @@ export class InvoicesService {
       },
     });
     await auditDiscount(db, share.stored[0], updated);
-    await shiftDiscount(db, orderId, [draft.id], { cut: share.over });
+    await shiftDiscount(db, orderId, [draft.id], share.shift);
 
     // S2: an ISSUED deposit mirror just had its MONEY rewritten, so it must re-sync
     // commission and tell the UI — exactly what rebuildSiblingDrafts does for a
@@ -1967,7 +1967,7 @@ export class InvoicesService {
     if (opts?.planOnly)
       return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of perDraft) {
+    for (const [i, pd] of perDraft.entries()) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new
@@ -2022,7 +2022,7 @@ export class InvoicesService {
           ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
-          extra: opts?.sale?.auditExtra(pd.draft.id),
+          extra: { ...opts?.sale?.auditExtra(pd.draft.id), moved: share.stored[i]?.moved },
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
@@ -2046,7 +2046,7 @@ export class InvoicesService {
       }
     }
     for (const [i, inv] of updated.entries()) await auditDiscount(db, share.stored[i], inv);
-    await shiftDiscount(db, order.id, ids, { cut: share.over });
+    await shiftDiscount(db, order.id, ids, share.shift);
     return updated;
   }
 
@@ -3456,9 +3456,9 @@ export class InvoicesService {
         where: { id },
         data: { status: InvoiceStatus.DRAFT },
       });
-      if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], { source: "invoice-edit" }); // W-3086
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
       await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
+      if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], undefined, "invoice-edit"); // W-3086
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
       // SA-839 F2 (B706): re-book from the items read in this tx, in the UNVOID's period (§3); the void's
       // rows stay. `amendedPeriod` (never a refusal): the void sat in a FILED month (SA-182 shape).
