@@ -46,11 +46,13 @@ export function BillScanBox({
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
-        <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
+        <span className="sr-only shrink-0 text-xs font-medium text-brand-600 sm:not-sr-only">
+          Scan item:
+        </span>
         <input
           ref={scanInputRef}
           type="text"
-          placeholder="Scan barcode or type SKU"
+          placeholder="Scan barcode or enter SKU"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

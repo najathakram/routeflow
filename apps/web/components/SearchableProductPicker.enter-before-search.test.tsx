@@ -116,7 +116,7 @@ it("a code stored only as SKU is picked", async () => {
   scanRows = [{ ...SCANNED, sku: CODE }];
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", scanRows[0]));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", scanRows[0], true));
 });
 
 it("an archived product says so and is not picked", async () => {
@@ -315,6 +315,7 @@ it("a settled list: Enter on an exact code says so, and picks that product over 
   const { input } = await setup();
   fireEvent.change(input, { target: { value: CODE } });
   await wait(350);
+  await wait(50); // the search for that text is asked once the debounce has rendered
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });
@@ -327,6 +328,7 @@ it("a settled list: digits that are no code pick the row shown, unmarked", async
   const { input } = await setup();
   fireEvent.change(input, { target: { value: "99999999" } });
   await wait(350);
+  await wait(50); // the search for that text is asked once the debounce has rendered
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });

@@ -79,6 +79,7 @@ function press(d: HTMLElement, code = "CASE-1") {
 async function scan(d: HTMLElement) {
   press(d);
   await waitFor(() => expect(box(d)).toHaveValue(""));
+  await settle(); // the box empties before the lookup answers
 }
 async function pick(d: HTMLElement, name: string) {
   fireEvent.focus(within(d).getByPlaceholderText(/Search product/));
