@@ -161,7 +161,7 @@ import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
-import { PendingMirrorNote } from "./_components/PendingMirrorNote";
+import { MirrorDelivery } from "./_components/MirrorDelivery";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -1750,9 +1750,10 @@ export default function InvoiceDetailPage() {
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
       {saleUi.notice}
-      {isPendingMirror && !saleUi.issuable && (
-        <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />
-      )}
+      <MirrorDelivery
+        {...{ invoice, orderStoreOnly, rw, credit }}
+        show={isPendingMirror && !saleUi.issuable}
+      />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
