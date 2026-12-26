@@ -203,6 +203,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "BuyerController.unsnoozeReplenishment": "UNGUARDED",
   "BuyerController.unsubscribeStockAlert": "UNGUARDED",
   "BuyerController.updateMe": "UNGUARDED",
+  "BuyerController.previewOrderItems": "UNGUARDED",
   "BuyerController.updateOrderItems": "UNGUARDED",
   "BuyerController.updateTemplate": "UNGUARDED",
   "BuyerMergeController.initiateMerge": "UNGUARDED",

@@ -30,6 +30,7 @@ import {
   useBuyerOrder,
   useBuyerCancelOrder,
   useBuyerUpdateOrderItems,
+  useBuyerEditPreview,
   useBuyerProducts,
   useBuyerCreateChangeRequest,
   type BuyerOrder,
@@ -247,6 +248,31 @@ function orderLevyOf(order: {
 }): number {
   const live = order.lineItems.filter((l) => l.status !== "CANCELLED");
   return roundMoney(billedChargeLines(live).reduce((n, c) => n + c.amount, 0));
+}
+
+/** The summary card's rows; none while the server's figures for an edit aren't here. */
+function summaryRows(
+  f:
+    | {
+        subtotal: number;
+        tax: number;
+        levy: number;
+        shipping?: number;
+        discount: number;
+        total: number;
+      }
+    | undefined,
+): Array<{ label: string; value: string; bold?: boolean }> {
+  if (!f) return [];
+  return [
+    { label: "Subtotal", value: fmt(f.subtotal) },
+    { label: "Tax", value: fmt(f.tax) },
+    // SA-1172 K9 (S-3): the regulated levy is part of the total, so it is a row, or the figures do not add up.
+    ...(f.levy > 0 ? [{ label: "Other taxes and fees", value: fmt(f.levy) }] : []),
+    ...(f.shipping ? [{ label: "Shipping", value: fmt(f.shipping) }] : []),
+    { label: "Discount", value: f.discount > 0 ? `-${fmt(f.discount)}` : fmt(0) },
+    { label: "Total", value: fmt(f.total), bold: true },
+  ];
 }
 
 function fmt(n: number) {
@@ -692,6 +718,7 @@ export default function BuyerOrderDetailPage() {
   const [editMode, setEditMode] = React.useState(false);
   // Row 380: the revision the editor LOADED when edit mode opened; a background refetch never moves it.
   const openedRevision = React.useRef<number | undefined>(undefined);
+  const openedRows = React.useRef<unknown>(null);
   const [stale, setStale] = React.useState(false);
   // B1395: the row whose count just hit the limit, so its limit line shows under the stepper.
   const [limitKey, setLimitKey] = React.useState<string | null>(null);
@@ -757,6 +784,46 @@ export default function BuyerOrderDetailPage() {
       order.status === "DELIVERED");
   const canCancel = canEdit;
 
+  // W-3129: what the save would store, asked of the server; the local formula stands in, marked, until it answers.
+  const { preview, busy: previewBusy } = useBuyerEditPreview(
+    sellerSlug,
+    orderId,
+    buyerEditPayloadItems(editItems),
+    openedRevision.current,
+    editMode && !stale,
+  );
+  // the save may split a row (quantity added at a new tax rate): the row shows the parts together
+  const previewLine = (i: { orderItemId?: string; productId: string }) => {
+    const parts = preview?.lines.filter((l) =>
+      i.orderItemId
+        ? l.orderItemId === i.orderItemId
+        : !l.orderItemId && l.productId === i.productId,
+    );
+    const sum = (of: (l: NonNullable<typeof parts>[number]) => number) =>
+      roundMoney(parts!.reduce((n, l) => n + of(l), 0));
+    return parts?.length
+      ? {
+          ...parts[0],
+          subtotal: sum((l) => l.subtotal),
+          promoFreeUnits: sum((l) => l.promoFreeUnits ?? 0),
+        }
+      : undefined;
+  };
+
+  const freeOf = (i: (typeof editItems)[number]) => {
+    const l = previewLine(i);
+    return l ? Number(l.promoFreeUnits ?? 0) : buyerLineAmountFreeUnits(i);
+  };
+  const priced = (i: (typeof editItems)[number]) => ({
+    ...i,
+    unitPrice: previewLine(i)?.unitPrice ?? i.unitPrice,
+  });
+  const amountOf = (i: (typeof editItems)[number]) => {
+    const l = previewLine(i);
+    if (l) return fmt(l.subtotal);
+    return i.unitPrice ? fmt(buyerLineAmount(i)) : "—";
+  };
+
   const enterEditMode = () => {
     if (!order) return;
     // Catalog lines only — see hasCustomLine.
@@ -767,7 +834,7 @@ export default function BuyerOrderDetailPage() {
     setStale(false);
     openedRevision.current = order.revisionNumber;
     setEditItems(
-      active.map((li) => ({
+      (openedRows.current = active.map((li) => ({
         orderItemId: li.id,
         productId: li.productId!,
         qty: Number(li.qty),
@@ -790,7 +857,7 @@ export default function BuyerOrderDetailPage() {
         promoBaseUnits: li.promoFreeUnits
           ? Math.trunc(Number(li.boxes != null ? li.boxes : li.qty) || 0)
           : null,
-      })),
+      }))),
     );
     setEditMode(true);
   };
@@ -814,14 +881,20 @@ export default function BuyerOrderDetailPage() {
     if (!order) return;
     setActionError(null);
     try {
-      await updateItems.mutateAsync({
+      const shown = preview?.total;
+      const saved = await updateItems.mutateAsync({
         orderId: order.id,
         items: buyerEditPayloadItems(editItems),
         expectedRevisionNumber: openedRevision.current,
       });
       setEditMode(false);
-      // The numbers changing was the only sign the save worked; say it.
-      toast({ title: "Changes saved", variant: "success" });
+      // The numbers changing was the only sign the save worked; say it, and a total that moved meanwhile.
+      const moved = shown != null && saved?.total != null && Number(saved.total) !== shown;
+      toast({
+        title: "Changes saved",
+        ...(moved ? { description: `Your total is now ${fmt(Number(saved.total))}.` } : {}),
+        variant: "success",
+      });
     } catch (err: any) {
       const data = err?.response?.data;
       if (err?.response?.status === 409 && data?.code === "REGULATED_AUTH_REQUIRED") {
@@ -1004,20 +1077,24 @@ export default function BuyerOrderDetailPage() {
         data-testid="order-summary"
         className="mb-6 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-surface-border bg-white p-4 sm:grid-cols-4"
       >
-        {[
-          { label: "Subtotal", value: fmt(Number(order.subtotal)) },
-          { label: "Tax", value: fmt(Number(order.tax)) },
-          // SA-1172 K9 (S-3): the regulated levy is part of the total, so it is a row, or the figures do not add up.
-          ...(orderLevyOf(order) > 0
-            ? [{ label: "Other taxes and fees", value: fmt(orderLevyOf(order)) }]
-            : []),
-          {
-            label: "Discount",
-            value:
-              Number(order.discountAmount) > 0 ? `-${fmt(Number(order.discountAmount))}` : fmt(0),
-          },
-          { label: "Total", value: fmt(Number(order.total)), bold: true },
-        ].map((c) => (
+        {summaryRows(
+          !editMode
+            ? {
+                subtotal: Number(order.subtotal),
+                tax: Number(order.tax),
+                levy: orderLevyOf(order),
+                discount: Number(order.discountAmount),
+                total: Number(order.total),
+              }
+            : preview && {
+                subtotal: preview.subtotal,
+                tax: preview.tax,
+                levy: preview.categoryTax,
+                shipping: preview.shippingFee,
+                discount: preview.discountAmount,
+                total: preview.total,
+              },
+        ).map((c) => (
           <div key={c.label}>
             <dt className="text-xs text-navy/70 mb-1">{c.label}</dt>
             <dd className={`text-lg ${c.bold ? "font-bold text-navy" : "text-navy/80"}`}>
@@ -1025,6 +1102,20 @@ export default function BuyerOrderDetailPage() {
             </dd>
           </div>
         ))}
+        {/* the list is still the one opened (any change makes a new array) and its total already differs */}
+        {preview && editItems === openedRows.current && preview.total !== Number(order.total) && (
+          <p className="col-span-full text-sm text-navy/70">
+            Saving works the order out again, so its total differs from the one before.
+          </p>
+        )}
+        {editMode && !preview && (
+          <p role="status" className="col-span-full text-sm text-navy/70">
+            {previewBusy
+              ? "Working out the total…"
+              : "The total couldn't be worked out. Your order is priced when you save."}{" "}
+            Line amounts are estimates until then.
+          </p>
+        )}
       </dl>
 
       {order.urgent && (
@@ -1161,9 +1252,9 @@ export default function BuyerOrderDetailPage() {
               </thead>
               <tbody className="divide-y divide-surface-border">
                 {editMode
-                  ? editItems.map((item) => (
+                  ? editItems.map(priced).map((item) => (
                       <tr key={editRowKey(item)} className="hover:bg-surface-raised/50">
-                        <td className="px-4 py-3">
+                        <td className="px-4 max-sm:px-2 py-3">
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() =>
@@ -1180,14 +1271,14 @@ export default function BuyerOrderDetailPage() {
                             </button>
                             <span className="text-sm font-medium text-navy">{item.name}</span>
                             {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
-                            {buyerLineAmountFreeUnits(item) > 0 && (
+                            {freeOf(item) > 0 && (
                               <span className="inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                {buyerLineAmountFreeUnits(item)} free
+                                {freeOf(item)} free
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 max-sm:px-2 py-3">
                           <div className="flex items-center justify-end gap-1">
                             <button
                               onClick={() => setRowCount(item, editRowCount(editRowOf(item)) - 1)}
@@ -1229,11 +1320,11 @@ export default function BuyerOrderDetailPage() {
                             </p>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
+                        <td className="px-4 max-sm:px-2 py-3 text-right text-sm text-navy/70 max-sm:hidden">
                           {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
-                        <td className="px-4 py-3 text-right text-sm font-medium text-navy">
-                          {item.unitPrice ? fmt(buyerLineAmount(item)) : "—"}
+                        <td className="px-4 max-sm:px-2 py-3 text-right text-sm font-medium text-navy">
+                          {amountOf(item)}
                         </td>
                       </tr>
                     ))

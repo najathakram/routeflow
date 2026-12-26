@@ -506,6 +506,8 @@ export async function settleStockForEdit(
     markerCarry?: ReadonlyMap<string, number>;
     /** SA-1506 PR-1a (B2): delivered quantities an admin correction restated, by line id; only the edit passes it. */
     correctedDelivered?: ReadonlyMap<string, number>;
+    /** W-3129: the refusals only, for the buyer's edit preview: no lock, nothing written. */
+    look?: boolean;
   },
 ): Promise<void> {
   // SA-1506 A6 M-1: the "recreated" branch never reads the corrected map, so the goods a correction says never left
@@ -621,7 +623,7 @@ export async function settleStockForEdit(
 
   // RF-017 parity: lock the touched product rows BEFORE reading
   // currentStock, mirroring create()'s lock (:1863-1867).
-  await lockProductsForStock(db, deps.tenantId, touched);
+  if (!opts?.look) await lockProductsForStock(db, deps.tenantId, touched);
   const products = await db.product.findMany({
     where: { id: { in: touched } },
     select: { id: true, name: true, currentStock: true, unitsPerBox: true },
@@ -717,6 +719,8 @@ export async function settleStockForEdit(
       }
     }
   }
+
+  if (opts?.look) return;
 
   // SA-714 R1 / SA-716: the backorder marker, from the stock this edit saw (locked, pre-write). A
   // recreate-mode edit has no matching line ids, so it writes none (B1167: the marker is lost).

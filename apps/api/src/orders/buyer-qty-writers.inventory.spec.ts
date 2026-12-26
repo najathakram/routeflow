@@ -109,6 +109,7 @@ const INVENTORY: Record<string, Guard> = {
   // Order edit: a CUSTOMER (portal or staff-JWT) reaches the same buyer-line path, which calls assertBuyerLinesWithinCap.
   // The unit-aware per-line diff branch (SA-407, updateUnitLine) is covered by "REG-B1386 E7" (unit-line-edit.b1386.spec.ts).
   "BuyerController.updateOrderItems": { guard: "service-cap", reg: "REG-B1386 E1" },
+  "BuyerController.previewOrderItems": { guard: "service-cap", reg: "REG-B1386 E1" }, // W-3129: writes nothing; same cap as Save (pairEditLines)
   "OrdersController.updateOrderItems": { guard: "service-cap", reg: "REG-B1386 E1" },
   // Change request: filed by a CUSTOMER, resolved by staff; the filing refuses a line past the cap.
   "BuyerController.createChangeRequest": { guard: "service-cap", reg: "REG-B1386 C1" },

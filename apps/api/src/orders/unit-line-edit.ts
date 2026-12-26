@@ -468,7 +468,7 @@ export async function createUnitLine(
  * amount is re-derived from its own snapshot by `recomputeLineCategoryTaxes` (a no-category line keeps its
  * stored levy, L1).
  */
-export async function updateUnitLine(
+export function unitLineData(
   ctx: UnitWriteContext,
   lineId: string,
   product: UnitLineProduct & { id: string },
@@ -479,7 +479,7 @@ export async function updateUnitLine(
   beforeQty?: unknown,
   /** W-2968: a new count that keeps the line's loose pieces (server-built, never from a request). */
   split?: LineSplit,
-): Promise<void> {
+) {
   const category = product.trackedCategoryId
     ? ctx.categoryMap.get(product.trackedCategoryId)
     : null;
@@ -557,8 +557,15 @@ export async function updateUnitLine(
     beforeQty !== undefined && !isSubstitute
       ? raisedBy(ctx.authorOf.editor, beforeQty, rest.qty)
       : {};
-  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }); // #2577: { id, orderId }, never bare
+  return { ...data, ...stamp };
 }
+
+export async function updateUnitLine(ctx: UnitWriteContext, ...args: DropCtx) {
+  const data = unitLineData(ctx, ...args);
+  await writeLineUpdate(ctx.tx, ctx.orderId, args[0], data); // #2577: { id, orderId }, never bare
+}
+
+type DropCtx = Parameters<typeof unitLineData> extends [unknown, ...infer R] ? R : never;
 
 /**
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were

@@ -399,6 +399,57 @@ export function useBuyerCartQuote(
   };
 }
 
+/** W-3129: `POST buyer/orders/:id/items/preview`, what saving these items would store. */
+export type BuyerEditPreview =
+  | { estimate: true }
+  | {
+      estimate: false;
+      lines: Array<{
+        orderItemId: string | null;
+        productId: string | null;
+        qty: number;
+        unitPrice: number;
+        subtotal: number;
+        promoFreeUnits: number | null;
+      }>;
+      subtotal: number;
+      tax: number;
+      categoryTax: number;
+      shippingFee: number;
+      discountAmount: number;
+      total: number;
+    };
+
+/** Keyed on its own body, with no placeholder: a late or older answer is never shown for the list on screen. */
+export function useBuyerEditPreview(
+  sellerSlug: string,
+  orderId: string,
+  items: BuyerOrderItemEdit[],
+  expectedRevisionNumber: number | undefined,
+  enabled: boolean,
+) {
+  const wanted = JSON.stringify({ items, namesLines: true, expectedRevisionNumber });
+  const body = useDebounce(wanted, 400);
+  const on = enabled && items.length > 0;
+  const q = useQuery<BuyerEditPreview>({
+    queryKey: ["buyer", "editPreview", sellerSlug, orderId, body],
+    queryFn: () =>
+      buyerApiClient
+        .post(`/buyer/orders/${orderId}/items/preview`, JSON.parse(body))
+        .then((r) => r.data),
+    enabled: on,
+    // one request per list: no refetch without a change; gcTime 0 asks again when the list is shown again
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const current = on && body === wanted && !q.isFetching && !q.isError ? q.data : undefined;
+  return {
+    preview: current?.estimate === false ? current : undefined,
+    busy: on && (body !== wanted || q.isFetching),
+  };
+}
+
 /**
  * `fulfillPath` scopes the read to the order a cart on that path would fold into (the server's own
  * merge search); omitted = the buyer's most recent active order, as before.

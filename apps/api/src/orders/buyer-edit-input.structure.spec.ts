@@ -54,13 +54,22 @@ describe("buyer edit allowlist reach (SA-1161 P3)", () => {
       .filter((f) => !only || only.includes(f.rel))
       .reduce((n, f) => n + (f.src.match(re) ?? []).length, 0);
 
-  it("buyerLineIds: true appears at exactly the two client PATCH routes", () => {
+  it("buyerLineIds: true appears at exactly three places: the two client PATCH routes and the preview", () => {
     const sites = files
       .filter((f) => /buyerLineIds:\s*true/.test(f.src))
       .map((f) => f.rel)
       .sort();
-    expect(sites).toEqual(["buyer/buyer.controller.ts", "orders/orders.controller.ts"]);
-    expect(count(/buyerLineIds:\s*true/g)).toBe(2);
+    expect(sites).toEqual([
+      "buyer/buyer.controller.ts",
+      "orders/buyer-edit-preview.ts", // W-3129: the preview runs Save's own allowlist (checked below)
+      "orders/orders.controller.ts",
+    ]);
+    expect(count(/buyerLineIds:\s*true/g)).toBe(3);
+    const preview = files.find((f) => f.rel === "orders/buyer-edit-preview.ts")!.src;
+    expect(calls(preview)).toBe(1);
+    expect(preview.indexOf("assertBuyerEditInput(dto)")).toBeLessThan(
+      preview.indexOf("buyerLineIds: true"),
+    );
   });
 
   // IF-1S PR 3: the invoice-to-sale translator is the sixth caller. It runs only for an admin

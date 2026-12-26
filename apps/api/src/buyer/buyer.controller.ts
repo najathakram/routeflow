@@ -62,6 +62,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { ListOrdersDto } from "../orders/dto/list-orders.dto";
 import { ListInvoicesDto } from "../invoices/dto/list-invoices.dto";
 import { UpdateOrderItemsDto } from "../orders/dto/update-order-items.dto";
+import { previewBuyerEdit } from "../orders/buyer-edit-preview";
 import { ReorderLinesDto } from "../orders/dto/reorder-lines.dto";
 import { SubmitAuthorizationDto } from "../authorizations/dto/submit-authorization.dto";
 import { normalizeScanCode } from "@routeflow/scanning";
@@ -1044,6 +1045,27 @@ export class BuyerController {
     });
     void this.staffOrderEmail?.notifyBuyerOrderEdited(id); // SA-1063
     return toCustomerOrder(edited);
+  }
+
+  @Post("orders/:id/items/preview")
+  @HttpCode(200)
+  @UseGuards(BuyerSellerContextGuard)
+  @UseInterceptors(BuyerTenantInterceptor)
+  @ApiHeader({ name: "X-Tenant-Slug", required: true })
+  @ApiOperation({ summary: "What saving these items would store (W-3129). Stores nothing." })
+  async previewOrderItems(
+    @Param("id") id: string,
+    @Body() dto: UpdateOrderItemsDto,
+    @CurrentBuyerCustomer() ctx: any,
+  ) {
+    await assertBuyerQtySplit(
+      this.prisma.forTenant(),
+      dto.items,
+      "buyer.updateOrderItems",
+      ctx.tenantId,
+      { orderId: id, customerId: ctx.customerId },
+    );
+    return previewBuyerEdit(this.ordersService, id, dto, makePseudoUser(ctx));
   }
 
   @Put("orders/:id/line-order")
