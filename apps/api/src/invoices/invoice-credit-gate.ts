@@ -183,7 +183,7 @@ export function judgeInvoiceRaise(
 }
 
 /** W-3068: an edited line as `creditTotalOf` reads it: this page billed a kept row that stored no pack per single piece. */
-export const creditLineOf = ({ rowId, data }: EditedLine) => ({
+export const creditLine = ({ rowId, data }: EditedLine) => ({
   ...data,
   unitsPerBox: data.unitsPerBox ?? (rowId ? 1 : null),
 });

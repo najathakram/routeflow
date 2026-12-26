@@ -321,6 +321,53 @@ describeDb("W-3068: the invoice doors", () => {
     expect(await w.figures()).toMatchObject({ invTotal: 76.8 });
   });
 
+  it("credit limit 91, a bulk price that puts one invoice right and raises the next: both saved", async () => {
+    const w = await worlds.world(B);
+    const other = await w.newProduct(null, 10);
+    await w.invoiceAlone();
+    await w.send();
+    await w.invoiceAlone();
+    const where = { tenantId: w.tenantId };
+    const src = await w.p.invoice.findFirstOrThrow({
+      where: { ...where, status: "DRAFT" },
+      include: { items: true },
+    });
+    const line = await w.p.invoiceItem.create({
+      data: {
+        ...where,
+        invoiceId: src.id,
+        productId: other.id,
+        description: "Acme two",
+        qty: 1,
+        unitPrice: 10,
+        taxRate: 0,
+        subtotal: 10,
+      },
+    });
+    const data = { subtotal: 46, total: 48.4, status: "SENT" };
+    await w.p.invoice.update({ where: { id: src.id }, data });
+    await w.repack();
+    const totals = async () => (await w.invoices()).map((i) => Number(i.total));
+    const bulk = () =>
+      w.run(() =>
+        w.h.invoicesService.applyPriceAdjustment(src.id, {
+          items: [
+            { itemId: src.items[0].id, newUnitPrice: 37 },
+            { itemId: line.id, newUnitPrice: 15 },
+          ],
+          scope: "ALL_CUSTOMER_SINCE",
+          sinceDate: "2020-01-01",
+        } as any),
+      );
+    await w.limit(90); // the real raise doesn't fit: refused as on master, nothing written
+    const refused = { response: { code: "CREDIT_LIMIT_REFUSED" } };
+    await expect(bulk()).rejects.toMatchObject(refused);
+    expect(await totals()).toEqual([38.4, 48.4]);
+    await w.limit(91);
+    await bulk();
+    expect(await totals()).toEqual([39.4, 54.4]);
+  });
+
   it("credit limit 73, one bulk price over two invoices: both 39.40 [37.10]", async () => {
     const w = await worlds.world(B);
     await w.invoiceAlone();

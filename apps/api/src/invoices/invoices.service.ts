@@ -4054,6 +4054,7 @@ export class InvoicesService {
       .customer.findFirst({ where: { id: invoice.customerId }, select: { isTaxExempt: true } });
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
+    const run = { righted: 0 }; // W-3068
 
     // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
@@ -4122,6 +4123,7 @@ export class InvoicesService {
             await this.resyncInvoiceLedger(...a);
           },
           creditCheck: creditOn,
+          run,
         });
       });
       onCommitted?.();

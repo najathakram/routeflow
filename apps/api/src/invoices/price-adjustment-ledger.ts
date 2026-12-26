@@ -1068,8 +1068,10 @@ export async function commitPriceAdjustment(args: {
   resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   /** C-2b: the credit check, resolved once off-tx; judges this invoice's raise under its lock (not a DRAFT's). */
   creditCheck?: CreditCheck;
+  /** W-3068: the tax a bulk run has put right so far. It is owed once written, but takes no room from the run's next raise. */
+  run?: { righted: number };
 }): Promise<void> {
-  const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
+  const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt, creditCheck } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
   const { subtotal, taxAmount, total } = totalsFromLines(
     updatedItems,
@@ -1081,8 +1083,12 @@ export async function commitPriceAdjustment(args: {
   const confirmedPaid = sumConfirmed(inv.payments);
   assertNotOverpaidByPriceChange(confirmedPaid, total, inv); // B1051: before ANY invoice or ledger write
   // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
-  if (inv.status !== InvoiceStatus.DRAFT)
-    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total, false, true, updatedItems);
+  if (creditCheck && inv.status !== InvoiceStatus.DRAFT) {
+    const { run = { righted: 0 } } = args;
+    const owed = total - run.righted;
+    await assertIssuedRaiseCredit(tx, inv, creditCheck, owed, false, true, updatedItems);
+    run.righted += total - (await creditTotalOf(tx, updatedItems, total));
+  }
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
   await tx.invoice.update({
     where: { id: inv.id },

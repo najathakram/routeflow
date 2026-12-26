@@ -38,11 +38,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { assertEditAuthoredPrices, editedIssueDate, loadEditCatalog } from "./invoice-edit-plan";
-import {
-  assertIssuedRaiseCredit,
-  creditLineOf,
-  issuedEditCreditCheck,
-} from "./invoice-credit-gate";
+import { assertIssuedRaiseCredit, creditLine, issuedEditCreditCheck } from "./invoice-credit-gate";
 import { issuedEditVerdict } from "./issued-edit-verdict";
 import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
@@ -438,7 +434,7 @@ async function wouldRefuseOf(
   try {
     const enabled = await issuedEditCreditCheck(creditDeps as any, "ISSUED");
     const { newTotal, lines } = a.change;
-    const written = lines?.map(creditLineOf);
+    const written = lines?.map(creditLine);
     await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, newTotal, true, false, written);
     return null;
   } catch (e) {
