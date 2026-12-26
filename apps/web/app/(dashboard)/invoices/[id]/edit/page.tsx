@@ -1004,7 +1004,10 @@ export default function EditInvoicePage() {
           invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
         description: it.description,
         price: Number(it.unitPrice),
-        stored: it.storedLine,
+        // a unit chosen here has no stored row yet: size it by that unit, never as a single
+        stored: it.unitFactor
+          ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
+          : it.storedLine,
         pack: it.unitsPerBox ?? 1,
         priceType: it.id ? it.priceType : undefined, // a swapped row is not the stored line
         moved: priceMoved(it),

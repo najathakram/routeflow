@@ -17,6 +17,24 @@ jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   useUpdateInvoice: () => ({ mutate: mockUpdate, mutateAsync: jest.fn(), isPending: false }),
   useVoidInvoice: () => ({ mutate: jest.fn(), isPending: false }),
+  useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+const mockPreview = jest.fn();
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: mockPreview, isPending: false }),
+}));
+/** Units on: every product is also sold by a Case of 12. */
+let mockUnits = false;
+jest.mock("@/lib/api/product-units", () => ({
+  useUnitsEnabled: () => mockUnits,
+  useUnitsFlag: () => ({ enabled: mockUnits, isLoading: false, isError: false }),
+  useProductUnits: () => ({
+    data: mockUnits
+      ? [{ id: "u-case", label: "Case", factorToBase: 12, price: 30, sortOrder: 0 }]
+      : undefined,
+    isLoading: false,
+    isError: false,
+  }),
 }));
 let mockPrices: Record<string, unknown>;
 jest.mock("@/lib/api/customers", () => ({
@@ -25,7 +43,17 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => mockPrices,
 }));
 jest.mock("@/lib/api/products", () => ({
-  useProductsByIds: () => ({ data: [] }),
+  useProductsByIds: (ids: string[]) => ({
+    data: mockUnits
+      ? ids.map((id) => ({
+          id,
+          name: id.slice(2),
+          pricePerUnit: 13,
+          parentProductId: "fam",
+          parent: { id: "fam", name: "Cola" },
+        }))
+      : [],
+  }),
   useProducts: () => ({ data: undefined }),
 }));
 let mockRight = true;
@@ -99,6 +127,8 @@ beforeEach(() => {
   mockUpdate.mockReset();
   mockPrices = { data: [], isLoading: false };
   mockRight = true;
+  mockUnits = false;
+  mockPreview.mockReset();
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -260,4 +290,82 @@ it("after Undo of a second change the cursor is on the sentence and Tab reaches 
   await waitFor(() => expect(screen.getByText("The other flavor is still $12.00.")).toHaveFocus());
   await user.tab();
   expect(screen.getByRole("button", { name: "Make it $11.00 too" })).toHaveFocus();
+});
+
+/** W-3151: the unit of a line on a sent sale can be changed; a price never crosses units. */
+describe("after a unit change on a sent sale", () => {
+  const each = (name: string) => ({
+    ...line(name),
+    qty: 4,
+    boxes: null,
+    pieces: null,
+    unitsPerBox: null,
+    product: { id: `p-${name}`, name, parentProductId: "fam", parent: { id: "fam", name: "Cola" } },
+  });
+  const sale = { status: "SENT", orderId: "o1", issuedEditOn: true, editAction: "EDIT" };
+  const openSale = async (...names: string[]) => {
+    mockUnits = true;
+    return open(names.map(each), sale);
+  };
+  const sellBy = (user: User, name: string, unit: string) =>
+    user.selectOptions(screen.getByRole("combobox", { name: `Sell ${name} by` }), unit);
+  const sent = async (user: User) => {
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    return mockPreview.mock.calls
+      .at(-1)![0]
+      .items.map((i: { unitLabel?: string; unitPrice: number }) => [
+        i.unitLabel || "",
+        i.unitPrice,
+      ]);
+  };
+
+  it("a Case price typed after the change goes to the other Case, never to a single", async () => {
+    const user = await openSale("Lime", "Mango", "Peach");
+    await sellBy(user, "Lime", "Case");
+    await sellBy(user, "Mango", "Case");
+    await type(user, 0, "28");
+    await tap(user, "Make it $28.00 too");
+    expect(await sent(user)).toEqual([
+      ["Case", 28],
+      ["Case", 28],
+      ["", 13],
+    ]);
+  });
+
+  it("a sibling changed to Case is neither offered nor changed", async () => {
+    const user = await openSale("Lime", "Mango", "Peach");
+    await sellBy(user, "Mango", "Case");
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    expect(await sent(user)).toEqual([
+      ["", 12],
+      ["Case", 30],
+      ["", 12],
+    ]);
+  });
+
+  it("a unit changed after a family price was taken offers its price to nobody", async () => {
+    const user = await openSale("Lime", "Mango");
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    await sellBy(user, "Lime", "Case");
+    expect(offer()).not.toBeInTheDocument();
+    expect(await sent(user)).toEqual([
+      ["Case", 30],
+      ["", 12],
+    ]);
+  });
+
+  it("Undo leaves a line that changed unit, even one whose Case price is the family price", async () => {
+    const user = await openSale("Lime", "Mango", "Peach");
+    await type(user, 0, "30");
+    await tap(user, "Make the other 2 $30.00");
+    await sellBy(user, "Mango", "Case");
+    await tap(user, /^Undo/);
+    expect(await sent(user)).toEqual([
+      ["", 30],
+      ["Case", 30],
+      ["", 13],
+    ]);
+  });
 });
