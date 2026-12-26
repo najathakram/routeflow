@@ -154,7 +154,7 @@ export function resolveLineItems(
 
 /**
  * W-3008: a count that names no line, of a product whose lines each count by themselves: it goes to the oldest line that can
- * still take all of it (`leftOn`, in the line's own unit), else over the lines, oldest first. What no line can take stays on
+ * still take all of it (`leftOn`, in the line's own unit), else over the lines in whole units, oldest first. The rest stays on
  * the last one, whose cap refuses it. Every other item is untouched, and so is a product with a line of unknown size
  * (SA-158: it is refused until a line is named).
  */
@@ -181,7 +181,7 @@ export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
     const holds = mine.find((l) => left(l) >= rest);
     const last = mine[mine.length - 1];
     return (holds ? [holds] : mine).flatMap((l) => {
-      const qty = l === holds || l === last ? rest : Math.min(rest, left(l));
+      const qty = l === holds || l === last ? rest : Math.min(rest, Math.floor(left(l) + 1e-9));
       rest -= qty;
       used.set(l.id!, (used.get(l.id!) ?? 0) + qty);
       return qty > 0 ? [{ ...item, orderItemId: l.id!, qty }] : [];
