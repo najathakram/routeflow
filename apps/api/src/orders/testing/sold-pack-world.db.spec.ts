@@ -173,7 +173,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       });
     const invoice = async () => (await invoices()).find((i) => i.status !== "VOID")!;
     const sum = (rows: any[], f: string) =>
-      Math.round(rows.reduce((s, r) => s + Number(r[f] ?? 0), 0) * 100) / 100;
+      Math.round(rows.reduce((s, r) => s + Number(r[f] ?? 0), 0) * 100) / 100 + 0; // no -0
 
     /** Order tax and total, then the live invoice's tax, total and state, then the state report's pieces and tax. */
     async function figures() {
