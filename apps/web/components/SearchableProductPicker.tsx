@@ -47,10 +47,10 @@ interface PickerProduct {
 interface SearchableProductPickerProps {
   value: string;
   /**
-   * `byCode` is sent only when Enter found the product by its exact code: true for a plain pick, "swap" when
-   * that lookup replaced the row Enter had picked at once.
+   * The third value is sent only when Enter found the product by its exact code: `true` for a plain pick, or
+   * the row an Enter had picked by name, when the code then took over from it (a swap).
    */
-  onChange: (productId: string, product?: PickerProduct, byCode?: boolean | "swap") => void;
+  onChange: (productId: string, product?: PickerProduct, code?: true | PickerProduct) => void;
   /** Static mode source list. Optional so pure-async call sites can omit it. */
   products?: PickerProduct[];
   /** Product IDs to hide (e.g., the products being moved into this picker's parent) */
@@ -253,8 +253,16 @@ export function SearchableProductPicker({
     setPreviewPos({ left, top });
   }, [open, preview, highlight, visibleProducts]);
 
-  const handleSelect = (p: PickerProduct, byCode?: boolean) => {
-    if (byCode) onChange(p.id, p, true);
+  const arrowedRows = React.useRef<PickerProduct[] | null>(null);
+  const lookup = React.useRef(0);
+  const [lookupNote, setLookupNote] = React.useState("");
+  const held = React.useRef(value);
+  held.current = value;
+
+  const handleSelect = (p: PickerProduct, from?: true | PickerProduct) => {
+    lookup.current++; // any pick ends a pending lookup
+    setLookupNote("");
+    if (from) onChange(p.id, p, from);
     else onChange(p.id, p);
     setSearch("");
     setOpen(false);
@@ -264,36 +272,34 @@ export function SearchableProductPicker({
   const unsettled = () =>
     !!asyncMode &&
     (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
-  const arrowedRows = React.useRef<PickerProduct[] | null>(null);
-  const lookup = React.useRef(0);
-  const [lookupNote, setLookupNote] = React.useState("");
-  // A late answer is dropped on Escape, a changed text or selection, or unmount. Leaving the field keeps it.
-  React.useEffect(() => () => void pickersGone++, []);
-  React.useEffect(() => {
-    setLookupNote("");
-    return () => void lookup.current++;
-  }, [search, value]);
+  React.useEffect(() => () => void (pickersGone++, lookup.current++), []);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
-  // Exact code first; only with none does the row that was on screen answer: by its name, or, on a
-  // settled list, as Enter always picked it there.
-  const pickByCode = async (code: string, row?: PickerProduct, settled?: boolean) => {
+  // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
+  // `fallback`: the row of a settled list, picked as Enter always did there when no exact code answers.
+  const pickByCode = async (code: string, named?: PickerProduct, fallback?: PickerProduct) => {
     const asked = ++lookup.current;
+    const expected = named ? named.id : value;
     setLookupNote("");
     const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
     if (asked !== lookup.current) return;
-    const named = row && displayProductName(row).toLowerCase().includes(code.trim().toLowerCase());
-    const exact = !!hit && !hit.notFound && !hit.ambiguous && !hit.archived;
+    const one = hit?.notFound || hit?.ambiguous || hit?.archived ? undefined : hit?.product;
     // Keyed rows stay with their picker (its own unmount drops the lookup); by position they may not.
     const here = keyedRows || gone === pickersGone;
-    const fits = (p?: PickerProduct) => here && !!p && !isFamilyProduct(p) && !excludeSet.has(p.id);
-    if (exact && fits(hit.product)) selectRef.current(hit.product!, true);
-    else if (settled && here && row) selectRef.current(row);
-    else if (!settled && !hit) setLookupNote(LOOKUP_FAILED);
-    else if (!settled && hit?.archived) setLookupNote(archivedMessage(hit.product));
-    else if (!settled && !exact && named && fits(row)) selectRef.current(row!);
+    const usable = here && !!one && !isFamilyProduct(one) && !excludeSet.has(one.id);
+    // `value` is still the line as it stood at Enter: its own code scanned again is a plain code pick.
+    const swaps = named && named.id !== one?.id;
+    if (held.current !== expected) return; // the line moved on: never write over it
+    if (usable && (swaps || !named || value === one!.id))
+      selectRef.current(one!, swaps ? named : true);
+    else if (named) {
+      if (!hit) setLookupNote(LOOKUP_FAILED);
+      else if (hit.archived) setLookupNote(archivedMessage(hit.product));
+    } else if (fallback && here) selectRef.current(fallback);
+    else if (!hit) setLookupNote(LOOKUP_FAILED);
+    else if (hit.archived) setLookupNote(archivedMessage(hit.product));
     else setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
@@ -330,7 +336,11 @@ export function SearchableProductPicker({
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
-      void pickByCode(search, visibleProducts[highlight], settled);
+      const row = visibleProducts[highlight];
+      const text = search.trim().toLowerCase();
+      const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
+      if (named) handleSelect(named);
+      void pickByCode(search, named, settled ? row : undefined);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
@@ -345,6 +355,8 @@ export function SearchableProductPicker({
       onChange={(e) => {
         arrowedRows.current = null;
         typing.current = e.target.value !== search;
+        lookup.current++;
+        setLookupNote("");
         setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
@@ -421,7 +433,14 @@ export function SearchableProductPicker({
         </p>
       )}
 
-      <AnchoredList anchorRef={containerRef} open={open} id={listId} maxHeight={288}>
+      {/* keyed by the note: it moves the field's lower edge, so the open list is placed again */}
+      <AnchoredList
+        key={lookupNote}
+        anchorRef={containerRef}
+        open={open}
+        id={listId}
+        maxHeight={288}
+      >
         {visibleProducts.length === 0 ? (
           <p className="px-3 py-2 text-xs text-navy/70">
             {search.trim() ? "No matches." : (emptyHint ?? "No products yet.")}

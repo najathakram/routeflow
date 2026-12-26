@@ -608,6 +608,8 @@ interface EditLineItemRow extends CaseRow {
   packTapped?: boolean;
   /** Screen-only: which row this is, whatever its position (a lookup can answer after rows moved). */
   key?: string;
+  /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
+  filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -741,33 +743,30 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              // byCode: the picker found the product by its exact code (a scan), not a pick.
-              onChange={(id, product, byCode) => {
-                if (!byCode || !product) {
-                  if (product) update(i, (r) => linePrefillFor(product, r));
-                  else update(i, { productId: "" });
-                  return;
+              onChange={(id, product, from) => {
+                if (!product) return update(i, { productId: "" });
+                const swapped = from && from !== true ? from : undefined;
+                if (from) {
+                  const own = document.querySelector<HTMLInputElement>(
+                    `[data-bill-line="${row.key}"] input`,
+                  );
+                  if (!own) return; // the line was removed
+                  // A scan goes back to the scan box, unless the person is typing somewhere else.
+                  scheduleScannerRefocus(scanInputRef, 50, {
+                    yieldFrom: [{ current: own }],
+                    preventScroll: true,
+                  });
+                  if (from === true) return addScanned(product as ProductOption, row.key);
                 }
-                const own = document.querySelector<HTMLInputElement>(
-                  `[data-bill-line="${row.key}"] input`,
-                );
-                if (!own) return; // the line was removed
-                // Back to the scan box, unless the person is typing somewhere else.
-                scheduleScannerRefocus(scanInputRef, 50, {
-                  yieldFrom: [{ current: own }],
-                  preventScroll: true,
-                });
-                if (byCode !== "swap") return addScanned(product as ProductOption, row.key);
-                // The lookup replaced the row Enter picked at once: never counted, only if still that pick.
+                // W-3265 swap: never counted, only over the row that Enter picked; what the first pick
+                // filled is judged anew, what was typed since stays.
                 update(i, (r) => {
-                  if (r.productId !== row.productId) return {};
-                  // The second product decides pieces per case; only a cost that is the person's own stays.
-                  const next = linePrefillFor(product, {});
-                  if (r.costTyped || r.orderCost) {
-                    delete next.unitCost;
-                    delete next.suspectCost;
-                  }
-                  return next;
+                  if (swapped && r.productId !== swapped.id) return {};
+                  const was = swapped && r.filled ? linePrefillFor(swapped, {}) : undefined;
+                  const fill = linePrefillFor(product, swapped ? { touched: !was } : r);
+                  if (was && r.unitCost !== was.unitCost) fill.unitCost = r.unitCost;
+                  if (was && r.packSize !== was.packSize) fill.packSize = r.packSize;
+                  return swapped ? fill : { ...fill, filled: !r.touched };
                 });
               }}
             />

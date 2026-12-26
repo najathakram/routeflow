@@ -269,24 +269,11 @@ it("a quick typist's Enter picks the row whose name holds the text, once no code
   expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
 });
 
-it("offline, a name is not enough: the text could be a code", async () => {
+it("offline, the pick by name stays and the line says the code was not checked", async () => {
   byBarcode = () => Promise.reject(new Error("offline"));
   await quickTypist();
-  expect(onChange).not.toHaveBeenCalled();
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
   expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't look up that code/);
-});
-
-it("an exact code wins over a row whose name holds it", async () => {
-  listRows = [{ ...OTHER, id: "p-mints", name: "Acme Mints 100s" }];
-  byBarcode = notFound;
-  scanRows = [{ ...SCANNED, id: "p-tape", name: "Acme Tape", sku: "100" }];
-  const { input } = await setup();
-  fireEvent.change(input, { target: { value: "100" } });
-  await act(async () => {
-    fireEvent.keyDown(input, { key: "Enter" });
-  });
-  await waitFor(() => expect(onChange).toHaveBeenCalled());
-  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-tape"]);
 });
 
 it("Enter after a failed lookup, with an empty list, looks up again", async () => {
@@ -350,7 +337,8 @@ it("only the saved supplier bill reads the third value; the other users ignore i
       if (f.isDirectory()) return readers(p);
       if (!/\.tsx$/.test(f.name) || /\.test\./.test(f.name)) return [];
       const src = fs.readFileSync(p, "utf8");
-      return src.includes("<SearchableProductPicker") && /\bbyCode\b/.test(src) ? [p] : [];
+      const third = /<SearchableProductPicker[^>]*?onChange=\{\(\s*\w+,\s*\w+,\s*\w+/;
+      return third.test(src) ? [p] : [];
     });
   const web = path.join(__dirname, "..");
   expect(
@@ -521,4 +509,95 @@ it("keyed lines: removing another line keeps the late answer for this one", asyn
   fireEvent.click(screen.getByRole("button", { name: "remove a" }));
   await act(async () => releases[0](SCANNED));
   expect(picked.mock.calls).toEqual([["b", "p-cola", SCANNED, true]]);
+});
+
+/** "100" takes the mints by name at once; the exact answer (the tape) is held. */
+async function mintsPicked() {
+  const releases = held();
+  listRows = [{ ...OTHER, id: "p-mints", name: "Acme Mints 100s" }, OTHER];
+  renderWithProviders(<Lines start={[EMPTY]} />);
+  act(() => lines()[0].focus());
+  await screen.findByRole("option", { name: /Mints/ });
+  await scan(lines()[0], "100");
+  expect(shown()).toEqual(["Acme Mints 100s"]);
+  return () => act(async () => releases[0]({ ...SCANNED, id: "p-tape", name: "Tape" }));
+}
+
+it("the exact code then swaps the line", async () => {
+  const answer = await mintsPicked();
+  await answer();
+  expect(shown()).toEqual(["Tape"]);
+});
+
+it.each([
+  ["cleared", async () => void fireEvent.click(screen.getByTitle("Clear selection")), ""],
+  [
+    "replaced by hand",
+    async () => {
+      act(() => lines()[0].blur());
+      act(() => lines()[0].focus());
+      fireEvent.mouseDown(
+        await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 }),
+      );
+    },
+    "Acme Apple",
+  ],
+])("a name pick that was %s is not swapped", async (_label, change, left) => {
+  const answer = await mintsPicked();
+  await change();
+  await answer();
+  expect(shown()).toEqual([left]);
+});
+
+it("nothing found after a name pick leaves it, with no note", async () => {
+  byBarcode = notFound;
+  await quickTypist();
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("the open list is placed again when the line under the field appears", async () => {
+  const rect = jest
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const bottom = this.querySelector('[role="alert"]') ? 160 : 130;
+      return { top: 100, bottom, left: 0, right: 200, width: 200, height: bottom - 100 } as DOMRect;
+    });
+  byBarcode = () => Promise.reject(new Error("offline"));
+  const { input } = await setup();
+  await scan(input);
+  await screen.findByRole("alert");
+  const list = document.querySelector<HTMLElement>("[data-anchored-list]")!;
+  expect(list.style.top).toBe("162px");
+  rect.mockRestore();
+});
+
+it("a hand pick in the same render as the late answer stays", async () => {
+  const answer = await mintsPicked();
+  act(() => lines()[0].blur());
+  act(() => lines()[0].focus());
+  const apple = await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 });
+  await act(async () => {
+    fireEvent.mouseDown(apple);
+    await answer();
+  });
+  expect(shown()).toEqual(["Acme Apple"]);
+});
+
+it("the line's own code, in its name and scanned again, is a plain code pick", async () => {
+  byBarcode = () => Promise.resolve({ data: { ...OTHER, name: "Acme Mints 100s" } });
+  listRows = [{ ...OTHER, name: "Acme Mints 100s" }];
+  renderWithProviders(
+    <SearchableProductPicker
+      async
+      value={OTHER.id}
+      selectedLabel="Acme Mints"
+      onChange={onChange}
+    />,
+  );
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.focus(input);
+  await screen.findByRole("option", { name: /Mints/ });
+  await scan(input, "100");
+  await waitFor(() => expect(onChange.mock.calls.map((c) => c[2])).toEqual([undefined, true]));
 });

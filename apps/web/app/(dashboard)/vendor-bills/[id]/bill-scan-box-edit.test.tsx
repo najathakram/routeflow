@@ -39,7 +39,8 @@ jest.mock("@/lib/api-client", () => ({
 // The line's own picker: `true` is the third value it sends for a scanned exact code.
 let mockScanned: { id: string; name: string; unit: string };
 /** The callback of a lookup still running: it answers after the person has moved on. */
-type Pick = (id: string, product: object, byCode?: boolean | "swap") => void;
+/** The third value: `true` for a code pick, or the product a late code swaps away from. */
+type Pick = (id: string, product: object, from?: true | object) => void;
 let mockHeld: Pick;
 jest.mock("@/components/SearchableProductPicker", () => ({
   SearchableProductPicker: ({
@@ -307,7 +308,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "field hold" })[line]);
   const drop = (line: number) =>
     fireEvent.click(screen.getAllByRole("button", { name: /remove line/i })[line]);
-  const answerLate = async (how: true | "swap" = true, p: { id: string; name: string } = BAG) => {
+  const answerLate = async (how: true | object = true, p: { id: string; name: string } = BAG) => {
     act(() => mockHeld(p.id, p, how));
     await settle();
   };
@@ -379,7 +380,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
       fireEvent.change(cost, { target: { value: typedCost } });
     }
     hold(1);
-    await answerLate("swap");
+    await answerLate(COLA);
   }
 
   it.each([
@@ -403,7 +404,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     await inField("pick", 1);
     type();
     hold(1);
-    await answerLate("swap", second);
+    await answerLate(first, second);
     return (await sent())[1];
   }
 
@@ -423,13 +424,13 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     expect(line).toMatchObject({ productId: "p5", packSize: 5, unitCost: 40 });
   });
 
-  it("a swap on a saved line drops the saved case size and keeps the saved cost", async () => {
+  it("a swap on a saved line keeps the saved cost and case size, as any re-pick does", async () => {
     await edit(CASE);
+    await inField("pick");
     hold(0);
-    await answerLate("swap");
+    await answerLate(COLA);
     const [line] = await sent();
-    expect(line).toMatchObject({ id: "i1", productId: "p1", qty: 2, unitCost: 40 });
-    expect(line.packSize).toBeUndefined();
+    expect(line).toMatchObject({ id: "i1", productId: "p1", qty: 2, unitCost: 40, packSize: 5 });
   });
 
   it("a product picked by hand in the same render as the swap stays", async () => {
@@ -438,7 +439,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     mockScanned = { id: "p9", name: "Acme Tea", unit: "piece" };
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "field pick" }));
-      mockHeld("p1", BAG, "swap");
+      mockHeld("p1", BAG, COLA);
     });
     await settle();
     expect(await sent()).toMatchObject([{ productId: "p9", qty: 2 }]);
