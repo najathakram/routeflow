@@ -674,6 +674,20 @@ describeDb("W-3068: the invoice doors", () => {
     },
   );
 
+  it.each([undefined, "credit-memo", "driver"] as const)(
+    "4 taxed packs of 12, now 24, billed after: all back, one more is 0.00, no question (%s)",
+    async (door) => {
+      const w = await worlds.world({ from: 12, to: 24, price: 36, reading: "piece" });
+      await w.generate(4);
+      await w.repack();
+      await w.deliver();
+      await w.send();
+      const pcs = (pieces: number) => ({ boxes: 0, pieces });
+      expect(await w.takeBack(pcs(48), door)).toEqual({ credit: 148.8, shelf: 48 });
+      expect(await w.takeBack(pcs(1), door)).toEqual({ credit: 0, shelf: 1 }); // asked for a reason
+    },
+  );
+
   // the added packs are a line of boxes; the singles' row stores no pack, as one billed before the change does
   it.each([[[98]], [[1, 97]]])(
     "4 singles, then 2 packs of 24 added at the door, the pack cleared, %j back: the bill, no question",

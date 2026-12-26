@@ -14,6 +14,7 @@
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { packHistoryOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -144,6 +145,7 @@ const GAP_ORDER_SELECT = {
           boxes: true,
           unitsPerBox: true,
           pieces: true,
+          updatedAt: true,
           product: { select: { unitsPerBox: true } },
         },
       },
@@ -228,11 +230,22 @@ export async function readNeverBilledGap(
     if (own && "size" in own) it.unitsPerBox = own.size;
   }
   const billedRows = [...live, ...dead];
-  // a stored 1 is a taxed line's own size, written after the change: master wrote today's pack there
+  // a taxed row stores its line's own size: master wrote the pack of that day there
+  const resized = live.filter((it) => {
+    const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
+    return it.unitsPerBox != null && own != null && "size" in own;
+  });
+  const history = await packHistoryOf(
+    tx,
+    resized.map((it) => it.productId),
+  );
+  const packThen = (it: any) => {
+    const changes = resized.includes(it) ? (history.get(it.productId) ?? []) : [];
+    const last = changes.filter((c) => c.at <= it.updatedAt).pop();
+    return Math.max(it.unitsPerBox, last?.to ?? 1);
+  };
   const stored = live.map((it) =>
-    it.unitsPerBox == null
-      ? null
-      : piecesOfRow(it.unitsPerBox === 1 ? { ...it, unitsPerBox: null } : it),
+    it.unitsPerBox == null ? null : piecesOfRow({ ...it, unitsPerBox: packThen(it) }),
   );
   await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
