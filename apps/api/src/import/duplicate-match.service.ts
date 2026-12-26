@@ -100,7 +100,7 @@ export function extractSupplierInvoiceNumber(notes: string | null | undefined): 
 /** An edit's own bill (W-2214), or the bills a person said a row is not (W-3087). */
 type ExcludedBills = string | string[] | null;
 const notExcluded = (ids: ExcludedBills) =>
-  ids ? { id: Array.isArray(ids) ? { notIn: ids } : { not: ids } } : {};
+  ids?.length ? { id: Array.isArray(ids) ? { notIn: ids } : { not: ids } } : {};
 
 /**
  * Secondary duplicate detection (spec §2). The external-id upsert
@@ -277,7 +277,9 @@ export class DuplicateMatchService {
       const hit = await this.findScan({
         ...notDiscarded,
         lineFingerprint: params.lineFingerprint,
-        ...(params.excludeBillIds ? { vendorBillId: { notIn: params.excludeBillIds } } : {}),
+        ...(params.excludeBillIds?.length
+          ? { vendorBillId: { notIn: params.excludeBillIds } }
+          : {}),
         ...this.supplierScope(params.supplierId ?? null, true),
       });
       if (hit) return this.toScanMatch(hit, "lines");

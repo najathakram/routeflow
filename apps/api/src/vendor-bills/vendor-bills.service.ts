@@ -573,7 +573,8 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  // `notDuplicateOf` is for internal callers only: bills a person said this one is not.
+  // `notDuplicateOf` is for batch import only: bills a person said this one is not. Passing it (even
+  // empty) also frees the row's key once the bill it made is deleted or voided.
   async create(
     dto: any,
     performedById?: string,
@@ -594,6 +595,9 @@ export class VendorBillsService {
       key: idempotencyKey,
       scope: "vendorBillCreate",
       body: dto,
+      stillThere:
+        notDuplicateOf &&
+        ((tx, id) => tx.vendorBill.count({ where: { id, status: { not: "VOID" } } })),
       conflict: {
         code: API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT,
         idField: "savedBillId",
@@ -1721,15 +1725,15 @@ export class VendorBillsService {
         tx,
         plan.flatMap((p) => (p.item.productId ? [p.item.productId] : [])),
       );
-      // B846 / SA-808: a regulated product whose bill month is already filed books at `now`, never
-      // back into the filed period (a re-receive would otherwise add Q' to a month that was filed on Q).
-      const stockDates =
-        bill.purchaseOrderId == null
       // Read after the lock. Ahead of now in this UTC month: book now. A later month stays (W-3087).
       const now = new Date();
       const dated = stockMoment ?? bill.billDate ?? now;
       const effectiveDate =
         dated > now && periodBucketOf(dated) === periodBucketOf(now) ? now : dated;
+      // B846 / SA-808: a regulated product whose bill month is already filed books at `now`, never
+      // back into the filed period (a re-receive would otherwise add Q' to a month that was filed on Q).
+      const stockDates =
+        bill.purchaseOrderId == null
           ? await documentStockDate(tx, {
               tenantId: this.prisma.getTenantId(),
               productIds: plan.flatMap((p) => (p.item.productId ? [p.item.productId] : [])),

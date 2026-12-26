@@ -255,7 +255,7 @@ describe("BatchImportService", () => {
         }),
         undefined,
         "batch-item:i1:",
-        undefined, // W-3087: the row's own key
+        [], // W-3087: the row's own key
       );
       // billDate must reflect the EXTRACTED invoice date, not "today".
       const billDateArg = vendorBills.create.mock.calls[0][0].billDate as Date;
@@ -343,7 +343,7 @@ describe("BatchImportService", () => {
         expect.objectContaining({ supplierInvoiceNumber: "VB-1" }),
         undefined,
         "batch-item:i1:",
-        undefined,
+        [],
       );
     });
 
