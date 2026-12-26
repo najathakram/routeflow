@@ -68,6 +68,7 @@ describe("Resolve Return on a walk-in sale (W-913)", () => {
       id: "ret-1",
       method: "EXTERNAL_REFUND",
       tender: "CASH",
+      expectedAmount: 24,
     });
   });
 });

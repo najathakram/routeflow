@@ -302,11 +302,13 @@ describe("ReturnsService.processRefund EXTERNAL_REFUND: paid-in-full, locked, te
       prisma.return.findMany.mockResolvedValue([{ orderId: "ord-1", refundAmount: 90 }]);
       const cash = [{ amount: 95, invoice: { orderId: "ord-1" } }];
       prisma.invoicePayment.findMany.mockResolvedValue(cash);
-      // W-3198: the cash left is shown first, and the next press pays it
+      // W-3198: no amount sent: refused, as ever; the page sends the cash left, and an older figure is asked again
       expect((await refund({ tender: "CASH" }).catch((e) => e)).getResponse()).toMatchObject({
-        code: "REFUND_AMOUNT_CHANGED",
-        amount: 5,
+        code: "REFUND_EXCEEDS_CASH_PAID",
+        maxCashRefund: 5,
       });
+      const older = await refund({ tender: "CASH", expectedAmount: 20 }).catch((e) => e);
+      expect(older.getResponse()).toMatchObject({ code: "REFUND_AMOUNT_CHANGED", amount: 5 });
       expect(prisma.return.updateMany).not.toHaveBeenCalled();
       await refund({ tender: "CASH", expectedAmount: 5 });
       expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({ refundAmount: 5 });

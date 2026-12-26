@@ -109,6 +109,8 @@ export interface Return {
    * `refundEstimateReason` on both GET /returns and GET /returns/:id.
    */
   refundEstimateReason?: string | null;
+  /** W-3198: what the sale can still give back in cash; staff reads of a received return only. */
+  cashLeft?: number | null;
 }
 
 interface PaginatedResponse<T> {
@@ -237,7 +239,7 @@ export interface ProcessRefundDto {
   method?: RefundMethod;
   /** SA-740r2: how a recorded refund (EXTERNAL_REFUND) was paid out. Optional; never sent with store credit (the server 400s). */
   tender?: InlineRefundTender;
-  /** W-3198: the amount a 409 REFUND_AMOUNT_CHANGED answered with, once the person has seen it. */
+  /** W-3198: the amount the person sees; another one is answered with 409 REFUND_AMOUNT_CHANGED and the new amount. */
   expectedAmount?: number;
 }
 
@@ -254,8 +256,8 @@ export function useProcessRefund() {
       apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data),
     // SA-750r3: the return page answers every refusal itself (resolveReturnErrorText): no second toast over it.
     meta: { localErrorToast: true },
-    // W-3008: refused as already settled, or the answer was lost: show the return as it is now
-    onError: () => void qc.invalidateQueries({ queryKey: ["returns"] }),
+    // W-3008: refused as already settled, or the answer was lost: show the return as it is now (W-3198: before the page answers)
+    onError: () => qc.invalidateQueries({ queryKey: ["returns"] }),
     onSuccess: (res, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });

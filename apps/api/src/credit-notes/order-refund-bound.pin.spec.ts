@@ -39,8 +39,7 @@ describe("SA-1091 (RR-12): each value-giver calls the one order-wide bound", () 
     expect(read1).toBeLessThan(body.indexOf("refundClaimWhere(id)"));
     const basis = bodyOf(text, /private async externalRefundBasis\(/);
     expect(basis).toMatch(/this\.cutToRoom\([^;]*, db\)/);
-    expect(bodyOf(text, /private async cutToRoom\(/)).toMatch(/this\.roomOverInvoices\(.*, db\)/);
-    expect(bodyOf(text, /private async roomOverInvoices\(/)).toContain("loadOrderRefundRoom(db, ");
+    expect(bodyOf(text, /private async cutToRoom\(/)).toContain("loadOrderRefundRoom(db, ");
   });
 
   it("the inline return reads it for every source order of its chunks (quote, refund and store credit)", () => {

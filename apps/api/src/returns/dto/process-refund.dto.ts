@@ -23,7 +23,7 @@ export class ProcessRefundDto {
   @IsIn(REFUND_TENDERS)
   tender?: RefundTender;
 
-  /** W-3198: the amount the person confirmed after a 409 REFUND_AMOUNT_CHANGED. A different figure is answered with that 409. */
+  /** W-3198: the amount the person was shown. A different figure is answered with 409 REFUND_AMOUNT_CHANGED. */
   @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) expectedAmount?: number;
 
   /**

@@ -604,26 +604,20 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
       creditNoteId: "cn-53c",
     });
     creditNotesCreate.mockResolvedValue({ id: "cn-53c", creditNoteNumber: "CN-2026-0055" });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 90 } });
+    prisma.invoice.findMany.mockResolvedValue([
+      { id: "inv-1", total: 50, items: [] },
+      { id: "inv-2", total: 50, items: [] },
+    ]);
+    prisma.creditNote.findMany.mockResolvedValue([{ id: "cn-0", amount: 90 }]);
 
     await service.processRefund("ret-53c");
     expect(creditNotesCreate.mock.calls.map(([dto]) => dto.amount)).toEqual([10]);
-    // The cap must come from a HEADROOM computation, not from a blanket "2+ invoices
-    // are unsupported" bail-out: the sibling case above (same shape, aggregate _sum 0)
-    // mints against inv-2, so the aggregate is what discriminates the two. (The exact
-    // where-clause of the headroom query is not pinned here — the ruling does not fix
-    // its scope — only that it is consulted.)
-    expect(prisma.creditNote.aggregate).toHaveBeenCalled();
-    // …except for one thing the ruling DOES fix: the credited side is scoped by the
-    // ORDER, not by invoice id alone. An unsourced credit note (invoiceId null) linked
-    // through OrderCreditNote must still reduce the headroom, or a later refund on the
-    // same order sees inflated room and passes a check that should have refused.
-    expect(prisma.creditNote.aggregate.mock.calls[0][0].where).toMatchObject({
-      status: { not: "VOID" },
-      OR: expect.arrayContaining([
-        expect.objectContaining({ orderLinks: { some: { orderId: "ord-53c" } } }),
-      ]),
-    });
+    // The cap is the one order-wide room (loadOrderRefundRoom), read by the ORDER, not by the return's own invoices. W-3198: a
+    // memo that is only put on the order (OrderCreditNote) is the customer's own and takes nothing off; a refund memo of
+    // this order that hangs on no invoice still counts there (loadUnlinkedRefundReturns).
+    expect(prisma.invoice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ orderId: "ord-53c" }) }),
+    );
   });
 
   it("R-M2 (SA-1051, was REG-B53 'the LATEST invoice's own room'): a refund the fill takes from the OLDER, larger invoice is minted there, not refused for the newer invoice's room", async () => {
@@ -718,7 +712,11 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
       },
     });
     prisma.return.updateMany.mockResolvedValue({ count: 1 });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 600 } });
+    prisma.invoice.findMany.mockResolvedValue([
+      { id: "inv-a", total: 900, items: [] },
+      { id: "inv-b", total: 600, items: [] },
+    ]);
+    prisma.creditNote.findMany.mockResolvedValue([{ id: "cn-0", amount: 600 }]);
     creditNotesCreate.mockResolvedValue({ id: "cn-53h", creditNoteNumber: "CN-2026-0059" });
 
     await service.processRefund("ret-53h");
@@ -759,7 +757,8 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
       },
     });
     prisma.return.updateMany.mockResolvedValue({ count: 1 });
-    prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 70 } });
+    prisma.invoice.findMany.mockResolvedValue([{ id: "inv-only", total: 100 }]);
+    prisma.creditNote.findMany.mockResolvedValue([{ id: "cn-0", amount: 70 }]);
     creditNotesCreate.mockResolvedValue({ id: "cn-53g", creditNoteNumber: "CN-2026-0060" });
 
     // W-3198: cut to the room, no longer refused; one memo without lines, as create() caps on the invoice
@@ -1102,7 +1101,7 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
 
     // A list read issues NO per-row money query: the headroom aggregate belongs to the
     // mint path only (the web KPI fetches this list with limit 500).
-    expect(prisma.creditNote.aggregate).not.toHaveBeenCalled();
+    expect(prisma.invoice.findMany).not.toHaveBeenCalled();
 
     // The invoice graph is fetched only to price the rows — it must never cross the
     // wire (GET /returns is readable by DRIVER and CUSTOMER roles).
@@ -1232,11 +1231,9 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
       customer: { id: "cust-1", businessName: "Acme Co" },
     });
 
-    prisma.creditNote.aggregate.mockClear(); // W-3198: the billed one above read its room
     const voided: any = await service.findOne("ret-75e");
     expect(voided.refundEstimate).toBe(0);
     expect(voided.refundEstimateReason).toBe("NOTHING_CREDITABLE");
-    expect(prisma.creditNote.aggregate).not.toHaveBeenCalled();
   });
 
   it("a CUSTOMER with no Customer row sees an empty list, never the tenant-wide one", async () => {

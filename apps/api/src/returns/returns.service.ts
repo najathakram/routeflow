@@ -75,7 +75,7 @@ import {
   refundSourcesRefusal,
   resolveRefundInvoiceIds,
 } from "./inline-return-refund";
-import { assertCashRefundWithinCap } from "./cash-refund-cap";
+import { assertCashRefundWithinCap, cashLeftOfSales } from "./cash-refund-cap";
 import {
   NOTHING_CREDITABLE_MESSAGE,
   REFUND_LOCK_TIMEOUT_MS,
@@ -1380,7 +1380,7 @@ export class ReturnsService {
         effectiveSplit = splitOfItems(itemised);
       }
     }
-    const fits = await this.cutToRoom(effectiveSplit, order, creditable, db);
+    const fits = await this.cutToRoom(effectiveSplit, order, db);
     // cut: one memo without lines, which counts the goods and gives what is left
     if (fits !== effectiveSplit) refundItems = undefined;
 
@@ -1438,31 +1438,10 @@ export class ReturnsService {
    * W-3198: an amount RouteFlow worked out is cut to what the order's invoices can still give back (0.00 when nothing is left),
    * never refused. The estimate, the store credit and the recorded refund all read it; `split` itself comes back when it fits.
    */
-  private async cutToRoom(split: RefundSplit, order: any, creditable: any[], db: any) {
-    if (creditable.length === 0) return split;
-    const room = Math.max(0, await this.roomOverInvoices(order, creditable, db));
-    return splitTotal(split) > room + 0.001 ? scaleFrozenSplit(split, room) : split;
-  }
-
-  /** What 2+ invoices of one order can still give back together: their total less every credit and refund on them. */
-  private async roomOverInvoices(order: any, creditable: any[], db: any): Promise<number> {
-    const billed = creditable.reduce((sum: number, inv: any) => sum + Number(inv.total ?? 0), 0);
-    // Scope the credited side by the ORDER, not just by invoice id: an unsourced
-    // credit note (invoiceId null — exactly what the pre-fix code minted for a
-    // 2+-invoice order) is linked to the order through OrderCreditNote, and must
-    // still reduce the headroom.
-    const creditedScope: any[] = [{ invoiceId: { in: creditable.map((inv: any) => inv.id) } }];
-    if (order?.id) creditedScope.push({ orderLinks: { some: { orderId: order.id } } });
-    const agg = await db.creditNote.aggregate({
-      where: {
-        status: { not: "VOID" },
-        OR: creditedScope,
-      },
-      _sum: { amount: true },
-    });
-    const alreadyCredited = Number((agg as any)?._sum?.amount ?? 0);
+  private async cutToRoom(split: RefundSplit, order: any, db: any) {
     const given = await loadOrderRefundRoom(db, { orderId: order?.id });
-    return roundMoney(Math.min(billed - alreadyCredited, given?.room ?? Infinity));
+    if (!given || splitTotal(split) <= given.room + 0.001) return split;
+    return scaleFrozenSplit(split, Math.max(0, given.room));
   }
 
   /**
@@ -1586,7 +1565,7 @@ export class ReturnsService {
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
     // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
     if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
-    const split = await this.cutToRoom(priced.split, order, priced.creditable, db);
+    const split = await this.cutToRoom(priced.split, order, db);
     const cut = { ...priced, split, amount: splitTotal(split) };
     return neverDelivered.length > 0 ? { ...cut, unbilledItems: neverDelivered } : cut;
   }
@@ -2154,7 +2133,6 @@ export class ReturnsService {
           if (!locked) throw new NotFoundException("Return not found");
           const basis = await this.basisUnderLock(method, locked, tx, firstBasis);
           let refundAmount = roundMoney(basis.amount);
-          let cashLeft: number | undefined;
 
           if (external) {
             const state = await loadInvoiceRefundState(tx, resolved);
@@ -2164,13 +2142,14 @@ export class ReturnsService {
             if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
             if (orderId) {
-              cashLeft = await assertCashRefundWithinCap(tx, {
+              const cashLeft = await assertCashRefundWithinCap(tx, {
                 returnId: id,
                 tender,
                 counterOrder: registerKey != null,
                 perOrder: new Map([[orderId, refundAmount]]),
-                offerLeft: true,
+                offerLeft: expectedAmount != null,
               });
+              refundAmount = cashLeft ?? refundAmount;
             }
             // A WRITE, not just a lock: a lump credit note's Serializable transaction took its snapshot before it waited on these
             // invoices, and only a new row version makes it re-read (40001, then its bounded retry) and see this refund.
@@ -2178,9 +2157,8 @@ export class ReturnsService {
               await tx.$executeRaw`UPDATE "Invoice" SET "updatedAt" = now() WHERE id IN (${Prisma.join(resolved.invoiceIds)}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId})`;
           }
 
-          // W-3198: less cash is left than the goods were billed: the person sees that amount before it is handed over
-          refundAmount = cashLeft ?? refundAmount;
-          if ((expectedAmount ?? cashLeft) != null && expectedAmount !== refundAmount)
+          // W-3198: not the amount the person saw (a credit memo or a refund came in between): they see the new one first
+          if (expectedAmount != null && expectedAmount !== refundAmount)
             throw new ConflictException({
               code: API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
               message: "The refund amount changed. Review the new amount and confirm again.",
@@ -2631,7 +2609,7 @@ export class ReturnsService {
       ({ amount: refundEstimate, refusal } = priced);
       if (ret.status !== "REFUNDED")
         refundEstimate = splitTotal(
-          await this.cutToRoom(priced.split, ret.order, priced.creditable, this.prisma.forTenant()),
+          await this.cutToRoom(priced.split, ret.order, this.prisma.forTenant()),
         ); // what the refund pays
     }
 
@@ -2649,6 +2627,13 @@ export class ReturnsService {
       ...(viewer?.role === "CUSTOMER"
         ? {}
         : {
+            // W-3198: what the sale can still give back in cash, for the window that settles this return
+            cashLeft:
+              ret.kind !== "INLINE" && ret.status === "RECEIVED" && ret.orderId
+                ? (await cashLeftOfSales(this.prisma.forTenant(), [ret.orderId], id)).get(
+                    ret.orderId,
+                  )
+                : null,
             refundedBy: await this.refundActorName(
               this.prisma.forTenant(),
               ret,

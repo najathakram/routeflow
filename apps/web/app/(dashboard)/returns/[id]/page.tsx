@@ -116,6 +116,7 @@ function ResolveReturnModal({
   isPending,
   refundEstimate,
   refundEstimateReason,
+  cashLeft,
   tenderRequired = false,
   walkIn = false,
 }: {
@@ -125,20 +126,22 @@ function ResolveReturnModal({
   /** SA-740r2: a COUNTER order's recorded refund must say how it was paid (the cash cap treats none as cash). */
   tenderRequired?: boolean;
   onClose: () => void;
-  /** W-3198: `onCashLeft` gets the amount when less cash is left; the next press sends it back as `expectedAmount`. */
+  /** W-3198: the press sends the amount shown; `onChanged` gets the server's amount when that is no longer right. */
   onConfirm: (
     choice: { method: RefundMethod; tender?: InlineRefundTender; expectedAmount?: number },
-    onCashLeft: (amount: number) => void,
+    onChanged: (amount: number) => void,
   ) => void;
   isPending: boolean;
   refundEstimate?: number | null;
   refundEstimateReason?: string | null;
+  /** W-3198: what the sale can still give back in cash. */
+  cashLeft?: number | null;
 }) {
   const defaultMethod: RefundMethod = walkIn ? "EXTERNAL_REFUND" : "CREDIT_NOTE";
   const [method, setMethod] = React.useState<RefundMethod>(defaultMethod);
   // SA-740r2: optional ("" = not recorded). Only meaningful for the refund option; reset whenever the modal opens.
   const [tender, setTender] = React.useState<InlineRefundTender | "">("");
-  const [cashLeft, setCashLeft] = React.useState<number>();
+  const [changedTo, setChangedTo] = React.useState<number>();
 
   React.useEffect(() => {
     if (isOpen) {
@@ -146,8 +149,14 @@ function ResolveReturnModal({
       setTender("");
     }
   }, [isOpen, defaultMethod]);
-  React.useEffect(() => setCashLeft(undefined), [isOpen, method, tender]); // it was the amount for that choice only
+  React.useEffect(() => setChangedTo(undefined), [isOpen, method, tender]); // it was the amount for that choice only
 
+  const inCash = method === "EXTERNAL_REFUND" && tender === "CASH";
+  // no cash left at all: the full amount is sent, and the server says why it can't go back in cash
+  const amount =
+    changedTo ??
+    (inCash && cashLeft && refundEstimate ? Math.min(cashLeft, refundEstimate) : refundEstimate);
+  const lessCash = inCash && !!amount && amount === cashLeft && amount < (refundEstimate ?? 0);
   const amountLabel = fmtMoney(refundEstimate);
   // The server reports 0 WITH a reason when the basis is not creditable (nothing
   // billed / no headroom left). Showing it here is the difference between a genuine
@@ -173,15 +182,19 @@ function ResolveReturnModal({
                   method,
                   // SA-740r2: a tender rides only with a recorded refund, and only when the clerk chose one
                   ...(method === "EXTERNAL_REFUND" && tender ? { tender } : {}),
-                  ...(cashLeft != null ? { expectedAmount: cashLeft } : {}),
+                  ...(amount != null ? { expectedAmount: amount } : {}),
                 },
-                setCashLeft,
+                setChangedTo,
               )
             }
             loading={isPending}
             disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender}
           >
-            {cashLeft != null ? `Refund ${fmtMoney(cashLeft)} in cash` : "Resolve Return"}
+            {lessCash
+              ? `Refund ${fmtMoney(amount)} in cash`
+              : changedTo != null
+                ? `${method === "CREDIT_NOTE" ? "Credit" : "Refund"} ${fmtMoney(changedTo)}`
+                : "Resolve Return"}
           </Button>
         </>
       }
@@ -220,8 +233,8 @@ function ResolveReturnModal({
               Refund (cash / card / check)
             </span>
             <span className="block text-xs text-navy/70">
-              Records that {cashLeft != null ? fmtMoney(cashLeft) : amountLabel} was returned to the
-              customer. Nothing is minted.
+              Records that {lessCash ? fmtMoney(amount) : amountLabel} was returned to the customer.
+              Nothing is minted.
             </span>
           </span>
         </label>
@@ -239,8 +252,9 @@ function ResolveReturnModal({
           />
         )}
         <p role="status" className="text-sm text-navy empty:sr-only">
-          {cashLeft != null &&
-            `Only ${fmtMoney(cashLeft)} in cash is left to give back on this sale. For the full ${amountLabel}, refund by card or check.`}
+          {changedTo != null && `The amount changed. It is now ${fmtMoney(changedTo)}. `}
+          {lessCash &&
+            `Only ${fmtMoney(amount)} in cash is left to give back on this sale. For the full ${amountLabel}, refund by card or check.`}
         </p>
       </div>
     </Modal>
@@ -577,7 +591,7 @@ export default function ReturnDetailPage() {
 
   const handleResolveReturn: React.ComponentProps<typeof ResolveReturnModal>["onConfirm"] = (
     choice,
-    onCashLeft,
+    onChanged,
   ) => {
     processRefund.mutate(
       { id: ret.id, ...choice },
@@ -590,7 +604,7 @@ export default function ReturnDetailPage() {
         // invoices, or a named invoice is out of room); retrying never clears those, so each such code has fixed copy.
         onError: (err: unknown) => {
           const said = refundAmountChangedTo(err);
-          if (said != null) return onCashLeft(said);
+          if (said != null) return onChanged(said);
           toast({
             title: "Failed to resolve return",
             description: resolveReturnErrorText(err),
@@ -915,6 +929,7 @@ export default function ReturnDetailPage() {
         isPending={processRefund.isPending}
         refundEstimate={ret.refundEstimate}
         refundEstimateReason={ret.refundEstimateReason}
+        cashLeft={ret.cashLeft}
         tenderRequired={ret.order?.counterSale === true}
         walkIn={ret.customer?.isWalkIn === true}
       />

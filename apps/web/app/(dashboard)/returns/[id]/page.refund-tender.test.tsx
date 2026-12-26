@@ -34,13 +34,15 @@ const received = {
   kind: "STANDARD",
   status: "RECEIVED",
   refundEstimate: 24,
+  cashLeft: 99,
   createdAt: "2026-09-01T00:00:00.000Z",
   updatedAt: "2026-09-01T00:00:00.000Z",
 } as unknown as Return;
 
-async function openResolve(counterSale = false) {
+async function openResolve(counterSale = false, now: Partial<Return> = {}) {
   mockReturn = {
     ...received,
+    ...now,
     order: { id: "o1", orderNumber: "ORD-1", counterSale },
   } as unknown as Return;
   renderWithProviders(<ReturnDetailPage />);
@@ -74,6 +76,7 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
       id: "ret-1",
       method: "EXTERNAL_REFUND",
       tender: "CARD",
+      expectedAmount: 24,
     });
   });
 
@@ -81,7 +84,11 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
     const dialog = await openResolve();
     fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Resolve Return" }));
-    expect(processMutate.mock.calls[0][0]).toEqual({ id: "ret-1", method: "EXTERNAL_REFUND" });
+    expect(processMutate.mock.calls[0][0]).toEqual({
+      id: "ret-1",
+      method: "EXTERNAL_REFUND",
+      expectedAmount: 24,
+    });
   });
 
   it("store credit never sends a tender, even after one was picked and the option switched back", async () => {
@@ -90,7 +97,11 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
     fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: "CHECK" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: /store credit/i }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Resolve Return" }));
-    expect(processMutate.mock.calls[0][0]).toEqual({ id: "ret-1", method: "CREDIT_NOTE" });
+    expect(processMutate.mock.calls[0][0]).toEqual({
+      id: "ret-1",
+      method: "CREDIT_NOTE",
+      expectedAmount: 24,
+    });
   });
 });
 
@@ -110,6 +121,7 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
       id: "ret-1",
       method: "EXTERNAL_REFUND",
       tender: "CARD",
+      expectedAmount: 24,
     });
   });
 
@@ -126,54 +138,63 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
   });
 });
 
-describe("W-3198: less cash is left than the return is worth", () => {
+describe("W-3198: the press sends the amount the window shows", () => {
   const press = (dialog: HTMLElement, name: string) =>
     fireEvent.click(within(dialog).getByRole("button", { name }));
-  const answer = (amount: number) =>
-    act(() =>
-      processMutate.mock.lastCall[1].onError({
-        response: { status: 409, data: { code: "REFUND_AMOUNT_CHANGED", amount } },
-      }),
-    );
-  async function askedInCash() {
-    const dialog = await openResolve();
+  const by = (dialog: HTMLElement, tender: string) => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
-    fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: "CASH" } });
-    press(dialog, "Resolve Return");
-    return dialog;
-  }
+    fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: tender } });
+  };
+  const sent = () => processMutate.mock.lastCall[0];
 
-  it("says the amount in the status line and on the button; the next press sends it", async () => {
-    const dialog = await askedInCash();
+  it("less cash is left: the line and the button say it before the first press", async () => {
+    const dialog = await openResolve(false, { cashLeft: 1.38 });
     const status = within(dialog).getByRole("status");
-    expect(status).toBeEmptyDOMElement(); // there before the answer, so a screen reader hears the change
-    answer(1.38);
+    expect(status).toBeEmptyDOMElement(); // there before the choice, so a screen reader hears the change
+    by(dialog, "CASH");
     expect(status).toHaveTextContent(
       "Only $1.38 in cash is left to give back on this sale. For the full $24.00, refund by card or check.",
     );
-    expect(screen.queryByText("Failed to resolve return")).toBeNull();
     press(dialog, "Refund $1.38 in cash");
-    expect(processMutate.mock.lastCall[0]).toEqual({
-      id: "ret-1",
-      method: "EXTERNAL_REFUND",
-      tender: "CASH",
-      expectedAmount: 1.38,
-    });
+    expect(sent()).toMatchObject({ tender: "CASH", expectedAmount: 1.38 });
+    by(dialog, "CARD");
+    expect(status).toBeEmptyDOMElement();
+    press(dialog, "Resolve Return");
+    expect(sent()).toMatchObject({ tender: "CARD", expectedAmount: 24 });
   });
 
-  it("another way to refund drops that amount; none left reads as 0.00", async () => {
-    const dialog = await askedInCash();
-    answer(0);
-    expect(within(dialog).getByRole("button", { name: "Refund $0.00 in cash" })).toBeEnabled();
-    fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: "CARD" } });
+  it.each([24, 0])("%d in cash left: nothing is offered, all of it is sent", async (cashLeft) => {
+    const dialog = await openResolve(false, { cashLeft });
+    by(dialog, "CASH");
     expect(within(dialog).getByRole("status")).toBeEmptyDOMElement();
     press(dialog, "Resolve Return");
-    expect(processMutate.mock.lastCall[0]).toEqual({
-      id: "ret-1",
-      method: "EXTERNAL_REFUND",
-      tender: "CARD",
-    });
+    expect(sent()).toMatchObject({ tender: "CASH", expectedAmount: 24 });
   });
+
+  it.each([
+    ["CASH", "Refund $0.20"],
+    ["CARD", "Refund $0.20"],
+    [undefined, "Credit $0.20"],
+  ])(
+    "a credit memo came in between (%s): the new amount is said, then sent",
+    async (tender, name) => {
+      const dialog = await openResolve();
+      if (tender) by(dialog, tender);
+      press(dialog, "Resolve Return");
+      act(() => {
+        mockReturn = { ...mockReturn!, refundEstimate: 0.2 }; // read again before the page answers
+        processMutate.mock.lastCall[1].onError({
+          response: { status: 409, data: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 } },
+        });
+      });
+      expect(within(dialog).getByRole("status")).toHaveTextContent(
+        /^The amount changed\. It is now \$0\.20\.$/,
+      );
+      expect(screen.queryByText("Failed to resolve return")).toBeNull();
+      press(dialog, name);
+      expect(sent()).toMatchObject({ expectedAmount: 0.2 });
+    },
+  );
 });
 
 // REG-B1: the return actions are staff-only on the web, so these suites run as an operator.

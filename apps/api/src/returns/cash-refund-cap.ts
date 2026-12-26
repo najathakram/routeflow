@@ -67,9 +67,65 @@ export function refundAmountsBySale(
   return bySale;
 }
 
+/** What each sale can still give back in cash: the cash applied to it less the cash refunded on it, never below 0. */
+export async function cashLeftOfSales(
+  tx: any,
+  orderIds: string[],
+  /** the refund being made: its row is never an "earlier" refund */
+  returnId: string,
+): Promise<Map<string, number>> {
+  const [payments, earlierInline, earlierStandard]: [any[], any[], any[]] = await Promise.all([
+    tx.invoicePayment.findMany({
+      where: {
+        method: "CASH",
+        status: "PAID",
+        invoice: { orderId: { in: orderIds }, status: { notIn: DEAD_INVOICE_STATUSES } },
+      },
+      select: { amount: true, invoice: { select: { orderId: true } } },
+    }),
+    tx.returnItem.findMany({
+      where: {
+        sourceOrderId: { in: orderIds },
+        return: {
+          kind: "INLINE",
+          status: "REFUNDED",
+          refundMethod: EXTERNAL_REFUND_METHOD,
+          id: { not: returnId },
+          OR: [{ refundTender: null }, { refundTender: "CASH" }],
+        },
+      },
+      select: { sourceOrderId: true, subtotal: true, taxAmount: true, categoryTax: true },
+    }),
+    tx.return.findMany({
+      where: {
+        orderId: { in: orderIds },
+        kind: "STANDARD",
+        status: "REFUNDED",
+        refundMethod: EXTERNAL_REFUND_METHOD,
+        id: { not: returnId },
+        OR: [{ refundTender: null }, { refundTender: "CASH" }],
+      },
+      select: { orderId: true, refundAmount: true },
+    }),
+  ]);
+
+  const cashPaid = new Map<string, number>();
+  for (const p of payments) {
+    const orderId = p.invoice?.orderId;
+    if (orderId) cashPaid.set(orderId, roundMoney((cashPaid.get(orderId) ?? 0) + num(p.amount)));
+  }
+  const refunded = amountsBySourceOrder(earlierInline);
+  for (const r of earlierStandard) {
+    refunded.set(r.orderId, roundMoney((refunded.get(r.orderId) ?? 0) + num(r.refundAmount)));
+  }
+
+  const left = (id: string) => roundMoney((cashPaid.get(id) ?? 0) - (refunded.get(id) ?? 0));
+  return new Map(orderIds.map((id) => [id, Math.max(0, left(id))]));
+}
+
 /**
  * Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender.
- * W-3198: with `offerLeft`, a sale that already gave cash back answers with the cash left instead (the caller shows it first).
+ * W-3198: with `offerLeft` (the person saw an amount) a sale with some cash left answers with that instead.
  */
 export async function assertCashRefundWithinCap(
   tx: any,
@@ -92,59 +148,12 @@ export async function assertCashRefundWithinCap(
   const orderIds = [...input.perOrder.keys()].sort();
   if (orderIds.length === 0) return;
 
-  const [payments, earlierInline, earlierStandard]: [any[], any[], any[]] = await Promise.all([
-    tx.invoicePayment.findMany({
-      where: {
-        method: "CASH",
-        status: "PAID",
-        invoice: { orderId: { in: orderIds }, status: { notIn: DEAD_INVOICE_STATUSES } },
-      },
-      select: { amount: true, invoice: { select: { orderId: true } } },
-    }),
-    tx.returnItem.findMany({
-      where: {
-        sourceOrderId: { in: orderIds },
-        return: {
-          kind: "INLINE",
-          status: "REFUNDED",
-          refundMethod: EXTERNAL_REFUND_METHOD,
-          id: { not: input.returnId },
-          OR: [{ refundTender: null }, { refundTender: "CASH" }],
-        },
-      },
-      select: { sourceOrderId: true, subtotal: true, taxAmount: true, categoryTax: true },
-    }),
-    tx.return.findMany({
-      where: {
-        orderId: { in: orderIds },
-        kind: "STANDARD",
-        status: "REFUNDED",
-        refundMethod: EXTERNAL_REFUND_METHOD,
-        id: { not: input.returnId },
-        OR: [{ refundTender: null }, { refundTender: "CASH" }],
-      },
-      select: { orderId: true, refundAmount: true },
-    }),
-  ]);
-
-  const cashPaid = new Map<string, number>();
-  for (const p of payments) {
-    const orderId = p.invoice?.orderId;
-    if (orderId) cashPaid.set(orderId, roundMoney((cashPaid.get(orderId) ?? 0) + num(p.amount)));
-  }
-  const refunded = amountsBySourceOrder(earlierInline);
-  for (const r of earlierStandard) {
-    refunded.set(r.orderId, roundMoney((refunded.get(r.orderId) ?? 0) + num(r.refundAmount)));
-  }
-
+  const left = await cashLeftOfSales(tx, orderIds, input.returnId);
   for (const orderId of orderIds) {
     const requested = roundMoney(input.perOrder.get(orderId) ?? 0);
-    const room = Math.max(
-      0,
-      roundMoney((cashPaid.get(orderId) ?? 0) - (refunded.get(orderId) ?? 0)),
-    );
+    const room = left.get(orderId) ?? 0;
     if (requested > room + 0.001) {
-      if (input.offerLeft && (refunded.get(orderId) ?? 0) > 0) return room;
+      if (input.offerLeft && room > 0) return room;
       throw new ConflictException({
         code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
         message:
