@@ -82,8 +82,10 @@ export function RecordSupplierPaymentModal({
     return sortForAllocation(rows).map((r) => r.bill);
   }, [billsData]);
 
-  // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays editable below. Only a total the
-  // person changes replans it: bills re-read under the same total keep the split, with new amounts due.
+  // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays editable below. A split nobody has
+  // edited or sent is planned again when the bills change. An edited or sent one stays, with new amounts
+  // due, until the person changes the total.
+  const touched = React.useRef(false);
   const plannedTotal = React.useRef<string | null>(null);
   // eligibleBills is a new array on every new answer: the effect goes by what is open and owed.
   const openKey = eligibleBills.map((b) => `${b.id}:${roundOwed(b)}`).join();
@@ -95,7 +97,7 @@ export function RecordSupplierPaymentModal({
       amountDue: roundOwed(b),
       amount,
     });
-    if (plannedTotal.current === totalAmount) {
+    if (touched.current && plannedTotal.current === totalAmount) {
       const due = new Map(eligibleBills.map((b) => [b.id, roundOwed(b)]));
       setAllocations((prev) => [
         ...prev.map((a) => ({ ...a, amountDue: due.get(a.vendorBillId) ?? 0 })),
@@ -105,8 +107,7 @@ export function RecordSupplierPaymentModal({
       ]);
       return;
     }
-    // Nothing to plan over yet: plan when the bills arrive.
-    plannedTotal.current = eligibleBills.length ? totalAmount : null;
+    plannedTotal.current = totalAmount;
     // W-1503 A5b: the shared planner, never a local waterfall. A negative or half-typed total plans nothing.
     const plan = planAllocation({
       total: Math.max(0, parseFloat(totalAmount) || 0),
@@ -125,14 +126,17 @@ export function RecordSupplierPaymentModal({
   );
 
   // B1024: cap each row at what its bill still owes, the same helper as the customer dialogs (B313, B1002).
-  const updateAlloc = (idx: number, val: string) =>
+  const updateAlloc = (idx: number, val: string) => {
+    touched.current = true;
     setAllocations((prev) =>
       prev.map((a, i) =>
         i === idx ? { ...a, amount: clampAllocationInput(val, a.amountDue) } : a,
       ),
     );
+  };
 
   const handleSubmit = async () => {
+    touched.current = true;
     if (!total || total <= 0) {
       toast({ title: "Enter a valid amount", variant: "error" });
       return;
@@ -263,7 +267,10 @@ export function RecordSupplierPaymentModal({
               <h3 className="text-sm font-semibold text-navy">Apply to Bills</h3>
               <button
                 type="button"
-                onClick={() => setAllocations((prev) => prev.map((a) => ({ ...a, amount: "" })))}
+                onClick={() => {
+                  touched.current = true;
+                  setAllocations((prev) => prev.map((a) => ({ ...a, amount: "" })));
+                }}
                 className="text-xs text-brand-500 hover:underline"
               >
                 Clear

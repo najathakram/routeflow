@@ -18,6 +18,8 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 
 let paid = 0;
+let slow: Promise<void> | null = null; // holds the next reads of the bill back
+let prefs: Promise<object>;
 let readFails = false;
 let gone = false;
 const reads = jest.fn();
@@ -45,12 +47,15 @@ const mockPost = jest.fn((_url: string, _body?: unknown, _config?: Config) =>
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => {
+      if (url.includes("preferences")) {
+        return prefs.then((data) => ({ data }));
+      }
       if (url !== `/vendor-bills/${mockId}`) return Promise.resolve({ data: [] });
       reads();
       if (gone) return Promise.reject({ response: { status: 404 } });
       return readFails
         ? Promise.reject({ response: { status: 403 } })
-        : Promise.resolve({ data: bill() });
+        : Promise.resolve(slow).then(() => ({ data: bill() }));
     },
     post: (url: string, body?: unknown, config?: Config) => mockPost(url, body, config),
     patch: () => Promise.resolve({ data: {} }),
@@ -72,6 +77,8 @@ beforeEach(() => {
   paid = 0;
   readFails = false;
   gone = false;
+  slow = null;
+  prefs = Promise.resolve({});
   jest.clearAllMocks();
   mockPost.mockImplementation(() => Promise.resolve({ data: {} }));
 });
@@ -375,6 +382,83 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     gone = true;
     await f.press();
     expect(await screen.findByText("Supplier bill not found.")).toBeInTheDocument();
+  });
+
+  /** Reads of the bill wait until the returned function is called. */
+  const holdReads = () => {
+    let release = () => {};
+    slow = new Promise((resolve) => (release = () => resolve()));
+    return () => release();
+  };
+  const method = () => screen.getByRole("combobox") as HTMLSelectElement;
+
+  it("a form opened before the re-read takes the new balance when it arrives", async () => {
+    const f = await openForm();
+    await f.type("40");
+    paid = 40;
+    const release = holdReads();
+    await f.press();
+    await f.sent(1);
+    await f.open();
+    expect(f.amount()).toHaveValue(100);
+    release();
+    await waitFor(() => expect(f.amount()).toHaveValue(60));
+  });
+
+  it("a usual method that arrives after the form is open is taken", async () => {
+    let arrive = () => {};
+    prefs = new Promise((resolve) => (arrive = () => resolve({ "payment.lastMethod": "CHECK" })));
+    await openForm();
+    expect(method().value).toBe("ACH");
+    arrive();
+    await waitFor(() => expect(method().value).toBe("CHECK"));
+  });
+
+  it.each([
+    ["typed", false],
+    ["pressed and lost", true],
+  ])("an amount %s stays, with its method, when the balance changes", async (_, pressed) => {
+    const client = createTestQueryClient();
+    const f = await openForm(client);
+    await f.user.selectOptions(method(), "CHECK");
+    await f.type("25");
+    if (pressed) {
+      mockPost.mockImplementationOnce(lost);
+      await f.press();
+      await f.sent(1);
+    }
+    paid = 40;
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+    await waitFor(() => expect(screen.getAllByText("$60.00").length).toBeGreaterThan(0));
+    expect(f.amount()).toHaveValue(25);
+    expect(method().value).toBe("CHECK");
+  });
+
+  it("a form pressed without typing and refused stays as it was", async () => {
+    mockPost.mockImplementationOnce(refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE"));
+    const f = await openForm();
+    paid = 40;
+    await f.press();
+    await f.sent(1);
+    await waitFor(() => expect(screen.getAllByText("$60.00").length).toBeGreaterThan(0));
+    expect(f.amount()).toHaveValue(100);
+  });
+
+  it.each([
+    ["a first save", {}, "Payment recorded on BILL-000001"],
+    ["a replay", { replayed: true }, "This payment is already saved on BILL-000001"],
+  ])("%s answered after the page is left names the bill", async (_, data, title) => {
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ data }))),
+    );
+    const f = await openForm();
+    await f.type("40");
+    await f.press();
+    await waitFor(() => expect(payments()).toHaveLength(1));
+    f.leave();
+    finish();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title })));
   });
 });
 

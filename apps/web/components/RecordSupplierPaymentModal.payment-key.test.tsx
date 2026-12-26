@@ -23,11 +23,12 @@ const mockPost = jest.fn((_url: string, _body?: unknown, _config?: Config) =>
 );
 const reads = jest.fn();
 let openBills: [string, string][] = [];
+let slow: Promise<void> | null = null; // holds the next reads of the bills back
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: () => {
       reads();
-      return Promise.resolve({
+      return Promise.resolve(slow).then(() => ({
         data: {
           data: openBills.map(([letter, totalPaid], i) => ({
             id: `b-${i + 1}`,
@@ -39,7 +40,7 @@ jest.mock("@/lib/api-client", () => ({
             status: "OPEN",
           })),
         },
-      });
+      }));
     },
     post: (url: string, body?: unknown, config?: Config) => mockPost(url, body, config),
   },
@@ -57,6 +58,7 @@ let n = 0;
 beforeEach(() => {
   n++;
   openBills = [["A", "0.00"]];
+  slow = null;
   jest.clearAllMocks();
   mockPost.mockImplementation(() => Promise.resolve({ data: {} }));
 });
@@ -269,6 +271,111 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     await other.press();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     expect(keys()[1]).not.toBe(keys()[0]);
+  });
+
+  const boxes = () => screen.getAllByRole("spinbutton").slice(1) as HTMLInputElement[];
+  const split = () => boxes().map((b) => b.value);
+  const rowOf = (bill: string) => screen.getByText(bill).closest("tr") as HTMLElement;
+  const two = () =>
+    (openBills = [
+      ["A", "0.00"],
+      ["B", "0.00"],
+    ]);
+  /** The bills are read again, as after a payment or on coming back to the tab. */
+  const reread = async (client: QueryClient) => {
+    const before = reads.mock.calls.length;
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+  };
+
+  it("a total typed before the re-read is planned over what arrives", async () => {
+    two();
+    let release = () => {};
+    const client = createTestQueryClient();
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 0, gcTime: 60_000 } });
+    const w = await openWindow(client);
+    await screen.findByText("BILL-A");
+    openBills = [
+      ["A", "100.00"],
+      ["B", "0.00"],
+    ];
+    slow = new Promise((resolve) => (release = () => resolve()));
+    w.reopen();
+    await w.fill("80");
+    expect(split()).toEqual(["80", ""]);
+    release();
+    await waitFor(() => expect(split()).toEqual(["80"]));
+    expect(screen.queryByText("BILL-A")).not.toBeInTheDocument();
+  });
+
+  it("an untouched split is planned again when what is owed changes", async () => {
+    two();
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("150");
+    expect(split()).toEqual(["100", "50"]);
+    openBills = [
+      ["A", "30.00"],
+      ["B", "0.00"],
+    ];
+    await reread(client);
+    await waitFor(() => expect(split()).toEqual(["70", "80"]));
+  });
+
+  it("a split sent once without an edit stays when the bills change", async () => {
+    two();
+    mockPost.mockImplementationOnce(lost);
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("150");
+    openBills = [
+      ["A", "30.00"],
+      ["B", "0.00"],
+    ];
+    await w.press();
+    await w.sent(1);
+    await waitFor(() => expect(rowOf("BILL-A")).toHaveTextContent("$70.00"));
+    expect(split()).toEqual(["100", "50"]);
+  });
+
+  it("bills that arrive after the total was typed are planned", async () => {
+    let release = () => {};
+    slow = new Promise((resolve) => (release = () => resolve()));
+    const w = await openWindow();
+    await w.user.type(screen.getByPlaceholderText("0.00"), "40");
+    release();
+    await waitFor(() => expect(split()).toEqual(["40"]));
+  });
+
+  it("an edited split stays; amounts due are renewed and a new bill is added empty", async () => {
+    two();
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("150");
+    await w.user.clear(boxes()[1]);
+    await w.user.type(boxes()[1], "20");
+    openBills = [
+      ["A", "30.00"],
+      ["B", "100.00"],
+      ["C", "0.00"],
+    ];
+    await reread(client);
+    await screen.findByText("BILL-C");
+    expect(split()).toEqual(["100", "20", ""]);
+    expect(rowOf("BILL-A")).toHaveTextContent("$70.00"); // renewed
+    expect(rowOf("BILL-B")).toHaveTextContent("$0.00"); // no longer open
+  });
+
+  it("an edited split is still on screen when its only bill has been paid off", async () => {
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("40");
+    await w.user.click(screen.getByRole("button", { name: "Clear" }));
+    openBills = [["A", "100.00"]];
+    await reread(client);
+    await waitFor(() => expect(rowOf("BILL-A")).toHaveTextContent("$0.00"));
+    expect(split()).toEqual([""]);
+    expect(screen.queryByText("No outstanding bills for this supplier.")).not.toBeInTheDocument();
   });
 });
 
