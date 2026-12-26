@@ -17,6 +17,7 @@ import {
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
 import { statusFromPayments } from "../invoices/invoice-status";
+import { localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
@@ -942,11 +943,8 @@ export class CreditNotesService {
     const where: any = {};
     if (customerId) where.customerId = customerId;
     if (status) where.status = status;
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom);
-      if (dateTo) where.createdAt.lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    if (dateFrom || dateTo)
+      where.createdAt = localInstantRange(dateFrom, dateTo, await tenantTimeZone(this.prisma));
     if (search) {
       where.OR = [
         { creditNoteNumber: { contains: search, mode: "insensitive" } },

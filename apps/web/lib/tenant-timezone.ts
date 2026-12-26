@@ -104,14 +104,14 @@ export function tenantTodayIso(zone: string | undefined, now: Date = new Date())
 }
 
 /**
- * SA-943 MUST 2: a stored payment instant as the date its edit box shows - the tenant-local day, the same day the API's
- * "kept" rule compares against, so resending it unchanged keeps the stored instant. "" for no instant. With no zone it
+ * SA-943 MUST 2: a stored payment instant as the date its edit box shows - the tenant-local day (a typed day, stored as
+ * exactly 00:00Z, stays that day: W-3064), the same day the API's "kept" rule compares against, so resending it unchanged keeps the stored instant. "" for no instant. With no zone it
  * is the UTC day, the server's own fallback for that comparison.
  */
 export function tenantDateOf(iso: string | null | undefined, zone: string | undefined): string {
   if (!iso) return "";
   const at = new Date(iso);
-  return zone ? calendarDayInZone(zone, at) : utcDay(at);
+  return zone && at.getTime() % 86_400_000 ? calendarDayInZone(zone, at) : utcDay(at);
 }
 
 function utcDay(d: Date): string {

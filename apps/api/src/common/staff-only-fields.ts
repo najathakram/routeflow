@@ -137,6 +137,7 @@ export const CUSTOMER_PAYMENT_FIELDS = [
   "method",
   "reference",
   "paidAt",
+  "day", // W-3064: computed by the buyer route, never stored
   "createdAt",
   "status",
   "checkStatus",

@@ -223,6 +223,25 @@ export function tenantPeriod(
 }
 
 /**
+ * W-3064: the period filter for a payment date column (`paidAt`, `settledAt`, `receivedAt`), which holds a real moment or a
+ * typed day stored as 00:00Z. The Prisma twin of "`collectedDayOf(value, zone)` is in the period": put the two in an `OR`.
+ * West of UTC the instants window holds the stamps of days from+1 .. to+1, so to+1 is dropped and `from` added; east of UTC
+ * it already holds exactly from .. to. An open side (a list's lone from or to) is a missing bound in both windows.
+ */
+export function collectedInPeriod<F extends string>(
+  field: F,
+  p: { days: { gte?: Date; lt?: Date }; instants: { gte?: Date; lt?: Date } },
+): Array<Record<F, { gte?: Date; lt?: Date; not?: Date; equals?: Date }>> {
+  const { gte, lt } = p.days;
+  const moments = { [field]: { ...p.instants, ...(lt ? { not: lt } : {}) } };
+  // `lt` keeps an inverted range (a month not begun) empty
+  const firstDay = gte ? [{ [field]: { equals: gte, ...(lt ? { lt } : {}) } }] : [];
+  return [moments, ...firstDay] as Array<
+    Record<F, { gte?: Date; lt?: Date; not?: Date; equals?: Date }>
+  >;
+}
+
+/**
  * Optional from/to filters on a CALENDAR-DATE column (list endpoints): a missing side is open. Day stamps, never zone-shifted;
  * `lt` is the day AFTER `to` (so the whole last day is in). Replaces the hand-built `setUTCHours(23, 59, 59, 999)`.
  */
@@ -238,6 +257,17 @@ export function calendarDayRange(
     ...(f ? { gte: dayStamp(f) } : {}),
     ...(t ? { lt: dayStamp(shiftDay(t, 1)) } : {}),
   };
+}
+
+/** W-3064: the same optional from/to on a REAL-INSTANT column (`createdAt`): the business's own days. */
+export function localInstantRange(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  timeZone: string | null | undefined,
+): { gte?: Date; lt?: Date } {
+  const { gte, lt } = calendarDayRange(from, to);
+  const start = (d: Date) => startOfLocalDay(d.toISOString().slice(0, 10), timeZone);
+  return { ...(gte ? { gte: start(gte) } : {}), ...(lt ? { lt: start(lt) } : {}) };
 }
 
 /** UTC-midnight instant (`iso.slice(0,10)`) → its calendar-date string. `""` for null/invalid. */
