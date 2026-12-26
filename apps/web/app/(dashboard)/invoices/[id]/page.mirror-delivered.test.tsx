@@ -11,6 +11,8 @@ let mockOrder: Record<string, unknown>;
 let mockDenied: string[] = [];
 let mockReadOnly = false;
 let mockReadFails = false;
+let mockStop: string | null = null;
+let wire: jest.SpyInstance;
 const mockSend = jest.fn();
 const mockInvalidate = jest.fn();
 
@@ -41,12 +43,6 @@ jest.mock("@/lib/api/invoices", () => {
 });
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
-  useOrder: () => ({
-    refetch: async () =>
-      mockReadFails
-        ? { data: undefined, isError: true, error: new Error("offline") }
-        : { data: mockOrder, isError: false },
-  }),
   useUpdateOrderStatus: () => ({ mutateAsync: mockSend }),
   useDeleteOrder: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
@@ -127,6 +123,14 @@ beforeEach(() => {
   mockDenied = [];
   mockReadOnly = false;
   mockReadFails = false;
+  mockStop = null;
+  wire = jest.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+    if (url === "/orders/o1" && !mockReadFails) return { data: mockOrder };
+    if (url === "/orders/") return { data: { data: [] } };
+    if (url === "/route-runs/run-1" && mockStop)
+      return { data: { stops: [{ id: "stop-1", status: mockStop }] } };
+    throw new Error("no answer");
+  });
   mockSend.mockReset().mockResolvedValue({});
   mockInvalidate.mockReset();
 });
@@ -233,11 +237,7 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
   const onStop = (stopStatus: string | null) => {
     sale("PENDING");
     mockOrder = { ...order("PENDING"), routeRunId: "run-1", routeRunStopId: "stop-1" };
-    jest.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
-      if (url === "/route-runs/run-1" && stopStatus)
-        return { data: { stops: [{ id: "stop-1", status: stopStatus }] } };
-      throw new Error("no answer");
-    });
+    mockStop = stopStatus;
   };
 
   it.each(["PENDING", null])(
@@ -356,15 +356,13 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
       throw response ? { response } : new Error("Network Error");
     });
 
-  // The house copy for each code (the raw server message is lint-refused: rf/no-raw-server-message).
   const SETTLE =
-    "The order was updated, but its invoice isn't finished. Check the invoice on the order.";
+    "This sale is marked delivered. Its invoice isn't finished: check it before you send it.";
+  const REVIEW =
+    "This sale is marked delivered. Its invoice doesn't match the order: choose Update from order before you send it.";
   it.each([
     ["ORDER_INVOICE_SETTLE_FAILED", SETTLE],
-    [
-      "ORDER_INVOICES_NEED_REVIEW",
-      "This order's invoice doesn't match its items. Open the invoice and update it from the order, then try again.",
-    ],
+    ["ORDER_INVOICES_NEED_REVIEW", REVIEW],
   ])("%s after delivery says what is wrong with the invoice", async (code, sentence) => {
     sale("PENDING");
     storedThenFails({ status: 409, data: { code, message: "server words" } });
@@ -389,7 +387,7 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
     });
     show();
     press();
-    expect(await screen.findByText(/^The order is delivered\./)).toBeInTheDocument();
+    expect(await screen.findByText(SETTLE)).toBeInTheDocument();
   });
 
   it.each([
@@ -410,7 +408,8 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
     };
     const all = screen.getAllByRole("button", { name: "Mark delivered" });
     fireEvent.click(all[all.length - 1]!);
-    expect(await screen.findByText("The invoice doesn't match the order.")).toBeInTheDocument();
+    expect(await screen.findByText(REVIEW)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("try again");
     expect(screen.queryByText("Already marked delivered")).toBeNull();
   });
 
@@ -495,5 +494,87 @@ describe("Mark delivered on an undelivered sale's invoice", () => {
     press();
     expect((await screen.findAllByText(/Acme Gummies/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/The goods are with the customer/)).toBeNull();
+  });
+
+  /** The invoice read catches up (the mocked one has no subscription): the note and its button go. */
+  const catchesUp = (view: ReturnType<typeof show>, status: string) =>
+    mockInvalidate.mockImplementation(() => {
+      mockInvoice = { ...mockInvoice, pendingMirror: false, order: { status } };
+      view.rerender(<InvoiceDetailPage />);
+    });
+  const again = () =>
+    fireEvent.click(screen.getAllByRole("button", { name: "Mark delivered" }).pop()!);
+
+  it("after a lost answer the second press reads the order, not the list", async () => {
+    sale("CONFIRMED");
+    storedThenFails(null);
+    const view = show();
+    catchesUp(view, "DELIVERED");
+    press();
+    await screen.findByText(/We couldn't confirm this went through/);
+    again();
+    expect(await screen.findByText("Already marked delivered")).toBeInTheDocument();
+    expect(wire).not.toHaveBeenCalledWith("/orders/");
+  });
+
+  const STALE = "This sale can't be marked delivered now. Check the order.";
+  it("a cancelled sale says so, and a second press still reads the order", async () => {
+    sale("CONFIRMED");
+    mockOrder = order("CANCELLED");
+    const view = show();
+    catchesUp(view, "CANCELLED");
+    press();
+    await screen.findByText(STALE);
+    wire.mockClear();
+    again();
+    await waitFor(() => expect(wire).toHaveBeenCalledWith("/orders/o1"));
+    expect(wire).not.toHaveBeenCalledWith("/orders/");
+    expect(screen.getByText(STALE)).toBeInTheDocument();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it("a cancel landing between the read and the call reads the same way", async () => {
+    sale("PENDING");
+    mockSend.mockImplementation(async () => {
+      mockOrder = order("CANCELLED");
+      throw {
+        response: {
+          status: 400,
+          data: { message: "Cannot transition from CANCELLED to CONFIRMED" },
+        },
+      };
+    });
+    show();
+    press();
+    expect(await screen.findByText(STALE)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("Cannot transition");
+    expect(mockInvalidate).toHaveBeenCalled();
+  });
+
+  it("a colleague delivers while the question is open: plain words, nothing sent", async () => {
+    sale("CONFIRMED");
+    const view = show();
+    fireEvent.click(button()!);
+    // the page's own first read has landed (in flight, the press would share it)
+    await new Promise((r) => setTimeout(r, 50));
+    // their delivery, then this page's own re-read of the invoice: the note and its button go
+    mockOrder = order("DELIVERED");
+    mockInvoice = { ...mockInvoice, pendingMirror: false, order: { status: "DELIVERED" } };
+    view.rerender(<InvoiceDetailPage />);
+    again();
+    expect(await screen.findByText("Already marked delivered")).toBeInTheDocument();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(wire).not.toHaveBeenCalledWith("/orders/");
+  });
+
+  it("after invoice trouble focus lands on the line that says what is left", async () => {
+    sale("CONFIRMED");
+    storedThenFails({ status: 409, data: { code: "ORDER_INVOICES_NEED_REVIEW" } });
+    const view = show();
+    catchesUp(view, "DELIVERED");
+    button()!.focus();
+    press();
+    await screen.findByText(REVIEW);
+    await waitFor(() => expect(document.activeElement?.textContent).toContain(REVIEW));
   });
 });

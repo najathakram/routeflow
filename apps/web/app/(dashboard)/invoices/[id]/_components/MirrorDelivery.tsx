@@ -32,6 +32,7 @@ import { PendingMirrorNote } from "./PendingMirrorNote";
 
 const OPEN = ["PENDING", "CONFIRMED", "OUT_FOR_DELIVERY"];
 type ErrorBody = { code?: string; message?: string };
+const STALE = "This sale can't be marked delivered now. Check the order.";
 const LOST = "We couldn't confirm this went through. Press Mark delivered again to check.";
 const link = "font-semibold text-brand-700 underline";
 /** Answered AFTER the status was stored: the invoice is what's wrong, and the server says how. */
@@ -83,7 +84,8 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
   const pickup = path === "PICKUP";
   // A carrier sale ships through its own steps. A pickup's hand-over takes a Pending order in one step.
   const offered = mayDeliver && !readOnly && path !== "SHIP" && OPEN.includes(status);
-  const query = useOrder(offered ? (invoice.orderId as string) : "");
+  // Never "": the button can outlive `offered` (the dialog after a lost answer), and "" reads the order LIST.
+  const query = useOrder(mayDeliver ? (invoice.orderId as string) : "");
   const update = useUpdateOrderStatus({ localErrorToast: true });
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -91,10 +93,11 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [runId, setRunId] = React.useState(""); // the run an error sends the reader to
-  const [problem, setProblem] = React.useState(""); // delivered, but the invoice needs a person
+  const [problem, setProblem] = React.useState<"" | "review" | "settle">(""); // delivered, invoice trouble
   const [handOver, setHandOver] = React.useState<Order | null>(null);
   const sending = React.useRef(false); // a second click before the first settles is dropped
-  const focus = useFocusReturn(sendButton);
+  const trouble = React.useRef<HTMLParagraphElement>(null);
+  const focus = useFocusReturn(() => trouble.current ?? sendButton());
   const opener = React.useRef<HTMLElement | null>(null); // of the hand-over dialog
 
   const clearError = () => {
@@ -115,10 +118,13 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
   };
 
   /** Re-read first, so the dialog closes onto a page whose Send is already open. */
-  const done = async (title: string) => {
+  const close = async () => {
     refresh();
     await qc.invalidateQueries({ queryKey: ["invoices", invoice.id] }, { cancelRefetch: false });
     setConfirm(false);
+  };
+  const done = async (title: string) => {
+    await close();
     toast({ title, variant: "success" });
   };
 
@@ -134,9 +140,8 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
       if (order.status === "DELIVERED") {
         const review = order.invoicesNeedReview;
         if (!review?.flagged) return await done("Already marked delivered");
-        setProblem(review.reason ?? "This order's invoice needs a review.");
-        setConfirm(false);
-        return refresh();
+        setProblem("review");
+        return await close();
       }
       if (order.status === "PENDING") {
         // Before the first call: confirming would tell the customer about a delivery the server will refuse.
@@ -148,7 +153,7 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
         await update.mutateAsync(rw.attach({ id: order.id, status: "CONFIRMED" }));
         confirmed = true;
       } else if (order.status !== "CONFIRMED" && order.status !== "OUT_FOR_DELIVERY") {
-        setError("This sale can't be marked delivered now. Check the order.");
+        setError(STALE);
         refresh();
         return;
       }
@@ -159,10 +164,10 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
       if (confirmed) refresh(); // the first step saved
       if (readOnlyToastShown(err)) return setConfirm(false);
       const answer = (err as { response?: { status: number; data?: ErrorBody } }).response;
-      if (AFTER_WRITE.includes(answer?.data?.code ?? "")) {
-        setProblem(orderErrorText(err));
-        setConfirm(false);
-        return refresh();
+      const code = answer?.data?.code;
+      if (code && AFTER_WRITE.includes(code)) {
+        setProblem(code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW ? "review" : "settle");
+        return await close();
       }
       // those dialogs own the screen
       if (rw.handle(err, deliver) || credit.caught(err)) return setConfirm(false);
@@ -170,6 +175,14 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
       if (!answer || answer.status >= 500) {
         refresh();
         return setError(LOST);
+      }
+      // An uncoded 400 can be the server's "Cannot transition": someone moved the order under us.
+      if (answer.status === 400 && !code) {
+        const now = (await query.refetch()).data;
+        if (now && !OPEN.includes(now.status)) {
+          refresh();
+          return setError(STALE);
+        }
       }
       setError(
         `${confirmed ? "The order is confirmed, but not delivered yet. " : ""}${orderErrorText(err)}`,
@@ -229,10 +242,17 @@ function Door({ invoice, show, orderStoreOnly, rw, credit }: Props) {
     <>
       {problem && (
         <p
+          ref={trouble}
+          tabIndex={-1}
           role="alert"
           className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm"
         >
-          {problem}{" "}
+          This sale is marked delivered.{" "}
+          {problem === "settle"
+            ? "Its invoice isn't finished: check it before you send it."
+            : invoice.status === "DRAFT"
+              ? "Its invoice doesn't match the order: choose Update from order before you send it."
+              : "Its invoice doesn't match the order: open the order to review it."}{" "}
           <Link href={`/orders/${invoice.orderId}`} className={link}>
             Open the order
           </Link>
