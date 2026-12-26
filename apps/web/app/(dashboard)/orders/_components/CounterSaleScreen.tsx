@@ -1962,7 +1962,7 @@ export function CounterSaleScreen() {
                 aria-pressed={cameraOpen}
                 onClick={toggleCamera}
                 className={cn(
-                  "flex h-11 w-11 shrink-0 items-center justify-center rounded border",
+                  "flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded border",
                   cameraOpen ? "border-brand-500 bg-brand-500 text-white" : "bg-white text-navy",
                 )}
               >
