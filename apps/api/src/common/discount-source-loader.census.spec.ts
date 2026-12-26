@@ -35,6 +35,8 @@ const PURE_CALLERS: Record<string, string> = {
     "its loader lives in invoices.service.ts (rule 1 covers it)",
   "invoices/manual-invoice-context.ts": "builds a NEW document (own createdAt, no source)",
   "invoices/order-discount-share.ts": "reads the ORDER's own createdAt",
+  "orders/delivered-line-correction.ts":
+    "hands the order's id to unbilledDiscount, which reads the ORDER's own createdAt",
   "orders/order-find-one.ts": "reads the ORDER's own createdAt",
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",

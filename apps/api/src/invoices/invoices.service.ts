@@ -1329,6 +1329,7 @@ export class InvoicesService {
       tx?: any;
       after?: AfterCommit;
       shortDraftIsPartial?: boolean;
+      unbilled?: number; // W-3086: `unbilledDiscount` before the edit
       /** The editing user's id, for the revision audit rows (null: a system caller). */
       actor?: string | null;
     },
@@ -1353,10 +1354,10 @@ export class InvoicesService {
    * are returned for the edit response. Under the R-1 lock order (own tx unless one is passed). B1461: the
    * ledger funnel is bound HERE, under the locks, for the apply only (plan mode never gets a writer).
    */
-  async followPartialPrices(orderId: string, tx?: any, drop?: string[]) {
+  async followPartialPrices(orderId: string, tx?: any, drop?: string[], unbilled?: number) {
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
-      applyPartialPriceFollow({ ...this.followDeps(), drop }, db, orderId, (id, items) =>
+      applyPartialPriceFollow({ ...this.followDeps(), drop, unbilled }, db, orderId, (id, items) =>
         this.resyncInvoiceLedger(id, orderId, items, db),
       ),
     );
@@ -1421,6 +1422,7 @@ export class InvoicesService {
       tx: any;
       after?: AfterCommit;
       shortDraftIsPartial?: boolean;
+      unbilled?: number;
       actor?: string | null;
     },
   ) {
@@ -1500,7 +1502,7 @@ export class InvoicesService {
     const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
     const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
     const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
-    const share = await orderDiscountShare(db, order, [part]); // W-3086
+    const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled); // W-3086
     const discount = share.discounts[0];
     const taxAmount =
       restatedTaxOf(itemsData, nsf, { discount, isTaxExempt, discountBase }) ??
@@ -1855,6 +1857,7 @@ export class InvoicesService {
       preserveStatus?: boolean;
       actor?: string | null;
       planOnly?: boolean;
+      unbilled?: number;
       sale?: SaleRevision;
     },
   ): Promise<any[]> {
@@ -1943,7 +1946,7 @@ export class InvoicesService {
         tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
       },
     }));
-    const share = await orderDiscountShare(db, order, parts); // W-3086
+    const share = await orderDiscountShare(db, order, parts, undefined, opts?.unbilled); // W-3086
     const taxes = rebuiltTaxes(order, parts, share, isTaxExempt);
     for (const [i, pd] of perDraft.entries()) {
       pd.discount = share.discounts[i];

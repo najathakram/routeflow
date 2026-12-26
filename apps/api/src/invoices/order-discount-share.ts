@@ -87,19 +87,38 @@ async function discountGiven(db: any, order: any, planned: ReadonlyArray<Planned
   const share = (i: any) =>
     roundMoney((num(order.discountAmount) * value(qtyByLine(i.items))) / goods);
   const had = (i: any) => num(i.discount) || share(i);
-  return { lines, worth, value, live, had, share };
+  /** What the order's goods beyond these are worth. */
+  const open = (billed: ReadonlyMap<string, number>) =>
+    sum([...lines.values()].map((l) => worth(l.id, num(l.qty) - (billed.get(l.id) ?? 0))));
+  const spare = num(order.discountAmount) - sum(live.map((i) => num(i.discount)));
+  /** Of `before`, the share of unbilled goods before the save, what fits neither `room`, those that stay, nor another invoice. */
+  const freed = (before: number, room: number) => Math.max(0, Math.min(before, spare) - room);
+  return { worth, value, live, had, share, open, freed };
+}
+
+/** The share of the goods no invoice bills yet. With `before`, that figure before the save: the part the open drafts now take. */
+export async function unbilledDiscount(db: any, orderId: string, before?: number): Promise<number> {
+  if (before === 0) return 0;
+  const order = await db.order.findUnique({ where: { id: orderId }, include: { lineItems: true } });
+  const all = num(order?.discountAmount);
+  if (all <= 0) return 0;
+  const { live, had, open, freed } = await discountGiven(db, order);
+  const goods = open(qtyByLine(live.flatMap((i) => i.items)));
+  const share = Math.max(0, Math.min(all - sum(live.map(had)), goods));
+  return roundMoney(before === undefined ? share : freed(before, goods));
 }
 
 /**
  * The discount of each of these invoices, and `taxed`: the order's tax for the goods of new ones together (the last goods
  * take what the others leave of it), in the shape the tax allocators read. `over`: what no longer fits any of them.
- * `stored`: each part's row before the save.
+ * `stored`: each part's row before the save. `unbilled`: what `unbilledDiscount` said before it.
  */
 export async function orderDiscountShare(
   db: any,
   order: any,
   parts: DiscountPart[],
   planned?: ReadonlyArray<PlannedInvoice>,
+  unbilled = 0,
 ): Promise<{
   discounts: number[];
   over: number;
@@ -107,7 +126,7 @@ export async function orderDiscountShare(
   siblings: number;
   stored: any[];
 }> {
-  const { lines, worth, value, live, had } = await discountGiven(db, order, planned);
+  const { worth, value, live, had, open, freed } = await discountGiven(db, order, planned);
   const all = num(order.discountAmount);
   const stored = parts.map((p) => live.find((i) => i.id === p.id));
   const others = live.filter((i) => !stored.includes(i));
@@ -115,9 +134,7 @@ export async function orderDiscountShare(
 
   const billed = qtyByLine(rows);
   for (const [id, q] of parts.flatMap((p) => [...p.qty])) billed.set(id, (billed.get(id) ?? 0) + q);
-  const after = sum(
-    [...lines.values()].map((l) => worth(l.id, num(l.qty) - (billed.get(l.id) ?? 0))),
-  );
+  const after = open(billed);
   const last = after < 0.005;
 
   // goods an invoice did not bill before bring their share of what is left
@@ -135,8 +152,8 @@ export async function orderDiscountShare(
     fresh.map((f, i) => Math.min(f, most[i] - now[i])),
   );
   const fit = now.map((d, i) => roundMoney(Math.min(d + add[i], most[i])));
-  // what no longer fits its goods goes to the other drafts
-  const cut = sum(now.map((d, i) => Math.max(0, d - most[i])));
+  // what no longer fits its goods, and the share of goods that left unbilled, goes to the open drafts
+  const cut = sum(now.map((d, i) => Math.max(0, d - most[i]))) + freed(unbilled, sum(add) + after);
   const more = largestFirst(
     cut,
     fit.map((d, i) => (stored[i]?.status === InvoiceStatus.DRAFT ? most[i] - d : 0)),

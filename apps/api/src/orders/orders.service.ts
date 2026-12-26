@@ -129,6 +129,8 @@ import {
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
+import { unbilledDiscount } from "../invoices/order-discount-share";
+import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -3803,7 +3805,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const { subtotal, tax, total, shippingFee } = await this.stockTx(
+    const { subtotal, tax, total, unbilled } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
         // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
@@ -3865,6 +3867,7 @@ export class OrdersService implements OnApplicationBootstrap {
 
         restrictionPlan?.assertHeld(heldItems);
         const partsBefore = await readPartLines(tx, order.id); // W-2646
+        const unbilled = await unbilledDiscount(tx, order.id); // W-3086
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
         const claimed = await tx.changeRequest.updateMany({
@@ -4316,15 +4319,18 @@ export class OrdersService implements OnApplicationBootstrap {
           "CHANGE_REQUEST",
           cr.note,
         );
-        return { subtotal, tax, total, shippingFee };
+        return { subtotal, tax, total, shippingFee, unbilled };
       },
       { timeout: 15_000 },
     );
 
-    await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
+    const synced = await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order", // post-commit: the draft follows in lockstep, never by a new money formula
       shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
+      unbilled,
     });
+    if (unbilled && (!synced || synced === RECONCILE_PARTIALS))
+      await this.invoicesService.followPartialPrices(order.id, undefined, [], unbilled);
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
     // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at

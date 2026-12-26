@@ -68,9 +68,10 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       const data = { email: `${name}@example.invalid`, username: name, role, tenantId };
       return (await p.user.create({ data })).id;
     };
+    const buyer = await userOf("CUSTOMER");
     const customer = await p.customer.create({
       data: {
-        userId: await userOf("CUSTOMER"),
+        userId: buyer,
         businessName: "Acme Retail",
         contactName: "T",
         tenantId,
@@ -182,6 +183,53 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return s.edit({ productId: id, qty, unitPrice });
       },
       off: (i: number) => s.edit({ id: ids[i], action: "CANCEL" }),
+      /** The order on a driver's run; their user. */
+      onRoute: async () => {
+        const own = { tenantId };
+        const route = await p.route.create({ data: { ...own, name: slug } });
+        const stop = { routeId: route.id, stopNumber: 1, customerId: customer.id };
+        const { id: routeStopId } = await p.routeStop.create({ data: { ...own, ...stop } });
+        const userId = await userOf("DRIVER");
+        const { id: driverId } = await p.driver.create({ data: { ...own, userId } });
+        const run = { routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" };
+        const { id: routeRunId } = await p.routeRun.create({ data: { ...own, ...run, driverId } });
+        const { id: routeRunStopId } = await p.routeRunStop.create({
+          data: { ...own, routeRunId, routeStopId, stopNumber: 1 },
+        });
+        await p.order.update({ where: { id: order.id }, data: { routeRunId, routeRunStopId } });
+        return { ...user, sub: userId, role: "DRIVER" };
+      },
+      /** The same edit by someone else, or a request the driver approves at the door. */
+      by: async (who: "driver" | "customer" | "request", item: any) => {
+        const items = [{ id: ids[0], ...item }];
+        if (who === "customer") {
+          const them = { ...user, sub: buyer, role: "CUSTOMER" };
+          const rows = await p.orderItem.findMany({ where: { orderId: order.id } });
+          const list = rows
+            .filter((li: any) => li.id !== ids[0] || item.qty)
+            .map((li: any) => ({
+              productId: li.productId,
+              qty: li.id === ids[0] ? item.qty : +li.qty,
+            }));
+          return run(() =>
+            h.orders.updateOrderItems(order.id, { items: list, replaceAll: true }, them),
+          );
+        }
+        const driver = await s.onRoute();
+        if (who === "driver")
+          return run(() => h.orders.updateOrderItems(order.id, { items }, driver));
+        const ask = item.qty
+          ? { type: "CHANGE_QTY", payload: { newQty: item.qty } }
+          : { type: "REMOVE_ITEM", payload: { orderItemId: ids[0] } };
+        const cr = await p.changeRequest.create({
+          data: { tenantId, orderId: order.id, orderItemId: ids[0], ...ask },
+        });
+        return run(() => h.orders.approveChangeRequestAtStop(cr.id, driver));
+      },
+      drop: async (i: number) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.deleteInvoice(id, user));
+      },
       deliver: async (...came: number[]) => {
         for (const [i, qty] of came.entries()) {
           const li = await p.orderItem.findUnique({ where: { id: ids[i] } });
@@ -278,8 +326,9 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         await p.order.update({ where: { id: order.id }, data: { subtotal: by, total: by } });
       },
       /** The delivery undone, then done again. */
-      undeliver: async () => {
-        const where = { orderId: order.id };
+      /** All of it, or one line of an order that is open again. */
+      undeliver: async (i?: number) => {
+        const where = { orderId: order.id, ...(i !== undefined && { id: ids[i] }) };
         await p.orderItem.updateMany({ where, data: { deliveredQty: 0, status: "PENDING" } });
         await p.order.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
       },
@@ -295,6 +344,15 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       send: async (i: number) => {
         const { id } = await at(i);
         return run(() => h.invoicesService.send(id, { principal: user }));
+      },
+      takeBack: async (i: number) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.revertInvoiceToDraft(id, user));
+      },
+      /** A's row on the draft is behind the order. */
+      lineTo: async (i: number, qty: number) => {
+        const { id } = (await at(i)).items.find((it: any) => it.orderItemId === ids[0]);
+        await p.invoiceItem.update({ where: { id }, data: { qty, subtotal: qty * 5 } });
       },
       sent: async (i: number) =>
         p.invoice.update({ where: { id: (await at(i)).id }, data: { status: "SENT" } }),
@@ -346,13 +404,13 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         const rows: any[] = await run(() => h.invoicesService.revisions(id));
         return rows.map((r) => `${r.source} ${r.before.discount} to ${r.after.discount}`);
       },
-      /** Its change lines as order edits wrote them before the status was kept. */
-      noStatus: async (i: number) => {
+      /** Its change lines as they were written before this change. */
+      oldLines: async (i: number) => {
         const where = { tenantId, entityId: (await at(i)).id, action: "invoice.revised" };
         for (const { id, meta } of await p.auditLog.findMany({ where }))
           await p.auditLog.update({
             where: { id },
-            data: { meta: { ...meta, fromStatus: undefined } },
+            data: { meta: { ...meta, extra: undefined, unsent: undefined } },
           });
       },
       /** "Revised {date}" on the invoice, on the list and on the customer's copy of it; and staff's count. */
@@ -1141,8 +1199,8 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       // a sent one that is changed does read Revised
       await s.edit({ id: s.ids[1], qty: 6 });
       expect(await s.revised(1)).toEqual([expect.any(Date), expect.any(Date), 2]);
-      // a line of before the status was kept still marks it
-      await s.noStatus(0);
+      // a line of before this change still marks it, as it did
+      await s.oldLines(0);
       expect(await s.revised(0)).toEqual([expect.any(Date), expect.any(Date), 1]);
     }, 60_000);
 
@@ -1156,6 +1214,154 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       ]);
     }, 60_000);
   });
+
+  // A is on no invoice when it leaves. 11.69 is B and C less 15.20, with 8.25% tax.
+  describe("goods taken off the order before they were billed give their discount to the open drafts", () => {
+    const OFF = { action: "CANCEL" };
+    const BC: Step = (s) => s.part(B, C);
+    const off: Step = (s) => s.off(0);
+    const typed =
+      (discount: number): Step =>
+      (s) =>
+        s.save(0, { discount });
+    const billed = async (s: World) => {
+      const { total } = await s.order();
+      return [await s.bills(), roundMoney((await s.sum()) - Number(total))];
+    };
+    it.each<[string, Opt, Step[], string[], number]>([
+      ["A off", {}, [BC, off], ["11.69 (15.20)"], 0],
+      ["A cut to 1", {}, [BC, (s) => s.edit({ id: s.ids[0], qty: 1 })], ["17.10 (15.20)"], 0],
+      ["3.00 typed, A off", {}, [BC, typed(3), off], ["11.69 (15.20)"], 0],
+      ["8.00 typed, A off", {}, [BC, typed(8), off], ["11.69 (15.20)"], 0],
+      ["24.00 typed: it stays", { exempt: true }, [BC, typed(24), off], ["2.00 (24.00)"], -8.8],
+      [
+        "B and C on two drafts, the larger first",
+        {},
+        [(s) => s.part(B), (s) => s.part(C), off],
+        ["6.50 (14.00)", "5.20 (1.20)"],
+        0.01,
+      ],
+      ["all the goods of the draft", { disc: 26, exempt: true }, [BC, off], ["0.00 (26.00)"], 0],
+      ["a levy per piece", { levy: "piece" }, [BC, off], ["14.69 (15.20)"], 0],
+      ["a fee", { fee: 10 }, [BC, off], ["21.69 (15.20)"], 0],
+      ["tax before the discount", { legacy: true }, [BC, off], ["12.95 (15.20)"], 0],
+    ])(
+      "%s",
+      async (_n, o, steps, bills, apart) => {
+        const s = await world({ ...o, delivered: true });
+        const last = steps.findIndex((step) => step === off);
+        const cut = last < 0 ? steps.length - 1 : last;
+        await each(s, steps.slice(0, cut));
+        await s.undeliver();
+        await each(s, steps.slice(cut));
+        expect(await billed(s)).toEqual([bills, apart]);
+        const lines = await s.revisions(0);
+        for (const notes of ["n", "m"]) {
+          await s.edit({ id: s.ids[2], qty: 2, notes });
+          // the order's own tax over two drafts takes the cent back
+          expect(await billed(s)).toEqual([
+            apart === 0.01 ? ["6.49 (14.00)", bills[1]] : bills,
+            Math.min(apart, 0),
+          ]);
+        }
+        expect(await s.revisions(0)).toEqual(lines);
+      },
+      60_000,
+    );
+
+    it.each<[string, Step]>([
+      ["voided", (s) => s.void(0)],
+      ["deleted", (s) => s.drop(0)],
+    ])(
+      "A's draft %s, A off, delivered and sent",
+      async (how, gone) => {
+        const s = await world({ delivered: true });
+        await each(s, [(w) => w.part(A), (w) => w.rest(), gone, (w) => w.undeliver(), off]);
+        expect(await billed(s)).toEqual([["11.69 (15.20)"], 0]);
+        const i = how === "voided" ? 1 : 0;
+        expect(await s.revisions(i)).toEqual(["order-edit 5.2 to 15.2"]);
+        await s.redeliver();
+        await s.send(i);
+        expect(await billed(s)).toEqual([["11.69 (15.20)"], 0]);
+      },
+      60_000,
+    );
+
+    it.each<["driver" | "customer" | "request", object, string]>([
+      ["driver", OFF, "11.69 (15.20)"],
+      ["driver", { qty: 1 }, "17.10 (15.20)"],
+      ["customer", OFF, "11.69 (15.20)"],
+      ["customer", { qty: 1 }, "17.10 (15.20)"],
+      ["request", {}, "11.69 (15.20)"],
+      ["request", { qty: 1 }, "17.10 (10.20)"],
+    ])(
+      "by the %s: %j",
+      async (who, item, bill) => {
+        const s = await world({ delivered: true });
+        await each(s, [BC, (w) => w.undeliver(), (w) => w.by(who, item)]);
+        expect(await billed(s)).toEqual([[bill], 0]);
+        expect(await s.revisions(0)).toEqual([
+          `order-edit 5.2 to ${bill.includes("10.20") ? 10.2 : 15.2}`,
+        ]);
+      },
+      60_000,
+    );
+
+    it.each<["driver" | "customer" | "request"]>([["driver"], ["customer"], ["request"]])(
+      "by the %s, B and C on two drafts",
+      async (who) => {
+        const s = await world({ delivered: true });
+        await each(s, [(w) => w.part(B), (w) => w.part(C), (w) => w.undeliver()]);
+        await s.by(who, who === "request" ? {} : OFF);
+        expect(await billed(s)).toEqual([["6.50 (14.00)", "5.20 (1.20)"], 0.01]);
+      },
+      60_000,
+    );
+
+    it("a sent bill never changes: C's draft takes what fits, and none is left when both are sent", async () => {
+      const s = await world({ exempt: true, delivered: true });
+      await each(s, [(w) => w.part(B), (w) => w.part(C), (w) => w.sent(0), (w) => w.undeliver(0)]);
+      await s.off(0);
+      expect(await s.bills()).toEqual(["16.00 (4.00)", "0.00 (6.00)"]);
+      const t = await world({ exempt: true, delivered: true });
+      await each(t, [(w) => w.part(B), (w) => w.part(C), (w) => w.sent(0), (w) => w.sent(1)]);
+      await each(t, [(w) => w.undeliver(0), off]);
+      expect(await t.bills()).toEqual(["16.00 (4.00)", "4.80 (1.20)"]);
+      expect([await t.revisions(0), await t.revisions(1)]).toEqual([[], []]);
+    }, 60_000);
+
+    it("A off and the price of B cut in one save: one line on each draft", async () => {
+      const s = await world({ exempt: true, delivered: true });
+      await each(s, [(w) => w.part(B), (w) => w.part(C), typed(12), (w) => w.undeliver()]);
+      await s.edit({ id: s.ids[0], ...OFF }, { id: s.ids[1], qty: 5, unitPrice: 2 });
+      expect(await s.bills()).toEqual(["0.00 (10.00)", "0.80 (5.20)"]);
+      expect([await s.revisions(0), await s.revisions(1)]).toEqual([
+        ["order-edit 12 to 10"],
+        ["order-edit 1.2 to 5.2"],
+      ]);
+    }, 60_000);
+  });
+
+  it.each<[string, Step]>([
+    ["taken back", (s) => s.takeBack(0)],
+    ["taken back by an edit of its order", (s) => s.edit({ id: s.ids[1], qty: 5, notes: "n" })],
+    ["never sent", async () => undefined],
+  ])(
+    "Update from order on a draft that was %s",
+    async (was, back) => {
+      const s = await world({ exempt: true });
+      await s.rest();
+      if (was !== "never sent") await s.sent(0);
+      await back(s);
+      expect((await s.at(0)).status).toBe("DRAFT");
+      await s.lineTo(0, 3);
+      await s.fromOrder(0);
+      await s.sent(0);
+      const date = was === "never sent" ? null : expect.any(Date);
+      expect(await s.revised(0)).toEqual([date, date, 1]);
+    },
+    60_000,
+  );
 
   it("a plain save beside 3.00 typed on the last part moves nothing", async () => {
     const s = await world({ exempt: true, delivered: true });

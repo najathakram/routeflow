@@ -77,6 +77,7 @@ export async function syncInvoicesAfterEdit(
     skipInvoiceSync?: boolean;
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
     fullyBilledBefore?: boolean;
+    unbilled?: number; // W-3086: `unbilledDiscount` before the edit
   },
   actor: string | null,
   staffEdit: boolean,
@@ -116,13 +117,17 @@ export async function syncInvoicesAfterEdit(
       basis: "order",
       ...(actor ? { actor } : {}),
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
+      unbilled: routing.unbilled,
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     partDrafts = res === RECONCILE_PARTIALS;
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
-  const followed = staffEdit && !rebuilt ? await invoices.followPartialPrices(orderId) : null;
+  // W-3086: whoever edits, goods that left unbilled give their discount to the drafts (an empty `drop` re-prices nothing)
+  const gives = [undefined, staffEdit ? undefined : [], routing.unbilled] as const;
+  const follows = !rebuilt && (staffEdit || routing.unbilled);
+  const followed = follows ? await invoices.followPartialPrices(orderId, ...gives) : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
   // after the price follow, so a price it just wrote doesn't read as missed
   // W-2667: a hand-split draft left behind is named, whichever path left it

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { deriveInvoiceDetailFields, revisedAtByInvoice } from "./invoice-detail-read";
 import { CUSTOMER_INVOICE_FIELDS } from "../common/staff-only-fields";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
@@ -44,10 +45,15 @@ describe("invoice detail: overpaidBy and revisedAt", () => {
     expect(map.get("inv-1")).toEqual(t1);
     expect(map.has("inv-2")).toBe(false);
     expect(groupBy).toHaveBeenCalledTimes(1);
-    expect(groupBy.mock.calls[0][0].where).toMatchObject({
+    expect(groupBy.mock.calls[0][0].where).toEqual({
       entityType: "invoice",
       action: AUDIT_ACTIONS.INVOICE_REVISED,
       entityId: { in: ["inv-1", "inv-2"] },
+      // W-3086: not a change to a draft that was never sent; a row without the flag counts
+      OR: [
+        { meta: { path: ["unsent"], equals: Prisma.AnyNull } },
+        { meta: { path: ["unsent"], not: true } },
+      ],
     });
     expect((await revisedAtByInvoice({ auditLog: { groupBy } }, [])).size).toBe(0);
     expect(groupBy).toHaveBeenCalledTimes(1); // nothing to look up: no query

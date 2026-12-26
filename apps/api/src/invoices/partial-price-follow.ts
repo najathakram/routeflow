@@ -4,7 +4,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { REVISION_SELECT } from "./invoice-audit";
-import { auditDiscount, shiftDiscount } from "./order-discount-share";
+import { auditDiscount, shiftDiscount, unbilledDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
@@ -50,6 +50,7 @@ export interface FollowDeps {
   tenantId: string | null;
   /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
   drop?: string[];
+  unbilled?: number; // W-3086: `unbilledDiscount` before the edit
 }
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
@@ -304,6 +305,7 @@ export async function applyPartialPriceFollow(
   const less = plan.drafts.filter((d) => Number(d.was.discount) > d.discount);
   const cut = roundMoney(less.reduce((t, d) => t + Number(d.was.discount) - d.discount, 0));
   const full = less.map((d) => d.invoiceId);
-  await shiftDiscount(db, orderId, full, { cut });
+  const left = await unbilledDiscount(db, orderId, deps.unbilled ?? 0);
+  await shiftDiscount(db, orderId, full, { cut: cut + left });
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
 }

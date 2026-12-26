@@ -288,7 +288,11 @@ export async function auditRestatement(
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
   },
 ) {
-  const invoiceId = p.before.id;
+  const { id: invoiceId, status, sentAt, internalNotes }: any = p.before;
+  // W-3086: a change to a draft never sent doesn't mark it Revised; one taken back (its page logs it, an order edit notes it) is
+  const back = { entityId: invoiceId, action: "invoice.reverted-to-draft" };
+  const draft = status === "DRAFT" && !sentAt && !internalNotes?.includes("reverted to Draft");
+  const unsent = draft && !(await (tx as any).auditLog.count({ where: back }));
   await writeRevised(tx, {
     source: "order-edit",
     invoiceId,
@@ -300,7 +304,7 @@ export async function auditRestatement(
     after: p.after,
     paid: paidOf(p.before),
     linesChanged: p.linesChanged,
-    extra: p.extra,
+    extra: unsent ? { ...p.extra, unsent } : p.extra,
   });
   const totalAfter = num(p.after.total);
   const overpaidBy = roundMoney(p.paid - totalAfter);

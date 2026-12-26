@@ -45,10 +45,10 @@ export function deriveInvoiceDetailFields(
   };
 }
 
-/** W-3086: a change to a draft is in the history, but doesn't mark the invoice Revised. A row of before IF-2b has no status. */
-const path = ["fromStatus"];
-const NOT_ON_A_DRAFT = {
-  OR: [{ meta: { path, equals: Prisma.AnyNull } }, { meta: { path, not: "DRAFT" } }],
+/** W-3086: a change to a draft never sent is in the history, but doesn't mark the invoice Revised. Most rows have no flag. */
+const path = ["unsent"];
+const NOT_BEFORE_SENT = {
+  OR: [{ meta: { path, equals: Prisma.AnyNull } }, { meta: { path, not: true } }],
 };
 
 /**
@@ -67,7 +67,7 @@ export async function revisedAtByInvoice(
       entityType: "invoice",
       action: AUDIT_ACTIONS.INVOICE_REVISED,
       entityId: { in: invoiceIds },
-      ...NOT_ON_A_DRAFT,
+      ...NOT_BEFORE_SENT,
     },
     _max: { createdAt: true },
   });

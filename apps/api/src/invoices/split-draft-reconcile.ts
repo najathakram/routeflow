@@ -58,8 +58,8 @@ export async function reconcileSplitOrderDrafts(
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
-  if (opts.planOnly) return deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, opts);
-  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, opts);
+  if (opts.planOnly) return rebuilt;
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
     where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
