@@ -30,22 +30,23 @@ export const revivedLineColumns = (sample: any, position: number) => ({
  * W-3158: a line taken off the draft after its goods left stays CANCELLED with its delivered count, and the stock
  * rows keep those goods booked out. Adding the product again must bring that line back, never book a second line.
  * Returns, per new target of the back-sync, the line to bring back; anything unclear gets none (a new line, as before).
- * Unclear includes a partly delivered order (the line would be locked on the order page) and any return of the product
- * on the order, in whatever state: SALE rows do not say what came back.
+ * Unclear includes every order where a new line would not be marked delivered (`stampDeliveredInFull`: not DELIVERED, or
+ * on a route stop; the revived count would lock it on the order page) and any return of the product on the order, in
+ * whatever state: SALE rows do not say what came back.
  * Read under the recompute's order lock, in its transaction.
  */
 export async function takenOffLinesToRevive(
   db: any,
-  order: { id: string; status: string; lineItems: any[] },
+  order: { id: string; status: string; routeRunStopId?: string | null; lineItems: any[] },
   byTarget: ReadonlyMap<string, OrderBacksyncAgg>,
 ): Promise<Map<string, any>> {
   const revive = new Map<string, any>();
-  if (order.status === "PARTIALLY_DELIVERED") return revive;
+  if (order.status !== "DELIVERED" || order.routeRunStopId) return revive;
   const orderId = order.id;
   let booked: Map<string, number> | undefined;
   for (const [key, agg] of byTarget) {
-    const productId = agg.productId;
-    if (agg.line || !productId) continue;
+    const productId = agg.productId as string; // a target with no line always has a product
+    if (agg.line) continue;
     if ([...byTarget.values()].filter((a) => a.productId === productId).length !== 1) continue;
     const mine = order.lineItems.filter((l) => l.productId === productId);
     if (mine.length !== 1 || mine[0].status !== "CANCELLED") continue; // no live line, one cancelled
@@ -67,7 +68,7 @@ export async function takenOffLinesToRevive(
       select: { unitsPerBox: true },
     });
     const left = toPieces(orderLineShape(undefined, agg), delivered, product?.unitsPerBox);
-    if (round3(booked.get(productId) ?? 0) !== round3(left)) continue;
+    if (round3(booked.get(productId) ?? 0) !== left) continue;
     revive.set(key, line);
   }
   return revive;

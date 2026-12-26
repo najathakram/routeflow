@@ -538,7 +538,6 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     ["R1: return before the take-off", "before", STAMPED, undefined, { qty: 40 }, 60],
     ["R2: return after the take-off", "after", STAMPED, undefined, { qty: 40 }, 60],
     ["R3: boxes", "before", BOXED, undefined, { qty: 36, boxes: 3, pieces: 0 }, 64],
-    ["R3: a refused order", "before", STAMPED, "REFUSED", { qty: 40 }, 60],
   ])(
     "%s, then added again: booked out again, and it can come back again",
     async (_name, when, first, status, line, shelf) => {
@@ -675,6 +674,105 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     },
     90_000,
   );
+
+  /** A received return of `productId` on `orderId`, its goods taken on an order (`sourceOrderId`). */
+  async function returned(s: Seeded, productId: string, orderId: string, sourceOrderId?: string) {
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    await h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId,
+        customerId: order.customerId,
+        reason: "EXCESS_ORDER",
+        status: "RECEIVED",
+        items: { create: [{ tenantId: s.tenantId, productId, qty: 1, sourceOrderId }] },
+      },
+    });
+  }
+
+  it("a return on another order of goods sold here keeps master's new line", async () => {
+    const s = await sale();
+    await takenOff(s);
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    const other = await h.prisma.order.create({
+      data: { tenantId: s.tenantId, customerId: order.customerId, subtotal: 0, total: 0 },
+    });
+    await returned(s, s.products[0], other.id, s.order.id);
+    await addAgain(s, { qty: 40 });
+    expect(await shelfOf(s)).toBe(20);
+  }, 90_000);
+
+  it("a return of another product on the order does not stop the line coming back", async () => {
+    const s = await sale();
+    await takenOff(s);
+    await returned(s, s.products[1], s.order.id);
+    await addAgain(s, { qty: 40 });
+    expect(await shelfOf(s)).toBe(60);
+  }, 90_000);
+
+  it("2 boxes of 12 taken off, 3 boxes added: only the third box leaves the shelf", async () => {
+    const s = await sale({ qty: 24, price: 2, count: 24, boxes: 2, pack: 12 });
+    await takenOff(s);
+    await addAgain(s, { qty: 36, boxes: 3, pieces: 0 });
+    expect(await shelfOf(s)).toBe(64);
+  }, 90_000);
+
+  /** W-3158 round 3: states where a new line is not marked delivered keep master's new line, so later edits save. */
+  const unmarked: Array<[string, (s: Seeded) => Promise<unknown>]> = [
+    [
+      "refused",
+      (s) => h.prisma.order.update({ where: { id: s.order.id }, data: { status: "REFUSED" } }),
+    ],
+    [
+      "on its route stop",
+      async (s) => {
+        const tenantId = s.tenantId;
+        const route = await h.prisma.route.create({ data: { name: "R", tenantId } });
+        const stop = await h.prisma.routeStop.create({
+          data: { routeId: route.id, stopNumber: 1, tenantId },
+        });
+        const run = await h.prisma.routeRun.create({
+          data: { routeId: route.id, status: "COMPLETED", scheduledDate: new Date(), tenantId },
+        });
+        const runStop = await h.prisma.routeRunStop.create({
+          data: { routeRunId: run.id, routeStopId: stop.id, stopNumber: 1, tenantId },
+        });
+        await h.prisma.order.update({
+          where: { id: s.order.id },
+          data: { routeRunId: run.id, routeRunStopId: runStop.id },
+        });
+      },
+    ],
+  ];
+  describe.each(unmarked)("added again while the order is %s", (name, put) => {
+    async function added() {
+      const s = await sale(STAMPED, [{ qty: 5, price: 2 }]);
+      await put(s);
+      await takenOff(s);
+      await addAgain(s, { qty: 40 });
+      if (name === "refused") await reopen(s); // Deliver again
+      return s;
+    }
+    it.each<[string, Record<string, unknown>]>([
+      ["cut", { qty: 5 }],
+      ["strike", { action: "CANCEL" }],
+    ])(
+      "%s on the order page saves, as on master",
+      async (_name, edit) => {
+        const s = await added();
+        const line = (await linesOf(s)).find((l) => l.status !== "CANCELLED")!;
+        await orderEdit(s, { id: line.id, ...edit });
+      },
+      90_000,
+    );
+    if (name === "refused")
+      it("cancelling the order saves, as on master", async () => {
+        const s = await added();
+        await as(s, () =>
+          h.orders.changeStatus(s.order.id, { status: "CANCELLED" } as any, s.principal()),
+        );
+      }, 90_000);
+  });
 
   /** Every case the rule leaves alone: master's lines and shelf. */
   it.each<

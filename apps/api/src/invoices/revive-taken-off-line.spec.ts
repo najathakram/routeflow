@@ -14,6 +14,7 @@ describe("takenOffLinesToRevive", () => {
       booked?: number;
       returned?: number;
       status?: string;
+      stop?: string;
       pack?: number;
     } = {},
   ) {
@@ -30,7 +31,12 @@ describe("takenOffLinesToRevive", () => {
       Array.from({ length: opts.targets ?? 1 }, (_, i) => [`k${i}`, agg as any]),
     );
     const lines = opts.lines ?? [{ ...LINE, ...opts.line }];
-    const order = { id: "o", status: opts.status ?? "DELIVERED", lineItems: lines };
+    const order = {
+      id: "o",
+      status: opts.status ?? "DELIVERED",
+      routeRunStopId: opts.stop ?? null,
+      lineItems: lines,
+    };
     return (await takenOffLinesToRevive(db, order, byTarget)).size;
   }
 
@@ -48,6 +54,9 @@ describe("takenOffLinesToRevive", () => {
 
   it.each([
     ["the order is partly delivered", { status: "PARTIALLY_DELIVERED" }],
+    ["the order was refused", { status: "REFUSED" }],
+    ["the order hangs on a route stop", { stop: "s" }],
+    ["the target already has its line", { agg: { line: LINE } }],
     ["the product has a return on the order", { returned: 1 }],
     ["the only line of the product is live", { line: { status: "PENDING" } }],
     ["two cancelled lines", { lines: [LINE, { ...LINE, id: "l2" }] }],
