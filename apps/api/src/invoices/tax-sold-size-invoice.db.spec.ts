@@ -521,6 +521,31 @@ describeDb("W-3068: the invoice doors", () => {
         expect(await w.figures()).toMatchObject({ pieces: 0, reported: 0 });
       });
     });
+
+    // The driver's rule: what was handed over and never billed comes back first, for nothing.
+    it.each([
+      ["box", 24],
+      ["cleared", null],
+    ])("three handed over, two billed, back on the truck (%s): 0, 7.10, 7.10", async (_, now) => {
+      const w = await sold("a price on the order");
+      const { id } = await w.line();
+      await w.p.orderItem.update({ where: { id }, data: { deliveredQty: 3 } });
+      if (!now) await w.setPack(null, "piece");
+      for (let n = 0; n < 3; n++) await w.goodsBack("DRIVER");
+      expect(await w.refunds()).toEqual([0, 7.1, 7.1]);
+    });
+
+    it("one counted at the door, two billed, back on the truck: 7.10 each", async () => {
+      const w = await sold("a price on the order");
+      const { id: orderItemId, orderId, productId } = await w.line();
+      const count = { type: "DELIVERED", quantityDelivered: 1, tenantId: w.tenantId };
+      await w.p.deliveryMutation.create({
+        data: { orderId, orderItemId, productId, ...count } as any,
+      });
+      await w.setPack(null, "piece");
+      await w.goodsBack("DRIVER");
+      expect(await w.refunds()).toEqual([7.1]);
+    });
   });
 
   describe("billed while the pack was empty, then a pack of 12: the bill's own pieces come back for its own money", () => {
@@ -578,6 +603,36 @@ describeDb("W-3068: the invoice doors", () => {
         expect(await w.takeBack(pcs(98))).toEqual({ credit: 30, shelf: 98 });
       },
     );
+
+    describe("2 untaxed packs of 24 on a standing order", () => {
+      async function packs() {
+        const w = await worlds.world(B);
+        const none = { trackedCategoryId: null };
+        await w.p.product.update({ where: { id: w.product.id }, data: none });
+        await w.generate(2);
+        await w.setPack(null, "piece");
+        await w.deliver();
+        await w.send();
+        const { total, items } = await w.invoice();
+        expect([Number(total), items[0].unitsPerBox]).toEqual([72, null]);
+        return w;
+      }
+
+      it("a driver takes one back at the stop: 36.00 [0.00]", async () => {
+        const w = await packs();
+        await w.setPack(12, "piece");
+        expect(await w.takeBack(pcs(24), "driver")).toEqual({ credit: 36, shelf: 24 });
+      });
+
+      it("three handed over, two billed, back on the truck: 0, 36.00, 36.00", async () => {
+        const w = await packs();
+        const { id } = await w.line();
+        await w.p.orderItem.update({ where: { id }, data: { deliveredQty: 3 } });
+        await w.setPack(12, "piece");
+        for (let n = 0; n < 3; n++) await w.goodsBack("DRIVER");
+        expect(await w.refunds()).toEqual([0, 36, 36]);
+      });
+    });
 
     it("one came back while it was empty: the rest is the other 25.00", async () => {
       const w = await sold();

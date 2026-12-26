@@ -291,13 +291,18 @@ export async function buildSoldPackWorlds(specFile: string) {
       });
     }
     /** One came back, through the Returns page's own steps: a memo of its price and tax. */
-    async function goodsBack() {
+    async function goodsBack(role = "TENANT_ADMIN") {
       const items = [{ productId: product.id, qty: 1 }];
       const dto: any = { orderId: (await order()).id, reason: "EXCESS_ORDER", items };
-      const r: any = await run(() => returns.create(dto, admin.sub, "TENANT_ADMIN"));
+      const r: any = await run(() => returns.create(dto, admin.sub, role as any));
       await run(() => returns.approve(r.id));
       await run(() => returns.receive(r.id, admin.sub, { restock: true } as any));
       await run(() => returns.processRefund(r.id));
+    }
+    /** What each return credited, the oldest first. */
+    async function refunds() {
+      const back = await p.return.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+      return back.map((r) => Number(r.refundAmount));
     }
     /** What the credit memo form says is left on each invoice line the count comes off, in pieces. */
     async function leftToCredit(pieces: number) {
@@ -308,20 +313,29 @@ export async function buildSoldPackWorlds(specFile: string) {
       );
       return chunks.map((c: any) => c.leftToCredit).sort((x: number, y: number) => y - x);
     }
-    /** Record return, or a credit memo with goods: what it credits, tax included, and what the shelf gets. */
-    async function takeBack(count: { boxes: number; pieces: number }, door?: "credit-memo") {
+    /** Record return (the office, or a driver at the stop), or a credit memo with goods: what it credits, tax included, and what the shelf gets. */
+    async function takeBack(
+      count: { boxes: number; pieces: number },
+      door?: "credit-memo" | "driver",
+    ) {
       const shelf = async () =>
         Number((await p.product.findUniqueOrThrow({ where: { id: product.id } })).currentStock);
       const before = await shelf();
       const items = [{ productId: product.id, qty: 1, ...count, restock: true }];
+      const stop = door === "driver" ? await atStop() : null;
       const dto: any = {
         customerId: customer.id,
         items,
         returnKey: `rk-${uid()}`,
         orderId: (await order()).id,
-        ...(door && { resolution: "STORE_CREDIT" }),
+        ...(door === "credit-memo" && { resolution: "STORE_CREDIT" }),
+        ...(stop && { routeRunStopId: stop.runStop.id }),
       };
-      const made: any = await run(() => inlineReturns.capture(dto, admin, door));
+      const made: any = await run(() =>
+        stop
+          ? inlineReturns.capture(dto, stop.driver)
+          : inlineReturns.capture(dto, admin, door as "credit-memo" | undefined),
+      );
       const { refundAmount } = await p.return.findUniqueOrThrow({ where: { id: made.id } });
       return { credit: Number(refundAmount), shelf: (await shelf()) - before };
     }
@@ -410,8 +424,8 @@ export async function buildSoldPackWorlds(specFile: string) {
       return o;
     }
     const merge = () => run(() => h.orders.mergeAllPendingForCustomer(customer.id, admin));
-    /** A change approved at the door. */
-    async function atDoor(type: "ADD_ITEM" | "CHANGE_QTY", qty: number) {
+    /** A driver on a run, at this customer's stop, with the order. */
+    async function atStop() {
       const u = await user("DRIVER");
       const t = { tenantId };
       const driver = await p.driver.create({ data: { userId: u.id, ...t } });
@@ -434,13 +448,23 @@ export async function buildSoldPackWorlds(specFile: string) {
           routeRunId: routeRun.id,
           routeStopId: stop.id,
           stopNumber: 1,
+          customerId: customer.id,
           status: "PENDING",
         },
       });
+      const { id } = await order();
+      const data = { routeRunId: routeRun.id, routeRunStopId: runStop.id };
+      await p.order.update({ where: { id }, data });
+      return { driver: jwt(u, "DRIVER"), runStop };
+    }
+    /** A change approved at the door. */
+    async function atDoor(type: "ADD_ITEM" | "CHANGE_QTY", qty: number) {
+      const { driver, runStop } = await atStop();
+      const t = { tenantId };
       const o = await order();
       await p.order.update({
         where: { id: o.id },
-        data: { routeRunId: routeRun.id, routeRunStopId: runStop.id, status: "OUT_FOR_DELIVERY" },
+        data: { status: "OUT_FOR_DELIVERY" },
       });
       const adds = type === "ADD_ITEM";
       const orderItemId = o.lineItems[0].id;
@@ -456,7 +480,7 @@ export async function buildSoldPackWorlds(specFile: string) {
           payload: adds ? { productId: product.id, qty } : { orderItemId, newQty: qty, qty },
         } as any,
       });
-      return run(() => h.orders.approveChangeRequestAtStop(change.id, jwt(u, "DRIVER")));
+      return run(() => h.orders.approveChangeRequestAtStop(change.id, driver));
     }
     /** Update from order, previewed and applied. */
     async function updateFromOrder() {
@@ -522,6 +546,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       sent,
       memo,
       goodsBack,
+      refunds,
       takeBack,
       leftToCredit,
       limit,
