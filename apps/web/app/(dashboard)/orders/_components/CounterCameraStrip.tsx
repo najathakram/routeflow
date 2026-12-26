@@ -138,7 +138,7 @@ export function CounterCameraStrip({
   return (
     <div data-testid="counter-camera-strip" className="pb-1">
       {buyer ? <CounterBuyerLine kind={buyer.kind} customerName={buyer.name} /> : null}
-      <ScanViewfinder camera={camera}>
+      <ScanViewfinder camera={camera} onRetry={camera.retry}>
         {!enabled || dropping ? (
           <p
             role="status"

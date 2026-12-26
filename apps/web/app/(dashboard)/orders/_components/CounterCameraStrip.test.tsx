@@ -15,11 +15,16 @@ jest.mock("./scan/useContinuousScanCamera", () => ({
       torchOn: false,
       toggleTorch: () => undefined,
       refocus: () => undefined,
-      error: null,
+      error: captured.error,
+      retry: captured.retry,
     };
   },
 }));
-const captured: { onDetect: ((code: string) => void) | null } = { onDetect: null };
+const captured: {
+  onDetect: ((code: string) => void) | null;
+  error: string | null;
+  retry: jest.Mock;
+} = { onDetect: null, error: null, retry: jest.fn() };
 
 describe("CounterCameraStrip renders", () => {
   it("a dropped frame re-renders the strip once (the note appears), not once per frame", () => {
@@ -42,5 +47,26 @@ describe("CounterCameraStrip renders", () => {
     for (let i = 0; i < 25; i += 1) act(() => captured.onDetect!("200000000001"));
     expect(getByText("Camera paused")).toBeInTheDocument();
     expect(commits - base).toBe(1);
+  });
+});
+
+describe("W-3137: the camera could not start", () => {
+  afterEach(() => {
+    captured.error = null;
+  });
+  it("shows the reason with a 44 px Try again that asks the camera again", () => {
+    captured.error = "The camera is already in use by another app or tab.";
+    function Harness() {
+      const engine = useCameraScanEngine();
+      return (
+        <CounterCameraStrip engine={engine} enabled frameBlocked={() => false} onCode={jest.fn()} />
+      );
+    }
+    const { getByText, getByRole } = render(<Harness />);
+    expect(getByText(captured.error)).toBeInTheDocument();
+    const button = getByRole("button", { name: "Try again" });
+    expect(button.className).toMatch(/\bmin-h-11\b/);
+    act(() => button.click());
+    expect(captured.retry).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,18 +14,30 @@ export function ScanViewfinder({
   camera,
   className,
   children,
+  onRetry,
 }: {
   camera: Pick<ContinuousScanCamera, "videoRef" | "error" | "refocus">;
   className?: string;
   children?: React.ReactNode;
+  /** Adds "Try again" under the reason; absent = the reason only. */
+  onRetry?: () => void;
 }) {
   return (
     // Camera strip: wide and short (a barcode is held that way); object-cover crops the frame
     // for display only - zxing still reads all of it.
     <div className={cn("relative h-36 shrink-0 bg-black sm:h-44", className)}>
       {camera.error ? (
-        <div className="flex h-full items-center justify-center px-4 text-center text-sm text-white/80">
+        <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-white/80">
           {camera.error}
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="min-h-11 rounded-full bg-white px-4 text-sm font-semibold text-navy"
+            >
+              Try again
+            </button>
+          ) : null}
         </div>
       ) : (
         <>

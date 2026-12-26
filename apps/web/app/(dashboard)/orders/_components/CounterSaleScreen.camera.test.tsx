@@ -816,7 +816,7 @@ describe("C11: on a touch-first device the keyboard is never raised for the cler
   });
 });
 
-describe("MUST 9/10 and C12: the camera button is for touch-first devices only", () => {
+describe("MUST 9/10 and C12: the camera button, and the cursor rule that stays with touch-first", () => {
   it("shows a 44 px 'Scan with camera' button inside the sticky bar, with the strip above the field", () => {
     renderTill(<CounterSaleScreen />);
     const bar = screen.getByTestId("counter-scan-bar");
@@ -834,10 +834,11 @@ describe("MUST 9/10 and C12: the camera button is for touch-first devices only",
     expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
   });
 
-  it("C12: not touch-first, there is no camera button, the scan field autofocuses, and a lowercase letter is routed like a capital (SA-1138 T4)", () => {
+  it("C12: not touch-first, the camera button is closed by default, the scan field autofocuses, and a lowercase letter is routed like a capital (SA-1138 T4)", () => {
     setTouchFirst(false);
     renderTill(<CounterSaleScreen />);
-    expect(screen.queryByRole("button", { name: "Scan with camera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toBeInTheDocument();
+    expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
     expect(document.activeElement).toBe(scanField());
     scanField().blur();
     fireEvent.keyDown(document.body, { key: "a" });
@@ -850,8 +851,38 @@ describe("MUST 9/10 and C12: the camera button is for touch-first devices only",
   it("C12: with no matchMedia at all (jsdom, an old browser) it is a desktop till", () => {
     delete (window as unknown as Record<string, unknown>).matchMedia;
     renderTill(<CounterSaleScreen />);
-    expect(screen.queryByRole("button", { name: "Scan with camera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toBeInTheDocument();
     expect(document.activeElement).toBe(scanField());
+  });
+
+  // W-3137: a Samsung phone answers `hover: hover`, so it is not touch-first; its touch screen is what says a keyboard can rise.
+  describe("W-3137: a phone that reports hover", () => {
+    const touchPoints = (n: number) =>
+      Object.defineProperty(navigator, "maxTouchPoints", { value: n, configurable: true });
+    afterEach(() => {
+      delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+    });
+    const openAndSettle = async () => {
+      openCamera();
+      await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    };
+
+    it("opens the strip and keeps the cursor out of the scan field", async () => {
+      setTouchFirst(false);
+      touchPoints(5);
+      renderTill(<CounterSaleScreen />);
+      await openAndSettle();
+      expect(screen.getByTestId("counter-camera-strip")).toBeInTheDocument();
+      expect(document.activeElement).not.toBe(scanField());
+    });
+
+    it("a desktop mouse with the camera open keeps the cursor in the scan field", async () => {
+      setTouchFirst(false);
+      touchPoints(0);
+      renderTill(<CounterSaleScreen />);
+      await openAndSettle();
+      expect(document.activeElement).toBe(scanField());
+    });
   });
 });
 
