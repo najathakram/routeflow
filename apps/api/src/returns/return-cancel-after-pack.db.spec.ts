@@ -1011,20 +1011,29 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             return prisma.invoice.delete({ where: { id } });
           };
 
+          // W-3157 (owner 12-26): goods never billed credit nothing; a bill written off or voided was billed once
+          const never = state === "not billed yet";
+          const mix: typeof both = [
+            ["old", { qty: 2 }],
+            ["new", { qty: 1 }],
+          ];
           it.each([
-            ["1 pack of the older", 24, 12, "old", old1, 5],
-            ["all 4 of the older", 24, 12, "old", old4, 10],
-            ["all 6 without the older", 24, 12, "old", both, 10],
-            ["1 of the newer", 24, 12, "new", new1, 5],
-            ["1 single from before a pack of 24", 1, 24, "old", old1, 5],
-          ] as const)(
-            "%s is paid from the other invoice",
-            async (_, pack, to, which, counts, due) => {
-              const w = await onTwoBills(pack, to);
-              await without(w, which);
-              expect((await through(w, [...counts]))[0]).toBe(due); // was refused, the goods already in
-            },
-          );
+            ["1 pack of the older", 24, 12, "old", old1, 5, 0],
+            ["all 4 of the older", 24, 12, "old", old4, 10, 0],
+            ["all 6 without the older", 24, 12, "old", both, 10, 10],
+            ["2 of the older and 1 billed", 24, 12, "old", mix, 10, 5],
+            ["1 of the newer", 24, 12, "new", new1, 5, 0],
+            ["1 single from before a pack of 24", 1, 24, "old", old1, 5, 0],
+          ] as const)("%s is paid as billed", async (_, pack, to, which, counts, due, unbilled) => {
+            const w = await onTwoBills(pack, to);
+            await without(w, which);
+            const before = await shelf(w);
+            const [credit, after] = await through(w, [...counts]); // was refused, the goods already in
+            expect(credit).toBe(never ? unbilled : due);
+            // the newer line with its bill dead has no pack to read: restock parked, not this rule
+            expect(after > before).toBe(which === "old");
+            expect(after).toBe(await shelf(w));
+          });
 
           it("refused as before: the pack since cleared, or neither on a live invoice", async () => {
             const cleared = await onTwoBills(24, null);

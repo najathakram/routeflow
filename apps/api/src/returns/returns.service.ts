@@ -167,6 +167,7 @@ import {
   gapFactorOf,
   readNeverBilledGap,
   unbilledFirstItems,
+  neverBilledOwnLines,
 } from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
@@ -1146,7 +1147,8 @@ export class ReturnsService {
           (it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0 || first.has(it.id),
         )
       : ret.items;
-    if (scope.length === 0) return ret.items;
+    const ownLines = neverBilledOwnLines(gap, ret.items, !droppedOnly);
+    if (scope.length === 0 && ownLines.size === 0) return ret.items;
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
         if (
@@ -1171,7 +1173,7 @@ export class ReturnsService {
     }
     const out: any[] = [];
     for (const it of ret.items) {
-      const take = frozen.get(it.id) ?? 0;
+      const take = Math.max(frozen.get(it.id) ?? 0, ownLines.get(it.id) ?? 0);
       if (take > 0) {
         await tx.returnItem.update({ where: { id: it.id }, data: { neverBilledQty: take } });
         out.push({ ...it, neverBilledQty: take });

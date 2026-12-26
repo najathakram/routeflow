@@ -26,6 +26,7 @@ import {
   billedPiecesReturned,
   type ReturnedCount,
   shelfGapByProduct,
+  shippedQtyOf,
   standardPackBases,
 } from "./returns-pieces.util";
 import { chargedByProductOf } from "./returns-returnable";
@@ -80,6 +81,8 @@ export interface NeverBilledGap {
   earlier: any[];
   /** The creditable invoices' rows, as `billedPiecesReturned` reads them; empty on an order with no live invoice. */
   billedRows: BilledRow[];
+  /** order line -> what any invoice, dead ones too, billed on it, in the line's own unit */
+  everBilled: ReadonlyMap<string, number>;
 }
 
 interface BilledRow {
@@ -259,6 +262,10 @@ export async function readNeverBilledGap(
     clearedLeft: new Map(),
     earlier: (named as any[]) ?? [],
     billedRows: toBilledRows(creditable.flatMap((inv) => (inv.items ?? []) as any[])),
+    everBilled: invoicedQtyFromInvoices(
+      invoices.map((inv) => ({ items: inv.items, status: "SENT" })),
+      await refundPackBases(tx, order),
+    ).byLine,
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -471,6 +478,45 @@ export function unbilledFirstItems(gap: NeverBilledGap, items: FreezeItem[]): Se
       return n + Math.max(0, billedPiecesReturned(count, rows) - unbilled);
     }, 0);
     if (unbilledFirst(back, Math.max(0, charged - taken))) out.add(it.id);
+  }
+  return out;
+}
+
+/**
+ * W-3157 over W-3008: a line that counts by itself is paid from the product's other lines when it has no live bill, so what
+ * no invoice EVER billed on it is frozen here (a bill written off or voided did bill it). Office rows: only past what is still billed.
+ */
+export function neverBilledOwnLines(
+  gap: NeverBilledGap,
+  items: FreezeItem[],
+  driver: boolean,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const sum = (rows: any[], lineId: string) =>
+    rows.reduce((n, r) => n + (r.sourceOrderItemId === lineId ? Number(r.qty ?? 0) : 0), 0);
+  for (const it of items) {
+    const line = gap.lines.find((l) => l.id === it.sourceOrderItemId);
+    if (!line || !isSingleUnitUnknown(gap, it.productId)) continue;
+    // nothing of the product on a live bill: no other line to pay it from, so as before
+    const billed = gap.billedRows.some((r) => r.productId === it.productId && r.piecesQty > 0);
+    if (!billed || gap.invoiced.unattributed.has(it.productId)) continue;
+    const frozen = (rows: any[]) =>
+      rows.reduce(
+        (n, r) => n + (r.sourceOrderItemId === line.id ? Number(r.neverBilledQty ?? 0) : 0),
+        0,
+      );
+    const earlier = gap.earlier.filter((o) => ARRIVED.includes(o.return?.status));
+    const billedLeft =
+      (gap.invoiced.byLine.get(line.id) ?? 0) - sum(earlier, line.id) + frozen(earlier);
+    if (!driver && !unbilledFirst(sum(items, line.id), Math.max(0, billedLeft))) continue;
+    const taken = sum(
+      items.filter((o) => out.has(o.id)).map((o) => ({ ...o, qty: out.get(o.id) })),
+      line.id,
+    );
+    const never =
+      shippedQtyOf(line) - (gap.everBilled.get(line.id) ?? 0) - frozen(gap.others) - taken;
+    const take = r3(Math.min(Number(it.qty), never));
+    if (take > EPS) out.set(it.id, take);
   }
   return out;
 }
