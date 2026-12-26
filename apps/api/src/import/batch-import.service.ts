@@ -9,7 +9,11 @@ import { ImportFileStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
-import { DuplicateMatchService, formatSupplierInvoiceNote } from "./duplicate-match.service";
+import {
+  DuplicateMatchService,
+  formatSupplierInvoiceNote,
+  normalizeInvoiceNumber,
+} from "./duplicate-match.service";
 import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -43,6 +47,29 @@ interface ExtractedInvoice {
   total?: number | null;
   items?: ScanLine[];
   notes?: string | null;
+  /** Bills a person said this invoice is not (W-3087). */
+  notDuplicateOf?: string[];
+}
+
+type HeldBill = { id: string; billNumber: string; supplierInvoiceNumber: string | null };
+
+/** The bills that held rows point at. */
+async function heldBills(prisma: PrismaService, ids: Array<string | null | undefined>) {
+  const rows: HeldBill[] = await prisma.forTenant().vendorBill.findMany({
+    where: { id: { in: ids.filter((id): id is string => !!id) } },
+    select: { id: true, billNumber: true, supplierInvoiceNumber: true },
+  });
+  return new Map(rows.map((b) => [b.id, b]));
+}
+
+/**
+ * A duplicate match is closed only when the row's number is STORED on that bill. Without a number it
+ * is a guess, and a number read out of a bill's notes is a reading: a person can overrule both.
+ */
+function canDismiss(invoiceNumber: string | null, bill: HeldBill | undefined): boolean {
+  if (!invoiceNumber) return true;
+  const number = normalizeInvoiceNumber(invoiceNumber);
+  return !!bill && normalizeInvoiceNumber(bill.supplierInvoiceNumber) !== number;
 }
 
 /**
@@ -288,7 +315,22 @@ export class BatchImportService {
       where: { batchId: id, tenantId },
       orderBy: { createdAt: "asc" },
     });
-    return { batch, items: items.map((item) => this.annotateItem(item)) };
+    const isHeld = (i: { status: string }) => i.status === "DUPLICATE";
+    const bills = await heldBills(
+      this.prisma,
+      items.filter(isHeld).map((i) => i.duplicateOfInvoiceId),
+    );
+    return {
+      batch,
+      items: items.map((item) => {
+        const bill = bills.get(item.duplicateOfInvoiceId!);
+        return {
+          ...this.annotateItem(item),
+          duplicateBillNumber: bill?.billNumber,
+          canDismiss: isHeld(item) && canDismiss(item.invoiceNumber, bill),
+        };
+      }),
+    };
   }
 
   /** Recent batches, most-active first (restores the operator's place after a page refresh). */
@@ -409,12 +451,14 @@ export class BatchImportService {
     const lines = payload.items ?? [];
     const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
     if (item.status === "DUPLICATE") {
-      if (item.invoiceNumber) {
+      const bills = await heldBills(this.prisma, [item.duplicateOfInvoiceId]);
+      if (!canDismiss(item.invoiceNumber, bills.get(item.duplicateOfInvoiceId!))) {
         throw new BadRequestException(
           "This item matches an existing vendor bill — resolve the duplicate first.",
         );
       }
-      // W-3087 "Not a duplicate": without an invoice number the match was only a guess.
+      // W-3087 "Not a duplicate": the row remembers each bill it is not; posting leaves out only those.
+      const notDuplicateOf = [...(payload.notDuplicateOf ?? []), item.duplicateOfInvoiceId!];
       const status = this.deriveStatus({
         unmatchedLines,
         supplierUnresolved: !!payload.supplier && !item.supplierMatchId,
@@ -422,7 +466,12 @@ export class BatchImportService {
       });
       const freed = await this.prisma.forTenant().importQueueItem.update({
         where: { id: itemId },
-        data: { status, duplicateOfInvoiceId: null, errorMessage: null },
+        data: {
+          status,
+          duplicateOfInvoiceId: null,
+          errorMessage: null,
+          extractedPayload: { ...payload, notDuplicateOf } as object,
+        },
       });
       await this.recomputeBatch(item.batchId);
       return freed;
@@ -528,6 +577,7 @@ export class BatchImportService {
                 },
                 undefined,
                 `batch-item:${item.id}:${item.vendorBillId ?? ""}`,
+                payload.notDuplicateOf,
               )
         ) as { id: string; status?: string; replayed?: boolean };
         billId = bill.id;
@@ -546,7 +596,13 @@ export class BatchImportService {
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
-        if (existing.matchedBy !== "number" && existing.matchedBy !== "own") {
+        // A number read from the bill's notes is asked about, not adopted (W-3087).
+        const asks = async (billId: string) =>
+          canDismiss(item.invoiceNumber, (await heldBills(this.prisma, [billId])).get(billId));
+        if (
+          existing.matchedBy !== "own" &&
+          (existing.matchedBy !== "number" || (await asks(existing.billId)))
+        ) {
           const document = existing.billNumber ?? existing.billId;
           await this.prisma.forTenant().importQueueItem.update({
             where: { id: item.id },

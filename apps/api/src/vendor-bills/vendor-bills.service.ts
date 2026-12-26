@@ -572,7 +572,13 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  async create(dto: any, performedById?: string, idempotencyKey?: string) {
+  // `notDuplicateOf` is for internal callers only: bills a person said this one is not.
+  async create(
+    dto: any,
+    performedById?: string,
+    idempotencyKey?: string,
+    notDuplicateOf?: string[],
+  ) {
     const billInclude = {
       supplier: { select: { id: true, name: true } },
       items: {
@@ -713,6 +719,7 @@ export class VendorBillsService {
         number: supplierInvoiceNumber,
         total: totalOwed,
         issueDate: billDate,
+        excludeId: notDuplicateOf,
       });
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
@@ -733,7 +740,7 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null);
+      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -1023,6 +1030,7 @@ export class VendorBillsService {
     dto: any,
     totalOwed: number,
     supplierId: string | null,
+    notDuplicateOf?: string[],
   ): Promise<void> {
     const fingerprint = await this.resolveLineFingerprint(dto, totalOwed);
     if (!fingerprint) return;
@@ -1030,6 +1038,7 @@ export class VendorBillsService {
     const priorScan = await this.duplicateMatch.findScanDuplicate({
       lineFingerprint: fingerprint,
       supplierId,
+      excludeBillIds: notDuplicateOf,
     });
     if (
       !priorScan ||

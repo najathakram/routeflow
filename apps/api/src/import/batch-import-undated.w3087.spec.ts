@@ -47,11 +47,13 @@ async function setup(zone: string) {
     ...data,
   }));
   const bills: Array<Record<string, any>> = [];
-  prisma.vendorBill.findMany.mockImplementation(async ({ where }: any) =>
-    where.billDate
-      ? bills.filter((b) => b.billDate >= where.billDate.gte && b.billDate <= where.billDate.lte)
-      : [],
-  );
+  prisma.vendorBill.findMany.mockImplementation(async ({ where }: any) => {
+    if (where.id?.in) return bills.filter((b) => where.id.in.includes(b.id));
+    if (!where.billDate) return []; // the number-column lookup: these bills keep it in notes
+    return bills.filter(
+      (b) => b.billDate >= where.billDate.gte && b.billDate <= where.billDate.lte,
+    );
+  });
   const vendorBills = {
     scanInvoice: jest.fn(),
     create: jest.fn().mockResolvedValue({ id: "bill1" }),
@@ -76,8 +78,8 @@ async function setup(zone: string) {
     extractedPayload: { items: [line], ...extracted },
     ...over,
   });
-  const post = async (extracted: Record<string, unknown>) => {
-    prisma.importQueueItem.findMany.mockResolvedValue([queue(extracted)]);
+  const post = async (extracted: Record<string, unknown>, over: Record<string, unknown> = {}) => {
+    prisma.importQueueItem.findMany.mockResolvedValue([queue(extracted, over)]);
     await service.postBatch("b1", "u1");
   };
   /** Scan an undated invoice and return the queue row's new status. */
@@ -137,7 +139,7 @@ describe.each(CLOCKS)("W-3087 batch post at %s", (_name, zone, now, day) => {
         duplicate: { billId: "vb9", matchedBy: "number", resumable: true },
       }),
     );
-    await post({});
+    await post({}, { invoiceNumber: "A-1" }); // a number match needs a number
     expect(vendorBills.receive).toHaveBeenCalledWith("vb9", { acknowledgeUnlinked: true }, "u1");
     expect(vendorBills.receive.mock.calls[0]).toHaveLength(3);
   });
@@ -199,5 +201,82 @@ describe("W-3087 Not a duplicate", () => {
     );
     await expect(service.resolveItem("i1")).rejects.toThrow(/matches an existing vendor bill/);
     expect(prisma.importQueueItem.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-3087 a number read from a bill's notes is a reading, not a stored fact", () => {
+  const notesBill = () => ({
+    ...billRow(stamp("2026-12-24")),
+    supplierInvoiceNumber: null as string | null,
+    notes: "Supplier invoice #A-1",
+  });
+  const held = { status: "DUPLICATE", duplicateOfInvoiceId: "vb1", invoiceNumber: "A-1" };
+
+  it("undated scan hours later: held with the button, pressed = saved, posted twice = one bill", async () => {
+    setClock("2026-12-25T02:00:00.000Z");
+    const { prisma, vendorBills, service, bills, queue, scan } = await setup("America/Chicago");
+    bills.push(notesBill());
+    expect(await scan({ invoiceNumber: "A-1" })).toBe("DUPLICATE");
+
+    let row: any = queue({}, held);
+    prisma.importQueueItem.findFirst.mockImplementation(async () => row);
+    prisma.importQueueItem.findMany.mockImplementation(async () => [row]);
+    expect((await service.getBatch("b1")).items[0]).toMatchObject({
+      canDismiss: true,
+      duplicateBillNumber: "BILL-1",
+    });
+
+    row = { ...row, ...(await service.resolveItem("i1")) };
+    expect(row.status).toBe("CLEAN");
+    prisma.importQueueItem.findMany.mockImplementation(async () =>
+      row.status === "CLEAN" ? [row] : [],
+    );
+    prisma.importQueueItem.update.mockImplementation(async ({ data }: any) =>
+      Object.assign(row, data),
+    );
+    await service.postBatch("b1", "u1");
+    await service.postBatch("b1", "u1");
+    expect(vendorBills.create).toHaveBeenCalledTimes(1);
+    expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
+  });
+
+  it("met first at posting: handed back with the button, not adopted", async () => {
+    const { prisma, vendorBills, service, bills, queue } = await setup("UTC");
+    const { ConflictException } = jest.requireActual("@nestjs/common");
+    bills.push(notesBill());
+    vendorBills.create.mockRejectedValue(
+      new ConflictException({
+        code: "DUPLICATE_VENDOR_BILL",
+        duplicate: { billId: "vb1", matchedBy: "number", resumable: true },
+      }),
+    );
+    prisma.importQueueItem.findMany.mockResolvedValue([queue({}, { invoiceNumber: "A-1" })]);
+    expect(await service.postBatch("b1", "u1")).toMatchObject({ adopted: 0, duplicates: 1 });
+    expect(vendorBills.receive).not.toHaveBeenCalled();
+  });
+
+  it("a stored number stays closed", async () => {
+    const { prisma, service, bills, queue } = await setup("UTC");
+    bills.push({ ...notesBill(), supplierInvoiceNumber: "A-1" });
+    prisma.importQueueItem.findMany.mockResolvedValue([queue({}, held)]);
+    prisma.importQueueItem.findFirst.mockResolvedValue(queue({}, held));
+    expect((await service.getBatch("b1")).items[0]).toMatchObject({ canDismiss: false });
+    await expect(service.resolveItem("i1")).rejects.toThrow(/matches an existing vendor bill/);
+  });
+
+  it("a second bill cleared does not forget the first, and review edits keep both", async () => {
+    const { prisma, service, queue } = await setup("UTC");
+    prisma.importQueueItem.findFirst.mockResolvedValue(
+      queue({ notDuplicateOf: ["vb0"] }, { status: "DUPLICATE", duplicateOfInvoiceId: "vb1" }),
+    );
+    const freed: any = await service.resolveItem("i1");
+    expect(freed.extractedPayload.notDuplicateOf).toEqual(["vb0", "vb1"]);
+
+    prisma.importQueueItem.findFirst.mockResolvedValue(queue({}, freed));
+    prisma.importQueueItem.update.mockClear();
+    await service.updateItemLines("i1", {});
+    expect(prisma.importQueueItem.update.mock.calls[0][0].data.extractedPayload).toMatchObject({
+      notDuplicateOf: ["vb0", "vb1"],
+    });
   });
 });

@@ -22,12 +22,13 @@ jest.mock("@/lib/api/batch-import", () => ({
   usePostBatch: () => ({ isPending: false }),
 }));
 
-const row = (invoiceNumber: string | null) => ({
+const row = (invoiceNumber: string | null, canDismiss = invoiceNumber === null) => ({
   id: "i1",
   status: "DUPLICATE",
   supplierName: "Acme Foods",
   invoiceNumber,
   total: "10.00",
+  canDismiss,
   unreviewedLines: 0,
   supplierUnresolved: false,
 });
@@ -48,4 +49,17 @@ it("keeps a match by invoice number closed", () => {
   render(<BatchImportPage />);
   expect(screen.getByText(/matches an existing bill/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Not a duplicate" })).not.toBeInTheDocument();
+});
+
+it("names the bill, and offers the button for a numbered row read from a bill's notes", () => {
+  mockItems = [{ ...row("A-1", true), duplicateBillNumber: "BILL-7" }];
+  render(<BatchImportPage />);
+  expect(screen.getByText(/looks like bill BILL-7\. If it is a separate one/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Not a duplicate" })).toBeInTheDocument();
+});
+
+it("names the bill on a closed row too", () => {
+  mockItems = [{ ...row("A-1"), duplicateBillNumber: "BILL-7" }];
+  render(<BatchImportPage />);
+  expect(screen.getByText(/matches bill BILL-7/)).toBeInTheDocument();
 });

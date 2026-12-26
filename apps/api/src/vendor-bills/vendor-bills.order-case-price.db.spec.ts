@@ -594,6 +594,28 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect(await prisma.stockLot.count({ where: { tenantId } })).toBe(1);
     }, 30_000);
 
+    it("a number read from an old bill's notes asks: pressed = saved, posted twice = one new bill", async () => {
+      const w = await world();
+      const tenantId = tenantIds.at(-1)!;
+      const old = await w.bill([w.line(5, 10)], { notes: "Supplier invoice #A-1" });
+      await prisma.vendorBill.update({
+        where: { id: old.id },
+        data: { supplierInvoiceNumber: null, billDate: new Date() },
+      });
+      const { batchId, item } = await w.importOne({
+        invoiceNumber: "A-1",
+        invoiceDate: null,
+        items: [{ extractedName: "Acme other", qty: 5, unitCost: 10 }],
+        total: 50,
+      });
+      expect(item.status).toBe("DUPLICATE");
+      await w.run(() => batches.resolveItem(item.id));
+      await prisma.importQueueItem.update({ where: { id: item.id }, data: { status: "CLEAN" } });
+      await w.run(() => batches.postBatch(batchId, w.userId));
+      await w.run(() => batches.postBatch(batchId, w.userId));
+      expect(await prisma.vendorBill.count({ where: { tenantId } })).toBe(2);
+    }, 30_000);
+
     it("voiding the bill removes the lot it created", async () => {
       const { w, tenantId, bill } = await postUndated();
       await w.run(() => bills.voidBill(bill.id, w.userId));
