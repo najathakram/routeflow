@@ -517,6 +517,30 @@ describeDb("W-3129: the preview of a customer's edit is what the save stores", (
     await same(made.id, asItems(await linesOf(made.id), 1));
   });
 
+  // only the save's line carry says the old line's 2 are singles: without it 2 + 2 count as 4 packs, one of them free
+  it("a line sold before a new pack size earns no deal with packs added beside it", async () => {
+    state.promos = [];
+    const p = await w.product("carry", 100_000);
+    const made: any = await w.inTenant(() =>
+      w.orders.create({ items: [{ productId: p, qty: 2 }], status: "PENDING" } as any, buyer, {
+        skipAutoMerge: true,
+      }),
+    );
+    await w.prisma.$transaction(async (tx) => {
+      await recordPackChange(tx, { ...T, productId: p, to: 24 });
+      await tx.product.update({ where: { id: p }, data: { unitsPerBox: 24 } });
+    });
+    state.promos = DEALS[1]; // buy 2, get 1
+    const shown = await same(made.id, [
+      ...asItems(await linesOf(made.id)),
+      { productId: p, qty: 2 },
+    ]);
+    expect([shown.money[0], (await linesOf(made.id)).map((l) => l.promoFreeUnits ?? 0)]).toEqual([
+      20,
+      [0, 0],
+    ]);
+  });
+
   // a product the buyer already has passes the visibility check, so only the sellable-line check can refuse it
   it("a held product turned into a family: the preview refuses it as Save does", async () => {
     state.promos = [];
