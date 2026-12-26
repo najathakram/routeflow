@@ -737,11 +737,11 @@ export async function assertBulkRaiseCredit(
   let customerId: string | undefined;
   for (const { inv } of plans) {
     const own = creditRaiseOf(inv, projected.get(inv.id));
-    raise += own - (righted?.get(inv.id) ?? 0);
+    raise += Math.max(0, own - (righted?.get(inv.id) ?? 0));
     if (own > 0) customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
+  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
 }
 
 /**

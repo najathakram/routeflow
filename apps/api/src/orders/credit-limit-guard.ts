@@ -169,8 +169,6 @@ export interface CreditGuardOptions {
    * Zero or negative adds nothing and is never judged.
    */
   movedIn?: number;
-  /** W-3068: the amount changes a total that is already counted, so it is added as it is, a negative one too. */
-  signed?: boolean;
 }
 
 export async function assertWithinCreditLimit(
@@ -183,7 +181,7 @@ export async function assertWithinCreditLimit(
   opts: CreditGuardOptions = {},
 ): Promise<void> {
   if (!creditCheckEnabled) return;
-  const { invoicesSurviveEdit = false, action = "edit", movedIn, signed } = opts;
+  const { invoicesSurviveEdit = false, action = "edit", movedIn } = opts;
 
   const customer = await db.customer.findFirst({
     where: { id: customerId },
@@ -216,9 +214,8 @@ export async function assertWithinCreditLimit(
   // S1: an action that adds nothing to what the customer owes is not judged against the limit (a sale
   // paid in full at the till, a prepaid edit). Only this comparison is skipped; a positive contribution
   // is still compared exactly as before.
-  if (contribution <= 0 && !signed) return;
-  const added = signed ? projectedOrderTotal : contribution;
-  const exposure = judgedExposure(counted, added, openAdvances);
+  if (contribution <= 0) return;
+  const exposure = judgedExposure(counted, contribution, openAdvances);
   // The raw guard's refusal carries the figures: only `judgeCreditAt` (credit-sites.ts) decides who may see them.
   if (exposure > limit) throw buildCreditRefusal({ action, limit, exposure }, true);
 }

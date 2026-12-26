@@ -486,6 +486,12 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       await expect(w.edit({ qty: 2 })).rejects.toMatchObject(OVER);
     });
 
+    it("limit 37, below even that: price + 1 is no raise [38.40 to 37.10]", async () => {
+      const w = await at(37);
+      await w.edit({ unitPrice: 37, overrideReason: "x" });
+      await settled(w, { total: 39.4 });
+    });
+
     it("price cut by 1.00 on a line stored with 0.10: 37.40 [35.10]", async () => {
       const w = await at(36.75, 0.1);
       await w.edit({ unitPrice: 35, overrideReason: "x" });

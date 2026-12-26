@@ -279,19 +279,45 @@ describeDb("W-3068: the invoice doors", () => {
     expect(await b.figures()).toMatchObject({ pieces: 24, reported: 2.4 });
   });
 
-  it.each<[string, (w: World) => Promise<unknown>]>([
-    ["edited", (w) => w.editInvoice({ unitPrice: 37 })],
-    ["bulk price", (w) => w.bulkPrice(37)],
-  ])("credit limit 38.75, an invoice with no order, price + 1, %s", async (_n, act) => {
+  it("4 packs of 24, now 12, billed after and all back: 29.60 of 29.60 [was more than the bill]", async () => {
+    const w = await worlds.world({ ...B, to: 12, price: 5 });
+    await w.pending(9.6, 4);
+    await w.repack();
+    await w.deliver();
+    await w.send();
+    expect(await w.takeBack({ boxes: 0, pieces: 96 })).toEqual({ credit: 29.6, shelf: 96 });
+    expect(await w.figures()).toMatchObject({ invTotal: 29.6, pieces: 0, reported: 0 });
+  });
+
+  // No order: at today's pack the save lowers 38.40 to 37.10 [master's figure], so it is no raise at any limit.
+  describe.each([[38.75], [37]])("credit limit %d, an invoice with no order", (limit) => {
+    it.each<[string, (w: World) => Promise<unknown>]>([
+      ["edited", (w) => w.editInvoice({ unitPrice: 37 })],
+      ["bulk price", (w) => w.bulkPrice(37)],
+    ])("price + 1, %s", async (_n, act) => {
+      const w = await worlds.world(B);
+      await w.invoiceAlone();
+      await w.send();
+      await w.repack();
+      await w.limit(limit);
+      await act(w);
+      expect(await w.figures()).toMatchObject({ invTotal: 39.4 });
+      await expect(w.editInvoice({ unitPrice: 40 })).rejects.toMatchObject({
+        response: { code: "CREDIT_LIMIT_REFUSED" },
+      });
+    });
+  });
+
+  it("credit limit 73, one bulk price over two invoices: both 39.40 [37.10]", async () => {
     const w = await worlds.world(B);
     await w.invoiceAlone();
     await w.send();
+    await w.invoiceAlone();
+    const { tenantId } = w;
+    await w.p.invoice.updateMany({ where: { tenantId }, data: { status: "SENT" } });
     await w.repack();
-    await w.limit(38.75);
-    await act(w); // master bills 37.10
-    expect(await w.figures()).toMatchObject({ invTotal: 39.4 });
-    await expect(w.editInvoice({ unitPrice: 39 })).rejects.toMatchObject({
-      response: { code: "CREDIT_LIMIT_REFUSED" },
-    });
+    await w.limit(73);
+    await w.bulkPrice(37);
+    expect((await w.invoices()).map((i) => Number(i.total))).toEqual([39.4, 39.4]);
   });
 });

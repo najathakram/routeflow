@@ -291,7 +291,8 @@ export interface CreditFacts {
   storedTotal?: number;
   /**
    * W-2801: the total a refusal is judged on when it is lower than `projectedTotal` (an edit's `totalWithoutKeptPieces`),
-   * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused.
+   * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused. Not above
+   * `storedTotal`: no raise either, so never refused (W-3068).
    */
   refusalTotal?: () => Promise<number>;
   excludeOrderId?: string | null;
@@ -332,7 +333,6 @@ export async function judgeCreditAt(
       action: row.action,
       invoicesSurviveEdit: facts.invoicesSurviveEdit,
       movedIn: facts.moved ? facts.projectedTotal : undefined,
-      signed: site === "invoice.raise",
     });
   try {
     await judge(facts.projectedTotal);
@@ -348,10 +348,11 @@ export async function judgeCreditAt(
     }
     const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
     const { storedTotal } = facts;
-    const raised =
-      storedTotal == null || roundMoney(facts.projectedTotal) > roundMoney(storedTotal);
-    if (act === "refuse" && raised) {
-      const over = facts.refusalTotal ? await overLimitAt(judge, await facts.refusalTotal()) : e;
+    const raises = (total: number) =>
+      storedTotal == null || roundMoney(total) > roundMoney(storedTotal);
+    if (act === "refuse" && raises(facts.projectedTotal)) {
+      const lower = await facts.refusalTotal?.();
+      const over = lower == null ? e : raises(lower) ? await overLimitAt(judge, lower) : null;
       if (over)
         throw buildCreditRefusal(
           { ...(over.getResponse() as { limit: number; exposure: number }), action: row.action },

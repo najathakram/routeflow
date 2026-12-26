@@ -201,6 +201,7 @@ export async function assertIssuedRaiseCredit(
   if (!check || inv.orderId || newTotal === undefined) return;
   if (roundMoney(newTotal - Number(inv.total)) <= 0) return;
   const raise = roundMoney((await creditTotalOf(tx, lines, newTotal)) - Number(inv.total));
+  if (raise <= 0) return;
   await judgeInvoiceRaise(
     tx,
     check,
