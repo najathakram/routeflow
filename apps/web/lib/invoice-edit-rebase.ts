@@ -11,6 +11,7 @@ interface Line {
   description?: string;
   qty: number;
   unitPrice: number;
+  unitLabel?: string;
   notes?: string;
   taxRate?: number;
 }
@@ -24,7 +25,7 @@ export interface RebaseServer<L> extends State<L> {
 }
 
 const figures = (l: Line) =>
-  JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice), l.notes ?? ""]);
+  JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice), l.notes ?? "", l.unitLabel ?? ""]);
 const keyOf = (l?: Line) => l?.orderItemId ?? l?.id;
 /** Same content whatever the row ids: a save may rewrite the invoice's rows. */
 const content = <L extends Line>(s: State<L>) =>
@@ -143,6 +144,14 @@ export function rebaseInvoiceEdit<L extends Line>(
       if (!mineChanged.length) return [];
       clash.push(name);
       return [{ ...m, id: undefined, orderItemId: undefined }];
+    }
+    // W-3151: a count and a price belong to their unit, so a line whose unit moved is taken whole, never by field
+    const unit = (l: Line) => l.unitLabel ?? "";
+    if (unit(m) !== unit(b) || unit(theirs) !== unit(b)) {
+      const touched = unit(m) !== unit(b) || mineChanged.length > 0;
+      if (touched && figures(theirs) !== figures(b) && figures(theirs) !== figures(m))
+        clash.push(name);
+      return [touched ? { ...m, id: theirs.id, orderItemId: theirs.orderItemId } : theirs];
     }
     const both = mineChanged.filter((k) => differs(theirs, b, k));
     const clashed = both.some((k) => differs(m, theirs, k));

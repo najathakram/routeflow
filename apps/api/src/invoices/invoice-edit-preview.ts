@@ -135,10 +135,12 @@ export async function previewInvoiceEdit(
     const lineIds = storedRows.map((r) => r.id);
     base.creditedBefore = await creditedOnInvoice(db, id, invoice.orderId, lineIds);
     if (sale) {
-      const added = items.filter((i: any) => !i.id && requestsUnit(i));
+      const named = items.filter(requestsUnit);
       const ladders = await loadUnitLadders(
         db,
-        added.map((i: any) => i.productId),
+        named.map(
+          (i: any) => i.productId ?? storedRows.find((r) => r.id === i.id)?.productId ?? "",
+        ),
       );
       return saleEditPreview(base, sale, storedRows, items, ladders);
     }
@@ -352,19 +354,26 @@ function saleEditPreview(
   sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
   storedRows: any[],
   items: any[],
-  /** W-3149: the server ladders of the products added by a unit: a new line has no row to hold its size. */
+  /** W-3149 / W-3151: the server ladders of the products named by a unit: no row holds a new unit's size. */
   ladders: ReadonlyMap<string, LadderUnit[]>,
 ): InvoiceEditPreview {
-  const sizeOf = (it: any) =>
-    ladders.get(it.productId)?.find((u) => unitNameKey(u.label) === unitNameKey(it.unitLabel))
+  const sizeOf = (productId: string, unitLabel: string) =>
+    ladders.get(productId)?.find((u) => unitNameKey(u.label) === unitNameKey(unitLabel))
       ?.factorToBase;
+  // the stored row while the line keeps its product and unit, else the new unit's size
+  const heldSize = (it: any, row: any) =>
+    row &&
+    (!it.productId || it.productId === row.productId) &&
+    unitNameKey(it.unitLabel ?? "") === unitNameKey(row.unitLabel ?? "")
+      ? row
+      : { unitsPerBox: sizeOf(it.productId ?? row?.productId, it.unitLabel ?? "") };
   const lines = items.map((it) => {
     const row = storedRows.find((r) => r.id === it.id);
     return {
       rowId: row ? (it.id as string) : null,
       productId: it.productId,
       description: it.description,
-      qty: sentPieces(it, row ?? { unitsPerBox: sizeOf(it) }),
+      qty: sentPieces(it, heldSize(it, row)),
     };
   });
   const answer = (r: SalePreview["byAnswer"][ShippedLineAnswerValue]): SaleEditAnswerPreview => {

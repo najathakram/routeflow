@@ -429,4 +429,221 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     expect((await s.money()).status).toBe("VOID");
     expect(await s.stock()).toBe(100);
   }, 180_000);
+
+  // W-3151: what a stored line of a sent sale is sold by. Case 12 @ 24.00, Box 6 @ 13.00, piece 2.00; 100.00 of other goods.
+  /** A sale whose second line was delivered as 1 Case: 124.00, 88 on the shelf. */
+  async function caseSale({ boxed = false, tax = null as string | null } = {}) {
+    taxRate = tax;
+    const s = await sell();
+    const prisma: any = h.prisma;
+    await prisma.productUnit.create({
+      data: {
+        tenantId: s.tenantId,
+        productId: s.cased.id,
+        label: "Box",
+        factorToBase: 6,
+        price: 13,
+      },
+    });
+    if (boxed)
+      await prisma.product.update({
+        where: { id: s.cased.id },
+        data: { unitsPerBox: 12, pricePerUnit: 24, unit: "pack" },
+      });
+    await s.save(await s.bodyOf([s.CASES(1)]));
+    return s;
+  }
+  /** The stored Case (or plain) line of the product, sent as `unit` x `qty`. */
+  const sold = (s: Sale, unit: string, qty: number, unitPrice: number, more = {}) =>
+    s.bodyOf([], {
+      change: (r: any) =>
+        r.productId === s.cased.id
+          ? { ...r, unitLabel: unit, qty, unitPrice, boxes: undefined, pieces: undefined, ...more }
+          : r,
+    });
+  const answered = async (s: Sale, dto: any, answer: "KEPT" | "CAME_BACK") => {
+    const p: any = await s.preview(dto);
+    return {
+      ...dto,
+      shippedLines: p.saleEdit.shippedCuts.map((c: any) => ({
+        orderItemId: c.orderItemId,
+        answer,
+      })),
+    } as never;
+  };
+  const shelfRows = (s: Sale) =>
+    (h.prisma as any).stockMovement.count({
+      where: { tenantId: s.tenantId, productId: s.cased.id },
+    });
+  /** Save as previewed, then a second plain save: nothing moves. */
+  async function saves(
+    s: Sale,
+    dto: any,
+    want: { total: number; stock: number; line: object },
+    answer: "KEPT" | "CAME_BACK" = "KEPT",
+  ) {
+    const p: any = await s.preview(dto);
+    expect(p.saleEdit.byAnswer[answer]).toMatchObject({
+      wouldRefuse: null,
+      totalAfter: want.total,
+    });
+    await s.save(dto);
+    const read = async () => ({
+      total: (await s.money()).total,
+      stock: await s.stock(),
+      lines: await s.casedRows(),
+      order: Number((await s.order()).total),
+    });
+    const after = await read();
+    expect(after).toMatchObject({ total: want.total, stock: want.stock, order: want.total });
+    expect(after.lines).toEqual([expect.objectContaining(want.line)]);
+    await s.save(await s.bodyOf([], { header: { notes: "back door" } }));
+    expect(await read()).toEqual(after);
+  }
+
+  it.each<[string, string, number, number, number, object]>([
+    ["12 pieces", "", 12, 2, 124, { qty: 12, unitLabel: null }],
+    ["2 Boxes", "Box", 2, 13, 126, { qty: 12, boxes: 2, unitLabel: "Box", unitsPerBox: 6 }],
+  ])(
+    "1 Case to %s: the bill only, no question",
+    async (_n, unit, qty, price, total, line) => {
+      const s = await caseSale();
+      const dto = await sold(s, unit, qty, price);
+      expect(((await s.preview(dto)) as any).saleEdit.shippedCuts).toEqual([]);
+      const rows = await shelfRows(s);
+      await saves(s, dto, { total, stock: 88, line });
+      expect(await shelfRows(s)).toBe(rows);
+    },
+    120_000,
+  );
+
+  it("1 Case to 3 Boxes: 39.00, 6 more pieces leave; back to 1 Case; the first save again is stale", async () => {
+    const s = await caseSale();
+    const dto = await sold(s, "Box", 3, 13);
+    await saves(s, dto, {
+      total: 139,
+      stock: 82,
+      line: { qty: 18, boxes: 3, unitLabel: "Box", subtotal: 39 },
+    });
+    await expect(s.save(dto)).rejects.toMatchObject({ response: { code: "INVOICE_STALE" } });
+    await saves(
+      s,
+      await answered(s, await sold(s, "Case", 1, 24), "CAME_BACK"),
+      { total: 124, stock: 88, line: { qty: 12, unitLabel: "Case", subtotal: 24 } },
+      "CAME_BACK",
+    );
+  }, 120_000);
+
+  it.each<["CAME_BACK" | "KEPT", number]>([
+    ["CAME_BACK", 94],
+    ["KEPT", 88],
+  ])(
+    "1 Case to 1 Box, %s: asked, 13.00, shelf %i",
+    async (answer, stock) => {
+      const s = await caseSale();
+      const dto = await sold(s, "Box", 1, 13);
+      const before = await s.invoice();
+      expect(((await s.preview(dto)) as any).saleEdit.shippedCuts).toEqual([
+        expect.objectContaining({ qtyBefore: 12, qtyAfter: 6 }),
+      ]);
+      await expect(s.save(dto)).rejects.toMatchObject({ status: 409 });
+      expect(await s.invoice()).toEqual(before);
+      expect(await s.stock()).toBe(88);
+      await saves(
+        s,
+        await answered(s, dto, answer),
+        { total: 113, stock, line: { qty: 6, boxes: 1, unitLabel: "Box", subtotal: 13 } },
+        answer,
+      );
+    },
+    120_000,
+  );
+
+  it("a delivered Case to 6 pieces: came back returns 6; kept is refused and nothing leaves twice", async () => {
+    const s = await caseSale();
+    const dto = await sold(s, "", 6, 2);
+    const before = await s.invoice();
+    await expect(s.save(dto)).rejects.toMatchObject({ status: 409 });
+    await expect(s.save(await answered(s, dto, "KEPT"))).rejects.toMatchObject({ status: 409 });
+    expect(await s.invoice()).toEqual(before);
+    expect(await s.stock()).toBe(88);
+    await saves(
+      s,
+      await answered(s, dto, "CAME_BACK"),
+      { total: 112, stock: 94, line: { qty: 6, unitLabel: null } },
+      "CAME_BACK",
+    );
+  }, 120_000);
+
+  it("a plain box of 12 to 1 Case and back: no stock row, the shelf stays", async () => {
+    const s = await caseSale({ boxed: true });
+    await saves(s, await sold(s, "", 12, 24, { boxes: 1, pieces: 0 }), {
+      total: 124,
+      stock: 88,
+      line: { qty: 12, boxes: 1, unitLabel: null },
+    });
+    const rows = await shelfRows(s);
+    await saves(s, await sold(s, "Case", 1, 24), {
+      total: 124,
+      stock: 88,
+      line: { qty: 12, boxes: 1, unitLabel: "Case", unitsPerBox: 12 },
+    });
+    expect(await shelfRows(s)).toBe(rows);
+  }, 120_000);
+
+  it.each<[string, number, string, number, number, object]>([
+    ["paid in full", 124, "Box", 1, 13, { total: 113, status: "PAID" }],
+    ["part paid", 110, "Box", 2, 13, { total: 126, status: "PARTIAL" }],
+  ])(
+    "%s, then another unit: the money follows",
+    async (_n, paid, unit, qty, price, money) => {
+      const s = await caseSale();
+      await pay(s, paid);
+      const dto: any = await sold(s, unit, qty, price);
+      await s.save(await answered(s, dto, "CAME_BACK"));
+      expect(await s.money()).toMatchObject(money);
+      // the 11.00 paid over is the customer's credit
+      const held = await (h.prisma as any).advancePayment.findMany({
+        where: { tenantId: s.tenantId },
+      });
+      expect(held.map((c: any) => Number(c.amount))).toEqual(paid === 124 ? [11] : []);
+    },
+    120_000,
+  );
+
+  it("10% tax: 2 Boxes is 26.00 + 2.60", async () => {
+    const s = await caseSale({ tax: "10" });
+    await s.save(await sold(s, "Box", 2, 13));
+    expect(await s.money()).toMatchObject({ total: 138.6, tax: 12.6 });
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
+
+  it("the product's Case is 10 now: the sold line still counts 12", async () => {
+    const s = await caseSale();
+    await (h.prisma as any).productUnit.updateMany({
+      where: { tenantId: s.tenantId, label: "Case" },
+      data: { factorToBase: 10 },
+    });
+    await saves(s, await sold(s, "Box", 2, 13), {
+      total: 126,
+      stock: 88,
+      line: { qty: 12, boxes: 2, unitLabel: "Box" },
+    });
+  }, 120_000);
+
+  it("the order page still refuses a unit change on a delivered line", async () => {
+    const s = await caseSale();
+    const order = await s.order();
+    const line = order.lineItems.find((l: any) => l.productId === s.cased.id)!;
+    await expect(
+      s.inTenant(() =>
+        h.orders.updateOrderItems(
+          order.id,
+          { items: [{ id: line.id, qty: 2, unitLabel: "Box", correctDelivered: true }] } as never,
+          s.principal,
+        ),
+      ),
+    ).rejects.toMatchObject({ response: { code: "LINE_ALREADY_DELIVERED" } });
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
 });

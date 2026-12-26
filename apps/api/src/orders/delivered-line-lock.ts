@@ -157,6 +157,8 @@ export function assertDeliveredLinesUntouched(
   modes: DeliveredModes = NO_MODES,
   /** IF-1S PR 2: the sale is invoice-led (the facts' own `invoiceLed`); only then is a `billOnly` entry honoured. */
   invoiceLed = false,
+  /** W-3151: the edit is a sent invoice's own (`opts.sale`). */
+  sale = false,
 ): void {
   const delivered = held.filter(isDeliveredLine);
   if (delivered.length === 0) return;
@@ -174,7 +176,8 @@ export function assertDeliveredLinesUntouched(
       const line = id ? deliveredById.get(id) : undefined;
       if (isStampedAnswer(entry))
         assertStampedEntry(entry, line, line ? decisionOf(line.id) : EDIT);
-      if (line && isCorrect(line.id)) assertCorrectEntry(entry, line, dto, keptOk(line.id, entry));
+      if (line && isCorrect(line.id))
+        assertCorrectEntry(entry, line, dto, keptOk(line.id, entry), sale);
     }
   }
   if (!deliveredLockApplies(order.status)) {
@@ -277,20 +280,27 @@ export function touchesFigurelessLine(
   });
 }
 
-/** CORRECT restates quantity, box split and price, or takes the line off. It never changes what the line IS. */
+/** The entry names another unit than the line is sold by. */
+export const renamesUnit = (entry: DeliveredLockEntry, held: DeliveredLockLine): boolean =>
+  typeof entry.unitLabel === "string" &&
+  entry.unitLabel.trim() !== "" &&
+  entry.unitLabel !== (held.unitLabel ?? null);
+
+/**
+ * CORRECT restates quantity, box split and price, or takes the line off. It never changes what the line IS, except that
+ * a sent invoice's own edit may change the unit it is sold by (W-3151).
+ */
 function assertCorrectEntry(
   entry: DeliveredLockEntry,
   held: DeliveredLockLine,
   dto: { inlineReturn?: unknown },
   /** IF-1S PR 2: the entry's "kept" mark is honoured (`billOnlyHonoured`): a cut or take-off that bills less. */
   kept = false,
+  sale = false,
 ): void {
-  const unitChange =
-    typeof entry.unitLabel === "string" &&
-    entry.unitLabel.trim() !== "" &&
-    entry.unitLabel !== (held.unitLabel ?? null);
+  const unitChange = renamesUnit(entry, held);
   const productChange = entry.productId != null && entry.productId !== (held.productId ?? null);
-  if (entry.substituteProductId != null || productChange || unitChange)
+  if (entry.substituteProductId != null || productChange || (unitChange && !sale))
     throw conflict(CORRECT_IDENTITY_MESSAGE);
   // SA-1533 (s): a take-off is a correction only when it says so (`deliveredTo: 0`); a bare DELETE / CANCEL (the mobile
   // screen, old builds) keeps master's removal 409, so a phone cannot restock a delivered line by trashing it.
@@ -302,7 +312,7 @@ function assertCorrectEntry(
     !entryRemovesLine(entry) &&
     entry.correctDelivered !== true &&
     !kept &&
-    entryChangesQuantity(entry, held)
+    (unitChange || entryChangesQuantity(entry, held)) // another unit is other pieces at the same count
   )
     throw deliveredLineLocked(EDIT);
   // A return and a correction read the order's stock differently: one save does one of them (SA-1506 C2).

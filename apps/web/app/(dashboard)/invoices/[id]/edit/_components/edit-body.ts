@@ -221,7 +221,12 @@ export function editBody({
         productId: it.productId,
         description: it.description,
         qty: Number(it.qty),
-        ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
+        ...(it.unitLabel
+          ? { unitLabel: it.unitLabel }
+          : // W-3151: a unit line now on the plain pack says so with a blank unit
+            orderLines && current?.items?.some((x) => x.id === it.id && x.unitLabel?.trim())
+            ? { unitLabel: "" }
+            : {}),
         unitPrice: Number(it.unitPrice),
         // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
         taxRate: isNsfLine(it)

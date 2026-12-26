@@ -91,7 +91,9 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
-  useProductsByIds: () => ({ data: [] }),
+  useProductsByIds: (ids: string[]) => ({
+    data: ids.includes("p-mint") ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3 }] : [],
+  }),
   useProducts: () => ({
     data: {
       data: [
@@ -222,9 +224,9 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect((await review()).items[1]).toMatchObject({ unitLabel: "Case", unitPrice: 20 });
   });
 
-  it("a line already on the invoice gets no control", async () => {
+  it("a line already on the invoice with no levels gets no control", async () => {
     mockInvoice = invoice({
-      items: [{ ...caseLine, productId: "p-mint", description: "Mint" }],
+      items: [{ ...caseLine }],
     });
     renderWithProviders(<EditInvoicePage />);
     expect(picker()).toBeNull();
@@ -477,5 +479,56 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     const added = (await review()).items[1];
     expect(added).toMatchObject({ productId: "p-mint", qty: 1, unitPrice: 3 });
     expect(added).not.toHaveProperty("unitLabel");
+  });
+});
+
+/** W-3151: what a line already on the sale is sold by: 1 Case of Mint, sold at 24.00. */
+describe("W-3151 the unit of a stored line", () => {
+  const mint = {
+    ...caseLine,
+    productId: "p-mint",
+    description: "Mint",
+    qty: 12,
+    boxes: 1,
+    unitsPerBox: 12,
+    unitPrice: 24,
+  };
+  const open = () => {
+    mockInvoice = invoice({ items: [mint] });
+    renderWithProviders(<EditInvoicePage />);
+    return userEvent.setup();
+  };
+  const sent = async () => (await review()).items[0];
+
+  it("another unit takes its price; the sold unit brings the line back as stored", async () => {
+    const user = open();
+    const asStored = await sent();
+    expect(asStored).toMatchObject({ unitLabel: "Case", qty: 1, unitPrice: 24 });
+    await user.selectOptions(picker()!, "");
+    expect(await sent()).toMatchObject({ id: "li-1", unitLabel: "", qty: 1, unitPrice: 3 });
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "12");
+    expect(await sent()).toMatchObject({ unitLabel: "", qty: 12, unitPrice: 3 });
+    await user.selectOptions(picker()!, "Case");
+    expect(await sent()).toEqual(asStored);
+  });
+
+  it("a price typed for one unit never follows to another; one typed after stays", async () => {
+    const user = open();
+    const price = () => screen.getByLabelText("Unit price");
+    await user.clear(price());
+    await user.type(price(), "20");
+    await user.selectOptions(picker()!, "");
+    expect(await sent()).toMatchObject({ unitLabel: "", unitPrice: 3 });
+    await user.clear(price());
+    await user.type(price(), "2");
+    expect(await sent()).toMatchObject({ unitLabel: "", unitPrice: 2 });
+  });
+
+  it.each(["slow", "failed"] as const)("a %s unit list leaves the line as stored", async (how) => {
+    mockLadder = how;
+    open();
+    expect(picker()).toBeNull();
+    expect(await sent()).toMatchObject({ unitLabel: "Case", qty: 1, unitPrice: 24 });
   });
 });

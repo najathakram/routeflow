@@ -34,6 +34,7 @@ import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { UnitLineQty } from "./_components/UnitLineQty";
 import { NewLineUnit, pickedUnitFields, withChosenUnit } from "./_components/NewLineUnit";
+import { StoredLineUnit } from "./_components/StoredLineUnit";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
@@ -1767,6 +1768,27 @@ export default function EditInvoicePage() {
                           });
                         }}
                       />
+                      {saleEdit &&
+                        !item.locked &&
+                        !!item.orderItemId &&
+                        !!item.productId &&
+                        item.id && (
+                          <StoredLineUnit
+                            item={item}
+                            stored={hydrateLine(
+                              invoice.items!.find((l) => l.id === item.id)!,
+                              true,
+                            )}
+                            tier={tierOfProduct(item.productId)}
+                            layer={priceLayer.layerOf(item.productId)}
+                            packPriceFor={tierPriceFor}
+                            onReplace={(next) =>
+                              setItems((prev) =>
+                                prev.map((it) => (it.key === next.key ? next : it)),
+                              )
+                            }
+                          />
+                        )}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}
