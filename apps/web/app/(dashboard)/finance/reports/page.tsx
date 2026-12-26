@@ -2085,7 +2085,7 @@ function LedgerReport() {
                   <td className="px-4 py-2.5 font-medium text-brand-600">
                     {tx.customer?.businessName ?? "\u2014"}
                   </td>
-                  <td className="px-4 py-2.5 text-navy/70">{fmtDate(tx.createdAt)}</td>
+                  <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(tx.createdAt)}</td>
                   <td className="px-4 py-2.5 text-right font-medium text-navy">
                     {fmt(tx.totalOwed)}
                   </td>

@@ -82,6 +82,12 @@ describe("useCreateCounterSale: the till's own refusals raise no generic toast (
     return toast;
   };
   const refusal = (status: number, code: string) => ({ response: { status, data: { code } } });
+  it.each([
+    [{ saved: { orderId: "o1", orderNumber: "ORD-7" }, missing: "invoice" }],
+    [{ recorded: { orderId: "o1", orderNumber: "ORD-7" } }],
+  ])("W-2934: no toast beside the till's own words (%j)", async (data) => {
+    expect(await run({ response: { status: 409, data } })).not.toHaveBeenCalled();
+  });
   it("400 COUNTER_CHECK_POSTDATED: no toast (the till shows the sentence)", async () => {
     expect(await run(refusal(400, "COUNTER_CHECK_POSTDATED"))).not.toHaveBeenCalled();
   });

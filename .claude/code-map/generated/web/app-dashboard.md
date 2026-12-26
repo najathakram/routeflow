@@ -317,7 +317,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaleNotice.tsx`: `ORDER_STALE_COPY`, `interface Snapshot`, `useOrderStaleRevision(order, editing, onRebase?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupCompleteDialog.tsx`: `type HeldPickupKey`, `PickupCompleteDialog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupHandOver.tsx`: `PickupHandOverButton({…})`, `PickupHandOverDialog({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/PosOrderActions.tsx`: `GENERATE_INVOICE_ID`, `INVOICE_CARD_ID`, `PosProgress({…})`, `interface PosMoveOptions`, `posMoveOptions(methods, formDefault)`, `PosOrderActions({…})`, `PosCutAfterHandOverNote()`, `ConfirmedPrimaryAction({…})`, `OutForDeliveryPrimary({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/PosOrderActions.tsx`: `GENERATE_INVOICE_ID`, `INVOICE_CARD_ID`, `goToGenerateInvoice()`, `PosProgress({…})`, `interface PosMoveOptions`, `posMoveOptions(methods, formDefault)`, `PosOrderActions({…})`, `PosCutAfterHandOverNote()`, `ConfirmedPrimaryAction({…})`, `OutForDeliveryPrimary({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/ReadyEmailLine.tsx`: `ReadyEmailLine({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/ReopenDeliveredTier.tsx`: `ReopenDeliveredTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/SendInvoiceModal.tsx`: `interface InvoiceModalData`, `SendInvoiceModal({…})`
@@ -339,6 +339,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-scroll-after-save.ts`: `useScrollAfterSave(isEditing)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/useEditFromInvoice.ts`: `useEditFromInvoice({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/useInvoiceMissing.ts`: `useInvoiceMissing()`
 - `apps/web/app/(dashboard)/orders/[id]/edit-cases-pieces.ts`: `isCasesPiecesLine(it)`, `casesPiecesOf(it)`, `applyCasesPieces(it, next)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-leave-guard.tsx`: `isEditDirty(seed, current)`, `leavingHref(e)`, `useEditLeaveGuard(dirty, onDiscard, onNoPreviousPage, options)`, `useOrderEditLeaveGuard(dirty, onDiscard, router)`, `useDraftEditLeaveGuard(what, draft, editing, router, backHref)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-line-controls.ts`: `EDIT_CONTROL_H`, `EDIT_TAP_BELOW_LG`, `EDIT_QTY_INPUT`
@@ -598,6 +599,7 @@
 - `apps/web/app/(dashboard)/sales-agents/[id]/page.tsx`: `SalesAgentDetailPage()`
 - `apps/web/app/(dashboard)/sales-agents/_components/AgentFormModal.tsx`: `interface AgentFormModalProps`, `AgentFormModal({…})`
 - `apps/web/app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx`: `interface AssignCustomersModalProps`, `AssignCustomersModal({…})`
+- `apps/web/app/(dashboard)/sales-agents/_components/useEndAssignment.tsx`: `useEndAssignment(doneTitle)`
 - `apps/web/app/(dashboard)/sales-agents/page.tsx`: `SalesAgentsPage()`
 - `apps/web/app/(dashboard)/settings/_components/BusinessCard.tsx`: `useBusinessStatus()`, `BusinessCard(props)`
 - `apps/web/app/(dashboard)/settings/_components/BusinessIdentityFields.tsx`: `NAME_ADMIN_ONLY_COPY`, `NAME_SAVE_FAILED_COPY`, `EMAIL_READ_ONLY_COPY`, `splitProfileIdentity(values)`, `useSaveBusinessName()`, `BusinessIdentityFields(props)`
@@ -664,5 +666,3 @@
 - `apps/web/app/(dashboard)/settings/import/page.tsx`: `SettingsImportPage()`
 - `apps/web/app/(dashboard)/settings/layout.tsx`: `SettingsLayout({…})`
 - `apps/web/app/(dashboard)/settings/migration/page.tsx`: `MigrationHubPage()`
-- `apps/web/app/(dashboard)/settings/page.tsx`: `SettingsPage()`
-- `apps/web/app/(dashboard)/settings/product-categories/page.tsx`: `ProductCategoriesPage()`
