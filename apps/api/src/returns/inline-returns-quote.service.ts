@@ -989,6 +989,24 @@ export class InlineReturnsQuoteService {
       const bills = (noPack && lastSale?.invoice?.order?.invoices) || [lastSale?.invoice];
       const sold = lastSale ? await billsAtSoldSize(db, lastSale, bills, item.productId) : null;
       const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
+      // W-3008: goods of a voided or written-off invoice, the pack since gone: today's price is a single's, so that invoice's is used
+      const dead: string[] = [];
+      if (allocated.some((c) => !c.line))
+        for (const id of gapOrders)
+          dead.push(...((await gapOf(id)).deadRows.get(item.productId) ?? []));
+      const where = { items: { some: { id: { in: dead } } } };
+      const deadBills =
+        dead.length > 0 && (await db.invoice.findMany({ where, select: LAST_SALE_BILL }));
+      const own = deadBills
+        ? await billsAtSoldSize(
+            db,
+            { id: "", invoice: deadBills[0] },
+            deadBills,
+            item.productId,
+            true,
+          )
+        : null;
+      const ownPrice = own ? lastPaidCapOf(own, item.productId, null) : () => null;
       const capOf = (pieces: number) => {
         const caps = [lastPaid?.(pieces), soldCap?.(pieces)].filter((c) => c != null);
         return caps.length > 0 ? Math.min(...caps) : null;
@@ -1000,9 +1018,9 @@ export class InlineReturnsQuoteService {
               item.productId,
               chunk.pieces,
               {
-                unitPrice: unreferencedPrice,
+                unitPrice: Math.max(unreferencedPrice, ownPrice(chunk.pieces) ?? 0),
                 source: unreferencedSource,
-                capSubtotal: capOf(chunk.pieces),
+                capSubtotal: ownPrice(chunk.pieces) ?? capOf(chunk.pieces),
                 unitsPerBox: unreferencedUpb,
               },
               fallbackTaxRate,
@@ -1084,7 +1102,12 @@ export class InlineReturnsQuoteService {
    */
   private async lifetimeReturned(
     db: any,
-    lines: ReadonlyArray<{ sourceOrderId: string; piecesQty: number; qty: number }>,
+    lines: ReadonlyArray<{
+      sourceOrderId: string;
+      sourceOrderItemId?: string | null;
+      piecesQty: number;
+      qty: number;
+    }>,
     productId: string,
     priorReturnedMap: Map<string, Awaited<ReturnType<typeof returnedPiecesByProduct>>>,
   ): Promise<{ returned: number; unknown: boolean }> {
@@ -1109,7 +1132,7 @@ export class InlineReturnsQuoteService {
           productId,
           return: { orderId: { in: need }, kind: "STANDARD", status: notDead },
         },
-        select: { qty: true, return: { select: { orderId: true } } },
+        select: { qty: true, sourceOrderItemId: true, return: { select: { orderId: true } } },
       }),
       db.returnItem.findMany({
         where: {
@@ -1120,17 +1143,19 @@ export class InlineReturnsQuoteService {
         select: { sourceOrderId: true, qty: true },
       }),
     ]);
-    const factorByOrder = new Map<string, number>();
-    for (const orderId of need) {
-      const mine = lines.filter((l) => l.sourceOrderId === orderId);
-      const qty = mine.reduce((n, l) => n + l.qty, 0);
-      factorByOrder.set(orderId, qty > 0 ? mine.reduce((n, l) => n + l.piecesQty, 0) / qty : 1);
-    }
+    const factorOf = (of: typeof lines): number => {
+      const qty = of.reduce((n, l) => n + l.qty, 0);
+      return qty > 0 ? of.reduce((n, l) => n + l.piecesQty, 0) / qty : 1;
+    };
     for (const it of (standardItems ?? []) as Array<{
       qty: unknown;
+      sourceOrderItemId?: string | null;
       return: { orderId: string };
     }>) {
-      returned += Number(it.qty) * (factorByOrder.get(it.return.orderId) ?? 1);
+      // W-3008: lines of one product can differ in size, so an item that names its line counts at that line's
+      const mine = lines.filter((l) => l.sourceOrderId === it.return.orderId);
+      const named = mine.filter((l) => l.sourceOrderItemId === (it.sourceOrderItemId ?? ""));
+      returned += Number(it.qty) * factorOf(named.length ? named : mine);
     }
     for (const it of (inlineItems ?? []) as Array<{ qty: unknown }>) returned += Number(it.qty);
     return { returned, unknown };
@@ -1485,6 +1510,7 @@ async function billsAtSoldSize(
   sale: LastSale,
   bills: ReadonlyArray<LastSale["invoice"] | undefined>,
   productId: string,
+  always = false,
 ): Promise<LastSale | null> {
   const items = bills.flatMap((bill) =>
     (bill?.items ?? [])
@@ -1502,6 +1528,7 @@ async function billsAtSoldSize(
     mine.map((it) => it.orderItem!),
   );
   for (const it of mine) it.unitsPerBox = own.get(it.orderItem!) ?? it.unitsPerBox;
-  if (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)) return null;
+  if (!always && (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)))
+    return null;
   return { id: sale.id, invoice: { ...sale.invoice, discount: 0, items } };
 }

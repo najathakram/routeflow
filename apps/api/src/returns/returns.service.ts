@@ -610,7 +610,10 @@ export class ReturnsService {
         const atDoor = Math.floor(door(line.productId, line.id, sold) / size + 1e-9);
         return Math.max((sold - back) / size, atDoor);
       };
-      const sent = nameUnnamedLines<any>(dto.items, order.lineItems as any[], packBases, leftOn);
+      const live = lockedStatus.invoices?.filter((i) => !CREDIT_SOURCE_EXCLUDED.includes(i.status));
+      const billed = new Set(live?.flatMap((i) => (i.items ?? []).map((it) => it.orderItemId)));
+      const lines = order.lineItems as any[];
+      const sent = nameUnnamedLines<any>(dto.items, lines, packBases, leftOn, billed);
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.

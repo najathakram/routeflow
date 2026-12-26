@@ -15,7 +15,6 @@
  */
 import { ReturnStatus } from "@prisma/client";
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { packSizeOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -31,6 +30,7 @@ import {
 } from "./returns-pieces.util";
 import { chargedByProductOf } from "./returns-returnable";
 import {
+  basisKeyOf,
   isLive,
   lineBasisKey,
   noLiveLineProducts,
@@ -75,6 +75,8 @@ export interface NeverBilledGap {
   gone: Set<string>;
   /** W-3008, in PIECES: what an INLINE return may still take of a product whose pack was cleared since the sale. */
   clearedLeft: Map<string, number>;
+  /** W-3008: such a product's rows on voided and written-off invoices: with its pack gone, they alone tell the goods' price. */
+  deadRows: Map<string, string[]>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
   /** The other live returns' items on this order, both kinds, named line or not. */
@@ -160,6 +162,7 @@ const GAP_ORDER_SELECT = {
       status: true,
       items: {
         select: {
+          id: true,
           orderItemId: true,
           productId: true,
           qty: true,
@@ -235,14 +238,18 @@ export async function readNeverBilledGap(
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
   );
-  // W-3008: a written-off invoice billed its goods too, as long as the product has a pack: they are no never-billed goods
-  const billedRows = invoices.flatMap((inv) =>
-    ((inv.items ?? []) as any[]).filter(
-      (it) =>
-        creditable.includes(inv) ||
-        (inv.status === "WRITTEN_OFF" && packSizeOf(it.product?.unitsPerBox) > 1),
-    ),
-  );
+  // W-3008: a voided or written-off invoice billed its goods too, unless its line is all billed again: never "never billed"
+  const live = creditable.flatMap((inv) => (inv.items ?? []) as any[]);
+  const left = new Map<string, number>(((lines as any[]) ?? []).map((l) => [l.id, Number(l.qty)]));
+  for (const it of live) left.set(it.orderItemId, left.get(it.orderItemId)! - Number(it.qty));
+  const open = (it: any) => !(left.get(it.orderItemId)! <= 0);
+  const others = invoices.filter((inv) => !creditable.includes(inv));
+  const dead = others.flatMap((inv) => ((inv.items ?? []) as any[]).filter(open));
+  for (const it of dead) {
+    const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
+    if (own && "size" in own) it.unitsPerBox = own.size;
+  }
+  const billedRows = [...live, ...dead];
   await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
     lines,
@@ -266,6 +273,7 @@ export async function readNeverBilledGap(
       invoices.map((inv) => ({ items: inv.items, status: "SENT" })),
       await refundPackBases(tx, order),
     ).byLine,
+    deadRows: new Map(),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -322,6 +330,8 @@ export async function readNeverBilledGap(
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
     const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
+    const deadRows = dead.filter((it) => it.productId === id).map((it) => it.id);
+    gap.deadRows.set(id, deadRows);
   }
   return gap;
 }

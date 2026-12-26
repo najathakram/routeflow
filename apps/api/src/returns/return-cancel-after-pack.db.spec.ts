@@ -664,6 +664,29 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         return [Number(done.refundAmount), (await shelf(w)) - before];
       };
       const box = { boxes: 1, pieces: 0 };
+      /** The driver of a run that is at this customer's stop, with the order on it. */
+      const onRun = async (w: World) => {
+        const t = { tenantId: w.tenantId };
+        const name = `driver-${randomUUID().slice(0, 8)}`;
+        const login = { email: `${name}@example.invalid`, username: name, role: "DRIVER" };
+        const user = await prisma.user.create({ data: { ...t, ...login } as any });
+        const driver = await prisma.driver.create({ data: { ...t, userId: user.id } as any });
+        const route = await prisma.route.create({ data: { ...t, name } as any });
+        const at = { ...t, stopNumber: 1 };
+        const stop = await prisma.routeStop.create({ data: { ...at, routeId: route.id } as any });
+        const going = { ...t, scheduledDate: new Date(), status: "IN_PROGRESS" };
+        const run = await prisma.routeRun.create({
+          data: { ...going, routeId: route.id, driverId: driver.id } as any,
+        });
+        const here = { ...at, routeStopId: stop.id, customerId: w.customerId };
+        const now = await prisma.routeRunStop.create({
+          data: { ...here, routeRunId: run.id, status: "IN_PROGRESS", podPhotoUrls: [] } as any,
+        });
+        const data = { routeRunId: run.id, routeRunStopId: now.id };
+        await prisma.order.update({ where: { id: w.orderId }, data });
+        const actor = { ...staff(w), sub: user.id, username: name, role: "DRIVER" as any };
+        return { actor, routeRunStopId: now.id };
+      };
 
       it.each([
         [12, 24],
@@ -705,6 +728,89 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         const other = await twoSizes(24, 12);
         expect(await through(other, [["new", box]])).toEqual([5, 12]);
         expect(await record(other, pcs(96))).toEqual([["old", 96, 20]]);
+      });
+
+      describe("4 packs of 24, then 2 boxes of 12: 48 of the 120 are back, both boxes among them", () => {
+        /** Both boxes by Create Return, then `pieces` by Record return; the sale is then `days` old. */
+        const partlyBack = async (days: number, pieces = 24) => {
+          const w = await twoSizes(24, 12);
+          const [id, two] = [lineOf(w, "new"), { qty: 24, boxes: 2, subtotal: 10 }];
+          await prisma.orderItem.update({ where: { id }, data: { ...two, invoicedQty: 24 } });
+          await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: two });
+          // billed after the pack became 12
+          const bill = { where: { invoiceId: w.invoiceId }, data: { unitsPerBox: 12 } };
+          await prisma.invoiceItem.updateMany(bill);
+          const money = { subtotal: 30, total: 30 };
+          await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
+          expect(await through(w, [["new", { boxes: 2, pieces: 0 }]])).toEqual([10, 24]);
+          expect(await record(w, pcs(pieces))).toEqual([["old", pieces, (pieces / 24) * 5]]);
+          const at = new Date(Date.now() - days * 86_400_000);
+          const [issueDate, createdAt] = [at, at];
+          await prisma.invoice.update({
+            where: { id: w.invoiceId },
+            data: { issueDate, createdAt },
+          });
+          return w;
+        };
+        /** 24 more pieces: what holds the return, or the code it is refused with. */
+        const more = async (w: Two, driver = false, sourceOrderId?: string) => {
+          const { actor, ...stop } = driver ? await onRun(w) : { actor: staff(w) };
+          return inTenant(w, () =>
+            inline.capture(
+              {
+                customerId: w.customerId,
+                orderId: w.orderId,
+                items: [{ productId: w.productId, qty: 24, ...pcs(24), restock: true }],
+                returnKey: `retmore-${RUN}-${++keySeq}`,
+                ...{ ...stop, ...(sourceOrderId && { sourceOrderId }) },
+              },
+              actor,
+            ),
+          ).then(
+            (r: any) => r.holdReason ?? "no question",
+            (e: any) => e.getResponse?.().code ?? String(e),
+          );
+        };
+
+        it.each([
+          ["the office is asked for no reason", false],
+          ["a driver's return isn't held", true],
+        ])("sold 120 days ago, 24 more: %s", async (_t, driver) => {
+          expect(await more(await partlyBack(120), driver)).toBe("no question");
+        });
+
+        it("sold this month, 24 more on another sale of 2 singles: the same", async () => {
+          const w = await partlyBack(10);
+          const t = { tenantId: w.tenantId, customerId: w.customerId };
+          const line = {
+            productId: w.productId,
+            qty: 2,
+            unitPrice: 1,
+            subtotal: 2,
+            unitsPerBox: 1,
+          };
+          const order = await prisma.order.create({
+            data: { ...t, status: "DELIVERED", subtotal: 2, total: 2 } as any,
+          });
+          const { id: orderItemId } = await prisma.orderItem.create({
+            data: { ...line, tenantId: w.tenantId, orderId: order.id, invoicedQty: 2 } as any,
+          });
+          const row = { ...line, tenantId: w.tenantId, orderItemId, description: "Widget" };
+          await prisma.invoice.create({
+            data: {
+              ...{ ...t, orderId: order.id, invoiceNumber: `INV-TWOS-${order.id}` },
+              ...{ status: "SENT", subtotal: 2, total: 2, items: { create: [row] } },
+            } as any,
+          });
+          expect(await more(w, false, order.id)).toBe("no question");
+        });
+
+        it("all 120 back: 24 more still ask, and a driver's are held", async () => {
+          expect(await more(await partlyBack(120, 96))).toBe(
+            "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED",
+          );
+          expect(await more(await partlyBack(120, 96), true)).toBe("ALREADY_RETURNED");
+        });
       });
 
       it("the pack is cleared: each plain line still gives back only its own", async () => {
@@ -1035,6 +1141,14 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             expect(after).toBe(await shelf(w));
           });
 
+          it("the pack since cleared, no line named: it comes off the invoice that can pay", async () => {
+            const w = await onTwoBills(24, null);
+            await without(w, "old");
+            const one: typeof both = [["", { qty: 1 }]];
+            expect(await through(w, one)).toEqual([5, 1]); // was refused, the goods already in
+            expect(await through(w, one)).toEqual([5, 1]);
+          });
+
           it("refused as before: the pack since cleared, or neither on a live invoice", async () => {
             const cleared = await onTwoBills(24, null);
             await without(cleared, "old");
@@ -1153,28 +1267,6 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         });
 
         /** The driver of the run this order is on. */
-        const onRun = async (w: Bills) => {
-          const t = { tenantId: w.tenantId };
-          const name = `driver-${randomUUID().slice(0, 8)}`;
-          const login = { email: `${name}@example.invalid`, username: name, role: "DRIVER" };
-          const user = await prisma.user.create({ data: { ...t, ...login } as any });
-          const driver = await prisma.driver.create({ data: { ...t, userId: user.id } as any });
-          const route = await prisma.route.create({ data: { ...t, name } as any });
-          const at = { ...t, stopNumber: 1 };
-          const stop = await prisma.routeStop.create({ data: { ...at, routeId: route.id } as any });
-          const going = { ...t, scheduledDate: new Date(), status: "IN_PROGRESS" };
-          const run = await prisma.routeRun.create({
-            data: { ...going, routeId: route.id, driverId: driver.id } as any,
-          });
-          const here = { ...at, routeStopId: stop.id, customerId: w.customerId };
-          const now = await prisma.routeRunStop.create({
-            data: { ...here, routeRunId: run.id, status: "IN_PROGRESS", podPhotoUrls: [] } as any,
-          });
-          const data = { routeRunId: run.id, routeRunStopId: now.id };
-          await prisma.order.update({ where: { id: w.orderId }, data });
-          const actor = { ...staff(w), sub: user.id, username: name, role: "DRIVER" as any };
-          return { actor, routeRunStopId: now.id };
-        };
         /** Record return of `pieces`: [line, pieces, credit] by row; what it showed first is what it saved. */
         const recordAsShown = async (w: Bills, pieces: number, driver = false) => {
           const { actor, ...stop } = driver ? await onRun(w) : { actor: staff(w) };
@@ -1197,6 +1289,87 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             Number(i.subtotal),
           ]);
         };
+        it.each(["older", "newer"])(
+          "a pack of 1, then none, the %s bill written off: all 6 back are 30.00",
+          async (which) => {
+            const w = await onTwoBills(1, null);
+            const id = which === "older" ? w.invoiceId : w.secondId;
+            const [status, data] = ["WRITTEN_OFF" as const, { pricePerUnit: 5 }];
+            await prisma.product.update({ where: { id: w.productId }, data });
+            await prisma.invoice.update({ where: { id }, data: { status } });
+            const rows = (await recordAsShown(w, 6)).map(([, qty, credit]) => [qty, credit]);
+            expect(rows.sort()).toEqual([
+              [2, 10],
+              [4, 20],
+            ]);
+          },
+        );
+
+        describe.each([
+          ["written off, nothing paid", "WRITTEN_OFF", 0],
+          ["written off after 5.00 was paid", "WRITTEN_OFF", 5],
+          ["void", "VOID", 0],
+        ] as const)("the older bill %s", (_state, status, amount) => {
+          /** The product still has its pack of 24, at 5.00, or it was emptied; a single is 5.00 then. */
+          const dead = async (pack: number | null) => {
+            const w = await onTwoBills(24, pack);
+            const { tenantId, invoiceId } = w;
+            await prisma.product.update({
+              where: { id: w.productId },
+              data: { pricePerUnit: 5 },
+            });
+            const where = { orderItemId: lineOf(w, "new") };
+            const stored = { boxes: 0, pieces: 2, unitsPerBox: 24 };
+            await prisma.orderItem.update({ where: { id: where.orderItemId }, data: stored });
+            await prisma.invoiceItem.updateMany({ where, data: stored });
+            const cash = { tenantId, invoiceId, amount, method: "CASH", status: "PAID" };
+            if (amount) await prisma.invoicePayment.create({ data: cash as any });
+            await prisma.invoice.update({ where: { id: invoiceId }, data: { status } });
+            return w;
+          };
+          const newer = ["new", 2, 10];
+
+          it.each([
+            [24, false, [newer, [null, 22, 4.58]]],
+            [96, false, [newer, [null, 94, 19.58]]],
+            [98, false, [newer, [null, 96, 20]]], // 30.00, what the two bills charged
+            [24, true, [newer, [null, 22, 4.58]]],
+            [98, true, [newer, [null, 96, 20]]],
+          ])(
+            "Record return of %i, by a driver %s: the pack or none, the same",
+            async (n, by, rows) => {
+              for (const pack of [24, null])
+                expect(await recordAsShown(await dead(pack), n, by)).toEqual(rows);
+            },
+          );
+
+          it("the pack gone, a single now 9.00: still the price the older bill charged", async () => {
+            const w = await dead(null);
+            const data = { pricePerUnit: 9 };
+            await prisma.product.update({ where: { id: w.productId }, data });
+            expect(await recordAsShown(w, 98)).toEqual([newer, [null, 96, 20]]);
+          });
+
+          it("96 back, then 2 more: both ask for the reason", async () => {
+            for (const pack of [24, null]) {
+              const w = await dead(pack);
+              expect(await recordAsShown(w, 96)).toEqual([newer, [null, 94, 19.58]]);
+              await expect(recordAsShown(w, 2)).rejects.toMatchObject({
+                response: { code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED" },
+              });
+            }
+          });
+
+          it("Create Return of all 6: the same", async () => {
+            const all: Array<[string, object]> = [
+              ["old", { qty: 4 }],
+              ["new", { boxes: 0, pieces: 2 }],
+            ];
+            for (const pack of [24, null])
+              expect(await through(await dead(pack), all)).toEqual([10, 98]);
+          });
+        });
+
         /** The 2 singles on a bill each: three invoices. */
         const onThreeBills = async (pack: number) => {
           const w = await onTwoBills(pack);
@@ -1420,7 +1593,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         it.each([
           ["12 since", 12, 30], // was 10.00
           ["the same", 24, 30],
-          ["gone since", null, 10], // as before
+          ["gone since", null, 30], // was 10.00
         ])("the older invoice written off, the pack %s: all of it back", async (_, to, credit) => {
           const w = await billedAs4And2(24, to);
           const status = { status: "WRITTEN_OFF" as const };
