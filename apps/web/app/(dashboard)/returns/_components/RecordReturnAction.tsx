@@ -29,7 +29,7 @@ export interface RecordReturnActionProps {
   /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
   note?: string;
   onCaptured?: (ret: InlineReturnRecord) => void;
-  onRecorded?: () => void;
+  onRecorded?: (ret: InlineReturnRecord) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
 
