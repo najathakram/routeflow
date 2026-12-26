@@ -1,5 +1,6 @@
 // P9b: session-start brief, per-prompt "since" line, plan-change recorder, Stop-gate extension,
 // settings.json retirements.
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
