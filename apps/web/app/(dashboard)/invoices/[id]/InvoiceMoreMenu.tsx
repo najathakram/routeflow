@@ -31,7 +31,7 @@ export function InvoiceMoreMenu({
   // said as it stood when the form opened, so the saved screen does not count itself
   const [past, setPast] = React.useState("");
   const returns = useSaleReturns(invoice.orderId);
-  const opener = React.useRef<HTMLElement | null>(null);
+  const box = React.useRef<HTMLSpanElement>(null);
   const qc = useQueryClient();
   const { orderId, customer } = invoice;
   const offered =
@@ -39,7 +39,6 @@ export function InvoiceMoreMenu({
   const record = {
     label: "Record return",
     onSelect: afterMenuCloses(() => {
-      opener.current = document.activeElement as HTMLElement | null; // the menu's button
       setPast(alreadyReturned(returns));
       setOpen(true);
     }),
@@ -51,10 +50,12 @@ export function InvoiceMoreMenu({
   const at = danger < 0 ? items.length : danger;
   return (
     <>
-      <OrdersMoreMenu
-        {...menu}
-        items={offered ? [...items.slice(0, at), record, ...items.slice(at)] : items}
-      />
+      <span ref={box} className="contents">
+        <OrdersMoreMenu
+          {...menu}
+          items={offered ? [...items.slice(0, at), record, ...items.slice(at)] : items}
+        />
+      </span>
       {offered && (
         <RecordReturnAction
           customerId={customer.id}
@@ -62,13 +63,18 @@ export function InvoiceMoreMenu({
           orderId={orderId}
           allowRefund
           open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (!next) setTimeout(() => opener.current?.focus(), 0);
+          onOpenChange={setOpen}
+          // the menu entry that opened the form is gone: focus goes back to the menu's button
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            box.current?.querySelector("button")?.focus();
           }}
           note={`This form shows the whole sale, not only this invoice.${past}`}
           // a refund or store credit chosen after the save changes money again
-          onRecorded={() => invalidateInvoiceMoney(qc)}
+          onRecorded={() => {
+            invalidateInvoiceMoney(qc);
+            qc.invalidateQueries({ queryKey: ["returns"] }); // the card: a refund is its own call
+          }}
         />
       )}
     </>

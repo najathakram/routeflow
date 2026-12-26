@@ -4,8 +4,11 @@ import Link from "next/link";
 import { refundAmountOf } from "@routeflow/returns";
 import { Card } from "@routeflow/ui/web";
 import { useCreditNote } from "@/lib/api/credit-notes";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
+import { usePlanFlag } from "@/lib/api/plan-flags";
 import type { Invoice } from "@/lib/api/invoices";
 import { useReturns, type Return } from "@/lib/api/returns";
+import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
@@ -28,25 +31,25 @@ const piecesOf = (r: Return) => {
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
 
 /** What happened with a return's money, without the memo (the dialog's sentence, and a row with no memo). */
-function moneyOf(r: Return): string {
+function moneyOf(r: Return, withTender = true): string {
   if (r.holdReason && !r.creditNoteId) return "waiting for approval";
   const amount = refundAmountOf(r.refundAmount);
   const sum = amount === null ? "" : `${formatMoney(amount)} `;
   if (r.creditNoteId) return `${sum}credited`;
   if (r.refundMethod !== "EXTERNAL_REFUND") return r.status.toLowerCase().replace("_", " ");
   if (!r.refundedAt) return `${sum}refund not recorded yet`;
-  return `${sum}refunded${r.refundTender ? ` ${TENDER[r.refundTender]}` : ""}`;
+  return `${sum}refunded${withTender && r.refundTender ? ` ${TENDER[r.refundTender]}` : ""}`;
 }
 
 export function alreadyReturned(returns: Return[]): string {
   const past = returns.filter((r) => !dead(r));
-  const each = past.map((r) => `${piecesOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r)}`);
+  const each = past.map((r) => `${piecesOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r, false)}`);
   return each.length ? ` Already returned: ${each.join("; ")}.` : "";
 }
 
 /** Where the memo's money went: each invoice by name, so two invoices of one sale can't read it twice. */
-function Money({ ret, invoiceId }: { ret: Return; invoiceId: string }) {
-  const { data: memo } = useCreditNote(dead(ret) ? "" : (ret.creditNoteId ?? ""));
+function Money({ ret, invoiceId, memos }: { ret: Return; invoiceId: string; memos: boolean }) {
+  const { data: memo } = useCreditNote(memos && !dead(ret) ? (ret.creditNoteId ?? "") : "");
   if (dead(ret)) return <>{ret.status === "CANCELLED" ? "Cancelled" : "Rejected"}</>;
   const uses = (memo?.uses ?? []).filter((u) => u.status === "LIVE");
   if (!memo || !("uses" in memo)) return <>{moneyOf(ret)}</>;
@@ -55,15 +58,22 @@ function Money({ ret, invoiceId }: { ret: Return; invoiceId: string }) {
     (u) =>
       `${formatMoney(u.amount)} came off ${u.invoiceId === invoiceId ? "this invoice" : u.invoiceNumber}`,
   );
-  if (left > 0.004) parts.push(`${formatMoney(left)} store credit`);
+  if (left > 0.004) parts.push(`${formatMoney(left)} left as credit`);
   return <>{parts.length ? parts.join(", ") : moneyOf(ret)}</>;
 }
 
 export function InvoiceReturns({ invoice }: { invoice: Invoice }) {
   const returns = useSaleReturns(invoice.orderId);
-  if (returns.length === 0) return null;
+  const { denied } = useDeniedGroupsState();
+  // read here, not in a row: a reader that mounts after a failed flag read refetches it, which hides the card, for ever
+  const memos = planFlagVisible(usePlanFlag("flag.credit_notes")); // a plan without memos is not asked
+  // where the money went is on the credit memo (FINANCE): without it, no card rather than a 403
+  if (returns.length === 0 || denied.includes("FINANCE")) return null;
   return (
     <Card title="Returns of this sale">
+      <p className="mb-2 text-xs text-navy/70">
+        Returns belong to the sale, so every invoice of the sale shows the same lines.
+      </p>
       <ul className="space-y-1 text-sm text-navy/70">
         {returns.map((ret) => (
           <li key={ret.id} data-testid="invoice-return-row">
@@ -71,7 +81,7 @@ export function InvoiceReturns({ invoice }: { invoice: Invoice }) {
             <Link href={`/returns/${ret.id}`} className="font-mono text-brand-600 hover:underline">
               #{ret.returnNumber}
             </Link>{" "}
-            · {piecesOf(ret)} · <Money ret={ret} invoiceId={invoice.id} />
+            · {piecesOf(ret)} · <Money ret={ret} invoiceId={invoice.id} memos={memos} />
           </li>
         ))}
       </ul>

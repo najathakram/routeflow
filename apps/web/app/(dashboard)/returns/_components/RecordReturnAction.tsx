@@ -28,6 +28,7 @@ export interface RecordReturnActionProps {
   /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
   note?: string;
   onRecorded?: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Renders nothing when the tenant lacks the orders_inline_returns add-on. */
@@ -41,6 +42,7 @@ export function RecordReturnAction({
   onOpenChange,
   note,
   onRecorded,
+  onCloseAutoFocus,
 }: RecordReturnActionProps) {
   const [ownOpen, setOwnOpen] = React.useState(false);
   const controlled = onOpenChange !== undefined;
@@ -76,6 +78,7 @@ export function RecordReturnAction({
         allowRefund={allowRefund}
         note={note}
         onRecorded={onRecorded}
+        onCloseAutoFocus={onCloseAutoFocus}
       />
     </>
   );

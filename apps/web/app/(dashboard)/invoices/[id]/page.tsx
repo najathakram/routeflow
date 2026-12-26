@@ -91,6 +91,8 @@ import {
 } from "./_components/invoice-bar-fold";
 import { copyMenuItems } from "./_components/sell-again";
 import { InvoiceMoreMenu, InvoiceReturns } from "./InvoiceMoreMenu";
+import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
+import { creditNoteOf } from "./credit-note-of";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -200,22 +202,6 @@ import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
-
-// ─── Credit-note relation on a payment row ─────────────────────────────────────
-// WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
-// reason, ...}` on CREDIT_NOTE payments. The shared `InvoicePayment` type
-// (lib/api/invoices.ts) isn't part of this package's file set, so read it via a
-// local, narrowly-typed cast rather than widening that shared interface here.
-interface PaymentCreditNoteInfo {
-  id: string;
-  creditNoteNumber: string;
-  reason?: string | null;
-}
-
-function creditNoteOf(pmt: InvoicePayment): PaymentCreditNoteInfo | null {
-  const withCn = pmt as unknown as { creditNote?: PaymentCreditNoteInfo | null };
-  return withCn.creditNote ?? null;
-}
 
 function methodBadgeClass(method: string) {
   return PAYMENT_METHOD_COLORS[method as AnyPaymentMethod] ?? "bg-gray-100 text-gray-600";

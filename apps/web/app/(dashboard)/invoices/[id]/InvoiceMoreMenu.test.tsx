@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import type { Invoice } from "@/lib/api/invoices";
+import { fmtDate } from "@/lib/formatting";
 import { InvoiceMoreMenu } from "./InvoiceMoreMenu";
 
 /** W-3140: "Record return" in the invoice's first menu, the order page's form with this sale set. */
@@ -11,6 +12,8 @@ let mockAddon = true;
 let mockDenied: string[] = [];
 let mockPending = false;
 let mockFlagOn = true;
+let mockReturns: unknown[] = [];
+jest.mock("@/lib/api/returns", () => ({ useReturns: () => ({ data: { data: mockReturns } }) }));
 jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
   RecordInlineReturnDialog: (props: { open: boolean }) => {
     mockDialog(props);
@@ -60,6 +63,7 @@ describe("InvoiceMoreMenu: Record return (W-3140)", () => {
     mockDenied = [];
     mockPending = false;
     mockFlagOn = true;
+    mockReturns = [];
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -87,6 +91,40 @@ describe("InvoiceMoreMenu: Record return (W-3140)", () => {
     const props = mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0];
     props.onRecorded({ id: "r1" });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["returns"] });
+  });
+
+  // measured on master: 2 sold, 2 back for $20.00 cash, and the form opens again with nothing refused
+  it("says what already came back, and still opens the form", async () => {
+    mockReturns = [
+      {
+        id: "r1",
+        status: "REFUNDED",
+        createdAt: "2026-12-26T12:00:00.000Z",
+        items: [{ qty: 2 }],
+        refundAmount: "20",
+        refundMethod: "EXTERNAL_REFUND",
+        refundTender: "CASH",
+        refundedAt: "2026-12-26T12:00:00.000Z",
+      },
+    ];
+    await mount();
+    expect(item()).not.toHaveAttribute("data-disabled");
+    await userEvent.click(item()!);
+    expect(await screen.findByTestId("return-form")).toBeInTheDocument();
+    expect(mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0].note).toBe(
+      `This form shows the whole sale, not only this invoice. Already returned: 2 pieces on ${fmtDate("2026-12-26T12:00:00.000Z")}, $20.00 refunded.`,
+    );
+  });
+
+  it("puts focus back on the menu button when the form closes", async () => {
+    await mount();
+    const props = mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0];
+    await userEvent.keyboard("{Escape}"); // the menu closed, as it is by the time the form is open
+    const event = { preventDefault: jest.fn() };
+    props.onCloseAutoFocus(event);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "More actions", hidden: true })).toHaveFocus();
   });
 
   it("is offered to an admin and on an unpaid, part paid or sent invoice", async () => {
