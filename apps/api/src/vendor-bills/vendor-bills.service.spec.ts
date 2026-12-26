@@ -1612,7 +1612,7 @@ describe("VendorBillsService", () => {
       dupMatch.findVendorBillDuplicate.mockResolvedValue(null);
       dupMatch.findScanDuplicate.mockResolvedValue(null);
 
-      await service.create(scanned({ totalOwed: 100 }), undefined, undefined, ["vb-7"]);
+      await service.create(scanned({ totalOwed: 100 }), undefined, undefined, undefined, ["vb-7"]);
 
       expect(dupMatch.findVendorBillDuplicate).toHaveBeenCalledWith(
         expect.objectContaining({ excludeId: ["vb-7"] }),

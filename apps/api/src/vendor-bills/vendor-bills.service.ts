@@ -574,14 +574,14 @@ export class VendorBillsService {
   }
 
   // `notDuplicateOf` is for batch import only: bills a person said this one is not. Passing it (even
-  // empty) also frees the row's key once the bill it made is deleted or voided. `postedAt` comes with an
-  // undated row: a bill around that moment is looked for before one around the bill's day.
+  // empty) also frees the row's key once the bill it made is deleted or voided. `lookAround`: where to look
+  // for a duplicate, in that order, instead of the bill's day (an undated row).
   async create(
     dto: any,
     performedById?: string,
     idempotencyKey?: string,
+    lookAround?: Array<Date | null>,
     notDuplicateOf?: string[],
-    postedAt?: Date,
   ) {
     const billInclude = {
       supplier: { select: { id: true, name: true } },
@@ -721,15 +721,16 @@ export class VendorBillsService {
     // a second restock). Only checkable when the document is identifiable —
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
-      const around = (issueDate: Date | null) =>
-        this.duplicateMatch.findVendorBillDuplicate({
+      let match: VendorBillDuplicateMatch | null = null;
+      for (const issueDate of lookAround ?? [billDate]) {
+        match ??= await this.duplicateMatch.findVendorBillDuplicate({
           supplierId,
           number: supplierInvoiceNumber,
           total: totalOwed,
           issueDate,
           excludeId: notDuplicateOf,
         });
-      const match = (postedAt && (await around(postedAt))) || (await around(billDate));
+      }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
       // deliveries from one supplier for the same amount are legitimate and must

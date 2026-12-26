@@ -255,7 +255,7 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
     await service.postBatch("b1", "u1");
     await service.postBatch("b1", "u1");
     expect(vendorBills.create).toHaveBeenCalledTimes(1);
-    expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
+    expect(vendorBills.create.mock.calls[0][4]).toEqual(["vb1"]);
   });
 
   it("held with a line nobody looked at: Review first, a row forced to Clean goes back there", async () => {
@@ -278,7 +278,7 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
     expect(row.status).toBe("CLEAN");
     prisma.importQueueItem.findMany.mockResolvedValue([row]);
     expect(await service.postBatch("b1", "u1")).toMatchObject({ posted: 1, backToReview: 0 });
-    expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
+    expect(vendorBills.create.mock.calls[0][4]).toEqual(["vb1"]);
   });
 
   it("met first at posting by the same lines: held, as on master", async () => {

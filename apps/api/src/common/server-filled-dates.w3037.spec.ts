@@ -94,6 +94,7 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
       await run("Expense Category,Total\nInventory Purchase,10.00\n");
       expect(stored[0].date).toEqual(stamp(day));
       expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stamp(day).toISOString());
+      expect(vendorBills.create.mock.calls[0][3]).toEqual([new Date(now)]); // looked for as before
     });
 
     it("east of UTC on the 1st the expense keeps its day, its supplier bill keeps now", async () => {
@@ -112,6 +113,7 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
       await run("Expense Category,Expense Date,Total\nInventory Purchase,2027-01-05,10.00\n");
       expect(stored[0].date).toEqual(stamp("2027-01-05"));
       expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stored[0].date.toISOString());
+      expect(vendorBills.create.mock.calls[0][3]).toEqual([stored[0].date]);
     });
   });
 

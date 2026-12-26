@@ -581,8 +581,8 @@ export class BatchImportService {
                 },
                 undefined,
                 `batch-item:${item.id}:${item.vendorBillId ?? ""}`,
+                extractedDate ? undefined : [now, billDate],
                 payload.notDuplicateOf ?? [],
-                extractedDate ? undefined : now,
               )
         ) as { id: string; receivedDate?: Date | null; replayed?: boolean };
         billId = bill.id;

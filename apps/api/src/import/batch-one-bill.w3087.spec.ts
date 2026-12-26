@@ -127,6 +127,7 @@ function world(invoiceNumber: string | null, secondRow = false) {
     rows,
     bills,
     stock,
+    vendorBills,
     create,
     receive,
     post: () => service.postBatch("b1", "u1"),
@@ -362,6 +363,18 @@ describe.each([
       expect(w.stock.sort()).toEqual(["bill2", "bill3"]);
     },
   );
+});
+
+it("W-3087 an undated expense's bill: an old bill only its day reaches does not refuse it", async () => {
+  const w = world("A-1");
+  const billDate = "2026-12-25T00:00:00.000Z";
+  const notes = "Supplier invoice #A-1";
+  const old = { id: "old", billNumber: "BILL-0", status: "RECEIVED", supplierId: null, notes };
+  w.bills.push({ ...old, totalOwed: 10, billDate: new Date("2026-12-24T00:00:00.000Z") });
+  const dto = { requireSupplier: false, totalOwed: 10, billDate, notes, items: [] };
+  const make = (...now: Date[]) => w.vendorBills.create(dto, undefined, undefined, now);
+  await expect(make(new Date("2026-12-24T23:00:00.000Z"))).rejects.toThrow(/BILL-0/);
+  await expect(make(new Date("2026-12-25T14:00:00.000Z"))).resolves.toMatchObject({ id: "bill1" });
 });
 
 /**

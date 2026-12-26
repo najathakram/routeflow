@@ -116,6 +116,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     await prisma.vendorBillItem.deleteMany({
       where: { vendorBillId: { in: rows.map((b) => b.id) } },
     });
+    await prisma.billPayment.deleteMany({ where: { tenantId } });
     await prisma.vendorBill.deleteMany({ where: { tenantId } });
     const pos = await prisma.purchaseOrder.findMany({ where: { tenantId }, select: { id: true } });
     await prisma.purchaseOrderItem.deleteMany({ where: { poId: { in: pos.map((p) => p.id) } } });
