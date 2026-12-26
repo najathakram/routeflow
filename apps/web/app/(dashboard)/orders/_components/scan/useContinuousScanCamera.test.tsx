@@ -73,6 +73,19 @@ describe("useContinuousScanCamera", () => {
     delete navigator.mediaDevices;
   });
 
+  it("W-3137: after a failed start, retry() clears the reason and opens one new stream; the preview comes back", async () => {
+    getUserMedia.mockRejectedValue(Object.assign(new Error("no"), { name: "NotReadableError" }));
+    render(<Harness enabled onDetect={jest.fn()} probe={probe} />);
+    await waitFor(() => expect(latest.error).toMatch(/in use/));
+    getUserMedia.mockClear();
+    getUserMedia.mockResolvedValue(stream);
+    act(() => latest.retry());
+    expect(latest.error).toBeNull();
+    await waitFor(() => expect(decodeFromStream).toHaveBeenCalledTimes(1));
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(trackStop).not.toHaveBeenCalled();
+  });
+
   it("opens the rear camera and calls onDetect for EVERY decode — it never stops after a hit", async () => {
     const onDetect = jest.fn();
     render(<Harness enabled onDetect={onDetect} probe={probe} />);

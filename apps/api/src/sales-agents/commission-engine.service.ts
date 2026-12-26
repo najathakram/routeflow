@@ -296,7 +296,8 @@ export class CommissionEngineService {
         effectiveFrom: { lte: basisDate },
         OR: [{ effectiveTo: null }, { effectiveTo: { gt: basisDate } }],
       },
-      orderBy: { effectiveFrom: "desc" },
+      // Assigned, ended and assigned again on one day: two rows start together, the newer wins.
+      orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
     });
     const resolvedAgentId: string | null = assignment?.agentId ?? null;
 

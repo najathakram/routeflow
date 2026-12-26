@@ -1474,6 +1474,36 @@ describe("R49: the tenant page plan change needs a reason", () => {
     ]);
   });
 
+  it.each([
+    [{ notice: "sent" }, "Plan changed to Growth. The business was emailed its new price."],
+    [
+      { notice: "failed", plan: "STARTER" },
+      "Plan changed to Growth. The email could not be sent. Save again to resend it.",
+    ],
+    [
+      { notice: "failed", plan: "GROWTH" }, // moved at once: this page no longer offers Growth
+      "Plan changed to Growth. The email could not be sent. Save the same plan again from the Tenants list to resend it.",
+    ],
+    [
+      { notice: "no_recipients" },
+      "Plan changed to Growth. No email was sent: the business has no active admin.",
+    ],
+    [
+      { notice: "test_business", plan: "STARTER" },
+      "Plan changed to Growth. Not sent. Test businesses don't send email.",
+    ],
+    [{ notice: "none" }, "Plan changed to Growth."],
+    [{ notice: "skipped" }, "Plan changed to Growth."],
+    [{}, "Plan changed to Growth."],
+  ])("W-3090: the confirmation says what happened with the mail (%j)", async (data, said) => {
+    const reason = await confirmPlanPreview();
+    (superAdminClient.patch as jest.Mock).mockResolvedValueOnce({ data });
+    fireEvent.change(reason, { target: { value: "Customer asked for more routes" } });
+    const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
+    expect((await screen.findByText(/^Plan changed to/)).textContent).toBe(said);
+  });
+
   it("Cancel in the reason dialog sends nothing", async () => {
     await confirmPlanPreview();
     const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
@@ -2109,6 +2139,21 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       );
       fireEvent.change(planSelect(), { target: { value: "SCALE" } });
       expect(line()).toHaveTextContent("After this payment: Scale, $55.00 a month.");
+    });
+
+    it("a price kept for one package holds on that package alone (W-3058)", async () => {
+      reads(pricing({ setAside: { planKey: "GROWTH", monthly: 55, annual: null } }));
+      await open();
+      await waitFor(() =>
+        expect(line()).toHaveTextContent("After this payment: Starter, $79.00 a month."),
+      );
+      fireEvent.change(planSelect(), { target: { value: "GROWTH" } });
+      expect(line()).toHaveTextContent("After this payment: Growth, $55.00 a month.");
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("After this payment: Scale, $599.00 a month.");
+      // no list price there: the server takes the kept price along
+      fireEvent.change(planSelect(), { target: { value: "ENTERPRISE" } });
+      expect(line()).toHaveTextContent("After this payment: Enterprise, $55.00 a month.");
     });
 
     it("right after a move, before the price is read again: the package with no amount", async () => {

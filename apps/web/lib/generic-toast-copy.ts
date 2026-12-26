@@ -48,6 +48,7 @@ import { parsePlanGate } from "./plan-gate";
 import { safeTextErrorCopy } from "./safe-text-error-copy";
 import { sellerUnavailableCopy } from "./seller-unavailable";
 import { sellingRestrictedCopy } from "./selling-restricted-copy";
+import { savedWithoutInvoice, savedWithoutInvoiceSentence } from "@routeflow/types";
 import { RULE_ERROR_COPY } from "./restriction-rule-errors";
 import { PRICE_RIGHTS_COPY } from "./price-rights-copy";
 import { paymentKeyRefusalCopy } from "@routeflow/types/payment-submit-key";
@@ -252,6 +253,11 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.PRODUCT_IN_OPEN_COUNT]:
     "This product is already in another open count. Remove it from that count or finish that count, then try again.",
   [API_ERROR_CODES.ORDER_SAVED_CREDITS_PENDING]: CREDITS_PENDING_COPY,
+  // W-2934: both follow a committed order, so neither may read as "not saved".
+  [API_ERROR_CODES.SALE_INVOICE_CREATE_FAILED]:
+    "The order is saved, but its invoice wasn't created. Open the order to create it.",
+  [API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED]:
+    "The order was updated, but its invoice isn't finished. Check the invoice on the order.",
   [API_ERROR_CODES.BARCODE_TAKEN]:
     "Another product already uses that barcode, so nothing was saved. Enter a different barcode, or remove it from the other product first.",
   [API_ERROR_CODES.FAMILY_NOT_PRICEABLE]:
@@ -843,6 +849,8 @@ export function codedToastCopy(err: unknown): string | null {
   const gate = parsePlanGate(err);
   if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) return PLAN_COPY;
   const code = typeof data.code === "string" ? data.code : "";
+  const noInvoice = savedWithoutInvoice(err); // W-2934: the saved order, its missing invoice
+  if (noInvoice) return savedWithoutInvoiceSentence(noInvoice, false);
   // W-2635: the two credit refusals that carry their own figure or kind of invoice
   if (
     (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||

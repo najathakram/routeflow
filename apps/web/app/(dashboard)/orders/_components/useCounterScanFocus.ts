@@ -1,6 +1,6 @@
 import * as React from "react";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { isTouchFirst } from "@/lib/touch-first";
+import { keyboardWouldCover } from "@/lib/touch-first";
 import { scanPauseHeld } from "./counter-scan-guard";
 
 /**
@@ -13,7 +13,7 @@ import { scanPauseHeld } from "./counter-scan-guard";
  * otherwise the scan field. Mount autofocus on the scan field and the note's own autofocus are the only direct focus
  * (counter-focus.structure.test.ts pins that no other counter file calls `.focus()`).
  *
- * SA-1059: on a touch-first device (phone, tablet) the cursor never goes back to the SCAN field: focus there raises the soft
+ * SA-1059 (and W-3137: any touch screen while the camera is open): on a touch-first device (phone, tablet) the cursor never goes back to the SCAN field: focus there raises the soft
  * keyboard over the camera, and the clerk taps the field when they want to type. The customer search still takes focus when
  * the clerk needs it (a walk-in ship sale asks for a customer, and `focusCustomerFind` is an explicit ask).
  */
@@ -21,6 +21,7 @@ export function useCounterScanFocus(refs: {
   scanRef: React.RefObject<HTMLInputElement | null>;
   customerFindRef: React.RefObject<HTMLInputElement | null>;
   awaitingCustomerRef: React.MutableRefObject<boolean>;
+  cameraOpen?: boolean;
 }): {
   refocus: () => void;
   refocusAfterDialog: () => void;
@@ -28,6 +29,9 @@ export function useCounterScanFocus(refs: {
   refocusFromActive: () => void;
 } {
   const { scanRef, customerFindRef, awaitingCustomerRef } = refs;
+  // W-3137: assigned in render, so a re-arm already pending when the camera opens sees it.
+  const cameraOpenRef = React.useRef(false);
+  cameraOpenRef.current = refs.cameraOpen === true;
   const armed = React.useMemo<React.RefObject<HTMLInputElement | null>>(
     () => ({
       get current() {
@@ -35,14 +39,14 @@ export function useCounterScanFocus(refs: {
         // the camera), even if the customer it was waiting for arrived while the timer was pending: no target, no focus.
         if (scanPauseHeld()) return null; // W-1042: a window holds the scan; a re-arm already pending finds no target
         if (awaitingCustomerRef.current) return customerFindRef.current;
-        return isTouchFirst() ? null : scanRef.current;
+        return keyboardWouldCover(cameraOpenRef.current) ? null : scanRef.current;
       },
     }),
     [scanRef, customerFindRef, awaitingCustomerRef],
   );
   // The scan field is the armed target unless a walk-in sale waits for its customer; read when the call is made.
   const keyboardWouldRise = React.useCallback(
-    () => !awaitingCustomerRef.current && isTouchFirst(),
+    () => !awaitingCustomerRef.current && keyboardWouldCover(cameraOpenRef.current),
     [awaitingCustomerRef],
   );
   const refocus = React.useCallback(() => {

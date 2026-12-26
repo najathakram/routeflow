@@ -275,6 +275,7 @@ function book() {
       findMany: async () => ["ann", "bob", "u1"].map((id) => ({ id, username: id })),
     },
     $executeRaw: async () => 0,
+    invoice: { findMany: async () => [] }, // W-3020: the feed names its lines
   } as any;
   const at = (iso: string) => (clock.at = new Date(iso));
   const pay = (

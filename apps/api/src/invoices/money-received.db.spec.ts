@@ -252,13 +252,23 @@ describeDb("W-2567: money received (db)", () => {
     expect(await tile(b)).toBe(100);
   }, 60_000);
 
-  it("23:30 on 31 October in Chicago is November, whole", async () => {
+  it("W-3064: 23:30 on 31 October in Chicago is October, whole", async () => {
     const b = await business({}, "America/Chicago");
     const p = await b.pay(80, "2026-11-01T04:30:00Z");
     await b.credit(p.id);
-    expect((await window(b, "2026-10-01", "2026-10-31")).in).toBe(0);
-    expect(await window(b, "2026-11-01", "2026-11-30")).toMatchObject({ in: 100, report: 100 });
+    expect(await window(b, "2026-10-01", "2026-10-31")).toMatchObject({ in: 100, report: 100 });
+    expect((await window(b, "2026-11-01", "2026-11-30")).in).toBe(0);
     expect(await tile(b)).toBe(100);
+  }, 60_000);
+
+  // W-3064: the day filter's `equals` and `not` against real Postgres
+  it("W-3064: a typed day and an 8 PM payment are both on that Chicago day, and on no other", async () => {
+    const b = await business({}, "America/Chicago");
+    await b.pay(80, "2026-10-30T00:00:00Z"); // typed "30 October"
+    await b.pay(20, "2026-10-31T01:00:00Z"); // 30 October, 8 PM
+    expect(await figures(b, "2026-10-30")).toEqual([100, 100]);
+    expect(await figures(b, "2026-10-29")).toEqual([0, 0]);
+    expect(await figures(b, "2026-10-31")).toEqual([0, 0]);
   }, 60_000);
 
   it("a voided, bounced or bounced-group payment adds nothing", async () => {

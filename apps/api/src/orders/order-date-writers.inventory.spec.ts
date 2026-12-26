@@ -51,7 +51,7 @@ describe("W-1188: one order-date writer, one gate", () => {
     // order-date.ts holds the gate (resolve/drift/audit meta). A hit outside this list, or one more in a listed file,
     // fails here so a second writer (or an update path) cannot slip in beside the one reviewed writer.
     const reviewed: Record<string, number> = {
-      "analytics/analytics.service.ts": 2,
+      "analytics/analytics.service.ts": 1,
       "bookkeeping/backorder-report.ts": 4,
       "customers/customer-order-suggestions.service.ts": 4,
       "documents/receipt-model.ts": 1,

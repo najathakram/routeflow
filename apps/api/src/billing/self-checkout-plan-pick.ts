@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { planDisplayName, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -10,13 +10,13 @@ import {
 import type { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.service";
 import { resolvePlanVersionId } from "./plan-version-pin";
 import { PLAN_PRICE_INVALID_MESSAGE, resolvePlanPrice } from "./plan-price";
-import { hasCustomFee } from "./price-override";
+import { afterOwnMove, holdsPriceFor, overrideOn } from "./price-override";
 
 /**
  * SA-1547 PR-5 (SA-1319 R1 + R1a): a card-first plan pick. NOTHING is written before payment: the chosen plan, its catalog
  * version and its quoted price ride on the Checkout Session's metadata (and its terms hash), and the paid completion applies
  * them once. This file holds the READS a pick needs: the one published-catalog check a self-serve pick must pass (subscribe
- * calls it too: no second copy of the rule), the LITE and quoted-fee refusals, and the terms the offer is built from.
+ * calls it too: no second copy of the rule), the LITE refusal, and the terms the offer is built from.
  */
 
 /** Custom (Enterprise) plans are negotiated, never self-service. */
@@ -67,6 +67,8 @@ export function assertSelfServePlanDef(
   version: Pick<PlanVersionWithCatalog, "definitions">,
   planKey: string,
   code?: string,
+  /** W-3058: the business holds a special price for exactly this plan, so a plan with no list price may be picked. */
+  holdsPrice = false,
 ): PublishedPlanDef {
   const def = version.definitions.find((d) => d.planKey === planKey);
   if (!def) {
@@ -74,7 +76,7 @@ export function assertSelfServePlanDef(
       code ? { code, message: `Unknown plan "${planKey}"` } : `Unknown plan "${planKey}"`,
     );
   }
-  if (def.isCustom) {
+  if (def.isCustom && !holdsPrice) {
     throw new BadRequestException(
       code ? { code, message: CUSTOM_PLAN_MESSAGE } : CUSTOM_PLAN_MESSAGE,
     );
@@ -107,13 +109,13 @@ export interface PickTerms {
   planVersionId: string;
   /** The requested plan IS the plan the business is on: its pinned version, fee and add-ons apply (a price lock is honoured). */
   sameAsPinned: boolean;
-  /** The published monthly price of a DIFFERENT plan (null when `sameAsPinned`: the pinned resolver prices that). */
+  /** What a DIFFERENT plan costs this business a month: its special price for that plan, else the published one (null when `sameAsPinned`: the pinned resolver prices that). */
   monthly: number | null;
 }
 
 /**
- * Read-only: refuses a pick the business may not make, and says what the offer must bill. LITE takes no planKey (400);
- * a business with a quoted fee may pick only the plan it is on (409). Writes nothing.
+ * Read-only: refuses a pick the business may not make, and says what the offer must bill. LITE takes no planKey (400).
+ * Writes nothing.
  */
 export async function readPickTerms(
   d: {
@@ -124,11 +126,6 @@ export async function readPickTerms(
   planKey: string,
 ): Promise<PickTerms> {
   const published = await d.catalog.getPublishedCatalog();
-  const def = assertSelfServePlanDef(
-    published,
-    planKey,
-    API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED,
-  );
   const tenant = await d.prisma.tenant.findUnique({
     where: { id: tenantId },
     select: {
@@ -140,13 +137,20 @@ export async function readPickTerms(
           planVersionId: true,
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
         },
       },
     },
   });
+  const sub = tenant?.subscription;
+  const current = normalizePlanKey(sub?.planKey ?? tenant?.plan);
+  const def = assertSelfServePlanDef(
+    published,
+    planKey,
+    API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED,
+    holdsPriceFor(sub, current, planKey),
+  );
   if (!tenant) throw new NotFoundException(`Tenant ${tenantId} not found`);
-  const sub = tenant.subscription;
-  const current = normalizePlanKey(sub?.planKey ?? tenant.plan);
   // "LITE stays bodyless": an invited LITE business takes no planKey at all.
   if (isInviteOnlyPlanKey(current)) {
     throw new BadRequestException({
@@ -159,22 +163,17 @@ export async function readPickTerms(
     const pinned = await d.catalog.getVersionForTenant(resolvePlanVersionId(sub, tenant));
     // the same one price rule, on the PINNED version and the business's own fee: a plan it cannot be charged for is refused
     // here, before the customer resolver (a refused pick writes nothing)
-    const own = resolvePlanPrice(findPlanDefinition(pinned.definitions, planKey), {
-      monthly: sub?.priceOverrideMonthly,
-      annual: sub?.priceOverrideAnnual,
-    });
+    const own = resolvePlanPrice(
+      findPlanDefinition(pinned.definitions, planKey),
+      overrideOn(sub, planKey),
+    );
     if (!own.ok || !(own.monthly > 0)) throw planPriceInvalid();
     return { planKey, planName, planVersionId: pinned.id, sameAsPinned: true, monthly: null };
   }
-  // either fee column counts, the same rule completion uses to keep a negotiated fee
-  if (hasCustomFee(sub)) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-      message: "Your plan has a quoted price. Ask us to change it.",
-    });
-  }
+  // W-3058: a quoted fee stays behind on the plan it was set for.
+  const row = sub && afterOwnMove(sub, { from: current, to: planKey });
   // the ONE price rule (resolvePlanPrice): a plan with no usable positive price is never quoted, so never a $0 session
-  const price = resolvePlanPrice(def, null);
+  const price = resolvePlanPrice(def, overrideOn(row, planKey));
   if (!price.ok || !(price.monthly > 0)) throw planPriceInvalid();
   return {
     planKey,

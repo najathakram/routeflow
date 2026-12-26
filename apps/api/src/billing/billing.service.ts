@@ -61,8 +61,11 @@ import { fromCents, roundMoney, toCents } from "@routeflow/pricing";
 import {
   type PricePushOptions,
   type PricePushResult,
+  afterOwnMove,
   hasCustomFee,
   priceOverrideIdempotencyKey,
+  priceOverrideOf,
+  sameOverride,
   prorationAllowedFor,
   isPermanentPricePushReason,
   prorationBehaviorFor,
@@ -71,7 +74,7 @@ import {
 import { accountAdminsOf } from "./account-admins";
 import { StripeService } from "./stripe.service";
 import { BillingEventService } from "./billing-event.service";
-import { PlatformPricingService } from "./platform-pricing.service";
+import { PlatformPricingService, type PricingSource } from "./platform-pricing.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { pinPlanVersionTx } from "./plan-version-pin";
 import { isPayingRow } from "./mrr.service";
@@ -143,7 +146,9 @@ import {
   SUSPENDED_REASON_SUBSCRIPTION_CANCELED,
 } from "./billing-notification.templates";
 import { writeAdminNotice } from "./manual-invoice-notice";
+import { owedPriceMail } from "./plan-move-notice";
 import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./price-lock";
+import { billingIntervalOf } from "./subscribe-cycle-guard";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
@@ -348,7 +353,7 @@ export interface OfferConfirm {
   chargesToday?: number;
   chargesTodayFor?: string | null;
   /** W-3091: set when the card line is a scheduled move's: that plan, and the day it moves. */
-  move?: { planName: string; at: Date };
+  move?: { planName: string; at: Date; source: PricingSource };
 }
 
 /** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
@@ -854,7 +859,11 @@ export class BillingService {
       ...confirm,
       firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
       ...(later && {
-        move: { planName: later.planName, at: snapToBoundary(later.effectiveAt) },
+        move: {
+          planName: later.planName,
+          at: snapToBoundary(later.effectiveAt),
+          source: later.source,
+        },
       }),
       ...(trial && {
         chargesToday: trial.monthDue
@@ -2719,6 +2728,7 @@ export class BillingService {
       select: {
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         planKey: true,
         stripeCustomerId: true,
         // X1: the stale/duplicate-checkout guard judges from these (and re-reads them under the lock).
@@ -2731,7 +2741,6 @@ export class BillingService {
         tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
       },
     });
-    const hasNegotiatedOverride = hasCustomFee(existingOverride);
 
     // SA-690: for every session — flag on or off — the customer must be the tenant's before ANYTHING
     // below is written or read for it: not the plan, not an add-on item, not even the stale-downgrade
@@ -2894,7 +2903,14 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true, planKey: true },
+        select: {
+          stripeSubId: true,
+          externalPayment: true,
+          planKey: true,
+          priceOverrideMonthly: true,
+          priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
+        },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
@@ -2902,7 +2918,9 @@ export class BillingService {
       // W-3024: nor may the nightly job have applied the move this page quoted: the retry then keeps the new package.
       const moved =
         !!quotedFrom && (current?.planKey ?? null) !== (existingOverride?.planKey ?? null);
-      if (moved || (now !== storedSubId && now !== subscriptionId)) {
+      // W-3058: a pick writes what the special price is on the plan it moves to: judged again if the back office just changed it.
+      const repriced = applyPick && !sameOverride(current, existingOverride);
+      if (moved || repriced || (now !== storedSubId && now !== subscriptionId)) {
         throw new ConflictException(
           "The tenant's subscription changed while this checkout was being applied — the checkout is retried.",
         );
@@ -3141,6 +3159,17 @@ export class BillingService {
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
 
+    // W-3058: a paid pick that moves the plan settles which plan the special price is for, and the price of the plan it WRITES
+    // is judged with that: the row still names the plan being left.
+    const pickMovesPlan =
+      applyPick && !!planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey;
+    const ownPrice =
+      pickMovesPlan && existingOverride
+        ? afterOwnMove(existingOverride, { from: heldPlanKey, to: planKeyForCheckout as string })
+        : existingOverride;
+    const writtenPlanKey = planKeyForCheckout ?? heldPlanKey;
+    const hasNegotiatedOverride = hasCustomFee(ownPrice, writtenPlanKey);
+
     // W-2917 P3: a card saved now and charged later (a trial, or paid ahead by hand): when, for the page and the mails
     // (first-charge-notice.ts). Only this write starts them, so a card saved before it was added gets none.
     const nextChargeAt = stripeSub?.trial_end ? new Date(stripeSub.trial_end * 1000) : null;
@@ -3183,11 +3212,13 @@ export class BillingService {
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
           : {}),
         // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
-        ...(applyPick && planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey
-          ? disarmedDowngrade()
+        ...(pickMovesPlan
+          ? { ...disarmedDowngrade(), priceOverridePlanKey: ownPrice?.priceOverridePlanKey }
           : {}),
-        ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride
-          ? { basePriceSnapshot: resolvedBasePrice }
+        ...(planKeyForCheckout &&
+        resolvedBasePrice != null &&
+        (!hasNegotiatedOverride || pickMovesPlan)
+          ? { basePriceSnapshot: priceOverrideOf(ownPrice, writtenPlanKey) ?? resolvedBasePrice }
           : {}),
       },
     };
@@ -4581,6 +4612,34 @@ export class BillingService {
     }
   }
 
+  /**
+   * W-3090: Stripe took a cancellation back. A price saved meanwhile was not mailed, so the business is told as after its
+   * own "keep": same mail, same claim (`version`: the row while it was cancelled), same record. Nothing new: no mail.
+   */
+  private async keptAtStripe(tenantId: string, version: Date): Promise<void> {
+    // under the lock: a price save that still saw the cancellation has written its record by then
+    const [owed, planName] = await underTenantPriceLock(tenantId, async () => {
+      const row = await this.prisma.tenantSubscription.findUniqueOrThrow({
+        where: { tenantId },
+        include: { tenant: { select: { status: true } } },
+      });
+      // a waiting move's own mail tells its price: "You keep" would be wrong
+      if (row.cancelAtPeriodEnd || row.downgradeToPlanKey) return [null];
+      if (!["ACTIVE", "TRIAL"].includes(row.tenant.status)) return [null];
+      const plan = await this.pricing.resolveTenantPricing(tenantId);
+      const due = billingIntervalOf(row) === "year" ? plan.annual : plan.monthly;
+      const after = { now: null, due };
+      return [await owedPriceMail(this.prisma, row, after, { charged: true }), plan.planName];
+    });
+    if (!owed || owed === "failed" || !owed.onDay || !planName) return;
+    const yearly = owed.interval === "year";
+    const facts = { version, planName, price: owed.due, yearly, from: owed.onDay };
+    const { status } = await this.billingNotification.notifyPlanKept(tenantId, facts);
+    // a mail that failed leaves the price untold, so the next back office save tells it
+    if (status === "sent")
+      await this.events.emit(tenantId, BILLING_EVENTS.SUBSCRIPTION_RESUMED, {});
+  }
+
   private async onSubscriptionUpdated(payload: any, eventId?: string): Promise<void> {
     const sub = await this.matchStripeSubscription(
       stripeRefId(payload?.id),
@@ -4639,7 +4698,14 @@ export class BillingService {
       return; // SA-736r M1: a canceled status skips the coupon sync - cancelFromStripe resets the columns
     }
     // SA-736r M3: adding or removing a discount fires this event; re-derive from Stripe, not the payload.
-    await this.syncCoupon(sub.tenantId, sub.stripeSubId as string, "subscription_updated");
+    await this.syncCoupon(sub.tenantId, sub.stripeSubId as string, "subscription_updated").finally(
+      async () => {
+        if (sub.cancelAtPeriodEnd && subscription.cancel_at_period_end === false)
+          await this.keptAtStripe(sub.tenantId, sub.updatedAt).catch((e) =>
+            this.logger.warn(`plan kept mail, tenant ${sub.tenantId}: ${e.message}`),
+          );
+      },
+    );
   }
 
   // ─── Cron: reconcile Stripe-canceled subscriptions the webhook missed ─────

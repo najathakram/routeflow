@@ -74,6 +74,7 @@ export const BILLING_EVENT_PAYLOAD_FIELDS: Readonly<Record<string, readonly stri
     "newMonthly",
   ],
   [BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED]: ["fromPlan", "toPlan", "effectiveAt"],
+  [BILLING_EVENTS.PRICE_CHANGED]: [],
   // Literal keys: addon bookings route only through addon-ledger.ts (mrr-paying-predicate parity pin).
   "addon.enabled": ["sku", "quantity", "prorated"],
   "addon.disabled": ["sku", "quantity", "prorated"],

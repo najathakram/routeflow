@@ -93,6 +93,8 @@ export type { CheckoutRequest, CheckoutShown };
 export interface PlanChange {
   action: PlanChangeAction;
   proratedNow: number | null;
+  /** W-3058: what this business pays for the picked plan each cycle when it has a special price for it; null = the list price. */
+  ownPrice?: number | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout would use (ISO); null otherwise. */
   firstChargeAt?: string | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the session bills; print this, never subtotalMonthly. null otherwise. */

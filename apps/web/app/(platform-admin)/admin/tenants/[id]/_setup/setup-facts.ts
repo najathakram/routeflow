@@ -1,4 +1,5 @@
 import { planLabel } from "../../../../_components/AdminBadge";
+import { keptPriceNotUsed } from "../_components/set-aside";
 import { buildRows } from "./feature-rows";
 import type { SetupFacts, SetupSnapshot, SetupTenant } from "./types";
 
@@ -73,6 +74,7 @@ export function buildFacts(
     planName,
     eachMonth,
     specialPrice: special == null ? null : formatUsd(special),
+    keptPrice: pricing.setAside ? keptPriceNotUsed(pricing.setAside, planName) : null,
     trialEnds: tenant.trialEndsAt ? formatDate(tenant.trialEndsAt) : null,
     extras: rows.filter((r) => r.billing.charged).map((r) => label(r.key)),
     featuresOn: listed.filter((r) => r.served).length,
