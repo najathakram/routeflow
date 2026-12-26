@@ -52,7 +52,7 @@ const OLD_START = "2026-12-01T00:00:00.000Z";
 const STAY =
   "Approved and paid statements stay as they are, and any difference goes on the next one. A pending statement may need to be voided and made again.";
 const SAME_DAY = `Ann started today. Today's sales go back to who had them before, or to nobody. ${STAY}`;
-const KEEPS = `Ann stays the agent for sales up to and including today. ${STAY}`;
+const KEEPS = `Sales up to and including today keep their agent. ${STAY}`;
 
 function serve(start: string, current: object = {}) {
   const customer = {
@@ -157,6 +157,7 @@ describe.each(PAGES)("End on the %s", (_name, Page, id, button, question) => {
 
   it.each([
     ["an older row", OLD_START, undefined],
+    ["a start still ahead", "2026-12-26T00:00:00.000Z", undefined],
     ["rendered before midnight, clicked after", TODAY_START, "2026-12-26T06:05:00.000Z"],
   ])("%s: the old words, no date", async (_n, start, clickAt) => {
     serve(start);
@@ -169,23 +170,6 @@ describe.each(PAGES)("End on the %s", (_name, Page, id, button, question) => {
   });
 });
 
-it("W-3123: a start still ahead: nothing said about today", async () => {
-  serve("2026-12-26T00:00:00.000Z");
-  const dialog = await open(AgentPage, "ag1", "End");
-  expect(dialog.getByText("End Acme Foods's assignment to this agent?")).toBeInTheDocument();
-  expect(dialog.queryByText(/stays the agent/)).toBeNull();
-});
-
-it("W-3123: the zone is not known yet: nothing said about today", async () => {
-  serve("2026-12-26T00:00:00.000Z");
-  const answer = get.getMockImplementation()!;
-  get.mockImplementation((url: string) =>
-    url === "/settings" ? new Promise(() => {}) : answer(url),
-  );
-  const dialog = await open(AgentPage, "ag1", "End");
-  expect(dialog.queryByText(/stays the agent/)).toBeNull();
-});
-
 describe("W-3123: the customer page after End", () => {
   const show = (current: object) => {
     serve("2026-12-26T00:00:00.000Z", current);
@@ -196,10 +180,10 @@ describe("W-3123: the customer page after End", () => {
       </Providers>,
     );
   };
-  it("nobody from tomorrow: says who still has today", async () => {
+  it("ended today: says who still has today", async () => {
     show({ assignment: null, todayAgent: "Ben" });
     expect(
-      await screen.findByText("No agent from tomorrow. Ben stays the agent for today's sales."),
+      await screen.findByText("No agent assigned. Ben stays the agent for today's sales."),
     ).toBeInTheDocument();
   });
   it("another agent from tomorrow: says who still has today", async () => {

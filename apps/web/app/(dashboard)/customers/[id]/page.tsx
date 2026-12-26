@@ -2934,7 +2934,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                       <div className="flex flex-col gap-3">
                         <p className="text-sm text-navy/70">
                           {currentAgent.data?.todayAgent
-                            ? `No agent from tomorrow. ${staysTodayText(currentAgent.data.todayAgent)}`
+                            ? `No agent assigned. ${staysTodayText(currentAgent.data.todayAgent)}`
                             : "No agent assigned (house account)."}
                         </p>
                         {isOperator && (
