@@ -4,14 +4,25 @@ import "./local-tree.mjs";
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LEGACY_CONFIG } from "./legacy-config.mjs";
 import { makeRegisterRepo } from "./register-fixture.mjs";
 import * as store from "../lib/store.mjs";
-import { readAllEvents, syncSpecs, withSpecsLock } from "../lib/store.mjs";
+import { appendEvents, readAllEvents, syncSpecs, withSpecsLock } from "../lib/store.mjs";
+import { newEventId } from "../lib/ids.mjs";
 import { createCollector } from "../lib/collector.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -255,4 +266,134 @@ test("doctor warns and exits 1 when its ops code is behind; offline is not red",
   r = await run(["doctor"], {}, script(old));
   assert.match(r.stdout, /code.*couldn't check/m);
   assert.equal(r.code, 0, r.stdout);
+});
+
+const event = (machine, item) => ({
+  v: 1,
+  id: newEventId(machine, Date.now()),
+  ts: new Date().toISOString(),
+  machine,
+  actor: "t",
+  lane: null,
+  kind: "item.new",
+  item,
+  data: { title: `${machine} ${item}`, type: "chore" },
+});
+const onRemote = () => {
+  const check = clone(`check-${Math.random().toString(36).slice(2)}`);
+  return readAllEvents(check).map((e) => e.data?.title);
+};
+
+test("fetchSpecs leaves the tracking ref alone until the sync holds the lock", T, async () => {
+  const reader = clone("still");
+  const writer = clone("mover");
+  await appendEvents([event("mover", "W-40")], { dir: writer, home: join(tmp, "mover-home") });
+  const tip = () => git(reader, "rev-parse", "@{u}").trim();
+  const before = tip();
+  const fetched = await store.fetchSpecs(reader);
+  assert.equal(tip(), before);
+  assert.equal(git(reader, "for-each-ref", "refs/ops"), "");
+  await syncSpecs(reader, { fetched });
+  assert.equal(tip(), fetched.sha);
+});
+
+test("upstream moving during the id repair deletes nothing on the remote", T, async () => {
+  const pc = clone("pc");
+  const mac = clone("mac");
+  const macHome = join(tmp, "mac-home");
+  // runs right after the writer's rebase: the other machine pushes and the tracking ref moves
+  const hook = join(pc, ".git", "hooks", "post-rewrite");
+  const unix = (p) => p.replaceAll("\\", "/");
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\ngit -C "${unix(mac)}" push -q\ngit -C "${unix(pc)}" fetch -q\nrm -f "$0"\n`,
+  );
+  chmodSync(hook, 0o755);
+  await appendEvents([event("pc", "W-50")], {
+    dir: pc,
+    home: join(tmp, "pc-home"),
+    _beforePush: async () => {
+      await appendEvents([event("mac", "W-50")], { dir: mac, home: macHome });
+      await appendEvents([event("mac", "W-51")], { dir: mac, home: macHome, push: false });
+    },
+  });
+  const titles = onRemote();
+  for (const t of ["mac W-50", "mac W-51"]) assert.ok(titles.includes(t), `${t} in ${titles}`);
+});
+
+test(
+  "a pull that fails after the commit reports saved, and the next sync sends it",
+  T,
+  async () => {
+    const pc = clone("late");
+    const other = clone("early");
+    const refLock = join(pc, ".git", "refs", "remotes", "origin", "main.lock");
+    const r = await appendEvents([event("late", "W-60")], {
+      dir: pc,
+      home: join(tmp, "late-home"),
+      _beforePush: async () => {
+        await appendEvents([event("early", "W-61")], { dir: other, home: join(tmp, "early-home") });
+        mkdirSync(dirname(refLock), { recursive: true });
+        writeFileSync(refLock, ""); // the pull after the rejected push cannot move the ref
+      },
+    });
+    assert.equal(r.pushed, false);
+    rmSync(refLock);
+    assert.equal((await syncSpecs(pc)).ok, true);
+    assert.equal(onRemote().filter((t) => t === "late W-60").length, 1);
+  },
+);
+
+test("a write that is saved but not sent exits 3 and says not to repeat it", T, async () => {
+  const dir = clone("offline");
+  git(dir, "remote", "set-url", "origin", join(tmp, "gone.git"));
+  const r = await newItem("W-70", { RF_SPECS_DIR: dir, RF_OPS_HOME: join(tmp, "off-home") });
+  assert.equal(r.code, 3, r.stderr);
+  assert.match(r.stderr, /Saved on this machine, not sent yet\. Don't repeat it\./);
+});
+
+test("a write past its deadline appends nothing", T, async () => {
+  const dir = clone("slow");
+  await assert.rejects(
+    appendEvents([event("slow", "W-80")], {
+      dir,
+      home: join(tmp, "slow-home"),
+      deadline: Date.now() - 1,
+    }),
+    (e) => e.code === "SPECS_BUSY",
+  );
+  assert.ok(!readAllEvents(dir).some((e) => e.item === "W-80"));
+});
+
+test("a read waits out a file being replaced, and says so when it stays missing", T, async () => {
+  const dir = clone("flux");
+  await appendEvents([event("flux", "W-90")], { dir, home: join(tmp, "flux-home") });
+  const expect = await store.trackedEventFiles(dir);
+  const file = join(
+    dir,
+    expect.find((f) => f.startsWith("events/flux/")),
+  );
+  const text = readFileSync(file, "utf8");
+  const said = [];
+  const real = process.stderr.write;
+  const read = () => readAllEvents(dir, { expect }).some((e) => e.item === "W-90");
+  renameSync(file, `${file}.away`);
+  const back = spawn(process.execPath, [
+    "-e",
+    `setTimeout(() => require("node:fs").renameSync(process.argv[1] + ".away", process.argv[1]), 300)`,
+    file,
+  ]);
+  const exited = new Promise((r) => back.once("exit", r));
+  assert.ok(read(), "read before the file came back");
+  await exited;
+  assert.equal(readFileSync(file, "utf8"), text);
+  renameSync(file, `${file}.away`);
+  process.stderr.write = (s) => said.push(String(s));
+  try {
+    assert.equal(read(), false);
+  } finally {
+    process.stderr.write = real;
+    renameSync(`${file}.away`, file);
+  }
+  assert.match(said.join(""), /may be incomplete/);
 });
