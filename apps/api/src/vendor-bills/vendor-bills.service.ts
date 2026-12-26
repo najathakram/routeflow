@@ -280,6 +280,14 @@ function withSupplierNumber<
   return { ...bill, supplierInvoiceNumber: stored ?? null };
 }
 
+/** What POST :id/receive answers with, first time or replayed. */
+const RECEIVED_BILL_VIEW = {
+  supplier: { select: { id: true, name: true } },
+  items: {
+    include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+  },
+} satisfies Prisma.VendorBillInclude;
+
 const alreadyReceived = () =>
   new ConflictException({
     code: API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED,
@@ -1570,12 +1578,7 @@ export class VendorBillsService {
         const { receivedAt, ...gaps } = more as Kept;
         const bill = await this.prisma.forTenant().vendorBill.findUnique({
           where: { id: billId },
-          include: {
-            supplier: { select: { id: true, name: true } },
-            items: {
-              include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-            },
-          },
+          include: RECEIVED_BILL_VIEW,
         });
         return bill && bill.status !== "VOID" && bill.receivedDate?.toISOString() === receivedAt
           ? { ...bill, ...gaps }
@@ -1896,12 +1899,7 @@ export class VendorBillsService {
             })),
           },
         },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
-        },
+        include: RECEIVED_BILL_VIEW,
       });
 
       const receivedAt = updatedBill?.receivedDate?.toISOString();

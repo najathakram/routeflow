@@ -453,6 +453,12 @@ export const isAlreadyReceived = (err: unknown) =>
   (err as { response?: { data?: { code?: string } } })?.response?.data?.code ===
   API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED;
 
+/** The scan window's note for a bill it created and then could not (or may not have) received. */
+export const receiveFailureNote = (err: unknown) =>
+  outcomeUnknown(err)
+    ? "Supplier bill created. We don't know if its goods were received: open the bill and check before you receive."
+    : "Supplier bill created in Draft (could not auto-receive, open the bill and click Receive to update stock)";
+
 /** `quiet`: the caller tells every failure itself, also after it is left. */
 export function useReceiveVendorBill(quiet = false) {
   const qc = useQueryClient();
