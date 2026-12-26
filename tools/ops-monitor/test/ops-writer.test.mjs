@@ -299,3 +299,32 @@ test("parseWriters: only --views writers on this port, never our own pid (L2)", 
     [91, 93],
   );
 });
+
+const SERVER = "C:/current/tools/ops-monitor/server.mjs";
+const adopted = (cmd) =>
+  fakes({
+    server: SERVER,
+    readRecord: () => ({ pid: 26832, sha: "a".repeat(40) }), // a dead pid: the writer was hand-started
+    readSeat: () => ({ pid: 88, startedAt: "2026-12-23T02:21:00Z" }),
+    commandLine: (pid) => (pid === 88 ? cmd : null),
+    servingSha: async () => "a".repeat(40),
+    codeChanged: () => true,
+  });
+
+test("superviseOnce: the live writer running this server.mjs is ours and restarts on new code", async () => {
+  const { deps, calls } = adopted(String.raw`node C:\current\tools\ops-monitor\server.mjs --views`);
+  await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["kill", "start", "record"],
+  );
+  assert.equal(calls[0][1], 88);
+});
+
+test("superviseOnce: a writer from another tree, or another program, is never stopped", async () => {
+  for (const cmd of ["node C:/other/tools/ops-monitor/server.mjs --views", "notepad.exe"]) {
+    const { deps, calls } = adopted(cmd);
+    await superviseOnce({ writerMachine: "windows", maxAgeMs: MAX }, deps);
+    assert.deepEqual(calls, [], cmd);
+  }
+});
