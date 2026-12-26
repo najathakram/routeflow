@@ -11,10 +11,13 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { handPayments } from "../testing/hand-payments";
+import * as inclusion from "./addon-inclusion";
 
 afterEach(() => jest.useRealTimers());
 
 const replace = { replaceLast: true };
+/** The request of a page from before the tick box. */
+const old = { lastPaymentId: undefined };
 const NEW_YEAR_2028 = "2028-01-20T15:00:00.000Z";
 const FEB_19 = "2027-02-19T15:00:00.000Z";
 
@@ -163,6 +166,27 @@ describe("a payment recorded before the paid time ends", () => {
     expect(february.status).toBe("VOID");
   });
 
+  it("a lower package with it: the add-ons it no longer includes are owed from today, not from January 20", async () => {
+    const b = await paidThroughJan20();
+    const owed = jest.spyOn(inclusion, "repriceAddonsLeavingInclusionTx").mockResolvedValue([]);
+    await b.pay("2027-01-10T15:00:00Z", 30, { plan: "LITE" });
+    expect(owed.mock.calls[0][2]).toMatchObject({ dateLabel: "January 10, 2027" });
+  });
+
+  it("the rest of an open month recorded after its paid days ran out: it is closed, no month stays open", async () => {
+    const b = handPayments();
+    const january = b.invoice("2027-01-01T12:00:00Z", "2027-02-01T12:00:00Z");
+    await b.pay("2027-01-05T12:00:00Z", 30); // January 1 to January 31
+    b.at("2027-02-10T12:00:00Z");
+    expect((await preview(b)).covers[90].add).toMatchObject({
+      windowStart: new Date("2027-01-31T12:00:00Z"),
+      staysOpen: [],
+    });
+    await b.pay("2027-02-10T12:00:00Z", 90);
+    expect(b.period()).toEqual(["2027-01-31T12:00:00.000Z", "2027-05-01T12:00:00.000Z"]);
+    expect(january.status).toBe("VOID");
+  });
+
   it("the trail row of a payment, written a moment later, is not a second payment", async () => {
     const b = await paidThroughJan20();
     for (const a of b.audits) if (a.action.endsWith("ACTIVATED")) a.meta.periodStart = undefined;
@@ -196,6 +220,23 @@ describe("a length corrected before the tick box existed", () => {
     await b.pay("2027-02-05T11:00:00Z", 30);
     expect(b.period()).toEqual(["2027-02-09T11:05:00.000Z", "2027-03-11T11:05:00.000Z"]);
     expect(february.status).toBe("VOID");
+  });
+
+  it("the Billing tab and the invoices go by the 30 days", async () => {
+    const b = await corrected();
+    b.at("2027-01-12T11:00:00Z");
+    expect((await preview(b)).covers[30].add.windowStart).toEqual(new Date("2027-02-09T11:05:00Z"));
+    const [periodStart, periodEnd] = [b.markers()[1].createdAt, new Date("2027-02-09T11:05:00Z")];
+    const create = {
+      tenantId: "t-acme",
+      status: "ACTIVE",
+      cycle: "MONTHLY",
+      periodStart,
+      periodEnd,
+    };
+    await b.db.tenantSubscription.upsert({ create, update: {} });
+    await b.nightsUntil("2027-02-20T00:00:00Z");
+    expect(open(b)[0]).toMatch(/^2027-02-09/);
   });
 
   it("a card waits for the year, as it did, until the correction script voids it", async () => {
@@ -463,8 +504,6 @@ describe("round 2: an older month left open", () => {
 });
 
 describe("round 2: a request without an id starts as it always did", () => {
-  const old = { lastPaymentId: undefined };
-
   it("365 typed, then 30: it ends February 9, 2027, and the next payment follows it", async () => {
     const b = handPayments();
     await b.pay("2027-01-10T11:00:00Z", 365, old);
@@ -584,11 +623,46 @@ describe("round 2: the correction script voids a payment that has a later one be
     );
   });
 
+  it("nor one recorded after the voided one ran out, less than a day before the 1st", async () => {
+    const b = handPayments();
+    await b.pay("2027-01-01T12:00:00Z", 30); // ends January 31, counts as February 1
+    await b.pay("2027-02-01T09:00:00Z", 30, { paymentRef: "2" });
+    voided(b, b.markers()[0].id);
+    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
+  });
+
+  it("nor one behind a paid invoice", async () => {
+    const b = handPayments();
+    b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z", "PAID");
+    await b.pay("2027-01-02T12:00:00Z", 30);
+    await b.pay("2027-01-03T12:00:00Z", 30, { paymentRef: "2" }); // March 1 to March 31
+    voided(b, b.markers()[0].id);
+    b.at("2027-02-10T12:00:00Z");
+    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
+  });
+
+  it("nor one from a page without an id, on the open February", async () => {
+    const b = handPayments();
+    await b.pay("2027-01-02T12:00:00Z", 30, old);
+    b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z");
+    await b.pay("2027-01-26T12:00:00Z", 30, { ...old, paymentRef: "2" });
+    voided(b, b.markers()[0].id);
+    b.at("2027-02-10T12:00:00Z");
+    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
+  });
+
+  it("the voided one had a payment behind it that the box replaced: only the new one closes up", async () => {
+    const b = await ninetyThenThirty();
+    await b.pay("2026-12-24T08:05:00Z", 30, { ...replace, paymentRef: "3" });
+    voided(b, b.markers()[0].id);
+    expect(b.card()).toMatchObject({ paidThrough: "2027-01-22T08:00:00.000Z" });
+  });
+
   it("the box is not a void: what follows the new payment stays behind it", async () => {
     const b = handPayments();
-    await b.pay("2026-12-23T08:00:00Z", 365);
-    await b.pay("2026-12-23T08:05:00Z", 90, replace);
-    await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "2" });
+    await b.pay("2026-12-23T08:00:00Z", 90);
+    await b.pay("2026-12-23T08:05:00Z", 90, { ...replace, paymentRef: "2" });
+    await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "3" });
     expect(b.card()).toMatchObject({ paidThrough: "2027-04-22T08:00:00.000Z" });
   });
 });
@@ -654,7 +728,6 @@ describe("the invoice issuer", () => {
       .map((i) => [day(i.periodStart), day(i.periodEnd), i.amount]);
 
   it("a month whose first days are paid by an older payment: only the other days are billed", async () => {
-    const old = { lastPaymentId: undefined }; // as two payments recorded before the update
     const b = handPayments();
     b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z");
     await b.pay("2027-01-26T12:00:00Z", 30, old); // February 1 to March 3

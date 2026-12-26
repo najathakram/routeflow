@@ -1840,9 +1840,11 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(post(1).lastPaymentId).toBe("m1");
 
       client().post.mockResolvedValueOnce({ data: paid });
+      fireEvent.click(tick()); // another one is added, also with the box ticked since
       fireEvent.click(screen.getByRole("button", { name: "Record another one" }));
       await waitFor(() => expect(posted()).toHaveLength(3));
       expect(post(2)).toMatchObject({ lastPaymentId: "m2", billingPeriodDays: 30 });
+      expect(post(2).replaceLast).toBeUndefined();
       expect(await screen.findByText(/Subscription activated/)).toBeVisible();
       expect(screen.queryByRole("button", { name: "Record another one" })).toBeNull();
     });

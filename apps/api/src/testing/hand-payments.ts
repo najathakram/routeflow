@@ -89,7 +89,10 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
   const db: Row = {
     tenant: {
       ...table([business], "t"),
-      findUniqueOrThrow: async () => ({ ...business, subscription: subs[0] ?? null }),
+      findUniqueOrThrow: async () => ({
+        ...business,
+        subscription: subs[0] ? { ...subs[0] } : null, // as read, not as written later
+      }),
     },
     tenantSubscription: {
       ...table(subs, "s"),
@@ -99,7 +102,14 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
       },
     },
     rfInvoice: table(invoices, "i"),
-    auditLog: table(audits, "a"),
+    auditLog: {
+      ...table(audits, "a"),
+      // a JSON column keeps no dates
+      create: ({ data }: Row) =>
+        table(audits, "a").create({
+          data: { ...data, meta: JSON.parse(JSON.stringify(data.meta ?? null)) },
+        }),
+    },
     tenantAddon: { findMany: async () => [] },
     $queryRaw: async () => [{ now: new Date() }],
     $executeRaw: async () => 0,
@@ -107,7 +117,8 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
   db.$transaction = async (fn: (tx: Row) => unknown) => fn(db);
 
   const definition = { planKey: "STARTER", name: "Starter", monthlyPrice: seed.monthly ?? 99 };
-  const version = { id: "v1", definitions: [definition], addonSkus: [] };
+  const lite = { planKey: "LITE", name: "Lite", monthlyPrice: 49 };
+  const version = { id: "v1", definitions: [definition, lite], addonSkus: [] };
   const collaborators: Row = {
     planCatalogService: {
       getPublishedVersion: async () => version,
