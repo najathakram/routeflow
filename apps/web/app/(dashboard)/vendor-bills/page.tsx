@@ -60,6 +60,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { enterSavesNothing } from "./_components/enter-saves-nothing";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, tappedPackLeaves } from "./_components/CasePackHint";
@@ -565,6 +566,7 @@ function CreateBillModal({
           id="create-bill-form"
           onSubmit={handleSubmit}
           noValidate
+          onKeyDown={enterSavesNothing}
           className="space-y-4"
         >
           {fromPo && purchaseOrderId === fromPo.id && (
