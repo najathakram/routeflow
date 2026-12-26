@@ -20,6 +20,7 @@ jest.mock("@/lib/api/returns", () => ({
   },
 }));
 jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
   useCreditNote: (id: string) => {
     mockMemoRead(id);
     return { data: id ? mockMemo : undefined };
@@ -51,12 +52,17 @@ const ret = (over: Record<string, unknown> = {}) => ({
 });
 const credit = (over: Record<string, unknown> = {}) =>
   ret({ refundMethod: "CREDIT_NOTE", refundTender: null, creditNoteId: "cn1", ...over });
-const memo = (amountUsed: number, uses: unknown[]) => ({ amount: 20, amountUsed, uses });
+const memo = (amountUsed: number, uses: unknown[], status = "ISSUED") => ({
+  amount: 20,
+  amountUsed,
+  status,
+  uses,
+});
 const use = { invoiceId: "inv-1", invoiceNumber: "INV-1", amount: 20, status: "LIVE" };
 const card = (id = "inv-1") =>
   render(<InvoiceReturns invoice={{ id, orderId: "o1" } as unknown as Invoice} />);
 const rows = () => screen.getAllByTestId("invoice-return-row").map((r) => r.textContent);
-const line = (money: string) => `${fmtDate(day)} · #RET-1 · 2 pieces · ${money}`;
+const line = (money: string) => `${fmtDate(day)} · #RET-1 · 2 pcs · ${money}`;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -145,4 +151,31 @@ it("a refund not paid out yet says so", () => {
   mockReturns = [ret({ status: "RECEIVED", refundedAt: null })];
   card();
   expect(rows()).toEqual([line("$20.00 refund not recorded yet")]);
+});
+
+const sold = (unitLabel: string, qty: number, unitsPerBox = 1) => ({
+  qty,
+  line: { unitLabel, unitsPerBox, boxes: null, pieces: null, qty: 10 },
+});
+it.each([
+  ["cases", [sold("Case", 2)], "2 Cases"],
+  [
+    "cases and pieces mixed",
+    [{ qty: 25, line: { unitLabel: "Case", unitsPerBox: 10, boxes: 4, pieces: 0, qty: 40 } }],
+    "25 pcs (2 Cases + 5 pcs)",
+  ],
+  ["a unit sold by itself", [sold("Case", 1)], "1 Case"],
+  ["two units in one return", [sold("Case", 2), sold("Bag", 3)], "2 Cases, 3 Bags"],
+])("the quantity is said as sold: %s", (_name, items, words) => {
+  mockReturns = [ret({ kind: "STANDARD", items })];
+  card();
+  expect(rows()).toEqual([`${fmtDate(day)} · #RET-1 · ${words} · $20.00 refunded in cash`]);
+  expect(alreadyReturned(mockReturns as Return[])).toContain(`${words} on `);
+});
+
+it("a void memo under a live return is not credit the customer has", () => {
+  mockReturns = [credit()];
+  mockMemo = memo(0, [], "VOID");
+  card();
+  expect(rows()).toEqual([line("$20.00 credited, credit memo voided")]);
 });

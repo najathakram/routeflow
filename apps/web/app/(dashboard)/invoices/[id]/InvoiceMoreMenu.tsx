@@ -28,9 +28,13 @@ export function InvoiceMoreMenu({
   const allowed = useReturnsAllowed();
   const hasReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const [open, setOpen] = React.useState(false);
-  // said as it stood when the form opened, so the saved screen does not count itself
-  const [past, setPast] = React.useState("");
-  const returns = useSaleReturns(invoice.orderId);
+  const { list, failed } = useSaleReturns(invoice.orderId);
+  // the first list to arrive while the form is open is kept, so the saved screen does not count itself
+  const [kept, setKept] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (open && list) setKept((was) => was ?? alreadyReturned(list));
+  }, [open, list]);
+  const past = kept ?? (failed ? " Couldn't check earlier returns." : "");
   const box = React.useRef<HTMLSpanElement>(null);
   const qc = useQueryClient();
   const { orderId, customer } = invoice;
@@ -39,7 +43,7 @@ export function InvoiceMoreMenu({
   const record = {
     label: "Record return",
     onSelect: afterMenuCloses(() => {
-      setPast(alreadyReturned(returns));
+      setKept(null);
       setOpen(true);
     }),
     disabled: readOnly,
@@ -56,7 +60,8 @@ export function InvoiceMoreMenu({
           items={offered ? [...items.slice(0, at), record, ...items.slice(at)] : items}
         />
       </span>
-      {offered && (
+      {/* an open form stays: a failed plan read that is fetched again goes back to "not known" */}
+      {(open || offered) && orderId && customer && (
         <RecordReturnAction
           customerId={customer.id}
           customerName={customer.businessName}
