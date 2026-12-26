@@ -147,6 +147,22 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it("W-2934: a proven saved order is not headed 'Sale not confirmed'", async () => {
+    await ringAndFail({
+      response: {
+        status: 503,
+        data: {
+          orderId: "ord-1",
+          saved: { orderId: "ord-1", orderNumber: "ORD-7" },
+          missing: "invoice",
+        },
+      },
+    });
+    const panel = screen.getByTestId("sale-unknown");
+    expect(panel.textContent).toContain("Order ORD-7 is saved. Its invoice isn't there yet.");
+    expect(within(panel).queryByText(COPY.title)).toBeNull();
+  });
+
   it("the panel carries the shared copy", async () => {
     await ringAndFail(fiveHundred);
     const panel = screen.getByTestId("sale-unknown");

@@ -5,7 +5,7 @@ import {
   COUPON_SYNC_REQUEST,
   NO_COUPON,
   couponFullFromPreview,
-  firstCouponOfSubscription,
+  lastingCouponOfSubscription,
   isInvoiceUpcomingNone,
 } from "./coupon-unbilled";
 
@@ -115,35 +115,50 @@ describe("couponFullFromPreview", () => {
   });
 });
 
-describe("firstCouponOfSubscription", () => {
-  it("takes the first expanded discount's coupon id and its end date (repeating coupons)", () => {
-    const sub = {
-      discounts: [
-        { source: { type: "coupon", coupon: "cp_pilot" }, end: 1_800_000_000 },
-        { source: { coupon: "cp_2" } },
-      ],
-    };
-    expect(firstCouponOfSubscription(sub)).toEqual({
-      couponId: "cp_pilot",
-      endsAt: new Date(1_800_000_000 * 1000),
-    });
+describe("lastingCouponOfSubscription", () => {
+  it("W-3090: of two coupons the one that counts longest, whatever their order", () => {
+    const [soon, later, endless] = [
+      { source: { type: "coupon", coupon: "cp_soon" }, end: 1_800_000_000 },
+      { source: { coupon: "cp_later" }, end: 1_900_000_000 },
+      { source: { coupon: "cp_endless" }, end: null },
+    ];
+    for (const discounts of [
+      [soon, later],
+      [later, soon],
+    ])
+      expect(lastingCouponOfSubscription({ discounts })).toEqual({
+        couponId: "cp_later",
+        endsAt: new Date(1_900_000_000 * 1000),
+      });
+    for (const discounts of [
+      [soon, endless],
+      [endless, soon],
+    ])
+      expect(lastingCouponOfSubscription({ discounts })).toEqual({
+        couponId: "cp_endless",
+        endsAt: null,
+      });
   });
 
   it("an expanded Coupon object, a bare id string in discounts, or nothing", () => {
     expect(
-      firstCouponOfSubscription({ discounts: [{ source: { coupon: { id: "cp_obj" } } }] }).couponId,
+      lastingCouponOfSubscription({ discounts: [{ source: { coupon: { id: "cp_obj" } } }] })
+        .couponId,
     ).toBe("cp_obj");
-    expect(firstCouponOfSubscription({ discounts: ["di_unexpanded"] })).toEqual({
+    expect(lastingCouponOfSubscription({ discounts: ["di_unexpanded"] })).toEqual({
       couponId: null,
       endsAt: null,
     });
-    expect(firstCouponOfSubscription({ discounts: [] })).toEqual({ couponId: null, endsAt: null });
-    expect(firstCouponOfSubscription(null)).toEqual({ couponId: null, endsAt: null });
+    expect(lastingCouponOfSubscription({ discounts: [] })).toEqual({
+      couponId: null,
+      endsAt: null,
+    });
+    expect(lastingCouponOfSubscription(null)).toEqual({ couponId: null, endsAt: null });
   });
 
   it("an endless coupon has no end date", () => {
     expect(
-      firstCouponOfSubscription({ discounts: [{ source: { coupon: "cp" }, end: null }] }).endsAt,
+      lastingCouponOfSubscription({ discounts: [{ source: { coupon: "cp" }, end: null }] }).endsAt,
     ).toBeNull();
   });
 });

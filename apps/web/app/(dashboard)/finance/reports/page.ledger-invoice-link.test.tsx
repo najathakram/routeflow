@@ -70,4 +70,22 @@ describe("finance/reports Ledger: the number is the invoice number and opens the
     );
     expect(screen.queryByText("ORD-00001")).toBeNull();
   });
+
+  it("W-2840: the date is the invoice's own day, also in a browser west of UTC", async () => {
+    const real = Date.prototype.toLocaleDateString;
+    const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+      this: Date,
+      locale,
+      options,
+    ) {
+      return real.call(this, locale, { timeZone: "America/Chicago", ...options });
+    });
+    try {
+      renderWithProviders(<FinanceReportsPage />);
+      expect(await screen.findByText("Oct 1, 2026")).toBeInTheDocument();
+      expect(screen.queryByText("Sep 30, 2026")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

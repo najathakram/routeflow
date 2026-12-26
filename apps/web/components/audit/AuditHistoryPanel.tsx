@@ -1,5 +1,7 @@
 "use client";
 import type * as React from "react";
+import { Fragment } from "react";
+import Link from "next/link";
 import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
@@ -107,11 +109,26 @@ function factLines(entry: AuditHistoryEntry): string[] | null {
   ];
 }
 
+/** W-3148: an older-shaped revision row shows only the dates it moved. */
+function dateLines({ before, after }: AuditHistoryEntry): string[] {
+  const days = [
+    ["Invoice date", "issueDate"],
+    ["Due date", "dueDate"],
+  ];
+  return days
+    .filter(([, key]) => after && key in after)
+    .map(([label, key]) => {
+      const [was, is] = [before, after].map((v) => fmtCalendarDate(v?.[key] as string | null));
+      return `${label}: ${was} → ${is}`;
+    });
+}
+
 function valueLines(entry: AuditHistoryEntry): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
   if (isPriceLine(entry.action)) return priceLines(entry);
+  if (entry.action === "invoice.revised") return dateLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
@@ -142,6 +159,61 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
   );
 }
 
+/** W-3020: each kind of subject in words, and the page it opens (none: plain text). */
+const SUBJECT_KINDS: Record<string, { label: string; path?: string }> = {
+  Invoice: { label: "Invoice", path: "/invoices" },
+  CreditNote: { label: "Credit memo", path: "/credit-notes" },
+  Customer: { label: "Customer", path: "/customers" },
+  Product: { label: "Product", path: "/products" },
+  VendorBill: { label: "Supplier bill", path: "/vendor-bills" },
+  Supplier: { label: "Supplier", path: "/suppliers" },
+  User: { label: "Staff" },
+};
+
+/** W-3020: what an Activity line is about, without the customer the row already names. */
+function Subjects({ entry }: { entry: AuditHistoryEntry }) {
+  const namesCustomer =
+    !!entry.customerMove ||
+    entry.action === "customer.price-tier-changed" ||
+    entry.action.startsWith("sales-agent.") ||
+    isPriceLine(entry.action);
+  const printed = namesCustomer
+    ? entry.refs.filter((r) => r.type === "Customer").map((r) => r.id)
+    : [];
+  const groups = new Map<string, NonNullable<AuditHistoryEntry["subjects"]>>();
+  for (const s of entry.subjects ?? []) {
+    if (s.type === "Customer" && printed.includes(s.id)) continue;
+    groups.set(s.type, [...(groups.get(s.type) ?? []), s]);
+  }
+  const types = [...groups.keys()];
+  if (!types.length) return null;
+  return (
+    <p className="flex flex-wrap gap-x-3 text-xs text-navy/80">
+      {types.map((type) => (
+        <span key={type} className="min-w-0 [overflow-wrap:anywhere]">
+          {SUBJECT_KINDS[type] && `${SUBJECT_KINDS[type].label}: `}
+          {groups.get(type)!.map((s, i) => (
+            <Fragment key={s.id || s.name}>
+              {i > 0 && ", "}
+              {s.id && SUBJECT_KINDS[type]?.path ? (
+                <Link
+                  href={`${SUBJECT_KINDS[type].path}/${s.id}`}
+                  className="inline-flex min-h-6 max-w-full items-center rounded text-brand-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                >
+                  {s.name}
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-6 max-w-full items-center">{s.name}</span>
+              )}
+            </Fragment>
+          ))}
+          {!!entry.moreSubjects?.[type] && ` and ${entry.moreSubjects[type]} more`}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** `own`: shown on the record's own page, which already names the customer. */
 export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
@@ -152,6 +224,7 @@ export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boo
       <p className="text-xs text-navy/60">
         {entry.actor?.name ?? "Not recorded"} · {formatDateTime(entry.at)}
       </p>
+      {!own && <Subjects entry={entry} />}
       {entry.customerMove ? (
         <p className="break-words text-xs text-navy/80" data-testid="audit-history-move">
           {invoiceMoveHistoryLine({

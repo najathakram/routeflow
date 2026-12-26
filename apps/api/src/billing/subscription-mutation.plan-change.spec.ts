@@ -339,8 +339,10 @@ describe("upgrade(): the plan change reaches Stripe, Stripe-first (B1104)", () =
     expect(opts.idempotencyKey).toMatch(/^t1:plan-change:v8:[0-9a-f-]{36}$/);
   });
 
-  it("a tenant price override WINS: the override is pushed, not the plan price", async () => {
-    const { svc, stripe } = make({ sub: { priceOverrideMonthly: 300, basePriceSnapshot: 300 } });
+  it("a tenant price override for that plan WINS: the override is pushed, not the plan price", async () => {
+    const { svc, stripe } = make({
+      sub: { priceOverrideMonthly: 300, priceOverridePlanKey: "SCALE", basePriceSnapshot: 249 },
+    });
     await svc.upgrade("t1", "SCALE", "admin");
 
     expect(stripe.updateSubscription.mock.calls[0][1].items[0].price_data.unit_amount).toBe(30000);
@@ -468,9 +470,9 @@ describe("upgrade(): proration follows the subscription's state, and an unchange
   });
 
   it("S2: a custom-fee tenant whose resolved amount equals the item's amount sends NO Stripe update at all (no net-zero proration noise)", async () => {
-    // The fee 249 is already what the base item bills (24900); the upgrade moves the plan, not the price.
+    // The fee kept for Scale, 249, is already what the base item bills (24900): the upgrade moves the plan, not the price.
     const { svc, stripe, tx } = make({
-      sub: { priceOverrideMonthly: 249, basePriceSnapshot: 249 },
+      sub: { priceOverrideMonthly: 249, priceOverridePlanKey: "SCALE", basePriceSnapshot: 249 },
     });
     await svc.upgrade("t1", "SCALE", "admin");
 
@@ -481,7 +483,7 @@ describe("upgrade(): proration follows the subscription's state, and an unchange
 
   it("S2: unchanged price WITH an add-on to delete: the base item is left out of the update, the delete rides alone", async () => {
     const { svc, stripe } = make({
-      sub: { priceOverrideMonthly: 249, basePriceSnapshot: 249 },
+      sub: { priceOverrideMonthly: 249, priceOverridePlanKey: "SCALE", basePriceSnapshot: 249 },
       addons: [row()],
     });
     await svc.upgrade("t1", "SCALE", "admin");
@@ -495,7 +497,7 @@ describe("upgrade(): proration follows the subscription's state, and an unchange
 
   it("S2: ... and its revert re-creates the add-on item without touching the untouched base item", async () => {
     const { svc, stripe, tx } = make({
-      sub: { priceOverrideMonthly: 249, basePriceSnapshot: 249 },
+      sub: { priceOverrideMonthly: 249, priceOverridePlanKey: "SCALE", basePriceSnapshot: 249 },
       addons: [row()],
     });
     tx.tenantSubscription.updateMany.mockResolvedValueOnce({ count: 0 });
@@ -586,7 +588,7 @@ describe("upgrade(): a pre-renewal downgrade push is undone FIRST (R1 Option B)"
 
   it("L1: a custom-fee upgrade whose price does not change still guards add-on items it did not settle (a row enabled after Stripe was read)", async () => {
     const { svc, stripe, tx } = make({
-      sub: { priceOverrideMonthly: 249, basePriceSnapshot: 249 },
+      sub: { priceOverrideMonthly: 249, priceOverridePlanKey: "SCALE", basePriceSnapshot: 249 },
     });
     tx.tenantAddon.findMany.mockResolvedValue([row({ id: "ta_new", stripeItemId: "si_new" })]);
     await expect(svc.upgrade("t1", "SCALE", "admin")).rejects.toBeInstanceOf(ConflictException);

@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { planDisplayName } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertSelfServePlanDef, readPickSession, readPickTerms } from "./self-checkout-plan-pick";
@@ -102,7 +102,7 @@ describe("R7: assertSelfServePlanDef is the ONE published-catalog check", () => 
     const body = src
       .slice(src.indexOf("private async subscribeLocked("), src.length)
       .slice(0, 1500);
-    expect(body).toContain("assertSelfServePlanDef(version, input.planKey)");
+    expect(body).toMatch(/assertSelfServePlanDef\(\s*version,\s*input\.planKey,/);
     expect(body).not.toMatch(/Unknown plan|isCustom|isInviteOnlyPlanKey|OFF_LADDER/);
     expect(read("self-checkout-plan-pick.ts")).toMatch(
       /assertSelfServePlanDef\(\s*published,\s*planKey,\s*API_ERROR_CODES\.SELF_SERVE_PLAN_NOT_ALLOWED/,
@@ -138,14 +138,13 @@ describe("readPickTerms: what the offer is built from (reads only)", () => {
   });
 
   it.each(["LITE", "ENTERPRISE", "NOPE"])(
-    "%s is refused before the tenant is even read",
+    "%s is refused, whatever the business is on",
     async (k) => {
       const h = make();
       const err = await rejection(readPickTerms(h.d, "t1", k));
       expect(err.getResponse()).toMatchObject({
         code: API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED,
       });
-      expect(h.prisma.tenant.findUnique).not.toHaveBeenCalled();
     },
   );
 
@@ -159,30 +158,56 @@ describe("readPickTerms: what the offer is built from (reads only)", () => {
     expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED });
   });
 
-  it("R12: a quoted fee may pick only the plan it is on; another plan is a coded 409", async () => {
-    const quoted = { planKey: "STARTER", planVersionId: "v13", priceOverrideMonthly: "150.00" };
-    const err = await rejection(readPickTerms(make({ sub: quoted }).d, "t1", "CORE"));
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({
-      code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-    });
-    expect(await readPickTerms(make({ sub: quoted }).d, "t1", "STARTER")).toMatchObject({
-      sameAsPinned: true,
-    });
+  const trial = { status: "TRIAL", readOnlyReason: null, trialEndsAt: null };
+  const ended = { status: "READ_ONLY", readOnlyReason: "trial_expired", trialEndsAt: null };
+  const own = (o: Record<string, unknown>) => ({
+    planKey: "STARTER",
+    planVersionId: "v13",
+    priceOverrideMonthly: null,
+    priceOverrideAnnual: null,
+    priceOverridePlanKey: null,
+    ...o,
   });
 
-  it("m-4: an ANNUAL-only quoted fee also keeps the business on its own plan (409), as completion's override rule does", async () => {
-    const annualOnly = {
-      planKey: "STARTER",
-      planVersionId: "v13",
-      priceOverrideMonthly: null,
-      priceOverrideAnnual: "990.00",
+  it.each([
+    ["monthly", { priceOverrideMonthly: "150.00" }],
+    ["annual-only (m-4)", { priceOverrideAnnual: "990.00" }],
+  ])(
+    "W-3058: a charged business with a quoted fee (%s) is offered another plan at its list price, never refused",
+    async (_n, fee) => {
+      const h = make({ sub: own(fee), tenant: { status: "ACTIVE" } });
+      expect((await readPickTerms(h.d, "t1", "CORE")).monthly).toBe(199);
+      expect(await readPickTerms(h.d, "t1", "STARTER")).toMatchObject({ sameAsPinned: true });
+    },
+  );
+
+  it.each([
+    ["a trial, monthly", trial, { priceOverrideMonthly: "150.00" }],
+    ["a trial, annual-only", trial, { priceOverrideAnnual: "990.00" }],
+    ["an ended trial", ended, { priceOverrideMonthly: "150.00" }],
+  ])("W-3058: %s: another plan is offered at its list price, never refused", async (_n, t, fee) => {
+    const h = make({ sub: own(fee), tenant: t });
+    expect(await readPickTerms(h.d, "t1", "CORE")).toMatchObject({ planKey: "CORE", monthly: 199 });
+  });
+
+  it("W-3058: an ended trial on CORE picks the plan its special price is for: the special price", async () => {
+    const kept = {
+      planKey: "CORE",
+      priceOverrideMonthly: "150.00",
+      priceOverridePlanKey: "STARTER",
     };
-    const err = await rejection(readPickTerms(make({ sub: annualOnly }).d, "t1", "CORE"));
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({
-      code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-    });
+    const h = make({ sub: own(kept), tenant: ended });
+    expect((await readPickTerms(h.d, "t1", "STARTER")).monthly).toBe(150);
+    expect((await readPickTerms(h.d, "t1", "GROWTH")).monthly).toBe(299);
+  });
+
+  it("W-3058: a plan with no list price may be picked only by the business whose special price is for it", async () => {
+    const kept = { priceOverrideMonthly: "150.00", priceOverridePlanKey: "ENTERPRISE" };
+    const h = make({ sub: own(kept), tenant: trial });
+    expect((await readPickTerms(h.d, "t1", "ENTERPRISE")).monthly).toBe(150);
+    const other = make({ sub: own({ priceOverrideMonthly: "150.00" }), tenant: trial });
+    const err = await rejection(readPickTerms(other.d, "t1", "ENTERPRISE"));
+    expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED });
   });
 
   it.each([

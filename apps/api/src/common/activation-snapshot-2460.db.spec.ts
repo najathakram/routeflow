@@ -291,22 +291,42 @@ describeDb(
       expect(await figures(id)).toEqual({ snapshot: 150, ledger: 150 });
     });
 
-    it("a negotiated override: activation books the fee, a later upgrade keeps it (Δ0); figures equal", async () => {
-      const id = await makeTenant("override", TenantStatus.TRIAL, {
-        planKey: "STARTER",
-        basePriceSnapshot: null,
-      });
-      await platformAdmin.updateTenantPriceOverride(id, { monthly: 123 } as any, "admin-2460");
-      expect(await figures(id)).toEqual({ snapshot: 0, ledger: 0 }); // TRIAL: not paying yet (B864)
+    // W-3058: the fee counts only on the plan it was set for. The business's own move leaves it there; the back office's takes it along.
+    it.each<[string, string, () => number, string | null, (id: string) => Promise<unknown>]>([
+      [
+        "the business's own upgrade books the list price",
+        "ownmove",
+        () => price.GROWTH,
+        "STARTER",
+        (id) => mutation.upgrade(id, "GROWTH", "admin-2460"),
+      ],
+      [
+        "a back office upgrade keeps it (Δ0)",
+        "adminmove",
+        () => 123,
+        null,
+        (id) => platformAdmin.updatePlan(id, { plan: "GROWTH" } as any, "admin-2460"),
+      ],
+    ])(
+      "a negotiated override: activation books the fee, %s; figures equal",
+      async (_n, tag, due, mark, move) => {
+        const id = await makeTenant(tag, TenantStatus.TRIAL, {
+          planKey: "STARTER",
+          basePriceSnapshot: null,
+        });
+        await platformAdmin.updateTenantPriceOverride(id, { monthly: 123 } as any, "admin-2460");
+        expect(await figures(id)).toEqual({ snapshot: 0, ledger: 0 }); // TRIAL: not paying yet (B864)
 
-      await activate(id);
-      expect(await figures(id)).toEqual({ snapshot: 123, ledger: 123 });
+        await activate(id);
+        expect(await figures(id)).toEqual({ snapshot: 123, ledger: 123 });
 
-      await mutation.upgrade(id, "GROWTH", "admin-2460");
-      expect(await figures(id)).toEqual({ snapshot: 123, ledger: 123 });
-      const sub = await prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId: id } });
-      expect(Number(sub.priceOverrideMonthly)).toBe(123);
-    });
+        await move(id);
+        expect(await figures(id)).toEqual({ snapshot: due(), ledger: due() });
+        const sub = await prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId: id } });
+        expect(sub).toMatchObject({ planKey: "GROWTH", priceOverridePlanKey: mark });
+        expect(Number(sub.priceOverrideMonthly)).toBe(123); // the figure stays on the row either way
+      },
+    );
 
     it("free = an explicit override 0: activation snapshots 0 and books Δ0", async () => {
       const id = await makeTenant("free", TenantStatus.TRIAL, {

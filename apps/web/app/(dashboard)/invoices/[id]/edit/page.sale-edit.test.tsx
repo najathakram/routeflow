@@ -148,12 +148,49 @@ describe("W-2583 sent sale edit", () => {
 
   it("the sale's fixed fields are read-only, each with a reason", () => {
     renderWithProviders(<EditInvoicePage />);
-    for (const name of [/issue date/i, /invoice discount/i, /shipping fee/i, "Disc. $", "Tax %"])
+    for (const name of [/invoice discount/i, /shipping fee/i, "Disc. $", "Tax %"])
       expect(screen.getByLabelText(name)).toBeDisabled();
-    expect(screen.getByText(/issue date stays as sent/i)).toBeInTheDocument();
     expect(screen.getByText(/discount is fixed once/i)).toBeInTheDocument();
     expect(screen.getByText(/shipping is fixed once/i)).toBeInTheDocument();
     expect(screen.getByText(/wording, line discount and tax stay/i)).toBeInTheDocument();
+  });
+
+  it("W-3148: the invoice date is open, and a due date counted by the term follows it", async () => {
+    mockInvoice = invoice({ paymentTermsLabel: "Net 15", dueDate: "2026-10-05T00:00:00.000Z" });
+    renderWithProviders(<EditInvoicePage />);
+    const issue = screen.getByLabelText("Issue date");
+    expect(issue).toBeEnabled();
+    fireEvent.change(issue, { target: { value: "2026-09-10" } });
+    fireEvent.change(issue, { target: { value: "" } }); // half typed: the due date is left alone
+    fireEvent.change(issue, { target: { value: "2026-09-15" } });
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-09-30");
+    expect(await review()).toMatchObject({ issueDate: "2026-09-15", dueDate: "2026-09-30" });
+  });
+
+  it("W-3148: a due date typed by hand stays when the invoice date moves", () => {
+    mockInvoice = invoice({ paymentTermsLabel: "Net 15", dueDate: "2026-10-31T00:00:00.000Z" });
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "2026-09-10" } });
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
+  });
+
+  it("W-3148: a term picked first counts from a date changed after it; both fields are 44 px on a phone", async () => {
+    mockInvoice = invoice({ paymentTermsLabel: "Net 15", dueDate: "2026-10-05T00:00:00.000Z" });
+    renderWithProviders(<EditInvoicePage />);
+    const terms = screen.getByDisplayValue("Net 15");
+    fireEvent.change(terms, { target: { value: "Net 30" } });
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "2026-09-10" } });
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-10");
+    expect(terms).toHaveClass("h-11");
+    expect(screen.getByLabelText("Due date")).toHaveClass("h-11");
+  });
+
+  it("W-3148: an emptied invoice date gets focus and says why on Save", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Issue date is required.");
+    expect(screen.getByLabelText("Issue date")).toHaveFocus();
   });
 
   it("boxed product adds 1 box", async () => {

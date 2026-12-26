@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { AuditHistoryEntry } from "@routeflow/types";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import ActivityPage from "./page";
+import { HistoryRow } from "@/components/audit/AuditHistoryPanel";
 
 /** W-1504 PR-8b (T38): the admin Activity feed sends area, person and dates as server params and never filters a page. */
 const mockGet = jest.fn();
@@ -191,5 +192,158 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
     expect(await screen.findByText("Cost changed")).toBeInTheDocument();
     expect(screen.queryByText(/product\.cost-changed|user\./)).toBeNull();
     expect(screen.queryByText(/cost:|unitCost/i)).toBeNull();
+  });
+});
+
+/** W-3020: a line names what it is about, each name opening its page. */
+describe("Activity line subjects (W-3020)", () => {
+  const subjects = [
+    { type: "Invoice", id: "i1", name: "INV-1" },
+    { type: "Customer", id: "c1", name: "Acme Deli" },
+  ];
+  const show = async (e: AuditHistoryEntry) => {
+    mockGet.mockImplementation(() => reply([e]));
+    renderWithProviders(<ActivityPage />);
+    await screen.findByText(e.label);
+  };
+
+  it("a voided invoice shows its number and customer as links", async () => {
+    await show(entry("e1", { action: "invoice.voided", label: "Invoice voided", subjects }));
+    expect(screen.getByRole("link", { name: "INV-1" })).toHaveAttribute("href", "/invoices/i1");
+    expect(screen.getByRole("link", { name: "Acme Deli" })).toHaveAttribute(
+      "href",
+      "/customers/c1",
+    );
+  });
+
+  it("a cost change shows the product; a person and a gone record are plain text", async () => {
+    await show(
+      entry("e1", {
+        subjects: [
+          { type: "Product", id: "p1", name: "Cola" },
+          { type: "User", id: "u2", name: "sam" },
+          { type: "Invoice", id: "", name: "INV-9" },
+        ],
+      }),
+    );
+    expect(screen.getByRole("link", { name: "Cola" })).toHaveAttribute("href", "/products/p1");
+    expect(screen.getByText("sam").closest("a")).toBeNull();
+    expect(screen.getByText("INV-9").closest("a")).toBeNull();
+  });
+
+  it("never prints a name the move line already prints", async () => {
+    await show(
+      entry("e1", {
+        action: "invoice.customer-changed",
+        label: "Invoice moved to another customer",
+        refs: [{ type: "Customer", id: "c1" }],
+        customerMove: { fromName: "Old Co", toName: "Acme Deli", paidByName: null, undo: false },
+        subjects,
+      }),
+    );
+    expect(screen.getByRole("link", { name: "INV-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Acme Deli" })).toBeNull();
+  });
+
+  it("never prints the customer a price line already prints", async () => {
+    await show(
+      entry("e1", {
+        action: "product.customer-price-changed",
+        label: "Customer price changed",
+        before: { price: 4 },
+        after: { price: 3 },
+        refs: [{ type: "Customer", id: "c1", label: "Acme Deli" }],
+        subjects: [{ type: "Product", id: "p1", name: "Cola" }, subjects[1]],
+      }),
+    );
+    expect(screen.getByRole("link", { name: "Cola" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Acme Deli" })).toBeNull();
+  });
+
+  it("an answer without the field shows the line as before", async () => {
+    await show(entry("e1"));
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  const alpha = { type: "Customer", id: "c1", name: "New Alpha" };
+  const product = { type: "Product", id: "c1", name: "Cola" }; // same id as the customer, on purpose
+  const stored = [{ type: "Customer", id: "c1", label: "Old Alpha" }];
+
+  it.each([
+    ["customer.price-tier-changed", undefined],
+    ["sales-agent.rate-changed", undefined],
+    [
+      "invoice.customer-changed",
+      { fromName: "Old Alpha", toName: null, paidByName: null, undo: false },
+    ],
+  ])("a %s line hides its customer by id, and only the customer", async (action, customerMove) => {
+    await show(
+      entry("e1", {
+        action,
+        label: "Line",
+        refs: stored,
+        customerMove,
+        subjects: [alpha, product],
+      }),
+    );
+    expect(screen.queryByText("New Alpha")).toBeNull();
+    expect(screen.getByRole("link", { name: "Cola" })).toBeInTheDocument();
+  });
+
+  it("puts the kind before the names and says how many are left out", async () => {
+    await show(
+      entry("e1", {
+        action: "payment.recorded",
+        label: "Payment recorded",
+        subjects: [
+          { type: "Invoice", id: "i1", name: "INV-1" },
+          { type: "Invoice", id: "i2", name: "INV-2" },
+          { type: "Invoice", id: "i3", name: "INV-3" },
+          alpha,
+        ],
+        moreSubjects: { Invoice: 2 },
+      }),
+    );
+    expect(screen.getByRole("link", { name: "INV-1" }).parentElement).toHaveTextContent(
+      "Invoice: INV-1, INV-2, INV-3 and 2 more",
+    );
+    expect(screen.getByRole("link", { name: "New Alpha" }).parentElement).toHaveTextContent(
+      /^Customer: New Alpha$/,
+    );
+  });
+
+  it.each([
+    ["CreditNote", "Credit memo", "/credit-notes/x"],
+    ["VendorBill", "Supplier bill", "/vendor-bills/x"],
+    ["Supplier", "Supplier", "/suppliers/x"],
+    ["Product", "Product", "/products/x"],
+    ["User", "Staff", null],
+  ])("a %s reads as %s", async (type, kind, href) => {
+    await show(entry("e1", { subjects: [{ type, id: "x", name: "Name" }] }));
+    expect(screen.getByText("Name").closest("p")).toHaveTextContent(`${kind}: Name`);
+    expect(screen.getByText("Name").closest("a")?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it.each([
+    ["CreditNote", "Credit memo: CM-1 and 1 more"],
+    ["VendorBill", "Supplier bill: CM-1 and 1 more"],
+  ])("a %s count stands behind its own kind only", async (type, words) => {
+    await show(
+      entry("e1", {
+        action: "invoice.voided",
+        label: "Invoice voided",
+        subjects: [subjects[0], { type, id: "x", name: "CM-1" }],
+        moreSubjects: { [type]: 1 },
+      }),
+    );
+    expect(screen.getByRole("link", { name: "CM-1" }).parentElement).toHaveTextContent(words);
+    expect(screen.getByRole("link", { name: "INV-1" }).parentElement).toHaveTextContent(
+      /^Invoice: INV-1$/,
+    );
+  });
+
+  it("a History card's row never shows subjects", () => {
+    renderWithProviders(<HistoryRow entry={entry("e1", { subjects })} own />);
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });

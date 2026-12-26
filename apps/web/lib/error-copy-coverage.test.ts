@@ -84,7 +84,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 197;
+const KNOWN_OPEN_MAX = 195;
 const KNOWN_OPEN_WORDING_MAX = 41;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
@@ -191,7 +191,6 @@ const KNOWN_OPEN: string[] = [
   "ONBOARDING_STEP_WAIVED",
   "ORDER_DRAFT_CANNOT_DELIVER_NOW",
   "ORDER_DRAFT_STAFF_ONLY",
-  "ORDER_INVOICE_SETTLE_FAILED",
   "ORDER_MERGE_DISCOUNTED",
   "ORDER_NOT_READYABLE",
   "ORDER_REVIEW_FLAG_NOT_MANUAL",
@@ -254,7 +253,6 @@ const KNOWN_OPEN: string[] = [
   "ROUTE_HAS_DELIVERY_EVIDENCE",
   "RULE_ADMIN_ONLY",
   "RUN_COUNT_TOO_LARGE",
-  "SALE_INVOICE_CREATE_FAILED",
   "SCAN_ALREADY_POSTED",
   "SCHEDULED_PRICE_CHANGE_REFUSED",
   "SELLING_RESTRICTIONS_NOT_READY",
