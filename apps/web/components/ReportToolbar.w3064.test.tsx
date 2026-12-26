@@ -4,12 +4,13 @@ import { ReportToolbar } from "./ReportToolbar";
 
 it("This Month and Last Month are whole months", () => {
   jest.useFakeTimers({ now: new Date(2026, 11, 31, 9, 30) });
-  const from = jest.fn();
-  const to = jest.fn();
-  render(<ReportToolbar from="" to="" onFromChange={from} onToChange={to} />);
+  const change = jest.fn();
+  render(<ReportToolbar from="" to="" onChange={change} />);
   fireEvent.click(screen.getByText("This Month"));
   fireEvent.click(screen.getByText("Last Month"));
-  expect(from.mock.calls.flat()).toEqual(["2026-12-01", "2026-11-01"]);
-  expect(to.mock.calls.flat()).toEqual(["2026-12-31", "2026-11-30"]);
+  expect(change.mock.calls.flat()).toEqual([
+    { from: "2026-12-01", to: "2026-12-31" },
+    { from: "2026-11-01", to: "2026-11-30" },
+  ]);
   jest.useRealTimers();
 });
