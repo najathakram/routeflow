@@ -151,6 +151,64 @@ describe("ImportService — import robustness (F17)", () => {
     vendorBills = mod.get(VendorBillsService);
   });
 
+  describe("W-2988 — one unreadable cell skips only its own row", () => {
+    beforeEach(() => {
+      prisma.expenseCategory.create.mockResolvedValue({ id: "cat-1" });
+      // Prisma refuses an Invalid Date in a filter or a write
+      const refuseInvalid = async ({ where, data }: any) => {
+        const date = where?.date?.gte ?? data?.date ?? data?.createdAt;
+        if (date && Number.isNaN(date.getTime())) throw new Error("Invalid value for date");
+        return where ? [] : { id: "row-1" };
+      };
+      prisma.expense.findMany.mockImplementation(refuseInvalid);
+      prisma.expense.create.mockImplementation(refuseInvalid);
+    });
+
+    it("expenses: a bad date and a bad amount are named, the other rows import", async () => {
+      const csv =
+        "Expense Category,Expense Date,Total,Expense Amount\n" +
+        'Fuel,2026-01-05,"$1,234.50",\n' +
+        "Fuel,31/31/2026,20,\n" +
+        "Fuel,,12abc,\n" +
+        "Fuel,2026-01-07,,abc\n" +
+        "Fuel,2026-01-08,0,\n" +
+        "Fuel,2026-01-09,-5,\n" +
+        "Fuel,2026-01-10,,\n";
+
+      const result = await service.importExpenses(Buffer.from(csv), "user-1");
+
+      expect(result.errors).toEqual([
+        'Row 2: Expense Date "31/31/2026" is not a date',
+        'Row 4: Expense Amount "abc" is not a number',
+      ]);
+      expect([result.imported, result.skipped]).toEqual([2, 5]);
+      const written = prisma.expense.create.mock.calls.map((c: any) => c[0].data);
+      expect(written.map((d: any) => d.amount)).toEqual([1234.5, 12]);
+      expect(written[0].date).toEqual(new Date("2026-01-05"));
+      expect(written[1].date).toEqual(new Date(new Date().toISOString().slice(0, 10))); // empty date cell: today, no zone = UTC day
+    });
+
+    it("payments: a bad date and a bad amount are named, the other rows import", async () => {
+      prisma.invoice.findFirst.mockResolvedValue({ id: "inv-1", invoiceNumber: "INV-1" });
+      prisma.invoice.findMany.mockResolvedValue([]);
+
+      const csv =
+        "Invoice Number,Amount Applied to Invoice,Amount,Mode,Date\n" +
+        "INV-1,10,,Cash,31/31/2026\n" +
+        "INV-1,,abc,Cash,2026-01-02\n" +
+        "INV-1,20,,Cash,2026-01-03\n";
+
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
+
+      expect(result.errors).toEqual([
+        'Row 1 (payment for INV-1): Date "31/31/2026" is not a date',
+        'Row 2 (payment for INV-1): Amount "abc" is not a number',
+      ]);
+      expect([result.imported, result.skipped]).toEqual([1, 2]);
+      expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("REG-B98 — comma-thousands and currency-symbol money parsing", () => {
     it("REG-B98 (T-B98): importInvoices stores comma/currency money cent-exact across total/subtotal/discount/shipping/line unitPrice", async () => {
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });

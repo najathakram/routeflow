@@ -14,8 +14,9 @@ const OPEN: Record<string, number> = {
   "billing/billing.service.ts": 1, // BillingService.createCheckoutSession (both surfaces)
 };
 const EXPIRE_FIRST: Record<string, number> = {
-  "billing/subscription-mutation.service.ts": 3, // subscribe, upgradeLocked, downgrade
-  "platform-admin/platform-admin.service.ts": 2, // updatePlanLocked (plan edit), updateTenantPriceOverrideLocked (fee save)
+  "billing/subscription-mutation.service.ts": 4, // subscribe, upgradeLocked, downgrade, cancel/keep over a move (W-3024)
+  // updatePlanLocked (plan edit), updateTenantPriceOverrideLocked (fee save), beforeScheduleWrite (W-3027, best effort)
+  "platform-admin/platform-admin.service.ts": 3,
 };
 
 function walk(dir: string, out: string[] = []): string[] {

@@ -3929,6 +3929,13 @@ describe("InvoicesService", () => {
       });
     });
 
+    // W-3064: a moment inside the New York day, or the typed stamp of that day (never the next one's)
+    const utc = (day: number, hour = "00") => new Date(`2026-08-${day}T${hour}:00:00.000Z`);
+    const NY_AUG_26 = [
+      { paidAt: { gte: utc(26, "04"), lt: utc(27, "04"), not: utc(27) } },
+      { paidAt: { equals: utc(26), lt: utc(27) } },
+    ];
+
     it("listAllPayments: paidAt bounds are America/New_York calendar-day boundaries, not host-local midnight", async () => {
       prisma.invoicePayment.findMany.mockResolvedValue([]);
       prisma.invoicePayment.count.mockResolvedValue(0);
@@ -3936,12 +3943,8 @@ describe("InvoicesService", () => {
       await service.listAllPayments({ dateFrom: "2026-08-26", dateTo: "2026-08-26" });
 
       const where = prisma.invoicePayment.findMany.mock.calls[0][0].where;
-      // NY is UTC-4 in August (EDT): local midnight Aug 26 = 04:00 UTC; local
-      // day-end Aug 26 23:59:59.999 = 03:59:59.999 UTC the NEXT calendar day.
-      expect(where.paidAt).toEqual({
-        gte: new Date("2026-08-26T04:00:00.000Z"),
-        lte: new Date("2026-08-27T03:59:59.999Z"),
-      });
+      // NY is UTC-4 in August (EDT): local midnight Aug 26 = 04:00 UTC, the next one 04:00 UTC on Aug 27.
+      expect(where.AND[0].OR).toEqual(NY_AUG_26);
     });
 
     it("findAll: issueDate bounds are the literal UTC instants of the calendar-date strings", async () => {
@@ -3966,10 +3969,7 @@ describe("InvoicesService", () => {
       await service.exportPayments({ dateFrom: "2026-08-26", dateTo: "2026-08-26" });
 
       const where = prisma.invoicePayment.findMany.mock.calls[0][0].where;
-      expect(where.paidAt).toEqual({
-        gte: new Date("2026-08-26T04:00:00.000Z"),
-        lte: new Date("2026-08-27T03:59:59.999Z"),
-      });
+      expect(where.AND[0].OR).toEqual(NY_AUG_26);
     });
 
     // The day-end/day-start instants are composed by CONCATENATING a time
@@ -3994,7 +3994,7 @@ describe("InvoicesService", () => {
       await service.listAllPayments({ dateFrom: "2026-08-26T12:00:00.000Z" });
 
       const where = prisma.invoicePayment.findMany.mock.calls[0][0].where;
-      expect(where.paidAt.gte).toEqual(new Date("2026-08-26T04:00:00.000Z"));
+      expect(where.AND[0].OR[0].paidAt.gte).toEqual(new Date("2026-08-26T04:00:00.000Z"));
     });
 
     it("findAll: an unparsable dateTo is rejected before any query runs", async () => {
@@ -4038,9 +4038,9 @@ describe("InvoicesService", () => {
       await service.listAllPayments({ dateTo: "2026-08-26" });
 
       const isoWhere = prisma.invoicePayment.findMany.mock.calls[0][0].where;
-      const dayWhere = prisma.invoicePayment.findMany.mock.calls[1][0].where;
-      expect(isoWhere.paidAt.lte).toEqual(new Date("2026-08-27T03:59:59.999Z"));
-      expect(isoWhere.paidAt.lte).toEqual(dayWhere.paidAt.lte);
+      const dayWhere = prisma.invoicePayment.findMany.mock.calls[2][0].where; // [1] is the first call's received summary
+      expect(isoWhere.AND[0].OR[0].paidAt.lt).toEqual(new Date("2026-08-27T04:00:00.000Z"));
+      expect(isoWhere.AND).toEqual(dayWhere.AND);
     });
 
     // The `gte` legs are UTC-midnight calendar stamps too: a full ISO
@@ -6411,7 +6411,8 @@ describe("InvoicesService", () => {
           invoicePayment: prisma.invoicePayment,
           paymentCounter: prisma.paymentCounter,
           advancePayment: prisma.advancePayment,
-          $executeRaw: async (..._args: any[]) => {
+          $executeRaw: async (strings: any) => {
+            if (String(strings).includes("SAVEPOINT")) return 0; // the history line's, not a lock
             const prior = invoiceLocks.get(LOCK_KEY) ?? Promise.resolve();
             const gate = new Promise<void>((res) => (release = res));
             invoiceLocks.set(

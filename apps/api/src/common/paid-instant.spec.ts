@@ -68,6 +68,29 @@ describe("keptPaidInstantOf (SA-943 MUST 2: an edit never re-stamps)", () => {
     expect(keptPaidInstantOf("2026-10-21", stored, CHI, at2000CdtOct24)).toBe(stored);
   });
 
+  it("W-3064: a typed day, stored as exactly 00:00Z, is that day: resent it is kept, the day before moves it", () => {
+    const typed = new Date("2026-12-01T00:00:00.000Z");
+    expect(keptPaidInstantOf("2026-12-01", typed, CHI)).toBe(typed);
+    expect(keptPaidInstantOf("2026-11-30", typed, CHI).toISOString()).toBe(
+      "2026-11-30T06:00:00.000Z",
+    );
+  });
+
+  // The page's half, on the same rows: apps/web/lib/payment-date-defaults.inventory.test.ts
+  it.each([
+    ["2026-12-01T00:00:00.000Z", "2026-12-01", "2026-12-01"], // a day stored at midnight UTC
+    ["2026-12-01T12:00:00.000Z", "2026-12-01", "2026-12-01"], // noon UTC
+    ["2026-12-01T02:00:00.000Z", "2026-11-30", "2026-12-01"], // 8 PM in Chicago
+    ["2026-11-30T22:00:00.000Z", "2026-11-30", "2026-12-01"], // 9 AM in Sydney
+  ])(
+    "W-3064: %s, saved with the date its edit box shows (%s in Chicago, %s in Sydney), is kept",
+    (at, chicago, sydney) => {
+      const kept = new Date(at);
+      expect(keptPaidInstantOf(chicago, kept, CHI)).toBe(kept);
+      expect(keptPaidInstantOf(sydney, kept, "Australia/Sydney")).toBe(kept);
+    },
+  );
+
   it("a different date-only day moves to that day's local start", () => {
     expect(keptPaidInstantOf("2026-10-20", stored, CHI, at2000CdtOct24).toISOString()).toBe(
       "2026-10-20T05:00:00.000Z",

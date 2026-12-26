@@ -475,6 +475,7 @@ export const API_ERROR_CODES = {
   STRIPE_ACCOUNT_MISMATCH: "STRIPE_ACCOUNT_MISMATCH",
   STRIPE_SUBSCRIPTION_OWNER_MISMATCH: "STRIPE_SUBSCRIPTION_OWNER_MISMATCH",
   PAYMENT_NOT_DUE: "PAYMENT_NOT_DUE",
+  PAY_REQUEST_NOT_POSSIBLE: "PAY_REQUEST_NOT_POSSIBLE",
   PAYMENT_TERMS_CHANGED: "PAYMENT_TERMS_CHANGED",
   CATCHUP_SESSION_OPEN: "CATCHUP_SESSION_OPEN",
   CATCHUP_PENDING: "CATCHUP_PENDING",
@@ -500,6 +501,7 @@ export const API_ERROR_CODES = {
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
   /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
+  PAYMENT_SERVICE_UNREACHABLE: "PAYMENT_SERVICE_UNREACHABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
   SCHEDULED_PRICE_CHANGE_REFUSED: "SCHEDULED_PRICE_CHANGE_REFUSED",
@@ -1250,6 +1252,18 @@ export const API_ERROR_CODES = {
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
   RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
+  /** 409 from POST /vendor-bills (W-3004): this Idempotency-Key already created a DIFFERENT bill. Nothing was written. */
+  VENDOR_BILL_KEY_CONFLICT: "VENDOR_BILL_KEY_CONFLICT",
+  /** 410 from POST /vendor-bills (W-3004): the bill this Idempotency-Key created has been deleted or voided. Nothing was written. */
+  VENDOR_BILL_REPLAY_TARGET_REMOVED: "VENDOR_BILL_REPLAY_TARGET_REMOVED",
+  /** 409 from POST /bookkeeping/expenses (W-3004): this Idempotency-Key already created a DIFFERENT expense. Nothing was written. */
+  EXPENSE_KEY_CONFLICT: "EXPENSE_KEY_CONFLICT",
+  /** 410 from POST /bookkeeping/expenses (W-3004): the expense this Idempotency-Key created has been deleted. Nothing was written. */
+  EXPENSE_REPLAY_TARGET_REMOVED: "EXPENSE_REPLAY_TARGET_REMOVED",
+  /** 409 from the two supplier-payment routes (W-3005): this Idempotency-Key already saved a DIFFERENT payment. Nothing was written. */
+  SUPPLIER_PAYMENT_KEY_CONFLICT: "SUPPLIER_PAYMENT_KEY_CONFLICT",
+  /** 410 from the two supplier-payment routes (W-3005): the payment this Idempotency-Key saved has been removed from its bills. Nothing was written. */
+  SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED: "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

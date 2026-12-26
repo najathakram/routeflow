@@ -67,6 +67,13 @@ describe("LoginPage (operator)", () => {
     await waitFor(() => expect(screen.getByLabelText(/workspace id/i)).toHaveValue("acme"));
   });
 
+  it("fills in the Workspace ID an Ask to Pay mail carries inside the page to return to (W-2917)", async () => {
+    const back = encodeURIComponent("/settings/billing?workspace=acme");
+    window.history.replaceState(null, "", `/login?redirect=${back}`);
+    renderWithProviders(<LoginPage />);
+    await waitFor(() => expect(screen.getByLabelText(/workspace id/i)).toHaveValue("acme"));
+  });
+
   it("the password field is findable by its explicit id, and its label targets it", () => {
     renderWithProviders(<LoginPage />);
     const byId = document.getElementById("password");

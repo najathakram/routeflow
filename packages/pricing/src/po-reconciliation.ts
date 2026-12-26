@@ -3,7 +3,7 @@ import { billLineUnit } from "./bill-line-unit";
 import { fromCents, toCents } from "./cents";
 import { storedPOLineTotal } from "./po-display-total";
 import { derivedCaseCost, round3 } from "./po-line";
-import { computeLineSubtotal, prorateLineSubtotal, roundMoney } from "./pricing";
+import { computeLineSubtotal, prorateLineSubtotal, round4, roundMoney } from "./pricing";
 
 /**
  * W-1477 three-way match (PO vs received vs billed) per product. Pure: numbers or numeric strings in.
@@ -11,7 +11,7 @@ import { computeLineSubtotal, prorateLineSubtotal, roundMoney } from "./pricing"
  * (`poLineCount`). Null or unknown product bill lines go to `notOnPo`. Variance = billed - received in
  * INTEGER signed cents (sign x `toCents(|v|)`: bills can carry negative lines) and is never zeroed:
  * `valueWithinCent` (one cent or
- * less, PO_LINE_TOLERANCE) is a display flag only. Totals sum rounded line values; billed/variance add `notOnPo`.
+ * less, PO_LINE_TOLERANCE, or only case-price rounding, W-3081) is a display flag only. Totals sum rounded line values; billed/variance add `notOnPo`.
  */
 type N = number | string;
 export interface ReconPoLine {
@@ -50,6 +50,8 @@ export interface PoReconciliation {
     billed: number;
     variance: number;
     roundingCents: number;
+    /** W-3081: every product's difference is pure case-price rounding. */
+    roundingOnly?: boolean;
   };
 }
 
@@ -72,17 +74,62 @@ function receivedValue(l: ReconPoLine): number {
   return computeLineSubtotal({ unitPrice, qty: boxes, boxes, pieces, unitsPerBox: pack });
 }
 
+/**
+ * W-3081: a bill line's money that is only the 4 dp cost per piece. 0: the order's own price. NaN: not surely
+ * either, so the label stays. Every line: same pack, and within half a cent a case of every price
+ * that stores the order's total. Rounding: one case price in whole cents (the only one with that piece cost),
+ * the other exactly piece cost x pack. Known limit until W-3069: a typed price storing the same total as the
+ * filled one cannot be told from it.
+ */
+function roundingOf(b: ReconBillLine, po: ReconPoLine[]): number {
+  const { factor } = billLineUnit(b);
+  const price = num(b.unitCost);
+  const same = (x: number, y: number) => Math.abs(x - y) < 1e-9;
+  let first: number | undefined;
+  let off = 0;
+  for (const l of po) {
+    const ordered = num(l.qtyOrdered);
+    const cost = num(l.unitCost);
+    if (l.totalCost == null || !(ordered > 0) || billLineUnit(l).factor !== factor) return NaN;
+    const at = (num(l.totalCost) * factor) / ordered;
+    // two prices on the order: a real cent could net against them
+    if (!same(at, (first ??= at))) return NaN;
+    // the total is in cents, so the order's price is only known to half a cent over its cases
+    const unsure = Math.abs(price - at) + (0.005 * factor) / ordered;
+    if (unsure > 0.005 + 1e-9) return NaN;
+    const orderedAt = (p: number) => roundMoney((p * ordered) / factor) === num(l.totalCost);
+    const filled = round4(cost * factor);
+    const whole = [-1, 0, 1]
+      .map((i) => (Math.round(filled * 100) + i) / 100)
+      .filter((p) => round4(p / factor) === cost);
+    const isFilled = same(price, filled);
+    if (
+      whole.length === 1 &&
+      ((same(price, whole[0]!) && orderedAt(filled)) || (isFilled && orderedAt(whole[0]!)))
+    )
+      off = (num(b.qty) || 1) * (price - at);
+    else if (!same(price, at) && !(isFilled && orderedAt(filled))) return NaN;
+  }
+  return off;
+}
+
 export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoReconciliation {
-  type G = ReconRow & { rc: number; raw: number };
+  type G = ReconRow & { rc: number; raw: number; off: number; exact: number; src: ReconPoLine[] };
   const groups = new Map<string, G>();
   for (const l of po) {
     const zero = () => ({ qty: 0, value: 0 });
     const g: G = groups.get(l.productId) ?? {
-      ...{ productId: l.productId, poLineCount: 0, rc: 0, raw: 0 },
+      ...{ productId: l.productId, poLineCount: 0, rc: 0, raw: 0, off: 0, exact: 0, src: [] },
       ...{ ordered: zero(), received: zero(), billed: zero() },
       variance: { ...zero(), valueWithinCent: true, qtyMatched: true },
     };
     g.poLineCount += 1;
+    g.src.push(l);
+    // the received value before its own cent rounding, capped at the ordered quantity as receivedValue is
+    g.exact +=
+      l.totalCost != null && num(l.qtyOrdered) > 0
+        ? (num(l.totalCost) * Math.min(num(l.qtyReceived), num(l.qtyOrdered))) / num(l.qtyOrdered)
+        : receivedValue(l);
     g.ordered.qty = round3(g.ordered.qty + num(l.qtyOrdered));
     g.ordered.value = roundMoney(g.ordered.value + storedPOLineTotal(l));
     g.received.qty = round3(g.received.qty + num(l.qtyReceived));
@@ -98,21 +145,30 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     if (g) {
       g.billed.qty = round3(g.billed.qty + qty);
       g.raw += amount;
+      g.off += roundingOf(b, g.src);
     } else {
       notOnPo.push({ productId: b.productId, qty, value: roundMoney(amount) });
     }
   }
-  const t = { ordered: 0, received: 0, rows: 0 };
-  const rows = [...groups.values()].map(({ rc, raw, ...row }) => {
+  const t = { ordered: 0, received: 0, rows: 0, real: notOnPo.length > 0 };
+  const rows = [...groups.values()].map(({ rc, raw, off, exact, src: _src, ...row }) => {
     const diff = cents(raw) - rc;
+    const qty = round3(row.billed.qty - row.received.qty);
+    // rest = what is left of the difference without the rounding
+    const rest = Number.isNaN(off) || off === 0 || qty !== 0 ? NaN : cents(raw - off - exact);
+    const rounding = Math.abs(diff) > TOLERANCE_CENTS && Math.abs(rest) <= TOLERANCE_CENTS;
+    // for the total: any quantity, unsure line (rest NaN) or leftover is real, also when its money is 0
+    if (qty !== 0 || (off === 0 ? diff : rest) !== 0) t.real = true;
     row.received.value = fromCents(rc);
     row.billed.value = fromCents(cents(raw));
-    const qty = round3(row.billed.qty - row.received.qty);
-    const [valueWithinCent, qtyMatched] = [Math.abs(diff) <= TOLERANCE_CENTS, qty === 0];
+    const [valueWithinCent, qtyMatched] = [
+      Math.abs(diff) <= TOLERANCE_CENTS || rounding,
+      qty === 0,
+    ];
     row.variance = { qty, value: fromCents(diff), valueWithinCent, qtyMatched };
     t.ordered += cents(row.ordered.value);
     t.received += rc;
-    t.rows += diff;
+    t.rows += rounding ? rest : diff;
     return row;
   });
   // billed = billLinesTotal over every bill line (one rounding), so variance = billed - received exactly.
@@ -125,6 +181,13 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
   return {
     rows,
     notOnPo,
-    totals: { ...totals, billed: fromCents(billed), variance: fromCents(variance), roundingCents },
+    totals: {
+      ...totals,
+      billed: fromCents(billed),
+      variance: fromCents(variance),
+      roundingCents,
+      // sent only when true: the page then leaves the total uncoloured
+      ...(variance !== 0 && !t.real && { roundingOnly: true }),
+    },
   };
 }

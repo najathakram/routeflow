@@ -4,6 +4,7 @@ import * as React from "react";
 import { X, Trash2, Search, ChevronRight } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { WriteButton } from "@/lib/read-only-gate";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import { countNoun } from "@/lib/plural";
@@ -47,10 +48,13 @@ import { apiClient } from "@/lib/api-client";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
 import { fmt } from "@/lib/formatting";
+import { tenantDateOf, useTenantTimeZone } from "@/lib/tenant-timezone";
 import type { PriceType } from "@routeflow/types";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
 import { newClientId } from "@/lib/new-client-id";
+import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
+import { stillWrong } from "../vendor-bills/_components/bill-errors";
 
 // ─── Estimate Line Item ───────────────────────────────────────────────────────
 
@@ -93,6 +97,7 @@ function toTotalsLine(li: EstimateLineItem): InvoiceTotalsLine {
 }
 
 const priceText = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "");
+const isPriceText = (text: string) => /^\d+(\.\d{0,2})?$/.test(text.trim());
 
 /** A stored estimate line as a form row (a draft edit). */
 function heldLine(it: Estimate["items"][number]): EstimateLineItem {
@@ -175,7 +180,10 @@ export function CreateEstimateModal({
   const [expiryDate, setExpiryDate] = React.useState(() => defaultExpiryDate(issueDate));
   const [notes, setNotes] = React.useState("");
   const [terms, setTerms] = React.useState("");
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [flagged, setErrors] = React.useState<Record<string, string>>({});
+  const formRef = React.useRef<HTMLFormElement>(null);
+  // W-2989: run on a refused press only; `errors` also changes when a product is added.
+  const showWhy = useRevealFirst(formRef);
 
   // Customer per-product tier overrides
   const customerPricesQuery = useCustomerPrices(selectedCustomer?.id);
@@ -253,6 +261,7 @@ export function CreateEstimateModal({
     return productGroups.rows.slice(0, 10);
   }, [productGroups, debouncedProductSearch]);
 
+  const zone = useTenantTimeZone();
   // Reset on open: blank for a new estimate, the draft as stored for an edit.
   React.useEffect(() => {
     if (isOpen) {
@@ -268,7 +277,7 @@ export function CreateEstimateModal({
           contactName: estimate.customer?.contactName,
         });
         setLineItems(estimate.items.map(heldLine));
-        const issued = (estimate.issueDate ?? estimate.createdAt ?? "").slice(0, 10);
+        const issued = estimate.issueDate?.slice(0, 10) ?? tenantDateOf(estimate.createdAt, zone);
         setIssueDate(issued || defaultIssueDate());
         setExpiryDate((estimate.expiresAt ?? "").slice(0, 10));
         setNotes(estimate.notes ?? "");
@@ -476,18 +485,27 @@ export function CreateEstimateModal({
 
   const priceBlocked = pricingGate.blockSave;
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (priceBlocked) return;
+  // Why a press is refused, by field. A message shows only while its field is still wrong.
+  function problems() {
     const errs: Record<string, string> = {};
     if (!selectedCustomer) errs.customer = "Select a customer.";
     if (!issueDate) errs.issueDate = "Issue date is required.";
     if (!expiryDate) errs.expiryDate = "Expiry date is required.";
     if (lineItems.length === 0) errs.items = "Add at least one product.";
-    else if (lineItems.some((li) => !/^\d+(\.\d{0,2})?$/.test(li.priceText.trim())))
-      errs.items = "Enter a price (like 12.50) for every line.";
+    else
+      for (const li of lineItems)
+        if (!isPriceText(li.priceText)) errs[`price_${li.tempId}`] = "Enter a price (like 12.50).";
+    return errs;
+  }
+  const errors = stillWrong(flagged, problems());
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (priceBlocked) return;
+    const errs = problems();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
+      showWhy();
       return;
     }
     setErrors({});
@@ -560,9 +578,12 @@ export function CreateEstimateModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen}
       onClose={onClose}
+      onInteractOutside={keepScreenFillingWindow}
+      // W-2971: held by its top edge (where the empty window opens centred), so it stays still as lists grow
+      anchor="top"
+      className="supports-[height:100dvh]:top-[max(4dvh,calc(50dvh-19.5rem))] supports-[height:100dvh]:max-h-[calc(96dvh-max(4dvh,50dvh-19.5rem))]"
       title={estimate ? `Edit ${estimate.estimateNumber}` : "New estimate"}
       description={
         estimate ? "Change this draft, then save." : "Create an estimate for a customer."
@@ -592,7 +613,13 @@ export function CreateEstimateModal({
         </>
       }
     >
-      <form id="create-estimate-form" onSubmit={handleSubmit} noValidate className="space-y-5">
+      <form
+        ref={formRef}
+        id="create-estimate-form"
+        onSubmit={handleSubmit}
+        noValidate
+        className="space-y-5"
+      >
         {/* Customer search */}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Customer</label>
@@ -622,10 +649,11 @@ export function CreateEstimateModal({
             </div>
           ) : (
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              <Search className="pointer-events-none absolute left-3 top-5 h-4 w-4 -translate-y-1/2 text-navy/30" />
               <input
                 type="text"
                 placeholder="Search customers…"
+                {...invalidProps(errors.customer, "est-customer-err")}
                 value={customerSearch}
                 onChange={(e) => setCustomerSearch(e.target.value)}
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -643,7 +671,7 @@ export function CreateEstimateModal({
                   </p>
                 ))}
               {filteredCustomers.length > 0 && customerSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+                <ul className="mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
                   {heldMatches?.exactName && customersAnswered ? (
                     <li role="presentation">
                       <HeldCustomerRow held={heldMatches} />
@@ -679,7 +707,11 @@ export function CreateEstimateModal({
               )}
             </div>
           )}
-          {errors.customer && <p className="mt-1 text-xs text-danger">{errors.customer}</p>}
+          {errors.customer && (
+            <p id="est-customer-err" className="mt-1 text-xs text-danger">
+              {errors.customer}
+            </p>
+          )}
         </div>
 
         {/* Dates */}
@@ -689,21 +721,31 @@ export function CreateEstimateModal({
             <input
               type="date"
               value={issueDate}
+              {...invalidProps(errors.issueDate, "est-issue-err")}
               onChange={(e) => setIssueDate(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
-            {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
+            {errors.issueDate && (
+              <p id="est-issue-err" className="mt-1 text-xs text-danger">
+                {errors.issueDate}
+              </p>
+            )}
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">Expiry date</label>
             <input
               type="date"
               value={expiryDate}
+              {...invalidProps(errors.expiryDate, "est-expiry-err")}
               min={issueDate || undefined}
               onChange={(e) => setExpiryDate(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
-            {errors.expiryDate && <p className="mt-1 text-xs text-danger">{errors.expiryDate}</p>}
+            {errors.expiryDate && (
+              <p id="est-expiry-err" className="mt-1 text-xs text-danger">
+                {errors.expiryDate}
+              </p>
+            )}
           </div>
         </div>
 
@@ -716,11 +758,12 @@ export function CreateEstimateModal({
           {/* Product search input */}
           {selectedCustomer && (
             <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              <Search className="pointer-events-none absolute left-3 top-5 h-4 w-4 -translate-y-1/2 text-navy/30" />
               <input
                 ref={productSearchRef}
                 type="text"
                 placeholder="Search by name, SKU, or scan barcode…"
+                {...invalidProps(errors.items, "est-items-err")}
                 value={productSearch}
                 onChange={(e) => {
                   setProductSearch(e.target.value);
@@ -753,7 +796,7 @@ export function CreateEstimateModal({
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               {filteredProducts.length > 0 && productSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
+                <ul className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
                   {filteredProducts.map((p: any) => {
                     const hasVariants = p.variants?.length > 0;
                     const isExpanded = isGroupExpanded(
@@ -863,7 +906,11 @@ export function CreateEstimateModal({
             <p className="mb-3 text-xs text-navy/70">Select a customer first to add products.</p>
           )}
 
-          {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
+          {errors.items && (
+            <p id="est-items-err" className="mb-2 text-xs text-danger">
+              {errors.items}
+            </p>
+          )}
 
           {/* Line items list */}
           {lineItems.length > 0 && (
@@ -899,6 +946,10 @@ export function CreateEstimateModal({
                             inputMode="decimal"
                             aria-label={"Price for " + li.productName}
                             value={li.priceText}
+                            {...invalidProps(
+                              errors[`price_${li.tempId}`],
+                              `est-price-err-${li.tempId}`,
+                            )}
                             onChange={(e) => setPrice(li.tempId, e.target.value)}
                             className="h-7 w-20 rounded border border-surface-border bg-white px-1.5 text-right text-xs text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                           />
@@ -918,6 +969,11 @@ export function CreateEstimateModal({
                           originalPrice: li.listPrice,
                         }) && <span className="line-through">{fmt(li.listPrice)}</span>}
                     </div>
+                    {errors[`price_${li.tempId}`] && (
+                      <p id={`est-price-err-${li.tempId}`} className="mt-1 text-xs text-danger">
+                        {errors[`price_${li.tempId}`]}
+                      </p>
+                    )}
                   </div>
 
                   {/* Box/Pieces or Qty */}

@@ -52,6 +52,13 @@ export const PLAN_CHANGE_BILLING_FAILED =
   "We couldn't change the plan because billing didn't go through. Nothing was changed. Please try again.";
 
 /**
+ * W-3027: Stripe subscription metadata naming the push that is on the card, "<plan being left>:<cents>". The undo knows
+ * its own amount by it after the target's catalog price moved; the plan key makes a note from a finished change void,
+ * and a plan change removes it.
+ */
+export const PUSHED_PRICE_META = "scheduledPrice";
+
+/**
  * N4: who reads an error. A plan change a TENANT asked for (the self-serve upgrade) must never show operator
  * wording ("reconcile the subscription", "Stripe now bills $X"); an admin's own plan edit keeps the detail. The
  * default is the tenant: forgetting to say so fails safe.
@@ -382,6 +389,7 @@ export async function pushPlanChange(
           ...deletes.map((d) => ({ id: d.itemId, deleted: true })),
         ],
         proration_behavior: proration,
+        metadata: { [PUSHED_PRICE_META]: "" },
       },
       { idempotencyKey: key },
     );

@@ -45,6 +45,9 @@ function ownPackOf(item: {
  * MANUAL 2x12 line, once the product was made unboxed, silently re-billed a 3-piece staff
  * create-merge as 27 x the OLD $36 BOX price ($972) instead of refusing. Only a genuinely
  * unresolvable OWN pack (no own pack at all) still passes through untouched.
+ *
+ * W-3100: an item that re-lists a stored line at the pack that line was SOLD in (`soldPack`, `linePackOf`) is no mismatch:
+ * that pack is returned, to rebuild the line in. Undefined = today's pack.
  */
 export function assertReplaceAllPackMatchesLive(
   item: {
@@ -55,9 +58,11 @@ export function assertReplaceAllPackMatchesLive(
     unitsPerBox?: number | null;
   },
   livePack: number,
-): void {
+  soldPack?: number,
+): number | undefined {
   const ownPack = ownPackOf(item);
-  if (ownPack == null || !(ownPack > 1) || ownPack === livePack) return;
+  if (ownPack == null || !(ownPack > 1) || ownPack === livePack) return undefined;
+  if (ownPack === soldPack) return soldPack;
   throw new ConflictException({
     code: API_ERROR_CODES.MERGE_PACK_MISMATCH,
     message: `Product ${item.productId} is priced at a ${ownPack}-pack, but the live product pack is now ${livePack} — resolve the mismatch before saving.`,

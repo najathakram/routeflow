@@ -60,6 +60,9 @@ const ORDER_LINE = {
   promoFreeUnits: "keep",
   categoryTaxAmount: "keep",
   unitLabel: "keep",
+  unitsPerBox: "keep",
+  // apps/api/src/orders/buyer-unit-price.ts adds it after the projection
+  changedUnitPrice: "strip",
   notes: "keep",
   components: { plan: COMPONENT, many: true },
   product: { plan: PRODUCT },
@@ -171,6 +174,7 @@ const PAYMENT = {
   // the seller's internal memo on a payment; the buyer's payment history never shows it
   notes: "strip",
   paidAt: "keep",
+  day: "keep", // W-3064: set by the buyer detail route
   createdAt: "keep",
   status: "keep",
   checkStatus: "keep",

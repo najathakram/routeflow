@@ -47,6 +47,23 @@ export interface PriceAdjustmentOverpaidInvoice {
   overpaidBy: number;
 }
 
+/**
+ * W-3095: every bulk refusal made BEFORE any write (whatever its status and code) also carries these: the targets
+ * that can't change, and how many of the others can. Re-sending the request with their ids in `leaveOutInvoiceIds`
+ * writes the others.
+ */
+export interface PriceAdjustmentCannotChange {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  code: string;
+  overpaidBy?: number;
+}
+
+export interface PriceAdjustmentCannotChangeFields {
+  cannotChange: PriceAdjustmentCannotChange[];
+  canChange: number;
+}
+
 export interface PriceAdjustmentOverpaysBody {
   code: typeof API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS;
   message: string;
@@ -309,6 +326,7 @@ export interface SaleEditAnswerPreview {
   creditedTotal?: number;
   uncited?: boolean;
   retryable: boolean;
+  notice?: string;
   statusAfter: string | null;
   totalAfter: number | null;
   subtotalAfter: number | null;

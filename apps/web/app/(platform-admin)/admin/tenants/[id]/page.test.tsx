@@ -149,6 +149,8 @@ jest.mock("@/lib/admin-api", () => ({
         return mockTenantReadFails
           ? Promise.reject(new Error("Network Error"))
           : Promise.resolve({ data: tenantFixture() });
+      // W-2917: a business Ask to Pay can't be used for, so the page is as it was
+      if (/\/pay-request$/.test(url)) return Promise.reject(new Error("Network Error"));
       return Promise.resolve({ data: [] });
     }),
     post: jest.fn((url: string, body: unknown) => {
@@ -1743,7 +1745,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     expect(posted()[0][1].plan).toBeUndefined();
   });
 
-  it("a hand-picked package is posted; picking the current one again posts none", async () => {
+  it("a hand-picked package is posted; the current one picked again keeps its price (W-2978)", async () => {
     await open();
     client().post.mockResolvedValue({ data: paid });
     fireEvent.change(planSelect(), { target: { value: "SCALE" } });
@@ -1751,11 +1753,30 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     await waitFor(() => expect(posted()).toHaveLength(1));
     expect(posted()[0][1].plan).toBe("SCALE");
 
-    await waitFor(() => expect(submit()).toBeEnabled());
-    fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+    // The pick belongs to that one payment (W-2978).
+    await waitFor(() => expect(planSelect().value).toBe("STARTER"));
     fireEvent.click(submit());
     await waitFor(() => expect(posted()).toHaveLength(2));
     expect(posted()[1][1].plan).toBeUndefined();
+    expect(posted()[1][1].keepPackage).toBeUndefined();
+
+    await waitFor(() => expect(submit()).toBeEnabled());
+    fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+    fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(3));
+    expect(posted()[2][1].plan).toBeUndefined();
+    expect(posted()[2][1].keepPackage).toBe(true);
+  });
+
+  it("a repeated payment says it was not recorded again (W-2978)", async () => {
+    await open();
+    client().post.mockResolvedValue({ data: { ...paid, repeated: true } });
+    fireEvent.click(submit());
+    expect(await screen.findByText(/already recorded/)).toHaveTextContent(
+      "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference.",
+    );
+    expect(screen.queryByText(/Subscription activated/)).not.toBeInTheDocument();
   });
 
   it("a pick is dropped when the business moves", async () => {
@@ -1902,10 +1923,50 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     it("a price that can't be resolved: no amount, never the newest list's price", async () => {
       reads(pricing({ resolvable: false, planKey: null, monthly: null }));
       await open();
+      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
       fireEvent.change(planSelect(), { target: { value: "SCALE" } });
       await waitFor(() => expect(line()).toHaveTextContent("$599.00")); // both reads are in
+    });
+
+    // W-2978: noon UTC, so the calendar day is the same in every US zone.
+    const moving = (effectiveAt: string, monthly: number | null = 99) =>
+      pricing({ scheduled: { planKey: "GROWTH", monthly, effectiveAt } });
+
+    it.each([
+      [
+        "a move still to come",
+        "2099-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Starter until January 23, 2099, then Growth, $99.00 a month.",
+      ],
+      [
+        "a date already passed",
+        "2020-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Growth, $99.00 a month.",
+      ],
+      [
+        "no price for the move",
+        "2099-01-23T12:00:00.000Z",
+        null,
+        "After this payment: Starter until January 23, 2099, then Growth.",
+      ],
+      ["passed, no price", "2020-01-23T12:00:00.000Z", null, "After this payment: Growth."],
+    ])("%s", async (_n, at, monthly, text) => {
+      reads(moving(at, monthly));
+      await open();
+      await waitFor(() => expect(line().textContent).toBe(text));
+    });
+
+    it("a package picked by hand cancels the move, so the line names only it", async () => {
+      reads(moving("2099-01-23T12:00:00.000Z"));
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("until January 23"));
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line().textContent).toBe("After this payment: Scale, $599.00 a month.");
+      // Its own package, picked: no move, and still its own price ($79), not the newest list's.
       fireEvent.change(planSelect(), { target: { value: "STARTER" } });
-      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
+      expect(line().textContent).toBe("After this payment: Starter, $79.00 a month.");
     });
 
     it("the newest list is read again with the business: a picked package shows its new price", async () => {

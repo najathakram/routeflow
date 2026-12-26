@@ -93,7 +93,14 @@ export interface BuyerAnalytics {
     unpaidInvoiceTotal: number;
   };
   invoiceBreakdown: { paid: number; unpaid: number; overdue: number };
-  recentPayments: Array<{ date: string; amount: number; method: string; invoiceNumber: string }>;
+  /** `day` (W-3064): the business's day of `date`, "YYYY-MM-DD". Absent on older servers. */
+  recentPayments: Array<{
+    date: string;
+    day?: string;
+    amount: number;
+    method: string;
+    invoiceNumber: string;
+  }>;
 }
 
 export interface BuyerStatementTransaction {
@@ -113,6 +120,8 @@ export interface BuyerCreditItem {
   kind: "NOTE" | "ADVANCE";
   id: string;
   date: string;
+  /** W-3064: the business's day of `date`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
   remaining: number;
   description: string;
 }
@@ -159,6 +168,8 @@ export interface BuyerPayment {
   checkStatus: CheckStatus | null;
   nsfFeeAmount: number | null;
   paidAt: string;
+  /** W-3064: the business's day of `paidAt`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
 }
 
 export interface BuyerRemittance {
@@ -369,6 +380,10 @@ export interface BuyerOrderLine {
   categoryTaxAmount: DecimalWire;
   /** units_v1: sold by a non-pack unit (Case, Pallet, Piece…) — null = the pack. */
   unitLabel: string | null;
+  /** The stored pack of a box-split or unit line. */
+  unitsPerBox?: number | null;
+  /** W-2968, detail only, Case lines: the price this line gets if its count changes. */
+  changedUnitPrice?: number;
   /** Per-line note, buyer-visible. */
   notes: string | null;
   /** #2717 M3: frozen components of a composed line; absent on a plain line. */
@@ -527,6 +542,8 @@ export interface BuyerInvoicePayment {
   reference: string | null;
   notes: string | null;
   paidAt: string;
+  /** W-3064: the business's day of `paidAt`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
   createdAt: string;
   status: PaymentStatus;
   /** Check lifecycle (P5-12) — only ever set when method = CHECK. */

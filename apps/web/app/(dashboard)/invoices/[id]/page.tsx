@@ -96,6 +96,7 @@ import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useUnapplyCreditNote } from "@/lib/api/credit-notes";
 import { useCustomerAdvancePayments } from "@/lib/api/customers";
+import { useIsoDate } from "@/lib/day-label";
 import { fmt, fmtCalendarDate, fmtDate, isInternalEmail } from "@/lib/formatting";
 import { seesStaffControls } from "@/lib/default-unit-line";
 import { EditTermsModal, editTermsErrorCopy, type EditTermsFields } from "./EditTermsModal";
@@ -564,6 +565,7 @@ function NoEmailModal({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function InvoiceDetailPage() {
+  const payDate = useIsoDate(); // W-3064: the business's day, as in the payments list
   const readOnlyGate = useReadOnlyGate();
   const params = useParams();
   const id = params.id as string;
@@ -1104,6 +1106,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
           if (dupRecord.warn(err, user?.role, () => handleRecordPayment(data, file, true))) return;
+          if (paymentKey.hasUnknown()) return; // W-2977: the dialog's status panel says it may be recorded
           toast({
             title: "Failed to record payment",
             description:
@@ -2161,11 +2164,11 @@ export default function InvoiceDetailPage() {
                           </span>
                           <div className="flex items-center gap-1">
                             <span className="text-xs text-navy/70">
-                              {fmtDate(pmt.paidAt ?? pmt.createdAt)}
+                              {payDate(pmt.paidAt ?? pmt.createdAt)}
                               {pmt.settledAt && (
                                 <span className="text-navy/40">
                                   {" "}
-                                  · landed {fmtDate(pmt.settledAt)}
+                                  · landed {payDate(pmt.settledAt)}
                                 </span>
                               )}
                             </span>

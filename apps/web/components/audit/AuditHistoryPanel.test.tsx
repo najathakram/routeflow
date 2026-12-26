@@ -75,6 +75,62 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(await screen.findByText(`No changes recorded since ${since}`)).toBeInTheDocument();
   });
 
+  it("W-3030 empty, a customer: says it is about the price tier, not every change", async () => {
+    mockGet.mockResolvedValue(page([]));
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(
+      await screen.findByText("No price tier changes recorded since Dec 1, 2026"),
+    ).toBeInTheDocument();
+  });
+
+  it("W-3030 a customer's own page does not repeat the customer's name on the line", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          action: "customer.price-tier-changed",
+          label: "Price tier changed",
+          area: "PRICES",
+          before: { pricingTier: 1 },
+          after: { pricingTier: 3 },
+          refs: [{ type: "Customer", id: "c-1", label: "Acme Deli" }],
+        }),
+      ]),
+    );
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(await screen.findByText("Price tier changed")).toBeInTheDocument();
+    expect(screen.queryByText(/Acme Deli/)).toBeNull();
+  });
+
+  it("W-3037 an agent change and a rate change say who, and old to new", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          id: "moved",
+          action: "sales-agent.customer-moved",
+          label: "Sales agent changed",
+          area: "PEOPLE",
+          before: { agent: "Ann" },
+          after: { agent: "Ben" },
+          refs: [{ type: "Customer", id: "c-1", label: "Acme Deli" }],
+        }),
+        entry({
+          id: "rate",
+          action: "sales-agent.rate-changed",
+          label: "Commission rate changed",
+          area: "PEOPLE",
+          before: { ratePct: 10 },
+          after: { ratePct: 5 },
+          refs: [{ type: "SalesAgent", id: "a-1", label: "Ann" }],
+        }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Sales agent: Ann → Ben")).toBeInTheDocument();
+    expect(screen.getByText("Customer: Acme Deli")).toBeInTheDocument();
+    expect(screen.getByText("Commission rate: 10% → 5%")).toBeInTheDocument();
+    expect(screen.getByText("Agent: Ann")).toBeInTheDocument();
+  });
+
   it("T37c error: a message and Retry; Retry asks again and shows the entries", async () => {
     mockGet
       .mockRejectedValueOnce({ response: { status: 500 } })

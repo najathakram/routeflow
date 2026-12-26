@@ -13,7 +13,9 @@ import {
   HttpException,
   UploadedFile,
   UseInterceptors,
+  Headers,
 } from "@nestjs/common";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { recorderOf } from "../invoices/payment-row-writer";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
@@ -153,8 +155,12 @@ export class BookkeepingController {
   }
 
   @Post("expenses")
-  createExpense(@Body() dto: CreateExpenseDto, @CurrentUser() user: JwtPayload) {
-    return this.bookkeepingService.createExpense(dto, user.sub);
+  createExpense(
+    @Body() dto: CreateExpenseDto,
+    @CurrentUser() user: JwtPayload,
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.bookkeepingService.createExpense(dto, user.sub, optionalIdempotencyKey(rawKey));
   }
 
   @Get("expenses/:id")
