@@ -153,6 +153,8 @@ import { AdvanceRowActions } from "./_components/BounceAdvanceAction";
 import { FormFieldLabel } from "./_components/FormFieldLabel";
 import { CustomerHeaderActions } from "./customer-header-actions";
 import {
+  keepsTodayText,
+  STATEMENTS_STAY_TEXT,
   useCustomerCurrentAgent,
   useSalesAgents,
   useAddAssignment,
@@ -663,7 +665,7 @@ function AssignAgentModal({
       open={isOpen}
       onClose={onClose}
       title="Assign sales agent"
-      description="Choose the agent to attribute for this customer going forward."
+      description={`Sales from the start date on count for this agent. ${STATEMENTS_STAY_TEXT}`}
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose}>
@@ -2899,6 +2901,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           Since {fmtCalendarDate(currentAgent.data.assignment.effectiveFrom)}
                           {currentAgent.data.customerRatePct != null &&
                             ` · customer rate ${pctLabel(currentAgent.data.customerRatePct)}`}
+                          {currentAgent.data.todayAgent &&
+                            ` · ${keepsTodayText(currentAgent.data.todayAgent)}`}
                         </p>
                         {isOperator && (
                           <div className="flex gap-2 border-t border-surface-border pt-3">
@@ -2928,7 +2932,11 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                       </div>
                     ) : (
                       <div className="flex flex-col gap-3">
-                        <p className="text-sm text-navy/70">No agent assigned (house account).</p>
+                        <p className="text-sm text-navy/70">
+                          {currentAgent.data?.todayAgent
+                            ? `No agent from tomorrow. ${keepsTodayText(currentAgent.data.todayAgent)}`
+                            : "No agent assigned (house account)."}
+                        </p>
                         {isOperator && (
                           <Button
                             size="sm"

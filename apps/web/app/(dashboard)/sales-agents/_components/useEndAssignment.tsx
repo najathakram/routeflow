@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { useCloseAssignment } from "@/lib/api/sales-agents";
+import { STATEMENTS_STAY_TEXT, useCloseAssignment } from "@/lib/api/sales-agents";
 import { calendarDayInZone } from "@/lib/calendar-date";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -17,12 +17,13 @@ interface EndTarget {
 }
 
 /** A UTC-midnight stamp names its own day; a saved moment takes the business's day. */
-function startedToday(start: string, zone: string | undefined): boolean {
-  if (!zone) return false;
+function startDay(start: string, zone: string | undefined) {
+  if (!zone) return { today: false, ahead: false };
   const day = start.endsWith("T00:00:00.000Z")
     ? start.slice(0, 10)
     : calendarDayInZone(zone, new Date(start));
-  return day === calendarDayInZone(zone);
+  const now = calendarDayInZone(zone);
+  return { today: day === now, ahead: day > now };
 }
 
 /** The End question, shared by the agent page and the customer page. */
@@ -30,13 +31,13 @@ export function useEndAssignment(doneTitle: string) {
   const zone = useTenantTimeZone();
   const { toast } = useToast();
   const closeAssignment = useCloseAssignment();
-  const [asked, setAsked] = React.useState<(EndTarget & { today: boolean }) | null>(null);
+  const [asked, setAsked] = React.useState<(EndTarget & ReturnType<typeof startDay>) | null>(null);
   const [counts, setCounts] = React.useState(false);
 
   // The day is read at the click, so a page left open over midnight asks the plain question.
   const ask = (target: EndTarget) => {
     setCounts(false);
-    setAsked({ ...target, today: startedToday(target.row.effectiveFrom, zone) });
+    setAsked({ ...target, ...startDay(target.row.effectiveFrom, zone) });
   };
 
   const end = () => {
@@ -71,8 +72,10 @@ export function useEndAssignment(doneTitle: string) {
       title={asked?.today ? `End ${asked.agentName}'s assignment?` : (asked?.question ?? "")}
       description={
         asked?.today
-          ? `${asked.agentName} started today. Today's sales go back to who had them before, or to nobody.`
-          : ""
+          ? `${asked.agentName} started today. Today's sales go back to who had them before, or to nobody. ${STATEMENTS_STAY_TEXT}`
+          : asked && !asked.ahead
+            ? `${asked.agentName} keeps commission on sales up to and including today. ${STATEMENTS_STAY_TEXT}`
+            : ""
       }
       confirmLabel="End assignment"
       loading={closeAssignment.isPending}

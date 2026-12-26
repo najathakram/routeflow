@@ -632,7 +632,22 @@ export class SalesAgentsService {
       orderBy: { effectiveFrom: "desc" },
       select: { ratePct: true, effectiveFrom: true },
     });
+    const today = tenantTodayDay(await tenantTimeZone(this.prisma), new Date());
+    // W-3123: nobody open covers today, but an ended row still does. `gt`: a takeover ends exactly at today's start.
+    const keepsToday =
+      assignment && assignment.effectiveFrom <= lastMs(today)
+        ? null
+        : await this.prisma.forTenant().agentAssignment.findFirst({
+            where: {
+              customerId,
+              effectiveFrom: { lte: lastMs(today) },
+              effectiveTo: { gt: new Date(today) },
+            },
+            orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+            select: { agent: { select: { name: true } } },
+          });
     return {
+      todayAgent: keepsToday?.agent.name ?? null,
       assignment: assignment
         ? { id: assignment.id, effectiveFrom: assignment.effectiveFrom, agent: assignment.agent }
         : null,

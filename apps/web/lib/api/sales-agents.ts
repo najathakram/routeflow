@@ -87,6 +87,8 @@ export interface CommissionAccrualRow {
 }
 
 export interface CurrentAssignment {
+  /** Nobody open covers today, but this ended agent still does (W-3123). Missing from an older server. */
+  todayAgent?: string | null;
   assignment: {
     id: string;
     effectiveFrom: string;
@@ -184,6 +186,12 @@ export function useAgentAccruals(
     enabled: !!id && opts?.enabled !== false,
   });
 }
+
+export const keepsTodayText = (agent: string) => `${agent} still gets commission on today's sales.`;
+
+/** What End and a reassignment leave alone; the commission pages work the same way. */
+export const STATEMENTS_STAY_TEXT =
+  "Statements already made or paid stay as they are. Any difference goes on the next one.";
 
 export function useCustomerCurrentAgent(customerId: string, opts?: { enabled?: boolean }) {
   return useQuery<CurrentAssignment>({
