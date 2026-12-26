@@ -20,6 +20,7 @@ import {
   toHistoryFields,
   type StoredAuditRow,
 } from "./audit-history-fields";
+import { auditSubjects } from "./audit-subjects";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { stockLedgerFields } from "./stock-ledger-fields";
@@ -47,12 +48,25 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - W-2963: a page holding a customer price line reads those customers' names once more.
+ * - W-3020: the feed also reads each line's subjects, one query per record type on the page (`audit-subjects.ts`).
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
  * - W-3030: a customer's History returns registered actions only (its other stored rows are evidence, not History).
  */
 export type AuditReadDb = Pick<
   PrismaService,
-  "advancePayment" | "auditLog" | "customer" | "invoicePayment" | "stockMovement" | "user"
+  | "advancePayment"
+  | "auditLog"
+  | "creditNote"
+  | "customer"
+  | "invoice"
+  | "invoicePayment"
+  | "product"
+  | "return"
+  | "stockMovement"
+  | "supplier"
+  | "supplierCredit"
+  | "user"
+  | "vendorBill"
 >;
 
 export type AuditHistoryScope = {
@@ -124,6 +138,9 @@ type Line = {
   meta?: unknown;
   /** The record the row is about (a move's previous move is the next older one of the same record). */
   entityId?: string | null;
+  entityType?: string;
+  /** W-3020: a split's one line also names the other parts' invoices (set by `groupTotals`). */
+  also?: AuditHistoryEntry["refs"];
 };
 
 function auditLine(r: StoredAuditRow): Line {
@@ -133,6 +150,7 @@ function auditLine(r: StoredAuditRow): Line {
     support: !!r.impersonatedBy,
     meta: r.meta,
     entityId: r.entityId,
+    entityType: r.entityType,
     entry: {
       id: r.id,
       at: r.createdAt.toISOString(),
@@ -242,7 +260,8 @@ async function groupTotals(
   })) as StoredAuditRow[];
   const all = rows.map(auditLine);
   return new Map(
-    heads.map(({ entry }) => {
+    heads.map((head) => {
+      const { entry } = head;
       const end = splitEnd(entry.at);
       const mine = all.filter(
         (l) =>
@@ -254,6 +273,7 @@ async function groupTotals(
       const next = mine.find((l) => PAYMENT_HEADS.includes(l.entry.action) && l.entry.at > entry.at)
         ?.entry.at;
       const parts = next ? mine.filter((l) => l.entry.at < next) : mine;
+      head.also = parts.flatMap((l) => l.entry.refs.filter((r) => r.type === "Invoice"));
       return [
         entry.id,
         roundMoney(parts.reduce((sum, l) => sum + Number(l.entry.after?.amount ?? 0), 0)),
@@ -521,6 +541,7 @@ export async function readAuditHistory(
     tenantId,
     page.filter(isCustomerPrice).flatMap((l) => l.entry.refs.map((r) => r.id)),
   );
+  const subjects = scope.entity ? new Map() : await auditSubjects(db, tenantId, page);
   const entries: AuditHistoryEntry[] = page.map((l) => ({
     ...l.entry,
     ...(isCustomerPrice(l)
@@ -530,6 +551,7 @@ export async function readAuditHistory(
       ? { after: { ...l.entry.after, amount: totals.get(l.entry.id) } }
       : {}),
     ...(moves.has(l.entry.id) ? { customerMove: moves.get(l.entry.id) } : {}),
+    ...subjects.get(l),
     actor: l.support
       ? { id: null, name: AUDIT_SUPPORT_ACTOR_NAME }
       : l.entry.via === "BUYER_ONLINE" && l.entry.action.startsWith(PAYMENT_LINE)

@@ -7,7 +7,7 @@
 - `apps/api/src/estimates/dto/send-estimate.dto.ts`: `SendEstimateDto`
 - `apps/api/src/estimates/estimate-convert-lines.ts`: `interface ConvertibleEstimateItem`, `estimateLinePack(item)`, `estimateConvertLineItems(items, lineTaxRate)`, `estimateAcceptedOn(existing, timezone)`, `stampConvertedLinePrices(itemsData, lines, productMap, ctx)`
 - `apps/api/src/estimates/estimate-moves.ts`: `type EstimateAction`, `ESTIMATE_MOVES`, `ESTIMATE_EMAIL_FROM`, `canMoveEstimate(status, action)`
-- `apps/api/src/estimates/estimate-pdf-model.ts`: `interface EstimatePdfSource`, `interface EstimatePdfRow`, `interface EstimatePdfModel`, `buildEstimatePdfModel(est)`
+- `apps/api/src/estimates/estimate-pdf-model.ts`: `interface EstimatePdfSource`, `interface EstimatePdfRow`, `interface EstimatePdfModel`, `buildEstimatePdfModel(est, zone)`
 - `apps/api/src/estimates/estimate-pdf-template.tsx`: `EstimatePdfTemplate({…})`
 - `apps/api/src/estimates/estimate-pdf.service.ts`: `EstimatePdfService{loadTenant(), render(estimate, tenant, now)}`
 - `apps/api/src/estimates/estimate-send-email.ts`: `interface EstimateSendEmailDeps`, `interface SendEstimateEmailBody`, `ESTIMATE_TAX_PRICED_SINCE`, `interface EstimateEmail`, `buildEstimateEmail(est, businessName)`, `sendEstimateEmail(deps, id, body)`, `EstimateSendEmailService{send(id, body, user)}`

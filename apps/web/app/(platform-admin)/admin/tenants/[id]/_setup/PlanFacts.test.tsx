@@ -2,7 +2,7 @@ import * as React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { PlanFacts } from "./PlanFacts";
 import { buildFacts } from "./setup-facts";
-import { NOW, SNAPSHOT } from "./setup.fixtures";
+import { CATALOG_PRICING, NOW, SNAPSHOT } from "./setup.fixtures";
 
 const facts = buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt: null }, NOW);
 
@@ -56,6 +56,27 @@ describe("Plan and price facts (W-1954 A2a)", () => {
     render(<PlanFacts tenantId="tenant-1" tenantName="Acme Supply" facts={none} stagedCount={0} />);
     expect(screen.queryByText(/\$\d/)).toBeNull();
     expect(screen.getAllByText("No price set yet").length).toBeGreaterThan(0);
+  });
+
+  it("a price kept for another plan: named as not used, and this plan is said to be at its normal price", () => {
+    const kept = buildFacts(
+      {
+        ...SNAPSHOT,
+        pricing: {
+          ...CATALOG_PRICING,
+          planKey: "SCALE",
+          planName: "Scale",
+          setAside: { planKey: "GROWTH", monthly: 100, annual: null },
+        },
+      },
+      { planKey: "SCALE", trialEndsAt: null },
+      NOW,
+    );
+    render(<PlanFacts tenantId="tenant-1" tenantName="Acme Supply" facts={kept} stagedCount={0} />);
+    expect(screen.getByText("Acme Supply pays the normal Scale plan price.")).toBeInTheDocument();
+    expect(screen.getByText("Special price").closest("div")).toHaveTextContent(
+      "$100.00 a month for Growth, not used on Scale",
+    );
   });
 
   it("the link is refused in place while changes are staged", () => {

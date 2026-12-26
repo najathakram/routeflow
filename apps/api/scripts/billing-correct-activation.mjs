@@ -70,6 +70,7 @@ function loadPlanner() {
     const loaded = {
       plan: require(resolve(dist, "catchup-plan.js")),
       markers: require(resolve(dist, "catchup-markers.js")),
+      price: require(resolve(dist, "price-override.js")),
     };
     core.assertMarkersVersion(loaded.markers); // a stale dist fails loudly (N4)
     return loaded;
@@ -100,7 +101,7 @@ async function readTenant(client, slug) {
   const sub = (
     await client.query(
       `SELECT "planKey", "stripeSubId", "externalPayment", "catchupState", "couponFull",
-              "priceOverrideMonthly", "basePriceSnapshot"
+              "priceOverrideMonthly", "priceOverrideAnnual", "priceOverridePlanKey", "basePriceSnapshot"
          FROM "TenantSubscription" WHERE "tenantId" = $1`,
       [t.id],
     )
@@ -124,12 +125,15 @@ async function readTenant(client, slug) {
   return { tenant: t, sub, markerRows, invoices };
 }
 
+/** The special monthly price, or null when none counts on the plan the business is on (W-3058). */
+const specialFee = (planner, data) => planner.price.priceOverrideOf(data.sub, data.sub.planKey);
+
 /** floor / paid-through / S / A / line / void list for a set of marker rows, through the compiled planner. */
 function planState(planner, data, markerRows, now) {
   const m = planner.markers.readCatchupMarkers(
     markerRows.map((r) => ({ ...r, createdAt: new Date(r.createdAt), meta: r.meta ?? null })),
   );
-  const priceDollars = Number(data.sub.priceOverrideMonthly ?? data.sub.basePriceSnapshot ?? NaN);
+  const priceDollars = Number(specialFee(planner, data) ?? data.sub.basePriceSnapshot ?? NaN);
   const plan = planner.plan.planCatchup({
     now,
     monthly: Number.isFinite(priceDollars) ? priceDollars : null,
@@ -190,6 +194,7 @@ function buildReport(planner, data, args, now) {
   const voidedAfter = planner.markers.voidedMarkerIds(
     afterRows.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
   );
+  const fee = specialFee(planner, data);
   const before = planState(planner, data, data.markerRows, now);
   const after = planState(planner, data, afterRows, now);
   return {
@@ -201,8 +206,8 @@ function buildReport(planner, data, args, now) {
     claimState: data.sub.catchupState ?? null,
     // how the line was priced (N3): the override first, else the stored snapshot, else nothing to price with
     pricing:
-      data.sub.priceOverrideMonthly != null
-        ? { cents: Math.round(Number(data.sub.priceOverrideMonthly) * 100), source: "override" }
+      fee != null
+        ? { cents: Math.round(fee * 100), source: "override" }
         : data.sub.basePriceSnapshot != null
           ? { cents: Math.round(Number(data.sub.basePriceSnapshot) * 100), source: "snapshot" }
           : null,

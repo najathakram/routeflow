@@ -1,4 +1,11 @@
-import { CAMERA_ATTEMPTS, hasTorch, nudgeFocus, openCamera, setTorch } from "./scan-camera";
+import {
+  CAMERA_ATTEMPTS,
+  hasTorch,
+  nudgeFocus,
+  openCamera,
+  setTorch,
+  classifyScannerError,
+} from "./scan-camera";
 
 function stubGetUserMedia(impl: jest.Mock) {
   Object.defineProperty(navigator, "mediaDevices", {
@@ -96,5 +103,13 @@ describe("torch + focus helpers", () => {
       expect.objectContaining({ width: { ideal: 1920 }, advanced: [{ focusMode: "continuous" }] }),
     );
     await expect(nudgeFocus(null)).resolves.toBeUndefined();
+  });
+});
+
+describe("classifyScannerError: a camera held by another app", () => {
+  it("says what to do next", () => {
+    expect(classifyScannerError({ name: "NotReadableError" })).toBe(
+      "The camera is already in use by another app or tab. Close it there, then try again.",
+    );
   });
 });

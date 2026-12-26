@@ -253,7 +253,7 @@
 - `apps/api/src/orders/route-fill-rate.ts`: `FILL_RATE_WINDOW_DAYS`, `readRouteFillRate(db, zone, now)`
 - `apps/api/src/orders/route-held-lines.ts`: `interface RouteHeldLine`, `routeHeldLines(tx, orderId)`
 - `apps/api/src/orders/sale-options.ts`: `interface SaleOptions`, `resolveSaleDelivery(dto, user, zone, now, gate)`, `assertDraftNotDelivered(isDraft, deliveredNow)`, `oldestFirst(invoices)`, `saleCreateOptions(sale, idempotencyKey, markReplay, deliveredNow?)`
-- `apps/api/src/orders/sale-replay-guard.ts`: `type StoredSaleState`, `storedSaleState(orderStatus, invoiceStatuses)`, `saleChangedConflict()`, `saleOrderChangedConflict()`, `saleVoidedConflict()`, `assertSaleReplayable(db, order)`, `sendSale(invoices, inv, orderId, replay, ...opts)`, `keepOrderOnInvoiceFailure(orderId, invoicing)`
+- `apps/api/src/orders/sale-replay-guard.ts`: `type StoredSaleState`, `storedSaleState(orderStatus, invoiceStatuses)`, `saleChangedConflict()`, `saleOrderChangedConflict()`, `saleVoidedConflict()`, `assertSaleReplayable(db, order)`, `sendSale(invoices, inv, orderId, replay, ...opts)`, `keepOrderOnInvoiceFailure(orderId, invoicing, kept)`
 - `apps/api/src/orders/settle-split-free-units.ts`: `settleSplitFreeUnits(tx, orderId, held, promos)`
 - `apps/api/src/orders/ship-state-markers.ts`: `SHIP_STATE_UNMARKED`, `SHIP_STATE_REOPENED`, `SHIP_STATE_SOURCES`, `EDIT_REVISIONS`
 - `apps/api/src/orders/shipment-notifications.ts`: `SHIPPED_STATUSES`, `interface ShipmentNotifyOrder`, `shipmentVars(order)`, `notifyOrderShipped(deps, order, senderId)`, `notifyTrackingAdded(deps, order, senderId)`, `isFirstShipment(order)`

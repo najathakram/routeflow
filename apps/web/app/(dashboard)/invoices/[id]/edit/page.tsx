@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { creditMovedWords } from "@/lib/credit-moved-words";
+import { fmtCalendarDate } from "@/lib/formatting";
 import { useOrder } from "@/lib/api/orders";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
@@ -551,6 +552,12 @@ function changedNotice(
     "This invoice changed while you were editing. You see the newest version, with what you typed."
   );
 }
+/** W-3148: the dates this save moves, old to new. */
+const movedDates = (dates: [string, string | null | undefined, string][]) =>
+  dates
+    .filter(([, was, is]) => (was?.slice(0, 10) ?? "") !== is)
+    .map(([label, was, is]) => [label, `${fmtCalendarDate(was)} → ${fmtCalendarDate(is)}`]);
+
 /** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
@@ -865,13 +872,27 @@ export default function EditInvoicePage() {
     if (days !== null && issueDate) setDueDate(addDaysIso(issueDate, days));
   }
 
+  // W-3148: on a sent sale a due date counted by its term follows the invoice date, as the server counts it.
+  function handleIssueDateChange(v: string) {
+    setIssueDate(v);
+    const days = getDaysForTerms(paymentTermsLabel);
+    if (!saleEdit || !v || days === null || !invoice?.issueDate) return;
+    const stored = addDaysIso(invoice.issueDate.slice(0, 10), days);
+    const typed =
+      paymentTermsLabel === (invoice.paymentTermsLabel ?? "") &&
+      invoice.dueDate?.slice(0, 10) !== stored;
+    if (!typed) setDueDate(addDaysIso(v, days));
+  }
+
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
   // W-2672: not a saved draft, whose order nobody sees: it gets "Add at least one line item."
   const emptied = mirrorEdit && !savedDraft && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
-  React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
+  const issueRef = React.useRef<HTMLInputElement>(null);
+  // a refused Review must not look dead
+  React.useEffect(() => (errors.issueDate ? issueRef : itemsErrorRef).current?.focus(), [errors]);
 
   // ── Validation ────────────────────────────────────────────────────────────────
 
@@ -1435,6 +1456,10 @@ export default function EditInvoicePage() {
         soldAs={soldLines}
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
+        dates={movedDates([
+          ["Invoice date", invoice.issueDate, issueDate],
+          ["Due date", invoice.dueDate, dueDate],
+        ])}
         saving={updateInvoice.isPending || !!checking}
         saveFailed={updateInvoice.isError}
         lineChanges={
@@ -1540,16 +1565,20 @@ export default function EditInvoicePage() {
                 <input
                   type="date"
                   aria-label="Issue date"
-                  disabled={saleEdit || mirror}
+                  ref={issueRef}
+                  disabled={mirror}
                   value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
+                  onChange={(e) => handleIssueDateChange(e.target.value)}
                   className={cn(
-                    "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                    "h-11 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10",
                     errors.issueDate ? "border-danger" : "border-surface-border",
                   )}
                 />
-                {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
-                {saleEdit && <ReadOnlyWhy>The issue date stays as sent.</ReadOnlyWhy>}
+                {errors.issueDate && (
+                  <p role="alert" className="mt-1 text-xs text-danger">
+                    {errors.issueDate}
+                  </p>
+                )}
                 {mirror && (
                   <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
                 )}
@@ -1563,7 +1592,7 @@ export default function EditInvoicePage() {
                   emptyLabel="Select terms…"
                   onChange={handleTermsChange}
                   onInvalidChange={setTermsInvalid}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="h-11 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10"
                 />
               </div>
               <div>
@@ -1580,7 +1609,7 @@ export default function EditInvoicePage() {
                     setPaymentTermsLabel("");
                     setDueDate(e.target.value);
                   }}
-                  className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="h-11 sm:h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
                 {initialized && !dueDate && (
                   <p className="mt-1 text-xs text-navy/60">

@@ -273,6 +273,17 @@ describe("R1a 7 / 10: a trial-expired business picks another plan; nothing is wr
   });
 });
 
+const priceless = (h: ReturnType<typeof make>, planKey: string) => {
+  const bad = (v: any) => ({
+    ...v,
+    definitions: v.definitions.map((d: any) =>
+      d.planKey === planKey ? { ...d, monthlyPrice: null } : d,
+    ),
+  });
+  h.catalog.getPublishedCatalog.mockResolvedValue(bad(PUBLISHED));
+  h.catalog.getVersionForTenant.mockResolvedValue(bad(PUBLISHED));
+};
+
 describe("R1 3 / 4: the one slot", () => {
   it("pick Growth, then Essentials: the first session is expired and only one is open", async () => {
     const h = make();
@@ -292,7 +303,7 @@ describe("R1 3 / 4: the one slot", () => {
     expect(h.expire).not.toHaveBeenCalled();
   });
 
-  it("a refused pick leaves an OPEN session alone (whitelist, LITE, quoted fee)", async () => {
+  it("a refused pick leaves an OPEN session alone (whitelist, LITE, a special price and a plan with no price)", async () => {
     for (const [k, o] of [
       ["LITE", {}],
       ["NOPE", {}],
@@ -300,6 +311,7 @@ describe("R1 3 / 4: the one slot", () => {
     ] as const) {
       log.length = 0;
       const h = make(o);
+      if (k === "CORE") priceless(h, k);
       await h.billing.createCheckoutSession("t1", self); // an open session at the pinned plan
       const err = await rejection(h.billing.createCheckoutSession("t1", pick(k).opts));
       expect(err).toBeDefined();
@@ -318,16 +330,6 @@ describe("m-2: a REFUSED pick writes nothing at all, identity included", () => {
 
   const gateRefuses = (e: () => Error) => async () => {
     throw e();
-  };
-  const priceless = (h: ReturnType<typeof make>, planKey: string) => {
-    const bad = (v: any) => ({
-      ...v,
-      definitions: v.definitions.map((d: any) =>
-        d.planKey === planKey ? { ...d, monthlyPrice: null } : d,
-      ),
-    });
-    h.catalog.getPublishedCatalog.mockResolvedValue(bad(PUBLISHED));
-    h.catalog.getVersionForTenant.mockResolvedValue(bad(PUBLISHED));
   };
   it.each<
     [string, Record<string, unknown>, string, null | (() => Error), null | string, null | string]
@@ -366,16 +368,16 @@ describe("m-2: a REFUSED pick writes nothing at all, identity included", () => {
       null,
     ],
     [
-      "a quoted fee picking another plan",
-      { override: 150 },
-      "GROWTH",
-      null,
-      API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-      null,
-    ],
-    [
       "another plan with no usable price",
       {},
+      "GROWTH",
+      null,
+      API_ERROR_CODES.PLAN_PRICE_INVALID,
+      "GROWTH",
+    ],
+    [
+      "a special price picking another plan with no usable price",
+      { override: 150 },
       "GROWTH",
       null,
       API_ERROR_CODES.PLAN_PRICE_INVALID,
@@ -475,10 +477,10 @@ describe("AUTOPAY-1 PR-1 (C3): the quote's CHECKOUT monthly is the figure the pi
   });
 
   it("a pick the checkout refuses is refused by the quote's read too, and it writes nothing", async () => {
-    const h = make({ planKey: "STARTER", override: 120 });
+    const h = make({ planKey: "LITE" });
     const e = await rejection(h.billing.checkoutPickLines("t1", "GROWTH"));
-    expect(e).toBeInstanceOf(ConflictException);
-    expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED });
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.SELF_SERVE_PLAN_NOT_ALLOWED });
     expect(h.prisma.tenantSubscription.upsert).not.toHaveBeenCalled();
   });
 });
@@ -525,12 +527,22 @@ describe("R6 / R7: what a pick may name", () => {
     expect(h.create).not.toHaveBeenCalled();
   });
 
-  it("R12: a business with a quoted fee picking another plan is a coded 409; its own plan pays the fee", async () => {
-    const h = make({ override: 150 });
-    const err = await rejection(h.billing.createCheckoutSession("t1", pick("CORE").opts));
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED });
-    expect(h.create).not.toHaveBeenCalled();
+  it.each([
+    ["a trial", { status: "TRIAL", readOnlyReason: null }],
+    ["an ended trial", {}],
+    ["a charged business", { status: "ACTIVE", readOnlyReason: null }],
+  ])(
+    "W-3058: %s with a quoted fee picking another plan pays that plan's list price",
+    async (_n, o) => {
+      const h = make({ override: 150, ...o });
+      await h.billing.createCheckoutSession("t1", pick("CORE").opts);
+      expect((h.create.mock.calls[0][0] as any).line_items[0].price_data.unit_amount).toBe(19900);
+      expect(meta(h)).toMatchObject({ planKey: "CORE" });
+    },
+  );
+
+  it("R12: a charged business with a quoted fee picking its own plan pays the fee", async () => {
+    const h = make({ override: 150, status: "ACTIVE", readOnlyReason: null });
     await h.billing.createCheckoutSession("t1", pick("STARTER").opts);
     expect((h.create.mock.calls[0][0] as any).line_items[0].price_data.unit_amount).toBe(15000);
   });

@@ -332,13 +332,13 @@ describeDb("#2470 upgrade() loses the race to a concurrent Pricing change (real 
     });
   }, 30_000);
 
-  it("control: with no concurrent change the override row upgrades (plan moves, snapshot stays the fee)", async () => {
+  it("control: with no concurrent change the override row upgrades (W-3058: at the new plan's list price)", async () => {
     const id = await overrideTenant("ctl", 80);
     await mutation.upgrade(id, "GROWTH", "admin-2470");
     const sub = await prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId: id } });
     expect({ planKey: sub.planKey, snapshot: Number(sub.basePriceSnapshot) }).toEqual({
       planKey: "GROWTH",
-      snapshot: 80,
+      snapshot: 249,
     });
   }, 30_000);
 });

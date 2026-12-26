@@ -48,6 +48,7 @@ import { FeatureChangeHistory } from "./_features/FeatureChangeHistory";
 import { SetupTab } from "./_setup/SetupTab";
 import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
+import { priceMailNote } from "@/lib/platform-admin/price-mail-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
 import { displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
@@ -657,9 +658,13 @@ function BillingTab({
   const [canAsk, setCanAsk] = React.useState(true);
   const afterPlan = manualForm.plan ?? currentPlan;
   const kept = afterPlan === currentPlan;
+  const afterList = planOptions.monthlyPrices[afterPlan];
+  // W-3058: a price kept for one package counts there, and where there is no list price; a special price paid now goes along
+  const aside = pricing?.setAside;
+  const asideCounts = aside?.planKey === afterPlan || afterList === null;
   const afterPrice = kept
     ? pricing?.monthly
-    : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
+    : (pricing?.override.monthly ?? (asideCounts ? aside?.monthly : null) ?? afterList);
   const priceNotRead =
     !pricing ||
     (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
@@ -1072,6 +1077,12 @@ function BillingTab({
         tenantId={tenant.id}
         readAgainOn={tenant}
         onPricing={setPricing}
+        // where this plan has no list price the server keeps any price on it, so no other plan is offered
+        plans={
+          planOptions.monthlyPrices[currentPlan] == null
+            ? undefined
+            : withCurrentPlan(planOptions.planKeys, currentPlan)
+        }
         askInstead={canAsk}
       />
     </div>
@@ -1502,11 +1513,11 @@ function TenantPage() {
         }
         case "change-plan": {
           const { plan } = payload as { plan: string };
-          await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
+          const { data } = await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
             plan,
             reason: moveReason,
           });
-          setStatusMsg(`Plan changed to ${planLabel(plan)}.`);
+          setStatusMsg(`Plan changed to ${planLabel(plan)}.${priceMailNote(data, plan)}`);
           break;
         }
         case "impersonate": {

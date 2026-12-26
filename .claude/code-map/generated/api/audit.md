@@ -9,6 +9,7 @@
 - `apps/api/src/audit/audit-history-query.ts`: `type AuditReadDb`, `type AuditHistoryScope`, `encodeAuditCursor(at, id)`, `decodeAuditCursor(raw)`, `readAuditHistory(db, scope)`
 - `apps/api/src/audit/audit-legacy-adapters.ts`: `type LegacyMapped`, `type LegacyAdapter`, `LEGACY_AUDIT_ADAPTERS`, `legacyAdapterFor(action, entityType)`
 - `apps/api/src/audit/audit-release-check.ts`: `AUDIT_RELEASE_COUNT_SQL`, `type ReleaseCountRow`, `type ReleaseLine`, `auditReleaseReport(rows)`
+- `apps/api/src/audit/audit-subjects.ts`: `auditSubjects(db, tenantId, page)`
 - `apps/api/src/audit/audit.controller.ts`: `AUDIT_READ_ACCESS_BY_ENTITY`, `assertMayReadHistory(prisma, user, entityType)`, `mayReadCostRows(prisma, user)`, `AuditController{history(user, q), activity(user, q)}`
   - routes: `GET /audit/history history`, `GET /audit/activity activity`
 - `apps/api/src/audit/audit.interceptor.ts`: `AUDIT_UNMATCHED_PATH`, `AUDIT_REDACTED`, `deriveAuditTarget(req)`, `AuditInterceptor{intercept(context, next)}`

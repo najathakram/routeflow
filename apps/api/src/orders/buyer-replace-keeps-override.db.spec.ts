@@ -289,7 +289,7 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     });
   });
 
-  it("R4: a PLAIN tier line (STANDARD, or SPECIAL with no reason) re-prices at the current tier", async () => {
+  it("R4: an untouched PLAIN tier line stays as stored; a changed quantity re-prices at the current tier (W-3131)", async () => {
     const a = await product("r4a");
     const b = await product("r4b");
     const o = await order([
@@ -307,15 +307,19 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
       { productId: a, qty: 18, orderItemId: ids[a] },
       { productId: b, qty: 18, orderItemId: ids[b] },
     ]);
-    const live = (await rows(o.id)).map(shape);
-    // hand: customer tier 1 = the $12 box price: 12 + 6 x (12 / 12) = $18.00 each
-    for (const l of live)
-      expect(l).toMatchObject({
-        unitPrice: 12,
-        priceType: "STANDARD",
-        subtotal: 18,
-        overriddenBy: null,
-      });
+    // W-3131: nothing changed, so neither line gets dearer (the tier would give $18.00 each)
+    expect((await rows(o.id)).map(shape)).toMatchObject([
+      { unitPrice: 11, priceType: "STANDARD", subtotal: 16.5 },
+      { unitPrice: 9, priceType: "SPECIAL", originalPrice: 12, subtotal: 13.5 },
+    ]);
+    const kept = Object.fromEntries((await rows(o.id)).map((l) => [l.productId, l.id]));
+    await buyerEdit(o.id, [
+      { productId: a, qty: 30, orderItemId: kept[a] },
+      { productId: b, qty: 30, orderItemId: kept[b] },
+    ]);
+    // hand: 30 pieces at the $12 box price: 2 x 12 + 6 x (12 / 12) = $30.00 each
+    for (const l of (await rows(o.id)).map(shape))
+      expect(l).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
   });
 
   it("R5: a changed product prices at the tier; a new line beside a kept override carries no stamp", async () => {
@@ -499,16 +503,20 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     expect((await rows(o.id)).map(shape)).toEqual(before);
   });
 
-  it("R12: a legacy box-split row (boxes set, unitsPerBox null) holding an override is re-priced fresh, no stamp", async () => {
+  it("R12: a legacy box-split override (unitsPerBox null) stays as stored untouched; a changed quantity re-prices", async () => {
     const p = await product("r12");
     const o = await order([packLine(p, { ...OVERRIDE, unitsPerBox: null })]);
     await buyerEdit(o.id, [{ productId: p, qty: 18, orderItemId: o.lineItems[0].id }]);
-    const live = await rows(o.id);
-    // hand: 1 box + 6 pieces at the tier $12 box price: 12 + 6 x (12 / 12) = $18.00 (a kept $8 would be $12.00)
-    expect(shape(live[0])).toMatchObject({
+    // W-3131: untouched, so it keeps the stored $8: 1 box + 6 pieces = $12.00
+    expect(shape((await rows(o.id))[0])).toMatchObject({ ...KEPT, subtotal: 12 });
+
+    const y = await order([packLine(p, { ...OVERRIDE, unitsPerBox: null })]);
+    await buyerEdit(y.id, [{ productId: p, qty: 30, orderItemId: y.lineItems[0].id }]);
+    // hand: 2 boxes + 6 pieces at the tier $12 box price: 24 + 6 = $30.00, no stamp
+    expect(shape((await rows(y.id))[0])).toMatchObject({
       unitPrice: 12,
       priceType: "STANDARD",
-      subtotal: 18,
+      subtotal: 30,
       overrideReason: null,
       overriddenBy: null,
     });

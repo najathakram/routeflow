@@ -1,6 +1,8 @@
 import { planMoney, planPriceLabel } from "./plan-money";
 
+const OWN = { planKey: "ENTERPRISE", monthly: null, annual: null };
 const sub: Parameters<typeof planPriceLabel>[0] = {
+  planKey: "ENTERPRISE",
   isCustom: false,
   cycle: "MONTHLY",
   monthlyPrice: 499,
@@ -15,14 +17,20 @@ it.each([
 ])("planMoney(%s) is %s", (n, text) => expect(planMoney(n)).toBe(text));
 
 it.each([
-  [{ isCustom: true, ownPrice: { monthly: null }, monthlyPrice: 1250 }, "$1,250/mo"],
+  [{ isCustom: true, ownPrice: OWN, monthlyPrice: 1250 }, "$1,250/mo"],
+  [{ isCustom: true, ownPrice: OWN, cycle: "ANNUAL", annualPrice: 12500 }, "$12,500/yr"],
+  [{ isCustom: true, ownPrice: OWN, monthlyPrice: null }, "Custom pricing"],
+  [{ isCustom: true, ownPrice: OWN, cycle: "ANNUAL", annualPrice: null }, "Custom pricing"],
+  // an older server names no plan: the price is the one of the plan they are on
   [
-    { isCustom: true, ownPrice: { monthly: null }, cycle: "ANNUAL", annualPrice: 12500 },
-    "$12,500/yr",
+    { isCustom: true, ownPrice: { monthly: 1250 } as unknown as typeof OWN, monthlyPrice: 1250 },
+    "$1,250/mo",
   ],
-  [{ isCustom: true, ownPrice: { monthly: null }, monthlyPrice: null }, "Custom pricing"],
+  // no price of its own
+  [{ isCustom: true, ownPrice: null, monthlyPrice: 900 }, "Custom pricing"],
+  // W-3058: a price kept for Growth is not Enterprise's own, also when Enterprise has a list price
   [
-    { isCustom: true, ownPrice: { monthly: null }, cycle: "ANNUAL", annualPrice: null },
+    { isCustom: true, ownPrice: { ...OWN, planKey: "GROWTH" }, monthlyPrice: 900 },
     "Custom pricing",
   ],
   [{ monthlyPrice: null }, null],
