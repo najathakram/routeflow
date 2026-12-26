@@ -2086,6 +2086,7 @@ export class InvoicesService {
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
+    written?: string, // W-3086: the invoice "Update invoice and save" just wrote; then only the others the edit changed
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
@@ -2094,7 +2095,7 @@ export class InvoicesService {
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await bailOnWrittenOff(db, orderId, this.logger)) return null; // logged, ids only
       await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
-      const loaded = await loadResyncInputs(db, orderId);
+      const loaded = await loadResyncInputs(db, orderId, written);
       if (!loaded) return null;
       const { order, pairs } = loaded;
 

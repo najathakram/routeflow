@@ -1591,6 +1591,24 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       60_000,
     );
 
+    // on master the box also put B's old price back on the order, so the new one was lost
+    it.each([
+      ["KEEP_INVOICE", 45.86, "45.86 (10.63)", -2.63],
+      ["USE_ORDER", 48.49, "48.49 (11.20)", 0],
+    ])(
+      "Update invoice and save, switch on, C's line %s and the sent B's price changed: B follows in the same save",
+      async (choice, total, bill, off) => {
+        const s = await world({ delivered: true, led: true });
+        const parts: Step[] = [(w) => w.part(B), (w) => w.sent(0), (w) => w.part(C)];
+        await each(s, [...parts, (w) => w.undeliver(0)]);
+        await s.lineTo(1, 1, 2);
+        const box = await s.withInvoice(1, { id: s.ids[1], qty: 5, unitPrice: 3 }, choice);
+        expect([box.newInvoiceTotal, box.orderTotalAfter]).toEqual([total, 60.4]);
+        expect(await billed(s)).toEqual([["11.91 (4.00)", bill], off]);
+      },
+      60_000,
+    );
+
     it("goods the customer takes off may still not go below a credit memo, as on master", async () => {
       const s = await world({ delivered: true });
       await each(s, [(w) => w.rest(), (w) => w.memo(0, 60), (w) => w.undeliver()]);

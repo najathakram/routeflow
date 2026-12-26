@@ -164,7 +164,7 @@ export interface DeliveredLineEdit {
     sale: boolean;
     invoiceLed: boolean;
     unbilled: number;
-    markRestated: () => void;
+    markRestated: (invoiceId: string) => void;
     markFullyBilled: () => void;
     checkParts: (tx: any) => Promise<void>;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
@@ -302,7 +302,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
-  let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
+  let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let unbilled = 0; // W-3086: read under the Order lock, before the line writes
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
@@ -332,10 +332,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if ((!i.sale || i.sale.mirror) && !isStampedAnswerOnly(i.dto)) await ledRead(); // a mirror too
       return modes;
     },
-    restatedInTx: () => restated || restatedByEdit,
+    restatedInTx: () => restated || !!restatedByEdit,
     restatedRows: () => restatedRows,
     restatement: () => ({
-      restatedInTx: restated || restatedByEdit,
+      restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
       fullyBilledBefore,
@@ -381,8 +381,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           });
       }
       const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
-      // W-3086: nor does the switch once "Update invoice and save" wrote it, so what the box showed is what is stored
-      if ((!corrected || corrected.size === 0) && (!led || restatedByEdit)) {
+      if ((!corrected || corrected.size === 0) && !led) {
         // W-2646: this edit rebuilds no invoice in this tx.
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
         return ended(tx);
@@ -448,6 +447,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             after,
             i.user?.sub ?? null,
             sale,
+            restatedByEdit, // W-3086: what its box showed is what is stored
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
@@ -549,7 +549,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
-      restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
+      restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
       return {
@@ -561,8 +561,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
-        markRestated: () => {
-          restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+        markRestated: (invoiceId) => {
+          restatedByEdit = invoiceId; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
           unbilled = 0; // W-3086: handed on by that write
         },
         markFullyBilled: () => {

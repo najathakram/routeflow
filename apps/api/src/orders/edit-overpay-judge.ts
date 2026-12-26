@@ -275,7 +275,7 @@ export async function judgeEditTail(
       await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
     ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
   );
-  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, edit.unbilled);
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, edit);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
@@ -292,7 +292,7 @@ export async function judgeEditTail(
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(iu.block.invoiceId); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
@@ -347,7 +347,7 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   try {
     return new ConflictException({
       ...body,
-      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId, edit.unbilled),
+      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId, edit),
     });
   } catch {
     return e; // the refusal itself still stands without a plan
@@ -370,7 +370,7 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: () => void;
+  markRestated?: (invoiceId: string) => void;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
   /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
