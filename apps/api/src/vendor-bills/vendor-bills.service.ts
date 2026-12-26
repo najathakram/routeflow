@@ -1557,7 +1557,8 @@ export class VendorBillsService {
       idempotency: this.idempotency,
       key: idempotencyKey,
       scope: "vendorBillReceive",
-      body: { billId: id, ...dto },
+      // Bill and lines only: the two "anyway" flags answer a question, they don't change which goods.
+      body: { billId: id, items: dto?.items },
       conflict: {
         code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
         idField: "savedBillId",

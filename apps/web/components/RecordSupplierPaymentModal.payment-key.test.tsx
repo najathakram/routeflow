@@ -419,6 +419,59 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     expect(split()).toEqual(["100", "50"]);
   });
 
+  it("an untouched split moves on a refusal that comes after the re-read, and saves", async () => {
+    two();
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => (finish = () => void overBalance().then(resolve, reject))),
+    );
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("80");
+    openBills = [
+      ["A", "100.00"],
+      ["B", "0.00"],
+    ];
+    await w.press();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    await reread(client);
+    await new Promise((r) => setTimeout(r, 0)); // the new bills are in hand, the press still out
+    finish();
+    await w.sent(1);
+    await w.press();
+    await w.sent(2);
+    expect(mockPost.mock.calls[1][1]).toMatchObject({
+      allocations: [{ vendorBillId: "b-2", amount: 80 }],
+    });
+  });
+
+  it("an over-payment refusal names the bill and what is still due", async () => {
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject({
+        response: {
+          status: 400,
+          data: {
+            code: "SUPPLIER_ALLOCATION_OVER_BALANCE",
+            billNumber: "BILL-A",
+            amount: 80,
+            remaining: 70,
+          },
+        },
+      }),
+    );
+    const w = await openWindow();
+    await w.fill("80");
+    await w.press();
+    await w.sent(1);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        description:
+          "Bill BILL-A has less left to pay than you entered, so nothing was recorded. Enter $70.00 or less for it.",
+      }),
+    );
+  });
+
   it("bills that arrive after the total was typed are planned", async () => {
     let release = () => {};
     slow = new Promise((resolve) => (release = () => resolve()));

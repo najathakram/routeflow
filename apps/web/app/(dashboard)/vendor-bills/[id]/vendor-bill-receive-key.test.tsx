@@ -20,13 +20,15 @@ jest.mock("@routeflow/ui/web", () => ({
 
 const reads = jest.fn();
 let qtyReceived: number | null = null;
+let receivedDate: string | null = null;
+let hangReads = false;
 const bill = () => ({
   id: mockId,
   billNumber: "BILL-000001",
   supplierId: "sup-1",
   supplier: { id: "sup-1", name: "Acme Supply" },
-  status: "DRAFT",
-  receivedDate: null,
+  status: receivedDate ? "PARTIAL" : "DRAFT",
+  receivedDate,
   billDate: "2026-12-01",
   dueDate: "2026-12-31",
   totalOwed: 100,
@@ -57,6 +59,7 @@ jest.mock("@/lib/api-client", () => ({
     get: (url: string) => {
       if (url !== `/vendor-bills/${mockId}`) return Promise.resolve({ data: [] });
       reads();
+      if (hangReads) return new Promise(() => {});
       return Promise.resolve({ data: bill() });
     },
     post: (url: string, body?: unknown, config?: Config) => mockPost(url, body, config),
@@ -72,12 +75,22 @@ const answer = (data: object) => () => Promise.resolve({ data: { status: "PARTIA
 
 const receipts = () => mockPost.mock.calls.filter(([url]) => url.endsWith("/receive"));
 const keys = () => receipts().map(([, , config]) => config?.headers?.["Idempotency-Key"]);
+/** The server's answer to a repeat: the bill as it stands, `inStock` of 10 received. */
+const repeat = (inStock: number) => () => {
+  qtyReceived = inStock;
+  receivedDate = "2026-12-20T10:00:00.000Z";
+  return Promise.resolve({
+    data: { ...bill(), status: inStock < 10 ? "PARTIAL" : "RECEIVED", replayed: true },
+  });
+};
 const box = () => screen.queryByLabelText("Quantity to receive for Widget");
 
 let n = 0;
 beforeEach(() => {
   mockId = `rbill-${++n}`; // the key is held per bill for the whole session
   qtyReceived = null;
+  receivedDate = null;
+  hangReads = false;
   jest.clearAllMocks();
   mockPost.mockImplementation(answer({}));
 });
@@ -104,7 +117,7 @@ async function page(queryClient: QueryClient = createTestQueryClient()) {
 
 describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)", () => {
   it("lost answer, same press: same key, 'Already received', re-read, old message gone", async () => {
-    mockPost.mockImplementationOnce(lost).mockImplementationOnce(answer({ replayed: true }));
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(repeat(4));
     const f = await page();
     await f.type("4");
     const before = reads.mock.calls.length;
@@ -123,8 +136,9 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     expect(keys()[0]).toEqual(expect.any(String));
     expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Already received",
-      description: "This delivery was saved on your first try. Nothing was added again.",
+      title: "Already received on BILL-000001: 4 of 10",
+      description:
+        "Nothing was added again. If this is a new delivery, press Receive remaining and enter what arrived.",
       variant: "success",
     });
     expect(mockDismiss).toHaveBeenCalledWith(
@@ -132,12 +146,79 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     );
     await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(box()).not.toBeInTheDocument());
-    // A new press after the page reloaded is a new delivery.
-    await f.open();
+    // The way the message names: a new delivery, a new key.
+    await f.user.click(screen.getAllByRole("button", { name: "Receive remaining" })[0]);
     await f.type("4");
     await f.press();
     await f.sent(3);
     expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  it("a re-read that hangs: the page still shows what the answer says is in", async () => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(() => {
+      hangReads = true;
+      return repeat(4)();
+    });
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await f.sent(2);
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Receive remaining" }).length).toBeGreaterThan(
+        0,
+      ),
+    );
+  });
+
+  it.each([7, 10])(
+    "%i of 10 saved, answer lost, page re-read: the same delivery can still be sent",
+    async (qty) => {
+      mockPost.mockImplementationOnce(lost).mockImplementationOnce(repeat(qty));
+      const client = createTestQueryClient();
+      const f = await page(client);
+      await f.type(String(qty));
+      await f.press();
+      await f.sent(1);
+      qtyReceived = qty; // it was saved
+      await reread(client, qty);
+      expect(screen.getByTestId("receive-confirm")).toBeEnabled();
+      expect(box()).not.toHaveAttribute("max");
+      expect(box()).not.toHaveClass("border-red-400");
+      await f.press();
+      await f.sent(2);
+      expect(keys()[1]).toBe(keys()[0]);
+      expect(receipts()[1][1]).toEqual(receipts()[0][1]);
+    },
+  );
+
+  it("closed and opened again, an edited window follows the bill again", async () => {
+    const client = createTestQueryClient();
+    const f = await page(client);
+    await f.type("4");
+    await f.user.click(screen.getByRole("button", { name: "Cancel" }));
+    qtyReceived = 4;
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+    await f.open();
+    await waitFor(() => expect(box()).toHaveValue(6));
+  });
+
+  it("with nothing left, and a re-read that hangs, the repeat is still told", async () => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(() => {
+      hangReads = true;
+      return repeat(10)();
+    });
+    const f = await page();
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await f.sent(2);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Already received on BILL-000001",
+      description: "All goods on this bill are in. Nothing was added again.",
+      variant: "success",
+    });
   });
 
   it("a press after a lost answer that the server did NOT save says the usual words", async () => {
@@ -207,6 +288,12 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
       refused(409, "UNLINKED_ITEMS"),
       "Failed to mark BILL-000001 received",
     ],
+    ["a repeat", repeat(4), "Already received on BILL-000001: 4 of 10"],
+    [
+      "a case-size refusal",
+      refused(409, "PACK_SIZE_UNKNOWN"),
+      "Failed to mark BILL-000001 received",
+    ],
   ])("%s after the page is left is still told once, with the bill", async (_, reply, title) => {
     let finish = () => {};
     mockPost.mockImplementationOnce(
@@ -251,9 +338,11 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     await waitFor(() => expect(box()).toHaveValue(shown));
   });
 
-  const reread = async (client: QueryClient) => {
+  const reread = async (client: QueryClient, inStock = 4) => {
     await client.invalidateQueries({ queryKey: ["vendor-bills"] });
-    await waitFor(() => expect(screen.getByText(/4 of 10 already received/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText(new RegExp(`${inStock} of 10 already received`))).toBeInTheDocument(),
+    );
   };
   /** A press whose answer the test hands back when it chooses, so a re-read can come first. */
   const held = (reply: () => Promise<unknown>) => {

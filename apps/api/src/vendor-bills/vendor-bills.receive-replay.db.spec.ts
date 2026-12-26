@@ -132,6 +132,34 @@ describeDb("W-2018 a lost answer on a bill receipt — real Postgres", () => {
     expect(await rig.product(w)).toMatchObject({ stock: 10 });
   });
 
+  it("'Receive anyway' saved, sent again without the flag: replayed, booked once", async () => {
+    const w = await rig.seedWorld(`r${(n += 1)}-flag`);
+    const bill = await rig.createBill(w, [
+      rig.line(w),
+      rig.line(w, { productId: undefined, description: "Freight", qty: 1 }),
+    ]);
+    const items = [{ itemId: bill.items.find((i: any) => i.productId).id, qty: 4 }];
+    await receive(w, bill.id, { items, acknowledgeUnlinked: true }, "f");
+    expect(await receive(w, bill.id, { items }, "f")).toMatchObject({ replayed: true });
+    expect(await rig.product(w)).toMatchObject({ stock: 4 });
+  });
+
+  it("one key on another bill is refused, not answered with the first bill", async () => {
+    const { w, billId } = await world("other-bill");
+    const other = await rig.createBill(w, [rig.line(w)]);
+    await receive(w, billId, {}, "same");
+    expect(await code(receive(w, other.id, {}, "same"))).toBe("VENDOR_BILL_RECEIVE_KEY_CONFLICT");
+  });
+
+  it("a receipt on a bill since voided answers 410", async () => {
+    const { w, billId, itemId } = await world("void");
+    await receive(w, billId, four(itemId), "v");
+    await rig.inTenant(w, () => rig.bills.voidBill(billId, w.userId));
+    expect(await code(receive(w, billId, four(itemId), "v"))).toBe(
+      "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED",
+    );
+  });
+
   it("a receipt since undone answers 410, also after a new receipt", async () => {
     const { w, billId, itemId } = await world("gone");
     await receive(w, billId, four(itemId), "g");

@@ -488,6 +488,26 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(f.amount()).toHaveValue(100);
   });
 
+  it("an over-payment refusal names what is still due", async () => {
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject({
+        response: {
+          status: 400,
+          data: { code: "SUPPLIER_PAYMENT_OVER_BALANCE", remaining: 70 },
+        },
+      }),
+    );
+    const f = await openForm();
+    await f.press();
+    await f.sent(1);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        description:
+          "That's more than is left to pay on this bill, so nothing was recorded. Enter $70.00 or less.",
+      }),
+    );
+  });
+
   it("in strict mode a saved message read on the page does not name the bill", async () => {
     const f = await openForm(createTestQueryClient(), true);
     await f.press();

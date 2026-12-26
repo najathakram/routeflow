@@ -456,12 +456,18 @@ export const isAlreadyReceived = (err: unknown) =>
 /** The scan window's note for a bill it created and then could not (or may not have) received. */
 export const receiveFailureNote = (err: unknown) =>
   outcomeUnknown(err)
-    ? "Supplier bill created. We don't know if its goods were received: open the bill and check before you receive."
+    ? "Supplier bill created (we don't know if its goods were received: open the bill and check before you receive)"
     : "Supplier bill created in Draft (could not auto-receive, open the bill and click Receive to update stock)";
 
 /** `quiet`: the caller tells every failure itself, also after it is left. */
 export function useReceiveVendorBill(quiet = false) {
   const qc = useQueryClient();
+  const reread = (id: string) => {
+    qc.invalidateQueries({ queryKey: ["vendor-bills"] });
+    qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
+    qc.invalidateQueries({ queryKey: ["inventory"] });
+    qc.invalidateQueries({ queryKey: ["products"] });
+  };
   return useMutation<
     VendorBill & { gapsDetected: VendorBillReceiveGap[]; replayed?: true },
     Error,
@@ -485,12 +491,26 @@ export function useReceiveVendorBill(quiet = false) {
       ),
     meta: { localErrorToast: quiet }, // the bill page and the scan window word it
     // W-2018: a lost answer keeps the window as typed, so the same press sends the same delivery; any answer re-reads.
+    onSuccess: (answer, { id }) => {
+      // "Already received": the page takes its counts from the answer, also when the re-read hangs or fails.
+      if (answer.replayed)
+        qc.setQueryData<VendorBill>(
+          ["vendor-bills", id],
+          (old) =>
+            old && {
+              ...old,
+              status: answer.status,
+              receivedDate: answer.receivedDate,
+              items: old.items?.map((i) => ({
+                ...i,
+                qtyReceived: answer.items?.find((a) => a.id === i.id)?.qtyReceived,
+              })),
+            },
+        );
+      reread(id);
+    },
     onSettled: (_, err, { id }) => {
-      if (err && outcomeUnknown(err)) return;
-      qc.invalidateQueries({ queryKey: ["vendor-bills"] });
-      qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
-      qc.invalidateQueries({ queryKey: ["inventory"] });
-      qc.invalidateQueries({ queryKey: ["products"] });
+      if (err && !outcomeUnknown(err)) reread(id);
     },
   });
 }

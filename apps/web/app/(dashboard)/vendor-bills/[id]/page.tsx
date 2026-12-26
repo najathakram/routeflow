@@ -422,6 +422,26 @@ function lineRemaining(bill: VendorBill, item: VendorBillItem): number {
   return Math.max(0, Number(item.qty) - received);
 }
 
+/** W-2018: the message for a delivery that had already been saved. */
+function alreadyIn(bill: VendorBill, billNumber: string) {
+  const linked = (bill.items ?? []).filter((i) => i.productId);
+  const sum = (of: (i: VendorBillItem) => number) =>
+    Number(linked.reduce((n, i) => n + of(i), 0).toFixed(3));
+  const total = sum((i) => Number(i.qty));
+  const left = sum((i) => lineRemaining(bill, i));
+  return {
+    title: `Already received on ${billNumber}${left > 0 ? `: ${Number((total - left).toFixed(3))} of ${total}` : ""}`,
+    description:
+      left > 0
+        ? `Nothing was added again. If this is a new delivery, press ${receiveLabelOf(bill)} and enter what arrived.`
+        : "All goods on this bill are in. Nothing was added again.",
+    variant: "success" as const,
+  };
+}
+
+const receiveLabelOf = (bill: VendorBill) =>
+  bill.receivedDate ? "Receive remaining" : "Mark received";
+
 /**
  * How much of a line has been received so far, converted from the bill's own
  * denomination (cases, when `packSize > 1`) into `Product.currentStock`'s
@@ -468,11 +488,18 @@ function ReceiveBillModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, bill, isPending]);
 
-  const parsed = linked.map((item) => {
-    const remaining = lineRemaining(bill, item);
+  const entered = linked.map((item) => {
     const raw = qtys[item.id] ?? "";
-    const qty = raw.trim() === "" ? 0 : Number(raw);
-    const invalid = !Number.isFinite(qty) || qty < 0 || qty > remaining;
+    return { item, qty: raw.trim() === "" ? 0 : Number(raw) };
+  });
+  const toSend = entered.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty }));
+  // W-2018: after a lost answer the same delivery must always go out again, also when the re-read already
+  // counts it; the server decides.
+  const sent = React.useRef("");
+  const resend = answerLost && JSON.stringify(toSend) === sent.current;
+  const parsed = entered.map(({ item, qty }) => {
+    const remaining = lineRemaining(bill, item);
+    const invalid = !Number.isFinite(qty) || qty < 0 || (!resend && qty > remaining);
     return { item, remaining, qty, invalid };
   });
   const anyInvalid = parsed.some((p) => p.invalid);
@@ -491,13 +518,10 @@ function ReceiveBillModal({
             Cancel
           </Button>
           <Button
-            onClick={() =>
-              onConfirm(
-                linked.length === 0
-                  ? undefined
-                  : parsed.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty })),
-              )
-            }
+            onClick={() => {
+              sent.current = JSON.stringify(toSend);
+              onConfirm(linked.length === 0 ? undefined : toSend);
+            }}
             loading={isPending}
             disabled={anyInvalid || (linked.length > 0 && totalEntered <= 0)}
             data-testid="receive-confirm"
@@ -533,7 +557,7 @@ function ReceiveBillModal({
                   <input
                     type="number"
                     min="0"
-                    max={remaining}
+                    max={resend ? undefined : remaining}
                     step="0.001"
                     value={qtys[item.id] ?? ""}
                     onChange={(e) => {
@@ -983,7 +1007,7 @@ export default function VendorBillDetailPage() {
     .reduce((sum, i) => sum + lineRemaining(bill, i), 0);
   const canReceive =
     status !== "VOID" && (bill.receivedDate == null ? status !== "RECEIVED" : outstandingQty > 0);
-  const receiveLabel = bill.receivedDate ? "Receive remaining" : "Mark received";
+  const receiveLabel = receiveLabelOf(bill);
 
   // ── Action handlers ──────────────────────────────────────────────────────────
 
@@ -1014,15 +1038,7 @@ export default function VendorBillDetailPage() {
               : `Bill ${bill.billNumber} is now in Received status.`,
           variant: "success" as const,
         };
-        toast(
-          updated?.replayed
-            ? {
-                title: "Already received",
-                description: "This delivery was saved on your first try. Nothing was added again.",
-                variant: "success",
-              }
-            : saved,
-        );
+        toast(updated?.replayed ? alreadyIn(updated, bill.billNumber) : saved);
         // B562: quantity was still received for every line and costed
         // normally (the weighted-average bump uses the real currentStock,
         // independent of this) — this only flags that a product's
