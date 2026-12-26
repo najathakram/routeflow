@@ -153,7 +153,7 @@ export async function assertCashRefundWithinCap(
     const requested = roundMoney(input.perOrder.get(orderId) ?? 0);
     const room = left.get(orderId) ?? 0;
     if (requested > room + 0.001) {
-      if (room > 0 && room >= (input.offerFrom ?? Infinity)) return room;
+      if (room >= (input.offerFrom ?? Infinity)) return room;
       throw new ConflictException({
         code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
         message:

@@ -282,16 +282,20 @@ describe("ReturnsService.processRefund EXTERNAL_REFUND: paid-in-full, locked, te
   });
 
   describe("SA-749r2 item 9: the cash cap applies to the STANDARD refund too", () => {
-    it("a CASH refund above the cash applied to the order (less earlier cash refunds) is 409 REFUND_EXCEEDS_CASH_PAID", async () => {
+    it("a CASH refund above the cash applied to the order (less earlier cash refunds): no amount sent saves the 15.00 left (W-3198); no cash taken stays 409", async () => {
       setReturn();
       prisma.invoicePayment.findMany.mockResolvedValue([
         { amount: 15, invoice: { orderId: "ord-1" } },
       ]);
+      await refund({ tender: "CASH" });
+      expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({ refundAmount: 15 });
+      prisma.return.updateMany.mockClear();
+      prisma.invoicePayment.findMany.mockResolvedValue([]);
       const err: any = await refund({ tender: "CASH" }).catch((e) => e);
       expect(err.getStatus()).toBe(409);
       expect(err.getResponse()).toMatchObject({
         code: "REFUND_EXCEEDS_CASH_PAID",
-        maxCashRefund: 15,
+        maxCashRefund: 0,
         requested: 20,
       });
       expect(prisma.return.updateMany).not.toHaveBeenCalled();
@@ -302,42 +306,34 @@ describe("ReturnsService.processRefund EXTERNAL_REFUND: paid-in-full, locked, te
       prisma.return.findMany.mockResolvedValue([{ orderId: "ord-1", refundAmount: 90 }]);
       const cash = [{ amount: 95, invoice: { orderId: "ord-1" } }];
       prisma.invoicePayment.findMany.mockResolvedValue(cash);
-      // W-3198: no amount sent: refused, as ever; the page sends the cash left, and an older figure is asked again
-      expect((await refund({ tender: "CASH" }).catch((e) => e)).getResponse()).toMatchObject({
-        code: "REFUND_EXCEEDS_CASH_PAID",
-        maxCashRefund: 5,
-      });
+      // W-3198: the page sends the cash left, and an older figure is asked again; with no amount sent the 5.00 is saved
       const older = await refund({ tender: "CASH", expectedAmount: 20 }).catch((e) => e);
       expect(older.getResponse()).toMatchObject({ code: "REFUND_AMOUNT_CHANGED", amount: 5 });
       expect(prisma.return.updateMany).not.toHaveBeenCalled();
-      await refund({ tender: "CASH", expectedAmount: 5 });
-      expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({ refundAmount: 5 });
+      for (const sent of [{ expectedAmount: 5 }, {}]) {
+        prisma.return.updateMany.mockClear();
+        await refund({ tender: "CASH", ...sent });
+        expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({ refundAmount: 5 });
+      }
     });
 
-    it("a COUNTER order with no tender is capped as cash (fail closed): 409 over the cash taken", async () => {
+    it("a COUNTER order with no tender is capped as cash (fail closed): it saves the 15.00 left (W-3198)", async () => {
       setReturn({ counterSale: true });
       prisma.invoicePayment.findMany.mockResolvedValue([
         { amount: 15, invoice: { orderId: "ord-1" } },
       ]);
-      const err: any = await refund({}).catch((e) => e);
-      expect(err.getResponse()).toMatchObject({
-        code: "REFUND_EXCEEDS_CASH_PAID",
-        maxCashRefund: 15,
-      });
-      expect(prisma.return.updateMany).not.toHaveBeenCalled();
+      await refund({});
+      expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({ refundAmount: 15 });
     });
 
-    it("W-829: a Store pickup sale with a stamped register and no tender is capped as cash too", async () => {
+    it("W-829: a Store pickup sale with a stamped register and no tender is capped as cash too: it saves the 15.00 left (W-3198)", async () => {
       setReturn({ counterSale: false, fulfillPath: "PICKUP", registerKey: "main" });
       prisma.invoicePayment.findMany.mockResolvedValue([
         { amount: 15, invoice: { orderId: "ord-1" } },
       ]);
-      const err: any = await refund({}).catch((e) => e);
-      expect(err.getResponse()).toMatchObject({
-        code: "REFUND_EXCEEDS_CASH_PAID",
-        maxCashRefund: 15,
-      });
-      expect(prisma.return.updateMany).not.toHaveBeenCalled();
+      await refund({});
+      const [claim] = prisma.return.updateMany.mock.calls[0];
+      expect(Number(claim.data.refundAmount)).toBe(15);
     });
 
     it("CARD, CHECK and an omitted tender (non-counter order) are not capped", async () => {

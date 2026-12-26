@@ -1536,7 +1536,7 @@ export class ReturnsService {
   private async creditsForPricing(
     order: any,
     db: any,
-    own?: { returnId?: string; creditNoteId?: string | null; atList?: boolean },
+    own?: { returnId: string; creditNoteId?: string | null },
   ): Promise<{ credited: Map<string, LineCredit>; pool?: OrderPool }> {
     const creditable: any[] = (order?.invoices ?? []).filter(
       (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
@@ -1547,7 +1547,6 @@ export class ReturnsService {
     );
     const exclude = {
       excludeReturnId: own?.returnId,
-      atList: own?.atList,
       ...(own?.creditNoteId ? { excludeCreditNoteId: own.creditNoteId } : {}),
     };
     if (creditable.length >= 2 && order?.id) {
@@ -1568,12 +1567,7 @@ export class ReturnsService {
    * single pricing axis (B969): that has no refund amount to record, and a recorded $0 would feed net sales silently. Refused
    * 409 RETURN_MIXED_UNIT_PRODUCT, like the mint.
    */
-  private async externalRefundBasis(
-    items: any[],
-    order?: any,
-    db: any = this.prisma.forTenant(),
-    atList?: boolean, // W-3198: earlier refunds counted at list price, as before
-  ) {
+  private async externalRefundBasis(items: any[], order?: any, db: any = this.prisma.forTenant()) {
     // B1458 (R-404 MINOR 4): the never-billed part is named (SA-C §A, never a silent $0); a wholly never-billed return is 0.00
     const { billed, neverBilled } = splitReturnItems(items);
     const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
@@ -1586,7 +1580,7 @@ export class ReturnsService {
         neverBilledOnly: true,
         worth: 0,
       };
-    const { credited } = await this.creditsForPricing(order, db, { atList });
+    const { credited } = await this.creditsForPricing(order, db);
     const priced = this.priceReturn(
       billed,
       order,
@@ -2174,21 +2168,23 @@ export class ReturnsService {
             // only a wholly never-billed return is exempt: a VOID-only order also prices 0.00 and stays refused (SA-740r2)
             if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
-            // W-3198: less than the person saw is asked first. A request that names no amount is held to what it was paid before
-            const asked =
+            // W-3198: less than the amount sent is asked first. With none sent what is left is saved, and 0.00 too after an earlier
+            // refund of the sale, which may have given more than it used to; with no such refund 0.00 stays refused
+            const earlier = { orderId, id: { not: id }, status: "REFUNDED" as const };
+            const least =
               expectedAmount ??
-              (await this.externalRefundBasis(locked.items, locked.order, tx, true)).worth;
+              ((await tx.return.findMany({ where: earlier, take: 1 })).length > 0 ? 0 : 0.01);
             if (orderId) {
               const cashLeft = await assertCashRefundWithinCap(tx, {
                 returnId: id,
                 tender,
                 counterOrder: registerKey != null,
                 perOrder: new Map([[orderId, refundAmount]]),
-                offerFrom: expectedAmount == null ? asked : 0,
+                offerFrom: expectedAmount == null ? least : 0.01,
               });
               refundAmount = cashLeft ?? refundAmount;
             }
-            if (refundAmount < asked && refundAmount < (basis.worth ?? 0))
+            if (refundAmount < least && refundAmount < (basis.worth ?? 0))
               throw new ConflictException({
                 code:
                   expectedAmount == null

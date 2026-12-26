@@ -12,6 +12,13 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { MovementType } from "@prisma/client";
+import request from "supertest";
+import type { INestApplication } from "@nestjs/common";
+import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
+import { ReturnsController } from "./returns.controller";
+import { applyStockMovements } from "../inventory/stock-movements";
+import { orderStockReference } from "../orders/order-stock";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -58,8 +65,33 @@ async function buildHarness() {
   );
   const tenantIds: string[] = [];
   let seq = 0;
+  let app: INestApplication | undefined;
+  /** POST /returns/:id/refund, the body as a page sends it. */
+  async function post(s: Seed, id: string, body: object) {
+    if (!app) {
+      const web = Test.createTestingModule({
+        controllers: [ReturnsController],
+        providers: [{ provide: ReturnsService, useValue: returns }],
+      }).useMocker(() => ({}));
+      for (const guard of Reflect.getMetadata("__guards__", ReturnsController))
+        web.overrideGuard(guard).useValue({ canActivate: () => true });
+      app = (await web.compile()).createNestApplication();
+      app.useGlobalPipes(buildGlobalValidationPipe());
+      app.use((req: any, _res: any, next: () => void) => {
+        const [tenant, user] = String(req.headers["x-seed"]).split("|");
+        req.user = { sub: user, role: "OPERATOR", tenantId: tenant };
+        return tenantCtx.run(tenant, next as any);
+      });
+      await app.init();
+    }
+    return request(app.getHttpServer())
+      .post(`/returns/${id}/refund`)
+      .set("x-seed", `${s.tenantId}|${s.userId}`)
+      .send(body);
+  }
 
   async function cleanup() {
+    await app?.close();
     for (const id of tenantIds)
       await prisma.tenant.delete({ where: { id } }).catch(() => undefined);
     await prisma.$disconnect();
@@ -234,12 +266,20 @@ async function buildHarness() {
     await prisma.return.update({ where: { id }, data: { status: "RECEIVED" } });
     return id;
   }
-  /** `n` pieces of a line were ordered and handed over, whatever was billed; `qty` come back through the real receive. */
+  /** `n` pieces of a line were handed over, whatever was billed; `qty` come back through the real receive. */
   async function takenIn(s: Seed, line: string, n: number, qty: number) {
-    await prisma.orderItem.update({
+    const { productId } = await prisma.orderItem.update({
       where: { id: s.lines[line] },
-      data: { qty: n, deliveredQty: n } as any,
+      data: { deliveredQty: n, status: "DELIVERED" } as any, // its qty stays at what was billed
     });
+    const sold = { productId, type: MovementType.SALE, quantity: -n };
+    await inTenant(s, () =>
+      prisma.$transaction((tx) =>
+        applyStockMovements(tx, s.tenantId, [
+          { ...sold, reference: orderStockReference(s.orderId), notes: "CREATE" },
+        ]),
+      ),
+    );
     const id = await received(s, [[line, qty]]);
     await prisma.return.update({ where: { id }, data: { status: "APPROVED" } });
     await inTenant(s, () => returns.receive(id, s.userId, { restock: false }));
@@ -309,6 +349,7 @@ async function buildHarness() {
     olderMemo,
     seenBy,
     refund,
+    post,
     memo,
     back,
     undo,
@@ -517,11 +558,10 @@ describeDb(
         expect(Number(row.refundAmount)).toBe(5.2);
       });
 
-      it("no amount sent: refused with the cash left, as before", async () => {
+      it("no amount sent: the cash left is saved, and what was not paid is named", async () => {
         const { s, id } = await last();
-        await expect(h.refund(s, id, cash)).rejects.toMatchObject({
-          response: { code: "REFUND_EXCEEDS_CASH_PAID", maxCashRefund: 1.38 },
-        });
+        const answer: any = await h.refund(s, id, cash);
+        expect([Number(answer.refundAmount), answer.notPaid]).toEqual([1.38, 3.82]);
       });
 
       it("only staff read the cash that is left", async () => {
@@ -568,7 +608,7 @@ describeDb(
       });
     });
 
-    it("a pickup rung at a till, no tender and no amount sent: saved at the cash left, as master saves its 21.98", async () => {
+    it("a pickup rung at a till, no tender and no amount sent: saved at the cash left", async () => {
       const s = await h.seed([{ ...one, paid: 42, card: 23.82 }]);
       const till = { fulfillPath: "PICKUP", registerKey: "till-1" } as any;
       await h.prisma.order.update({ where: { id: s.orderId }, data: till });
@@ -599,15 +639,15 @@ describeDb(
     describe("W-3157 decides which pieces are billed, then the room and the question work on their credit", () => {
       const ways = [undefined, "CASH", "CARD", "CHECK"] as const;
       const backs = [
-        { name: "8 back of 10, 4 billed: 6 never billed", ordered: 10, qty: 8, neverBilled: 6 },
-        { name: "2 back, all billed", ordered: 4, qty: 2, neverBilled: 0 },
+        { name: "8 back of 10, 4 billed: 6 never billed", handed: 10, qty: 8, neverBilled: 6 },
+        { name: "2 back, all billed", handed: 4, qty: 2, neverBilled: 0 },
       ];
       it.each(backs.flatMap((b) => ways.map((tender) => ({ ...b, tender }))))(
         "$name, $tender: 10.00 shown, a memo of 15.00 in between, 5.00 given",
-        async ({ ordered, qty, neverBilled, tender }) => {
+        async ({ handed, qty, neverBilled, tender }) => {
           const bill = { lines: [{ p: "A", qty: 4, price: 5 }], paid: tender ? 999 : 0 };
           const s = await h.seed([bill]);
-          const got = await h.takenIn(s, "A", ordered, qty);
+          const got = await h.takenIn(s, "A", handed, qty);
           expect(got.neverBilled).toBe(neverBilled);
           expect(await h.shownOf(s, got.id)).toBe(10);
           const press = await h.windowOf(s, got.id, tender);
@@ -624,6 +664,36 @@ describeDb(
       );
     });
 
+    describe("over HTTP, a page loaded before the release sends no amount: what is left is saved", () => {
+      const bills = [
+        { lines: [{ p: "A", qty: 10, price: 10 }], discount: 20, paid: 999 },
+        { lines: [{ p: "B", qty: 1, price: 6 }], paid: 999 },
+      ]; // 80.00 + 6.00 = 86.00
+      it.each([
+        ["CASH", 3, 3],
+        ["CARD", 3, 3],
+        ["CASH", 6, 0],
+        ["CARD", 6, 0],
+      ] as const)("%s: 48, 32, a memo of %d, then %d of the 6.00", async (tender, memo, left) => {
+        const s = await h.seed(bills);
+        const old = { method: "EXTERNAL_REFUND", tender };
+        const amounts: number[] = [];
+        for (const step of [[["A", 6]], [["A", 4]]] as Step[]) {
+          const { body } = await h.post(s, await h.received(s, step), old);
+          amounts.push(Number(body.refundAmount));
+        }
+        expect(amounts).toEqual([48, 32]);
+        const id = await h.received(s, [["B", 1]]);
+        await h.memo(s, 1, memo);
+        const last = await h.post(s, id, old);
+        expect([last.status, last.body.message]).toEqual([201, undefined]);
+        expect([Number(last.body.refundAmount), last.body.notPaid]).toEqual([left, 6 - left]);
+        const where = { tenantId: s.tenantId, action: "return.refund-recorded", entityId: id };
+        const audit = await h.prisma.auditLog.findFirstOrThrow({ where });
+        expect(audit.meta).toMatchObject({ amount: left, notPaid: 6 - left });
+      });
+    });
+
     describe("a credit memo on the order", () => {
       it.each([undefined, "CASH", "CARD"] as const)(
         "given for this sale while the window shows 5.20 (%s): 0.20, for cash and card after it is shown",
@@ -635,12 +705,7 @@ describeDb(
           const press = await h.windowOf(s, id, tender);
           await h.memo(s, 0, 5);
           const changed = { response: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 } };
-          const old = { response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM", amount: 0.2 } };
-          if (tender) {
-            await expect(h.refund(s, id, press)).rejects.toMatchObject(changed);
-            const unseen = { method: "EXTERNAL_REFUND", tender }; // no amount sent: refused, as on master
-            await expect(h.refund(s, id, unseen)).rejects.toMatchObject(old);
-          }
+          if (tender) await expect(h.refund(s, id, press)).rejects.toMatchObject(changed);
           await h.refund(s, id, tender ? { ...press, expectedAmount: 0.2 } : press);
           const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
           expect(Number(row.refundAmount)).toBe(0.2);
