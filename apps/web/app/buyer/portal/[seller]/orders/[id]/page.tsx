@@ -1103,7 +1103,8 @@ export default function BuyerOrderDetailPage() {
       {/* One summary card (P31): the four figures were four cards. */}
       <div
         data-testid="order-summary"
-        className="mb-6 rounded-xl border border-surface-border bg-white p-4"
+        // no scroll anchor in here: a figure cell that comes or goes must not scroll the page under a tap
+        className="mb-6 rounded-xl border border-surface-border bg-white p-4 [overflow-anchor:none]"
       >
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
           {summaryCells.map((c) => (

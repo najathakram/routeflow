@@ -271,6 +271,12 @@ describe("W-3129: the edit page shows what the server says the save will store",
     },
   );
 
+  // jsdom cannot scroll; the browser sweep is the proof, this keeps the class
+  it("the summary card is no scroll anchor", () => {
+    renderWithProviders(<BuyerOrderDetailPage />);
+    expect(summary()).toHaveClass("[overflow-anchor:none]");
+  });
+
   it("a total that moved between showing and saving is said plainly", async () => {
     mockPost.mockResolvedValue(answer(2, 10));
     mockUpdateItems.mockResolvedValueOnce({ total: 26 });
