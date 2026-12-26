@@ -90,7 +90,7 @@ import {
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { copyMenuItems } from "./_components/sell-again";
-import { InvoiceMoreMenu } from "./InvoiceMoreMenu";
+import { InvoiceMoreMenu, InvoiceReturns } from "./InvoiceMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -2105,6 +2105,7 @@ export default function InvoiceDetailPage() {
             />
           )}
 
+          <InvoiceReturns invoice={invoice} />
           <span id="payment-history" className="block scroll-mt-24" />
           <Card title="Payment History">
             {payments.length === 0 ? (

@@ -9,8 +9,11 @@ import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { invoiceTakesCredit } from "../../credit-notes/_components/memo-invoice-status";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
+import { alreadyReturned, useSaleReturns } from "./InvoiceReturns";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
+
+export { InvoiceReturns } from "./InvoiceReturns";
 
 /**
  * W-3140: the invoice's "More actions" menu, with "Record return" (the order page's own form, this invoice's sale set) in
@@ -25,23 +28,32 @@ export function InvoiceMoreMenu({
   const allowed = useReturnsAllowed();
   const hasReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const [open, setOpen] = React.useState(false);
+  // said as it stood when the form opened, so the saved screen does not count itself
+  const [past, setPast] = React.useState("");
+  const returns = useSaleReturns(invoice.orderId);
+  const opener = React.useRef<HTMLElement | null>(null);
   const qc = useQueryClient();
   const { orderId, customer } = invoice;
   const offered =
     allowed && hasReturns && !!orderId && !!customer && invoiceTakesCredit(invoice.status);
   const record = {
     label: "Record return",
-    onSelect: afterMenuCloses(() => setOpen(true)),
+    onSelect: afterMenuCloses(() => {
+      opener.current = document.activeElement as HTMLElement | null; // the menu's button
+      setPast(alreadyReturned(returns));
+      setOpen(true);
+    }),
     disabled: readOnly,
     hint: readOnly ? (line ?? undefined) : undefined,
   };
   // above the destructive entries (Void, Write off), after the everyday ones
-  const at = items.findIndex((i) => i.danger);
+  const danger = items.findIndex((i) => i.danger);
+  const at = danger < 0 ? items.length : danger;
   return (
     <>
       <OrdersMoreMenu
         {...menu}
-        items={offered ? items.toSpliced(at < 0 ? items.length : at, 0, record) : items}
+        items={offered ? [...items.slice(0, at), record, ...items.slice(at)] : items}
       />
       {offered && (
         <RecordReturnAction
@@ -50,8 +62,11 @@ export function InvoiceMoreMenu({
           orderId={orderId}
           allowRefund
           open={open}
-          onOpenChange={setOpen}
-          note="This form shows the whole sale, not only this invoice."
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setTimeout(() => opener.current?.focus(), 0);
+          }}
+          note={`This form shows the whole sale, not only this invoice.${past}`}
           // a refund or store credit chosen after the save changes money again
           onRecorded={() => invalidateInvoiceMoney(qc)}
         />
