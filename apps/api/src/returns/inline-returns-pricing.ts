@@ -16,11 +16,14 @@ import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { ownPacksOf } from "../products/pack-history";
 import {
+  allocateCentsLargestRemainder,
   computeLineSubtotal,
   normalizeBoxesPieces,
   refundableInvoiceOf,
   refundableLineShare,
   roundMoney,
+  scaleFrozenSplit,
+  toCents,
   type RefundableInvoice,
   type StoredInvoice,
   type RefundableInvoiceLine,
@@ -198,6 +201,7 @@ export interface PricedChunk {
 }
 
 export interface QuoteBreakdown {
+  alreadyCredited?: number;
   chunks: PricedChunk[];
   subtotal: number;
   taxAmount: number;
@@ -621,6 +625,26 @@ export function creditOverrideAuditItems(chunks: readonly PricedChunk[]) {
 
 // ─── §3.3 totals ────────────────────────────────────────────────────────────────
 
+/** W-3008: only the money is over and some is left: lowers `chunks` to it, true. `gross`: tax included, in proportion; else net,
+ * and the tax stays (no memo credited it), so all the credits add up to the bill. */
+export function cutChunksTo(
+  chunks: Array<Pick<PricedChunk, "subtotal" | "taxAmount" | "categoryTax" | "unitPrice">>,
+  left: { remainingAmount: number; requestedQty?: number; remainingQty?: number },
+  gross = false,
+): boolean {
+  if ((left.requestedQty ?? 0) > (left.remainingQty ?? 0) + 0.001) return false;
+  if (!(left.remainingAmount > 0)) return false;
+  const worth = chunks.map((c) => toCents(c.subtotal + (gross ? c.taxAmount + c.categoryTax : 0)));
+  allocateCentsLargestRemainder(left.remainingAmount, worth).forEach((to, i) => {
+    const c = chunks[i];
+    const was = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };
+    const now = gross ? scaleFrozenSplit(was, to) : { ...was, net: to };
+    if (c.unitPrice && was.net) c.unitPrice = roundMoney((c.unitPrice * now.net) / was.net);
+    Object.assign(c, { subtotal: now.net, taxAmount: now.tax, categoryTax: now.categoryTax });
+  });
+  return true;
+}
+
 /** `CreditNote.amount = Σ subtotal + Σ taxAmount + Σ categoryTax`, each already rounded
  * per-chunk — this sums and rounds once more so the aggregate never drifts a fraction of
  * a cent off the sum of its own already-rounded parts. */
@@ -635,4 +659,19 @@ export function totalChunks(chunks: PricedChunk[]): QuoteBreakdown {
     categoryTax,
     total: roundMoney(subtotal + taxAmount + categoryTax),
   };
+}
+
+/** W-3008: the totals of `priced` over its `chunks` as `cutChunksTo` left them, and what was credited before. */
+export function refit<T extends QuoteBreakdown & { productBreakdown: object }>(
+  priced: T,
+  chunks: PricedChunk[],
+): T {
+  const now = totalChunks(chunks);
+  const alreadyCredited = roundMoney(priced.total - now.total);
+  if (!(alreadyCredited > 0)) return priced;
+  const breakdown = Object.keys(priced.productBreakdown).map((id) => [
+    id,
+    totalChunks(chunks.filter((c) => c.productId === id)),
+  ]);
+  return { ...priced, ...now, alreadyCredited, productBreakdown: Object.fromEntries(breakdown) };
 }

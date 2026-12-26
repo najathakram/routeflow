@@ -435,7 +435,7 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     );
     expect(onLine.length).toBeGreaterThan(0);
     for (const ch of onLine) expect(ch.leftToCredit).toBe(0);
-    expect(await captureAllows(line.sourceInvoiceItemId, 1)).toBe(false);
+    expect(await captureAllows(line.sourceInvoiceItemId, 1, 10)).toBe(false);
   }, 120_000);
 
   it("test 5b (L-425, money half): a line whose money is used up has leftToCredit 0 though qty is left, and the capture refuses it with its code", async () => {
@@ -564,7 +564,7 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
     expect(await counts()).toEqual(before); // the refusal wrote nothing
   }, 120_000);
 
-  it("PR-3c (plan-w1504 lens ruling): a line with only PART of its money left: the memo quote's headroomRefusal is the capture's 409 body; null when the take fits", async () => {
+  it("PR-3c (plan-w1504 lens ruling): a line with only PART of its money left gives that part; then the memo quote's headroomRefusal is the capture's 409 body", async () => {
     const c = await customer("t5c");
     const p = await product("t5c");
     const o = await order(c, "CONFIRMED", 4);
@@ -595,19 +595,22 @@ describeDb("B1660 PR-3a - the Credit memo quote fields, real Postgres", () => {
       },
     });
 
-    const over = await doorQuote(c, p, 10);
-    expect(over.headroomRefusal).toMatchObject({
-      code: "RETURN_REFUND_OVER_LINE_HEADROOM",
-      productId: p,
-      requested: 100,
-      remaining: 40,
-    });
-    // one helper, two uses: the capture refuses the same take with that very body
-    const err: any = await capture(c, o, p, 10).catch((e: unknown) => e);
-    expect(err.getResponse()).toEqual(over.headroomRefusal);
+    // W-3008: all 10 back credits the $40 left and the whole $8 tax, and the quote says so (it refused)
+    const all = await doorQuote(c, p, 10);
+    expect(all).toMatchObject({ total: 48, alreadyCredited: 60, headroomRefusal: null });
     // a take that fits is null, and the capture takes it
     expect((await doorQuote(c, p, 4)).headroomRefusal).toBeNull();
     await expect(capture(c, o, p, 4)).resolves.toBeTruthy();
+    // nothing left. One helper, two uses: the capture refuses the same take with that very body
+    const over = await doorQuote(c, p, 6);
+    expect(over.headroomRefusal).toMatchObject({
+      code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+      productId: p,
+      requested: 60,
+      remaining: 0,
+    });
+    const err: any = await capture(c, o, p, 6).catch((e: unknown) => e);
+    expect(err.getResponse()).toEqual(over.headroomRefusal);
   }, 120_000);
 
   it("test 6: restockDefault is true; false for Damaged or Bad quality; false for a never-sold product", async () => {

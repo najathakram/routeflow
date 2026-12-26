@@ -1,5 +1,5 @@
 /**
- * B948 / SA-628a (c): InlineReturnsService.captureInTx refuses (409 RETURN_REFUND_OVER_LINE_HEADROOM, never clips) a capture whose
+ * B948 / SA-628a (c): InlineReturnsService.captureInTx refuses (409 RETURN_REFUND_OVER_LINE_HEADROOM; W-3008: only the money over is cut) a capture whose
  * chunks would credit a source invoice line past its remaining headroom (credit-note items + the legacy term + earlier inline
  * returns), under an id-sorted tenant-scoped Invoice FOR UPDATE taken after the Order lock. The real-PG proof (both orders) is
  * credit-notes/credit-return-line-cap.db.spec.ts.
@@ -43,14 +43,20 @@ const chunk = (id: string | null, pieces: number, subtotal: number) => ({
 });
 
 describe("InlineReturnsService.assertWithinLineHeadroom (B948)", () => {
-  it("RED REPRO: a $60 credit-note item on line A, then an inline return of the whole $100 line => 409 with {productId, requested, remaining}", async () => {
-    const { p } = run([chunk("a", 1, 100)], { cn: [{ invoiceItemId: "a", amount: 60, qty: 0.6 }] });
+  it("a $60 credit-note item on line A, then an inline return of the whole $100 line: credited the $40 left (W-3008)", async () => {
+    const whole = { ...chunk("a", 1, 100), taxAmount: 0, categoryTax: 0 };
+    const cn = [{ invoiceItemId: "a", creditNoteId: "cn-1", amount: 60, qty: 0.6 }];
+    await expect(run([whole], { cn }).p).resolves.toBeUndefined();
+    expect(whole.subtotal).toBe(40);
+  });
+  it("RED REPRO: a $100 credit-note item on line A, then an inline return of the whole $100 line => 409 with {productId, requested, remaining}", async () => {
+    const { p } = run([chunk("a", 1, 100)], { cn: [{ invoiceItemId: "a", amount: 100, qty: 1 }] });
     await expect(p).rejects.toMatchObject({
       response: {
         code: "RETURN_REFUND_OVER_LINE_HEADROOM",
         productId: "pa",
         requested: 100,
-        remaining: 40,
+        remaining: 0,
       },
     });
   });
@@ -130,7 +136,7 @@ describe("InlineReturnsService.assertWithinLineHeadroom (B948)", () => {
 
   it("B215 class: the READ-ONLY variant refuses the same over-line capture with NO Invoice write or lock", async () => {
     const { tx, p } = run([chunk("a", 1, 100)], {
-      cn: [{ invoiceItemId: "a", amount: 60, qty: 0.6 }],
+      cn: [{ invoiceItemId: "a", amount: 100, qty: 1 }],
     });
     await p.catch(() => undefined); // the locking variant, already awaited: not under test here
     tx.$executeRaw.mockClear();

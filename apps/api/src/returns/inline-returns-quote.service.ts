@@ -8,7 +8,7 @@
  * nothing here writes a Return/ReturnItem row (that's PR-1c/1d's capture path).
  */
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { ownPacksOf } from "../products/pack-history";
+import { ownPacksOf, packSizeOf } from "../products/pack-history";
 import {
   BadRequestException,
   ConflictException,
@@ -41,6 +41,7 @@ import {
   isWholeCents,
   packFromOwnSplit,
   refundableInvoiceOf,
+  refundableLineShare,
   roundMoney,
 } from "@routeflow/pricing";
 import {
@@ -960,7 +961,8 @@ export class InlineReturnsQuoteService {
       const unreferencedUpb = product?.unitsPerBox ?? null;
       // SA-1244 A2: a sold-before chunk never credits more than the product's pooled price on its newest invoice.
       const lastPaid = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
-      const sold = lastSale ? await orderAtSoldSize(db, lastSale, item.productId) : null;
+      const noPack = packSizeOf(unreferencedUpb) === 1;
+      const sold = lastSale && noPack ? await orderAtSoldSize(db, lastSale, item.productId) : null;
       const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
       const capOf = (pieces: number) => {
         const caps = [lastPaid?.(pieces), soldCap?.(pieces)].filter((c) => c != null);
@@ -1448,24 +1450,31 @@ export class InlineReturnsQuoteService {
 }
 
 /**
- * W-3008: the last sale's whole order as one bill, each row at the size it was sold in, when the product's pack changed since
- * (else null). 4 packs of 24 and 2 singles for 30.00 are 98 pieces: with the pack gone they read as 6, or as the singles' bill
- * alone, and every piece past the sale was credited 5.00. A second cap: it only lowers the first.
+ * W-3008: the last sale's whole order as one bill, each row at the size it was sold in and net of its own bill's discount, when
+ * a row sold by the pack and the product has none today (else null). 4 packs of 24 and 2 singles for 30.00 are 98 pieces, not 6
+ * or the singles' bill alone, which credited every piece past the sale 5.00. A second cap: it only lowers the first.
  */
 async function orderAtSoldSize(
   db: any,
   sale: LastSale,
   productId: string,
 ): Promise<LastSale | null> {
-  const bills = sale.invoice?.order?.invoices ?? [];
-  const items = bills.flatMap((b) => b.items ?? []).map((it) => ({ ...it }));
-  const mine = items.filter((it) => it.productId === productId && it.boxes == null && it.orderItem);
+  const items = (sale.invoice?.order?.invoices ?? []).flatMap((bill) =>
+    (bill.items ?? [])
+      .filter((it) => it.productId === productId)
+      .map((it) => {
+        const whole = { lineId: it.id ?? "", returnedQty: Number(it.qty) };
+        const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
+        const invoice = refundableInvoiceOf(bill);
+        return { ...it, subtotal: refundableLineShare({ invoice, ...whole, prior }).net };
+      }),
+  );
+  const mine = items.filter((it) => it.boxes == null && it.orderItem);
   const own = await ownPacksOf(
     db,
     mine.map((it) => it.orderItem!),
   );
-  if (own.size === 0) return null;
   for (const it of mine) it.unitsPerBox = own.get(it.orderItem!) ?? it.unitsPerBox;
-  const discount = bills.reduce((t, b) => t + Number(b.discount), 0);
-  return { id: sale.id, invoice: { ...sale.invoice, discount, items } };
+  if (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)) return null;
+  return { id: sale.id, invoice: { ...sale.invoice, discount: 0, items } };
 }

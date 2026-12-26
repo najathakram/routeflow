@@ -850,6 +850,22 @@ export async function orderWideCredits(
   return new Map([...outside, ...pool.credited]);
 }
 
+/** W-3008: `credited` without the pieces credit memos name: a memo gives money back, only a return gives goods back. */
+export async function withoutMemoPieces(db: any, credited: Map<string, LineCredit>) {
+  const rows: any[] = await db.creditNoteItem.findMany({
+    where: { invoiceItemId: { in: [...credited.keys()] }, creditNote: { status: { not: "VOID" } } },
+    select: { invoiceItemId: true, creditNoteId: true, qty: true },
+  });
+  const ids = rows.map((r) => r.creditNoteId);
+  const refunds: any[] = await db.return.findMany({ where: { creditNoteId: { in: ids } } });
+  const goods = new Map(credited);
+  for (const { invoiceItemId: id, creditNoteId, qty } of rows) {
+    if (refunds.some((r) => r.creditNoteId === creditNoteId)) continue;
+    goods.set(id, { ...goods.get(id)!, qty: goods.get(id)!.qty - Number(qty ?? 0) });
+  }
+  return goods;
+}
+
 /**
  * The pool in PIECES (B967): each line's qty and its credited qty times its own `piecesPerQty`, every factor then 1. NO round3
  * before the multiply (1.8333 boxes of room is 22 pieces; rounding to 1.833 first makes it 21.996).
