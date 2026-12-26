@@ -57,7 +57,6 @@ interface Plan {
   /** Older customer credit used on the invoice: it stays the customer's, and the screen says the amount. */
   older?: Plan["payments"];
   total?: number;
-  /** Nothing can have happened to the order since this invoice's void, so there is nothing to compare. */
   fromStatus?: string;
   invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
   lines: Array<{ id: string; deliveredQty: number } & Partial<Record<SoldKey, unknown>>>;
