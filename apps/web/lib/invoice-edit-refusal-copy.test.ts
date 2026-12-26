@@ -56,3 +56,11 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     });
   });
 });
+
+describe("W-3151 fewer single pieces while the customer keeps the goods", () => {
+  it("says what saves, never remove-and-add", () => {
+    const out = reviewRefusal("UNIT_AWARE_LINE", { reason: "UNIT_TO_PIECES" });
+    expect(out).toEqual({ sentence: expect.stringContaining("Back on the shelf"), door: "back" });
+    expect(out.sentence).not.toMatch(/remove|add/i);
+  });
+});

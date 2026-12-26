@@ -255,3 +255,38 @@ describe("W-2602 an added line someone then set to another count", () => {
     expect(out).toMatchObject({ kind: "changed", clash: ["C"] });
   });
 });
+
+describe("W-3151 the unit of a line", () => {
+  const sold = (unitLabel: string, qty: number, unitPrice: number) => ({
+    ...line("a", qty, unitPrice),
+    unitLabel,
+  });
+  const base = server({ lines: [sold("Case", 1, 24)] });
+  const typed = { header: { ...base.header }, lines: [sold("Box", 1, 13)] };
+
+  it("my unit is kept whole over an untouched line, even with the same count", () => {
+    const fresh = server({ updatedAt: "t2", lines: [{ ...sold("Case", 1, 24), id: "a2" }] });
+    expect(rebaseInvoiceEdit(base, typed, fresh)).toMatchObject({
+      clash: [],
+      state: { lines: [{ id: "a2", unitLabel: "Box", qty: 1, unitPrice: 13 }] },
+    });
+  });
+
+  it("both of us changed it: my line stays whole, never a mix, and it is named", () => {
+    const fresh = server({ updatedAt: "t2", lines: [sold("Box", 2, 13)] });
+    const counted = { header: { ...base.header }, lines: [sold("Case", 3, 24)] };
+    expect(rebaseInvoiceEdit(base, counted, fresh)).toMatchObject({
+      clash: ["A"],
+      state: { lines: [{ unitLabel: "Case", qty: 3, unitPrice: 24 }] },
+    });
+  });
+
+  it("their unit on a line I left alone is taken whole", () => {
+    const fresh = server({ updatedAt: "t2", lines: [sold("Box", 2, 13)] });
+    const mine = { header: { ...base.header }, lines: [sold("Case", 1, 24)] };
+    expect(rebaseInvoiceEdit(base, mine, fresh)).toMatchObject({
+      clash: [],
+      state: { lines: [{ unitLabel: "Box", qty: 2, unitPrice: 13 }] },
+    });
+  });
+});

@@ -238,6 +238,13 @@ function refusalFor(
   code: string,
   extra: NonNullable<Parameters<typeof reviewRefusal>[1]>,
 ): ReviewRefusal {
+  // W-3151: fewer single pieces than the unit held, with the goods still out.
+  if (extra.reason === "UNIT_TO_PIECES")
+    return {
+      sentence:
+        'To bill this line in single pieces, choose "Back on the shelf". Or keep the unit and change its price or count.',
+      door: "back",
+    };
   if (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY)
     return extra.heldBy
       ? HOLD_REFUSALS[extra.heldBy]

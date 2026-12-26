@@ -17,6 +17,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { ReturnsService } from "../../returns/returns.service";
 import { recorderOf } from "../payment-row-writer";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { describeDb } from "../../common/testing/db-spec";
@@ -221,6 +222,7 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       principal,
       inTenant,
       newSale,
+      invoices,
       invoice,
       order,
       stock,
@@ -564,7 +566,13 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     const dto = await sold(s, "", 6, 2);
     const before = await s.invoice();
     await expect(s.save(dto)).rejects.toMatchObject({ status: 409 });
-    await expect(s.save(await answered(s, dto, "KEPT"))).rejects.toMatchObject({ status: 409 });
+    await expect(s.save(await answered(s, dto, "KEPT"))).rejects.toMatchObject({
+      response: { code: "UNIT_AWARE_LINE", reason: "UNIT_TO_PIECES" },
+    });
+    expect(((await s.preview(dto)) as any).saleEdit.byAnswer.KEPT).toMatchObject({
+      wouldRefuse: "UNIT_AWARE_LINE",
+      reason: "UNIT_TO_PIECES",
+    });
     expect(await s.invoice()).toEqual(before);
     expect(await s.stock()).toBe(88);
     await saves(
@@ -644,6 +652,216 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
         ),
       ),
     ).rejects.toMatchObject({ response: { code: "LINE_ALREADY_DELIVERED" } });
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
+
+  it("what the refusal offers saves with the goods kept: another count, another price", async () => {
+    const s = await caseSale();
+    await s.save(await sold(s, "Case", 2, 24));
+    expect(await s.stock()).toBe(76);
+    await saves(s, await answered(s, await sold(s, "Case", 1, 24), "KEPT"), {
+      total: 124,
+      stock: 76,
+      line: { qty: 12, boxes: 1, unitLabel: "Case" },
+    });
+    await saves(s, await sold(s, "Case", 1, 6), {
+      total: 106,
+      stock: 76,
+      line: { qty: 12, unitPrice: 6, unitLabel: "Case" },
+    });
+  }, 120_000);
+
+  it.each<["CAME_BACK" | "KEPT", number]>([
+    ["CAME_BACK", 100],
+    ["KEPT", 88],
+  ])(
+    "another product AND another unit, %s: its own Tray of 4, old shelf %i",
+    async (answer, stock) => {
+      const s = await caseSale();
+      const prisma: any = h.prisma;
+      const other = await prisma.product.create({
+        data: {
+          name: `D ${s.tenantId}`,
+          unit: "ea",
+          pricePerUnit: 8,
+          currentStock: 100,
+          tenantId: s.tenantId,
+        },
+      });
+      await prisma.productUnit.create({
+        data: {
+          tenantId: s.tenantId,
+          productId: other.id,
+          label: "Tray",
+          factorToBase: 4,
+          price: 30,
+        },
+      });
+      const dto = await sold(s, "Tray", 1, 30, { productId: other.id });
+      await s.save(await answered(s, dto, answer));
+      expect((await s.money()).total).toBe(130);
+      expect(await s.stock()).toBe(stock);
+      expect(
+        Number((await prisma.product.findUnique({ where: { id: other.id } })).currentStock),
+      ).toBe(96);
+      const row = (await s.invoice()).items.find((r: any) => r.productId === other.id);
+      expect([Number(row.qty), row.boxes, row.unitLabel, row.unitsPerBox]).toEqual([
+        4,
+        1,
+        "Tray",
+        4,
+      ]);
+    },
+    120_000,
+  );
+
+  it("6 of the Case already returned: 2 Boxes keeps the pieces; 1 Box is judged like a count cut", async () => {
+    const s = await caseSale();
+    const returns = h.module.get(ReturnsService);
+    const order = await s.order();
+    await s.inTenant(async () => {
+      const r: any = await returns.create(
+        {
+          orderId: order.id,
+          reason: "EXCESS_ORDER",
+          items: [{ productId: s.cased.id, qty: 6 }],
+        } as any,
+        s.principal.sub,
+        "TENANT_ADMIN",
+      );
+      await returns.approve(r.id);
+      await returns.receive(r.id, s.principal.sub, { restock: true });
+    });
+    expect(await s.stock()).toBe(94);
+    const early: any = await s.preview(await sold(s, "Box", 1, 13));
+    console.log("EARLY", JSON.stringify(early.saleEdit.byAnswer.CAME_BACK.wouldRefuse));
+    await saves(s, await sold(s, "Box", 2, 13), {
+      total: 126,
+      stock: 94,
+      line: { qty: 12, boxes: 2, unitLabel: "Box" },
+    });
+    const before = await s.invoice();
+    await expect(s.save(await sold(s, "Box", 1, 13))).rejects.toMatchObject({ status: 409 });
+    expect(await s.invoice()).toEqual(before);
+    expect(await s.stock()).toBe(94);
+  }, 120_000);
+
+  /** The product becomes regulated before its Case goes on the sale. */
+  async function regulatedCaseSale() {
+    const s = await sell();
+    const prisma: any = h.prisma;
+    await prisma.productUnit.create({
+      data: {
+        tenantId: s.tenantId,
+        productId: s.cased.id,
+        label: "Box",
+        factorToBase: 6,
+        price: 13,
+      },
+    });
+    const category = await prisma.trackedCategory.create({
+      data: {
+        tenantId: s.tenantId,
+        name: `Excise ${s.tenantId}`,
+        taxType: "EXCISE_PER_UNIT",
+        rate: 0,
+        priceIncludesTax: false,
+      },
+    });
+    await prisma.product.update({
+      where: { id: s.cased.id },
+      data: { trackedCategoryId: category.id },
+    });
+    await s.save(await s.bodyOf([s.CASES(1)]));
+    return { s, category };
+  }
+  const ledger = async (s: Sale) =>
+    (
+      await (h.prisma as any).regulatedSalesLedger.findMany({ where: { tenantId: s.tenantId } })
+    ).reduce((n: number, r: any) => n + Number(r.qty), 0);
+
+  it("regulated, 2 Boxes for 1 Case: the ledger's pieces do not move; a filed month refuses", async () => {
+    const { s, category } = await regulatedCaseSale();
+    const before = await ledger(s);
+    const open = await sold(s, "Box", 2, 13);
+    await s.save(open);
+    expect(await ledger(s)).toBe(before);
+    expect(await s.stock()).toBe(88);
+    const now = new Date();
+    await (h.prisma as any).regulatedFiling.create({
+      data: {
+        tenantId: s.tenantId,
+        trackedCategoryId: category.id,
+        reportTemplate: "GENERIC",
+        periodKey: now.toISOString().slice(0, 7),
+        periodStart: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+        periodEnd: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)),
+        status: "LOCKED",
+        lockedAt: now,
+        rows: [],
+      },
+    });
+    const filed = await s.invoice();
+    await expect(s.save(await sold(s, "Case", 1, 24))).rejects.toMatchObject({
+      response: { code: "FILED_PERIOD_LOCKED" },
+    });
+    expect(await s.invoice()).toEqual(filed);
+    expect(await ledger(s)).toBe(before);
+  }, 120_000);
+
+  it("a sale on two invoices: another unit is refused, nothing written", async () => {
+    const s = await caseSale();
+    const first = await s.invoice();
+    await (h.prisma as any).invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceNumber: `${first.invoiceNumber}-2`,
+        customerId: first.customerId,
+        orderId: first.orderId,
+        status: "SENT",
+        subtotal: 0,
+        total: 0,
+        dueDate: first.dueDate,
+      },
+    });
+    const before = await s.invoice();
+    await expect(s.save(await sold(s, "Box", 2, 13))).rejects.toMatchObject({
+      response: { code: "INVOICE_SALE_HAS_SIBLINGS" },
+    });
+    expect(await s.invoice()).toEqual(before);
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
+
+  it("a person who is not an admin: refused, nothing written", async () => {
+    const s = await caseSale();
+    const prisma: any = h.prisma;
+    const u = await prisma.user.create({
+      data: {
+        email: `op-${s.tenantId}@example.invalid`,
+        username: `op-${s.tenantId}`,
+        role: "OPERATOR",
+        tenantId: s.tenantId,
+      },
+    });
+    const operator = { ...s.principal, sub: u.id, username: u.username, role: "OPERATOR" } as never;
+    const asOperator = (dto: any) =>
+      s.inTenant(() => h.invoicesService.update(s.first.id, dto, operator));
+    const before = await s.invoice();
+    // W-3151 adds no door: a sent invoice stays admin-only, the unit's own price or a typed one.
+    for (const price of [13, 9])
+      await expect(asOperator(await sold(s, "Box", 2, price))).rejects.toMatchObject({
+        response: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" },
+      });
+    expect(await s.invoice()).toEqual(before);
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
+
+  it("switch off: refused as it always was, nothing written", async () => {
+    const s = await caseSale();
+    h.switchOn.delete(s.tenantId);
+    const before = await s.invoice();
+    await expect(s.save(await sold(s, "Box", 2, 13))).rejects.toMatchObject({ status: 400 });
+    expect(await s.invoice()).toEqual(before);
     expect(await s.stock()).toBe(88);
   }, 120_000);
 });
