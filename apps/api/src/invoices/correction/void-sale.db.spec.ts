@@ -1953,12 +1953,21 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       const row = await h.prisma.auditLog.findFirstOrThrow({
         where: { entityId: s.order.id, action: "order.cancelled" },
       });
+      const cn = await h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 5,
+          status: "ISSUED",
+          creditNoteNumber: `CM5-${s.order.id}`,
+        } as any,
+      });
       const meta = row.meta as any;
       meta.voidSale.payments.push({
         id: "m",
         method: "CREDIT_NOTE",
         amount: 5,
-        creditNoteId: "cn",
+        creditNoteId: cn.id,
       });
       await h.prisma.auditLog.update({ where: { id: row.id }, data: { meta } });
       expect((await restore(s)).creditMemoNotApplied).toBe(5);
@@ -2184,6 +2193,142 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await restore(s);
       expect(await rows()).toEqual([{ baseLabel: "Bottle" }]);
     }, 120_000);
+
+    // R-4761 / R-4762: an old sale's order and invoice differ by nature; untouched, it comes back as it was
+    const dropRecord = (s: Seeded) =>
+      h.prisma.auditLog.updateMany({
+        where: { entityId: s.order.id, action: "order.cancelled" },
+        data: { meta: { fromStatus: "DELIVERED" } },
+      });
+    const oldSale = async (kind: "6 of 10" | "a fee" | "a free unit") => {
+      const s = await delivered({ paid: kind === "a free unit" ? 0 : kind === "a fee" ? 50 : 30 });
+      const rows = { where: { invoiceId: s.invoice.id } };
+      const invoice = (data: any) => h.prisma.invoice.update({ where: { id: s.invoice.id }, data });
+      if (kind === "6 of 10") {
+        await h.prisma.invoiceItem.updateMany({ ...rows, data: { qty: 6, subtotal: 30 } });
+        await h.prisma.orderItem.update({
+          where: { id: s.lineA.id },
+          data: { deliveredQty: 6, invoicedQty: 6 },
+        });
+        await h.prisma.deliveryMutation.updateMany({
+          where: { orderId: s.order.id },
+          data: { quantityDelivered: 6 },
+        });
+        await invoice({ total: 30, subtotal: 30, status: "PAID" });
+      } else if (kind === "a fee") await invoice({ total: 55, status: "PARTIAL" });
+      else {
+        const row = await h.prisma.invoiceItem.findFirstOrThrow(rows);
+        const { id: _id, ...rest } = row as any;
+        await h.prisma.invoiceItem.update({
+          where: { id: row.id },
+          data: { qty: 9, subtotal: 45 },
+        });
+        await h.prisma.invoiceItem.create({
+          data: { ...rest, qty: 1, unitPrice: 0, subtotal: 0 },
+        });
+        await invoice({ total: 45, subtotal: 45 });
+      }
+      const before = await picture(s);
+      await voided(s, "CAME_BACK", { takeBack: true, expectedUpdatedAt: await token(s) });
+      await dropRecord(s);
+      return { s, before };
+    };
+    for (const kind of ["6 of 10", "a fee", "a free unit"] as const)
+      it(`voided before the record, ${kind}, untouched: comes back as it was`, async () => {
+        const { s, before } = await oldSale(kind);
+        const out = await restore(s);
+        expect([out.noRecord, out.changedSinceVoid]).toEqual([true, undefined]);
+        expect(await picture(s)).toEqual(before);
+      }, 120_000);
+
+    it("voided before the record, a stop after the reopen: the second press answers the same", async () => {
+      const { s, before } = await oldSale("a fee");
+      const spy = stopAt(stops[0][0]);
+      await restore(s).catch(() => undefined);
+      spy.mockRestore();
+      expect((await restore(s)).changedSinceVoid).toBeUndefined();
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    // no record: "cancelled at the press" does not prove the order is as this invoice billed it
+    const raise = async (s: Seeded) => {
+      await h.prisma.orderItem.update({
+        where: { id: s.lineA.id },
+        data: { qty: 12, subtotal: 60 },
+      });
+      await h.prisma.order.update({ where: { id: s.order.id }, data: { total: 60 } });
+    };
+    it("voided before the record, raised and billed on a second invoice, both voided: a draft", async () => {
+      const { s } = await paidSale();
+      await dropRecord(s);
+      await raise(s);
+      const row = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      const { id: _id, ...rest } = row as any;
+      await h.prisma.invoice.create({
+        data: { ...rest, invoiceNumber: `INV2-${s.order.id}`, total: 60, status: "VOID" },
+      });
+      expect(await restore(s)).toMatchObject({ leftAsDraft: true, changedSinceVoid: true });
+    }, 120_000);
+
+    it("voided before the record, the invoice voided alone and the order lived on: a draft", async () => {
+      const s = await delivered({ shipped: false });
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.voidInvoice(s.invoice.id, s.principal, { reason: "wrong" } as any),
+      );
+      await raise(s);
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.orders.changeStatus(s.order.id, { status: "CANCELLED" } as any, s.principal),
+      );
+      await restore(s);
+      expect((await picture(s)).invoice).toBe("DRAFT");
+    }, 120_000);
+
+    it("a memo spent elsewhere since the void is not named", async () => {
+      const { s } = await paidSale();
+      const memo = await h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 20,
+          amountUsed: 20,
+          status: "APPLIED",
+          creditNoteNumber: `CM-${s.order.id}`,
+        } as any,
+      });
+      const row = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.order.id, action: "order.cancelled" },
+      });
+      const meta = row.meta as any;
+      meta.voidSale.payments.push({ id: "m", amount: 20, creditNoteId: memo.id });
+      await h.prisma.auditLog.update({ where: { id: row.id }, data: { meta } });
+      expect((await restore(s)).creditMemoNotApplied).toBeUndefined();
+    }, 120_000);
+
+    it("restored, then cancelled on the order page: the first void's record is used up", async () => {
+      const s = await delivered({ shipped: false });
+      await run(s, {});
+      await restore(s);
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.orders.changeStatus(s.order.id, { status: "CANCELLED" } as any, s.principal),
+      );
+      expect((await restore(s)).noRecord).toBe(true);
+    }, 120_000);
+
+    for (const [total, left] of [
+      [50, 0],
+      [40, 10],
+    ] as const)
+      it(`a stop at the credit, then the order changed by hand (invoice ${total}): used where it fits`, async () => {
+        const { s } = await paidSale();
+        const spy = stopAt(stops[4][0]);
+        await restore(s);
+        spy.mockRestore();
+        await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { qty: 12 } });
+        await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { total } });
+        const out = await restore(s);
+        expect(out.creditHeld).toBe(left || undefined);
+        expect(await picture(s)).toMatchObject({ due: 0, credit: left });
+      }, 120_000);
 
     it("voided before the record: says so, and Unvoid still brings it back", async () => {
       const { s, before } = await paidSale();

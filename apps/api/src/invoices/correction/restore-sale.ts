@@ -53,10 +53,12 @@ interface Plan {
   invoiceId: string;
   voidRowId: string | null;
   /** Credit memo money the void took off; it is not put back, the screen says the amount. */
-  memos?: Array<{ creditNoteId: string; amount: number }>;
+  memos?: Plan["payments"];
   /** Older customer credit used on the invoice: it stays the customer's, and the screen says the amount. */
   older?: Plan["payments"];
   total?: number;
+  /** Nothing can have happened to the order since this invoice's void, so there is nothing to compare. */
+  untouched?: boolean;
   fromStatus?: string;
   invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
   lines: Array<{ id: string; deliveredQty: number } & Partial<Record<SoldKey, unknown>>>;
@@ -67,14 +69,23 @@ interface Plan {
   exact: boolean;
 }
 
-/** This invoice's void record: the newest cancel row that carries one for it (never just the newest cancel). */
+/**
+ * This invoice's void record: the newest cancel row that carries one for it (never just the newest cancel), unless a
+ * restore has finished since: that record is used up.
+ */
 async function voidRowOf(db: any, orderId: string, invoiceId: string) {
-  const rows: Array<{ id: string; meta: any }> = await db.auditLog.findMany({
-    where: { action: AUDIT_ACTIONS.ORDER_CANCELLED, entityId: orderId },
+  const rows: Array<{ id: string; action: string; meta: any }> = await db.auditLog.findMany({
+    where: {
+      action: { in: [AUDIT_ACTIONS.ORDER_CANCELLED, AUDIT_ACTIONS.SALE_RESTORED] },
+      entityId: orderId,
+    },
     orderBy: { createdAt: "desc" },
-    select: { id: true, meta: true },
+    select: { id: true, action: true, meta: true },
   });
-  return rows.find((r) => r.meta?.voidSale?.invoice?.id === invoiceId);
+  const idOf = (r: (typeof rows)[number]) =>
+    r.action === AUDIT_ACTIONS.SALE_RESTORED ? r.meta?.invoiceId : r.meta?.voidSale?.invoice?.id;
+  const row = rows.find((r) => idOf(r) === invoiceId);
+  return row?.action === AUDIT_ACTIONS.ORDER_CANCELLED ? row : undefined;
 }
 
 /** A restore that began and has no closing row, unless a newer void replaced it. */
@@ -160,15 +171,20 @@ async function saleMoney(db: any, payments: any[]) {
     select: { id: true },
   });
   const own = new Map<string, number>();
+  const memos = new Map<string, number>();
   const older = new Map<string, number>();
   for (const p of payments) {
     const made = p.creditId ?? mine.find((c) => c.id === p.advancePaymentId)?.id;
-    const [into, id] = made ? [own, made] : [older, p.advancePaymentId];
+    const [into, id] = made
+      ? [own, made]
+      : p.creditNoteId
+        ? [memos, p.creditNoteId]
+        : [older, p.advancePaymentId];
     if (id) into.set(id, roundMoney((into.get(id) ?? 0) + p.amount));
   }
   const list = (m: Map<string, number>) =>
     [...m].map(([creditId, amount]) => ({ creditId, amount }));
-  return { own: list(own), older: list(older) };
+  return { own: list(own), older: list(older), memos: list(memos) };
 }
 
 async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<Plan> {
@@ -178,7 +194,7 @@ async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<P
     const money = await saleMoney(db, payments);
     return {
       invoiceId,
-      memos: payments.filter((p: any) => p.creditNoteId),
+      memos: money.memos,
       older: money.older,
       total: row.meta.voidSale.total,
       voidRowId: row.id,
@@ -216,6 +232,25 @@ async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<P
     })),
     exact: false,
   };
+}
+
+/** No other invoice on the order (voided ones count), and no reopen since this invoice was voided. */
+async function untouchedSince(db: any, orderId: string, invoiceId: string): Promise<boolean> {
+  if (await db.invoice.count({ where: { orderId, id: { not: invoiceId } } })) return false;
+  const voided = await db.auditLog.findFirst({
+    where: { action: "invoice.voided", entityId: invoiceId },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  if (!voided) return false;
+  return !(await db.auditLog.findFirst({
+    where: {
+      action: AUDIT_ACTIONS.ORDER_REOPENED,
+      entityId: orderId,
+      createdAt: { gt: voided.createdAt },
+    },
+    select: { id: true },
+  }));
 }
 
 export interface RestoreSaleDeps {
@@ -278,6 +313,8 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
   }
   if (!plan) {
     plan = await buildPlan(db, orderId!, id);
+    plan.untouched =
+      order?.status === OrderStatus.CANCELLED && (await untouchedSince(db, orderId!, id));
     await mark(db, AUDIT_ACTIONS.SALE_RESTORE_STARTED, orderId!, user, plan);
   }
 
@@ -299,13 +336,9 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
 
   const after = (await invoices.findOne(id, user)) as Record<string, any>;
   const draft = after.status === InvoiceStatus.DRAFT;
-  const held = draft || !done ? await creditsLeft(db, plan.invoiceId, plan.payments) : 0;
+  const held = await creditsLeft(db, plan.invoiceId, plan.payments);
   const older = await creditsLeft(db, plan.invoiceId, plan.older ?? []);
-  // a memo a person has applied since is left out
-  const memos = plan.memos ?? [];
-  const byMemo = { creditNoteId: { in: memos.map((m) => m.creditNoteId) } };
-  const owed = memos.reduce((n, m) => n + m.amount, 0);
-  const memo = Math.max(0, roundMoney(owed - (await applied(db, plan.invoiceId, byMemo))));
+  const memo = await creditsLeft(db, plan.invoiceId, plan.memos ?? [], true);
   return {
     ...after,
     amendedPeriod,
@@ -315,12 +348,10 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
     ...(done?.changed ? { changedSinceVoid: true } : {}),
     ...(done ? {} : { unfinished: { creditNotApplied: held } }),
     ...(done && draft
-      ? {
-          leftAsDraft: true,
-          undelivered: after.order?.status !== OrderStatus.DELIVERED,
-          creditHeld: held,
-        }
+      ? { leftAsDraft: true, undelivered: after.order?.status !== OrderStatus.DELIVERED }
       : {}),
+    // issued or not, credit that did not go back on is named
+    ...(done && (draft || held) ? { creditHeld: held } : {}),
     ...(done?.used || done?.bounced
       ? {
           creditUsed: done.used,
@@ -350,19 +381,20 @@ const mark = (
   });
 
 /** How much of the planned payments is not on the invoice, and is still there to put on it. */
-async function creditsLeft(
-  db: any,
-  invoiceId: string,
-  payments: Plan["payments"],
-): Promise<number> {
+async function creditsLeft(db: any, invoiceId: string, payments: Plan["payments"], memo = false) {
   let left = 0;
   for (const p of payments) {
-    const credit = await db.advancePayment.findUnique({
-      where: { id: p.creditId },
-      select: { balance: true },
-    });
-    const missing = p.amount - (await applied(db, invoiceId, { advancePaymentId: p.creditId }));
-    left += Math.max(0, Math.min(missing, Number(credit?.balance ?? 0)));
+    const where = { id: p.creditId };
+    const c = memo
+      ? await db.creditNote.findUnique({ where })
+      : await db.advancePayment.findUnique({ where });
+    const spare =
+      c?.status === "VOID"
+        ? 0
+        : Number(memo ? (c?.amount ?? 0) - (c?.amountUsed ?? 0) : c?.balance);
+    const by = memo ? { creditNoteId: p.creditId } : { advancePaymentId: p.creditId };
+    const missing = p.amount - (await applied(db, invoiceId, by));
+    left += Math.max(0, Math.min(missing, spare || 0));
   }
   return roundMoney(left);
 }
@@ -402,10 +434,13 @@ async function finish(
     order = await readOrder();
   }
   await chooseCredits(db, orderId, plan);
-  if (changed) return { ...none, changed };
-  if (wasDelivered && order.status !== OrderStatus.DELIVERED) return none;
+  // issued already (by an earlier try, or by hand after a stop): the credit still goes back where it fits
+  const at = await db.invoice.findUnique({ where: { id }, select: { status: true } });
+  const draft = at!.status === InvoiceStatus.DRAFT;
+  if (draft && changed) return { ...none, changed };
+  if (draft && wasDelivered && order.status !== OrderStatus.DELIVERED) return none;
   // Reopen leaves it Pending, which the customer may cancel; a Confirmed sale they could not
-  if (plan.fromStatus === OrderStatus.CONFIRMED && order.status === OrderStatus.PENDING)
+  if (!changed && plan.fromStatus === OrderStatus.CONFIRMED && order.status === OrderStatus.PENDING)
     await db.order.updateMany({
       where: { id: orderId, status: OrderStatus.PENDING },
       data: { status: OrderStatus.CONFIRMED },
@@ -488,6 +523,7 @@ async function finish(
 }
 
 async function linesChanged(db: any, orderId: string, plan: Plan): Promise<boolean> {
+  if (!plan.exact && plan.untouched) return false;
   const order = await db.order.findUnique({ where: { id: orderId }, select: { total: true } });
   if (plan.total != null && Number(order.total) !== plan.total) return true;
   const lines: any[] = await db.orderItem.findMany({
