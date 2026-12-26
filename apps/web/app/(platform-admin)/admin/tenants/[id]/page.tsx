@@ -10,7 +10,14 @@ import {
   type ManualActivationResult,
 } from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
-import { activationErrorText } from "@/lib/activation-error-copy";
+import {
+  activationErrorText,
+  coversLine,
+  handPaymentLabel,
+  lastPaymentChangedCopy,
+  monthDay,
+  type HandPayment,
+} from "@/lib/activation-error-copy";
 import { setTenantCookie } from "@/lib/tenant-cookie";
 import { setImpersonation } from "@/lib/impersonation";
 import { AdminTabs } from "../../../_components/AdminTabs";
@@ -656,6 +663,19 @@ function BillingTab({
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   // W-2917: while Ask to Pay works, the hand-copied payment link isn't offered beside it.
   const [canAsk, setCanAsk] = React.useState(true);
+  // W-3061: the last payment this page opened with, so one recorded since (here or elsewhere) is not recorded twice.
+  const [openedWith, setOpenedWith] = React.useState<string | null>();
+  const readPricing = React.useCallback((p: TenantPricingResponse | null) => {
+    setPricing(p);
+    setOpenedWith((id) => (id === undefined ? p?.handPayments?.lastPaymentId : id));
+  }, []);
+  const hand = pricing?.handPayments;
+  // the payment the tick names stays the one that was ticked, also when the page reads a newer one
+  const [ticked, setTicked] = React.useState<HandPayment | null>(null);
+  const replaceable = ticked ?? hand?.last;
+  const covers = hand?.covers[manualForm.billingPeriodDays];
+  const covered = !ticked ? covers?.add : ticked.id === hand?.last?.id && covers?.replace;
+  const [again, setAgain] = React.useState<string | null>();
   const afterPlan = manualForm.plan ?? currentPlan;
   const kept = afterPlan === currentPlan;
   const afterList = planOptions.monthlyPrices[afterPlan];
@@ -722,10 +742,12 @@ function BillingTab({
     }
   };
 
-  const handleManualActivation = async (e: React.FormEvent) => {
+  /** `another`: "Record another one" names the payment that was already there, so this one is not taken for it. */
+  const handleManualActivation = async (e: React.SyntheticEvent, another?: string | null) => {
     e.preventDefault();
     setActivating(true);
     setMsg(null);
+    setAgain(null);
     setActivationAddons(null);
     try {
       const res = await superAdminClient.post(
@@ -737,9 +759,11 @@ function BillingTab({
           paymentRef: manualForm.paymentRef || undefined,
           billingPeriodDays: manualForm.billingPeriodDays,
           notes: manualForm.notes || undefined,
+          lastPaymentId: another ?? ticked?.id ?? openedWith,
+          replaceLast: (!another && !!ticked) || undefined,
         },
       );
-      const { cardBillingEnded, repeated } = res.data as ManualActivationResult;
+      const { cardBillingEnded, repeated, ...result } = res.data as ManualActivationResult;
       const cardLine =
         cardBillingEnded === true
           ? "Payment recorded. Their card won't be charged. "
@@ -751,14 +775,22 @@ function BillingTab({
       setMsg({
         type: repeated ? "info" : "success",
         text: repeated
-          ? "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
+          ? result.recordedAt
+            ? `This payment was already recorded on ${monthDay(result.recordedAt)} (${manualForm.billingPeriodDays} days), so it wasn't recorded again.`
+            : "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
           : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
+      setAgain(result.lastPaymentId); // only a repeat answers with one
+      setTicked(null);
       setManualForm((f) => ({ ...f, plan: null })); // a pick belongs to the payment it was made for
       onRefreshTenant();
     } catch (err: unknown) {
       setMsg({ type: "error", text: activationErrorText(err) });
+      if (lastPaymentChangedCopy(err)) {
+        setTicked(null);
+        onRefreshTenant();
+      }
     } finally {
       setActivating(false);
     }
@@ -937,6 +969,16 @@ function BillingTab({
             }`}
           >
             {msg.text}
+            {again && (
+              <button
+                type="button"
+                onClick={(e) => handleManualActivation(e, again)}
+                disabled={activating}
+                className="ml-2 font-semibold underline underline-offset-2"
+              >
+                Record another one
+              </button>
+            )}
           </div>
         )}
         {msg?.type === "success" && <ActivationAddonChecklist addons={activationAddons} />}
@@ -1036,7 +1078,20 @@ function BillingTab({
             />
           </div>
 
+          {replaceable && (
+            <label className="flex items-start gap-2 text-sm text-slate-300 sm:col-span-full">
+              <input
+                type="checkbox"
+                checked={!!ticked}
+                onChange={(e) => setTicked(e.target.checked ? replaceable : null)}
+                className="mt-0.5"
+              />
+              <span>This replaces {handPaymentLabel(replaceable)}</span>
+            </label>
+          )}
+
           <p id="after-payment" className="text-sm text-slate-300 sm:col-span-full">
+            {hand?.refused ? `${hand.refused} ` : covered && coversLine(covered)}
             {afterPayment}
           </p>
 
@@ -1076,7 +1131,7 @@ function BillingTab({
       <TenantPricingCard
         tenantId={tenant.id}
         readAgainOn={tenant}
-        onPricing={setPricing}
+        onPricing={readPricing}
         // where this plan has no list price the server keeps any price on it, so no other plan is offered
         plans={
           planOptions.monthlyPrices[currentPlan] == null

@@ -12,6 +12,7 @@ import {
   Cycle,
 } from "./billing-math";
 import { addonCatalogInvalidException } from "./addon-catalog-invalid";
+import { spanFactor } from "./catchup-plan";
 import { isAddonIncludedAtPlan, resolveIncludedAtPlan } from "./plan-catalog.constants";
 import { addonSkuFor } from "./plan-version-pin";
 
@@ -168,13 +169,7 @@ export class ProrationService {
     // rate by ~365 days would ~12× undercharge annual-plan tenants.
     let windowStart: Date;
     let windowEnd: Date;
-    if (
-      sub?.cycle === "MONTHLY" &&
-      sub.periodStart &&
-      sub.periodEnd &&
-      sub.periodStart <= now &&
-      now < sub.periodEnd
-    ) {
+    if (sub?.cycle === "MONTHLY" && sub.periodStart && sub.periodEnd && now < sub.periodEnd) {
       windowStart = sub.periodStart;
       windowEnd = sub.periodEnd;
     } else {
@@ -195,7 +190,10 @@ export class ProrationService {
       sku: priced.sku,
       name: priced.name,
       monthly: roundMoney(monthly),
-      proratedToday: prorateDaily(windowCharge, msRemaining / MS_PER_DAY, msInWindow / MS_PER_DAY),
+      proratedToday: roundMoney(
+        daysBeforeStart(monthly, now, windowStart) +
+          prorateDaily(windowCharge, msRemaining / MS_PER_DAY, msInWindow / MS_PER_DAY),
+      ),
       daysRemaining: Math.round(msRemaining / MS_PER_DAY),
       daysInCycle: termDaysBetween(windowStart, windowEnd),
       effectiveAt: now.toISOString(),
@@ -218,11 +216,12 @@ export class ProrationService {
     if (sub.cycle === "ANNUAL" && sub.periodStart && sub.periodEnd) {
       const aIn = sub.periodEnd.getTime() - sub.periodStart.getTime();
       const aRem = Math.max(0, Math.min(aIn, sub.periodEnd.getTime() - now.getTime()));
-      return aIn > 0 ? roundMoney((annualPrice(monthlyDelta) * aRem) / aIn) : 0;
+      const before = daysBeforeStart(monthlyDelta, now, sub.periodStart);
+      return aIn > 0 ? roundMoney(before + (annualPrice(monthlyDelta) * aRem) / aIn) : 0;
     }
     let start: Date;
     let end: Date;
-    if (sub.periodStart && sub.periodEnd && sub.periodStart <= now && now < sub.periodEnd) {
+    if (sub.periodStart && sub.periodEnd && now < sub.periodEnd) {
       start = sub.periodStart;
       end = sub.periodEnd;
     } else {
@@ -232,6 +231,14 @@ export class ProrationService {
     const msIn = end.getTime() - start.getTime();
     const msRem = Math.max(0, Math.min(msIn, end.getTime() - now.getTime()));
     // A 90/180-day manual row (cycle MONTHLY since B863) covers 3/6 monthly charges (SA-383).
-    return msIn > 0 ? roundMoney((monthlyDelta * periodMonths(start, end) * msRem) / msIn) : 0;
+    const before = daysBeforeStart(monthlyDelta, now, start);
+    return msIn > 0
+      ? roundMoney(before + (monthlyDelta * periodMonths(start, end) * msRem) / msIn)
+      : 0;
   }
+}
+
+/** W-3061: a payment recorded early starts later. The days until then are paid too, at `monthly`, by the day. 0 once begun. */
+function daysBeforeStart(monthly: number, now: Date, start: Date): number {
+  return spanFactor(now, start).reduce((s, g) => s + prorateDaily(monthly, g.days, g.monthDays), 0);
 }

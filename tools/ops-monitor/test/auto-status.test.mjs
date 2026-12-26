@@ -1,4 +1,5 @@
 // auto-status: statuses written from polled PR + deploy facts. planAutoStatus is pure; runAutoStatus is the IO shell.
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

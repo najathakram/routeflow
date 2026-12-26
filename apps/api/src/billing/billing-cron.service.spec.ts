@@ -2215,7 +2215,10 @@ describe("SA-744r2: rollCycles == windowsFor (start AND end)", () => {
       return seed / 4294967296;
     };
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findMany: async () => [], findFirst: async () => null } },
+      {
+        auditLog: { findMany: async () => [] },
+        rfInvoice: { findMany: async () => [], findFirst: async () => null },
+      },
       {},
       {},
     ) as RfInvoiceIssuerService;

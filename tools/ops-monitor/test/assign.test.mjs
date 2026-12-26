@@ -3,6 +3,7 @@
 // it. `rf assign <id> --to <member>` puts the item at the top of that member's `rf next` and in their
 // inbox; `rf inbox --wait` polls the specs repo and EXITS when something arrives, so an idle agent
 // running it in the background wakes up.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";

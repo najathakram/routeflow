@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   API_ERROR_CODES,
@@ -108,6 +108,7 @@ export function IssuedEditReview({
   soldAs = [],
   onStock,
   hideBalance,
+  dates,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -152,6 +153,8 @@ export function IssuedEditReview({
   onStock?: (rows: Array<{ productId: string; pieces: number }>) => void;
   /** W-2593: the dry run can't count a picked credit memo, so no balance is promised. */
   hideBalance?: boolean;
+  /** W-3148: label and "old → new" for each date this save moves. */
+  dates?: string[][];
 }) {
   const mirror = orderNumber !== undefined;
   // W-2705: held from Save until it fails, so the saved invoice read before the page leaves can't rewrite the list.
@@ -507,6 +510,12 @@ export function IssuedEditReview({
               <dd>{fmt(preview.balanceAfter)}</dd>
             </>
           )}
+          {dates?.map(([label, moved]) => (
+            <Fragment key={label}>
+              <dt>{label}</dt>
+              <dd>{moved}</dd>
+            </Fragment>
+          ))}
           <dt>Status</dt>
           <dd>
             {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??

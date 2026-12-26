@@ -41,6 +41,16 @@ export class ActivateSubscriptionDto {
   @Min(1)
   billingPeriodDays!: number;
 
+  /** The last payment the page showed, null when there was none (W-3061). Left out by a page from before that. */
+  @IsOptional()
+  @IsString()
+  lastPaymentId?: string | null;
+
+  /** The tick box: this payment takes the place of `lastPaymentId`. */
+  @IsOptional()
+  @IsBoolean()
+  replaceLast?: boolean;
+
   @IsOptional()
   @IsString()
   notes?: string;

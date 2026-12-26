@@ -40,6 +40,20 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       "invoice.revised",
       "invoice",
       {
+        before: { issueDate: "2026-12-10T00:00:00.000Z", dueDate: "2026-12-25T00:00:00.000Z" },
+        after: { issueDate: "2026-12-05T00:00:00.000Z", dueDate: "2026-12-20T00:00:00.000Z" },
+      },
+      {
+        label: "Invoice changed",
+        before: { issueDate: "2026-12-10T00:00:00.000Z", dueDate: "2026-12-25T00:00:00.000Z" },
+        after: { issueDate: "2026-12-05T00:00:00.000Z", dueDate: "2026-12-20T00:00:00.000Z" },
+        refs: [],
+      },
+    ],
+    [
+      "invoice.revised",
+      "invoice",
+      {
         invoiceId: "e1",
         actor: "u1",
         orderId: "o1",

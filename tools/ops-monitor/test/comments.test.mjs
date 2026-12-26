@@ -1,6 +1,7 @@
 // Team board, part 1: threaded comments with mentions, the inbox, and "N new comments for you" in
 // the brief and the per-prompt hook. Members on other computers and other Claude accounts cannot
 // message a session, so a comment on the item is the only channel.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

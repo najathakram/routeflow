@@ -12,8 +12,8 @@ interface DatePreset {
 interface ReportToolbarProps {
   from: string;
   to: string;
-  onFromChange: (val: string) => void;
-  onToChange: (val: string) => void;
+  /** Only the date that changed, or both at once from a period button. */
+  onChange: (range: { from?: string; to?: string }) => void;
   onExportCSV?: () => void;
   onPrint?: () => void;
   children?: React.ReactNode; // Additional filters
@@ -44,8 +44,7 @@ function getPresets(): DatePreset[] {
 export function ReportToolbar({
   from,
   to,
-  onFromChange,
-  onToChange,
+  onChange,
   onExportCSV,
   onPrint,
   children,
@@ -59,10 +58,7 @@ export function ReportToolbar({
         {presets.map((p) => (
           <button
             key={p.label}
-            onClick={() => {
-              onFromChange(p.from);
-              onToChange(p.to);
-            }}
+            onClick={() => onChange({ from: p.from, to: p.to })}
             className={`rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
               from === p.from && to === p.to
                 ? "bg-brand-500 text-white"
@@ -79,14 +75,14 @@ export function ReportToolbar({
         <input
           type="date"
           value={from}
-          onChange={(e) => onFromChange(e.target.value)}
+          onChange={(e) => onChange({ from: e.target.value })}
           className="h-9 w-32 rounded border border-surface-border bg-white px-2 text-sm text-navy focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
         />
         <span className="text-sm text-navy/70">to</span>
         <input
           type="date"
           value={to}
-          onChange={(e) => onToChange(e.target.value)}
+          onChange={(e) => onChange({ to: e.target.value })}
           className="h-9 w-32 rounded border border-surface-border bg-white px-2 text-sm text-navy focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
         />
       </div>
