@@ -108,8 +108,6 @@ export const REMINDER_INVOICE_INCLUDE = {
       product: {
         select: { baseUnitLabel: true, unit: true, unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT },
       },
-      // W-3270: names the levy charge in the email's totals, as on the PDF
-      trackedCategory: { select: { id: true, name: true, taxType: true } },
     },
   },
   // F03/R8: CONFIRMED (PAID) payments only — feeds totalPaid/balanceDue below.

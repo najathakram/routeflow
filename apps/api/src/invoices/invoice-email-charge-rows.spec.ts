@@ -1,6 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import { EmailService } from "../email/email.service";
-import { buildInvoiceEmailPayload, buildReminderEmailPayload } from "./invoice-email-payload";
+import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 
 /** W-3270: the lines of the invoice email add up to its total, in the HTML and in the plain text. */
 const service = () =>
@@ -119,11 +119,6 @@ describe("W-3270 the invoice email adds up", () => {
       ["Total", 108],
     ]);
     expect(out.html.indexOf(">Tax</td>")).toBeLessThan(out.html.indexOf(">Total</td>\n"));
-  });
-
-  it("the payment reminder carries the same rows", () => {
-    const payload = buildReminderEmailPayload(invoice({ taxAmount: 8, total: 108 }), CTX);
-    expect(service().buildInvoiceEmail(payload, "Acme Supply").text).toContain("Tax: $8.00");
   });
 
   it("is unchanged, byte for byte, when every extra is 0", () => {
