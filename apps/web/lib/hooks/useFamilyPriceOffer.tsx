@@ -133,15 +133,15 @@ export function useFamilyPriceOffer<T>({
   /** Focus the scan field: after a moment, or `now` to receive the key being pressed. */
   toScan?: (now?: boolean) => void;
 }) {
+  const afterPress = useAfterPress();
+  const tappedAt = React.useRef(0);
+  const tooSoon = () => Date.now() - tappedAt.current < TAP_GUARD_MS;
   const [anchor, setAnchor] = React.useState<Anchor | null>(null);
   const [editing, setEditing] = React.useState(false);
   const [done, setDone] = React.useState<Done<T> | null>(null);
   const [changed, setChanged] = React.useState(false);
   // Keys the offer (seq + 1) and its Undo (seq), so a tap and an Undo keep the element with the cursor.
   const [seq, setSeq] = React.useState(0);
-  const afterPress = useAfterPress();
-  const tappedAt = React.useRef(0);
-  const tooSoon = () => Date.now() - tappedAt.current < TAP_GUARD_MS;
 
   const forget = () => {
     setEditing(false);
