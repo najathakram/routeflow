@@ -709,6 +709,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         prisma as any,
         stripe as any,
         {
+          scheduledPrice: jest.fn(async () => null),
           resolveTenantPricing: async () => ({
             planKey: "GROWTH",
             monthly: 249,
@@ -724,6 +725,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
     /** Presses Create link and returns the body Stripe was asked to open. */
     const pressCreateLink = async (id: string) => {
       Object.assign((harness.billing as any).pricing, {
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: async () => ({
           planKey: "GROWTH",
           planName: "Growth",

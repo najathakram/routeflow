@@ -99,6 +99,8 @@ export class BulkAgentAssignmentDto {
 export class CloseAgentAssignmentDto {
   @IsUUID() customerId: string;
   @IsOptional() @IsDateString() effectiveTo?: string;
+  /** The row the page shows; End is refused when another one is open by then. */
+  @IsOptional() @IsUUID() assignmentId?: string;
 }
 
 export class ListCommissionAccrualsDto {
@@ -183,8 +185,12 @@ export class SalesAgentsController {
   }
 
   @Post(":id/rates")
-  addRate(@Param("id") id: string, @Body() dto: AddSalesAgentRateDto) {
-    return this.salesAgentsService.addRate(id, dto);
+  addRate(
+    @Param("id") id: string,
+    @Body() dto: AddSalesAgentRateDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.salesAgentsService.addRate(id, dto, user);
   }
 
   @Delete(":id/rates/:rateId")
@@ -193,18 +199,30 @@ export class SalesAgentsController {
   }
 
   @Post(":id/customer-rates")
-  addCustomerRate(@Param("id") id: string, @Body() dto: AddCustomerCommissionRateDto) {
-    return this.salesAgentsService.addCustomerRate(id, dto);
+  addCustomerRate(
+    @Param("id") id: string,
+    @Body() dto: AddCustomerCommissionRateDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.salesAgentsService.addCustomerRate(id, dto, user);
   }
 
   @Post(":id/assignments")
-  addAssignment(@Param("id") id: string, @Body() dto: AddAgentAssignmentDto) {
-    return this.salesAgentsService.addAssignment(id, dto);
+  addAssignment(
+    @Param("id") id: string,
+    @Body() dto: AddAgentAssignmentDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.salesAgentsService.addAssignment(id, dto, user);
   }
 
   @Post(":id/assignments/bulk")
-  addAssignmentsBulk(@Param("id") id: string, @Body() dto: BulkAgentAssignmentDto) {
-    return this.salesAgentsService.addAssignmentsBulk(id, dto);
+  addAssignmentsBulk(
+    @Param("id") id: string,
+    @Body() dto: BulkAgentAssignmentDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.salesAgentsService.addAssignmentsBulk(id, dto, user);
   }
 
   @Get(":id/accruals")

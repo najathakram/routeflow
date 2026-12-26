@@ -46,7 +46,9 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
+ * - W-2963: a page holding a customer price line reads those customers' names once more.
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
+ * - W-3030: a customer's History returns registered actions only (its other stored rows are evidence, not History).
  */
 export type AuditReadDb = Pick<
   PrismaService,
@@ -203,6 +205,8 @@ const PAYMENT_LINE = "payment.recorded";
 const PAYMENT_HEADS = [PAYMENT_LINE, "payment.recorded-by-support"];
 /** A later invoice of a split payment: its invoice's History shows it, the feed leaves it out. */
 const PAYMENT_PARTS = ["payment.recorded-part", "payment.recorded-by-support-part"];
+/** W-2963: rows of a many-line price save; the save's one line stands for them in the feed. */
+const PRICE_PARTS = ["product.price-changed-part", "product.customer-price-changed-part"];
 /** A split's rows are written in one request, so within minutes of its first. */
 const SPLIT_WINDOW_MS = 10 * 60_000;
 const splitEnd = (at: string) => new Date(Date.parse(at) + SPLIT_WINDOW_MS).toISOString();
@@ -257,6 +261,10 @@ async function groupTotals(
     }),
   );
 }
+
+/** A line that may ref the customer whose price moved: its own action, its tier, or a price table row. */
+const isCustomerPrice = (l: Line) =>
+  /^(product\.(customer-price-changed|prices-)|customer\.price-tier-)/.test(l.entry.action);
 
 const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
 
@@ -416,7 +424,11 @@ export async function readAuditHistory(
 
   if (scope.entity) {
     const { type, id } = scope.entity;
-    await audit({ entityType: type, entityId: id, ...NOT_INTERCEPTOR });
+    await audit({
+      entityType: type,
+      entityId: id,
+      ...(type === "Customer" ? { action: { in: auditReadableActions() } } : NOT_INTERCEPTOR),
+    });
     if (type === "invoice") {
       const children = await db.invoicePayment.findMany({
         where: { tenantId, invoiceId: id },
@@ -468,7 +480,11 @@ export async function readAuditHistory(
     }
   } else {
     await audit({
-      action: { in: auditReadableActions(scope.area).filter((a) => !PAYMENT_PARTS.includes(a)) },
+      action: {
+        in: auditReadableActions(scope.area).filter(
+          (a) => !PAYMENT_PARTS.includes(a) && !PRICE_PARTS.includes(a),
+        ),
+      },
       createdAt: window!,
       ...(scope.actorId ? { userId: scope.actorId } : {}),
     });
@@ -499,8 +515,17 @@ export async function readAuditHistory(
   );
   const moves = await customerMoves(db, tenantId, page);
   const totals = scope.entity ? new Map() : await groupTotals(db, tenantId, page);
+  // W-2963: a customer price line names its customer at read time (the row stores the id only).
+  const priced = await customerNames(
+    db,
+    tenantId,
+    page.filter(isCustomerPrice).flatMap((l) => l.entry.refs.map((r) => r.id)),
+  );
   const entries: AuditHistoryEntry[] = page.map((l) => ({
     ...l.entry,
+    ...(isCustomerPrice(l)
+      ? { refs: l.entry.refs.map((r) => ({ ...r, label: priced.get(r.id) ?? undefined })) }
+      : {}),
     ...(totals.has(l.entry.id)
       ? { after: { ...l.entry.after, amount: totals.get(l.entry.id) } }
       : {}),

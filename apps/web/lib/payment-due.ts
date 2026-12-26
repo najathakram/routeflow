@@ -74,6 +74,11 @@ function amountLabel(cents: number): string | null {
   return formatMoney(fromCents(cents));
 }
 
+const thenLine = (cents: number | undefined) => {
+  const monthly = cents == null ? null : amountLabel(cents);
+  return monthly ? ` Then ${monthly} on the 1st of each month.` : "";
+};
+
 /** The payment-due banner's copy; null when nothing is payable. */
 export function paymentDueCopy(
   due: PaymentDueView | null | undefined,
@@ -87,7 +92,7 @@ export function paymentDueCopy(
   return {
     kind: due.pastDue ? "past-due" : "due",
     title: due.pastDue ? "Your payment is past due." : "Your payment is due.",
-    body: `Pay ${amount} for your ${period} to keep using RouteFlow.`,
+    body: `Pay ${amount} for your ${period} to keep using RouteFlow.${thenLine(due.thenMonthlyCents)}`,
     primary: admin ? { label: "Pay now", intent: "pay" } : null,
     secondary: VIEW_BILLING,
     note: admin ? null : "Ask your account admin to pay.",

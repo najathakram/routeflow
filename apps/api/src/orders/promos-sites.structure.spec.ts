@@ -52,9 +52,9 @@ const REGISTRY: Record<string, Array<{ arg: string; settledBy: string }>> = {
   ],
   "orders/buyer-replace-keep.ts": [
     {
-      arg: "a.bogoPromos ?? []",
+      arg: "(a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? []",
       settledBy:
-        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail",
+        "B1036 driver replace-all kept line (same rescale as the diff qty edit) -> settleSplitFreeUnits at the updateOrderItems tail; W-3100 a customer's repacked line: worked out in its own pack, never shared with the product's other lines",
     },
   ],
   "orders/product-free-units.ts": [

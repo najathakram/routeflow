@@ -26,6 +26,7 @@ export const AUDIT_AREA_VALUES = [
   "SUPPLIER_BILLS",
   "COST",
   "STOCK",
+  "PRICES",
   "PEOPLE",
   "SETTINGS",
 ] as const satisfies readonly AuditArea[]; // compile-time half of the parity pin
@@ -48,6 +49,8 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "SurfaceLayout",
   "stock-count",
   "route-stop",
+  "Customer",
+  "SalesAgent",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
 
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
@@ -111,6 +114,7 @@ function area<const R extends readonly Row[]>(
 
 const FINANCE = { group: "FINANCE" } as const;
 const CATALOG = { group: "CATALOG" } as const;
+const CUSTOMERS = { group: "CUSTOMERS" } as const;
 const TENANT_ADMIN = { role: "TENANT_ADMIN" } as const;
 const RESERVED = { status: "reserved" } as const;
 
@@ -188,6 +192,18 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // W-2963 (products/price-audit.ts). A `-part` row is in the product's History, never in Activity.
+  ...area("PRICES", "Product", CATALOG, [
+    ["product.price-changed", "none", "Price changed"],
+    ["product.price-changed-part", "none", "Price changed"],
+    ["products.prices-changed", "none", "Prices changed"], // one save that moved many products
+    ["product.customer-price-changed", "none", "Customer price changed"],
+    ["product.customer-price-changed-part", "none", "Customer price changed"],
+  ]),
+  // W-3030: a customer's general price tier; whoever may open the customer reads it there (owner, 2026-12-25).
+  ...area("PRICES", "Customer", CUSTOMERS, [
+    ["customer.price-tier-changed", "none", "Price tier changed"],
+  ]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
   ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
   // Row 562 S2b: a stock reset is a marked count session; the started row is its marker (inventory/stock-reset-marker.ts).
@@ -205,6 +221,11 @@ export const AUDIT_EVENT_REGISTRY = {
     ["user.driver-permit-changed", "none", "Driving permission changed"],
     ["user.unlocked", "none", "Account unlocked"],
     ["user.password-reset", "none", "Password reset"],
+  ]),
+  // W-3037: a same-day agent or percentage change. Never on "Customer": its History is open without commission access.
+  ...area("PEOPLE", "SalesAgent", TENANT_ADMIN, [
+    ["sales-agent.customer-moved", "none", "Sales agent changed"],
+    ["sales-agent.rate-changed", "none", "Commission rate changed"],
   ]),
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
