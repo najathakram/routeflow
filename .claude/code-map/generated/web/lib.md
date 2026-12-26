@@ -213,7 +213,7 @@
 - `apps/web/lib/plan-gate-lock.ts`: `setRouteLocked(pathname, locked)`, `isRouteLocked(pathname)`
 - `apps/web/lib/plan-gate.ts`: `type PlanGateState`, `interface PlanGateUpgrade`, `interface PlanGateBody`, `parsePlanGate(err)`
 - `apps/web/lib/plan-gated-nav.ts`: `PLAN_GATED_NAV`, `type PlanFlagState`, `planFlagVisible(s)`, `arAgingLink(reports, from)`, `matchPlanGatedRoute(pathname)`, `MODE_GATED_NAV`, `modeGatedVisible(href, modes)`
-- `apps/web/lib/plan-money.ts`: `planMoney(n)`, `planPriceLabel(sub)`
+- `apps/web/lib/plan-money.ts`: `planMoney(n)`, `ownPriceOf(sub)`, `planPriceLabel(sub)`
 - `apps/web/lib/plural.ts`: `countNoun(count, singular, plural)`
 - `apps/web/lib/po-bill-refusal.ts`: `interface PoRefusalViolation`, `interface PoBillRefusal`, `getPoBillRefusal(err)`
 - `apps/web/lib/po-prefill.ts`: `interface PoPrefillRow`, `interface PoForPrefill`, `interface PoBillPrefill`, `prefillBillFromPO(po)`, `billItemFromRow(row)`
