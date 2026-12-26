@@ -269,8 +269,10 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
+- `apps/web/app/(dashboard)/invoices/new/use-after-press.ts`: `useAfterPress()`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
+- `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
@@ -664,5 +666,3 @@
 - `apps/web/app/(dashboard)/settings/billing/end-trial-toast.ts`: `endTrialToast(result)`
 - `apps/web/app/(dashboard)/settings/billing/page.tsx`: `type EnableAddonError`, `BillingSettingsPage()`
 - `apps/web/app/(dashboard)/settings/import/page.tsx`: `SettingsImportPage()`
-- `apps/web/app/(dashboard)/settings/layout.tsx`: `SettingsLayout({…})`
-- `apps/web/app/(dashboard)/settings/migration/page.tsx`: `MigrationHubPage()`
