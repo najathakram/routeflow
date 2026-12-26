@@ -111,8 +111,9 @@ function world(invoiceNumber: string | null, secondRow = false) {
     if (!bill) throw new NotFoundException("Bill not found");
     if (bill.status === "VOID")
       throw new ConflictException({ code: "BILL_VOID", message: "This bill is void." });
-    if (bill.status === "RECEIVED") throw new ConflictException("Bill already received");
+    if (bill.receivedDate) throw new ConflictException("Bill already received");
     bill.status = "RECEIVED";
+    bill.receivedDate = new Date();
     stock.push(id);
     return bill;
   });
@@ -189,6 +190,25 @@ describe.each([
       w.remove("bill1", how);
       await w.post();
       oneBill(w);
+    },
+  );
+
+  it.each([
+    ["recorded its bill", false],
+    ["lost the answer", true],
+  ])(
+    "the row %s, which was then paid but never received: its stock is booked",
+    async (_n, lost) => {
+      const w = world(number);
+      if (lost) await w.loseTheAnswer();
+      else {
+        w.receive.mockRejectedValueOnce(new Error("db down"));
+        await expect(w.post()).rejects.toThrow("db down");
+      }
+      w.bills[0].status = "PAID";
+      await w.post();
+      oneBill(w);
+      expect(w.bills).toHaveLength(1);
     },
   );
 

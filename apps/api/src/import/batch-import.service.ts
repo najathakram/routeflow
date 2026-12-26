@@ -568,7 +568,7 @@ export class BatchImportService {
       const ownBill = item.vendorBillId
         ? await this.prisma.forTenant().vendorBill.findFirst({
             where: { id: item.vendorBillId, status: { not: "VOID" } },
-            select: { id: true, status: true },
+            select: { id: true, receivedDate: true },
           })
         : null;
       try {
@@ -589,9 +589,10 @@ export class BatchImportService {
                 `batch-item:${item.id}:${item.vendorBillId ?? ""}`,
                 payload.notDuplicateOf ?? [],
               )
-        ) as { id: string; status?: string; replayed?: boolean };
+        ) as { id: string; receivedDate?: Date | null; replayed?: boolean };
         billId = bill.id;
-        if (bill.replayed) existing = { billId, resumable: bill.status === "DRAFT" };
+        // By the received date: a payment takes a bill out of DRAFT before its stock is in (W-3087).
+        if (bill.replayed) existing = { billId, resumable: !bill.receivedDate };
         await this.prisma.forTenant().importQueueItem.update({
           where: { id: item.id },
           data: { vendorBillId: billId },
