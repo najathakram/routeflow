@@ -18,7 +18,6 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
-import { recorderOf } from "../payment-row-writer";
 import { recordPackChange } from "../../products/pack-history";
 import {
   BadRequestException,
