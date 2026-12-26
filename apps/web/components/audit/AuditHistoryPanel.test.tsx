@@ -101,6 +101,36 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(screen.queryByText(/Acme Deli/)).toBeNull();
   });
 
+  it("W-3037 an agent change and a rate change say who, and old to new", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          id: "moved",
+          action: "sales-agent.customer-moved",
+          label: "Sales agent changed",
+          area: "PEOPLE",
+          before: { agent: "Ann" },
+          after: { agent: "Ben" },
+          refs: [{ type: "Customer", id: "c-1", label: "Acme Deli" }],
+        }),
+        entry({
+          id: "rate",
+          action: "sales-agent.rate-changed",
+          label: "Commission rate changed",
+          area: "PEOPLE",
+          before: { ratePct: 10 },
+          after: { ratePct: 5 },
+          refs: [{ type: "SalesAgent", id: "a-1", label: "Ann" }],
+        }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Sales agent: Ann → Ben")).toBeInTheDocument();
+    expect(screen.getByText("Customer: Acme Deli")).toBeInTheDocument();
+    expect(screen.getByText("Commission rate: 10% → 5%")).toBeInTheDocument();
+    expect(screen.getByText("Agent: Ann")).toBeInTheDocument();
+  });
+
   it("T37c error: a message and Retry; Retry asks again and shows the entries", async () => {
     mockGet
       .mockRejectedValueOnce({ response: { status: 500 } })
