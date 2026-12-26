@@ -4,6 +4,7 @@
  */
 import type { PaymentDueView, SelfPayView, SubscriptionView } from "@routeflow/types";
 import {
+  addsCardInTrial,
   ASK_ADMIN_TO_PAY,
   isTrialEndedView,
   payNowOffer,
@@ -158,4 +159,9 @@ describe("W1.5 checkoutShownOf copies the shown fields verbatim (fix 1 S3: the l
       checkoutLines: [],
     });
   });
+});
+
+it("W-3011: an ended trial never offers the trial's card step, whatever a fresher read says", () => {
+  const selfPay = { eligible: true, reason: "trial_expired", chargesToday: 0 };
+  expect(addsCardInTrial({ selfPay } as never)).toBe(false);
 });

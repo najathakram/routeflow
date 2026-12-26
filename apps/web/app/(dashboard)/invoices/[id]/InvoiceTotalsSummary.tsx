@@ -131,7 +131,12 @@ export function InvoiceTotalsSummary({
       </div>
       {/* SA-1197: the customer's open balance, smaller and neutral so Balance due stays the one big figure. */}
       <InvoiceAccountRows
-        rows={accountBlock}
+        // W-2859: a draft's figure already counts this invoice; the label says so, the amount is the server's
+        rows={accountBlock.map((r) =>
+          isDraft && (r.kind === "openBalance" || r.kind === "openBalanceOn")
+            ? { ...r, label: "Open balance with this invoice" }
+            : r,
+        )}
         figure={(row, node) =>
           TAPS.has(row.kind) ? (
             // A DRAFT's block is a forecast the statement does not hold yet (C15): plain, never a tap to other cents.

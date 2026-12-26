@@ -11,7 +11,10 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
+  Optional,
 } from "@nestjs/common";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import {
   billHasPoChargesMessage,
@@ -114,6 +117,16 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { paidInstantOf } from "../common/paid-instant";
 import { advisoryXactLock } from "../common/db-locks";
 import { loadPoReconciliation } from "./po-reconciliation";
+
+type SameLinesBill = {
+  billId: string;
+  number: string;
+  date: Date | null;
+  total: number;
+  supplierId: string | null;
+};
+
+const SAME_LINES_TIMEOUT_MS = 2000;
 
 /** What clients render when a bill is blocked as a duplicate. */
 export interface VendorBillDuplicatePayload {
@@ -279,6 +292,7 @@ export class VendorBillsService {
     private readonly storage: StorageService,
     private readonly inventory: InventoryService,
     private readonly productAlias: ProductAliasService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   /**
@@ -558,7 +572,42 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  async create(dto: any, performedById?: string) {
+  async create(dto: any, performedById?: string, idempotencyKey?: string) {
+    const billInclude = {
+      supplier: { select: { id: true, name: true } },
+      items: {
+        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+      },
+      purchaseOrder: { select: { id: true, poNumber: true, status: true } },
+    };
+    // W-3004: a replay answers first, before any check the first try's own bill would trip.
+    const replay = createReplay({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "vendorBillCreate",
+      body: dto,
+      conflict: {
+        code: API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT,
+        idField: "savedBillId",
+        message:
+          "Your first try was saved as a supplier bill, so these changes were not saved. Open the saved bill to make them.",
+      },
+      gone: {
+        code: API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
+        message:
+          "The bill saved from your first try has since been deleted or voided. Start a new bill to enter it again.",
+      },
+      load: async (id) => {
+        const bill = await this.prisma
+          .forTenant()
+          .vendorBill.findUnique({ where: { id }, include: billInclude });
+        return bill && bill.status !== "VOID" ? bill : null;
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     // #2488: the literal calendar day, refused (400 naming the field) before any read or write.
     const dueDate = dto.dueDate ? calendarFieldStamp(dto.dueDate, "dueDate") : null;
     // supplierId is required when creating manually from the UI, but optional for import-created bills
@@ -671,6 +720,9 @@ export class VendorBillsService {
       // stay enterable. `checkDuplicate` still reports the fuzzy hit so a client
       // can warn before the operator commits.
       if (match?.matchedBy === "number") {
+        // A twin with this key may have saved it since `before()`: its bill is the answer.
+        const twin = await replay.before();
+        if (twin) return twin;
         const duplicate = await this.toDuplicatePayload(match);
         throw new ConflictException({
           code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
@@ -684,18 +736,10 @@ export class VendorBillsService {
       await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null);
     }
 
-    const billInclude = {
-      supplier: { select: { id: true, name: true } },
-      items: {
-        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-      },
-      purchaseOrder: { select: { id: true, poNumber: true, status: true } },
-    };
-
     // Wrapped in a transaction (not the plain forTenant() write this used to
     // be) so a fresh bill can auto-apply the supplier's available on-account
     // credit in the same atomic step — see applySupplierCreditToBill.
-    const saveBill = async (tx: Prisma.TransactionClient) => {
+    const writeBill = async (tx: Prisma.TransactionClient) => {
       // The linked PO is what MOVES STOCK (send → receive); the bill is money
       // only. Created/validated in this same transaction so the two documents
       // exist together or not at all.
@@ -774,6 +818,8 @@ export class VendorBillsService {
       if (!supplierId) return created;
       return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
     };
+    // The key commits with the bill, its PO, the scan claim and the credit draw.
+    const saveBill = (tx: Prisma.TransactionClient) => replay.inTx(tx, () => writeBill(tx));
     // W-2427: a bill linked to an existing PO locks that PO's row, so a held row is retried like the other PO writers
     // (3 attempts, the 15 s budget: Prisma's 5 s default equals the lock timeout). The body touches only `tx`, so a
     // re-run takes a fresh snapshot. A bill with no PO stays one attempt, as before.
@@ -789,7 +835,7 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return bill;
+    return "twin" in bill ? replay.replay(bill.twin) : bill;
   }
 
   /**
@@ -2720,7 +2766,7 @@ export class VendorBillsService {
             include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -3215,6 +3261,59 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
   }
 
   /**
+   * W-3070: per supplier, the newest bill posted from an EARLIER scan with this scan's lines, whose saved total is
+   * the paper's. For the scan window's warning only, so only the scan route asks (the batch import keeps nothing).
+   * Saving keeps its own lookup (`assertNoPostedLineMatch`). Rejects when it fails or runs out of time (the database
+   * ends a slow query); the route turns that into no warning.
+   */
+  async sameLinesBills(scanId: string | null): Promise<SameLinesBill[]> {
+    if (!scanId) return [];
+    return await this.prisma.tenantTransaction(
+      async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
+        const own = await tx.invoiceScan.findFirst({
+          where: { id: scanId },
+          select: { tenantId: true, lineFingerprint: true, total: true },
+        });
+        if (!own?.lineFingerprint || own.total === null) return [];
+        const bills = await tx.vendorBill.findMany({
+          where: {
+            status: { not: "VOID" },
+            totalOwed: own.total,
+            scans: {
+              some: {
+                // With the fingerprint, this reaches the (tenantId, lineFingerprint) index.
+                tenantId: own.tenantId,
+                id: { not: scanId },
+                status: "POSTED",
+                lineFingerprint: own.lineFingerprint,
+              },
+            },
+          },
+          select: {
+            id: true,
+            billNumber: true,
+            billDate: true,
+            totalOwed: true,
+            supplierId: true,
+          },
+          orderBy: { createdAt: "desc" },
+          distinct: ["supplierId"],
+        });
+        return bills.map((bill: any) => ({
+          billId: bill.id,
+          number: bill.billNumber,
+          date: bill.billDate,
+          total: roundMoney(Number(bill.totalOwed)),
+          supplierId: bill.supplierId,
+        }));
+      },
+      // No free connection within 2 s is the same answer: no warning.
+      { maxWait: SAME_LINES_TIMEOUT_MS },
+    );
+  }
+
+  /**
    * The stored payload for bytes already scanned, shaped exactly like a fresh
    * scan so existing clients see no difference beyond the extra `priorScan`
    * block. A read failure here is not worth failing on — the caller simply pays
@@ -3375,7 +3474,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       this.prisma.forTenant().invoiceScan.findMany({
         where,
         select: INVOICE_SCAN_LIST_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),
@@ -3404,6 +3503,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     id: string,
     dto: { amount: number; method: string; reference?: string; notes?: string },
     performedById?: string,
+    idempotencyKey?: string,
   ) {
     // F10-004: reject non-positive amounts. A negative/zero payment would reduce
     // totalPaid and could flip the bill's status, corrupting AP balances. The
@@ -3414,7 +3514,29 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         message: "Payment amount must be greater than zero.",
       });
     }
-    return this.prisma.tenantTransaction(async (tx) => {
+    const billInclude = {
+      supplier: { select: { id: true, name: true } },
+      payments: { orderBy: { createdAt: "desc" as const } },
+      items: {
+        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+      },
+    };
+    // W-3005: the saved id is the payment's, so a payment since moved off the bill answers 410.
+    const replay = createReplay({
+      ...this.paymentReplay(idempotencyKey),
+      scope: "vendorBillPayment",
+      body: { billId: id, ...dto },
+      load: async (paymentId) => {
+        const bill = await this.prisma.forTenant().vendorBill.findFirst({
+          where: { payments: { some: { id: paymentId } } },
+          include: billInclude,
+        });
+        return bill;
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+    const write = async (tx: any) => {
       // B285: lock the bill BEFORE reading its payments — two concurrent payments both read the
       // same alreadyPaid, both passed the remaining-balance check, and one overwrote totalPaid;
       // a void racing a payment un-voided the bill. Everything below reads fresh under the lock.
@@ -3461,13 +3583,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       const updated = await tx.vendorBill.update({
         where: { id },
         data: { totalPaid: newPaid, status: newStatus as any },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          payments: { orderBy: { createdAt: "desc" } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
-        },
+        include: billInclude,
       });
       // W-1504 R8: `bill` was read under the row lock above.
       await auditBillEvent(tx, {
@@ -3479,8 +3595,30 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         after: updated,
         refs: [{ type: "BillPayment", id: payment.id }],
       });
-      return updated;
-    });
+      return { id: payment.id, updated };
+    };
+    const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
+    return "twin" in done ? replay.replay(done.twin) : done.updated;
+  }
+
+  /** W-3005: what both supplier-payment routes answer to a repeated Idempotency-Key. */
+  private paymentReplay(key?: string) {
+    return {
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      conflict: {
+        code: API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
+        idField: "savedPaymentId",
+        message:
+          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment before you record another.",
+      },
+      gone: {
+        code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
+        message:
+          "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
+      },
+    };
   }
 
   /**
@@ -3630,7 +3768,11 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
    * allocations summing past `totalAmount`, throws and rolls back the whole
    * group — nothing is half-written.
    */
-  async recordSupplierPayment(dto: RecordSupplierPaymentDto, performedById?: string) {
+  async recordSupplierPayment(
+    dto: RecordSupplierPaymentDto,
+    performedById?: string,
+    idempotencyKey?: string,
+  ) {
     // Resolve the supplier through the tenant-scoped client first, exactly as
     // getSupplierStatement does. Without it an unknown id surfaces as a raw
     // Prisma FK error (500) from the SupplierCredit write below, and another
@@ -3652,10 +3794,19 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       });
     }
 
+    const replay = createReplay({
+      ...this.paymentReplay(idempotencyKey),
+      scope: "supplierPayment",
+      body: dto,
+      load: (groupId) => this.loadSupplierPayment(groupId, dto),
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     const paymentGroupId = randomUUID();
     const paidAt = paidInstantOf(dto.paidAt, await tenantTimeZone(this.prisma)); // SA-943: tenant-local day, today = now
 
-    return this.prisma.tenantTransaction(async (tx) => {
+    const write = async (tx: any) => {
       // B285: lock EVERY allocated bill (sorted) before reading any payments, so a recordPayment /
       // voidBill racing this apply can't leave a stale alreadyPaid or a payment on a void bill.
       await lockBillRows(
@@ -3759,6 +3910,8 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       if (excess > 0.001) {
         const credit = await tx.supplierCredit.create({
           data: {
+            // W-3005: kept wholly as credit, the group's id is all a repeat can look up.
+            ...(payments.length ? {} : { id: paymentGroupId }),
             supplierId: dto.supplierId,
             amount: excess,
             balance: excess,
@@ -3781,8 +3934,41 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         extra: { paymentGroupId },
       });
 
-      return { paymentGroupId, payments, excess: Math.max(0, excess), bills };
+      return { id: paymentGroupId, payments, excess: Math.max(0, excess), bills };
+    };
+    const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
+    if ("twin" in done) return replay.replay(done.twin);
+    const { id: _id, ...result } = done;
+    return { paymentGroupId, ...result };
+  }
+
+  /**
+   * The answer of a saved lump-sum payment, read back by its group. "Removed" is judged from saved rows only,
+   * never from `dto` (it may be a changed body): no payment rows and no credit with the group's id.
+   */
+  private async loadSupplierPayment(paymentGroupId: string, dto: RecordSupplierPaymentDto) {
+    const applied = dto.allocations
+      .map((a) => roundMoney(Number(a.amount)))
+      .filter((amount) => amount > 0.001);
+    const rows = await this.prisma.forTenant().vendorBill.findMany({
+      where: { payments: { some: { paymentGroupId } } },
+      select: { id: true, status: true, totalPaid: true, payments: { where: { paymentGroupId } } },
     });
+    const payments = rows.flatMap((b) => b.payments);
+    const db = this.prisma.forTenant();
+    if (!payments.length && !(await db.supplierCredit.count({ where: { id: paymentGroupId } })))
+      return null;
+    const excess = roundMoney(dto.totalAmount - applied.reduce((s, a) => roundMoney(s + a), 0));
+    return {
+      paymentGroupId,
+      payments,
+      excess: excess > 0.001 ? excess : 0,
+      bills: rows.map(({ id, status, totalPaid }) => ({
+        id,
+        status,
+        totalPaid: Number(totalPaid),
+      })),
+    };
   }
 
   /**

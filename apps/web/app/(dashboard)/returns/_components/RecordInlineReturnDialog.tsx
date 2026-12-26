@@ -23,6 +23,10 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
+import { useInvoices } from "@/lib/api/invoices";
+import { useCreditNote } from "@/lib/api/credit-notes";
+import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
+import { returnPickerOptions } from "./return-picker";
 import {
   refundReturn,
   storeCreditInstead,
@@ -55,11 +59,11 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
+  creditResultLine,
   handBackLine,
   handOverLine,
   refundedLine,
   refundErrorKind,
-  storeCreditAddedLine,
   takeBackCreditLabel,
   takeBackRefundLabel,
   tenderFromPaidMethods,
@@ -168,6 +172,11 @@ export function RecordInlineReturnDialog({
     { customerId, limit: 25 },
     { enabled: open && !orderId },
   );
+  const invoiceFirst = useInvoiceFirstBusiness({ enabled: open && !orderId });
+  const { data: customerInvoices } = useInvoices(
+    { customerId, limit: 100 },
+    { enabled: open && !orderId },
+  );
 
   const [phase, setPhase] = React.useState<DialogPhase>("capture");
   const [carryingOrderId, setCarryingOrderId] = React.useState(orderId ?? "");
@@ -194,6 +203,8 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
+  // W-2861: the saved memo says how much came off invoices (the server applies the credit on capture)
+  const { data: savedMemo, isLoading: memoLoading } = useCreditNote(result?.creditNoteId ?? "");
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -499,14 +510,16 @@ export function RecordInlineReturnDialog({
         <div className="mb-4">
           <Select
             className="max-lg:h-11"
-            label="Which order should this credit apply to?"
+            label={invoiceFirst ? "Which invoice?" : "Which order should this credit apply to?"}
             value={carryingOrderId}
             onChange={(e) => setCarryingOrderId(e.target.value)}
             options={[
-              { value: "", label: "Select an order…" },
-              ...(customerOrders?.data ?? [])
-                .filter((o) => o.status !== "CANCELLED")
-                .map((o) => ({ value: o.id, label: `Order #${o.orderNumber}` })),
+              { value: "", label: invoiceFirst ? "Select an invoice…" : "Select an order…" },
+              ...returnPickerOptions(
+                customerOrders?.data ?? [],
+                customerInvoices?.data,
+                !!invoiceFirst,
+              ),
             ]}
           />
         </div>
@@ -520,7 +533,7 @@ export function RecordInlineReturnDialog({
         preferOrderId={preferOrderId}
         resetToken={openSeq}
         getQuoteEnabled={!!carryingOrderId}
-        waitingFor="Choose which order this credit applies to."
+        waitingFor={`Choose which ${invoiceFirst ? "invoice" : "order"} this credit applies to.`}
         onStateChange={setSectionState}
         quoteOverride={serverQuote ?? requoteOverride}
         totalOnly={!!serverQuote}
@@ -701,7 +714,9 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : storeCreditAddedLine(money(outcome.amount ?? 0))}
+                : memoLoading
+                  ? null
+                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

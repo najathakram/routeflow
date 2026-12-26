@@ -51,6 +51,22 @@ const VARIANT_CONFIG: Record<ToastVariant, { icon: () => React.ReactNode; tile: 
   },
 };
 
+// ─── Reading time ─────────────────────────────────────────────────────────────
+
+function textOf(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return React.isValidElement<{ children?: React.ReactNode }>(node)
+    ? textOf(node.props.children)
+    : "";
+}
+
+/** Time on screen with no set `duration`: the longer of 4 s and words / 4 + 1 s. */
+function readingTime({ title, description }: ToastData): number {
+  const words = `${textOf(title)} ${textOf(description)}`.split(/\s+/).filter(Boolean).length;
+  return Math.max(4000, (words / 4 + 1) * 1000);
+}
+
 // ─── Context ──────────────────────────────────────────────────────────────────
 
 /** `id`: a fixed name, so another screen can `dismiss` this toast. */
@@ -99,7 +115,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           return (
             <RadixToast.Root
               key={t.id}
-              duration={t.duration ?? 4000}
+              duration={t.duration ?? readingTime(t)}
               onOpenChange={(open) => !open && removeToast(t.id)}
               className={cn(
                 "flex items-start gap-3 rounded-card border border-line bg-paper p-3.5 shadow-dropdown",

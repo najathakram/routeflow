@@ -78,7 +78,7 @@ export function toHistoryFields(row: StoredAuditRow): HistoryFields {
     const mapped = adapter.map(m ?? {});
     return {
       ...base,
-      label: rule?.label ?? adapter.label,
+      label: mapped.label ?? rule?.label ?? adapter.label,
       area: rule?.area ?? adapter.area,
       before: mapped.before ?? null,
       after: mapped.after ?? null,

@@ -2,6 +2,7 @@ import React from "react";
 import { Document, Page, Text, View, StyleSheet, Image, Link } from "@react-pdf/renderer";
 import { carrierLabel, getTrackingUrl } from "../common/shipping";
 import { fmtPdfMoney } from "../common/pdf-money";
+import { collectedDayOf } from "../common/calendar-date";
 import {
   asOfText,
   baseUnitSuffix,
@@ -234,9 +235,10 @@ const toNum = (val: DecimalLike): number => {
   return val.toNumber();
 };
 const fmt = (val: DecimalLike) => fmtPdfMoney(toNum(val));
-// Calendar dates (issueDate/dueDate/paidAt) are stored as UTC-midnight instants.
+// Calendar dates (issueDate/dueDate) are stored as UTC-midnight instants.
 // Formatting via local-time components would render them a day early for any
 // negative-UTC-offset viewer, so we read the UTC calendar components directly.
+// A paidAt can be a real moment: it goes through fmtPaidDay.
 const fmtDate = (val: Date | string | null | undefined): string => {
   if (!val) return "—";
   return new Date(val).toLocaleDateString("en-US", {
@@ -246,6 +248,10 @@ const fmtDate = (val: Date | string | null | undefined): string => {
     year: "numeric",
   });
 };
+
+// W-3064: a payment's day is the business's; a typed day (00:00Z) keeps its literal date.
+const fmtPaidDay = (val: Date | string | null | undefined, zone: string | undefined): string =>
+  fmtDate(val ? collectedDayOf(new Date(val), zone) : val);
 
 const DEFAULT_NAVY = "#1B3A5C";
 const DEFAULT_BRAND = "#3B6FCA";
@@ -611,6 +617,12 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
   const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
+  // W-2875: a terms box that fits on a page moves to the next one whole; only a longer text may split.
+  // 80 characters is under one printed line and 40 lines under one page, both with room to spare.
+  const termsLines = (terms.termsAndConditions ?? "")
+    .split("\n")
+    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 80)), 0);
+  const termsMaySplit = termsLines > 40;
 
   const variant = invoice.variant;
   const generatedAt = invoice.generatedAt ?? new Date();
@@ -716,7 +728,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               ) : null}
               {show.paidDate && invoice.paidAt ? (
                 <Text style={[styles.billSub, { color: SUCCESS }]}>
-                  Paid: {fmtDate(invoice.paidAt)}
+                  Paid: {fmtPaidDay(invoice.paidAt, invoice.tenantZone)}
                 </Text>
               ) : null}
             </View>
@@ -1105,7 +1117,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                       >
                         {fmt(pmt.amount)}
                       </Text>
-                      <Text style={{ fontSize: 8, color: GRAY }}>{fmtDate(pmt.paidAt)}</Text>
+                      <Text style={{ fontSize: 8, color: GRAY }}>
+                        {fmtPaidDay(pmt.paidAt, invoice.tenantZone)}
+                      </Text>
                     </View>
                   </View>
                 );
@@ -1158,11 +1172,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           of body copy.
         */}
         {terms.termsAndConditions ? (
-          // The wrapper stays un-wrapped (marginTop:auto pins it to the bottom of
-          // the page when short); the inner box wraps so LONG terms flow onto
-          // additional pages instead of clipping.
+          // marginTop:auto pins it to the bottom of the page when short.
           <View style={styles.termsWrapper}>
-            <View style={styles.termsBox} wrap>
+            <View style={styles.termsBox} wrap={termsMaySplit}>
               <Text style={styles.termsLabel}>Terms &amp; Conditions</Text>
               <Text style={styles.termsBody}>{terms.termsAndConditions}</Text>
             </View>

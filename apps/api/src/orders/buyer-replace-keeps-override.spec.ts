@@ -437,23 +437,21 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
     expect(created()).toHaveLength(0);
   });
 
-  it("MUST 2: a box-split override is NOT kept once the product's box size changed (12 -> 6): it prices fresh", async () => {
-    // stored: 2 boxes of 12 (24 pieces) at the kept $8 box price. Live product: boxes of 6, so 24 pieces is 4 boxes.
+  it("W-3100: a box-split override keeps its price AND its box once the product's box size changed (12 -> 6)", async () => {
+    // stored: 2 boxes of 12 (24 pieces) at the kept $8 box price. Live product: boxes of 6.
     prime(
       [line({ ...OVERRIDE, qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: "16.00" })],
       [{ ...product("prod-a"), unitsPerBox: 6 }],
     );
     await replace([{ productId: "prod-a", qty: 24, orderItemId: "li-1" }]);
-    // hand: tier 1 = $12 a box: 4 x $12 = $48.00 (keeping $8 would bill 4 x $8 = $32.00 for what was $16.00)
+    // hand: still 2 boxes of 12 at $8 = $16.00 (never 4 boxes of 6 at $8 = $32.00, nor $48.00 at today's $12)
     expect(created()[0]).toMatchObject({
-      boxes: 4,
+      ...OVERRIDE,
+      boxes: 2,
       pieces: 0,
-      unitPrice: 12,
-      priceType: "STANDARD",
-      subtotal: 48,
+      unitsPerBox: 12,
+      subtotal: 16,
     });
-    expect(created()[0].overriddenBy ?? null).toBeNull();
-    expect(created()[0].overrideReason ?? null).toBeNull();
   });
 
   it("a LEGACY box-split row (boxes set, unitsPerBox null) holding an override prices fresh (fail closed)", async () => {
@@ -607,10 +605,21 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
 
   it("a stored line of ANOTHER unit is never kept as a pack price", async () => {
     prime([line({ ...OVERRIDE, unitLabel: "Case" })]);
-    await expect(
-      replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]),
-    ).rejects.toBeDefined();
+    await replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]);
+    // the Case row stays as stored: not re-made as a pack, not deleted, no qty, unit or price write
+    expect(prisma.orderItem.create).not.toHaveBeenCalled();
     expect(created().filter((d: any) => d.priceType === "DISCOUNTED")).toHaveLength(0);
+    for (const [args] of prisma.orderItem.deleteMany.mock.calls)
+      expect(args.where.id).toEqual({ notIn: ["li-1"] });
+    expect(prisma.orderItem.deleteMany).toHaveBeenCalled();
+    expect(prisma.orderItem.delete).not.toHaveBeenCalled();
+    const writes = [
+      ...prisma.orderItem.update.mock.calls,
+      ...prisma.orderItem.updateMany.mock.calls,
+    ];
+    for (const [args] of writes)
+      for (const key of ["qty", "boxes", "pieces", "unitLabel", "unitPrice", "priceType"])
+        expect(args.data).not.toHaveProperty(key);
   });
 });
 

@@ -54,6 +54,17 @@ describe("tenantTodayIso / tenantDateOf (SA-943)", () => {
     expect(tenantDateOf("2026-10-22T02:00:00.000Z", CHI)).toBe("2026-10-21");
     expect(tenantDateOf(null, CHI)).toBe("");
   });
+
+  // The server's half, on the same rows: apps/api/src/common/paid-instant.spec.ts
+  it.each([
+    ["2026-12-01T00:00:00.000Z", "2026-12-01", "2026-12-01"], // a day stored at midnight UTC
+    ["2026-12-01T12:00:00.000Z", "2026-12-01", "2026-12-01"], // noon UTC
+    ["2026-12-01T02:00:00.000Z", "2026-11-30", "2026-12-01"], // 8 PM in Chicago
+    ["2026-11-30T22:00:00.000Z", "2026-11-30", "2026-12-01"], // 9 AM in Sydney
+  ])("W-3064: the edit box shows %s as %s in Chicago and %s in Sydney", (at, chicago, sydney) => {
+    expect(tenantDateOf(at, CHI)).toBe(chicago);
+    expect(tenantDateOf(at, "Australia/Sydney")).toBe(sydney);
+  });
 });
 
 describe("useResyncOnZone (SA-943)", () => {
@@ -104,7 +115,7 @@ describe("useResyncOnZone (SA-943)", () => {
 
 /** The payment-date forms SA-943 moved onto the tenant's day. */
 const PAYMENT_FORMS = [
-  "app/(dashboard)/invoices/[id]/page.tsx",
+  "app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx",
   "app/(dashboard)/finance/payments/page.tsx",
   "app/(dashboard)/finance/commissions/_components/RecordPayoutModal.tsx",
   "app/(dashboard)/vendor-bills/page.tsx",
@@ -114,17 +125,8 @@ const PAYMENT_FORMS = [
 const UTC_DAY_DEFAULT =
   /(?:paidAt|settledAt|receivedAt|markPaidDate)\b[^\n]*(?:todayIso\(\)|toISOString\(\)\.(?:split\("T"\)\[0\]|slice\(0,\s*10\)))/;
 
-/**
- * Files still importing the UTC `todayIso` from lib/formatting, each reviewed: CALENDAR fields (issue / due / bill dates,
- * effective-from), never a payment instant. Moving them is a separate change; adding one here is a review decision.
- */
-const TODAY_ISO_IMPORTERS = [
-  "app/(dashboard)/sales-agents/[id]/page.tsx",
-  "app/(dashboard)/sales-agents/_components/AgentFormModal.tsx",
-  "app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx",
-  "app/(dashboard)/vendor-bills/page.tsx",
-  "components/StatementReviewGrid.tsx",
-];
+/** Files still importing the UTC `todayIso` from lib/formatting. None: adding one is a review decision. */
+const TODAY_ISO_IMPORTERS: string[] = [];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

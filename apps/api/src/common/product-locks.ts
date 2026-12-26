@@ -2,8 +2,13 @@
  * SA-767 L-1: the ONE Product-row lock for every stock / cost writer (#2841, B908).
  *
  * One statement: `SELECT p.id FROM "Product" p WHERE p."tenantId" = $1 AND p.id = ANY($2)
- * ORDER BY <rank>, p.id FOR UPDATE`. Postgres locks the rows in the order the sort returns them, so the lock order is
+ * ORDER BY <rank>, p.id FOR NO KEY UPDATE`. Postgres locks the rows in the order the sort returns them, so the lock order is
  * decided in SQL and cannot drift with the caller's line order.
+ *
+ * Strength (W-2949): `FOR NO KEY UPDATE` makes two stock writers wait for each other but lets a line or movement
+ * insert that only points at the product (its foreign key's KEY SHARE) through, so it can no longer deadlock against
+ * one. A caller that deletes the row, or reads the rows pointing at it and must have no new one appear before it
+ * commits, passes `forUpdate`.
  *
  * `rank` is the catalog HOUSE LOCK ORDER (products/product-catalog-sync.ts), ranked by ROLE, not by
  * `Product.kind`: catalog writers take the FAMILY row first, then the recipe-product row, then
@@ -84,6 +89,7 @@ export async function lockProductsForStock(
   tx: LockTx,
   tenantId: string | null | undefined,
   productIds: Iterable<string>,
+  opts: { forUpdate?: boolean } = {},
 ): Promise<void> {
   if (!tenantId) throw new Error("lockProductsForStock: tenantId is required");
   const ids = [...new Set(productIds)];
@@ -91,10 +97,19 @@ export async function lockProductsForStock(
   // The default, set only where the tx has none yet. `set_config(..., true)` is SET LOCAL: it ends
   // with this tx, so the pooled connection never carries the timeout out. Always the first statement.
   await setStockLockTimeout(tx);
+  if (opts.forUpdate) {
+    await tx.$executeRaw`
+      SELECT p.id FROM "Product" p
+      WHERE p."tenantId" = ${tenantId} AND p.id = ANY(${ids}::text[])
+      ORDER BY ${PRODUCT_LOCK_RANK_SQL}, p.id
+      FOR UPDATE
+    `;
+    return;
+  }
   await tx.$executeRaw`
     SELECT p.id FROM "Product" p
     WHERE p."tenantId" = ${tenantId} AND p.id = ANY(${ids}::text[])
     ORDER BY ${PRODUCT_LOCK_RANK_SQL}, p.id
-    FOR UPDATE
+    FOR NO KEY UPDATE
   `;
 }

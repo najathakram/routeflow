@@ -137,13 +137,19 @@ describe("SA-1207 P2a: a bill filled from a PO passes the PO check; a line 0.02 
     expect(sample(bad)).toEqual(NONE);
   });
 
-  it("(e) a lot 0.02 above both stored figures is refused", () => {
+  it("(e) a lot 0.02 above both stored figures and above the order's cost per piece is refused", () => {
     const bad: string[] = [];
     for (const c of cells) {
       const po = poLineOf(c);
       const figA = D(po.qtyOrdered).mul(po.unitCost);
       const figB = D(po.totalCost);
-      const over = Prisma.Decimal.max(figA, figB).add("0.02").toDecimalPlaces(4);
+      const over = Prisma.Decimal.max(
+        figA,
+        figB,
+        D(po.qtyOrdered).mul(D(po.unitCost).add("0.00005")),
+      )
+        .add("0.02")
+        .toDecimalPlaces(4);
       const lot = { qty: 1, unitCost: over.toNumber(), packSize: po.qtyOrdered };
       const v = findPoMatchViolations([po], [toPieces(lot)]);
       if (!v.some((x) => x.reason === "PRICE_EXCEEDS_PO")) bad.push(`${cellName(c)} ${over}`);
@@ -151,12 +157,16 @@ describe("SA-1207 P2a: a bill filled from a PO passes the PO check; a line 0.02 
     expect(sample(bad)).toEqual(NONE);
   });
 
-  it("(e) the same two-cent line is refused when it is typed as boxes at a case cost", () => {
+  it("(e) the same two-cent line, above both figures and above the order's cost per piece, is refused as boxes at a case cost", () => {
     const bad: string[] = [];
     for (const c of cells.filter((x) => x.loose === 0 && x.boxes > 0)) {
       const po = poLineOf(c);
       const figA = D(po.qtyOrdered).mul(po.unitCost);
-      const over = Prisma.Decimal.max(figA, D(po.totalCost))
+      const over = Prisma.Decimal.max(
+        figA,
+        D(po.totalCost),
+        D(po.qtyOrdered).mul(D(po.unitCost).add("0.00005")),
+      )
         .add("0.02")
         .div(c.boxes)
         .toDecimalPlaces(4, Prisma.Decimal.ROUND_UP);
@@ -167,6 +177,22 @@ describe("SA-1207 P2a: a bill filled from a PO passes the PO check; a line 0.02 
         bad.push(`${cellName(c)} ${over}`);
     }
     expect(sample(bad)).toEqual(NONE);
+  });
+
+  it("500 pieces ordered at 0.0350: a lot billed at 17.52 passes, at 17.55 is refused", () => {
+    const po = { productId: "p1", qtyOrdered: 500, unitCost: 0.035, totalCost: 17.5 };
+    const lot = (unitCost: number) => toPieces({ qty: 1, unitCost, packSize: 500 });
+    expect(findPoMatchViolations([po], [lot(17.52)])).toEqual([]);
+    expect(findPoMatchViolations([po], [lot(17.55)]).map((v) => v.reason)).toContain(
+      "PRICE_EXCEEDS_PO",
+    );
+  });
+
+  it("100 cases billed at 10.00 against an order at 9.9996 pass", () => {
+    const po = { productId: "p1", qtyOrdered: 1200, unitCost: 0.8333, totalCost: 999.96 };
+    expect(
+      findPoMatchViolations([po], [toPieces({ qty: 100, unitCost: 10, packSize: 12 })]),
+    ).toEqual([]);
   });
 
   // A2: a weighed (fractional) piece line keeps qty x unitCost; whole-piece and boxed lines stay cent-exact.

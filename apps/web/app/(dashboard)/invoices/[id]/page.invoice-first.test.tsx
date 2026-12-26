@@ -20,6 +20,7 @@ let mockInvoice: Record<string, unknown>;
 let mockFetching = false;
 let mockReadError = false;
 const mockRefetch = jest.fn();
+let mockFirst = false;
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -82,6 +83,7 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useIssueSale: actual.useIssueSale,
+    useVoidInvoice: actual.useVoidInvoice,
     useInvoice: () => ({
       data: mockInvoice,
       isLoading: false,
@@ -91,6 +93,10 @@ jest.mock("@/lib/api/invoices", () => {
     }),
   };
 });
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoiceFirstBusiness: () => mockFirst,
+}));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
@@ -178,6 +184,7 @@ beforeEach(() => {
   mockInvoice = { ...DRAFT };
   mockFetching = false;
   mockReadError = false;
+  mockFirst = false;
   mockPost.mockResolvedValue({ data: { ...DRAFT, status: "SENT", issueSaleOffered: false } });
   mockDelete.mockResolvedValue({ data: {} });
   mockRefetch.mockResolvedValue({ data: DRAFT, isError: false });
@@ -547,5 +554,269 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
     expect(toasts()).toBe(0);
     expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-2860: a deliver-later draft (its goods went out when it was saved)", () => {
+  const LATER = {
+    ...DRAFT,
+    order: { ...DRAFT.order, status: "PENDING" },
+    deliverLater: true,
+    voidCancelsSale: true,
+  };
+  const markDelivered = () => screen.getByRole("button", { name: "Mark delivered" });
+  const box = () => screen.findByRole("dialog", { name: "Mark invoice INV-0014 delivered?" });
+
+  it("leads with Mark delivered; the order stays reachable, nothing says to wait for the order", () => {
+    mockInvoice = LATER;
+    mount();
+    expect(within(bar()).getByRole("button", { name: "Mark delivered" })).toBeInTheDocument();
+    expect(issueButton()).toBeNull();
+    expect(screen.queryByText(/this invoice follows|sends after delivery/i)).toBeNull();
+    expect(screen.getByText("Linked Order")).toBeInTheDocument();
+    expect(screen.getByTestId("whats-next-banner")).toHaveTextContent(
+      "Mark this invoice delivered when the customer has the goods.",
+    );
+  });
+
+  it.each([
+    ["ap@acme.test", "The customer gets your usual invoice notice."],
+    [null, "This customer has no email on file."],
+  ])(
+    "asks first in plain words (email %s), then posts what the box showed",
+    async (email, says) => {
+      mockInvoice = { ...LATER, customer: { ...DRAFT.customer, email } };
+      const { user } = mount();
+      await user.click(markDelivered());
+      const dialog = await box();
+      expect(dialog).toHaveTextContent(
+        `The goods count as delivered today and the invoice is issued. Stock already went out when you saved it. ${says}`,
+      );
+      expect(within(dialog).getByRole("button", { name: "Not yet" })).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Mark delivered" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mockPost).toHaveBeenCalledWith("/invoices/inv-1/issue-sale", BODY);
+      expect(mockToast).toHaveBeenCalledWith({
+        title: "Marked delivered and invoice issued",
+        variant: "success",
+      });
+      expect(toasts()).toBe(1);
+    },
+  );
+
+  it("put on a route meanwhile: the refusal in the box names the stop", async () => {
+    mockInvoice = LATER;
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: "ORDER_DELIVERED_ON_ROUTE_STOP", message: "RAW" }),
+    );
+    const { user } = mount();
+    await user.click(markDelivered());
+    await user.click(within(await box()).getByRole("button", { name: "Mark delivered" }));
+    expect(await within(await box()).findByRole("alert")).toHaveTextContent(
+      "This order is on a delivery run. Complete its stop on the route",
+    );
+    expect(toasts()).toBe(0);
+  });
+
+  it("a promoted saved draft (issue later) keeps its own words", async () => {
+    mockInvoice = { ...LATER, deliverLater: false, voidCancelsSale: false };
+    const { user } = mount();
+    expect(screen.queryByRole("button", { name: "Mark delivered" })).toBeNull();
+    await user.click(issueButton()!);
+    expect(await screen.findByRole("dialog", { name: "Issue invoice INV-0014" })).toHaveTextContent(
+      "Stock already went out. The invoice is marked sent",
+    );
+  });
+
+  it("Void invoice stays beside Discard draft and says what it does; its question is the same", async () => {
+    mockInvoice = LATER;
+    const { user } = mount();
+    expect(await moreItems(user)).toEqual(
+      expect.arrayContaining(["Void invoice", "Discard draft"]),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Void invoice" }));
+    expect(await screen.findByRole("dialog", { name: "Void invoice?" })).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
+  });
+
+  it("Discard draft says the goods go back", async () => {
+    mockInvoice = LATER;
+    const { user } = mount();
+    const items = await moreItems(user);
+    expect(items).toContain("Discard draft");
+    await user.click(screen.getByRole("menuitem", { name: "Discard draft" }));
+    const dialog = await screen.findByRole("dialog", { name: /discard draft INV-0014/i });
+    expect(dialog).toHaveTextContent(
+      "This deletes the draft invoice and puts the goods back in stock. You can't undo this.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices"));
+    expect(mockDelete).toHaveBeenCalledWith("/orders/o-1");
+  });
+
+  it("the voided invoice's goods come back on a draft: the message names both invoices", async () => {
+    mockInvoice = LATER;
+    mockPost.mockResolvedValue({
+      data: {
+        ...LATER,
+        status: "SENT",
+        leftAsDraft: [{ id: "inv-2", invoiceNumber: "INV-0015", total: 22 }],
+      },
+    });
+    const { user } = mount();
+    await user.click(markDelivered());
+    await user.click(within(await box()).getByRole("button", { name: "Mark delivered" }));
+    await waitFor(() => expect(toasts()).toBe(1));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Marked delivered and invoice issued",
+      description: "INV-0014 was issued. $22.00 on this sale isn't billed yet, see draft INV-0015.",
+      variant: "success",
+    });
+  });
+
+  it.each([
+    [true, true, true],
+    [true, undefined, false],
+    [false, true, false],
+  ])(
+    "Void: the box promised a cancel %s, the server answers not cancelled %s: the message says so %s",
+    async (promised, saleNotCancelled, says) => {
+      mockInvoice = { ...LATER, voidCancelsSale: promised };
+      mockPost.mockResolvedValue({ data: { ...LATER, status: "VOID", saleNotCancelled } });
+      const { user } = mount();
+      await moreItems(user);
+      await user.click(screen.getByRole("menuitem", { name: "Void invoice" }));
+      const dialog = await screen.findByRole("dialog", { name: "Void invoice?" });
+      await user.type(within(dialog).getByRole("textbox"), "Wrong customer");
+      await user.click(within(dialog).getByRole("button", { name: "Void invoice" }));
+      await waitFor(() => expect(toasts()).toBe(1));
+      expect(mockToast).toHaveBeenCalledWith(
+        says
+          ? {
+              title: "Invoice voided",
+              description:
+                "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+              variant: "warning",
+            }
+          : {
+              title: "Invoice voided",
+              description: "Invoice INV-0014 has been voided.",
+              variant: "info",
+            },
+      );
+    },
+  );
+
+  // The server offers it while the order is PENDING only, so everywhere else this is the page any order's draft has.
+  const controls = async () => {
+    const { user, unmount } = mount();
+    const all = [
+      ...within(bar())
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+      ...(await moreItems(user)),
+      screen.queryByText("Linked Order") ? "Linked Order" : "",
+      screen.getByTestId("whats-next-banner").textContent,
+      screen.queryByText(/this invoice follows/i)?.textContent,
+    ];
+    unmount();
+    return all;
+  };
+  it.each(
+    [
+      "DRAFT",
+      "CONFIRMED",
+      "OUT_FOR_DELIVERY",
+      "PARTIALLY_DELIVERED",
+      "DELIVERED",
+      "REFUSED",
+      "CANCELLED",
+    ].flatMap((s) => [
+      [s, true],
+      [s, false],
+    ]),
+  )(
+    "order %s, starts with invoices %s: every control of an ordinary draft",
+    async (status, first) => {
+      mockFirst = first as boolean;
+      const waits = !["DELIVERED", "PARTIALLY_DELIVERED"].includes(status as string);
+      const plain = {
+        ...DRAFT,
+        order: { ...DRAFT.order, status },
+        issueSaleOffered: false,
+        pendingMirror: waits,
+        sendLocked: waits ? DRAFT.sendLocked : null,
+      };
+      mockInvoice = plain;
+      const ordinary = await controls();
+      mockInvoice = { ...plain, deliverLater: true, voidCancelsSale: status === "CONFIRMED" };
+      expect(await controls()).toEqual(ordinary);
+      if (!first && status === "DELIVERED")
+        expect(ordinary).toEqual(
+          expect.arrayContaining(["Linked Order", expect.stringMatching(/send|email/i)]),
+        );
+    },
+  );
+});
+
+it("W-2860: a deliver-later sale cancelled by Void has no Unvoid; Sell again opens it as a new sale", async () => {
+  mockInvoice = {
+    ...DRAFT,
+    status: "VOID",
+    issueSaleOffered: false,
+    pendingMirror: false,
+    sendLocked: null,
+    customerId: "c-1",
+    order: { ...DRAFT.order, status: "CANCELLED" },
+  };
+  const { user } = mount();
+  expect(await moreItems(user)).not.toContain("Unvoid");
+  await user.click(screen.getByRole("menuitem", { name: "Sell again" }));
+  expect(mockPush).toHaveBeenCalledWith("/invoices/new?customerId=c-1&orderId=o-1");
+});
+
+describe("W-2857: Unvoid on a void invoice", () => {
+  const realMatchMedia = window.matchMedia;
+  const setNarrow = (narrow: boolean) =>
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: narrow && query.includes("max-width"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+  afterEach(() =>
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: realMatchMedia,
+    }),
+  );
+
+  it.each([
+    ["CANCELLED", false],
+    ["DELIVERED", true],
+  ])("order %s: offered %s, in the bar and in the folded menu", async (status, offered) => {
+    mockInvoice = {
+      ...DRAFT,
+      status: "VOID",
+      issueSaleOffered: false,
+      pendingMirror: false,
+      sendLocked: null,
+      order: { ...DRAFT.order, status },
+    };
+    setNarrow(false);
+    const wide = mount();
+    expect(within(bar()).queryByRole("button", { name: "Unvoid" }) !== null).toBe(offered);
+    wide.unmount();
+    setNarrow(true);
+    const { user } = mount();
+    expect((await moreItems(user)).includes("Unvoid")).toBe(offered);
   });
 });

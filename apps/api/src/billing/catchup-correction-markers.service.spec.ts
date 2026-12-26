@@ -138,6 +138,7 @@ function make(o: { monthly?: number; invoices?: Record<string, unknown>[] } = {}
   const stripe = fakeStripeCatchup();
   const monthly = o.monthly ?? 100;
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => ({
       planKey: "ENTERPRISE",
       monthly,

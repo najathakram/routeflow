@@ -37,6 +37,7 @@ const MUTATIONS: Array<[string, string]> = [
   ["cancel", "/billing/subscription/cancel"],
   ["resume", "/billing/subscription/resume"],
   ["checkout", "/billing/subscription/checkout"],
+  ["finish", "/billing/checkout/finish"],
   ["portal", "/billing/portal"],
   ["add-on enable", "/billing/addons/sku_x/enable"],
   ["add-on disable", "/billing/addons/sku_x/disable"],
@@ -61,7 +62,11 @@ describe("tenant billing routes in a support session (SA-778)", () => {
     disableAddon: jest.fn(),
     planChangePreview: jest.fn(),
   };
-  const billing = { createBillingPortalSession: jest.fn(), createCheckoutSession: jest.fn() };
+  const billing = {
+    createBillingPortalSession: jest.fn(),
+    createCheckoutSession: jest.fn(),
+    finishCheckout: jest.fn(),
+  };
   const proration = { quote: jest.fn() };
   const audit = { log: jest.fn() };
   const allMocks = [

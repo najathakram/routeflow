@@ -158,6 +158,11 @@ export function world(opts: WorldOptions = {}) {
         }
         return { ...product };
       }),
+      findMany: jest.fn(async ({ where }: any) =>
+        (where.id?.in ?? [])
+          .filter((id: string) => others[id])
+          .map((id: string) => ({ ...others[id] })),
+      ),
       updateMany: jest.fn(async ({ where, data }: any) => {
         calls.push("recipes");
         const ids: string[] = where.id?.in ?? [];

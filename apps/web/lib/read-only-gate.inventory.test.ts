@@ -28,6 +28,10 @@ const EXEMPT: Record<string, { labels: string[]; why: string }> = {
     labels: ["Record payment", "Write off"],
     why: "(1) the record-payment and write-off MODALS' own submits: they open only from gated triggers and the server refuses the write; (2) the read-only twin of the Record payment trigger, a deliberately disabled button",
   },
+  "app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx": {
+    labels: ["Record payment"],
+    why: "the record-payment MODAL's own submit: it opens only from the gated trigger on the invoice page; the server refuses the write",
+  },
   "app/(dashboard)/vendor-bills/[id]/page.tsx": {
     labels: ["Record payment"],
     why: "the record-payment MODAL's own submit: it opens only from the gated triggers in this file; the server refuses the write",
@@ -156,7 +160,11 @@ describe("read-only gate inventory (B4)", () => {
       .map(rel)
       .filter((f) => !f.startsWith("app/(marketing)/"))
       // the super-admin Setup review sheet: a bottom/right sheet on the platform-admin side, which has no read-only workspace
-      .filter((f) => f !== "app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx");
+      .filter((f) => f !== "app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx")
+      // the sign-in sheet (W-2974): it only signs in and writes nothing to the workspace, so there is no refusal to show
+      .filter((f) => f !== "components/ReAuthProvider.tsx")
+      // a second layer inside an open ui Modal, which shows the notice; the window in it reports a refusal itself
+      .filter((f) => f !== "components/InnerWindow.tsx");
     expect(offenders).toEqual([]);
   });
 });

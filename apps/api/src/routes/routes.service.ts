@@ -209,7 +209,7 @@ export class RoutesService {
         },
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().route.count({ where }),
     ]);
@@ -1132,7 +1132,7 @@ export class RoutesService {
         },
         skip,
         take: limit,
-        orderBy: { scheduledDate: "desc" },
+        orderBy: [{ scheduledDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().routeRun.count({ where }),
     ]);

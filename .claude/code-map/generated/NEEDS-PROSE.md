@@ -9,7 +9,7 @@
 - api `apps/api/src/collections/` (15 files)
 - api `apps/api/src/credit-notes/` (22 files)
 - api `apps/api/src/demo-booking/` (7 files)
-- api `apps/api/src/documents/` (9 files)
+- api `apps/api/src/documents/` (10 files)
 - api `apps/api/src/layouts/` (4 files)
 - api `apps/api/src/notifications/` (3 files)
 - api `apps/api/src/ops-dashboard/` (2 files)

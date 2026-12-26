@@ -57,6 +57,11 @@ export const READ_ONLY_ALLOWED_MUTATIONS: ReadonlyArray<ReadOnlyAllowedMutation>
   },
   {
     method: "POST",
+    pattern: /^\/api\/v1\/billing\/checkout\/finish$/,
+    reason: "back from the pay page: applying the payment is how read-only ends",
+  },
+  {
+    method: "POST",
     pattern: /^\/api\/v1\/billing\/portal$/,
     reason: "the admin's card / invoice portal: paying the bill is how read-only ends",
   },

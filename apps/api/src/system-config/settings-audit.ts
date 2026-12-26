@@ -27,6 +27,8 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.listColumns.vendorBills", // W-2855
   "settings.listColumns.orders", // W-2863
   "settings.listColumns.invoices",
+  "settings.listColumns.customers",
+  "settings.listColumns.products",
   "lists.defaultPageSize",
   "invoices.startMode",
   "invoice.ccRecipients",

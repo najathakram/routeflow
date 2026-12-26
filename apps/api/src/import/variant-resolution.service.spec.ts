@@ -154,6 +154,15 @@ describe("VariantResolutionService", () => {
       );
     });
 
+    it("W-2963: a confirm that sends no price writes no price line", async () => {
+      const createMany = jest.fn().mockResolvedValue({ count: 1 });
+      Object.assign(prisma.forTenant().auditLog, { createMany });
+      prisma.product.findUnique.mockResolvedValue({ id: "n1", pricePerUnit: "1.00" });
+      prisma.product.update.mockResolvedValue({ id: "n1", pricePerUnit: "2.00" });
+      await service.completeSetup("n1", { unitsPerBox: 24 });
+      expect(createMany).not.toHaveBeenCalled();
+    });
+
     it("B990: refuses a CHANGED formula-led category with a labelled 400 and writes nothing", async () => {
       prisma.product.findUnique.mockResolvedValue({ id: "n1", category: "Drinks" });
       const err: any = await service

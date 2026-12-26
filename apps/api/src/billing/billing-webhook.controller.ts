@@ -57,8 +57,9 @@ export class BillingWebhookController {
     }
 
     if (!this.stripeService.isConfigured) {
-      this.logger.warn("Stripe not configured — ignoring webhook");
-      res.status(HttpStatus.OK).json({ received: true });
+      // 503, not 200: Stripe redelivers, so a missing key never loses a payment's message.
+      this.logger.error("Stripe not configured — webhook not handled");
+      res.status(HttpStatus.SERVICE_UNAVAILABLE).json({ error: "Stripe not configured" });
       return;
     }
 

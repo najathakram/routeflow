@@ -231,7 +231,7 @@ export function CreatePOModal({
 
           {/* Line items */}
           <div>
-            <PurchaseOrderScanBar {...scan.barProps} />
+            <PurchaseOrderScanBar {...scan.barProps} inWindow />
             <div className="mb-2 flex items-center justify-between">
               <label className="text-sm font-semibold text-navy">Line items</label>
               <button

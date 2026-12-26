@@ -33,4 +33,11 @@ describe("ActivateSubscriptionDto — plan selectability", () => {
     const errors = await run("NOT_A_REAL_PLAN");
     expect(errors.some((e) => e.property === "plan")).toBe(true);
   });
+
+  it("accepts no plan at all, or null: the business keeps its package (W-2967)", async () => {
+    for (const plan of [undefined, null]) {
+      const errors = await run(plan);
+      expect(errors.filter((e) => e.property === "plan")).toHaveLength(0);
+    }
+  });
 });

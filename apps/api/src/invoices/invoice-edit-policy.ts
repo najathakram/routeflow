@@ -14,6 +14,7 @@ import { CONFIRMED_STATUS } from "./payment-predicates";
 import { loadResyncInputs } from "./resync-plan";
 import { QTY_EPSILON, shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { holdsLiveDeliveredLine } from "../orders/delivered-line-lock";
+import { savedToDeliverLater } from "../orders/invoice-first-origin";
 import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
@@ -744,20 +745,23 @@ export async function invoiceStaffDetailFields(
   // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
   // void-sale.ts imports InvoicesService, which imports this file. It reads the switch for every issued invoice with an order.
   const tenantId = prisma.getTenantId();
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
+  const voids = require("./correction/void-sale") as typeof import("./correction/void-sale");
   const voidSaleOffered =
+    !!tenantId && voids.voidSaleAccepts(featureConfig, tenantId, prisma.forTenant(), inv);
+  const deliverLater =
     !!tenantId &&
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
-    (require("./correction/void-sale") as typeof import("./correction/void-sale")).voidSaleAccepts(
-      featureConfig,
-      tenantId,
-      prisma.forTenant(),
-      inv,
-    );
+    inv.status === InvoiceStatus.DRAFT &&
+    !!inv.orderId &&
+    (await savedToDeliverLater(prisma.forTenant(), { id: inv.orderId }));
   return {
     ...send,
     issuedEditOn,
     voidSaleOffered: await voidSaleOffered,
     issueSaleOffered: await issueSaleOffered({ prisma, featureConfig }, actor, inv),
+    deliverLater,
+    voidCancelsSale:
+      deliverLater && (await voids.voidCancelsSale({ prisma, featureConfig } as any, inv)),
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

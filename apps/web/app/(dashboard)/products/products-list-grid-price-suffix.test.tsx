@@ -29,6 +29,9 @@ const EACH = {
   unitsPerBox: null,
 };
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/products",

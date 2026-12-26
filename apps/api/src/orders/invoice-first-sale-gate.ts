@@ -5,7 +5,9 @@ import type { OperatorPermissionsService } from "../auth/permissions/operator-pe
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { isInvoiceLed, type InvoiceLedConfig } from "../invoices/invoice-led";
 import type { PrismaService } from "../prisma/prisma.service";
+import type { CreateSaleDto } from "./dto/create-sale.dto";
 import { beganAsInvoiceFirstDraft } from "./invoice-first-origin";
+import type { SaleOptions } from "./sale-options";
 
 const logger = new Logger("InvoiceFirstSaleGate");
 
@@ -66,15 +68,24 @@ export async function assertInvoiceFirstSaleDoor(
   });
 }
 
-/** W-2627: `createSale`'s options for a plain sale: an invoice-led business types the note for the invoice; no other passes any. */
-export async function typedInvoiceNotes(
+/**
+ * `createSale`'s options for a plain sale of an invoice-led business (this server's own read); no other passes any.
+ * W-2627: the note is typed for the invoice. W-2860: a deliver-later one is marked, so its invoice can finish or discard
+ * it; without a key it could never be found again, so it isn't.
+ */
+export async function plainSaleOptions(
   featureConfig: InvoiceLedConfig | undefined,
   user: JwtPayload,
-  notes: string | undefined,
-): Promise<Array<{ invoiceNotes: string | null }>> {
-  return (await isInvoiceLed(featureConfig, user.tenantId))
-    ? [{ invoiceNotes: notes ?? null }]
-    : [];
+  sale: Pick<CreateSaleDto, "notes" | "deliveredNow" | "deliveredOn" | "idempotencyKey">,
+): Promise<Array<Pick<SaleOptions, "invoiceNotes" | "markDeliverLater">>> {
+  if (!(await isInvoiceLed(featureConfig, user.tenantId))) return [];
+  const later = sale.deliveredNow === false || sale.deliveredOn != null; // createSale settles which day it is
+  return [
+    {
+      invoiceNotes: sale.notes ?? null,
+      ...(later && sale.idempotencyKey ? { markDeliverLater: true as const } : {}),
+    },
+  ];
 }
 
 /** Did this user save an invoice-first draft under `key`? Tenant-scoped; no key (the sell door) is false. */

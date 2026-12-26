@@ -80,10 +80,12 @@ describe("PaymentDetailPage — REG-B80 single-payment fetch", () => {
 
 describe("PaymentDetailPage — W-2591 a payment moved whole to credit", () => {
   it("says so beside its $0.00, and says nothing for money still on the invoice", async () => {
-    usePaymentDetailMock.mockReturnValueOnce({ data: { ...payment, amount: 0 }, isLoading: false });
+    // every render of the first mount (the page may render more than once before it settles)
+    usePaymentDetailMock.mockReturnValue({ data: { ...payment, amount: 0 }, isLoading: false });
     const { unmount } = renderWithProviders(<PaymentDetailPage />);
     expect(await screen.findByText("Moved to credit")).toBeInTheDocument();
     unmount();
+    usePaymentDetailMock.mockReturnValue({ data: payment, isLoading: false });
     renderWithProviders(<PaymentDetailPage />);
     expect(await screen.findByText("PAY-000009")).toBeInTheDocument();
     expect(screen.queryByText("Moved to credit")).not.toBeInTheDocument();

@@ -5,12 +5,11 @@ import {
   CHECK_BANK_MAX_LENGTH,
   CHECK_NUMBER_MAX_LENGTH,
   PAYMENT_METHOD_LABELS,
-  newPaymentMethod,
   paymentMethodChoices,
   type PaymentCheckFields,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
-import { usePaymentMethods } from "@/lib/api/payment-methods";
+import { useStartingPaymentMethod } from "@/lib/hooks/useStartingPaymentMethod";
 
 const fieldCls =
   "h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500";
@@ -31,8 +30,8 @@ export function checkFieldsOf(check: PaymentCheckFields | undefined): PaymentChe
  * payment's own `storedMethod` on an edit or "record again"), and, for Check on a form that passes `check`, the check
  * number, bank and check date. A form that shows these hides its Reference field for Check (the number IS the
  * reference). Advisory: the server still accepts any method (owner box 2).
- * `applyDefault` (a NEW payment): once the list is known, the form moves from its own starting method to the
- * business's default, else the first enabled method, unless the person has chosen. Returns a fragment of grid cells.
+ * `applyDefault` (a NEW payment): the form opens on `customerId`'s last method (W-2957), else the business's default,
+ * else its own starting method, until the person has chosen (`settled`: a reference is typed). Returns grid cells.
  */
 export function PaymentMethodPicker({
   method,
@@ -41,6 +40,8 @@ export function PaymentMethodPicker({
   check,
   onCheckChange,
   applyDefault = false,
+  customerId,
+  settled,
 }: {
   method: SelectablePaymentMethod;
   onMethodChange: (m: SelectablePaymentMethod) => void;
@@ -48,20 +49,23 @@ export function PaymentMethodPicker({
   check?: PaymentCheckFields;
   onCheckChange?: (c: PaymentCheckFields) => void;
   applyDefault?: boolean;
+  customerId?: string;
+  settled?: boolean;
 }) {
   const id = React.useId();
-  const resolved = usePaymentMethods();
-  const choices = paymentMethodChoices(resolved, storedMethod);
-  const chosen = React.useRef(false);
-  const target = newPaymentMethod(resolved, method);
-  React.useEffect(() => {
-    // Not a one-shot: a parent that resets the form on open runs after this mounts, and must not win over the default.
-    if (applyDefault && resolved.ready && !chosen.current && method !== target)
-      onMethodChange(target);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- onMethodChange is the parent's setter
-  }, [applyDefault, resolved.ready, target, method]);
-  const set = (k: keyof PaymentCheckFields) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const { business, choose, chosen } = useStartingPaymentMethod({
+    method,
+    onMethodChange,
+    customerId,
+    businessDefault: true,
+    settled,
+    off: !applyDefault,
+  });
+  const choices = paymentMethodChoices(business, storedMethod);
+  const set = (k: keyof PaymentCheckFields) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    choose(); // a typed check detail keeps Check
     onCheckChange?.({ ...check, [k]: e.target.value });
+  };
   return (
     <>
       <div>
@@ -72,8 +76,9 @@ export function PaymentMethodPicker({
           id={`${id}-method`}
           aria-required="true"
           value={method}
+          {...chosen}
           onChange={(e) => {
-            chosen.current = true;
+            choose();
             const next = e.target.value as SelectablePaymentMethod;
             if (next !== "CHECK" && check && Object.keys(check).length > 0) onCheckChange?.({});
             onMethodChange(next);

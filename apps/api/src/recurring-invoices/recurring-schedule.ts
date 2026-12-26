@@ -28,6 +28,8 @@ export function calcNextRunAt(
   dayOfWeek?: number | null,
   dayOfMonth?: number | null,
   from: Date = new Date(),
+  /** The stored date of the run being billed right now, when this advances past it. */
+  billedFor?: Date,
 ): Date {
   if (frequency === RecurringFrequency.MONTHLY) {
     // REG-B46: the old branch called d.setDate(1) BEFORE testing d.getDate() > dom, so
@@ -59,10 +61,12 @@ export function calcNextRunAt(
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() + 1); // always at least tomorrow
 
-  // WEEKLY or BIWEEKLY — find next occurrence of dayOfWeek   ← UNCHANGED from here down
+  // WEEKLY or BIWEEKLY — the first dayOfWeek from tomorrow (W-2988: tomorrow itself counts)
   const dow = dayOfWeek ?? 1; // default Monday
   const current = d.getDay();
-  const daysUntil = (dow - current + 7) % 7 || 7;
+  // Not after billing a date typed off the weekday: tomorrow would bill two days running
+  const skip = billedFor && billedFor.getDay() !== dow ? 7 : 0;
+  const daysUntil = (dow - current + 7) % 7 || skip;
   d.setDate(d.getDate() + daysUntil);
   if (frequency === RecurringFrequency.BIWEEKLY) d.setDate(d.getDate() + 7);
   return d;

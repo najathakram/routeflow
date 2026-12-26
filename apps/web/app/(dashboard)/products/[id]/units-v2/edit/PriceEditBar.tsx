@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { FRAME_BORDER } from "../../ProductPricesGrid";
 import { StaleRevisionNotice } from "../confirm/StaleRevisionNotice";
 import { UNITS_V2_TESTIDS as T } from "../../units-v2-testids";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import { useShellBottom } from "./useClearOfShellPadding";
 import { usePriceDraft } from "./usePriceDraft";
@@ -27,10 +29,12 @@ export const BTN_PRIMARY =
 function useBarScrollPadding(): [(el: HTMLDivElement | null) => void, number] {
   const [height, setHeight] = React.useState(0);
   const observer = React.useRef<ResizeObserver | null>(null);
+  const bar = React.useRef<HTMLDivElement | null>(null);
   // A callback ref: the bar mounts only while editing, so the observer follows the element, and its height is 0 when gone.
   const ref = React.useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect();
     observer.current = null;
+    bar.current = el;
     if (!el) {
       setHeight(0);
       return;
@@ -41,6 +45,11 @@ function useBarScrollPadding(): [(el: HTMLDivElement | null) => void, number] {
     observer.current = new ResizeObserver(measure);
     observer.current.observe(el);
   }, []);
+  // W-2964: the parked-drafts button enters the bar one render after it mounts and makes it taller. Read it again in that
+  // commit: `revealClearOfBar` scrolls the focused price on the next frame, before the ResizeObserver reports.
+  React.useLayoutEffect(() => {
+    if (bar.current) setHeight(bar.current.offsetHeight);
+  }, [height]);
   useMainScrollPadding(height, { padBottom: true }); // K13 P10/P11: the last card scrolls clear of the bar too
   return [ref, height];
 }
@@ -62,7 +71,7 @@ const countLine = (count: number, lead: string | null, follows = 0) =>
 
 /**
  * V14: the ONE save bar (message left, Cancel then Save right), sticky to the bottom, clear of the draft
- * dock's band (bottom-24). V04: a labelled region with a "Ctrl+S saves" hint; Save stays focusable
+ * dock's band (bottom-24) from md up; below md the bar holds the drafts button. V04: a labelled region with a "Ctrl+S saves" hint; Save stays focusable
  * (aria-disabled) so the skip link can always reach it. Cancel on a changed draft asks first.
  * A failed save keeps the draft and says why in a role="alert" line.
  *
@@ -88,6 +97,7 @@ export function PriceEditBar({
 }) {
   const d = usePriceDraft();
   const windowed = placement === "window";
+  const phone = useBelowBreakpoint("md");
   const surface = windowed ? "window" : "inline";
   const uid = React.useId();
   const sfx = idSuffix ?? (windowed ? `-${uid.replace(/[^a-zA-Z0-9_-]/g, "")}` : "");
@@ -167,7 +177,8 @@ export function PriceEditBar({
           data-testid={T.ebText}
           // K13 R3: the sentence that also names the Auto followers is ~70 characters; beside Cancel and Save it wrapped to
           // three lines at phone width. Below sm it takes the whole row (the buttons drop under it) and holds two.
-          className={`min-w-0 flex-1 text-sm text-navy${longSentence ? " max-sm:basis-full" : ""}`}
+          // W-2964: the 4rem basis lets the buttons drop to their own row once the drafts button is in the bar.
+          className={`min-w-0 flex-1 text-sm text-navy ${longSentence ? "max-sm:basis-full" : "max-md:basis-16"}`}
           aria-live="polite"
         >
           {confirm ? (
@@ -231,6 +242,8 @@ export function PriceEditBar({
             )
           )}
         </div>
+        {/* DraftDock portals the parked-drafts button here on a phone, where it floated over the bar's words (W-2964). */}
+        {phone && !windowed && <DraftDockSlot />}
         {/* Keyed so each state is a fresh set of buttons: Keep editing's autoFocus only runs on a new node, and a reused
             Cancel node would keep focus while reading "Discard". */}
         {confirm ? (

@@ -36,7 +36,8 @@ const en = {
   "reauth.passwordFor": "Password for {username}",
   "reauth.switch": "Switch account",
   "reauth.unlock": "Unlock and continue",
-  "reauth.badPassword": "That password did not match. Try again.",
+  "reauth.badPassword":
+    "That password did not match. If your Workspace ID changed, choose Switch account.",
   "reauth.or": "or",
   "reauth.continueGoogle": "Continue with Google",
   "reauth.forgot": "Forgot password?",
@@ -89,7 +90,8 @@ const es: Messages = {
   "reauth.passwordFor": "Contraseña de {username}",
   "reauth.switch": "Cambiar de cuenta",
   "reauth.unlock": "Desbloquear y continuar",
-  "reauth.badPassword": "La contraseña no coincide. Inténtalo de nuevo.",
+  "reauth.badPassword":
+    "La contraseña no coincide. Si cambió tu Workspace ID, elige Cambiar de cuenta.",
   "reauth.or": "o",
   "reauth.continueGoogle": "Continuar con Google",
   "reauth.forgot": "¿Olvidaste tu contraseña?",

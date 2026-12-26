@@ -29,9 +29,11 @@ import { PrismaClient, TenantClass, TenantStatus } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { BillingCronService } from "./billing-cron.service";
 import { BillingEventService } from "./billing-event.service";
 import { ProrationService } from "./proration.service";
 import { MrrService } from "./mrr.service";
+import { PlatformPricingService } from "./platform-pricing.service";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
@@ -127,10 +129,15 @@ describeDb(
         definitions,
         addonSkus: [sku("FORECASTING", "Forecasting"), sku("REGULATED_ITEMS", "Regulated items")],
       };
+      // W-2967: the old list is cheaper and sells a package (STARTER) the newest one dropped
+      const oldDefinitions = [
+        ...definitions.map((d) => ({ ...d, monthlyPrice: d.monthlyPrice - 50 })),
+        { planKey: "STARTER", name: "Starter", monthlyPrice: 99, annualPrice: null },
+      ];
       const catalogOld = {
         id: oldVersionId,
         status: "SUPERSEDED",
-        definitions,
+        definitions: oldDefinitions,
         addonSkus: [
           sku("FORECASTING", "Forecasting", "SCALE"),
           sku("REGULATED_ITEMS", "Regulated items", "SCALE"),
@@ -175,6 +182,7 @@ describeDb(
 
     afterAll(async () => {
       if (tenantIds.length) {
+        await prisma.rfInvoice.deleteMany({ where: { tenantId: { in: tenantIds } } });
         await prisma.auditLog.deleteMany({ where: { tenantId: { in: tenantIds } } });
         await prisma.billingEvent.deleteMany({ where: { tenantId: { in: tenantIds } } });
         await prisma.billingNotificationLog.deleteMany({ where: { tenantId: { in: tenantIds } } });
@@ -199,7 +207,7 @@ describeDb(
         status: TenantStatus;
         /** SA-832 / 453: a READ_ONLY a payment may lift carries a billing reason (a bare READ_ONLY is an admin lock). */
         readOnlyReason?: string | null;
-        planKey: "GROWTH" | "SCALE";
+        planKey: "STARTER" | "GROWTH" | "SCALE";
         sku: "FORECASTING" | "REGULATED_ITEMS";
         row: { priceSnapshot: number; stripeItemId?: string | null };
         manual?: boolean;
@@ -409,5 +417,274 @@ describeDb(
       ).toEqual([-25]);
       expect(created).not.toHaveBeenCalled();
     }, 90_000);
+
+    // ── W-2967: a payment that names no plan ─────────────────────────────────────
+    const payment = { billingPeriodDays: 30, paymentMethod: "BANK_TRANSFER" } as any;
+    const pay = (tenantId: string) =>
+      admin.activateManualSubscription(tenantId, payment, null) as Promise<any>;
+    const subOf = (tenantId: string) =>
+      prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId } });
+    const priceOf = (tenantId: string) =>
+      new PlatformPricingService(prisma as any, catalogService, stripe).resolveTenantPricing(
+        tenantId,
+      );
+    const oldPins = () => ({ tenant: oldVersionId, sub: oldVersionId });
+    const newPins = () => ({ tenant: newVersionId, sub: newVersionId });
+
+    it("W-2967 untouched payment on an older list: package, price, special price, add-ons and pins stay", async () => {
+      const t = await pinnedTenant("w2967-keep", {
+        status: TenantStatus.ACTIVE,
+        planKey: "SCALE",
+        sku: "FORECASTING",
+        row: { priceSnapshot: 25 },
+      });
+      await prisma.tenantSubscription.update({
+        where: { tenantId: t },
+        data: { priceOverrideAnnual: 4000 },
+      });
+      const before = await priceOf(t);
+
+      const res = await pay(t);
+
+      const after = await subOf(t);
+      expect(after.planKey).toBe("SCALE");
+      expect(Number(after.basePriceSnapshot)).toBe(499);
+      expect(after.priceOverrideMonthly).toBeNull();
+      expect(Number(after.priceOverrideAnnual)).toBe(4000);
+      const addon = await row(t, "FORECASTING");
+      expect([addon.active, Number(addon.priceSnapshot)]).toEqual([true, 25]);
+      expect(await pinsOf(t)).toEqual(oldPins());
+      expect(await priceOf(t)).toEqual(before);
+      expect(before.monthly).toBe(449);
+      expect(after.periodEnd).toEqual(res.periodEnd);
+      expect(Math.round((after.periodEnd!.getTime() - after.periodStart!.getTime()) / DAY)).toBe(
+        30,
+      );
+      expect(
+        await prisma.billingEvent.findMany({
+          where: { tenantId: t, type: BILLING_EVENTS.PLAN_CHANGED },
+        }),
+      ).toEqual([]);
+      expect(stripeCalls).toEqual([]);
+    }, 90_000);
+
+    it("W-2967 moved with updatePlan, then paid without a plan: stays on the new package and price", async () => {
+      const t = await pinnedTenant("w2967-moved", {
+        status: TenantStatus.READ_ONLY,
+        planKey: "SCALE",
+        sku: "REGULATED_ITEMS",
+        row: { priceSnapshot: 0 },
+      });
+      await admin.updatePlan(t, { plan: "GROWTH" } as any, null);
+      const before = await priceOf(t);
+
+      await pay(t);
+
+      expect((await subOf(t)).planKey).toBe("GROWTH");
+      expect((await prisma.tenant.findUniqueOrThrow({ where: { id: t } })).plan).toBe("GROWTH");
+      expect(await pinsOf(t)).toEqual(newPins());
+      expect(await priceOf(t)).toEqual(before);
+    }, 90_000);
+
+    it("W-2967 no subscription row, only the legacy plan TEAM: it becomes GROWTH on the newest list", async () => {
+      seq += 1;
+      const slug = assertTestTenant(`qa-sa815a-${run}-${seq}-w2967-legacy`, SPEC);
+      const tenant = await prisma.tenant.create({
+        data: {
+          slug,
+          name: slug,
+          class: TenantClass.PRODUCTION,
+          status: TenantStatus.ACTIVE,
+          plan: "TEAM",
+        },
+      });
+      tenantIds.push(tenant.id);
+
+      await pay(tenant.id);
+
+      expect((await subOf(tenant.id)).planKey).toBe("GROWTH");
+      expect((await prisma.tenant.findUniqueOrThrow({ where: { id: tenant.id } })).plan).toBe(
+        "GROWTH",
+      );
+      expect(await pinsOf(tenant.id)).toEqual(newPins());
+    }, 90_000);
+
+    it.each([TenantStatus.TRIAL, TenantStatus.SUSPENDED])(
+      "W-2967 from %s: goes ACTIVE on its own package and list",
+      async (status) => {
+        const t = await pinnedTenant(`w2967-${status.toLowerCase()}`, {
+          status,
+          planKey: "SCALE",
+          sku: "FORECASTING",
+          row: { priceSnapshot: 0 },
+        });
+
+        await pay(t);
+
+        expect((await prisma.tenant.findUniqueOrThrow({ where: { id: t } })).status).toBe("ACTIVE");
+        expect((await subOf(t)).planKey).toBe("SCALE");
+        expect(await pinsOf(t)).toEqual(oldPins());
+        expect((await priceOf(t)).monthly).toBe(449);
+        // it starts paying: booked once, at its own list's price
+        expect(Number((await subOf(t)).basePriceSnapshot)).toBe(449);
+        const moves = await prisma.billingEvent.findMany({
+          where: { tenantId: t, type: BILLING_EVENTS.PLAN_CHANGED },
+        });
+        expect(moves.map((e) => Number(e.amountDelta))).toEqual([449]);
+        // its own list includes the add-on at SCALE, so a trial's row is not priced
+        expect(Number((await row(t, "FORECASTING")).priceSnapshot)).toBe(0);
+      },
+      90_000,
+    );
+
+    it("W-2967 a special price is kept", async () => {
+      const t = await pinnedTenant("w2967-special", {
+        status: TenantStatus.ACTIVE,
+        planKey: "GROWTH",
+        sku: "FORECASTING",
+        row: { priceSnapshot: 25 },
+      });
+      await prisma.tenantSubscription.update({
+        where: { tenantId: t },
+        data: { priceOverrideMonthly: 100, basePriceSnapshot: 100 },
+      });
+
+      await pay(t);
+
+      const after = await subOf(t);
+      expect([Number(after.priceOverrideMonthly), Number(after.basePriceSnapshot)]).toEqual([
+        100, 100,
+      ]);
+      expect((await priceOf(t)).monthly).toBe(100);
+    }, 90_000);
+
+    it("W-2967 a package the newest list dropped is not refused: package, pin and price stay", async () => {
+      const t = await pinnedTenant("w2967-dropped", {
+        status: TenantStatus.ACTIVE,
+        planKey: "STARTER",
+        sku: "FORECASTING",
+        row: { priceSnapshot: 25 },
+      });
+      const before = await priceOf(t);
+
+      await pay(t);
+
+      expect((await subOf(t)).planKey).toBe("STARTER");
+      expect(await pinsOf(t)).toEqual(oldPins());
+      expect(await priceOf(t)).toEqual(before);
+    }, 90_000);
+
+    it.each(["at once", "one after the other"])(
+      "W-2967 the same payment twice, %s, without a plan: one period, one marker",
+      async (how) => {
+        const t = await pinnedTenant(how === "at once" ? "w2967-race" : "w2967-again", {
+          status: TenantStatus.ACTIVE,
+          planKey: "GROWTH",
+          sku: "FORECASTING",
+          row: { priceSnapshot: 25 },
+        });
+
+        const both =
+          how === "at once" ? await Promise.all([pay(t), pay(t)]) : [await pay(t), await pay(t)];
+
+        expect(both.filter((r) => r.repeated)).toHaveLength(1);
+        if (how !== "at once") expect(both[1].repeated).toBe(true);
+        expect(both[0].periodEnd).toEqual(both[1].periodEnd);
+        expect(await notices(t, AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER)).toHaveLength(1);
+      },
+      90_000,
+    );
+
+    // ── W-2978: a payment keeps a scheduled move, and the nightly job then applies it ──
+    /** The real nightly job; the sweep takes every due move in the local database. */
+    function nightly() {
+      (prisma as any).forSystem = (_reason: string, fn: (db: unknown) => unknown) => fn(prisma);
+      const noop: any = { invalidate: jest.fn() };
+      return new BillingCronService(
+        prisma as any,
+        events,
+        noop, // entitlements
+        noop, // tenantStatus
+        catalogService,
+        { read: jest.fn() } as any, // meters
+        { notifyDowngradeApplied: jest.fn().mockResolvedValue(undefined) } as any,
+        {
+          isEnabled: () => Promise.resolve(false),
+          transactionOptions: () => undefined,
+          invalidateCaches: () => undefined,
+        } as any,
+        { isConfigured: false } as any, // stripe
+        {} as any, // scheduledPrice
+      ).applyScheduledDowngrades();
+    }
+
+    it.each([
+      ["once", 1, false, null, 99, -150],
+      ["twice", 2, false, null, 99, -150],
+      ["settling an older open invoice", 1, true, null, 99, -150],
+      ["with a special price", 1, false, 100, 100, 0],
+    ])(
+      "W-2978 Growth to Starter scheduled, paid %s: the move stays and the nightly job applies it",
+      async (_how, times, openInvoice, special, price, delta) => {
+        const t = await pinnedTenant(`w2978-${seq}`, {
+          status: TenantStatus.ACTIVE,
+          planKey: "GROWTH",
+          sku: "FORECASTING",
+          row: { priceSnapshot: 25 },
+        });
+        const due = (await subOf(t)).periodEnd!;
+        await prisma.tenantSubscription.update({
+          where: { tenantId: t },
+          data: {
+            downgradeToPlanKey: "STARTER",
+            downgradeEffectiveAt: due,
+            ...(special ? { priceOverrideMonthly: special, basePriceSnapshot: special } : {}),
+          },
+        });
+        if (openInvoice) {
+          const start = new Date(Date.now() - 3 * DAY);
+          await prisma.rfInvoice.create({
+            data: {
+              tenantId: t,
+              number: `RF-2097-W${run}`,
+              amount: 249,
+              status: "OPEN",
+              periodStart: start,
+              periodEnd: new Date(start.getTime() + 20 * DAY),
+              periodKey: start.toISOString(),
+              dueDate: start,
+            },
+          });
+        }
+
+        for (let i = 0; i < times; i++) await pay(t);
+
+        expect(await subOf(t)).toMatchObject({
+          planKey: "GROWTH",
+          downgradeToPlanKey: "STARTER",
+          downgradeEffectiveAt: due,
+        });
+        const [marker] = await notices(t, AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER);
+        expect(marker.meta).toMatchObject({
+          downgradeLeftArmed: "STARTER",
+          downgradeEffectiveAt: due.toISOString(),
+        });
+
+        // the date arrives
+        await prisma.tenantSubscription.update({
+          where: { tenantId: t },
+          data: { downgradeEffectiveAt: new Date(Date.now() - 60_000) },
+        });
+        await nightly();
+
+        expect((await subOf(t)).planKey).toBe("STARTER");
+        expect((await priceOf(t)).monthly).toBe(price);
+        const moves = await prisma.billingEvent.findMany({
+          where: { tenantId: t, type: BILLING_EVENTS.PLAN_CHANGED },
+        });
+        expect(moves.map((e) => Number(e.amountDelta))).toEqual([delta]);
+      },
+      90_000,
+    );
   },
 );

@@ -140,6 +140,7 @@ function make(
       })),
     },
     user: { findMany: jest.fn(async () => []) },
+    auditLog: { findMany: jest.fn(async () => []) }, // W-2917: no card end was recorded
     // `upsert` is ensureStripeCustomer's; no `update`, so a slot that writes a column (a URL, a snapshot) throws here.
     tenantSubscription: {
       upsert: jest.fn(async () => ({})),
@@ -154,6 +155,7 @@ function make(
     },
   };
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => {
       seen("resolveTenantPricing");
       if (opts.unpriced) throw new Error("no price");

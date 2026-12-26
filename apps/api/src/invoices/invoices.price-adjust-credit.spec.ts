@@ -29,7 +29,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { loadCreditExposure } from "./credit-exposure";
 import { InvoicesService } from "./invoices.service";
-import { assertBulkRaiseCredit, commitPriceAdjustment } from "./price-adjustment-ledger";
+import {
+  assertBulkRaiseCredit,
+  bulkWriteOrder,
+  commitPriceAdjustment,
+} from "./price-adjustment-ledger";
 
 const autoMock = () =>
   new Proxy({} as Record<string | symbol, jest.Mock>, {
@@ -187,11 +191,42 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
       exposure: 1020,
     });
     expect(err.getResponse().code).not.toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
-    expect(exposure).toHaveBeenCalledTimes(1); // the sum, judged once
+    expect(err.getResponse()).toMatchObject({ canChange: 1 }); // W-3095
+    expect(exposure).toHaveBeenCalledTimes(2); // the sum, then one try without the oldest (W-3095)
     expect(prisma.invoiceItem.update).not.toHaveBeenCalled();
     expect(prisma.invoice.update).not.toHaveBeenCalled();
     expect(ledger.correctSaleForPriceChange).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["under the limit", 140, "fits", ["inv-1", "inv-2"]],
+    ["over the limit", 160, API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, ["inv-2", "inv-1"]],
+  ])(
+    "W-3095: a raise with no status is judged like an issued one, %s",
+    async (_n, to, answer, order) => {
+      arrange([invoiceOf(1, 100)]); // the customer and its limit, 1000
+      const totals = new Map([["inv-1", to]]);
+      const judged = (status: InvoiceStatus | null) =>
+        assertBulkRaiseCredit(
+          prisma,
+          [{ inv: { ...invoiceOf(1, 100), status } }],
+          totals,
+          true,
+          true,
+        ).then(
+          () => ({ code: "fits" }),
+          (e) => e.getResponse(),
+        );
+      const issued = await judged(InvoiceStatus.SENT);
+      expect(issued).toMatchObject({ code: answer });
+      expect(await judged(null)).toEqual(issued);
+      // so an order's draft counts as owed: over the limit the plain invoice is written first
+      const draft = invoiceOf(1, 100, { orderId: "ord-1", status: InvoiceStatus.DRAFT });
+      const plans = [{ inv: draft }, { inv: invoiceOf(2, 100) }];
+      const written = await bulkWriteOrder(prisma, plans, totals, true);
+      expect(written.map((p) => p.inv.id)).toEqual(order);
+    },
+  );
 
   describe("P3 never judged, and no exposure read", () => {
     it("a plain DRAFT target's raise (SINGLE and bulk)", async () => {
@@ -267,6 +302,27 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
     expect(totalWritten("inv-2")).toBe(60);
     expect(totalWritten("inv-3")).toBeUndefined();
     expect(totalWritten("inv-1")).toBeUndefined();
+  });
+
+  // W-3095: an order's raise is not judged, but it is owed once written. The open invoice (30) goes before the two of
+  // orders (30 each) only when the limit can't hold all three; else it stays last, so a repeat finishes the rest.
+  it.each([
+    [950, ["inv-1", "inv-2"], ["inv-3"], false],
+    [900, ["inv-2"], ["inv-3", "inv-1"], true],
+  ])("bulk write order, counted %s", async (owed, applied, skipped, canRepeat) => {
+    arrange([
+      invoiceOf(1, 100),
+      invoiceOf(2, 100, { orderId: "o2" }),
+      invoiceOf(3, 100, { orderId: "o3" }),
+    ]);
+    counted(owed);
+    jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("deadlock"));
+    expect((await caught(bulk(130))).getResponse()).toMatchObject({
+      code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
+      applied,
+      skipped,
+      canRepeat,
+    });
   });
 
   it("P4 bulk: the credit refusal lands on the SOURCE (its tx is last): PARTIAL names it, canRepeat is true (it rolled back), nothing skipped; a repeat under the limit writes it", async () => {

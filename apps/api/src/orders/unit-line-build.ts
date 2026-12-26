@@ -15,13 +15,16 @@ import {
   heldLevelState,
   heldSnapshotPrices,
   resolveUnitPrice,
+  storedUnitSplit,
   unitNameKey,
   type CategoryTaxSnapshot,
   type CategoryTaxType,
   type CustomerLayerPrice,
   type HeldLevel,
+  type HeldSplitLine,
   type LadderProduct,
   type LadderUnit,
+  type LineSplit,
   type TrackedCategoryRow,
   roundMoney,
 } from "@routeflow/pricing";
@@ -34,7 +37,7 @@ import {
 } from "../products/line-units";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertPriceEditAllowed, reasonOnHeldPrice } from "./staff-override";
-import { norm } from "./unit-label-norm";
+import { keepsHeldUnit, norm } from "./unit-label-norm";
 
 /**
  * units_v1, step 4b-2 — building ONE order line that is sold by a non-pack unit (a Case, a Pallet,
@@ -145,6 +148,27 @@ const toLadderProduct = (p: UnitLineProduct): LadderProduct => ({
 /** true when the request asks to sell by a named unit (`""`/null/undefined = the pack). */
 export const requestsUnit = (item: { unitLabel?: string | null } | null | undefined): boolean =>
   (item?.unitLabel ?? "").trim() !== "";
+
+/**
+ * W-2801: the split a stored unit line keeps when an entry names its unit and its stored count (`storedUnitSplit`), or
+ * (W-2841) sends its own split back with no count: "0 Cases + 8 pcs" has no count to name.
+ */
+export function keptLooseSplit(
+  sent: {
+    qty?: unknown;
+    unitLabel?: string | null;
+    boxes?: number | null;
+    pieces?: number | null;
+  },
+  held: HeldSplitLine | null | undefined,
+): LineSplit | null {
+  if (!held || !requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held.unitLabel)) return null;
+  if (sent.qty != null) return storedUnitSplit(sent, held);
+  const sameSplit = sent.pieces === (held.pieces ?? 0) && (sent.boxes ?? 0) === (held.boxes ?? 0);
+  const qty = Number(held.qty);
+  const split = normalizeBoxesPieces({ qty, unitsPerBox: Number(held.unitsPerBox) });
+  return sameSplit && qty > 0 && split.qty === qty ? split : null;
+}
 
 /** true when `resolveLineUnits` decided this line is NOT the pack — the only lines built here. */
 export const isUnitAware = (resolved: ResolvedLineUnits): boolean => resolved.unitLabel != null;
@@ -357,7 +381,7 @@ export function buildUnitLine(input: {
   /** The staff user whose typed price overrides the ladder (H3); stamped only on a real override. */
   overriddenBy?: string | null;
   /** SA-1034: the acting user's price-edit capability, checked where this line takes a NEW override stamp. */
-  priceEditAllowed: boolean;
+  priceEditAllowed?: boolean; // absent = not allowed (a read-only price types none)
   /**
    * H3: the stored line this one re-writes. Sending NO price, or re-sending the price ALREADY on it, is not a new override: the
    * line keeps its stored price, type, original price and stamp (a staff editor's sent reason replaces the
@@ -372,12 +396,15 @@ export function buildUnitLine(input: {
   repriceTierOnQtyOnly?: boolean;
   /** The line being rewritten, when one exists (see {@link UnitSnapshotLine}). */
   existing?: UnitSnapshotLine | null;
+  /** W-2801: the stored quantity this rewrite keeps ({@link keptLooseSplit}); null counts `item.qty` whole units. */
+  keptSplit?: LineSplit | null;
 }): UnitLineData {
   const { product, units, resolved, item, tier, taxFor } = input;
   const ladderProduct = toLadderProduct(product);
   const label = resolved.unitLabel;
   if (label == null) throw new Error("buildUnitLine needs a unit-aware resolution, not the pack");
-  if ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0) {
+  const ownSplit = input.keptSplit != null && item.qty == null; // the line's own split, sent back
+  if (!ownSplit && ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0)) {
     throw new BadRequestException(
       `A line sold by the ${label} takes a quantity of ${label} units only — leave boxes and pieces out.`,
     );
@@ -390,12 +417,14 @@ export function buildUnitLine(input: {
   // than the old `Math.trunc`, which used to silently bill 1 for a typed 1.5 on the EDIT
   // path (CREATE's own DTO is already `@IsInt`, so it never reached here truncated).
   const factor = resolved.unitsPerBox;
-  let split: { boxes: number | null; pieces: number | null; qty: number };
+  let split: LineSplit;
   try {
-    split = buildLine({
-      axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
-      unitPrice: 0,
-    });
+    split =
+      input.keptSplit ??
+      buildLine({
+        axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
+        unitPrice: 0,
+      });
   } catch (e) {
     if (e instanceof AmbiguousLineError) {
       throw new BadRequestException(
@@ -548,7 +577,8 @@ export function buildUnitLine(input: {
   // SA-1034: a new override (a typed price that changed the line, not a held one kept) checks the price-edit capability
   // first. Keyed on `overridden`, not on the stamp: a stamp exists only when `overriddenBy` was passed, and a check keyed
   // on an optional field fails open. A typed price equal to the tier is not `overridden`, so it stays free.
-  if (overridden && decision != null && !echoesHeld) assertPriceEditAllowed(input.priceEditAllowed);
+  if (overridden && decision != null && !echoesHeld)
+    assertPriceEditAllowed(input.priceEditAllowed ?? false);
 
   // The real subtotal, now that tier pricing has resolved the actual unitPrice — the split
   // above is already buildLine-validated, so computeLineSubtotalStrict never throws here.

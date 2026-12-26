@@ -341,6 +341,25 @@ describe("pending mirror: lines editable", () => {
     expect(toast).toHaveBeenCalledTimes(toasts);
   });
 
+  it("W-2871: 0 Cases + 8 pcs on an order delivered meanwhile: Reload, no raw sentence", async () => {
+    const loose = { qty: 8, boxes: 0, pieces: 8, unitsPerBox: 12, unitLabel: "Case", subtotal: 8 };
+    mockInvoice = invoice({ items: [{ ...gum, ...loose }] });
+    // the server's answer there (assertNoUnitLineOnIssuedEdit): 400 with no code
+    const message = "Selling by a unit can't be set on an invoice edit yet.";
+    previewMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 400, data: { statusCode: 400, message } } }),
+    );
+    refetch.mockResolvedValue({
+      data: invoice({ pendingMirror: false, linesEditableBeforeDelivery: false }),
+    });
+    renderWithProviders(<EditInvoicePage />);
+    await user().type(screen.getByLabelText("Unit price"), "1");
+    await press("Save changes");
+    await waitFor(() => expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   const ONLY =
     "This is the only product on this invoice. Void this invoice, then take it off on the order.";
   const MANY =
@@ -410,6 +429,38 @@ describe("pending mirror: lines editable", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(APART);
     expect(screen.queryByTestId("issued-edit-review")).toBeNull();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("W-2860: on a deliver-later draft the last product leads to Void, which cancels the sale and says so", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    expect(
+      screen.getByText(
+        "This is the only product on this invoice. To cancel the sale, void this invoice: the goods go back in stock.",
+      ),
+    ).toBeInTheDocument();
+    await press("Void invoice");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
+  });
+
+  it("W-2860: the box promised a cancel but the server kept the sale: the message says so, as on the invoice", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    voidMutate.mockImplementation((_d, o) => o.onSuccess({ saleNotCancelled: true }));
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    await press("Void invoice");
+    await user().type(screen.getByLabelText(/why are you voiding/i), "entered twice");
+    await user().click(screen.getAllByRole("button", { name: /void invoice/i }).at(-1)!);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      title: "Invoice voided",
+      description:
+        "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+      variant: "warning",
+    });
   });
 
   it("holds the form while the check runs, so typing is not lost", () => {

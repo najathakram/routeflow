@@ -1,6 +1,7 @@
 import { csvCell } from "../common/csv";
 
 import { roundMoney } from "@routeflow/pricing";
+import { collectedDayOf } from "../common/calendar-date";
 export const PAYMENTS_CSV_HEADER =
   "Payment#,Date,Bank Date,Customer,Invoice#,Method,Reference,Bank Charges,Amount,Status";
 
@@ -10,13 +11,15 @@ export const PAYMENTS_CSV_HEADER =
  * ("-12.50") hits the plain-decimal exemption and is never prefixed. Lines are joined with "\n",
  * no BOM, exactly as before.
  */
-export function buildPaymentsCsv(rows: any[]): string {
+export function buildPaymentsCsv(rows: any[], zone: string | null = null): string {
   const cell = (v: string | number | null | undefined) => csvCell(v == null ? "" : String(v));
+  // W-3064: the day the list filters and shows, the business's own
+  const day = (v: Date | string | null | undefined) => (v ? collectedDayOf(new Date(v), zone) : "");
   const lines = rows.map((r) =>
     [
       cell(r.paymentNumber ?? ""),
-      cell(r.paidAt ? new Date(r.paidAt).toISOString().split("T")[0] : ""),
-      cell(r.settledAt ? new Date(r.settledAt).toISOString().split("T")[0] : ""),
+      cell(day(r.paidAt)),
+      cell(day(r.settledAt)),
       cell(r.invoice?.customer?.businessName ?? ""),
       cell(r.invoice?.invoiceNumber ?? ""),
       cell(r.method ?? ""),

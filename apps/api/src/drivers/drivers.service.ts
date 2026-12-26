@@ -145,7 +145,7 @@ export class DriversService {
         },
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().driver.count({ where }),
     ]);
@@ -332,7 +332,7 @@ export class DriversService {
         },
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().routeRun.count({ where: { driverId: id } }),
     ]);

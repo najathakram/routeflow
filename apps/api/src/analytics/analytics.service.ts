@@ -7,7 +7,12 @@ import {
   roundMoney,
   sumSignedMoney,
 } from "@routeflow/pricing";
-import { endOfCalendarDay } from "../common/calendar-date";
+import {
+  collectedDayOf,
+  daysLateOn,
+  endOfCalendarDay,
+  tenantPeriod,
+} from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
@@ -610,6 +615,7 @@ export class AnalyticsService {
    * parameterless call).
    */
   async getDso(from?: string, to?: string) {
+    const zone = await tenantTimeZone(this.prisma);
     const paidInvoices = await this.prisma.forTenant().invoice.findMany({
       where: {
         status: "PAID",
@@ -623,8 +629,9 @@ export class AnalyticsService {
     const totalDays = paidInvoices.reduce((s, inv) => {
       const days =
         inv.paidAt && inv.issueDate
-          ? // W-1188: an invoice dated AFTER it was paid (a future-dated counter sale) counts 0 days, never a negative
-            Math.max(0, Math.floor((inv.paidAt.getTime() - inv.issueDate.getTime()) / 86400000))
+          ? // calendar days from the issue day to the business's collection day (W-3064). W-1188: an invoice dated AFTER
+            // it was paid (a future-dated counter sale) counts 0 days, never a negative
+            daysLateOn(collectedDayOf(inv.paidAt, zone), inv.issueDate)
           : 0;
       return s + days;
     }, 0);
@@ -694,16 +701,14 @@ export class AnalyticsService {
   }
 
   async getSalesByCategory(from?: string, to?: string) {
-    const { fromDate, toDate } = this.dateRange(from, to);
+    const zone = await tenantTimeZone(this.prisma);
+    const { days, instants } = tenantPeriod({ fromDay: from, toDay: to }, zone);
     const excludeTobacco = await this.tobaccoExclusionActive();
     const items = await this.prisma.forTenant().orderItem.findMany({
       where: {
         order: {
           // W-1188: an order counts on its business date, else the day it was entered
-          OR: [
-            { orderDate: { gte: fromDate, lte: toDate } },
-            { orderDate: null, createdAt: { gte: fromDate, lte: toDate } },
-          ],
+          OR: [{ orderDate: days }, { orderDate: null, createdAt: instants }],
           status: "DELIVERED",
         },
       },

@@ -37,9 +37,10 @@ describe("statusFromPayments", () => {
   });
 
   describe("overpaid (paid > total + 0.005), onOverpaid NOT_PAID", () => {
-    it("is SENT before the due day, OVERDUE once it has ended", () => {
+    it("is SENT whatever the due day: nothing is owed, so it is never OVERDUE (W-2890)", () => {
       expect(S(130, 100, FUTURE, InvoiceStatus.PAID)).toBe(InvoiceStatus.SENT);
-      expect(S(130, 100, PAST, InvoiceStatus.PAID)).toBe(InvoiceStatus.OVERDUE);
+      expect(S(130, 100, PAST, InvoiceStatus.PAID)).toBe(InvoiceStatus.SENT);
+      expect(S(130, 100, PAST, InvoiceStatus.OVERDUE)).toBe(InvoiceStatus.SENT);
       expect(S(130, 100, null, InvoiceStatus.PAID)).toBe(InvoiceStatus.SENT); // no due date: not past due
     });
 

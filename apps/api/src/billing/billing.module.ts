@@ -12,6 +12,7 @@ import { PlanAdminController } from "./plan-admin.controller";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { PaymentDueController } from "./payment-due.controller";
 import { PaymentDueService } from "./payment-due.service";
+import { PayRequestService } from "./pay-request.service";
 import { PaymentDueNoticeCron } from "./payment-due-notice.cron";
 import { BillingPaymentsService } from "./billing-payments.service";
 import { BillingStatusController } from "./billing-status.controller";
@@ -29,6 +30,7 @@ import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { BillingEventService } from "./billing-event.service";
 import { BillingCronService } from "./billing-cron.service";
 import { AddonInvariantJob } from "./addon-invariant.job";
+import { EndCardBillingJob } from "./end-card-billing";
 import { RfInvoiceBuilder } from "./rf-invoice/rf-invoice-builder";
 import { RfInvoiceIssuerService } from "./rf-invoice/rf-invoice-issuer.service";
 import { RfInvoiceMailerService } from "./rf-invoice/rf-invoice-mailer.service";
@@ -36,6 +38,7 @@ import { MrrService } from "./mrr.service";
 import { FeatureOverrideReviewJob } from "./feature-override-review.job";
 import { FeatureOverrideExpiryJob } from "./feature-override-expiry.job";
 import { BillingNotificationService } from "./billing-notification.service";
+import { FirstChargeNoticeService } from "./first-charge-notice.service";
 import { EmailModule } from "../email/email.module";
 import { EntitlementsModule } from "./entitlements.module";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -76,6 +79,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     BillingCronService,
     // SA-788 (b): the daily add-on invariant (07:00 UTC; the email is dark until ADDON_INVARIANT_EMAIL=email).
     AddonInvariantJob,
+    // W-2917: hourly, finishes ending a card subscription Stripe did not confirm when a person left card billing.
+    EndCardBillingJob,
     // R1 option B: a scheduled downgrade's price reaches Stripe before the renewal (invoice.upcoming + a backup sweep).
     ScheduledPriceChangeService,
     // SA-733r3 N2: the October catch-up claim lifecycle (webhook entry points + the hourly sweep).
@@ -84,6 +89,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     CatchupCheckoutService,
     // The tenant's own "payment due" read + self-serve pay over the catch-up planner (PaymentDueController).
     PaymentDueService,
+    // W-2917: Ask to Pay (platform-admin PayRequestController).
+    PayRequestService,
     // AUTOPAY-1 PR-N1: the hourly "pay / add your card" email to the admins.
     PaymentDueNoticeCron,
     // SA-1146 B-4: the Billing payments list (Stripe paid invoices + RouteFlow invoices). Route wired after #4322.
@@ -102,6 +109,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     RfInvoiceMailerService,
     MrrService,
     BillingNotificationService,
+    // W-2917 P3: when a card added in the trial is charged (at once, 7 days and 1 day before).
+    FirstChargeNoticeService,
     // Feature grants v2 PR-3 (brief B): nightly review sweep for expired-unrevoked overrides.
     // PrismaService/AuditService are both @Global() modules -- no new import needed here.
     FeatureOverrideReviewJob,
@@ -127,6 +136,7 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
   exports: [
     // AUTOPAY-1 PR-A4: platform-admin emails a card payer's admins when the super admin changes the fee.
     BillingNotificationService,
+    PayRequestService,
     // SA-1146 B-6 (platform-admin billing status) reuses the one assembly.
     BillingStatusService,
     EntitlementSweepService,

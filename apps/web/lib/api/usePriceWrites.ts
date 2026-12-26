@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
 import type { SavePricesRequest, SavePricesResponse, UndoPricesRequest } from "@routeflow/types";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import { priceGridKey } from "./usePriceGrid";
 import { productUnitsKey } from "./product-units";
 import { productCustomerPricesKey } from "./useProductCustomerPrices";
@@ -93,6 +94,7 @@ function usePriceWrite<Req>(
         predicate: (q) => q.queryKey[0] === "products" && q.queryKey[2] !== "price-grid",
       });
       void qc.invalidateQueries({ queryKey: productUnitsKey(productId) });
+      void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", productId) });
       if (writesCustomers(body))
         void qc.invalidateQueries({ queryKey: productCustomerPricesKey(productId) });
     },

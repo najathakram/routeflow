@@ -53,6 +53,8 @@ function extendWithSalesAgentModels(prisma: ReturnType<typeof createMockPrisma>)
   return extra;
 }
 
+const USER = { sub: "u1" } as any;
+
 describe("SalesAgentsService", () => {
   let service: SalesAgentsService;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -200,7 +202,7 @@ describe("SalesAgentsService", () => {
       });
       const future = new Date(Date.now() + 86_400_000).toISOString();
 
-      const result = await service.addRate("a1", { ratePct: 5, effectiveFrom: future });
+      const result = await service.addRate("a1", { ratePct: 5, effectiveFrom: future }, USER);
 
       expect(commissionEngine.recomputeCommissionRange).not.toHaveBeenCalled();
       expect(result).toEqual(expect.objectContaining({ rate: expect.any(Object) }));
@@ -215,7 +217,7 @@ describe("SalesAgentsService", () => {
       });
       const past = new Date(Date.now() - 30 * 86_400_000);
 
-      await service.addRate("a1", { ratePct: 7, effectiveFrom: past.toISOString() });
+      await service.addRate("a1", { ratePct: 7, effectiveFrom: past.toISOString() }, USER);
 
       expect(commissionEngine.recomputeCommissionRange).toHaveBeenCalledTimes(1);
       const [scope, fromDate] = commissionEngine.recomputeCommissionRange.mock.calls[0];
@@ -233,11 +235,15 @@ describe("SalesAgentsService", () => {
       });
       prisma.customer.findMany.mockResolvedValue([]); // the customer is not in this tenant
       await expect(
-        service.addCustomerRate("a1", {
-          customerId: "other-biz-customer",
-          ratePct: 10,
-          effectiveFrom: new Date().toISOString(),
-        }),
+        service.addCustomerRate(
+          "a1",
+          {
+            customerId: "other-biz-customer",
+            ratePct: 10,
+            effectiveFrom: new Date().toISOString(),
+          },
+          USER,
+        ),
       ).rejects.toThrow(/not found/i);
       expect(models.customerCommissionRate.create).not.toHaveBeenCalled();
     });
@@ -251,11 +257,15 @@ describe("SalesAgentsService", () => {
       });
       const past = new Date(Date.now() - 5 * 86_400_000);
 
-      await service.addCustomerRate("a1", {
-        customerId: "c1",
-        ratePct: 10,
-        effectiveFrom: past.toISOString(),
-      });
+      await service.addCustomerRate(
+        "a1",
+        {
+          customerId: "c1",
+          ratePct: 10,
+          effectiveFrom: past.toISOString(),
+        },
+        USER,
+      );
 
       expect(commissionEngine.recomputeCommissionRange).toHaveBeenCalledWith(
         { customerId: "c1" },
@@ -273,7 +283,7 @@ describe("SalesAgentsService", () => {
       });
       prisma.customer.findMany.mockResolvedValue([]);
       await expect(
-        service.addAssignment("a1", { customerId: "other-biz-customer" }),
+        service.addAssignment("a1", { customerId: "other-biz-customer" }, USER),
       ).rejects.toThrow(/not found/i);
       expect(models.agentAssignment.create).not.toHaveBeenCalled();
     });
@@ -288,7 +298,7 @@ describe("SalesAgentsService", () => {
       });
       prisma.customer.findMany.mockResolvedValue([{ id: "c1" }]); // c2 is another business's
       await expect(
-        service.addAssignmentsBulk("a1", { customerIds: ["c1", "other-biz-customer"] }),
+        service.addAssignmentsBulk("a1", { customerIds: ["c1", "other-biz-customer"] }, USER),
       ).rejects.toThrow(/not found/i);
       expect(models.agentAssignment.create).not.toHaveBeenCalled();
     });
@@ -304,10 +314,14 @@ describe("SalesAgentsService", () => {
       });
 
       await expect(
-        service.addAssignment("a1", {
-          customerId: "c1",
-          effectiveFrom: "2026-01-01T00:00:00.000Z",
-        }),
+        service.addAssignment(
+          "a1",
+          {
+            customerId: "c1",
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
+          },
+          USER,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(models.agentAssignment.updateMany).not.toHaveBeenCalled();
       expect(models.agentAssignment.create).not.toHaveBeenCalled();
@@ -317,14 +331,20 @@ describe("SalesAgentsService", () => {
     it("closes the open row and creates the new one when the date is after it", async () => {
       models.salesAgent.findUnique.mockResolvedValue(activeAgent);
       models.agentAssignment.findFirst.mockResolvedValue({
+        id: "open-1",
         effectiveFrom: new Date("2026-01-01T00:00:00.000Z"),
       });
       const past = new Date(Date.now() - 86_400_000);
+      models.agentAssignment.updateMany.mockResolvedValue({ count: 1 });
 
-      await service.addAssignment("a1", { customerId: "c1", effectiveFrom: past.toISOString() });
+      await service.addAssignment(
+        "a1",
+        { customerId: "c1", effectiveFrom: past.toISOString() },
+        USER,
+      );
 
       expect(models.agentAssignment.updateMany).toHaveBeenCalledWith({
-        where: { customerId: "c1", effectiveTo: null },
+        where: { id: "open-1", effectiveTo: null },
         data: { effectiveTo: past },
       });
       expect(models.agentAssignment.create).toHaveBeenCalledTimes(1);
@@ -341,10 +361,14 @@ describe("SalesAgentsService", () => {
       });
 
       await expect(
-        service.addAssignmentsBulk("a1", {
-          customerIds: ["c1", "c2"],
-          effectiveFrom: "2026-01-01T00:00:00.000Z",
-        }),
+        service.addAssignmentsBulk(
+          "a1",
+          {
+            customerIds: ["c1", "c2"],
+            effectiveFrom: "2026-01-01T00:00:00.000Z",
+          },
+          USER,
+        ),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(models.agentAssignment.updateMany).not.toHaveBeenCalled();
       expect(models.agentAssignment.create).not.toHaveBeenCalled();
@@ -352,7 +376,7 @@ describe("SalesAgentsService", () => {
 
     it("rejects closing an assignment at its own effectiveFrom", async () => {
       const start = new Date("2026-06-01T00:00:00.000Z");
-      models.agentAssignment.findFirst.mockResolvedValue({ effectiveFrom: start });
+      models.agentAssignment.findFirst.mockResolvedValue({ id: "open-1", effectiveFrom: start });
 
       await expect(
         service.closeAssignment({ customerId: "c1", effectiveTo: start.toISOString() }),

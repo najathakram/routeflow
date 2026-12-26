@@ -1818,7 +1818,7 @@ export class InventoryService {
         include: { supplier: { select: { id: true, name: true, email: true } }, items: true },
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().purchaseOrder.count({ where }),
     ]);
@@ -3720,7 +3720,7 @@ export class InventoryService {
             },
           },
         },
-        orderBy: { startedAt: "desc" },
+        orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),

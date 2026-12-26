@@ -24,6 +24,8 @@ export interface ConfirmDialogProps {
   loading?: boolean;
   /** Only the confirm button (for a notice whose single action is "Close"). */
   hideCancel?: boolean;
+  /** Extra controls under the description. */
+  children?: React.ReactNode;
 }
 
 export function ConfirmDialog({
@@ -37,6 +39,7 @@ export function ConfirmDialog({
   variant = "danger",
   loading = false,
   hideCancel = false,
+  children,
 }: ConfirmDialogProps) {
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   return (
@@ -78,14 +81,20 @@ export function ConfirmDialog({
         </>
       }
     >
-      <div className="flex items-start gap-3">
-        <AlertTriangle
-          className={`mt-0.5 h-5 w-5 shrink-0 ${variant === "danger" ? "text-danger" : "text-warning"}`}
-        />
-        <p className="text-sm text-navy/70">
-          {description ?? "This action cannot be undone. Are you sure?"}
-        </p>
-      </div>
+      {/* An empty description with nothing under it: the title is the whole question. */}
+      {description === "" && !children ? null : (
+        <div className="flex items-start gap-3">
+          <AlertTriangle
+            className={`mt-0.5 h-5 w-5 shrink-0 ${variant === "danger" ? "text-danger" : "text-warning"}`}
+          />
+          <div className="space-y-3">
+            <p className="text-sm text-navy/70">
+              {description ?? "This action cannot be undone. Are you sure?"}
+            </p>
+            {children}
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

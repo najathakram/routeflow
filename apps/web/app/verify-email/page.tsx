@@ -163,45 +163,38 @@ function VerifyEmailInner() {
               <XCircle className="h-8 w-8 text-danger" />
             </div>
             <p className="mt-2 text-sm text-navy/70">{errorKind ? ERROR_COPY[errorKind] : null}</p>
-            {resendStatus === "sent" ? (
+            {resendStatus === "sent" && (
               <p role="status" className="mt-4 text-sm text-success">
                 {RESEND_SENT_COPY}
               </p>
-            ) : (
-              <form onSubmit={handleResend} className="mt-4 space-y-3 text-left">
-                {resendStatus === "failed" && (
-                  <p role="alert" className="text-sm text-danger">
-                    {RESEND_FAILED_COPY}
-                  </p>
-                )}
-                <Input
-                  id="resend-email"
-                  label="Email"
-                  type="email"
-                  required
-                  placeholder="you@company.com"
-                  autoComplete="email"
-                  value={resendEmail}
-                  onChange={(e) => setResendEmail(e.target.value)}
-                />
-                <div className="grid">
-                  <button type="submit" className="rf-btn" disabled={resendStatus === "sending"}>
-                    {resendStatus === "sending" ? "Sending…" : "Send a new link"}
-                  </button>
-                </div>
-              </form>
             )}
+            <form onSubmit={handleResend} className="mt-4 space-y-3 text-left">
+              {resendStatus === "failed" && (
+                <p role="alert" className="text-sm text-danger">
+                  {RESEND_FAILED_COPY}
+                </p>
+              )}
+              <Input
+                id="resend-email"
+                label="Email"
+                type="email"
+                required
+                placeholder="you@company.com"
+                autoComplete="email"
+                value={resendEmail}
+                onChange={(e) => setResendEmail(e.target.value)}
+              />
+              <div className="grid">
+                <button type="submit" className="rf-btn" disabled={resendStatus === "sending"}>
+                  {resendStatus === "sending" ? "Sending…" : "Send a new link"}
+                </button>
+              </div>
+            </form>
             <div className="mt-4 space-y-3">
               <a href="/login" className="rf-btn secondary flex w-full items-center justify-center">
                 Back to sign in
               </a>
             </div>
-            <p className="mt-4 text-sm text-navy/60">
-              Need a different email?{" "}
-              <a href="/signup" className="underline">
-                Sign up again
-              </a>
-            </p>
           </>
         )}
       </div>

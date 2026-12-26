@@ -139,6 +139,7 @@ function make(opts: Opts = {}) {
       upsert: jest.fn().mockResolvedValue({ id: "addon1", active: true }),
       update: jest.fn().mockResolvedValue({ id: "addon1", active: false }),
     },
+    auditLog: { findMany: jest.fn().mockResolvedValue([]) }, // W-2917: no card was ended
     tenantSubscription: { findUnique: jest.fn().mockResolvedValue(opts.subscription ?? null) },
     // B865 / SA-277: enableAddon/disableAddon now write + book through the SAME tx.
     $transaction: jest.fn(async (fn: any) => fn(prisma)),

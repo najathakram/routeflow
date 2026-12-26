@@ -42,7 +42,7 @@
   - routes: `GET /import/numbering getSettings`, `GET /import/numbering/:docType/preview previewPrefix`, `PUT /import/numbering/:docType updateSettings`
 - `apps/api/src/import/numbering.module.ts`: `NumberingModule`
 - `apps/api/src/import/numbering.service.ts`: `DOCUMENT_NUMBER_TYPES`, `interface NumberingSettingRow`, `NumberingService{format(prefix, n, padding, year), parseDocumentNumber(raw), getSettings(), previewPrefix(docType, prefix), updateSettings(docType, dto), peekNext(docType), reserveNext(docType, opts?)}`
-- `apps/api/src/import/parse-import-number.ts`: `parseImportNumber(raw)`, `parseImportMoney(raw)`
+- `apps/api/src/import/parse-import-number.ts`: `parseImportNumber(raw)`, `parseImportMoney(raw)`, `unreadableCell(row, kind, amount, date)`
 - `apps/api/src/import/product-alias.module.ts`: `ProductAliasModule`
 - `apps/api/src/import/product-alias.service.ts`: `interface AliasTarget`, `ProductAliasService{normalize(raw), resolve(supplierId, rawText), learn(supplierId, rawText, target), resolveMany(supplierId, rawTexts), unlearn(supplierId, rawText), list(search?), remove(id)}`
 - `apps/api/src/import/product-export-round-trip.ts`: `READ_ONLY_COLUMN_HOME`, `splitReadOnlyColumns(unresolved)`, `isPackAnchoredPrice(priceHeader)`, `packChangedSinceExport(rowPack, storedPack)`

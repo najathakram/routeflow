@@ -126,6 +126,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("settings.listColumns.vendorBills", "/vendor-bills", { adminOnly: true }),
   cfg("settings.listColumns.orders", "/orders", { adminOnly: true }),
   cfg("settings.listColumns.invoices", "/invoices", { adminOnly: true }),
+  cfg("settings.listColumns.customers", "/customers", { adminOnly: true }),
+  cfg("settings.listColumns.products", "/products", { adminOnly: true }),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.

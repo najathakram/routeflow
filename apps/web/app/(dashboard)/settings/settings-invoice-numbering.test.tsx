@@ -134,8 +134,8 @@ describe("Settings > Invoicing: ticking a place keeps what is being typed (W-271
           })
         : server(url),
     );
-    mockPatch.mockImplementation((_url: string, body: { productTotalsPlaces: string[] }) => {
-      places = body.productTotalsPlaces;
+    mockPatch.mockImplementation((_url: string, body: { productTotalsOff: string }) => {
+      places = places.filter((p) => p !== body.productTotalsOff);
       return Promise.resolve({ data: {} });
     });
     renderWithProviders(<SettingsPage />);

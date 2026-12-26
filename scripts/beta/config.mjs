@@ -18,7 +18,7 @@ export const BETA_HOSTS = {
 /** The "screens" review tier: two distinct readers before a beta is spent (owner review tiers, 12-05). */
 export const BETA_MIN_V = 2;
 /** Owner rule 12-05: betas are judged on Haiku or Sonnet, never Opus. */
-export const BETA_JUDGE_MODEL = "claude-sonnet-5-5";
+export const BETA_JUDGE_MODEL = "sonnet";
 export const BETA_WIDTHS = [1440, 768, 390]; // desktop, tablet, phone
 export const CLAIM_TTL_MIN = 90; // a claim older than this returns to the queue
 /** The one address a tick serves the web app on; the platform-admin persona signs in nowhere else. */

@@ -50,14 +50,18 @@ export function withCurrentPlan(
 export interface PlanOptions {
   /** Plan keys to offer, in catalog order; empty while loading; PLAN_KEYS when unavailable. */
   planKeys: readonly string[];
+  /** The published monthly price per plan key; empty until the catalog is read. */
+  monthlyPrices: Readonly<Record<string, string | null>>;
   loading: boolean;
   /** The catalog could not be read (or had no eligible row), so planKeys fell back to PLAN_KEYS. */
   unavailable: boolean;
 }
 
-export function usePlanOptions(): PlanOptions {
+/** `readAgainOn`: a new value reads the catalog again, for a caller that shows its prices. */
+export function usePlanOptions(readAgainOn?: unknown): PlanOptions {
   const [state, setState] = React.useState<PlanOptions>({
     planKeys: [],
+    monthlyPrices: {},
     loading: true,
     unavailable: false,
   });
@@ -68,6 +72,7 @@ export function usePlanOptions(): PlanOptions {
     // published catalog holds yet (SA-1254 V2): the server would refuse it.
     const fallback = {
       planKeys: fallbackPlanKeys(),
+      monthlyPrices: {},
       loading: false,
       unavailable: true,
     };
@@ -75,7 +80,14 @@ export function usePlanOptions(): PlanOptions {
       .then((catalog) => {
         if (cancelled) return;
         const planKeys = selectablePlanKeys(catalog?.plans);
-        setState(planKeys.length ? { planKeys, loading: false, unavailable: false } : fallback);
+        const monthlyPrices = Object.fromEntries(
+          (catalog?.plans ?? []).map((p) => [p.planKey, p.monthlyPrice]),
+        );
+        setState(
+          planKeys.length
+            ? { planKeys, monthlyPrices, loading: false, unavailable: false }
+            : fallback,
+        );
       })
       .catch(() => {
         if (!cancelled) setState(fallback);
@@ -83,7 +95,7 @@ export function usePlanOptions(): PlanOptions {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readAgainOn]);
 
   return state;
 }

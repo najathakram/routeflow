@@ -13,4 +13,4 @@
 - `apps/api/src/recurring-invoices/recurring-line-split.ts`: `recurringLineSplit(line, livePack)`, `isPartialBoxLine(line, livePack)`
 - `apps/api/src/recurring-invoices/recurring-run-issued.ts`: `RUN_STATUS_SUCCESS`, `RUN_SEND_FAILED_ERROR`, `clearIssuedRunError(db, saleKey)`
 - `apps/api/src/recurring-invoices/recurring-sale.ts`: `interface RecurringSaleTemplate`, `type SaleProductFacts`, `interface RecurringSaleContext`, `RECURRING_SALE_REASONS`, `recurringSaleShape(ri, ctx)`, `loadRecurringSaleContexts(prisma, templates)`, `withSaleShapes(prisma, featureConfig, rows)`, `withSaleShape(prisma, featureConfig, row)`, `interface RecurringSaleDeps`, `runRecurringSale(d, ri, claimedAt, run?)`
-- `apps/api/src/recurring-invoices/recurring-schedule.ts`: `RECURRING_INVOICES_CRON`, `firstTickAtOrAfter(t)`, `calcNextRunAt(frequency, dayOfWeek?, dayOfMonth?, from)`, `resumeSchedulesOnRestore(tx, customer, actorUserId, now)`
+- `apps/api/src/recurring-invoices/recurring-schedule.ts`: `RECURRING_INVOICES_CRON`, `firstTickAtOrAfter(t)`, `calcNextRunAt(frequency, dayOfWeek?, dayOfMonth?, from, billedFor?)`, `resumeSchedulesOnRestore(tx, customer, actorUserId, now)`

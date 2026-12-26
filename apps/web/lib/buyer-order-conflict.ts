@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { outcomeUnknown } from "./credit-note-error-copy";
 
 /**
  * The create-order idempotency refusals that mean "this submit already made an order": the key
@@ -100,4 +101,16 @@ export function buyerKeyRefusal(err: unknown): BuyerKeyRefusal | null {
   const changed =
     code === API_ERROR_CODES.IDEMPOTENCY_KEY_CART_MISMATCH || reason === "CART_MISMATCH";
   return { kind: changed ? "changed" : "placed", ...found };
+}
+
+/** W-2977: the answer is unknown and carries no words of its own (none, or the API's stock plain-500 body). */
+export function orderUnconfirmed(err: unknown): boolean {
+  const data: unknown = (err as { response?: { data?: unknown } } | null)?.response?.data;
+  // Presence only, the words are never read: a worded refusal carries `error` beside them, the stock body does not.
+  const worded =
+    typeof data === "object" &&
+    data !== null &&
+    "message" in data &&
+    !("statusCode" in data && data.statusCode === 500 && !("error" in data));
+  return outcomeUnknown(err) && !worded;
 }

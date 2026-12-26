@@ -37,6 +37,7 @@ describeDb("#2509 reconcilePriceLedger compare-and-set (real Postgres, two conne
   const tenantIds: string[] = [];
   /** The repricing under test: GROWTH resolves to 150. */
   const pricing = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: async () => ({
       planKey: "GROWTH",
       planName: "Growth",

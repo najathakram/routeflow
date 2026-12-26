@@ -12,7 +12,7 @@ import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: jest.fn(), dismiss: jest.fn() }),
 }));
 
 const invoice: any = {

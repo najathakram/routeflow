@@ -308,12 +308,13 @@ export function summarizeByFamily<L extends CountableLine>(
     return { key, name: g.name, lines: counts.lines, headline, detail };
   });
   if (loose.length) {
-    const counts = summarizeLineCounts(loose);
+    const { lines: count } = summarizeLineCounts(loose);
     rows.push({
       key: "",
       name: "Other lines",
-      lines: counts.lines,
-      headline: formatUnitCounts(counts),
+      lines: count,
+      // W-2703: a typed charge or a delivery fee has no pieces
+      headline: formatLineWord(count),
       detail: null,
     });
   }

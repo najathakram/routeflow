@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
 
 /**
  * Optional body of POST platform-admin/tenants/:id/reset-admin-password. No body resets the admin the support
@@ -12,4 +12,11 @@ export class ResetAdminPasswordDto {
   @IsNotEmpty()
   @MaxLength(64)
   userId?: string;
+
+  @ApiPropertyOptional({
+    description: "Let an admin who has not confirmed their email in, with the temporary password.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  letIn?: boolean;
 }

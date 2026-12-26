@@ -30,6 +30,9 @@ export const REMITTANCE_FIELDS = [
 export type RemittanceField = (typeof REMITTANCE_FIELDS)[number];
 export type RemittanceConfig = Partial<Record<RemittanceField, string>>;
 
+/** A new value, or how to work it out from the stored one (null = never saved), read under the row's lock. */
+export type SettingWrite = string | ((before: string | null) => string);
+
 /** Keys already warned about for a tenantless read (once per key per process, so a hot path cannot flood the log). */
 const WARNED_TENANTLESS_READS = new Set<string>();
 
@@ -80,7 +83,7 @@ export class SystemConfigService {
     return this.decrypt(key, record?.value ?? null);
   }
 
-  async set(key: string, value: string, actorKind: SettingActorKind): Promise<void> {
+  async set(key: string, value: SettingWrite, actorKind: SettingActorKind): Promise<void> {
     await this.setMany([[key, value]], actorKind);
   }
 
@@ -90,7 +93,7 @@ export class SystemConfigService {
    * first, in key order (two batches never deadlock), so `before` is the value this write replaces.
    */
   async setMany(
-    entries: [key: string, value: string][],
+    entries: [key: string, value: SettingWrite][],
     actorKind: SettingActorKind,
   ): Promise<void> {
     // W-1962 W1b: every key is checked before any is written (a customer never writes an only-we key).
@@ -104,14 +107,16 @@ export class SystemConfigService {
     const actor = requestAuditActor();
     const sorted = [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     await this.prisma.tenantTransaction(async (tx) => {
-      for (const [key, value] of sorted) {
+      for (const [key, write] of sorted) {
         const secret = SECRET_KEYS.has(key);
-        const toStore = encryptIfSecret(SECRET_KEYS, this.encryption, key, value);
         await tx.$executeRaw`SELECT 1 FROM "SystemConfig" WHERE "tenantId" = ${tenantId} AND key = ${key} FOR UPDATE`;
         // Use findFirst + create/update instead of upsert because upsert requires
         // a composite unique key (tenantId_key) that the forTenant() extension
         // cannot auto-inject into the `where` clause.
         const existing = await tx.systemConfig.findFirst({ where: { key } });
+        const value =
+          typeof write === "string" ? write : write(this.decrypt(key, existing?.value ?? null));
+        const toStore = encryptIfSecret(SECRET_KEYS, this.encryption, key, value);
         if (existing) {
           await tx.systemConfig.update({ where: { id: existing.id }, data: { value: toStore } });
         } else {

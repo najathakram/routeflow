@@ -1,7 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  tenantTodayIso,
+  useResyncOnZone,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
 import { AccountStatusControls, type CustomerStatus } from "../_components/walk-in-protection";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import Link from "next/link";
@@ -81,14 +86,10 @@ import {
   computeMarginFraction,
   classifyMargin,
 } from "@routeflow/pricing";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  paymentSourceLabel,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { paymentSourceLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import { useMarginConfig } from "@/lib/api/margin";
 import { useTierLabels } from "@/lib/api/tier-labels";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { tierLabel } from "@/lib/tier-label";
 import {
   useCustomer,
@@ -155,7 +156,6 @@ import {
   useCustomerCurrentAgent,
   useSalesAgents,
   useAddAssignment,
-  useCloseAssignment,
   pctLabel,
 } from "@/lib/api/sales-agents";
 import { useInvoices } from "@/lib/api/invoices";
@@ -176,6 +176,7 @@ import { CustomerToCollectChip } from "./_components/CustomerToCollectChip";
 import { CreditLimitPanel } from "./credit-limit-panel";
 import { GenerateOrderNowButton } from "./generate-order-button";
 import { useGenerateTemplateOrderAction } from "@/lib/use-generate-template-order-action";
+import { useEndAssignment } from "../../sales-agents/_components/useEndAssignment";
 import { CustomerOversellOverride } from "./customer-oversell-override";
 import { CustomerInvoiceUnitControl } from "./CustomerInvoiceUnitControl";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -183,6 +184,7 @@ import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { apiClient } from "@/lib/api-client";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -623,14 +625,17 @@ function AssignAgentModal({
     { enabled: isOpen && hasSalesAgents },
   );
   const [agentId, setAgentId] = React.useState("");
+  const zone = useTenantTimeZone();
   const [effectiveFrom, setEffectiveFrom] = React.useState("");
+  useResyncOnZone(zone, tenantTodayIso, effectiveFrom, setEffectiveFrom);
   const addAssignment = useAddAssignment(agentId);
 
   React.useEffect(() => {
     if (isOpen) {
       setAgentId("");
-      setEffectiveFrom(new Date().toISOString().slice(0, 10));
+      setEffectiveFrom(tenantTodayIso(zone));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resets on open only
   }, [isOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1905,25 +1910,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const statusLabel = useOrderStatusLabel();
   const currentAgent = useCustomerCurrentAgent(id, { enabled: hasSalesAgents });
   const [agentModalOpen, setAgentModalOpen] = React.useState(false);
-  const closeAssignment = useCloseAssignment();
-
-  const handleEndAttribution = () => {
-    if (!confirm("Remove this customer's sales agent attribution?")) return;
-    closeAssignment.mutate(
-      { customerId: id },
-      {
-        onSuccess: (data) => {
-          toast({
-            title: "Agent removed",
-            description: data.recompute
-              ? `Recomputed ${data.recompute.invoicesSynced} invoice(s)`
-              : undefined,
-            variant: "success",
-          });
-        },
-      },
-    );
-  };
+  const endAssignment = useEndAssignment("Agent removed");
 
   const { data: customer, isLoading } = useCustomer(id);
   const { data: tierLabels } = useTierLabels();
@@ -2922,7 +2909,18 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                             >
                               Reassign
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={handleEndAttribution}>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                endAssignment.ask({
+                                  customerId: id,
+                                  agentName: currentAgent.data!.assignment!.agent.name,
+                                  row: currentAgent.data!.assignment!,
+                                  question: "Remove this customer's sales agent attribution?",
+                                })
+                              }
+                            >
                               Remove
                             </Button>
                           </div>
@@ -3154,6 +3152,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 </Card>
               </div>
             </div>
+
+            {/* W-3030: this customer's History, placed as on the product page. 403 renders nothing. */}
+            {isOperator && <AuditHistoryPanel entityType="Customer" entityId={id} pageSize={5} />}
           </div>
         </Tabs.Content>
 
@@ -3654,23 +3655,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               <PaymentStatusCheck status={advanceStatus} />
               <div>
                 <FormFieldLabel id="adv-method">Payment Method</FormFieldLabel>
-                <select
+                <LastMethodSelect
                   id="adv-method"
-                  value={advanceForm.method}
-                  onChange={(e) =>
-                    setAdvanceForm((f) => ({
-                      ...f,
-                      method: e.target.value as SelectablePaymentMethod,
-                    }))
-                  }
+                  method={advanceForm.method}
+                  onMethodChange={(method) => setAdvanceForm((f) => ({ ...f, method }))}
+                  customerId={id}
+                  settled={!!advanceForm.reference || createAdvance.isPending}
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                >
-                  {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <FormFieldLabel id="adv-amount">Amount ($)</FormFieldLabel>
@@ -3805,6 +3797,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
         customerId={id}
         editingContact={editingContact}
       />
+      {endAssignment.dialog}
       <AssignAgentModal
         isOpen={agentModalOpen}
         onClose={() => setAgentModalOpen(false)}

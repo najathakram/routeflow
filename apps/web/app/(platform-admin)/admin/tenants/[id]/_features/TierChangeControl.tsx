@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { fetchFeatureRegistry, previewTenantFeatures } from "@/lib/platform-admin/features";
+import { withCurrentPlan } from "../../../../_components/usePlanOptions";
 import { PreviewDrawer } from "./PreviewDrawer";
 import type { RegistryLabelLookup } from "./preview-groups";
 import type { FeaturePreviewResponse } from "./types";
@@ -28,7 +29,9 @@ export function TierChangeControl({
   onChangePlan: (plan: string) => Promise<void> | void;
   disabled?: boolean;
 }) {
-  const [selectedPlan, setSelectedPlan] = React.useState(currentPlan);
+  // null = nothing picked: the package held shows (W-2978).
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const selectedPlan = picked ?? currentPlan;
   const [pending, setPending] = React.useState<{
     planKey: string;
     response: FeaturePreviewResponse;
@@ -38,8 +41,8 @@ export function TierChangeControl({
   const [applying, setApplying] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  // After a confirmed change the tenant is refetched with its new plan — follow it.
-  React.useEffect(() => setSelectedPlan(currentPlan), [currentPlan]);
+  // The business was moved (here or in another window): the pick is over.
+  React.useEffect(() => setPicked(null), [currentPlan]);
 
   async function startPreview() {
     setError(null);
@@ -66,6 +69,7 @@ export function TierChangeControl({
     try {
       await onChangePlan(pending.planKey);
       setPending(null);
+      setPicked(null); // a scheduled change leaves the current package as it is
     } catch {
       setError("Could not apply that change. Try again.");
     } finally {
@@ -84,10 +88,10 @@ export function TierChangeControl({
         <select
           aria-label="New plan"
           value={selectedPlan}
-          onChange={(e) => setSelectedPlan(e.target.value)}
+          onChange={(e) => setPicked(e.target.value)}
           className="h-9 rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
         >
-          {plans.map((p) => (
+          {withCurrentPlan(plans, selectedPlan).map((p) => (
             <option key={p} value={p}>
               {planLabel(p)}
             </option>

@@ -5,6 +5,7 @@ import type {
   UpdateProductUnitPayload,
 } from "@routeflow/types";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import { useSubscription } from "./billing";
 import { priceGridKey } from "./usePriceGrid";
 
@@ -58,11 +59,13 @@ export function useProductUnits(productId: string, enabled: boolean) {
 /** B1245: the v2 prices grid has a row per unit, so every unit write refreshes it as well as the ladder list. */
 function useInvalidate(productId: string) {
   const qc = useQueryClient();
-  return () =>
-    Promise.all([
+  return () => {
+    void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", productId) }); // W-3030
+    return Promise.all([
       qc.invalidateQueries({ queryKey: key(productId) }),
       qc.invalidateQueries({ queryKey: priceGridKey(productId) }),
     ]);
+  };
 }
 
 export function useCreateProductUnit(productId: string) {

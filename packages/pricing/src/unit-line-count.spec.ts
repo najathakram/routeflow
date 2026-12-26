@@ -1,4 +1,4 @@
-import { maxLineCount, unitLineCount } from "./unit-line-count";
+import { maxLineCount, storedUnitSplit, unitLineCount } from "./unit-line-count";
 import { BUYER_LINE_QTY_MAX } from "./unit-price-limit";
 
 /**
@@ -37,6 +37,63 @@ describe("unitLineCount (SA-388, #2276)", () => {
     ["a non-numeric factor", { qty: 36, boxes: null, unitsPerBox: "abc" }, null],
   ] as const)("%s", (_label, line, expected) => {
     expect(unitLineCount(line)).toBe(expected);
+  });
+});
+
+describe("storedUnitSplit at a count of 0 (W-2871)", () => {
+  const ZERO = { unitLabel: "Case", qty: 8, boxes: 0, pieces: 8, unitsPerBox: 12 };
+
+  it("0 Cases + 8 pcs keeps its pieces at its count of 0, and at no other count", () => {
+    const at = (qty: unknown) => storedUnitSplit({ unitLabel: "Case", qty }, ZERO);
+    expect(at(0)).toEqual({ qty: 8, boxes: 0, pieces: 8 });
+    expect(at(1)).toBeNull();
+    expect(at(undefined)).toBeNull();
+  });
+
+  it("a line that is truly 0 has nothing to keep", () => {
+    const line = { unitLabel: "Case", qty: 0 };
+    expect(storedUnitSplit(line, { ...ZERO, qty: 0, pieces: 0 })).toBeNull();
+  });
+});
+
+describe("storedUnitSplit (W-2801)", () => {
+  const PART = { unitLabel: "Case", qty: 44, boxes: 3, pieces: 8, unitsPerBox: 12 };
+  const KEPT = { qty: 44, boxes: 3, pieces: 8 };
+
+  it.each([
+    ["its own unit and count", { unitLabel: "Case", qty: 3 }, PART, KEPT],
+    ["the unit in other letters, the count as text", { unitLabel: " case ", qty: "3" }, PART, KEPT],
+    ["a stored quantity as text", { unitLabel: "Case", qty: 3 }, { ...PART, qty: "44.000" }, KEPT],
+    ["a higher count", { unitLabel: "Case", qty: 4 }, PART, null],
+    ["a lower count", { unitLabel: "Case", qty: 2 }, PART, null],
+    ["the pieces sent as the count", { unitLabel: "Case", qty: 44 }, PART, null],
+    ["no count", { unitLabel: "Case" }, PART, null],
+    ["another unit", { unitLabel: "Each", qty: 3 }, PART, null],
+    ["no unit", { qty: 3 }, PART, null],
+    ["a stored line with no unit", { qty: 3 }, { ...PART, unitLabel: null }, null],
+    ["no stored line", { unitLabel: "Case", qty: 3 }, null, null],
+    [
+      "whole Cases",
+      { unitLabel: "Case", qty: 3 },
+      { ...PART, qty: 36, pieces: 0 },
+      null, // counted in whole units: the same 36 pieces
+    ],
+    [
+      "5 Each",
+      { unitLabel: "Each", qty: 5 },
+      { unitLabel: "Each", qty: 5, boxes: null, pieces: null, unitsPerBox: 1 },
+      null,
+    ],
+    [
+      "loose pieces and no whole Case",
+      { unitLabel: "Case", qty: 0 },
+      { ...PART, qty: 8, boxes: 0 },
+      { qty: 8, boxes: 0, pieces: 8 },
+    ],
+    ["a split that isn't its quantity", { unitLabel: "Case", qty: 3 }, { ...PART, qty: 40 }, null],
+    ["no pack size", { unitLabel: "Case", qty: 3 }, { ...PART, unitsPerBox: null }, null],
+  ])("%s", (_label, sent, stored, expected) => {
+    expect(storedUnitSplit(sent, stored)).toEqual(expected);
   });
 });
 

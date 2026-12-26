@@ -17,11 +17,16 @@ import type { SubscriptionView } from "@routeflow/types";
  *
  * Per-viewer convenience storage, every access in try/catch.
  */
+/** Whose billing notes these are: the business itself, which keeps them across a change of Workspace ID. */
+export const billingScope = (
+  user: { tenantId?: string | null; tenantSlug?: string | null; id: string } | null | undefined,
+): string | null => user?.tenantId ?? user?.tenantSlug ?? user?.id ?? null;
+
 const owedKey = (scope: string) => `rf.billing.owed-invoice.${scope}`;
 const paidKey = (scope: string) => `rf.billing.paid-notice.${scope}`;
 const EVENT = "rf:billing-paid";
 
-/** Call on every subscription read. `scope` is the workspace (tenant slug); null = not resolved yet, do nothing. */
+/** Call on every subscription read. `scope` is `billingScope(user)`; null = not resolved yet, do nothing. */
 export function usePaidTransition(
   view: SubscriptionView | null | undefined,
   scope: string | null,

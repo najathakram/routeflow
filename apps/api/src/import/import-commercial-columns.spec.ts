@@ -432,6 +432,36 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       expect(customers.maybeStartCustomerGrace).toHaveBeenCalledTimes(1);
     });
 
+    it("W-3030: the first tier of a customer this import creates is not a change; a matched row's is", async () => {
+      prisma.customer.findFirst.mockResolvedValue(null);
+      prisma.customer.findMany.mockResolvedValue([]);
+      prisma.user.create.mockResolvedValue({ id: "user-new" });
+      prisma.customer.create.mockResolvedValue({ id: "cust-new" });
+      await service.importContacts(
+        Buffer.from("Customer Name,Pricing Tier\nBrand New Co,3\n"),
+        "user-1",
+      );
+      prisma.customer.findFirst.mockResolvedValue({
+        id: "cust-1",
+        businessName: "Acme Supply",
+        zohoContactId: "ZC-1",
+        pricingTier: 1,
+        addresses: [],
+        contactPersons: [],
+      });
+      const matched = (tier: number) =>
+        service.importContacts(
+          Buffer.from(`Customer Name,Customer ID,Pricing Tier\nAcme Supply,ZC-1,${tier}\n`),
+          "user-1",
+        );
+      await matched(3);
+      await matched(1); // the tier it has: no save, so no line
+      expect(customers.update.mock.calls).toEqual([
+        ["cust-new", { pricingTier: 3 }, { compliance: undefined, justCreated: true }],
+        ["cust-1", { pricingTier: 3 }, { compliance: undefined }],
+      ]);
+    });
+
     it("a name match carrying a DIFFERENT Customer ID is another contact — skipped, never merged", async () => {
       prisma.customer.findFirst.mockResolvedValue(null); // ZC-2 not found
       prisma.customer.findMany.mockResolvedValue([

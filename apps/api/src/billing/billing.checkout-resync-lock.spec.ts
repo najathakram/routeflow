@@ -19,7 +19,10 @@ import { fakeStripeProducts } from "../testing/fake-stripe-products";
 const { LockTimeoutError } = jest.requireMock("../common/db-locks");
 
 function make() {
-  const prisma: any = { auditLog: { create: jest.fn().mockResolvedValue({}) } };
+  const prisma: any = {
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
+    tenantSubscription: { findUnique: jest.fn().mockResolvedValue(null) },
+  };
   const svc = new BillingService(
     prisma,
     { isConfigured: true } as any,

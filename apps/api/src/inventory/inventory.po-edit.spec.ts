@@ -177,7 +177,7 @@ describe("InventoryService.updatePurchaseOrder (LANE-U step 6)", () => {
     expect(lock).toHaveBeenCalledTimes(3);
     expect(lock.mock.calls[2].slice(1)).toEqual(lock.mock.calls[1].slice(1));
     expect(sql(0)).toMatch(/"PurchaseOrder".*FOR UPDATE/);
-    expect(sql(1)).toMatch(/"Product"[\s\S]*FOR UPDATE/);
+    expect(sql(1)).toMatch(/"Product"[\s\S]*FOR NO KEY UPDATE/);
     // SA-767 L-1: one tenant-filtered statement, (tenantId, ids)
     expect(lock.mock.calls[1].slice(1)).toEqual(["test-tenant", ["prod-1"], PRODUCT_LOCK_RANK_SQL]);
     expect(lock.mock.invocationCallOrder[0]).toBeLessThan(

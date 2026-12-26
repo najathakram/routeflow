@@ -47,6 +47,23 @@ export interface PriceAdjustmentOverpaidInvoice {
   overpaidBy: number;
 }
 
+/**
+ * W-3095: every bulk refusal made BEFORE any write (whatever its status and code) also carries these: the targets
+ * that can't change, and how many of the others can. Re-sending the request with their ids in `leaveOutInvoiceIds`
+ * writes the others.
+ */
+export interface PriceAdjustmentCannotChange {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  code: string;
+  overpaidBy?: number;
+}
+
+export interface PriceAdjustmentCannotChangeFields {
+  cannotChange: PriceAdjustmentCannotChange[];
+  canChange: number;
+}
+
 export interface PriceAdjustmentOverpaysBody {
   code: typeof API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS;
   message: string;
@@ -128,8 +145,22 @@ export interface InvoiceEditFields {
   linesEditableBeforeDelivery?: boolean;
   /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
   issueSaleOffered?: boolean;
+  /** W-2860: this draft's sale was saved as "deliver later": its goods are already out of stock (staff only). */
+  deliverLater?: boolean;
+  /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
+  voidCancelsSale?: boolean;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
   orderRevisionNumber?: number;
+}
+
+/** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */
+export interface VoidInvoiceResult {
+  saleNotCancelled?: boolean;
+}
+
+/** W-2860, on the answer of "Mark delivered": what a voided invoice of the sale had billed, now on a draft to check. */
+export interface IssueSaleResult {
+  leftAsDraft?: Array<{ id: string; invoiceNumber: string; total: number }>;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -295,6 +326,7 @@ export interface SaleEditAnswerPreview {
   creditedTotal?: number;
   uncited?: boolean;
   retryable: boolean;
+  notice?: string;
   statusAfter: string | null;
   totalAfter: number | null;
   subtotalAfter: number | null;

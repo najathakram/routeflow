@@ -237,7 +237,13 @@ describeDb("units v2 price write - real Postgres", () => {
     });
     expect(Number(cup.price)).toBe(12);
     expect((await auditRows(t)).map((a) => a.action).sort()).toEqual(
-      [AUDIT_ACTIONS.PRODUCT_PRICES_SAVED, AUDIT_ACTIONS.PRODUCT_PRICES_UNDONE].sort(),
+      [
+        AUDIT_ACTIONS.PRODUCT_PRICES_SAVED,
+        AUDIT_ACTIONS.PRODUCT_PRICES_UNDONE,
+        // W-2963: the save and the undo each tell the customer's price as its own History line
+        "product.customer-price-changed-part",
+        "product.customer-price-changed-part",
+      ].sort(),
     );
 
     const g3 = await readGrid(t);
@@ -398,7 +404,11 @@ describeDb("units v2 price write - real Postgres", () => {
     ]);
     const row = await prisma.product.findUniqueOrThrow({ where: { id: t.productId } });
     expect(Number(row.priceTier3)).toBe(10.5);
-    expect(await auditRows(t)).toHaveLength(1);
+    // the save's own two rows (W-2963: one for the customer's price), none from the refused undo
+    expect((await auditRows(t)).map((a) => a.action).sort()).toEqual([
+      "product.customer-price-changed-part",
+      AUDIT_ACTIONS.PRODUCT_PRICES_SAVED,
+    ]);
 
     // SA-809 U1/U2/U3: the confirm skips the reported cell by value and restores the rest in one write.
     const skip = [{ customerId: t.customerId, ref: "pack", seen: 15 }];

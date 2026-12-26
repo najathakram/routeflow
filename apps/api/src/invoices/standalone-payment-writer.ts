@@ -196,6 +196,7 @@ export class StandalonePaymentWriter {
               checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
             },
             opts.by,
+            i > 0,
           );
           payments.push(payment);
 

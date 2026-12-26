@@ -7,7 +7,7 @@
 - `apps/api/src/payment-requests/connect-charge-review.service.ts`: `type ChargeReviewKind`, `type ChargeReviewResult`, `interface ChargeReviewInput`, `ConnectChargeReviewService{flagForReview(input), flagDuplicateSuspect(input), flagUnconfirmedOverReserved(input)}`
 - `apps/api/src/payment-requests/connect-webhook.controller.ts`: `ConnectWebhookController{handle(req, res)}`
   - routes: `POST /billing/webhook/connect handle`
-- `apps/api/src/payment-requests/online-payment-kind.ts`: `onlinePaymentGroups(db, groupIds)`, `onlineAdvanceIds(db, advances)`
+- `apps/api/src/payment-requests/online-payment-kind.ts`: `onlinePaymentGroups(db, groupIds)`, `settledCardMarksOf(db, customerId)`, `onlineAdvanceIds(db, advances)`
 - `apps/api/src/payment-requests/payment-requests.controller.ts`: `ListPaymentRequestsDto`, `PaymentRequestsController{list(query), approve(id, user, dto), reject(id, user, dto)}`
   - routes: `GET /payment-requests list`, `POST /payment-requests/:id/approve approve`, `POST /payment-requests/:id/reject reject`
 - `apps/api/src/payment-requests/payment-requests.module.ts`: `PaymentRequestsModule`

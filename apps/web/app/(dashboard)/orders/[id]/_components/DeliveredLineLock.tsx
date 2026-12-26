@@ -12,11 +12,11 @@ import {
  * its quantity as read-only text and the sentence that says why; a CORRECTABLE line (an admin) keeps its controls and shows the
  * correction note; taking it off asks first.
  */
-export function DeliveredLockedQty({ qty }: { qty: number }) {
+export function DeliveredLockedQty({ qty }: { qty: string }) {
   return (
     <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-navy/40">
       Qty
-      <span className="mono w-16 px-2 py-1 text-right text-sm normal-case tracking-normal text-navy">
+      <span className="mono min-w-16 px-2 py-1 text-right text-sm normal-case tracking-normal text-navy">
         {qty}
       </span>
     </span>

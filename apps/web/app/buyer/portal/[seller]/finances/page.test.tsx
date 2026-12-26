@@ -79,6 +79,33 @@ describe("buyer portal Finances: a payment moved whole to credit (W-2591)", () =
   });
 });
 
+describe("buyer portal Finances: a payment's day is the business's (W-3064)", () => {
+  // The server's day differs from the moment's day in any zone, so the page must be printing the server's.
+  const at = "2026-12-15T12:00:00.000Z";
+  const credit = { kind: "ADVANCE", id: "c1", remaining: 5, description: "Credit from payment" };
+  const show = (day?: string) => {
+    summary = { totalOrders: 0, totalSpend: 150, avgOrderValue: 0 };
+    recentPayments = [{ date: at, day, method: "CASH", invoiceNumber: "INV-1", amount: 30 }];
+    statement = { availableCredit: 5, creditItems: [{ ...credit, date: at, day }] };
+    renderWithProviders(<FinancesPage />);
+  };
+  afterEach(() => {
+    recentPayments = [];
+    statement = undefined;
+  });
+
+  it("prints the sent day for a recent payment and for a credit", () => {
+    show("2026-11-30");
+    expect(screen.getAllByText(/30 Nov 2026/)).toHaveLength(2);
+    expect(screen.queryByText(/15 Dec 2026/)).toBeNull();
+  });
+
+  it("with no day (an older API) formats the moment as before", () => {
+    show();
+    expect(screen.getAllByText(/15 Dec 2026/)).toHaveLength(2);
+  });
+});
+
 describe("buyer portal Finances: refund lines (SA-1552 PR5, owner Q4)", () => {
   beforeEach(() => {
     summary = { totalOrders: 0, totalSpend: 150, avgOrderValue: 0 };

@@ -33,7 +33,7 @@ export class PurchaseOrderPdfService {
   async render(po: PoPdfSource, tenant: StatementTenantInfo | null, now: Date): Promise<Buffer> {
     try {
       const element = React.createElement(PurchaseOrderPdfTemplate as any, {
-        model: buildPurchaseOrderPdfModel(po),
+        model: buildPurchaseOrderPdfModel(po, tenant?.timeZone),
         tenant,
         generatedAt: now,
       });

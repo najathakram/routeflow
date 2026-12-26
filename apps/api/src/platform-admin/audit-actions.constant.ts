@@ -16,6 +16,7 @@ export const ADMIN_AUDIT_ENTITY = "tenant" as const;
 
 export const AdminAuditAction = {
   TENANT_CREATED: "TENANT_CREATED",
+  TENANT_WORKSPACE_ID_CHANGED: "TENANT_WORKSPACE_ID_CHANGED",
   TENANT_SUSPENDED: "TENANT_SUSPENDED",
   TENANT_REACTIVATED: "TENANT_REACTIVATED",
   TENANT_STATUS_CHANGED: "TENANT_STATUS_CHANGED",
@@ -45,6 +46,7 @@ export const AdminAuditAction = {
   TENANT_DELETED: "TENANT_DELETED",
   TENANT_CONFIG_UPDATED: "TENANT_CONFIG_UPDATED",
   TENANT_ADMIN_PASSWORD_RESET: "TENANT_ADMIN_PASSWORD_RESET",
+  TENANT_SIGNUP_EMAIL_RESENT: "TENANT_SIGNUP_EMAIL_RESENT",
   TENANT_ADMIN_CREATED: "TENANT_ADMIN_CREATED",
   ADDON_ENABLED: "ADDON_ENABLED",
   ADDON_DISABLED: "ADDON_DISABLED",
@@ -147,6 +149,8 @@ export const AdminAuditAction = {
   // R-2 (SA-1297): a super admin recorded a staff refund of a tenant's yearly payment (a record only; nothing moved). Written in
   // the same transaction as the refund.staff BillingEvent; meta = { invoiceId, providerRef, refundDate, message }.
   TENANT_STAFF_REFUND_RECORDED: "TENANT_STAFF_REFUND_RECORDED",
+  /** W-2917: someone pressed Ask to Pay. Who got the mail is the BillingNotificationLog row beside it. */
+  TENANT_PAY_REQUESTED: "TENANT_PAY_REQUESTED",
   // B1659 link guard P1 (R-1649): the daily order/invoice check ran; ONE platform row per run (tenantId null), the job's memory
   // for "new / still open / fixed". meta = ids and counts only, never a name or an amount.
   OUT_OF_STEP_REPORT_RUN: "OUT_OF_STEP_REPORT_RUN",
@@ -157,6 +161,7 @@ export type AdminAuditActionCode = (typeof AdminAuditAction)[keyof typeof AdminA
 /** Human-readable label per action code — the single source shown in every admin UI. */
 export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   TENANT_CREATED: "Tenant created",
+  TENANT_WORKSPACE_ID_CHANGED: "Workspace ID changed",
   TENANT_SUSPENDED: "Tenant suspended",
   TENANT_REACTIVATED: "Tenant reactivated",
   TENANT_STATUS_CHANGED: "Status changed",
@@ -172,6 +177,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   TENANT_DELETED: "Tenant deleted",
   TENANT_CONFIG_UPDATED: "Configuration updated",
   TENANT_ADMIN_PASSWORD_RESET: "Admin password reset",
+  TENANT_SIGNUP_EMAIL_RESENT: "Sign-up email sent again",
   TENANT_ADMIN_CREATED: "Admin account created",
   ADDON_ENABLED: "Add-on enabled",
   ADDON_DISABLED: "Add-on disabled",
@@ -236,6 +242,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   MAIL_WALL_CHANGED: "Allowed mail addresses changed",
   REGULATED_REVERSAL_UNBOOKED: "Regulated reversal not booked (support to resolve)",
   TENANT_STAFF_REFUND_RECORDED: "Staff refund recorded",
+  TENANT_PAY_REQUESTED: "Ask to Pay pressed",
 };
 
 /** Facet list for the audit-log filter dropdown (code + label), ordered as declared. */

@@ -1,7 +1,30 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "@testing-library/react";
+import { ToastProvider } from "@routeflow/ui/web";
+import { DraftDock } from "@/components/DraftDock";
 import { DeliveryBottomSheet, type SheetDetent } from "./DeliveryBottomSheet";
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/deliveries/new",
+}));
+jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OPERATOR" } }) }));
+jest.mock("@/lib/api/drafts", () => ({
+  useDrafts: () => ({
+    data: [
+      {
+        id: "d1",
+        kind: "ORDER",
+        title: null,
+        customerName: "Acme Foods",
+        payload: { lineItems: [{ productId: "p1" }] },
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+  }),
+  useDeleteDraft: () => ({ mutate: jest.fn(), isPending: false }),
+}));
 
 /**
  * Controlled-component harness: DeliveryBottomSheet owns no detent state of
@@ -129,5 +152,43 @@ describe("DeliveryBottomSheet — detent cycling via the handle button", () => {
     const confirmItem = await screen.findByRole("menuitem", { name: "Yes, discard delivery" });
     await user.click(confirmItem);
     expect(onDiscard).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * W-2964: the sheet is fixed to the bottom of the phone, so the floating parked-drafts button always sat on its stops and
+ * choices and no scroll could clear it. The button now sits in the sheet's top row, which shows at every height.
+ */
+describe("DeliveryBottomSheet: the parked-drafts button sits in the sheet (W-2964)", () => {
+  it.each(["peek", "half", "full"] as const)(
+    "at %s it is in the sheet, outside the scrolling part, and nothing floats",
+    (initial) => {
+      const { container } = render(
+        <ToastProvider>
+          <Harness initial={initial} />
+          <DraftDock />
+        </ToastProvider>,
+      );
+      const drafts = screen.getByRole("button", { name: /Drafts \(1\)/ });
+      expect(screen.getByTestId("delivery-sheet")).toContainElement(drafts);
+      expect(screen.getByTestId("delivery-sheet-content")).not.toContainElement(drafts);
+      expect(container.querySelector("div.absolute.left-4")).toBeNull();
+    },
+  );
+
+  it("opens the drafts without moving the sheet, and the handle still moves it", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <Harness initial="half" />
+        <DraftDock />
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /Drafts \(1\)/ }));
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(screen.getByTestId("delivery-sheet")).toHaveAttribute("data-detent", "half");
+
+    await user.click(screen.getByRole("button", { name: /delivery details, half expanded/i }));
+    expect(screen.getByTestId("delivery-sheet")).toHaveAttribute("data-detent", "full");
   });
 });

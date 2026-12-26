@@ -284,6 +284,16 @@ export interface CreditJudgeCtx {
 export interface CreditFacts {
   customerId: string;
   projectedTotal: number;
+  /**
+   * W-2907: the edited order's total before the edit, read under its lock. An edit that doesn't raise it is never refused:
+   * over the limit it is saved and recorded. Absent (a new order): judged.
+   */
+  storedTotal?: number;
+  /**
+   * W-2801: the total a refusal is judged on when it is lower than `projectedTotal` (an edit's `totalWithoutKeptPieces`),
+   * read only when `projectedTotal` is over the limit. The write is then saved and recorded, never refused.
+   */
+  refusalTotal?: () => Promise<number>;
   excludeOrderId?: string | null;
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
@@ -317,19 +327,14 @@ export async function judgeCreditAt(
   const row = siteRow(site);
   const act = row[creditModeOf(ctx.check)];
   if (act === "allow") return "allow";
+  const judge = (total: number) =>
+    assertWithinCreditLimit(ctx.db, facts.customerId, facts.excludeOrderId ?? null, total, true, {
+      action: row.action,
+      invoicesSurviveEdit: facts.invoicesSurviveEdit,
+      movedIn: facts.moved ? facts.projectedTotal : undefined,
+    });
   try {
-    await assertWithinCreditLimit(
-      ctx.db,
-      facts.customerId,
-      facts.excludeOrderId ?? null,
-      facts.projectedTotal,
-      true,
-      {
-        action: row.action,
-        invoicesSurviveEdit: facts.invoicesSurviveEdit,
-        movedIn: facts.moved ? facts.projectedTotal : undefined,
-      },
-    );
+    await judge(facts.projectedTotal);
     return "allow";
   } catch (e) {
     if (!isCreditLimitExceeded(e)) {
@@ -341,11 +346,17 @@ export async function judgeCreditAt(
       return "allow";
     }
     const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-    if (act === "refuse")
-      throw buildCreditRefusal(
-        { action: row.action, limit, exposure },
-        creditFiguresVisible(facts.principal),
-      );
+    const { storedTotal } = facts;
+    const raised =
+      storedTotal == null || roundMoney(facts.projectedTotal) > roundMoney(storedTotal);
+    if (act === "refuse" && raised) {
+      const over = facts.refusalTotal ? await overLimitAt(judge, await facts.refusalTotal()) : e;
+      if (over)
+        throw buildCreditRefusal(
+          { ...(over.getResponse() as { limit: number; exposure: number }), action: row.action },
+          creditFiguresVisible(facts.principal),
+        );
+    }
     if (facts.preview) return "watch"; // a read-only look: no line, no block, no record
     const hit: CreditWatchHit = {
       site,
@@ -370,14 +381,25 @@ export async function judgeCreditAt(
     );
     // Figures to office staff only: the block rides the response only when the one visibility rule says so.
     // Only a real write (one that records or hands its hit on) answers with it: the read-only What-changes preview passes neither.
-    if ((ctx.record || ctx.onWatch) && creditFiguresVisible(facts.principal))
+    if (act === "watch" && (ctx.record || ctx.onWatch) && creditFiguresVisible(facts.principal))
       noteCreditWatch({ state: "over", limit, counted: exposure });
     ctx.onWatch?.(hit);
     if (ctx.record && hit.entity)
       await recordCreditWatch(ctx.record === true ? { tx: ctx.db } : ctx.record, hit, hit.entity, {
-        bestEffort: creditModeOf(ctx.check) === "watch",
+        bestEffort: act === "refuse" || creditModeOf(ctx.check) === "watch",
       });
     return "watch";
+  }
+}
+
+/** The over-limit refusal at `total`, or null when it fits. Anything else it throws is thrown on. */
+async function overLimitAt(judge: (total: number) => Promise<void>, total: number) {
+  try {
+    await judge(total);
+    return null;
+  } catch (e) {
+    if (isCreditLimitExceeded(e)) return e;
+    throw e;
   }
 }
 

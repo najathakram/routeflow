@@ -4,6 +4,9 @@ import CustomersPage from "./page";
 
 // Perms PR1 M1: POST /import/contacts is TENANT_ADMIN-only, so the Import button is admin-only.
 let mockRole = "OPERATOR";
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", username: "x", role: mockRole } }),

@@ -183,3 +183,34 @@ describe("structure: the restore hand-off and the cron's own schedule", () => {
     expect(RECURRING_INVOICES_CRON).toBe("0 0 * * *");
   });
 });
+
+describe("W-2988: tomorrow may be the next weekly run", () => {
+  // Dec 27 2026 is a Sunday, Dec 28 a Monday
+  const day = (m: number, d: number) => new Date(2026, m, d);
+  const next = (frequency: string, from: Date) => calcNextRunAt(frequency as never, 1, null, from);
+
+  it.each([
+    ["WEEKLY", "the day before", day(11, 27), day(11, 28)],
+    ["WEEKLY", "on the day", day(11, 28), new Date(2027, 0, 4)],
+    ["WEEKLY", "two days late", day(11, 30), new Date(2027, 0, 4)],
+    ["BIWEEKLY", "the day before", day(11, 27), new Date(2027, 0, 4)],
+    ["BIWEEKLY", "on the day", day(11, 28), new Date(2027, 0, 11)],
+    // 6 days after the Dec 28 cycle: the rhythm's next run is Jan 11, not Jan 18
+    ["WEEKLY", "six days late", new Date(2027, 0, 3), new Date(2027, 0, 4)],
+    ["BIWEEKLY", "six days late", new Date(2027, 0, 3), new Date(2027, 0, 11)],
+  ])("%s run %s", (frequency, _when, from, expected) => {
+    expect(next(frequency, from)).toEqual(expected);
+  });
+
+  // a first run typed off the weekday: the weekday must not bill again the next day
+  it.each([
+    ["WEEKLY", new Date(2027, 0, 4)],
+    ["BIWEEKLY", new Date(2027, 0, 11)],
+  ])(
+    "%s: a run billed for a Sunday date on a Monday template keeps the full week",
+    (f, expected) => {
+      const sunday = day(11, 27);
+      expect(calcNextRunAt(f as never, 1, null, sunday, sunday)).toEqual(expected);
+    },
+  );
+});

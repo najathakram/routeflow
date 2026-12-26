@@ -1,6 +1,6 @@
 export const meta = {
   name: 'dev-pipeline',
-  description: 'Task-loop delivery engine: per-task test authoring, a red gate, implementation, and one adversarial review, run in dependsOn-ordered parallel waves, with Haiku running every mechanical gate, Sonnet 5.5 building, and Opus 5.5 reviewing every task (owner ruling 2026-09-29).',
+  description: 'Task-loop delivery engine: per-task test authoring, a red gate, implementation, and one adversarial review, run in dependsOn-ordered parallel waves, with Haiku running every mechanical gate, Sonnet building, and Opus reviewing every task (owner ruling 2026-09-29).',
   phases: [
     { title: 'Baseline' },
     { title: 'Author tests' },
@@ -16,7 +16,7 @@ export const meta = {
 }
 
 // pipeline.js -- task-loop engine rebuild. Routing per owner ruling 2026-09-29 (Sonnet 5.5 builds,
-// Opus 5.5 plans and reviews every task; Fable 5.1 is never called by the engine).
+// Opus plans and reviews every task; the Fable model is not used -- owner ruling 2026-10-15).
 // docs/superpowers/plans/2026-09-12-task-loop-rebuild.md (S1-S6, Part A tasks
 // A1-A17). Old engine preserved at pipeline.js.bak-2026-09-12. This file grows
 // task-by-task; through A1-A3 it is meta + config + plan validation only, and
@@ -25,25 +25,23 @@ export const meta = {
 
 // ---- CONFIG -- every tuning knob lives here ----
 const CFG = {
-  // MODELS -- full ids, never bare aliases: an alias resolves to whatever the
-  // harness currently maps it to (a bare 'sonnet' can land on a different
-  // Sonnet build than the one this run was priced and routed for).
+  // MODELS -- generic aliases only, never a version: the owner wants the newest model always
+  // (2026-12-23). CFG.prices carries a row per alias; the true cost comes from the closeout.
   models: {
-    fable: 'claude-fable-5-1',
-    sonnet: 'claude-sonnet-5-5',
-    haiku: 'claude-haiku-4-5',
+    sonnet: 'sonnet',
+    haiku: 'haiku',
     // OWNER RULING 2026-09-29 (Sonnet 5.5 builds, Opus 5.5 plans and reviews every task):
-    // supersedes the Fable planning/final-read roles below. Opus 5.5 plans (S1-S5), runs
-    // every judgment read the engine used to give Fable (holistic/final read), and reviews
+    // supersedes the older planning/final-read roles below. Opus 5.5 plans (S1-S5), runs
+    // every judgment read the engine used to give the planner tier (holistic/final read), and reviews
     // EVERY task (medium on routine, high on HIGH-risk). Sonnet 5.5 builds at medium and
     // never runs at 'low' for code (it can report done without a check that exercises it).
-    // CFG.models.fable stays defined for owner-requested use only; nothing in the engine calls it.
+    // Owner ruling 2026-10-15: Fable is not used; every role it once held is Opus (alias 'opus').
     // Owner ruling 2026-09-13 (supersedes 2026-09-10 "Fable replaces Opus everywhere"):
-    // implementation — writing code to a file — is NEVER Fable; it is Sonnet.
+    // implementation — writing code to a file — is Sonnet, never Opus.
     // What to write (design, root cause, fix design) is Opus. Review on HIGH-risk
-    // is Opus. Fable keeps only planning (S1–S5) and the final-pass read.
-    opus: 'claude-opus-5-5',
-    fallbackModel: 'claude-opus-5-5',
+    // is Opus. Opus keeps planning (S1–S5) and the final-pass read.
+    opus: 'opus',
+    fallbackModel: 'opus',
   },
   // Effort per role. 'implement' is the default implementer tier; a task with
   // risk 'HIGH' keeps Sonnet but escalates to 'implementHigh' effort (ruling 2026-09-13).
@@ -83,7 +81,7 @@ const CFG = {
     // result-overflow.json and result.json keeps a pointer plus their counts.
     // Measured in plain JS here, BEFORE any agent is asked to write anything.
     resultBytes: 153600,
-    toolCalls: 12, // withToolCap(): every Fable AND Opus agent call is capped at this many tool calls (judgment over a pack, never exploration).
+    toolCalls: 12, // withToolCap(): every Opus agent call is capped at this many tool calls (judgment over a pack, never exploration).
     fableBriefBytes: 8192,
     packBytes: 40960,
     // P2-13 fix (Opus review 2026-09-16): this comment claimed Baseline
@@ -119,7 +117,14 @@ const CFG = {
   // scalar token count with no class breakdown (today's only real source,
   // budget.spent() -- see A14) -- flagged approx in that case.
   prices: {
-    asOf: '2026-06-24',
+    asOf: '2026-12-23',
+    // Generic aliases are what CFG.models names: priced as the newest model of each tier on asOf.
+    'opus': { input: 4, output: 20, cacheWrite1h: 8, cacheRead: 0.20 },
+    'sonnet': { input: 2, output: 10, cacheWrite1h: 4, cacheRead: 0.10 },
+    'haiku': { input: 0.10, output: 0.50, cacheWrite1h: 0.20, cacheRead: 0.01 }, // prompts up to 100k tokens
+    'claude-opus-5-6': { input: 4, output: 20, cacheWrite1h: 8, cacheRead: 0.20 },
+    'claude-sonnet-5-6': { input: 2, output: 10, cacheWrite1h: 4, cacheRead: 0.10 },
+    'claude-haiku-5-5': { input: 0.10, output: 0.50, cacheWrite1h: 0.20, cacheRead: 0.01 },
     'claude-fable-5-1': { input: 10, output: 50, cacheWrite1h: 20, cacheRead: 0.25 },
     // claude-opus-5 kept verbatim -- historical transcripts still name it and must
     // keep costing correctly; never rename/remove this row.
@@ -452,9 +457,9 @@ async function warmUp(model, effort, phase) {
 async function warmUpWave(pairs, phase) {
   for (const pair of pairs) await warmUp(pair[0], pair[1], phase)
 }
-// TOOL-CALL CAP (mirrors light-loop's withOpusCap, renamed for the Fable-only
+// TOOL-CALL CAP (mirrors light-loop's withOpusCap, renamed for the former Fable-only
 // routing table -- S3: Opus is the fallback tier only). Applied to every
-// Fable agent call from A8 onward.
+// Opus agent call from A8 onward.
 function withToolCap(promptText) {
   return promptText + '\n\nRead the pack / brief provided. Open a source file only for a hunk it cites. Hard cap: ' + CFG.caps.toolCalls + ' tool calls; if you need more, stop and report `needsMoreContext` with what is missing.'
 }
@@ -1271,7 +1276,7 @@ function buildWaves(tasks) {
 // isHighRisk's declaration has been processed). Fix round 1, finding 12:
 // this used to keep its own separate copy of the HIGH/LOW rule and, in
 // keeping a separate copy, missed isHighRisk's explicit `t.risk === 'LOW'`
-// override -- an explicitly LOW-risk task could still warm the Fable pair
+// override -- an explicitly LOW-risk task could still warm the Opus pair
 // here while every other A8/A9 stage correctly routed it to Sonnet.
 // Delegating means the two structurally cannot disagree again.
 function pairsFor(wave) {
@@ -1279,7 +1284,7 @@ function pairsFor(wave) {
   const pairs = []
   for (const t of wave) {
     const high = isHighRisk(t)
-    const model = CFG.models.sonnet // implementation is never Fable (ruling 2026-09-13); HIGH keeps implementHigh effort
+    const model = CFG.models.sonnet // implementation is always Sonnet (ruling 2026-09-13); HIGH keeps implementHigh effort
     const effort = high ? CFG.effort.implementHigh : CFG.effort.implement
     const key = model + ':' + effort
     if (seen.has(key)) continue
@@ -1373,10 +1378,10 @@ function isHighRisk(t) {
 function reviewTier(t) {
   return { model: M.opus, effort: isHighRisk(t) ? CFG.effort.review : CFG.effort.reviewRoutine }
 }
-// Every judgment-tier call (Fable AND Opus) gets the tool-call cap: they read the
+// Every judgment-tier call (Opus) gets the tool-call cap: they read the
 // pack and never explore — an Opus reviewer past 12 tool calls is mis-routed and
 // its cost is cache reads (lead ruling 2026-09-14, after the cost investigation).
-function fableSafe(model, promptText) { return (model === CFG.models.fable || model === M.opus) ? withToolCap(promptText) : promptText }
+function fableSafe(model, promptText) { return (model === M.opus) ? withToolCap(promptText) : promptText }
 
 // Fix 2 (real smoke-run finding): this schema originally had no exitCode
 // field, so a script invocation that failed to even resolve its own path
@@ -2331,7 +2336,7 @@ function implementPrompt(t) {
 async function implementStage(t) {
   if (t.blocked) return t
   const high = isHighRisk(t)
-  const model = M.sonnet // implementation is never Fable (ruling 2026-09-13)
+  const model = M.sonnet // implementation is always Sonnet (ruling 2026-09-13)
   const effort = high ? CFG.effort.implementHigh : CFG.effort.implement
   // Fix round 2, finding 2: captured BEFORE the implementer runs (and,
   // per COMMIT_NOTE above, likely commits) so packStage's FIRST review has a
@@ -2489,7 +2494,7 @@ function docsImplementPrompt(t) {
 async function docsImplementStage(t) {
   if (t.blocked) return t
   const high = isHighRisk(t)
-  const model = M.sonnet // implementation is never Fable (ruling 2026-09-13)
+  const model = M.sonnet // implementation is always Sonnet (ruling 2026-09-13)
   const effort = high ? CFG.effort.implementHigh : CFG.effort.implement
   const implBaseSha = await captureGitSha('impl-base:' + t.id, 'Implement')
   const { response: impl, violation } = await withWorkdirGuard(t, 'impl:' + t.id, () =>
@@ -2751,9 +2756,9 @@ function finishStage(t) {
 }
 
 // ---------- A9: fix loop, round-routing table ----------
-// r1-2: plain executor, same tier as the task's own risk. r3: Fable designs
-// (a decide-only call) then a separate Fable call executes the design. r4:
-// designer AND executor collapse into ONE Fable call (executorIsDesigner) --
+// r1-2: plain executor, same tier as the task's own risk. r3: Opus designs
+// (a decide-only call) then a separate Opus call executes the design. r4:
+// designer AND executor collapse into ONE Opus call (executorIsDesigner) --
 // the last-resort round skips the extra round-trip.
 function fixRoundPlan(round, t) {
   const hi = isHighRisk(t)
@@ -2834,7 +2839,7 @@ async function fixRound(t, round, openFindings) {
     )
     return { plan, design: null, exec, guardViolation: violation }
   }
-  // Fix round 1, finding 6: a Fable-session caller can rule the fix design
+  // Fix round 1, finding 6: an Opus-session caller can rule the fix design
   // inline and pass it as args.fixPlanOverride to skip the brief + design
   // calls entirely (light-loop.js:550-551 pattern) -- checked before either
   // is dispatched.
@@ -2874,7 +2879,7 @@ async function fixRound(t, round, openFindings) {
   }
   if (plan.executorIsDesigner) {
     // UNREACHABLE since 2026-09-13 — executorIsDesigner is never set (see fixRouting). Kept for
-    // resume-compat with older runs; if ever reached it runs on Opus, never Fable.
+    // resume-compat with older runs; if ever reached it runs on Opus.
     const { response: exec, violation } = await withWorkdirGuard(t, label, () =>
       askAgent(withToolCap(fixDesignAndExecPrompt(t, round, openFindings, brief)), { label, phase: 'Fix', model: M.opus, effort: plan.effort, schema: IMPL_SCHEMA }),
     )
@@ -4109,7 +4114,7 @@ const fixRoutingRounds = taskResults.flatMap((tr) =>
 const fixRouting = {
   totalRounds: fixRoutingRounds.length,
   sonnetRounds: fixRoutingRounds.filter((r) => r.model === M.sonnet).length,
-  fableRounds: fixRoutingRounds.filter((r) => r.model === CFG.models.fable).length, // always 0 since 2026-09-13; kept for result-schema compat
+  fableRounds: 0, // the Fable model is not used (owner 2026-10-15); key kept for result-schema compat
   opusRounds: fixRoutingRounds.filter((r) => r.model === M.opus).length,
   designedRounds: fixRoutingRounds.filter((r) => r.designer).length,
 }

@@ -9,12 +9,15 @@ import { Button, Card } from "@routeflow/ui/web";
  * only once there is a value (fail-closed: no control is drawn while loading or after a failed load).
  */
 export function SettingsCardLoadState({
+  id,
   title,
   query,
   ready,
   failedText,
   children,
 }: {
+  /** The card's anchor, kept while loading and after a failed load. */
+  id?: string;
   title: string;
   /** The card's load query (a TanStack query result, or any object with these three members). */
   query: { isLoading: boolean; isError: boolean; refetch: () => unknown };
@@ -42,5 +45,9 @@ export function SettingsCardLoadState({
   } else {
     inner = children;
   }
-  return <Card title={title}>{inner}</Card>;
+  return (
+    <Card id={id} title={title}>
+      {inner}
+    </Card>
+  );
 }

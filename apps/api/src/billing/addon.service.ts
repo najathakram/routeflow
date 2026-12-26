@@ -14,6 +14,7 @@ import { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.servi
 import {
   LEGACY_ADDON_KEY_TO_SKU,
   addonSkuCode,
+  isSelfServiceAddon,
   normalizePlanKey,
   planKeyFromEnum,
 } from "./plan-catalog.constants";
@@ -40,6 +41,7 @@ import { BillingEventService } from "./billing-event.service";
 import { emitAddonDelta, lockTenantForLedger } from "./addon-ledger";
 import { addonCodeOf, findAddonRow } from "./addon-row";
 import { assertLivePaymentsAllowed } from "./live-payments-wall";
+import { endedSubscriptions } from "./open-checkout-session";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { roundMoney } from "@routeflow/pricing";
@@ -442,10 +444,17 @@ export class AddonService {
           // failure here refuses the whole call instead of silently granting an
           // unbilled add-on.
           let stripeItemId: string | null = null;
-          if (stripePriceId && this.stripe.isConfigured) {
-            const sub = await this.prisma.tenantSubscription.findUnique({
-              where: { tenantId },
-            });
+          // W-2917: a business paid by hand has no subscription to add an item to. The add-on goes on at the catalog
+          // price and staff are told to invoice it, as on the business's own Add-ons page.
+          const billed = !!stripePriceId && this.stripe.isConfigured;
+          const sub = billed
+            ? await this.prisma.tenantSubscription.findUnique({ where: { tenantId } })
+            : null;
+          const byHand = !sub?.stripeSubId && sub?.externalPayment === true;
+          // Its card was ended when the trial was: the add-on goes on unbilled, like a trial's, until they pay again.
+          const cardEnded =
+            billed && !sub?.stripeSubId && !!(await endedSubscriptions(this.prisma, tenantId)).last;
+          if (billed && !byHand && !cardEnded) {
             if (!sub?.stripeSubId) {
               // A handled 4xx leaves no other trace — Sentry captures >= 500 only and there is no
               // access log — so the refusal is logged like addon.guard.ts's denials.
@@ -482,9 +491,10 @@ export class AddonService {
           }
 
           // B865 / SA-277 FIX-5: a catalog price is only booked when a Stripe item was
-          // ACTUALLY created — Stripe not configured (or no stripePriceId) means the add-on
+          // ACTUALLY created, or staff invoice it by hand — Stripe not configured (or no stripePriceId) means the add-on
           // is unbilled, so it is priced EXPLICITLY at 0 and books nothing (D1).
-          const priceSnapshot = stripeItemId && skuDef ? Number(skuDef.monthlyPrice) : 0;
+          const priceSnapshot =
+            (stripeItemId || byHand) && skuDef ? roundMoney(Number(skuDef.monthlyPrice)) : 0;
 
           // Upsert the add-on record and emit ledger delta in a transaction
           const addon = await this.prisma.$transaction(async (tx) => {
@@ -571,7 +581,7 @@ export class AddonService {
                 sku: skuToStore ?? undefined,
                 stripePriceId: comp ? null : (stripePriceId ?? undefined),
                 // SA-693: a comp never carries a Stripe item pointer, so a stale one is cleared.
-                stripeItemId: comp ? null : (stripeItemId ?? undefined),
+                stripeItemId: comp || byHand || cardEnded ? null : (stripeItemId ?? undefined),
                 // B865 / SA-277: the Stripe item carries `qty` — a stale quantity from an earlier
                 // grant must not survive a re-enable.
                 quantity: qty,
@@ -586,6 +596,22 @@ export class AddonService {
               before: { priceSnapshot: 0, quantity: 0 },
               after: { priceSnapshot, quantity: qty },
             });
+            // The next checkout bills a self-serve add-on; one only staff can grant would stay at 0 with nobody told.
+            if (skuDef && (byHand || (cardEnded && !isSelfServiceAddon(sku)))) {
+              await writeManualInvoiceNotice(tx, {
+                tenantId,
+                actorId: opts?.actorId,
+                action: AdminAuditAction.ADDON_MANUAL_INVOICE_DUE,
+                sku,
+                quantity: qty,
+                monthlyPrice: roundMoney(Number(skuDef.monthlyPrice)),
+                kind: "add",
+                addonName: skuDef.name,
+                fromQty: 0,
+                toQty: qty,
+                message: `Add-on ${skuDef.name} enabled for ${tenant.slug}: add to their next manual invoice`,
+              });
+            }
             return row;
           });
 

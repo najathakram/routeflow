@@ -365,16 +365,24 @@ export class StripeService implements OnModuleInit {
 
   /**
    * SA-733r6 (B4): the card autopay will charge, for the Billing card ("Your Visa ending 4242 expires Oct 31").
-   * The customer's default payment method (a card only; a bank debit has no expiry), expanded in one call.
-   * Null when the customer has none or it is not a card.
+   * The subscription's own payment method, which Stripe charges first (Checkout saves the card there), else the
+   * customer's default. A card only (a bank debit has no expiry): null when there is none or it is not a card.
    */
   async getDefaultCardSummary(
     customerId: string,
+    subId?: string | null,
   ): Promise<{ brand: string; last4: string; expMonth: number; expYear: number } | null> {
-    const customer = await this.client.customers.retrieve(customerId, {
-      expand: ["invoice_settings.default_payment_method"],
-    });
-    const pm = customer?.invoice_settings?.default_payment_method;
+    const own = subId
+      ? (await this.getSubscription(subId, { expand: ["default_payment_method"] }))
+          ?.default_payment_method
+      : null;
+    const pm =
+      own ||
+      (
+        await this.client.customers.retrieve(customerId, {
+          expand: ["invoice_settings.default_payment_method"],
+        })
+      )?.invoice_settings?.default_payment_method;
     const card = pm && typeof pm === "object" ? pm.card : null;
     if (!card || typeof card.last4 !== "string") return null;
     return {

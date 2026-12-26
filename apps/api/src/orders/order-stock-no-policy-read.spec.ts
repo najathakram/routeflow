@@ -38,7 +38,7 @@ function spyTx(stock: number) {
     $executeRaw: jest.fn(async (s: TemplateStringsArray) => {
       const text = s.join("?");
       if (mentionsPolicy(text)) policyAccesses.push("executeRaw");
-      if (/FOR UPDATE/.test(text)) locked = true;
+      if (/FOR (NO KEY )?UPDATE/.test(text)) locked = true;
       return 0;
     }),
     $queryRaw: jest.fn(async (s: TemplateStringsArray, ...values: unknown[]) => {

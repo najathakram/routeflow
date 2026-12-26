@@ -32,6 +32,8 @@ export interface TenantPricingResponse {
   annual: number | null;
   source: "override" | "catalog" | null;
   currency: string;
+  /** A scheduled move to another package. Absent on an older API. */
+  scheduled?: { planKey: string; monthly: number | null; effectiveAt: string } | null;
   /** Raw override columns — prefill the editor from these, never from the resolution. */
   override: { monthly: number | null; annual: number | null };
   subscription: {

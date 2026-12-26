@@ -427,7 +427,7 @@ export async function applyProductInTx(
   },
 ): Promise<UnitRepairApplied | null> {
   const { entry } = args;
-  await lockProductsForStock(tx, args.tenantId, [entry.productId]);
+  await lockProductsForStock(tx, args.tenantId, [entry.productId], { forUpdate: true });
   if (await assertNoOtherRepair(tx, entry.productId, args.planHash)) return null;
   await rederive(tx, entry);
   const next = new Prisma.Decimal(entry.newAverageCost);
@@ -494,7 +494,7 @@ export async function reverseProductInTx(
     averageCost: applied.averageCostBefore,
     alreadyReversed,
   });
-  await lockProductsForStock(tx, args.tenantId, [applied.productId]);
+  await lockProductsForStock(tx, args.tenantId, [applied.productId], { forUpdate: true });
   await assertNoOtherRepair(tx, applied.productId, args.planHash);
   const reverseRef = `${REVERSE_PREFIX}${args.planHash}`;
   if (

@@ -157,6 +157,8 @@ export async function writeInvoicePayment(
         paymentGroupId: opts?.paymentGroupId,
       },
       opts.by,
+      opts.laterPart,
+      opts.lineGroupId,
     );
 
     // W-769: the unconfirmed rows this real money displaced are flagged (one audit row)

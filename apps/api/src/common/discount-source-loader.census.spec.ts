@@ -37,6 +37,7 @@ const PURE_CALLERS: Record<string, string> = {
   "orders/order-find-one.ts": "reads the ORDER's own createdAt",
   "orders/order-merge-fold.ts": "reads the winning ORDER's own createdAt",
   "orders/order-totals.ts": "reads the ORDER's own createdAt",
+  "orders/unit-line-edit.ts": "reads the ORDER's own createdAt",
   "estimates/estimates.service.ts": "reads the ESTIMATE's own createdAt (no order link)",
 };
 

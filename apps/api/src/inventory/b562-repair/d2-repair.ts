@@ -386,7 +386,7 @@ export async function applyD2InTx(
   },
 ): Promise<D2Applied[]> {
   const ids = [...new Set(args.productIds)].sort();
-  await lockProductsForStock(tx, args.tenantId, ids);
+  await lockProductsForStock(tx, args.tenantId, ids, { forUpdate: true });
   const plan = await planD2(tx, { tenantId: args.tenantId, productIds: ids });
   const planned = plan.entries.map((e) => e.productId).sort();
   if (

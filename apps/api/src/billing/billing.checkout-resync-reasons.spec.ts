@@ -17,6 +17,7 @@ import { BillingService } from "./billing.service";
 
 function make() {
   const prisma: any = {
+    tenantSubscription: { findUnique: jest.fn().mockResolvedValue(null) },
     auditLog: {
       create: jest.fn().mockResolvedValue({}),
       findFirst: jest.fn().mockResolvedValue(null),

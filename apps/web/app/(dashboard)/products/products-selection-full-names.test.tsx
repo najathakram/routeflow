@@ -32,6 +32,9 @@ const FULL = "Acme Cola - Acme Cola 12oz";
 
 const mockBulkDelete = jest.fn();
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/products",

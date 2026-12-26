@@ -74,3 +74,14 @@ describe("PaymentRowActions", () => {
     expect(isPaymentEditable(row(), "PAID")).toBe(false);
   });
 });
+
+describe("PaymentRowActions without a mouse (W-2862)", () => {
+  it("names both buttons and never hides them behind hover", () => {
+    renderActions(row());
+    for (const name of ["Edit payment", "Void payment"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toHaveAttribute("aria-label", name);
+      expect(button.className).not.toMatch(/opacity-0/);
+    }
+  });
+});

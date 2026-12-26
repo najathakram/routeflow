@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Logger,
   Param,
   Patch,
   Post,
@@ -11,7 +12,9 @@ import {
   UploadedFiles,
   UseGuards,
   UseInterceptors,
+  Headers,
 } from "@nestjs/common";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { FilesInterceptor } from "@nestjs/platform-express";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -43,10 +46,16 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 @Roles(UserRole.OPERATOR)
 @RequirePlanFlag("flag.ap_bills")
 export class VendorBillsController {
+  private readonly logger = new Logger(VendorBillsController.name);
+
   constructor(private readonly vendorBillsService: VendorBillsService) {}
 
-  @Post() create(@Body() dto: CreateVendorBillDto, @CurrentUser() user: { id: string }) {
-    return this.vendorBillsService.create(dto, user.id);
+  @Post() create(
+    @Body() dto: CreateVendorBillDto,
+    @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.vendorBillsService.create(dto, user.id, optionalIdempotencyKey(rawKey));
   }
 
   @Get() findAll(
@@ -80,7 +89,10 @@ export class VendorBillsController {
     // matches the field name exactly — clients MUST use "images").
     FilesInterceptor("images", 10, { limits: uploadLimits(MB(25)) }),
   )
-  scanInvoice(@UploadedFiles() files: Express.Multer.File[], @CurrentUser() user: { id: string }) {
+  async scanInvoice(
+    @UploadedFiles() files: Express.Multer.File[],
+    @CurrentUser() user: { id: string },
+  ) {
     if (!files || files.length === 0) {
       throw new BadRequestException("No file provided");
     }
@@ -109,7 +121,7 @@ export class VendorBillsController {
         );
       }
     }
-    return this.vendorBillsService.scanInvoice(
+    const result = await this.vendorBillsService.scanInvoice(
       files.map((f) => ({
         buffer: f.buffer,
         mimeType: f.mimetype || "image/jpeg",
@@ -118,6 +130,15 @@ export class VendorBillsController {
       })),
       user.id,
     );
+    // Added here, not inside the shared scan: the batch import stores its answer and needs no bill access.
+    // The scan is paid for and done: a failed warning lookup is no warning, never a failed scan.
+    const sameLinesBills = await this.vendorBillsService
+      .sameLinesBills(result.scanId as string | null)
+      .catch((e: Error) => {
+        this.logger.error(`scanInvoice: same-lines lookup failed: ${e.message}`);
+        return [];
+      });
+    return { ...result, sameLinesBills };
   }
 
   // Must be before :id routes
@@ -167,8 +188,10 @@ export class VendorBillsController {
   @Post("payments/record") recordSupplierPayment(
     @Body() dto: RecordSupplierPaymentDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.vendorBillsService.recordSupplierPayment(dto, user.id);
+    const key = optionalIdempotencyKey(rawKey);
+    return this.vendorBillsService.recordSupplierPayment(dto, user.id, key);
   }
 
   // Running-balance statement for one supplier. Must be before the :id routes.
@@ -223,8 +246,10 @@ export class VendorBillsController {
     @Param("id") id: string,
     @Body() dto: RecordVendorBillPaymentDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.vendorBillsService.recordPayment(id, dto, user.id);
+    const key = optionalIdempotencyKey(rawKey);
+    return this.vendorBillsService.recordPayment(id, dto, user.id, key);
   }
 
   // B288: the exit for a 409 BILL_HAS_PAYMENTS — hold one cash payment as a supplier credit dated at the payment.

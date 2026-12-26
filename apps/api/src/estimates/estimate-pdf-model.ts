@@ -1,4 +1,5 @@
 import { invoiceLineQtyText } from "@routeflow/pricing";
+import { tenantTodayDay } from "../common/calendar-date";
 import { fmtPdfDate } from "../common/pdf-date";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { clean, num } from "../inventory/purchase-order-pdf-model";
@@ -60,7 +61,10 @@ export interface EstimatePdfModel {
   total: string;
 }
 
-export function buildEstimatePdfModel(est: EstimatePdfSource): EstimatePdfModel {
+export function buildEstimatePdfModel(
+  est: EstimatePdfSource,
+  zone: string | null | undefined,
+): EstimatePdfModel {
   const contact = clean(est.customer?.contactName);
   const discount = num(est.discount);
   const totals = [
@@ -74,7 +78,7 @@ export function buildEstimatePdfModel(est: EstimatePdfSource): EstimatePdfModel 
     title: `Estimate ${est.estimateNumber}`,
     estimateNumber: est.estimateNumber,
     revisionLabel: (est.revision ?? 1) > 1 ? `Rev ${est.revision}` : null,
-    dateLabel: fmtPdfDate(est.issueDate ?? est.createdAt),
+    dateLabel: fmtPdfDate(est.issueDate ?? tenantTodayDay(zone, new Date(est.createdAt))),
     validUntilLabel: est.expiresAt ? fmtPdfDate(est.expiresAt) : null,
     customerLines: [est.customer?.businessName, contact ? `Attn: ${contact}` : null].filter(
       (l): l is string => !!l,

@@ -15,6 +15,9 @@ const push = jest.fn();
 const setUrlFilter = jest.fn();
 const exportMutate = jest.fn();
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn().mockRejectedValue(new Error("no network in this test")),

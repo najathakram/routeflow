@@ -219,7 +219,7 @@ describe("BuyerController.createOrder: the fold into an open order is capped (RE
 
 describe("the fold's packs (L1-d, L2-d)", () => {
   it("L1-d: a repack: a split item is counted at the pack the fold resolved (the line's own 12), not today's live 6", () => {
-    // Through the controller a bare add into a repacked line is refused by the fold itself (MERGE_PACK_MISMATCH, 409), so the
+    // Through the controller a bare add beside a repacked line opens its own line (W-3100), so the
     // two packs only meet in the helper: the line holds 8,400 boxes of 12 = 100,800 pieces, which a live pack of 6 would
     // read as 50,400.
     const stored = [boxLine("L1", "boxed", 8_000, 12)];

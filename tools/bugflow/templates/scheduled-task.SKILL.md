@@ -18,7 +18,7 @@ SETUP — once per machine you want running as a bugflow worker:
      Permission mode:    the same mode this repo's interactive sessions already use -- bugflow adds
                          no prompts of its own, but a task that stops to ask a question wastes the
                          whole tick
-     Model:              Sonnet 5 (claude-sonnet-5), effort medium -- the Ralph tier never needs
+     Model:              Sonnet (sonnet), effort medium -- the Ralph tier never needs
                          Fable or Opus; anything that needs them escalates to the full tier
                          (tools/bugflow/docs/HARNESS.md), which this task does not attempt itself.
 3. "Keep computer awake" -- ON for a fleet seat meant to run unattended overnight. Off is fine for a

@@ -82,7 +82,7 @@ export type CounterReceiptLine = ReceiptLine;
  * emailed receipt prints the same fields from the same pricing helpers. Only a server that sends `returnLines` sets any of
  * them; an older one reprints exactly as before (none of the keys exist on the model).
  */
-export type CounterReceiptModel = ReceiptModel;
+export type CounterReceiptModel = ReceiptModel & { paymentUnconfirmed?: boolean };
 
 /**
  * The ONE formatter of the Tax row's label, live and reprint alike: "Tax (8.25%)" when one rate explains the tax, else
@@ -203,7 +203,8 @@ export function tenderRows(input: {
 }
 
 export function buildCounterReceipt(input: {
-  receipt: CounterSaleResponse;
+  /** `paymentUnconfirmed`: set by the till when a payment's answer was lost, never by the server */
+  receipt: CounterSaleResponse & { paymentUnconfirmed?: boolean };
   lines: readonly ReceiptLineInput[];
   /** the method the clerk rang, used when the response does not echo one */
   fallbackMethod?: CounterSalePaymentMethod;
@@ -355,6 +356,7 @@ export function buildCounterReceipt(input: {
     balanceDue: receipt.balanceDue,
     onAccount,
     paymentNotRecorded,
+    paymentUnconfirmed: receipt.paymentUnconfirmed,
     showPaid: tenderSplit ? tenderSplit.hasTender : hasTender,
     showBalance: paymentNotRecorded || onAccount || receipt.balanceDue > 0,
     methodLabel: tenderSplit

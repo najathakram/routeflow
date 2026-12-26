@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
 import { TenantPlan } from "@prisma/client";
 import { SELECTABLE_TENANT_PLANS } from "../../billing/plan-catalog.constants";
 
@@ -18,8 +18,15 @@ export type ExternalPaymentMethod = (typeof EXTERNAL_PAYMENT_METHODS)[number];
 export class ActivateSubscriptionDto {
   // GROWTH/SCALE are selectable here as of Phase 0 Task 10 — see SELECTABLE_TENANT_PLANS in
   // plan-catalog.constants.ts.
+  // Left out = keep the business's current package (W-2967).
+  @IsOptional()
   @IsIn(SELECTABLE_TENANT_PLANS)
-  plan!: TenantPlan;
+  plan?: TenantPlan;
+
+  /** Staff picked the package the business already has: package and price stay, a scheduled move is cancelled. */
+  @IsOptional()
+  @IsBoolean()
+  keepPackage?: boolean;
 
   @IsIn(EXTERNAL_PAYMENT_METHODS)
   paymentMethod!: ExternalPaymentMethod;

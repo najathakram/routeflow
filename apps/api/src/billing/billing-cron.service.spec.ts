@@ -292,6 +292,7 @@ describe("BillingCronService", () => {
         "t1",
         "TRIAL_ENDING_7D",
         trialEndsAt,
+        false,
       );
     });
 
@@ -306,6 +307,7 @@ describe("BillingCronService", () => {
         "t1",
         "TRIAL_ENDING_1D",
         trialEndsAt,
+        false,
       );
     });
 

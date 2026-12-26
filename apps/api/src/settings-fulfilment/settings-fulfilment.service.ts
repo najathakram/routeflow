@@ -120,7 +120,7 @@ export class SettingsFulfilmentService {
   // ── context ───────────────────────────────────────────────────────────────────────────────
 
   /** Tenant from the request context ONLY; the caller's token must be for that tenant. */
-  private context(user: JwtPayload): RequestContext {
+  private async context(user: JwtPayload): Promise<RequestContext> {
     const tenantId = requireTenantContext(this.prisma);
     if (user.tenantId !== tenantId) {
       throw new ForbiddenException({
@@ -129,7 +129,13 @@ export class SettingsFulfilmentService {
         message: "This account does not belong to the current tenant.",
       });
     }
-    return { tenantId, user, selfServe: resolveFulfilmentSelfServe(user.tenantSlug) };
+    // The stored ID, not the token's: a rename must not move a signed-in person out of the pilot list.
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { slug: true },
+    });
+    const selfServe = resolveFulfilmentSelfServe(tenant?.slug ?? user.tenantSlug);
+    return { tenantId, user, selfServe };
   }
 
   private requireSelfServe(ctx: RequestContext): void {
@@ -259,7 +265,7 @@ export class SettingsFulfilmentService {
   }
 
   async get(user: JwtPayload): Promise<FulfilmentSettings> {
-    return this.settings(this.context(user));
+    return this.settings(await this.context(user));
   }
 
   // ── body parsing and request validation ───────────────────────────────────────────────────
@@ -350,7 +356,7 @@ export class SettingsFulfilmentService {
   // ── preview ───────────────────────────────────────────────────────────────────────────────
 
   async preview(body: unknown, user: JwtPayload): Promise<FulfilmentPreview> {
-    const ctx = this.context(user);
+    const ctx = await this.context(user);
     this.requireSelfServe(ctx);
     const parsed = this.parse(body, false);
     this.checkRequested(parsed, ctx.selfServe.pilot);
@@ -513,7 +519,7 @@ export class SettingsFulfilmentService {
   // ── change ────────────────────────────────────────────────────────────────────────────────
 
   async update(body: unknown, user: JwtPayload): Promise<FulfilmentSettingsUpdated> {
-    const ctx = this.context(user);
+    const ctx = await this.context(user);
     this.requireSelfServe(ctx);
     const parsed = this.parse(body, true);
     this.checkRequested(parsed, ctx.selfServe.pilot);

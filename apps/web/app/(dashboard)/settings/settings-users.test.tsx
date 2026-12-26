@@ -35,8 +35,14 @@ jest.mock("@/lib/api/users", () => ({
   }),
   useUpdateUser: () => ({ mutateAsync: updateUserMutateAsync, isPending: false, error: null }),
   useChangeUserStatus: () => ({ mutate: jest.fn(), isPending: false }),
-  useResetUserPassword: () => ({ mutate: jest.fn(), isPending: false }),
+  useResetUserPassword: () => ({
+    mutate: (_id: string, opts: { onSuccess: (r: unknown) => void }) => opts.onSuccess(mockReset),
+    data: mockReset,
+    isPending: false,
+  }),
 }));
+
+let mockReset: { tempPassword: string; emailSkippedReason?: string };
 
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
@@ -227,5 +233,24 @@ describe("SettingsPage — User management: phone-width role and status", () => 
       expect(cells[i]).toHaveClass("hidden", "sm:table-cell");
     }
     expect(headers[4]).not.toHaveClass("hidden");
+  });
+});
+
+describe("SettingsPage — User management: Reset password", () => {
+  it.each([
+    [undefined, "New temporary password — share with user:"],
+    [
+      "unconfirmed",
+      "Password reset. We didn't email it, because jdoe hasn't confirmed their email. Give them this temporary password.",
+    ],
+  ])("shows the temporary password (%s)", async (emailSkippedReason, words) => {
+    mockReset = { tempPassword: "Tmp-Pw-3", emailSkippedReason };
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+    await user.click((await screen.findAllByRole("button", { name: /^edit/i }))[0]!);
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Reset password" }));
+    expect(dialog.getByText(words)).toBeInTheDocument();
+    expect(dialog.getByText("Tmp-Pw-3")).toBeInTheDocument();
   });
 });

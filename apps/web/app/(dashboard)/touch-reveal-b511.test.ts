@@ -87,20 +87,16 @@ describe("B511 — hover-reveal row actions stay visible on touch", () => {
     expect(css.indexOf(match![0])).toBeGreaterThan(layerStart + layerBody.length);
   });
 
-  // W-1503 H-3w: the row's Delete became "Void payment" (the last one in source is the hover-revealed row action).
-  it("invoices payment-history Edit/Void carry touch-reveal", () => {
+  // W-1503 H-3w: the row's Delete became "Void payment" (the last one in source is the row action).
+  // W-2862: the row's two buttons are no longer hover-hidden, so there is nothing for touch-reveal to undo.
+  // Their names are held by PaymentRowActions.test.tsx ("names both buttons and never hides them behind hover").
+  it("invoices payment-history Edit/Void are always visible", () => {
     const src = read("invoices/[id]/_components/PaymentRowActions.tsx");
     const editTag = extractButtonOpenTag(src, 'title="Edit payment"');
     const deleteTag = extractButtonOpenTag(src, 'title="Void payment"');
     for (const tag of [editTag, deleteTag]) {
-      // touch-reveal is the fix itself; opacity-0 + group-hover:opacity-100
-      // is the hover-reveal pattern touch-reveal exists to override on touch
-      // devices — asserting all three together confirms this is genuinely a
-      // hover-reveal control that has opted into the fix, not an unrelated
-      // element that merely happens to carry the class name.
-      expect(tag).toMatch(/\btouch-reveal\b/);
-      expect(tag).toMatch(/\bopacity-0\b/);
-      expect(tag).toMatch(/\bgroup-hover:opacity-100\b/);
+      expect(tag).not.toMatch(/\bopacity-0\b/);
+      expect(tag).toMatch(/\bTAP_TARGET\b/); // 44 px target
     }
   });
 

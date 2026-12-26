@@ -399,33 +399,28 @@ describeDb("B776 R1 chain (SA-124g/h gate) — real Postgres", () => {
     expect(Number(unboxedLine.subtotal)).toBe(96);
   });
 
-  it("(c) staff replace-all on a product repacked 12 -> 6 refuses (409) — nothing written", async () => {
+  it("(c) staff replace-all re-listing a line at the 12-pack it was sold in, product now 6: saved as it was (W-3100)", async () => {
     const customerId = await seedCustomer("c");
     const productId = await seedProduct("prod-c", 6, 6); // LIVE pack now 6
     const order = await seedPendingOrder(customerId, [
       { productId, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitPrice: 36 },
     ]);
-    const before = await itemsOf(order.id);
 
-    const err = await tenantCtx
-      .run(tenantId, () =>
-        svc.updateOrderItems(
-          order.id,
-          {
-            replaceAll: true,
-            items: [{ productId, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitPrice: 36 }],
-          } as never,
-          operatorPayload as never,
-        ),
-      )
-      .catch((e: any) => e);
-
-    expect(err).toBeInstanceOf(Error);
-    expect(err.response ?? err).toMatchObject(
-      expect.objectContaining({ code: "MERGE_PACK_MISMATCH" }),
+    await tenantCtx.run(tenantId, () =>
+      svc.updateOrderItems(
+        order.id,
+        {
+          replaceAll: true,
+          items: [{ productId, qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, unitPrice: 36 }],
+        } as never,
+        operatorPayload as never,
+      ),
     );
-    const after = await itemsOf(order.id);
-    expect(after).toEqual(before); // nothing written — the whole transaction rolled back
+
+    const [after, ...more] = await itemsOf(order.id);
+    expect(more).toEqual([]);
+    expect(after).toMatchObject({ boxes: 1, pieces: 0, unitsPerBox: 12 });
+    expect([Number(after.qty), Number(after.subtotal)]).toEqual([12, 36]);
   });
 
   it("(d) plain duplicates (no pack) plus a plain scan — the first grows, the second is byte-identical, no refusal", async () => {
@@ -586,16 +581,11 @@ describeDb("B776 R1 chain (SA-124g/h gate) — real Postgres", () => {
     expect(after.map((i) => i.boxes).sort()).toEqual([2, 3]);
   });
 
-  it("(h) a MANUAL 2x12 line, product since made fully UNBOXED — a staff create-merge scan REFUSES (409), never bills the stale box price per piece", async () => {
+  it("(h) a MANUAL 2x12 line, product since made fully UNBOXED — a staff scan of 3 opens its own line; never the box price per piece (W-3100)", async () => {
     // Opus REQUIRED HIGH #1 (#938, round 5): assertReplaceAllPackMatchesLive's original
     // `!(livePack > 1)` early-return let a snapshot pack survive unchecked once the product
-    // was made unboxed. foldMergeItems itself has no live-pack info at fold time (the
-    // controller calls it with only 2 args, orders.controller.ts:225) — it carries the
-    // MANUAL line's $36 BOX price and its 12-pack snapshot straight through. Without this
-    // guard, a 3-piece scan would normalize to 2 boxes + 3 loose pieces = qty 27, and
-    // updateOrderItems would bill 27 x $36 = $972 against a product that is no longer boxed
-    // at all — the correct bill (a per-unit re-price at $3/unit) would be $81. This pin
-    // proves it refuses instead.
+    // was made unboxed, and a 3-piece scan was billed 27 x $36 = $972. Now the 2 boxes stay
+    // as sold ($72) and the 3 pieces are a line of their own at today's $3 ($9) = $81.
     const customerId = await seedCustomer("h");
     const productId = await seedProduct("prod-h", null, 3); // LIVE: fully unboxed now
     const order = await seedPendingOrder(customerId, [
@@ -610,35 +600,32 @@ describeDb("B776 R1 chain (SA-124g/h gate) — real Postgres", () => {
         overrideReason: "operator discount",
       },
     ]);
-    const before = await itemsOf(order.id);
 
     // A staff create-merge: fold a bare 3-piece scan (no box data of its own — the incoming
     // side never claims a pack; only the EXISTING line's stale snapshot does).
     const foldResult = foldMergeItems(await itemsOf(order.id), [{ productId, qty: 3 }], {
-      liveUnitsPerBoxByProductId: new Map(),
+      liveUnitsPerBoxByProductId: new Map([[productId, 0]]), // as the controller supplies it
       bare: "pieces",
     });
 
-    const err = await tenantCtx
-      .run(tenantId, () =>
-        svc.updateOrderItems(
-          order.id,
-          { replaceAll: true, items: foldResult.items } as never,
-          operatorPayload as never,
-          { isCreateMerge: true },
-        ),
-      )
-      .catch((e: any) => e);
-
-    expect(err).toBeInstanceOf(Error);
-    expect(err.response ?? err).toMatchObject(
-      expect.objectContaining({
-        code: "MERGE_PACK_MISMATCH",
-        existingPacks: [12],
-        incomingPack: 0,
-      }),
+    await tenantCtx.run(tenantId, () =>
+      svc.updateOrderItems(
+        order.id,
+        { replaceAll: true, items: foldResult.items } as never,
+        operatorPayload as never,
+        { isCreateMerge: true },
+      ),
     );
+
     const after = await itemsOf(order.id);
-    expect(after).toEqual(before); // nothing written — the whole transaction rolled back
+    expect(after).toHaveLength(2);
+    expect(after.find((i) => Number(i.qty) === 24)).toMatchObject({
+      boxes: 2,
+      pieces: 0,
+      unitsPerBox: 12,
+      priceType: "MANUAL",
+      overrideReason: "operator discount",
+    });
+    expect(after.map((i) => Number(i.subtotal)).sort((a, b) => a - b)).toEqual([9, 72]);
   });
 });

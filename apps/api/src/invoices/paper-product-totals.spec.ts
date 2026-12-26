@@ -27,7 +27,7 @@ describe("paperProductTotals (W-2719)", () => {
     ]);
     expect(rows.map((r) => [r.name, r.headline, r.detail])).toEqual([
       ["Acme Pod", "25 pcs", "2 boxes · 5 pcs"],
-      ["Other lines", "1 pc", null],
+      ["Other lines", "1 line", null],
     ]);
   });
 

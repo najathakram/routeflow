@@ -29,7 +29,7 @@
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
-- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `CustomerRecordPaymentModal({…})`
+- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `interface PaymentStart`, `CustomerRecordPaymentModal({…})`
 - `apps/web/components/DateRangePicker.tsx`: `interface DateRangeValue`, `interface DateRangePickerProps`, `DateRangePicker({…})`
 - `apps/web/components/DocumentLetterhead.tsx`: `DocumentLetterhead({…})`
 - `apps/web/components/DraftDock.tsx`: `DraftDock()`
@@ -43,9 +43,11 @@
 - `apps/web/components/HiddenCost.tsx`: `HiddenCost()`
 - `apps/web/components/InlineCreateProductModal.tsx`: `type FormDraft`, `NEW_ITEM_PRICE_CHECK`, `SELL_PRICE_LABEL`, `InlineCreateProductModal({…})`
 - `apps/web/components/InlineCreateSupplierModal.tsx`: `InlineCreateSupplierModal({…})`
+- `apps/web/components/InnerWindow.tsx`: `InnerWindow({…})`
 - `apps/web/components/InvoiceAccountRows.tsx`: `InvoiceAccountRows({…})`
 - `apps/web/components/InvoiceDisplayRows.tsx`: `type InvoiceDisplayComponents`, `displayQtyText(qty, unitLabel)`, `InvoiceDisplayRows({…})`
 - `apps/web/components/InvoiceRevisionMarks.tsx`: `InvoiceRevisionMarks({…})`, `TenantInvoiceRevisionMarks({…})`
+- `apps/web/components/LastMethodSelect.tsx`: `LastMethodSelect({…})`
 - `apps/web/components/LineItemRow.tsx`: `interface LineItemRowItem`, `interface LineItemRowProps`, `caseWord(n, w)`, `unitWord(n, w)`, `{useLooseUnitsToggle} from ./CasesPiecesInput`, `LineItemRow({…})`, `PendingUnitStatus({…})`
 - `apps/web/components/LineItemRowReadOnly.tsx`: `interface LineItemRowReadOnlyProps`, `LineItemRowReadOnly({…})`
 - `apps/web/components/LineNote.tsx`: `LineNote({…})`
@@ -74,6 +76,7 @@
 - `apps/web/components/PortalSwitchLink.tsx`: `interface PortalSwitchLinkProps`, `PortalSwitchLink`
 - `apps/web/components/PriceHistory.tsx`: `sameUnit(a, b)`, `canUseHistoryPrice(row, unitHint, packHint, unitCount)`, `lineHistoryHints(line)`, `PriceHistoryButton({…})`, `usableChipRows(entry, unitHint, packHint, fmtDate)`, `PriceChips({…})`
 - `apps/web/components/PriceLayerNotice.tsx`: `PRICE_LAYER_PENDING_COPY`, `PRICE_LAYER_FAILED_COPY`, `PRICE_LAYER_TOO_MANY_COPY`, `{pricesUnconfirmed} from @routeflow/pricing`, `PriceLayerNotice({…})`
+- `apps/web/components/PriceReason.tsx`: `PriceReason({…})`
 - `apps/web/components/ProductCreateModal.tsx`: `ProductCreateModal({…})`
 - `apps/web/components/ProductSearchList.tsx`: `type ProductNavRow`, `interface ProductSearchNav`, `productSearchNavRows(products, expandedParentId, autoExpandedIds, withCreate)`, `interface ProductSearchListProps`, `ProductSearchList({…})`
 - `apps/web/components/ProductTotals.tsx`: `type ProductTotalsLine`, `ProductTotals({…})`, `useProductTotalsPlace(place)`, `PlaceTotals({…})`, `interface EditedLine`, `interface StoredLine`, `EditedTotals({…})`
@@ -99,8 +102,10 @@
 - `apps/web/components/RoutePlanningControls.tsx`: `type RoutePlanningOriginKind`, `interface RoutePlanningAddress`, `EMPTY_PLANNING_ADDRESS`, `interface RoutePlanningOriginSummary`, `interface TripEndDraft`, `EMPTY_END_DRAFT`, `interface RoutePlanningValue`, `interface RoutePlanningDriverOption`, `interface RoutePlanningControlsProps`, `RoutePlanningControls({…})`
 - `apps/web/components/RouteVariantsPanel.tsx`: `interface RouteVariantsPanelProps`, `RouteVariantsPanel({…})`
 - `apps/web/components/RunSettlementForm.tsx`: `type RunSettlementMode`, `parseCount(raw)`, `RunSettlementForm({…})`
+- `apps/web/components/SavedTryNotice.tsx`: `SavedTryNotice({…})`, `ScanSavedTry({…})`, `SecondBillLine({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
-- `apps/web/components/ScanInvoiceModal.tsx`: `ScanInvoiceModal({…})`
+- `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal({…})`
+- `apps/web/components/ScanInvoiceSameLines.tsx`: `canonicalizeLine(qty, unitCost, packSize)`, `sameLinesBillOf(inv)`, `skippedNote(invoices)`, `dotLabel(inv, label)`, `BillActions({…})`, `SameLinesBanner({…})`
 - `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`

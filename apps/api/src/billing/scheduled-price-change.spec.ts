@@ -336,6 +336,155 @@ describe("applyScheduledPriceChange (ScheduledPriceChangeService.apply)", () => 
   });
 });
 
+describe("W-3027: the price goes on only for a renewal on or after the change's date", () => {
+  const D = (iso: string) => new Date(iso);
+  const card = (renewal: Date, over: Record<string, unknown> = {}) => ({
+    ...baseItem(over),
+    current_period_end: epoch(renewal),
+  });
+  const on = (change: string, renewal: string) =>
+    make([row({ downgradeEffectiveAt: D(change) })], [card(D(renewal))]);
+
+  it.each([
+    ["five months away", "2027-04-01T12:00:00Z", "2026-11-01T12:00:00Z"],
+    ["mid-month, two weeks after the renewal", "2026-11-15T12:00:00Z", "2026-11-01T12:00:00Z"],
+    ["mid-month, two days after the renewal", "2026-11-17T12:00:00Z", "2026-11-15T12:00:00Z"],
+  ])("too early (%s): a named no-op, the card keeps its price [5900]", async (_l, change, ren) => {
+    const { svc, stripe } = on(change, ren);
+    expect(await svc.apply("t1", NOW)).toEqual({
+      applied: false,
+      reason: "renewal_before_change",
+    });
+    expect(stripe.amountOf("si_base")).toBe(34900);
+    expect(stripe.updateSubscription).not.toHaveBeenCalled();
+  });
+
+  it("too early for a trial at Stripe and for an annual card too: nothing sent, nothing refused", async () => {
+    const trial = on("2027-04-01T12:00:00Z", "2026-11-01T12:00:00Z");
+    trial.stripe.state.status = "trialing";
+    const annual = make(
+      [row({ downgradeEffectiveAt: D("2027-04-01T12:00:00Z") })],
+      [{ ...baseItem({}, { interval: "year" }), current_period_end: epoch(at(96)) }],
+    );
+    for (const m of [trial, annual]) {
+      expect(await m.svc.apply("t1", NOW)).toMatchObject({ reason: "renewal_before_change" });
+      expect(m.stripe.updateSubscription).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    [
+      "the 1st, renewal at 00:00 and change at 23:30",
+      "2026-11-01T23:30:00Z",
+      "2026-11-01T00:00:00Z",
+    ],
+    ["both within a day of the 1st at noon", "2026-11-02T11:00:00Z", "2026-10-31T13:00:00Z"],
+    ["the 1st, renewal after the change", "2026-11-01T00:00:00Z", "2026-11-01T23:30:00Z"],
+    ["mid-month, a renewal five hours before", "2026-11-15T17:00:00Z", "2026-11-15T12:00:00Z"],
+  ])("the same day (%s): the webhook and the sweep both reach it", async (_l, change, ren) => {
+    const hook = on(change, ren);
+    expect(await hook.svc.apply("t1", NOW)).toMatchObject({ applied: true, amountCents: 5900 });
+    const sweep = on(change, ren);
+    const hourBefore = new Date(D(ren).getTime() - HOUR);
+    const tick = hourBefore < D(change) ? hourBefore : new Date(D(change).getTime() - HOUR);
+    expect(await sweep.svc.applyDue(tick)).toEqual({ pushed: 1, held: 0 });
+    expect(sweep.stripe.amountOf("si_base")).toBe(5900);
+  });
+
+  it("five months away: each earlier renewal is left alone, then the last webhook (or the sweep) sets it", async () => {
+    const { svc, stripe } = on("2027-04-01T12:00:00Z", "2026-11-01T12:00:00Z");
+    for (const ren of ["2026-11-01", "2026-12-01", "2027-01-01", "2027-02-01", "2027-03-01"]) {
+      const renewal = D(`${ren}T12:00:00Z`);
+      stripe.state.items[0].current_period_end = epoch(renewal);
+      const week = new Date(renewal.getTime() - 7 * 24 * HOUR);
+      expect(await svc.apply("t1", week)).toMatchObject({ reason: "renewal_before_change" });
+    }
+    stripe.state.items[0].current_period_end = epoch(D("2027-04-01T12:00:00Z"));
+    expect(await svc.applyDue(D("2027-03-30T11:00:00Z"))).toEqual({ pushed: 0, held: 0 });
+    expect(stripe.amountOf("si_base")).toBe(34900);
+    expect(await svc.applyDue(D("2027-03-30T13:00:00Z"))).toEqual({ pushed: 1, held: 0 });
+    expect(stripe.amountOf("si_base")).toBe(5900);
+  });
+
+  it("a change between two renewals: the sweep sets it once the earlier renewal is behind", async () => {
+    const { svc, stripe } = on("2026-11-15T12:00:00Z", "2026-11-14T06:00:00Z");
+    expect(await svc.applyDue(D("2026-11-13T18:00:00Z"))).toEqual({ pushed: 0, held: 0 });
+    expect(stripe.amountOf("si_base")).toBe(34900);
+    stripe.state.items[0].current_period_end = epoch(D("2026-12-14T06:00:00Z"));
+    expect(await svc.applyDue(D("2026-11-14T07:00:00Z"))).toEqual({ pushed: 1, held: 0 });
+    expect(stripe.amountOf("si_base")).toBe(5900);
+  });
+
+  it("a card that already carries a too early price is not repaired in silence", async () => {
+    const { svc, stripe } = make(
+      [row({ downgradeEffectiveAt: D("2027-04-01T12:00:00Z") })],
+      [card(D("2026-11-01T12:00:00Z"), { unit_amount: 5900 })],
+    );
+    expect(await svc.apply("t1", NOW)).toMatchObject({ reason: "renewal_before_change" });
+    expect(stripe.amountOf("si_base")).toBe(5900);
+  });
+});
+
+describe("W-3027: the undo knows the amount it pushed", () => {
+  const keep = (r: SubRow) =>
+    Object.assign(r, { downgradeToPlanKey: null, downgradeEffectiveAt: null });
+  const priced = (starter: number) => ({
+    ...CATALOG,
+    definitions: CATALOG.definitions.map((d) =>
+      d.planKey === "STARTER" ? { ...d, monthlyPrice: starter } : d,
+    ),
+  });
+
+  it("the target's catalog price edited after the push: keeping the plan still puts its price back [5900]", async () => {
+    const { svc, stripe, catalog, rows } = make();
+    await svc.apply("t1", NOW);
+    catalog.getVersionForTenant.mockResolvedValue(priced(69));
+    keep(rows[0]);
+    await svc.restoreAfterScheduleCleared("t1", "STARTER");
+    expect(stripe.amountOf("si_base")).toBe(34900);
+    expect(stripe.state.metadata).toEqual({}); // the note goes with the push it describes
+  });
+
+  it("pushed for one plan, re-pointed at another by a door that doesn't undo first, then kept: back [5900]", async () => {
+    const { svc, stripe, catalog, rows } = make();
+    catalog.getVersionForTenant.mockResolvedValue({
+      ...CATALOG,
+      definitions: [
+        ...CATALOG.definitions,
+        { planKey: "GROWTH", name: "Growth", monthlyPrice: 149 },
+      ],
+    });
+    await svc.apply("t1", NOW);
+    keep(rows[0]);
+    await svc.restoreAfterScheduleCleared("t1", "GROWTH");
+    expect(stripe.amountOf("si_base")).toBe(34900);
+  });
+
+  it("an amount set by hand after the push is never overwritten", async () => {
+    const { svc, stripe, catalog, rows } = make();
+    await svc.apply("t1", NOW);
+    catalog.getVersionForTenant.mockResolvedValue(priced(69));
+    stripe.state.items[0].price.unit_amount = 12345;
+    keep(rows[0]);
+    await svc.restoreAfterScheduleCleared("t1", "STARTER");
+    expect(stripe.amountOf("si_base")).toBe(12345);
+  });
+
+  it("a note left from a change that happened (the business is on another plan now) undoes nothing", async () => {
+    const { svc, stripe, catalog, rows } = make();
+    await svc.apply("t1", NOW);
+    Object.assign(rows[0], { planKey: "STARTER" });
+    keep(rows[0]);
+    catalog.getVersionForTenant.mockResolvedValue({
+      ...priced(69),
+      definitions: [...priced(69).definitions, { planKey: "LITE", name: "Lite", monthlyPrice: 29 }],
+    });
+    await svc.restoreAfterScheduleCleared("t1", "LITE");
+    expect(stripe.amountOf("si_base")).toBe(5900);
+    expect(stripe.updateSubscription).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("restoreAfterScheduleCleared (Keep current plan after the lower price was pushed)", () => {
   // The tenant kept BUSINESS (349); STARTER (59) had been pushed for the renewal.
   const kept = (over: Partial<SubRow> = {}) =>
@@ -801,6 +950,14 @@ describe("the invoice.upcoming webhook", () => {
     await billing.handleWebhookEvent(evt());
     expect(stripe.updateSubscription).toHaveBeenCalledTimes(1);
     expect(stripe.amountOf("si_base")).toBe(5900);
+  });
+
+  it("W-3027: a renewal before the change's date is acknowledged and leaves the card alone [5900]", async () => {
+    const { billing, evt, stripe } = wire([
+      row({ downgradeEffectiveAt: new Date("2027-04-01T12:00:00Z") }),
+    ]);
+    await expect(billing.handleWebhookEvent(evt())).resolves.toBeUndefined();
+    expect(stripe.amountOf("si_base")).toBe(34900);
   });
 
   it("the same event delivered again is a no-op (the push itself is idempotent)", async () => {

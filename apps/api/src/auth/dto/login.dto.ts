@@ -1,5 +1,5 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { IsNotEmpty, IsString } from "class-validator";
+import { IsNotEmpty, IsOptional, IsString } from "class-validator";
 
 export class LoginDto {
   @ApiProperty({ example: "driver" })
@@ -11,4 +11,9 @@ export class LoginDto {
   @IsString()
   @IsNotEmpty()
   password: string;
+
+  /** W-2916: the business to look in, and nowhere else. It wins over X-Tenant-Slug. */
+  @IsOptional()
+  @IsString()
+  tenantId?: string;
 }

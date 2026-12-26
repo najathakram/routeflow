@@ -10,8 +10,16 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(req: any, username: string, password: string) {
-    const tenantId: string | undefined = req.resolvedTenantId;
-    const user = await this.authService.validateUser(username, password, tenantId ?? null);
+    const named: unknown = req.body?.tenantId;
+    const user =
+      named === undefined
+        ? await this.authService.validateUser(username, password, req.resolvedTenantId ?? null)
+        : await this.authService.validateUser(
+            username,
+            password,
+            typeof named === "string" ? named : "",
+            true,
+          );
     if (!user) {
       throw new UnauthorizedException("Invalid credentials");
     }

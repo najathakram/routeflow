@@ -119,7 +119,9 @@ describe("createPaymentRowInTx (K2a)", () => {
   it("impersonation writes one payment.recorded-by-support row naming impersonatedBy; a plain call writes none", async () => {
     const plain = fakeTx();
     await createPaymentRowInTx(plain, DATA, { via: "STAFF", userId: "u-1" });
-    expect(plain.auditLog.create).toHaveBeenCalledTimes(0);
+    expect(plain.auditLog.create.mock.calls.map((c: any) => c[0].data.action)).toEqual([
+      "payment.recorded", // W-2963: the ordinary line, never the support one too
+    ]);
 
     const tx = fakeTx();
     await createPaymentRowInTx(tx, DATA, { via: "STAFF", userId: "u-1", impersonatedBy: "sa-1" });

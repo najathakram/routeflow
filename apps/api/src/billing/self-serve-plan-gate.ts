@@ -16,6 +16,8 @@ export type PlanGateOutcome =
 export interface PlanGateTenant {
   status: string;
   readOnlyReason?: string | null;
+  /** On a trial with days left (`liveTrialEnd`). */
+  trialLive?: boolean;
 }
 
 export interface PlanGateSubscription {
@@ -28,7 +30,8 @@ const refuse = (code: string): PlanGateOutcome => ({ kind: "REFUSE", code });
 /**
  * Order matters: link-pending first (a payment is already in flight), then manual pay, then the card payer,
  * then everyone else (no card subscription) who is sent to Checkout. SA-1547: a business that is already ACTIVE
- * with no card is the exception: it is told to ask for a payment link.
+ * with no card is the exception: it is told to ask for a payment link. W-2917 P3: with days left in its trial a business
+ * picks its plan and keeps the trial; the card comes after, on the Billing page.
  */
 export function selfServePlanGate(
   tenant: PlanGateTenant,
@@ -51,6 +54,8 @@ export function selfServePlanGate(
 
   // SA-1547: an ACTIVE business with no card has no checkout of its own to pick a plan at (the owner sends it a link).
   if (tenant.status === TenantStatus.ACTIVE) return refuse(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);
+
+  if (op === "subscribe" && tenant.trialLive) return { kind: "PROCEED" };
 
   return op === "downgrade"
     ? refuse(API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT)

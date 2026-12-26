@@ -231,7 +231,9 @@ describe("N-3: each read that feeds the one rule carries OVERRIDE_RULE_ORDER", (
     expect(rule).toMatch(/export const OVERRIDE_RULE_ORDER = \[\{ createdAt: "desc"/);
     for (const f of scanFiles()) {
       if (f.endsWith("feature-override-rule.ts")) continue;
-      expect(strip(fs.readFileSync(f, "utf8"))).not.toMatch(/createdAt: "desc"\s*\}?,?\s*\{ id:/);
+      const text = strip(fs.readFileSync(f, "utf8"));
+      if (!text.includes("tenantFeatureOverride")) continue; // W-2952: only a reader of override rows
+      expect(text).not.toMatch(/createdAt: "desc"\s*\}?,?\s*\{ id:/);
     }
   });
 });

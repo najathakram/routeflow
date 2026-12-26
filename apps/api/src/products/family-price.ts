@@ -14,6 +14,7 @@ import {
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { newProductTierFallback } from "./new-product-tiers";
+import type { PriceChange } from "./price-audit";
 import { lockProductRow, type CatalogTx } from "./product-catalog-sync";
 
 /**
@@ -48,7 +49,7 @@ export type FamilyPriceMode = "on" | "off";
 type PriceValue = { toString(): string } | string | number | null | undefined;
 export type PriceColumns = Partial<Record<FamilyPriceColumn, PriceValue>>;
 
-const PRICE_SELECT = {
+export const PRICE_SELECT = {
   pricePerUnit: true,
   priceTier2: true,
   priceTier3: true,
@@ -320,6 +321,8 @@ export async function moveFamilyVariants(
     variantIds: readonly string[];
     flagged: boolean;
     actorId?: string | null;
+    /** W-2963: the caller's price lines; each moved variant is added. */
+    priceChanges?: PriceChange[];
   },
 ): Promise<{ asked: number; moved: number }> {
   const { tenantId, familyId, before, after, flagged } = input;
@@ -338,7 +341,7 @@ export async function moveFamilyVariants(
       return to === null ? newProductTierFallback(flagged, String(move.to)) : to;
     };
     // eslint-disable-next-line no-await-in-loop -- under the locks above, one row per named variant
-    await tx.product.update({
+    const written = await tx.product.update({
       where: { id: variant.id },
       data: {
         pricePerUnit: move.columns.pricePerUnit,
@@ -350,6 +353,7 @@ export async function moveFamilyVariants(
         priceRevision: { increment: 1 },
       },
     });
+    input.priceChanges?.push({ productId: variant.id, before: variant, after: written ?? {} });
   }
   await tx.auditLog.create({
     data: {
@@ -433,9 +437,9 @@ export async function ownRetailTierMoves(
  */
 export async function propagateFamilyPrice(
   tx: CatalogTx,
-  input: { tenantId: string; familyId: string },
+  input: { tenantId: string; familyId: string; priceChanges?: PriceChange[] },
 ): Promise<{ recipes: number }> {
-  const { tenantId, familyId } = input;
+  const { tenantId, familyId, priceChanges } = input;
   if (!tenantId || !familyId) {
     throw new Error("propagateFamilyPrice: tenantId and familyId are required");
   }
@@ -458,6 +462,13 @@ export async function propagateFamilyPrice(
   // the recipe products.
   let recipes = { count: 0 };
   if (recipeProductIds.length > 0) {
+    if (priceChanges) {
+      const olds = await tx.product.findMany({
+        where: { tenantId, id: { in: recipeProductIds }, familyPriceOverride: false },
+        select: { id: true, ...PRICE_SELECT },
+      });
+      for (const old of olds) priceChanges.push({ productId: old.id, before: old, after: data });
+    }
     recipes = await tx.product.updateMany({
       where: { tenantId, id: { in: recipeProductIds }, familyPriceOverride: false },
       data,

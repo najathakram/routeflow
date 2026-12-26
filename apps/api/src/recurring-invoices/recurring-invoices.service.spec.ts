@@ -248,6 +248,29 @@ describe("RecurringInvoicesService (cycle claim, B9)", () => {
     prisma.invoice.update.mockResolvedValue({ id: "inv-1" });
   });
 
+  // Dec 27 2026 and Jan 3 2027 are Sundays
+  it.each([
+    [
+      "a typed Sunday first run keeps the full week",
+      new Date(2026, 11, 27),
+      new Date(2026, 11, 27),
+    ],
+    ["a Monday run 6 days late bills again tomorrow", new Date(2026, 11, 28), new Date(2027, 0, 3)],
+  ])("W-2988: %s", async (_case, due, now) => {
+    jest.useFakeTimers({ now });
+    prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 0 });
+    await (service as any).generateInvoiceFromTemplate({
+      ...template(),
+      frequency: "WEEKLY",
+      dayOfWeek: 1,
+      nextRunAt: due,
+    });
+    jest.useRealTimers();
+
+    const claim = prisma.recurringInvoice.updateMany.mock.calls[0][0] as any;
+    expect(claim.data.nextRunAt).toEqual(new Date(2027, 0, 4));
+  });
+
   it("returns null and creates no invoice when the CAS claim matches nothing (already claimed by a racing caller)", async () => {
     prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 0 });
 

@@ -35,6 +35,7 @@ import {
   buyerReplayBox,
   buyerKeyRefusal,
   buyerRefusalForOrder,
+  orderUnconfirmed,
   type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
 import {
@@ -67,6 +68,7 @@ import { buyerBlockedMessage, parseSellingRestricted } from "@/lib/api/selling-r
 import { API_ERROR_CODES, buyerNeedsStateCopy } from "@routeflow/types";
 import { isSellerUnavailableRefusal, sellerUnavailableCopy } from "@/lib/seller-unavailable";
 import { BUYER_INSUFFICIENT_STOCK_COPY } from "@/lib/buyer-backorder";
+import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import {
   SellerUnavailableLine,
   useSellerAcceptingOrders,
@@ -77,6 +79,17 @@ function fmt(n: number) {
 }
 
 type EarlierOrder = { orderId: string; status: string };
+
+/** A message under the button, below a phone's screen: each new one is brought into view. */
+function useIntoView(shown: unknown) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!shown) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    ref.current?.scrollIntoView?.({ block: "center", behavior: calm ? "auto" : "smooth" });
+  }, [shown]);
+  return ref;
+}
 
 /** Reads the earlier order afresh. A component, so the read happens only while the changed-cart box is up. */
 function EarlierOrderStatus({
@@ -101,7 +114,7 @@ export default function BuyerCartPage() {
   const sellerSlug = params.seller as string;
 
   const cart = useBuyerCart(buyer?.id, sellerSlug);
-  const createOrder = useBuyerCreateOrder();
+  const createOrder = useBuyerCreateOrder({ muted: useMutedWhileOpen(orderUnconfirmed) }); // W-2977: this page words it
 
   const [notes, setNotes] = React.useState("");
   const [deliveryDate, setDeliveryDate] = React.useState("");
@@ -111,8 +124,10 @@ export default function BuyerCartPage() {
     null,
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
+  const orderErrorRef = useIntoView(orderError);
   // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
   const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
+  const boxRef = useIntoView(conflict);
   // A changed cart may be over an order that has since been cancelled: the box reads it.
   const [earlier, setEarlier] = React.useState<EarlierOrder | null>(null);
   const box =
@@ -403,6 +418,13 @@ export default function BuyerCartPage() {
       }
       if (isFulfilMethodNotOffered(err)) {
         setOrderError(FULFIL_METHOD_NOT_OFFERED_COPY);
+        return;
+      }
+      // W-2977: the order may be stored; the kept key makes pressing again safe.
+      if (orderUnconfirmed(err)) {
+        setOrderError(
+          "We couldn't confirm your order. Check Orders before you press the button again.",
+        );
         return;
       }
       setOrderError(data?.message ?? "Failed to create order. Please try again.");
@@ -855,7 +877,11 @@ export default function BuyerCartPage() {
           )}
 
           {box && (
-            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+            <div
+              ref={boxRef}
+              role="alert"
+              className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger"
+            >
               {(box.kind === "changed" || box.kind === "cancelled") && (
                 <>
                   <p className="mb-2">
@@ -927,7 +953,11 @@ export default function BuyerCartPage() {
           )}
 
           {orderError && (
-            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+            <div
+              ref={orderErrorRef}
+              role="alert"
+              className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger"
+            >
               {orderError}
             </div>
           )}

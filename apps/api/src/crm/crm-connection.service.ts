@@ -446,7 +446,7 @@ export class CrmConnectionService {
         // #7 / R22: an explicit projection — `payload` holds the raw GHL contact/opportunity
         // snapshot and must never be shipped to the Activity table.
         select: HANDOFF_LIST_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit,
         skip: (page - 1) * limit,
       }),

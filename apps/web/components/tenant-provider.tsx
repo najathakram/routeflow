@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { getSessionTenantSlug } from "@/lib/auth";
+import { apiClient, isOperatorSurface } from "@/lib/api-client";
+import { getSessionTenantSlug, getStoredUser, refreshTokens } from "@/lib/auth";
+import { OP_KEYS, SESSION_REFRESHED } from "@/lib/auth-keys";
 import { setTenantCookie } from "@/lib/tenant-cookie";
-import { subscribeImpersonation } from "@/lib/impersonation";
+import { getImpersonation, subscribeImpersonation } from "@/lib/impersonation";
 import { shadeHex, TENANT_SHADE } from "@routeflow/ui/accent";
 
 export interface TenantBranding {
@@ -78,6 +80,10 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   // against the LATEST resolved slug even though the effect that calls it only
   // ever closes over the mount-time fetchBranding (see the empty-deps effect).
   const slugRef = React.useRef<string | null>(null);
+  // W-2916: one refresh per load for a session that carries an old Workspace ID, never a loop.
+  const refreshedForNewId = React.useRef(false);
+  // A renewal or sign-in in this page: its session is good even when this computer's clock says it has expired.
+  const renewed = React.useRef(false);
 
   // Wrapped in useCallback so the Settings page (or any caller) can invoke
   // `refresh()` after a logo / colour change to re-pull the branding without
@@ -87,21 +93,31 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     // state) so a re-check after a tenant switch refetches the NEW tenant's
     // branding and re-applies its CSS vars.
     const tenantSlug = resolveTenantSlug();
-    if (!tenantSlug) return;
+    // A signed-in person's branding follows the business in the session, never a Workspace ID that may be old.
+    const own =
+      isOperatorSurface() && !!(getImpersonation() || localStorage.getItem(OP_KEYS.accessToken));
+    // An expired token is being restored once already; that restore announces itself and loads this.
+    if (own ? !getStoredUser() && !renewed.current : !tenantSlug) return;
     slugRef.current = tenantSlug;
     if (tenantSlug !== slug) setSlug(tenantSlug);
     setIsLoading(true);
     try {
-      const apiBase =
-        process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:3000/api/v1";
-      const res = await fetch(
-        `${apiBase}/public/tenants/${encodeURIComponent(tenantSlug)}/branding`,
-        // Bust the browser cache so a freshly uploaded logo shows up immediately.
-        { cache: "no-store" },
-      );
-      if (!res.ok) return;
-      const data: TenantBranding | null = await res.json();
-      if (!data) return;
+      let data: TenantBranding | null;
+      if (own) {
+        const config = { quietAuth: true };
+        data = (await apiClient.get<TenantBranding>("/tenants/me/config/branding", config)).data;
+      } else {
+        const apiBase =
+          process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:3000/api/v1";
+        const res = await fetch(
+          `${apiBase}/public/tenants/${encodeURIComponent(tenantSlug!)}/branding`,
+          // Bust the browser cache so a freshly uploaded logo shows up immediately.
+          { cache: "no-store" },
+        );
+        if (!res.ok) return;
+        data = await res.json();
+      }
+      if (!data || (own && !data.slug)) return;
 
       setBranding(data);
       // Apply CSS variables to <html> so Tailwind + any component can use them
@@ -120,6 +136,13 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         root.style.setProperty("--primary-strong", shadeHex(primary, TENANT_SHADE.strong));
         root.style.setProperty("--primary-deep", shadeHex(primary, TENANT_SHADE.deep));
         root.style.setProperty("--primary-soft", shadeHex(primary, TENANT_SHADE.soft));
+      }
+
+      // The session still carries the old ID: a refresh re-reads it and announces itself.
+      const held = getSessionTenantSlug();
+      if (own && held && data.slug !== held && !refreshedForNewId.current && !getImpersonation()) {
+        refreshedForNewId.current = true;
+        await refreshTokens();
       }
     } catch {
       // Branding fetch failure is non-fatal; app works without it
@@ -140,11 +163,17 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       const next = resolveTenantSlug();
       if (next && next !== slugRef.current) void fetchBranding();
     };
+    const onRenewed = () => {
+      renewed.current = true;
+      recheck();
+    };
     window.addEventListener("focus", recheck);
+    window.addEventListener(SESSION_REFRESHED, onRenewed);
     document.addEventListener("visibilitychange", recheck);
     const unsubImp = subscribeImpersonation(recheck);
     return () => {
       window.removeEventListener("focus", recheck);
+      window.removeEventListener(SESSION_REFRESHED, onRenewed);
       document.removeEventListener("visibilitychange", recheck);
       unsubImp();
     };

@@ -18,10 +18,15 @@ import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../com
 import { BillingCycle, Prisma, TenantPlan } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
+  appliedFrom,
   cancelOpenLink,
+  listFinishedCheckouts,
   openCheckoutSession,
+  ownFinishedCheckouts,
   readOpenLink,
+  unhandledCheckouts,
   type SlotOffer,
+  endedSubscriptions,
 } from "./open-checkout-session";
 import {
   PAY_NOW_META,
@@ -86,6 +91,9 @@ import {
   planKeyFromEnum,
 } from "./plan-catalog.constants";
 import { BillingNotificationService } from "./billing-notification.service";
+import { FirstChargeNoticeService } from "./first-charge-notice.service";
+import { SubscriptionBillingExtras } from "./subscription-billing-extras";
+import { paymentServiceUnreachable } from "./payment-service-unreachable";
 import { PlanTransitionConfigService } from "./plan-transition-config.service";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -96,7 +104,23 @@ import {
   checkoutAddonItems,
 } from "./stripe-addon-items";
 import { lockTenantForLedger } from "./addon-ledger";
-import { checkoutAnchorParams, planCheckoutAnchor } from "./checkout-anchor";
+import { coveredFromNow } from "./catchup-markers";
+import {
+  describeStubPeriod,
+  type ScheduledMove,
+  stubLines,
+  trialEndFor,
+  uncoveredSpans,
+  walkCoverage,
+} from "./catchup-plan";
+import {
+  CHECKOUT_MAX_LIFETIME_MS,
+  checkoutAnchorParams,
+  firstChargeAnchor,
+  planCheckoutAnchor,
+} from "./checkout-anchor";
+import { liveTrialEnd, readTrialCharge } from "./trial-first-charge";
+import { addBoundaryMonths, snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
 import { DunningService } from "./dunning.service";
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
@@ -125,7 +149,14 @@ import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
 import { assertCheckoutSurface, type CheckoutSurface } from "./checkout-session-params";
 import type { CheckoutPickLine, CheckoutStart } from "@routeflow/types";
-import { checkoutConfirmLines, checkoutLineItems } from "./checkout-lines";
+import {
+  checkoutConfirmLines,
+  checkoutLineItems,
+  monthDueLine,
+  type CheckoutAddonLines,
+} from "./checkout-lines";
+import { pushedPriceNote } from "./catchup-session-params";
+import { PUSHED_PRICE_META } from "./plan-change-stripe";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -143,6 +174,8 @@ import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_ENTITY,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
+  STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION,
   STRIPE_CHECKOUT_HOOK_FAILED_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
@@ -171,6 +204,13 @@ import {
  * a false "apply" costs the customer double billing (a card subscription on top of a manual invoice).
  */
 const MANUAL_MARKER_SKEW_S = 60;
+
+/** W-2917: on a session that charges nothing yet, the date the business had paid through when it was opened. */
+const PAID_THROUGH_META = "paidThrough";
+/** The payment recorded last when it was opened: a later one makes the session out of date, whatever dates it carries. */
+const LAST_PAYMENT_META = "lastPayment";
+/** What the days from there to the first charge would have cost, in cents: not billed, named in the staff notice. */
+const UNBILLED_META = "unbilledCents";
 
 /** On a trial, or locked by one (`READ_ONLY` for a `trial_*` reason): the business has never been activated by a payment. */
 function isTrialState(tenant: { status: string; readOnlyReason: string | null }): boolean {
@@ -231,7 +271,7 @@ const isDeadlockOrSerialization = (err: unknown): boolean => {
  * The ONE shape that disarms a scheduled plans-as-data downgrade (L-072: never hand-type it twice).
  * Spread by the two Stripe lifecycle handlers that must cancel a pending downgrade, both of which
  * are CANCELLATIONS superseding it: subscription deleted, and subscription updated to
- * cancel_at_period_end. A function, not a const, so each write gets a fresh mutable
+ * cancel_at_period_end; and by a paid pick of another package (W-3024). A function, not a const, so each write gets a fresh mutable
  * `retainedUserIds` array Prisma's String[] input accepts.
  *
  * B216 (owner ruling 2026-09-14): REINSTATEMENT no longer disarms — see `scheduleLeftArmed()`.
@@ -258,7 +298,7 @@ function disarmedDowngrade(): {
  * Returns the meta keys the SUBSCRIPTION_RESUMED ledger event carries — same key names the admin
  * audit uses — or `{}` when nothing is armed.
  */
-function scheduleLeftArmed(sub: {
+export function scheduleLeftArmed(sub: {
   downgradeToPlanKey: string | null;
   downgradeEffectiveAt: Date | null;
 }): { downgradeLeftArmed?: string; downgradeEffectiveAt?: string | null } {
@@ -296,9 +336,52 @@ const PAID_WHILE_LOCKED_NEXT_STEP = (stripeSubId: string | null | undefined): st
   );
 };
 
+const epochS = (ms: number) => Math.floor(ms / 1000);
+
+/** What a confirm prints before Stripe opens: the terms the session of the same moment bills. */
+export interface OfferConfirm {
+  monthly: number;
+  lines: CheckoutPickLine[];
+  total: number;
+  firstChargeAt: Date;
+  /** W-2917 P3, a trial's card only: dollars taken today (0 = nothing) and the month they pay ("January 2027"). */
+  chargesToday?: number;
+  chargesTodayFor?: string | null;
+  /** W-3091: set when the card line is a scheduled move's: that plan, and the day it moves. */
+  move?: { planName: string; at: Date };
+}
+
 /** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
 const movedPick = (pick: PickTerms | undefined): PickTerms | undefined =>
   pick && !pick.sameAsPinned ? pick : undefined;
+
+/**
+ * What the checkout's monthly lines come to over [from, to), each month priced at its own first day. With a move applied
+ * to the card line (`later`), `monthly` is the plan's price before it; else the card line's own price.
+ */
+function monthsCents(
+  {
+    monthly,
+    later,
+    priceData,
+    addons,
+  }: {
+    monthly: number;
+    later: ScheduledMove | null;
+    priceData: { unit_amount: number };
+    addons: CheckoutAddonLines;
+  },
+  from: Date,
+  to: Date,
+): number {
+  const rows = addons.lineItems.map((l, n) => ({
+    sku: addons.skus[n],
+    unitPrice: fromCents(l.price_data.unit_amount),
+    quantity: l.quantity,
+  }));
+  const base = later ? monthly : fromCents(priceData.unit_amount);
+  return stubLines(base, rows, from, to, later).reduce((sum, l) => sum + l.cents, 0);
+}
 
 @Injectable()
 export class BillingService {
@@ -328,6 +411,9 @@ export class BillingService {
     @Optional() private readonly autoLocks?: AutoLockSwitchService,
     // SA-1547 PR-5: reads the catalog for a plan pick. A required provider (no @Optional): a module without it fails at boot, not at the first pick.
     private readonly catalog?: PlanCatalogService,
+    // W-2917 P3: the "Card added" mail, on the day; its own hourly pass is the backstop.
+    @Optional() private readonly firstCharge?: FirstChargeNoticeService,
+    @Optional() private readonly extras?: SubscriptionBillingExtras,
   ) {
     // MRR has ONE writer: dunning's pause and resume book their delta through this class's transitionAndEmit.
     this.dunning?.bindTransition((...args) => this.transitionAndEmit(...args));
@@ -620,7 +706,7 @@ export class BillingService {
 
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
-      select: { id: true, slug: true, status: true, readOnlyReason: true },
+      select: { id: true, slug: true, status: true, readOnlyReason: true, trialEndsAt: true },
     });
     if (!tenant) throw new NotFoundException(`Tenant ${tenantId} not found`);
     // SA-832 row 453: never take money we will not honour. A tenant a payment may not reinstate (a lock an admin set, or
@@ -633,11 +719,7 @@ export class BillingService {
       throw adminLockedRefusal();
     }
 
-    if (!this.stripe.isConfigured) {
-      throw new BadRequestException(
-        "Stripe is not configured. Set STRIPE_SECRET_KEY to enable billing.",
-      );
-    }
+    if (!this.stripe.isConfigured) throw paymentServiceUnreachable();
 
     const interval: "month" | "year" = opts?.interval === "year" ? "year" : "month";
 
@@ -662,8 +744,9 @@ export class BillingService {
       });
     }
 
-    // F3: the 91-minute 409 ahead of any Stripe write (the slot plans the anchor again under its lock).
-    planCheckoutAnchor(new Date());
+    // F3: the 91-minute 409 ahead of any Stripe write (the slot plans the anchor again under its lock). A live trial has no
+    // such window (W-2917 P3): its first charge is never less than 72 hours away.
+    if (!liveTrialEnd(tenant, new Date())) planCheckoutAnchor(new Date());
 
     // W-1338 (W9): an unpriceable business never gets a Stripe customer (throws BadRequest). Gate only: no Stripe call,
     // value unbound; the price billed is read under the slot's lock. The customer id is identity, not a term.
@@ -715,10 +798,7 @@ export class BillingService {
    * price for another; the quote's CHECKOUT `monthly` is this, never the catalog `subtotalMonthly`. A pick the checkout
    * would refuse throws the same coded refusal here.
    */
-  async checkoutPickLines(
-    tenantId: string,
-    planKey: string,
-  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+  async checkoutPickLines(tenantId: string, planKey: string): Promise<OfferConfirm> {
     const terms = await readPickTerms(
       { prisma: this.prisma, catalog: this.catalog! },
       tenantId,
@@ -731,10 +811,8 @@ export class BillingService {
    * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
    * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
    */
-  async checkoutPayNowLines(
-    tenantId: string,
-  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
-    return this.offerConfirmLines(tenantId, undefined);
+  async checkoutPayNowLines(tenantId: string, at?: Date): Promise<OfferConfirm> {
+    return this.offerConfirmLines(tenantId, undefined, at);
   }
 
   /**
@@ -745,39 +823,65 @@ export class BillingService {
   private async offerConfirmLines(
     tenantId: string,
     pick: PickTerms | undefined,
-  ): Promise<{ monthly: number; lines: CheckoutPickLine[]; total: number }> {
+    /** W-3024: the card's own first charge date, where the caller knows one (a business paid by hand). */
+    at?: Date,
+  ): Promise<OfferConfirm> {
     const moved = movedPick(pick);
     const addons = await this.mutations.checkoutAddonLines(tenantId, "month", {
       readOnly: true,
       ...(moved ? { asPlanKey: moved.planKey } : {}),
     });
-    const pricing = await this.offerPlanPricing(pick, () =>
-      this.pricing.resolveTenantPricing(tenantId),
+    const now = new Date();
+    const trial = await readTrialCharge(this.prisma, tenantId, now);
+    const { pricing, later } = await this.offerPlanPricing(
+      tenantId,
+      pick,
+      at ?? trial?.startsAt ?? now,
+      () => this.pricing.resolveTenantPricing(tenantId),
     );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
-          plan: pricing,
-          readOnly: true,
-        })
-      : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+            plan: card,
+            readOnly: true,
+          })
+        : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    const confirm = checkoutConfirmLines(card.planName, priceData, addons);
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
     return {
-      monthly: roundMoney(pricing.monthly),
-      ...checkoutConfirmLines(pricing.planName, priceData, addons),
+      monthly: roundMoney(card.monthly),
+      ...confirm,
+      firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
+      ...(later && {
+        move: { planName: later.planName, at: snapToBoundary(later.effectiveAt) },
+      }),
+      ...(trial && {
+        chargesToday: trial.monthDue
+          ? fromCents(monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt))
+          : 0,
+        chargesTodayFor: trial.monthDue,
+      }),
     };
   }
 
   /**
-   * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
+   * The plan an offer is for: a DIFFERENT picked plan at its published price, else the plan the business is on, from
    * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
+   * `later` is what the card line costs instead when the business's scheduled move has applied by `at`.
    */
   private async offerPlanPricing(
+    tenantId: string,
     pick: PickTerms | undefined,
+    at: Date,
     pinned: () => Promise<{ planKey: string; planName: string; monthly: number }>,
-  ): Promise<{ planKey: string; planName: string; monthly: number }> {
+  ) {
     if (pick && !pick.sameAsPinned) {
-      return { planKey: pick.planKey, planName: pick.planName, monthly: pick.monthly! };
+      const { planKey, planName, monthly } = pick;
+      return { pricing: { planKey, planName, monthly: monthly! }, later: null };
     }
-    return pinned();
+    const pricing = await pinned();
+    return { pricing, later: await this.pricing.scheduledPrice(tenantId, at) };
   }
 
   /**
@@ -807,9 +911,13 @@ export class BillingService {
       tenantId,
       "checkout",
     );
+    // W-2917: a card ended for a recorded payment is judged as the stored one, so its link still opens once it is over.
+    const cardSubId =
+      existingSub &&
+      (existingSub.stripeSubId ?? (await endedSubscriptions(this.prisma, tenantId)).last);
     // Ruling (item 8): a manual-pay (externalPayment) tenant completes card setup ONLY through the catch-up flow,
     // which prices the unpaid periods and voids exactly what it bills. No ordinary checkout for them.
-    if (existingSub?.externalPayment === true && !existingSub.stripeSubId) {
+    if (existingSub?.externalPayment === true && !cardSubId) {
       throw new ConflictException({
         code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP,
         message:
@@ -817,20 +925,18 @@ export class BillingService {
           "they will send you a secure payment link.",
       });
     }
-    if (existingSub?.stripeSubId) {
+    if (cardSubId) {
       let liveStatus: string | undefined;
       try {
-        liveStatus = (await this.stripe.getSubscription(existingSub.stripeSubId))?.status;
+        liveStatus = (await this.stripe.getSubscription(cardSubId))?.status;
       } catch (err) {
         if (!isStripeResourceMissing(err)) {
           // Not "Stripe does not know it": nothing is known about the subscription, and a second checkout
           // would bill the tenant twice if it is live. Fail closed with fixed copy — never Stripe's text.
           this.logger.error(
-            `createCheckoutSession tenant ${tenantId}: could not read subscription ${existingSub.stripeSubId} at Stripe: ${(err as Error)?.message}`,
+            `createCheckoutSession tenant ${tenantId}: could not read subscription ${cardSubId} at Stripe: ${(err as Error)?.message}`,
           );
-          throw new ServiceUnavailableException(
-            "We couldn't check your current subscription with our payment provider. Nothing was created. Please try again.",
-          );
+          throw paymentServiceUnreachable(err);
         }
         // Stripe no longer knows this subscription (deleted / wrong account) — the
         // stored id is stale, so a fresh checkout is the correct recovery.
@@ -838,7 +944,7 @@ export class BillingService {
       }
       if (isLiveStripeSubscriptionStatus(liveStatus)) {
         throw new BadRequestException(
-          `Tenant already has a ${liveStatus} Stripe subscription (${existingSub.stripeSubId}). ` +
+          `Tenant already has a ${liveStatus} Stripe subscription (${cardSubId}). ` +
             `Change its price with the custom fee / plan price tools (applies at the next ` +
             `billing cycle) — creating another checkout would bill the tenant twice. Cancel ` +
             `the existing subscription first if you really need a new one.`,
@@ -870,22 +976,78 @@ export class BillingService {
       interval,
       moved ? { asPlanKey: moved.planKey } : {},
     );
-    const anchor = planCheckoutAnchor(new Date());
-    const pricing = await this.offerPlanPricing(pick, () =>
+    const now = new Date();
+    // W-2917 P3: with days left in the trial the card is charged after it (trial-first-charge.ts), never on the anchor
+    const trial = await readTrialCharge(this.prisma, tenantId, now);
+    const anchor = trial ? null : planCheckoutAnchor(now);
+    // W-2917: paid by hand and still ahead, with no card stored: the card is taken today and first charged when that runs
+    // out, by the invoiced-by-hand link's own date rule. The days up to that 1st are named in the completion's notice.
+    const held = await this.prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { externalPayment: true, stripeSubId: true },
+    });
+    const paid =
+      held?.externalPayment && !held.stripeSubId
+        ? await coveredFromNow(this.prisma, tenantId)
+        : null;
+    let paidThrough = paid?.until ?? null;
+    const lastPayment = paid?.lastPayment ?? "";
+    // a business paid ahead by hand keeps that date, trial or not
+    let startsAt = paidThrough
+      ? trialEndFor({ start: snapToBoundary(paidThrough), now })
+      : (trial?.startsAt ?? null);
+    // a stretch already paid that starts by the card's next 1st is never charged again: the card starts after it
+    const paidNext = () =>
+      paid?.windows.find(
+        (w) =>
+          w.status === "PAID" &&
+          snapToBoundary(w.periodStart) <= (startsAt ?? anchor!.anchorAt) &&
+          snapToBoundary(w.periodEnd) > (startsAt ?? now),
+      );
+    for (let next = paidNext(); paid && next; next = paidNext()) {
+      paidThrough = walkCoverage(snapToBoundary(next.periodEnd), paid.windows).paidThrough;
+      startsAt = trialEndFor({ start: paidThrough, now });
+    }
+    // W-3024: priced for the card's first charge when that is deferred, else for today (Stripe prorates from this line)
+    const { pricing, later } = await this.offerPlanPricing(tenantId, pick, startsAt ?? now, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
-      : await this.pricing.checkoutPriceData(tenantId, interval);
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: card })
+        : await this.pricing.checkoutPriceData(tenantId, interval);
+    // the months before the card starts are not at its price: each is priced at its own first day
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
+    const unbilledCents =
+      paidThrough && startsAt ? monthsCents(terms, snapToBoundary(paidThrough), startsAt) : 0;
+    // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
+    const lineItems = checkoutLineItems(priceData, addons);
+    const monthDue =
+      trial?.monthDue && !paidThrough
+        ? [
+            monthDueLine(
+              monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt),
+              trial.monthDue,
+            ),
+          ]
+        : [];
     const baseUrl = webBaseUrl();
     // the terms a PAID pick session is completed on; a bodyless session carries none of this
     const pickMeta: Record<string, string> = pick
       ? {
           [PICK_META.selfPick]: "1",
           [PICK_META.planVersionId]: pick.planVersionId,
-          [PICK_META.quotedMonthly]: String(pricing.monthly),
+          [PICK_META.quotedMonthly]: String(card.monthly),
         }
       : {};
+    // The SKUs also ride the subscription itself, so a later reader of the subscription (not just the session) can
+    // see which add-ons its first invoice billed.
+    const subMeta = {
+      ...(addons.skus.length ? { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
+      // W-3024: only a card a move priced (`later` is null for a different picked plan)
+      ...(later && pushedPriceNote(pricing.planKey, priceData.unit_amount)),
+    };
     return {
       terms: {
         planKey: pricing.planKey,
@@ -895,34 +1057,46 @@ export class BillingService {
           unitAmount: l.price_data.unit_amount,
           quantity: l.quantity,
         })),
-        anchorAt: anchor.anchorAt,
+        anchorAt: startsAt ?? anchor!.anchorAt,
+        ...(paidThrough ? { paidThrough, lastPayment } : {}),
+        ...(trial ? { chargesToday: monthDue[0]?.price_data.unit_amount ?? 0 } : {}),
         ...(pick ? { planVersionId: pick.planVersionId } : {}),
         ...(payNow ? { payNow } : {}),
       },
       params: {
         customer: customerId,
         mode: "subscription",
-        // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
-        line_items: checkoutLineItems(priceData, addons),
-        success_url: billingReturnUrl(baseUrl, API_BILLING_RETURN_PATHS.plan),
+        line_items: [...lineItems, ...monthDue],
+        // nothing charged: the return page says "Card added", not "Payment received"
+        success_url: billingReturnUrl(
+          baseUrl,
+          startsAt && !monthDue.length
+            ? API_BILLING_RETURN_PATHS.cardAdd
+            : API_BILLING_RETURN_PATHS.plan,
+        ),
         cancel_url: billingReturnUrl(baseUrl, API_BILLING_CANCEL_PATH),
         metadata: {
           tenantId,
           slug,
+          ...(paidThrough
+            ? {
+                [PAID_THROUGH_META]: paidThrough.toISOString(),
+                [LAST_PAYMENT_META]: lastPayment,
+                [UNBILLED_META]: String(unbilledCents),
+              }
+            : {}),
           planKey: pricing.planKey,
           interval,
           ...pickMeta,
           ...(payNow ? { [PAY_NOW_META.reason]: payNow } : {}),
           ...(addons.skus.length ? { [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
         },
-        expires_at: anchor.expiresAt,
+        expires_at: anchor?.expiresAt ?? epochS(now.getTime() + CHECKOUT_MAX_LIFETIME_MS),
         subscription_data: {
-          ...checkoutAnchorParams(anchor),
-          // The SKUs also ride the subscription itself, so a later reader of the subscription (not just
-          // the session) can see which add-ons its first invoice billed. A plan-only checkout sends none.
-          ...(addons.skus.length
-            ? { metadata: { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } }
-            : {}),
+          // Checkout rejects a trial beside an anchor: one or the other
+          ...(startsAt ? { trial_end: epochS(startsAt.getTime()) } : checkoutAnchorParams(anchor!)),
+          // a plan-only checkout with no move sends none
+          ...(Object.keys(subMeta).length ? { metadata: subMeta } : {}),
         },
       },
     };
@@ -1050,10 +1224,27 @@ export class BillingService {
           : "month";
 
     let priceData: Awaited<ReturnType<PlatformPricingService["checkoutPriceData"]>>;
+    let note: Record<string, string> | undefined;
     try {
-      priceData = opts?.proposed
-        ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
-        : await this.pricing.checkoutPriceData(tenantId, interval);
+      // W-3024: after a checkout the card takes the price of its first charge; the ledger stays on today's plan
+      const trialEnd = stripeSub.status === "trialing" ? stripeSub.trial_end : null;
+      const later = opts?.atFirstCharge
+        ? await this.pricing.scheduledPrice(
+            tenantId,
+            trialEnd ? new Date(trialEnd * 1000) : new Date(),
+          )
+        : null;
+      priceData = later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, {
+            plan: { ...later, monthly: interval === "year" ? later.annual : later.monthly },
+          })
+        : opts?.proposed
+          ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
+          : await this.pricing.checkoutPriceData(tenantId, interval);
+      // the undo's note: written with a moved price, cleared when the card goes back to today's
+      if (later) note = pushedPriceNote(sub.planKey, priceData.unit_amount);
+      else if (opts?.atFirstCharge && stripeSub.metadata?.[PUSHED_PRICE_META])
+        note = { [PUSHED_PRICE_META]: "" };
     } catch (err) {
       // A pricing refusal (no resolvable price) is an HttpException the caller already handles; anything else is
       // Stripe failing to hand back the plan product the line points at.
@@ -1138,7 +1329,11 @@ export class BillingService {
     try {
       await this.stripe.updateSubscription(
         sub.stripeSubId,
-        { items: [{ id: item.id, price_data: updatePriceData }], proration_behavior: proration },
+        {
+          items: [{ id: item.id, price_data: updatePriceData }],
+          proration_behavior: proration,
+          ...(note && { metadata: note }),
+        },
         { idempotencyKey: key },
       );
     } catch (err) {
@@ -1320,6 +1515,9 @@ export class BillingService {
           what: `${event?.type ?? "unknown"} event`,
         },
       );
+    } finally {
+      // every event, handled or not: after the handlers wrote, the stored answers are old
+      await this.extras?.forgetForStripeEvent(event);
     }
   }
 
@@ -1328,9 +1526,7 @@ export class BillingService {
 
     switch (event.type) {
       case "checkout.session.completed":
-        await this.onCheckoutCompleted(event.data.object);
-        // Catch-up claim: advances only a session this handler actually applied; idempotent on a redelivery.
-        await this.catchup?.onSessionCompleted(event.data.object);
+        await this.completeCheckout(event.data.object);
         break;
 
       case "checkout.session.async_payment_succeeded":
@@ -1338,7 +1534,7 @@ export class BillingService {
         // only written for a settled session, so the unpaid completion before it left none). A settled pick it
         // refuses ends its session's link: while pending, or by a session marker when it arrives BEFORE the unpaid
         // completion (SA-1340; the handler cannot tell this event from a card's completion).
-        await this.onCheckoutCompleted(event.data.object);
+        await this.completeCheckout(event.data.object);
         break;
 
       case "checkout.session.async_payment_failed":
@@ -1409,6 +1605,8 @@ export class BillingService {
     meta: Prisma.InputJsonObject,
     opts: {
       action?: string;
+      /** W-2917: write nothing when the session is APPLIED by now. */
+      unlessApplied?: boolean;
       alsoWrite?: (tx: Prisma.TransactionClient) => Promise<void>;
       rethrow?: boolean;
     } = {},
@@ -1421,7 +1619,7 @@ export class BillingService {
           where: {
             entityType: STRIPE_CHECKOUT_ENTITY,
             entityId: session.id,
-            action,
+            action: opts.unlessApplied ? { in: [action, STRIPE_CHECKOUT_APPLIED_ACTION] } : action,
           },
           select: { id: true },
         });
@@ -1443,6 +1641,43 @@ export class BillingService {
     // decision is the exception — it must be durable BEFORE the cancel, so it rethrows (the webhook retries).
     if (opts.rethrow) await written;
     else await written.catch(() => undefined);
+  }
+
+  /**
+   * W-2917: a card payment the job must not act on: ONE staff notice per session, and nothing else is written. `replaced`:
+   * it was applied, but its subscription is not the stored one. Else its pay page is from before the release, and there is
+   * no notice when Stripe's message has applied it by now (read under the lock the apply takes).
+   */
+  private async leaveToStaff(session: any, tenantId: string, replaced = false): Promise<void> {
+    const subscriptionId = stripeRefId(session.subscription);
+    const amount =
+      typeof session.amount_total === "number"
+        ? `${roundMoney(fromCents(session.amount_total)).toFixed(2)} ${String(session.currency ?? "").toUpperCase()}`
+        : "amount unknown";
+    const meta = { checkoutSessionId: session.id, subscriptionId };
+    await this.recordCheckoutRefusal(session, tenantId, meta, {
+      action: STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION,
+      unlessApplied: !replaced,
+      rethrow: true,
+      alsoWrite: async (tx) => {
+        const tenant = await tx.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, slug: true, subscription: { select: { stripeSubId: true } } },
+        });
+        const stored = tenant?.subscription?.stripeSubId;
+        const why = replaced
+          ? `A card payment was not used: ${stored ? "its subscription is not the stored one" : "no subscription is stored"}. Open Stripe and decide: use it, or cancel the subscription. If you cancel it, refund the payment too, unless it is the payment you recorded.`
+          : stored === subscriptionId
+            ? "A payment from before this update was not finished. Its subscription is the stored one: check the business's status and plan before you cancel it."
+            : "A card payment is not applied yet. Its pay page was opened before this update. Stripe may still apply it: check the business in RouteFlow first.";
+        await writeAdminNotice(tx, {
+          tenantId,
+          action: AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED,
+          message: `${why} ${tenant?.name ?? tenant?.slug ?? tenantId}, ${amount}, subscription ${subscriptionId}.`,
+          meta,
+        });
+      },
+    });
   }
 
   /**
@@ -1477,7 +1712,7 @@ export class BillingService {
     const message =
       `Paid checkout for ${label} was NOT applied: its subscription ${subscriptionId} was already cancelled ` +
       `when the completion arrived, so nothing was attached to the tenant. Check Stripe: refund the first ` +
-      `invoice if the cancellation did not.`;
+      `invoice if the cancellation did not, unless it is the payment you recorded.`;
     const trail = this.checkoutCustomerTrail(session, stored, stripeSub);
     this.logger.error(`Tenant ${tenantId}: ${message}`);
     await this.recordCheckoutRefusal(
@@ -1527,22 +1762,81 @@ export class BillingService {
     await this.mutations.adoptCheckoutAddons(tenantId, stripeSub, adoptCtx);
   }
 
-  /** The APPLIED marker row of a checkout session: written by EVERY apply path, inside its apply transaction. */
+  /**
+   * The APPLIED marker row of a checkout session: written by EVERY apply path, inside its apply transaction. `from` is the
+   * business's state at that moment (the transaction holds its row lock): what a later run may still activate from. The
+   * FINISHED row that ends the retries is the same row under its own action.
+   */
   private async writeAppliedMarker(
     tx: Prisma.TransactionClient,
     tenantId: string,
     sessionId: string,
     meta: Prisma.InputJsonObject,
+    action = STRIPE_CHECKOUT_APPLIED_ACTION,
   ): Promise<void> {
+    const from = await tx.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, readOnlyReason: true },
+    });
     await tx.auditLog.create({
       data: {
         tenantId,
-        action: STRIPE_CHECKOUT_APPLIED_ACTION,
+        action,
         entityType: STRIPE_CHECKOUT_ENTITY,
         entityId: sessionId,
-        meta,
+        meta: { ...meta, from },
       },
     });
+  }
+
+  /** W-2917: an APPLIED session with steps still to do: the business's state when it was applied. Null: nothing to do. */
+  private async unfinishedFrom(tenantId: string, entityId: string) {
+    const row = (action: string) =>
+      this.prisma.auditLog.findFirst({
+        where: { tenantId, entityType: STRIPE_CHECKOUT_ENTITY, entityId, action },
+        select: { action: true, meta: true },
+      });
+    const from = appliedFrom(await row(STRIPE_CHECKOUT_APPLIED_ACTION));
+    return from && !(await row(STRIPE_CHECKOUT_FINISHED_ACTION)) ? from : null;
+  }
+
+  /**
+   * W-2917: a session applied by a run that broke off before the activation. Same step, same guard, and only from the
+   * state it was paid in, a trial (never a lock: staff may have extended it) or a trial run out: a business cancelled
+   * or locked since stays so, and staff are told; so too when another subscription is stored by now.
+   */
+  private async activateUnfinished(tenantId: string, session: any, subscriptionId: string) {
+    const from = session.id ? await this.unfinishedFrom(tenantId, session.id) : null;
+    if (!from) return;
+    const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
+    if (sub?.stripeSubId !== subscriptionId) return this.leaveToStaff(session, tenantId, true);
+    await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
+    const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
+    const trial = { status: "TRIAL" as const };
+    const paidIn = { deletedAt: null, OR: [from, trial, lapsed] };
+    await this.activatePaid(tenantId, session, subscriptionId, sub, paidIn);
+  }
+
+  /** The activation of a paid checkout (see its call in `onCheckoutCompleted`); true when THIS call activated it. */
+  private async activatePaid(
+    tenantId: string,
+    session: any,
+    subscriptionId: string,
+    sub: Parameters<typeof scheduleLeftArmed>[0],
+    paidIn?: Prisma.TenantWhereInput,
+  ): Promise<boolean> {
+    const reinstated = await this.transitionAndEmit(
+      tenantId,
+      { status: { not: "ACTIVE" }, ...paymentReinstatableWhere(), ...(paidIn && { AND: paidIn }) },
+      "ACTIVE",
+      1,
+      BILLING_EVENTS.SUBSCRIPTION_RESUMED,
+      { source: "stripe", reason: "checkout_completed", ...scheduleLeftArmed(sub) },
+    );
+    this.tenantStatusGuard.invalidate(tenantId);
+    if (!reinstated)
+      await this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId, !!paidIn);
+    return reinstated;
   }
 
   /**
@@ -1836,11 +2130,85 @@ export class BillingService {
     );
   }
 
+  /** What a finished checkout does, whoever brings it: Stripe's message, the job or the return from the pay page. */
+  private async completeCheckout(session: any): Promise<void> {
+    await this.onCheckoutCompleted(session);
+    // Catch-up claim: advances only a session this handler actually applied; idempotent on a redelivery.
+    await this.catchup?.onSessionCompleted(session);
+    // W-2917: every step is done (or this session has none left): the marker that ends the retries.
+    const [tenantId, id] = [session.metadata?.tenantId, session.id];
+    if (!tenantId || !id || !(await this.unfinishedFrom(tenantId, id))) return;
+    await this.prisma.$transaction((tx) =>
+      this.writeAppliedMarker(tx, tenantId, id, {}, STRIPE_CHECKOUT_FINISHED_ACTION),
+    );
+  }
+
+  /**
+   * W-2917: every 10 minutes, apply the finished checkouts whose message never arrived; one paid before the release is
+   * only reported to staff. One failing never stops the
+   * others; idempotent beside the message and across replicas, as `reconcileParkedCheckouts` is.
+   */
+  @LeaderCron("*/10 * * * *", "billing.reconcileFinishedCheckouts")
+  async reconcileFinishedCheckouts(): Promise<void> {
+    return this.prisma.forSystem(
+      "billing: apply finished checkouts across businesses",
+      async () => {
+        if (!this.stripe.isConfigured) return;
+        const deps = { prisma: this.prisma, stripe: this.stripe };
+        const { open, forStaff } = await unhandledCheckouts(
+          deps,
+          await listFinishedCheckouts(deps),
+        );
+        for (const s of [...forStaff, ...open]) {
+          const tenantId = s.metadata!.tenantId;
+          try {
+            if (forStaff.includes(s)) {
+              await this.leaveToStaff(s, tenantId);
+              continue;
+            }
+            await this.completeCheckout(s);
+            if (await this.hasAppliedMarker(tenantId, s.id)) {
+              this.logger.warn(
+                `billing.reconcileFinishedCheckouts: applied ${s.id} for tenant ${tenantId}: no message had done it`,
+              );
+            }
+          } catch (err) {
+            this.logger.error(
+              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not finished, tried again later: ${(err as Error)?.message}`,
+            );
+          }
+        }
+      },
+    );
+  }
+
+  /**
+   * W-2917: the business came back from the pay page: apply its own finished checkout now, without waiting for the
+   * message. Never an error: whatever cannot be settled here is "processing", and the message or the job settles it.
+   */
+  async finishCheckout(tenantId: string): Promise<{ status: "done" | "processing" | "none" }> {
+    try {
+      const deps = { prisma: this.prisma, stripe: this.stripe };
+      const own = await ownFinishedCheckouts(deps, tenantId);
+      if (!own.length) return { status: "none" };
+      for (const s of (await unhandledCheckouts(deps, own)).open.reverse()) {
+        await this.completeCheckout(s);
+      }
+      const done =
+        (await this.hasAppliedMarker(tenantId, own[0].id)) &&
+        !(await this.unfinishedFrom(tenantId, own[0].id));
+      return { status: done ? "done" : "processing" };
+    } catch (err) {
+      this.logger.error(`finishCheckout tenant ${tenantId}: ${(err as Error)?.message}`);
+      return { status: "processing" };
+    }
+  }
+
   private async reconcileParkedCheckout(sessionId: string, parkedAt: Date): Promise<void> {
     const session = await this.stripe.getCheckoutSession(sessionId);
     const tenantId: string | null = session?.metadata?.tenantId ?? null;
     try {
-      await this.onCheckoutCompleted(session);
+      await this.completeCheckout(session);
     } catch (err) {
       if (!(err instanceof SupersededPaymentProcessingError)) throw err;
       const ageMs = Date.now() - parkedAt.getTime();
@@ -1913,11 +2281,14 @@ export class BillingService {
     } | null,
     storedLive: boolean,
     manualActivatedAt: Date | null,
+    lastPaymentNow: string | null,
   ): DuplicateVerdict | null {
     const stored = row?.stripeSubId ?? null;
     if (stored === subscriptionId) return null;
     if (stored && storedLive) return { reason: "duplicate_checkout", storedSubId: stored };
     const created = typeof session.created === "number" ? session.created : null;
+    // W-2917: opened knowing this very payment (it charges nothing before it runs out), however soon after it was recorded
+    if (lastPaymentNow && session.metadata?.[LAST_PAYMENT_META] === lastPaymentNow) return null;
     if (
       row?.externalPayment === true &&
       created != null &&
@@ -1996,9 +2367,11 @@ export class BillingService {
         : typeof invoice?.total === "number"
           ? invoice.total
           : null;
-    const message = charged
-      ? `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was charged; refund it in Stripe.`
-      : `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was not paid and is voided; nothing to refund.`;
+    const message = !charged
+      ? `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was not paid and is voided; nothing to refund.`
+      : verdict.reason === "stale_checkout_manual"
+        ? `Checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId}. Activated by hand after this pay page was opened. The card subscription is cancelled. Refund the card payment, unless it is the payment you recorded.`
+        : `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was charged; refund it in Stripe.`;
     this.logger.error(
       `checkout.session.completed ${session.id ?? "?"} is a DUPLICATE for tenant ${tenantId} (${verdict.reason}; ` +
         `stored subscription ${verdict.storedSubId ?? "(none)"}): cancelling ${subId}, no automatic refund — ${message}`,
@@ -2122,7 +2495,7 @@ export class BillingService {
           `session's customer ${trail.sessionCustomer ?? "(none)"} could not be verified. Subscription ` +
           `${trail.subscriptionId ?? "(unknown)"} is ${trail.subscriptionStatus ?? "in an unknown state"} and ` +
           `${trail.chargedButNotRecorded ? "was charged" : "may have been charged"} — attach the customer and ` +
-          `replay the event, or refund it in Stripe.`;
+          `replay the event, or cancel the subscription in Stripe. If you cancel it, refund the payment too, unless it is the payment you recorded.`;
         notice = (tx) =>
           writeAdminNotice(tx, {
             tenantId,
@@ -2323,11 +2696,13 @@ export class BillingService {
     const holdsPlan = (!!pick && !settled) || pickSession.status === "INVALID" || priceMismatch;
     let resolvedBasePrice: number | null = null;
     try {
-      resolvedBasePrice = applyPick
-        ? pick.monthly
-        : holdsPlan
-          ? null
-          : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
+      // W-3024: a card a move priced (its note) is quoted below the package: book the package's own price
+      resolvedBasePrice =
+        applyPick && !stripeSub.metadata?.[PUSHED_PRICE_META]
+          ? pick.monthly
+          : holdsPlan
+            ? null
+            : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
     } catch (err) {
       this.logger.warn(
         `checkout.session.completed: could not resolve catalog price for tenant ${tenantId} (${(err as Error).message}) — planKey recorded, basePriceSnapshot left unset`,
@@ -2353,7 +2728,7 @@ export class BillingService {
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
         // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
-        tenant: { select: { status: true, readOnlyReason: true, class: true } },
+        tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
       },
     });
     const hasNegotiatedOverride = hasCustomFee(existingOverride);
@@ -2397,6 +2772,8 @@ export class BillingService {
     }
     if (session.id && (await this.hasAppliedMarker(tenantId, session.id))) {
       this.logger.log(`checkout.session.completed ${session.id} already applied — ignoring`);
+      // Activation first: the crossing prices the add-ons at their stored snapshot (see the end of this handler).
+      await this.activateUnfinished(tenantId, session, subscriptionId);
       // SA-690: the add-on adoption is idempotent (a row that already holds its item books nothing) and runs
       // on a redelivery too — an earlier attempt may have applied the plan and then failed on Stripe before
       // adopting, and a retry that skipped it would leave the customer billed for an item no row owns. But ONLY
@@ -2429,7 +2806,8 @@ export class BillingService {
         (priceMismatch
           ? "the plan price in the session does not match what Stripe charges for its base item."
           : "the session is marked as a plan pick but its terms are missing or invalid.") +
-        " The customer paid: reconcile it in Stripe (apply the plan by hand, or refund).";
+        ` The customer paid, and subscription ${subscriptionId} keeps charging until it is cancelled in Stripe. ` +
+        "Apply the plan by hand, or refund the payment, unless it is the payment you recorded.";
       this.logger.error(`Tenant ${tenantId}: ${message}`);
       await this.recordCheckoutRefusal(
         session,
@@ -2480,12 +2858,18 @@ export class BillingService {
       existingOverride?.externalPayment === true
         ? await this.latestManualActivationAt(this.prisma, tenantId)
         : null;
+    // W-2917: read only for a page opened over a recorded payment
+    const lastPaymentNow = async (db: Prisma.TransactionClient | PrismaService) =>
+      session.metadata?.[LAST_PAYMENT_META]
+        ? (await coveredFromNow(db, tenantId)).lastPayment
+        : null;
     const earlyVerdict = this.judgeDuplicate(
       session,
       subscriptionId,
       existingOverride,
       storedLive,
       earlyManualAt,
+      await lastPaymentNow(this.prisma),
     );
     if (earlyVerdict) {
       await this.handleDuplicate(session, tenantId, stripeSub, earlyVerdict);
@@ -2510,12 +2894,15 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true },
+        select: { stripeSubId: true, externalPayment: true, planKey: true },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
       // that is a redelivery, not a conflict — the writes below are idempotent and judge nothing new.
-      if (now !== storedSubId && now !== subscriptionId) {
+      // W-3024: nor may the nightly job have applied the move this page quoted: the retry then keeps the new package.
+      const moved =
+        !!quotedFrom && (current?.planKey ?? null) !== (existingOverride?.planKey ?? null);
+      if (moved || (now !== storedSubId && now !== subscriptionId)) {
         throw new ConflictException(
           "The tenant's subscription changed while this checkout was being applied — the checkout is retried.",
         );
@@ -2526,7 +2913,14 @@ export class BillingService {
         current?.externalPayment === true
           ? await this.latestManualActivationAt(tx, tenantId)
           : null;
-      const verdict = this.judgeDuplicate(session, subscriptionId, current, storedLive, manualAt);
+      const verdict = this.judgeDuplicate(
+        session,
+        subscriptionId,
+        current,
+        storedLive,
+        manualAt,
+        await lastPaymentNow(tx),
+      );
       if (verdict) throw new DuplicateCheckoutSignal(verdict);
       return current?.externalPayment === true;
     };
@@ -2534,11 +2928,63 @@ export class BillingService {
      *  invoicing off in the upsert: one platform notice, in the same transaction. A catch-up clears by design: none. */
     const noticeManualReplacedTx = async (tx: Prisma.TransactionClient, wasManual: boolean) => {
       if (!wasManual || !settled || isCatchupSession(session)) return;
+      const paidThrough = session.metadata?.[PAID_THROUGH_META];
+      const starts = (stripeSub?.trial_end ?? 0) * 1000;
+      // the card's own first day, however late we hear of it
+      const started = (stripeSub?.start_date ?? 0) * 1000 || Date.now();
+      const { windows } = await coveredFromNow(tx, tenantId, new Date(started));
+      const gaps = uncoveredSpans(new Date(started), new Date(starts), windows);
+      // the figure is for the days after the paid-through date the page was opened with, and for those only
+      const same =
+        gaps[0]?.periodStart.toISOString() === paidThrough &&
+        gaps[0]?.periodEnd.getTime() === starts;
+      const unbilled = same ? Number(session.metadata?.[UNBILLED_META] ?? 0) : 0;
+      const day = (at: number, o: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" }) =>
+        new Date(at).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+      const days = gaps
+        .map(({ periodStart: a, periodEnd: b }) => {
+          const last = Math.max(a.getTime(), b.getTime() - 86_400_000);
+          return day(a.getTime()) === day(last) ? day(last) : `${day(a.getTime())} to ${day(last)}`;
+        })
+        .join(" and ");
+      const lead =
+        paidThrough && starts
+          ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${day(starts, { dateStyle: "long" })}.` +
+            (days
+              ? ` ${days} ${gaps.length > 1 ? "aren't" : "isn't"} billed${unbilled > 0 ? ` (about $${roundMoney(fromCents(unbilled)).toFixed(2)})` : ""}.`
+              : "")
+          : "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
+      const cardFrom = paidThrough && starts ? starts : started;
+      const invoices = windows.flatMap(({ status, periodStart, periodEnd }) => {
+        const end = snapToBoundary(periodEnd);
+        const period = describeStubPeriod(periodStart, end);
+        // days, not hours: an invoice that starts on the card's first day is covered by the card
+        if (
+          end.getTime() > cardFrom &&
+          snapToBoundary(periodStart).getTime() < new Date(cardFrom).setUTCHours(0, 0, 0, 0)
+        )
+          return status === "OPEN"
+            ? `Their invoice for ${period} is also open. The card covers it only from ${day(cardFrom)}.`
+            : `They already paid for ${period}, and the card charges it too, from ${day(cardFrom)}. Refund the card payment, not the invoice, unless it is the payment you recorded.`;
+        if (end.getTime() > cardFrom)
+          return status === "OPEN"
+            ? `Their invoice for ${period} is also open. Void it, the card covers it.`
+            : `They already paid for ${period}, and the card charges it too. Refund one of the two, unless the card payment is the one you recorded.`;
+        // an open invoice a payment already covers is left to its own review flag, never "keep it"
+        const paid = windows.some(
+          (w) =>
+            w.status === "PAID" &&
+            w.periodStart <= periodStart &&
+            snapToBoundary(w.periodEnd) >= end,
+        );
+        return status === "OPEN" && !paid
+          ? `Their open invoice covers the time until ${day(end.getTime(), { dateStyle: "long" })}. Keep it.`
+          : [];
+      });
       await writeAdminNotice(tx, {
         tenantId,
         action: AdminAuditAction.STRIPE_CARD_REPLACED_MANUAL_PAY,
-        message:
-          "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off. Check that no RouteFlow invoice for the same period is still open.",
+        message: [lead, ...invoices].join(" "),
         meta: { checkoutSessionId: session.id ?? null, stripeSubId: subscriptionId },
       });
     };
@@ -2576,6 +3022,13 @@ export class BillingService {
     // below would find that delivery's OWN snapshot (a false "plan not changed" email to the tenant admin), and a
     // re-write could reverse a change made while the debit was in flight. It only activates.
     const alreadyLinked = existingOverride?.stripeSubId === subscriptionId;
+    // the package held before this checkout; an old row has no plan key, only the tenant's column
+    const heldPlanKey =
+      normalizePlanKey(existingOverride?.planKey) ??
+      planKeyFromEnum(tenantRow?.plan ?? existingOverride?.tenant?.plan);
+    // W-3024: the note names the package a quoted move leaves; if the move has been applied since, keep the row's
+    const quotedFrom = stripeSub?.metadata?.[PUSHED_PRICE_META]?.split(":")[0];
+    const movedSince = !!quotedFrom && normalizePlanKey(quotedFrom) !== heldPlanKey;
     if (snapshotOn) {
       const storedCustomer = existingOverride?.stripeCustomerId;
       if (!tenantRow || (storedCustomer && storedCustomer !== session.customer)) {
@@ -2604,7 +3057,8 @@ export class BillingService {
           },
           select: { id: true },
         });
-        if (newerDowngrade) {
+        // W-2917: a session applied since the check above left that snapshot itself; the transaction below finds its marker
+        if (newerDowngrade && !(await this.hasAppliedMarker(tenantId, session.id ?? ""))) {
           this.logger.warn(
             `checkout.session.completed ${session.id}: tenant ${tenantId} downgraded after this ` +
               `session was created — recording Stripe ids/period but NOT changing the plan`,
@@ -2636,7 +3090,7 @@ export class BillingService {
 
     // linked (plan, base price) at the first delivery: never re-written. A PICK is applied by its SETTLED delivery whatever
     // the link: only the APPLIED row means "applied".
-    if (alreadyLinked && !applyPick) planKeyForCheckout = null;
+    if (movedSince || (alreadyLinked && !applyPick)) planKeyForCheckout = null;
     // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
     // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
     // Fix 1: the session's Pay now marker decides, never the row alone (a catch-up checkout and the admin's hosted link
@@ -2653,8 +3107,7 @@ export class BillingService {
       planKeyForCheckout && tenantRow
         ? {
             tenantId,
-            fromPlanKey:
-              normalizePlanKey(existingOverride?.planKey) ?? planKeyFromEnum(tenantRow.plan),
+            fromPlanKey: heldPlanKey,
             // Canonical key (metadata.plan can be a legacy enum name): the snapshot and audit rows
             // store this string, so it must not differ by cohort.
             toPlanKey: planKeyForCheckout,
@@ -2684,14 +3137,19 @@ export class BillingService {
     // a session whose plan was NOT applied (an unpaid pick, a bad one) reports the plan the business actually holds
     // (R-372 MINOR: also a pick whose plan change a newer downgrade skipped; it never names the picked plan it did not apply)
     const conversionPlanKey =
-      holdsPlan || (!!pick && !planKeyForCheckout)
+      holdsPlan || movedSince || (!!pick && !planKeyForCheckout)
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
+
+    // W-2917 P3: a card saved now and charged later (a trial, or paid ahead by hand): when, for the page and the mails
+    // (first-charge-notice.ts). Only this write starts them, so a card saved before it was added gets none.
+    const nextChargeAt = stripeSub?.trial_end ? new Date(stripeSub.trial_end * 1000) : null;
 
     const upsertArgs = {
       where: { tenantId },
       create: {
         tenantId,
+        nextChargeAt,
         stripeCustomerId: session.customer as string,
         stripeSubId: subscriptionId,
         // The plan KEY resolved from the session, never the skipped/stale one: when the plan
@@ -2710,6 +3168,7 @@ export class BillingService {
       },
       update: {
         stripeSubId: subscriptionId,
+        nextChargeAt,
         stripeCustomerId: session.customer as string,
         ...(period ?? {}),
         ...(billingInterval ? { billingInterval } : {}),
@@ -2722,6 +3181,10 @@ export class BillingService {
         ...(planKeyForCheckout ? { planKey: planKeyForCheckout } : {}),
         ...(applyPick && planKeyForCheckout
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
+          : {}),
+        // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
+        ...(applyPick && planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey
+          ? disarmedDowngrade()
           : {}),
         ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride
           ? { basePriceSnapshot: resolvedBasePrice }
@@ -2946,6 +3409,7 @@ export class BillingService {
 
     if (upserted === ALREADY_APPLIED) {
       this.logger.log(`checkout.session.completed ${session.id} already applied — ignoring`);
+      await this.activateUnfinished(tenantId, session, subscriptionId);
       // a racing delivery applied it: what the tenant stores is read FRESH (it may have moved on since)
       const nowStored = await this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -2996,16 +3460,7 @@ export class BillingService {
     // SA-832 row 453: ONLY a billing-caused lock lifts (paymentReinstatableWhere is the CAS form of the one predicate), so
     // a session an admin's lock outlived (opened before an admin cancel / read-only / suspend) can never reinstate the
     // tenant: the CAS misses and the payment is alerted below instead.
-    const reinstated = await this.transitionAndEmit(
-      tenantId,
-      { status: { not: "ACTIVE" }, ...paymentReinstatableWhere() },
-      "ACTIVE",
-      1,
-      BILLING_EVENTS.SUBSCRIPTION_RESUMED,
-      { source: "stripe", reason: "checkout_completed", ...scheduleLeftArmed(upserted) },
-    );
-    this.tenantStatusGuard.invalidate(tenantId);
-    if (!reinstated) await this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId);
+    const reinstated = await this.activatePaid(tenantId, session, subscriptionId, upserted);
 
     // B216: this reinstatement does NOT touch the tenant's scheduled downgrade — see
     // scheduleLeftArmed(). The ledger event above carries it, but emitPayingDelta short-circuits
@@ -3032,6 +3487,7 @@ export class BillingService {
     // idempotent), so a throwing sync is retried by Stripe without double-booking anything. It runs inside the
     // re-sync step, whatever the price push did.
     await this.resyncPriceAfterCheckout(tenantId, session, subscriptionId);
+    if (nextChargeAt) await this.firstCharge?.notify(tenantId);
 
     this.logger.log(`Tenant ${tenantId} activated via checkout (sub: ${subscriptionId})`);
   }
@@ -3267,6 +3723,8 @@ export class BillingService {
     tenantId: string,
     session: any,
     subscriptionId: string,
+    /** W-2917: also tell of a lock a payment may lift, when it came AFTER this payment was applied. */
+    lockedSince = false,
   ): Promise<void> {
     let now: { status: string; readOnlyReason: string | null } | null;
     try {
@@ -3282,7 +3740,8 @@ export class BillingService {
       );
       throw e;
     }
-    if (!now || paymentReinstatable(now.status, now.readOnlyReason)) return;
+    if (!now || now.status === "ACTIVE") return;
+    if (!lockedSince && paymentReinstatable(now.status, now.readOnlyReason)) return;
     const reason = now.readOnlyReason ?? null;
     const amount = typeof session?.amount_total === "number" ? session.amount_total : null;
     this.logger.warn(
@@ -3380,7 +3839,17 @@ export class BillingService {
       // collision THROWS (a coded 409), so Stripe redelivers; the short tenant-facing wait keeps the small pool free.
       result = await underTenantPriceLock(
         tenantId,
-        () => this.syncStripeSubscriptionPrice(tenantId, { effective: "next_cycle" }),
+        async () => {
+          // W-3024: only an armed move can make the card's first charge differ from today's price
+          const row = await this.prisma.tenantSubscription.findUnique({
+            where: { tenantId },
+            select: { downgradeToPlanKey: true },
+          });
+          return this.syncStripeSubscriptionPrice(tenantId, {
+            effective: "next_cycle",
+            ...(row?.downgradeToPlanKey && { atFirstCharge: true }),
+          });
+        },
         { waitMs: TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS },
       );
     } catch (err) {
@@ -4152,6 +4621,10 @@ export class BillingService {
         ...(period ?? {}),
         cancelAtPeriodEnd: subscription.cancel_at_period_end,
         ...(subscription.cancel_at_period_end === true ? disarmedDowngrade() : {}),
+        // W-2917 P3: the free days were made longer or shorter at Stripe: the page and the mails follow
+        ...(sub.nextChargeAt && subscription.trial_end
+          ? { nextChargeAt: new Date(subscription.trial_end * 1000) }
+          : {}),
       },
     });
 

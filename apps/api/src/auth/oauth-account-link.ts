@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
+import { emailIs } from "../common/any-case";
 
 /**
  * SA-598 P1 / #2495: the ONE resolve-then-link rule for provider sign-in (Google, Apple), derived
@@ -38,18 +39,25 @@ export async function resolveBySubThenEmail<
    * widens the lookup. Default false keeps Google's "sub and email both required" contract.
    */
   allowSubOnly?: boolean;
+  /**
+   * Staff lookups: when the exact email finds nobody, look again whatever the capitals. Only an ACTIVE row with no
+   * provider account yet counts, so this second look can find the person but never adds a refusal.
+   */
+  anyCase?: boolean;
 }): Promise<T | null> {
-  const { findFirst, baseWhere, column, sub, email, allowSubOnly = false } = args;
+  const { findFirst, baseWhere, column, sub, email, allowSubOnly = false, anyCase } = args;
   if (!sub || (!email && !allowSubOnly)) throw new ForbiddenException("unauthorized");
 
   const bySub = await findFirst({ where: { ...baseWhere, [column]: sub } });
   if (bySub) return bySub;
   if (!email) throw new ForbiddenException("unauthorized");
 
-  const byEmail = await findFirst({
-    where: { ...baseWhere, email },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
+  const orderBy = [{ createdAt: "asc" }, { id: "asc" }];
+  const byEmail = await findFirst({ where: { ...baseWhere, email }, orderBy });
+  if (!byEmail && anyCase) {
+    const where = { ...baseWhere, email: emailIs(email), status: "ACTIVE", [column]: null };
+    return findFirst({ where, orderBy });
+  }
   const bound = byEmail?.[column];
   if (byEmail && bound && bound !== sub) {
     throw new ConflictException(MISMATCH_CODE[column]);

@@ -1,10 +1,11 @@
 import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { WORKSPACE_ID_SHAPE } from "../../common/workspace-id";
 import { IsTenantTimeZone } from "../../common/is-tenant-time-zone.validator";
 
 export class RegisterTenantDto {
   @IsString()
   @IsNotEmpty()
-  @Matches(/^[a-z0-9][a-z0-9-]{2,29}$/, {
+  @Matches(WORKSPACE_ID_SHAPE, {
     message:
       "slug must be 3-30 lowercase letters, numbers, or hyphens, and start with a letter or digit",
   })

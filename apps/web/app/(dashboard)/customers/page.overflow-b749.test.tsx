@@ -10,6 +10,9 @@ import CustomersPage from "./page";
  * CreateOrderModal's footer row and B770's invoices toolbar).
  */
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", username: "x", role: "TENANT_ADMIN" } }),

@@ -42,7 +42,8 @@ class UpdateOrderItemDto {
 
   /**
    * units_v1 (A1): sell by this unit of the product's ladder (Case, Pallet, Piece …). STAFF ONLY,
-   * behind flag.units_v1; `qty` then counts the unit and boxes/pieces must be omitted. Absent on
+   * behind flag.units_v1; `qty` then counts the unit and boxes/pieces must be omitted (W-2841: with no
+   * `qty`, a line's own stored split may be sent back: it keeps its pieces). Absent on
    * an existing unit-aware line's edit is REFUSED (never interpreted), not "keep the old unit" —
    * see unit-line-edit.ts assertUnitLabelNamed.
    */

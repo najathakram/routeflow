@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Plus } from "lucide-react";
+import { AnchoredList, isInsideAnchoredList } from "@/components/AnchoredList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
@@ -9,7 +10,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
-import { useToast } from "@routeflow/ui/web";
+import { useToast, cn } from "@routeflow/ui/web";
 import { resolveBillScan } from "./bill-scan";
 
 export interface ProductOption {
@@ -57,18 +58,21 @@ export function ProductCombobox({
   onChange,
   onCreateNew,
   escapeCloseRef,
+  errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
+  /** Id of the message under the field while it is wrong. */
+  errorId?: string;
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
-  // A scan or the create window fills the line from outside: show that product here too.
+  // Follow a change from outside: a scan, the create window, or a line above removed (lines are keyed by position).
   React.useEffect(() => {
-    if (value.productId) setSearch(value.description);
-  }, [value.productId]); // eslint-disable-line react-hooks/exhaustive-deps
+    setSearch(value.description);
+  }, [value.productId, value.description]);
   const [open, setOpen] = React.useState(false);
   const barcodeInputRef = React.useRef<HTMLInputElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -119,7 +123,11 @@ export function ProductCombobox({
 
   React.useEffect(() => {
     function handleClick(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node) &&
+        !isInsideAnchoredList(e.target)
+      ) {
         setOpen(false);
       }
     }
@@ -152,25 +160,32 @@ export function ProductCombobox({
           if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        // The focus a refused Create sets leaves the list shut, so the message under the field can be read.
+        onFocus={(e) => !("revealing" in e.currentTarget.dataset) && setOpen(true)}
+        onClick={() => setOpen(true)}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         onBlur={leave.inputProps.onBlur}
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
-          nav.onKeyDown(e);
+          if (e.key === "ArrowDown") setOpen(true);
+          // Enter in an empty box submits the form: shut the list so the refusal's words show. A scan types first.
+          if (!nav.onKeyDown(e) && e.key === "Enter" && !search) setOpen(false);
         }}
         {...nav.inputProps}
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className={cn(
+          "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+          errorId ? "border-danger" : "border-surface-border",
+        )}
       />
       <BarcodeScannerButton
         inputRef={barcodeInputRef}
         onScan={handleBarcodeScanned}
         title="Scan product barcode"
       />
-      {open && (
-        <div
-          {...leave.listProps}
-          className="absolute left-0 top-10 z-50 w-full rounded-lg border border-surface-border bg-white shadow-dropdown"
-        >
+      {/* W-2971: portalled, so the bill window's scroll body cannot clip it */}
+      <AnchoredList anchorRef={containerRef} open={open} maxHeight={280}>
+        <div {...leave.listProps}>
           <ul
             id={nav.listId}
             role="listbox"
@@ -213,7 +228,7 @@ export function ProductCombobox({
             </button>
           </div>
         </div>
-      )}
+      </AnchoredList>
     </div>
   );
 }

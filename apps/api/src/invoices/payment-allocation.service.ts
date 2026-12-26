@@ -19,6 +19,7 @@ import { staffMay } from "../auth/permissions/staff-capabilities";
 import { PrismaService } from "../prisma/prisma.service";
 import { readReceivables } from "../receivables/receivables-reader";
 import type { RawSqlDb } from "./invoice-balance-sql";
+import { lastPaymentMethod } from "./last-payment-method";
 
 const logger = new Logger("PaymentAllocation");
 
@@ -261,5 +262,10 @@ export class PaymentAllocationService {
   async preview(req: PaymentPlanRequest): Promise<PaymentPreview> {
     await assertRefsInTenant(this.prisma, { customerIds: [req.customerId] });
     return planPayment(this.prisma.forTenant(), planScopeOf(this.prisma), req);
+  }
+
+  /** W-2957: how this customer last paid (null: never, or not this business's customer). */
+  lastMethod(customerId: string) {
+    return lastPaymentMethod(this.prisma.forTenant(), customerId);
   }
 }

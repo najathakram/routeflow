@@ -201,6 +201,7 @@ describe("TenantStatusGuard — READ_ONLY enforcement", () => {
 // billing portal; it never gets sales, orders, invoices or payments.
 describe("TenantStatusGuard - READ_ONLY allow-list (B4 pin)", () => {
   const ALLOWED: Array<[string, string]> = [
+    ["POST", "/api/v1/billing/checkout/finish"],
     ["POST", "/api/v1/billing/portal"],
     ["POST", "/api/v1/billing/subscription"],
     ["POST", "/api/v1/billing/subscription/downgrade"],
@@ -264,6 +265,7 @@ describe("TenantStatusGuard - READ_ONLY allow-list (B4 pin)", () => {
       ["POST", /^\/api\/v1\/billing\/quote$/],
       ["POST", /^\/api\/v1\/billing\/subscription$/],
       ["POST", /^\/api\/v1\/billing\/subscription\/(downgrade|cancel|resume|checkout)$/],
+      ["POST", /^\/api\/v1\/billing\/checkout\/finish$/],
       ["POST", /^\/api\/v1\/billing\/portal$/],
       ["POST", /^\/api\/v1\/orders\/counter-sale\/day-close$/],
       ["POST", /^\/api\/v1\/orders\/counter-sale\/day-close\/[0-9a-fA-F-]{36}\/reopen$/],

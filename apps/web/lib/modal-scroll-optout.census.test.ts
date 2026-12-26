@@ -23,7 +23,6 @@ const ALLOW: Record<string, number> = {
   "app/(dashboard)/customers/[id]/page.tsx|CLIP": 2,
   "app/(dashboard)/customers/[id]/page.tsx|LAYOUT": 1,
   "app/(dashboard)/customers/_components/CustomerFormModal.tsx|CLIP": 1,
-  "app/(dashboard)/estimates/EstimateFormModal.tsx|CLIP": 1,
   "app/(dashboard)/orders/_components/CounterDatePicker.tsx|LAYOUT": 1,
   "app/(dashboard)/orders/_components/CreateOrderModal.tsx|CLIP": 1,
   "app/(dashboard)/promotions/page.tsx|OWN-SCROLL": 1,
@@ -31,9 +30,8 @@ const ALLOW: Record<string, number> = {
   "app/(dashboard)/settings/restrictions/rules/[id]/_components/AddTargetsDialog.tsx|CLIP": 1,
   "app/(dashboard)/settings/restrictions/rules/_components/EditRuleDialog.tsx|OWN-SCROLL": 1,
   "app/(dashboard)/settings/restrictions/rules/_components/RuleFormDialog.tsx|CLIP": 1,
-  "app/(dashboard)/vendor-bills/page.tsx|CLIP": 1,
 };
-const ALLOWED_TOTAL = 15;
+const ALLOWED_TOTAL = 13;
 
 const ROOT = path.join(__dirname, "..");
 const SKIP_DIRS = new Set([

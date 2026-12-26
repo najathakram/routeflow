@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { connectSocket } from "../socket";
+import { getStoredUser } from "../auth";
 import { OP_KEYS } from "../auth-keys";
 import { pendingApprovalsKey } from "../api/portal-approvals";
 import { useTenant } from "@/components/tenant-provider";
@@ -68,8 +69,10 @@ export function useNotifications() {
   // (Re)hydrate whenever the tenant resolves or switches — per-tenant keys mean
   // a switch must drop the previous tenant's history, not carry it over.
   React.useEffect(() => {
-    slugRef.current = slug;
-    setNotifications(loadFromStorage(slug));
+    // W-2916: the list belongs to the business; its ID text can change.
+    const key = getStoredUser()?.tenantId ?? slug;
+    slugRef.current = key;
+    setNotifications(loadFromStorage(key));
   }, [slug]);
 
   const push = React.useCallback((n: Omit<AppNotification, "id" | "timestamp" | "read">) => {

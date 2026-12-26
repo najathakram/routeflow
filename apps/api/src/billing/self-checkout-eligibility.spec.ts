@@ -1,5 +1,4 @@
 import {
-  SELF_PAY_DURING_TRIAL,
   selfCheckoutEligibility,
   selfPayForViewer,
   type SelfCheckoutFacts,
@@ -74,21 +73,16 @@ describe("selfCheckoutEligibility (REG-6: the invite-only lever)", () => {
 });
 
 describe("selfCheckoutEligibility (not live)", () => {
-  it("B1: the trial constant is false (owner-final 2026-11-24)", () => {
-    expect(SELF_PAY_DURING_TRIAL).toBe(false);
-  });
-
-  it("R1: a TRIAL business with days left is not eligible, reason trial_active", () => {
-    expect(selfCheckoutEligibility(facts({ status: "TRIAL", readOnlyReason: null }))).toEqual({
-      eligible: false,
-      reason: "trial_active",
-    });
-  });
-
-  it("E.3: a TRIAL with days left is not eligible (B1)", () => {
-    expect(
-      selfCheckoutEligibility(facts({ status: "TRIAL", readOnlyReason: null, trialEnded: false })),
-    ).toEqual({ eligible: false, reason: "trial_active" });
+  it("W-2917 P3: a TRIAL with days left can add its card; one with no end date has no first charge to name", () => {
+    const trial = (trialEnded: boolean | null, over = {}) =>
+      selfCheckoutEligibility(
+        facts({ status: "TRIAL", readOnlyReason: null, trialEnded, ...over }),
+      );
+    expect(trial(false)).toEqual({ eligible: true, reason: "trial_active" });
+    expect(trial(null)).toEqual({ eligible: false, reason: "trial_active" });
+    // the refusals before it keep their order
+    expect(trial(false, { monthly: null })).toEqual({ eligible: false, reason: "no_price" });
+    expect(trial(false, { externalPayment: true }).eligible).toBe(false);
   });
 
   it("ACTIVE with no card subscription is excluded until owner box Q4", () => {

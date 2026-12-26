@@ -550,13 +550,13 @@ describe("S: submit paths", () => {
     );
   });
 
-  it("S2: a generic 500 keeps the old text", async () => {
+  it("S2: a generic 500 says the save is unconfirmed (W-2762)", async () => {
     const { user } = await open("other");
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     createInvoiceMutate.mockImplementation((_d, o) => o.onError(refusal()));
     await saveDraft(user);
-    expect(await screen.findByText("Please check your inputs and try again.")).toBeInTheDocument();
+    expect(await screen.findByText(/We couldn't confirm that your invoice/)).toBeInTheDocument();
     expect(screen.queryByText(OFFERED)).not.toBeInTheDocument();
   });
 

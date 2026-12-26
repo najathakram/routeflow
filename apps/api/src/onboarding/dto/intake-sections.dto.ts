@@ -22,6 +22,7 @@ import {
 import type { IntakeSectionKey } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { IsTenantTimeZone } from "../../common/is-tenant-time-zone.validator";
+import { ALL_RESERVED_IDS, WORKSPACE_ID_SHAPE } from "../../common/workspace-id";
 
 /**
  * One class-validator DTO per IntakeSectionKey (#2159 S2) — playbook Appendix A, sections B–H.
@@ -35,27 +36,8 @@ export const INTAKE_SCHEMA_VERSION = 1;
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const US_STATE = /^[A-Z]{2}$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{2,29}$/;
-/** Union of the two reserved lists (platform-admin createTenant + self-signup), so a slug this
- *  form accepts is never refused when S3a creates the workspace. */
-export const INTAKE_RESERVED_SLUGS = [
-  "admin",
-  "api",
-  "app",
-  "www",
-  "platform",
-  "auth",
-  "health",
-  "static",
-  "assets",
-  "mail",
-  "support",
-  "login",
-  "signup",
-  "register",
-  "billing",
-  "dashboard",
-];
+/** Both doors' reserved words, so a slug this form accepts is never refused when S3a creates the workspace. */
+export const INTAKE_RESERVED_SLUGS = [...ALL_RESERVED_IDS];
 const S = 200; // short text
 const L = 2000; // long text
 
@@ -63,7 +45,7 @@ export class IntakeAccountDto {
   @IsString() @MinLength(1) @MaxLength(S) legalName!: string;
   @IsOptional() @IsString() @MaxLength(S) displayName?: string;
   @IsString()
-  @Matches(SLUG, {
+  @Matches(WORKSPACE_ID_SHAPE, {
     message:
       "slug must be 3–30 lowercase letters, digits or hyphens, starting with a letter or digit",
   })

@@ -48,6 +48,7 @@ import { updateAddonRowsTx } from "./tenant-addon-writer";
 import { dunningZone } from "./dunning-zone";
 import { formatInZone } from "./subscription-billing-extras";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
+import { SubscriptionService } from "./subscription.service";
 import { inclusionCatalogFor, pinPlanVersionTx } from "./plan-version-pin";
 
 /** No mutation service wired (a bare unit build): billing a leaving add-on fails loudly into the notice path. */
@@ -96,7 +97,15 @@ export class BillingCronService {
     // SA-786: bills an add-on the old plan included, after a scheduled downgrade committed. @Optional only so a unit
     // spec can build the sweep bare; billing.module-wiring.spec.ts pins that production injects it.
     @Optional() private readonly mutations?: SubscriptionMutationService,
+    // W-2917 P3: whether the Billing page offers the card step. Absent = the mail asks for a plan.
+    @Optional() private readonly subscription?: SubscriptionService,
   ) {}
+
+  /** W-2917 P3: the Billing page's own answer to "can they add a card now?"; unreadable = no. */
+  private async canAddCard(tenantId: string): Promise<boolean> {
+    const view = await this.subscription?.getSubscription(tenantId).catch(() => undefined);
+    return view?.selfPay?.eligible === true && view.selfPay.reason === "trial_active";
+  }
 
   private planMonthly(version: PlanVersionWithCatalog | null, planKey: string | null): number {
     if (!version || !planKey) return 0;
@@ -209,6 +218,7 @@ export class BillingCronService {
               t.id,
               "TRIAL_ENDING_7D",
               t.trialEndsAt as Date,
+              await this.canAddCard(t.id),
             );
           } catch (e) {
             this.logger.error(
@@ -228,6 +238,7 @@ export class BillingCronService {
               t.id,
               "TRIAL_ENDING_1D",
               t.trialEndsAt as Date,
+              await this.canAddCard(t.id),
             );
           } catch (e) {
             this.logger.error(

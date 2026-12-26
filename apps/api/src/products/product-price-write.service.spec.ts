@@ -4,6 +4,7 @@ import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PIECE_NOT_SOLD, ProductPriceGridService } from "./product-price-grid.service";
 import { ProductPriceWriteService } from "./product-price-write.service";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 
 /**
  * Units v2 price writes (SA-796 R-1, SA-799 b). Prisma is mocked at the module boundary by a small in-memory
@@ -1348,5 +1349,86 @@ describe("ProductPriceWriteService.undo", () => {
       ),
     );
     expect(err.getResponse().code).toBe(API_ERROR_CODES.PRICE_UNDO_UNAVAILABLE);
+  });
+});
+
+describe("ProductPriceWriteService: price lines (W-2963)", () => {
+  it("the saved row gains readable old and new values; a customer cell gets its own History row", async () => {
+    const { world, tx, service, grid } = build();
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const move = { customerId: "c1", ref: "pack", tier: 1, from: 12, to: 11.5 };
+    await service.save(
+      PRODUCT_ID,
+      await req(grid, {
+        patches: [
+          { ref: "u-case", tier: 1, to: 60 },
+          { ref: "pack", tier: 3, to: 10.5 },
+        ],
+        customerMoves: [move],
+      }),
+      "user-1",
+    );
+    expect(world.audits[0].meta.history).toEqual({
+      before: { priceTier3: null, "Case, standard price": null },
+      after: { priceTier3: 10.5, "Case, standard price": 60, customerPrices: 1 },
+    });
+    expect(tx.auditLog.createMany.mock.calls.flatMap((c: any[]) => c[0].data)).toEqual([
+      expect.objectContaining({
+        action: "product.customer-price-changed-part",
+        entityId: PRODUCT_ID,
+        userId: "user-1",
+        meta: expect.objectContaining({
+          before: { unit: "Box", price: 12 },
+          after: { unit: "Box", price: 11.5 },
+          refs: [{ type: "Customer", id: "c1" }],
+        }),
+      }),
+    ]);
+  });
+});
+
+describe("ProductPriceWriteService: one change is one line (W-2963)", () => {
+  const move = { customerId: "c1", ref: "pack", tier: 1, from: 12, to: 11.5 };
+
+  it("one customer price alone is the saved row itself, on save and on undo", async () => {
+    const { world, tx, service, grid } = build();
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const saved = await service.save(
+      PRODUCT_ID,
+      await req(grid, { patches: [], customerMoves: [move] }),
+      "user-1",
+    );
+    expect(world.audits[0].meta.history).toEqual({
+      before: { price: 12 },
+      after: { price: 11.5, unit: "Box" },
+      customerId: "c1",
+    });
+    const g = await grid.get(PRODUCT_ID);
+    await service.undo(
+      PRODUCT_ID,
+      { auditId: saved.auditId, expectedRevision: g.revision, expectedPriceState: g.priceState },
+      "user-1",
+    );
+    expect(world.audits[1].meta.history).toEqual({
+      before: { price: 11.5 },
+      after: { price: 12, unit: "Box" },
+      customerId: "c1",
+    });
+    expect(tx.auditLog.createMany).not.toHaveBeenCalled();
+  });
+
+  it("one actor on every line", async () => {
+    const { world, tx, service, grid } = build();
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const dto = await req(grid, { customerMoves: [move] });
+    await runWithImpersonation(
+      "support-1",
+      () => service.save(PRODUCT_ID, dto, "user-1"),
+      "user-1",
+    );
+    const who = { userId: "user-1", impersonatedBy: "support-1" };
+    expect(world.audits[0]).toMatchObject(who);
+    expect(world.audits[0].meta.actor).toBe("user-1");
+    expect(tx.auditLog.createMany.mock.calls[0][0].data[0]).toMatchObject(who);
   });
 });

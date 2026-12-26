@@ -202,6 +202,8 @@ describe("a shipped upload route receives its file (silent-skip oracle)", () => 
               });
               return Promise.resolve({ logoKey: "k", logoUrl: "u" });
             },
+            // W-2916: the returned logo URL carries the business's current ID, read by tenant id.
+            getBranding: () => Promise.resolve({ slug: "acme" }),
           },
         },
         { provide: EmailService, useValue: {} },

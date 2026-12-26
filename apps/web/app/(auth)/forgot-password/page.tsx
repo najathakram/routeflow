@@ -52,7 +52,7 @@ export default function ForgotPasswordPage() {
       audience="distributor"
       kicker="Distributor workspace"
       title="Reset your password"
-      lead="Let's get you back in. Enter your email and we'll send a reset link."
+      lead="Let's get you back in. Enter your email. We'll email you a link."
       footer={
         <Link
           href="/login"
@@ -67,8 +67,7 @@ export default function ForgotPasswordPage() {
           <MailCheck className="h-8 w-8 text-brand-500" />
           <p className="text-sm font-medium text-navy">Check your inbox</p>
           <p className="text-sm text-navy/70">
-            If that address is registered, you&apos;ll receive a reset link shortly. The link
-            expires in 15 minutes.
+            If that address is registered, an email is on its way. Look in spam too.
           </p>
         </div>
       ) : (

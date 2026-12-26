@@ -7,6 +7,9 @@ import CustomersPage from "./page";
  * but can never be deactivated or bulk-deleted: its row has no Deactivate control and cannot be selected.
  * The server refuses it too (400 WALK_IN_PROTECTED); this keeps the UI from offering what will fail.
  */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/customers",

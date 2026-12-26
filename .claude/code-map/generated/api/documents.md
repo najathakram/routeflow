@@ -6,6 +6,7 @@
 - `apps/api/src/documents/receipt-channels.ts`: `RECEIPT_CHANNEL_VALUES`, `type ReceiptChannel`, `interface ReceiptDelivery`, `type ReceiptChannelSender`, `sendEmailReceipt({…}, args)`, `RECEIPT_CHANNELS`
 - `apps/api/src/documents/receipt-limits.ts`: `RECEIPT_EMAIL_PER_ORDER_KEY`, `RECEIPT_EMAIL_PER_TENANT_PER_DAY_KEY`, `RECEIPT_EMAIL_PER_ADDRESS_PER_DAY_KEY`, `RECEIPT_EMAIL_PER_ORDER_DEFAULT`, `RECEIPT_EMAIL_PER_TENANT_PER_DAY_DEFAULT`, `RECEIPT_EMAIL_PER_ADDRESS_PER_DAY_DEFAULT`, `resolveReceiptLimit(raw, fallback)`
 - `apps/api/src/documents/receipt-model.ts`: `interface ReceiptLineInput`, `interface ReceiptOrderInput`, `interface ReceiptInvoiceInput`, `interface ReceiptPaymentInput`, `interface ReceiptReturnData`, `interface ReceiptBranding`, `isLiveInvoice(i)`, `{formatReceiptMoney}`, `formatSaleTime(at, timeZone?)`, `formatSaleDay(day)`, `buildReceiptModel(order, invoices, payments, branding, zone, returnData?)`
+- `apps/api/src/documents/receipt-product-totals.ts`: `RECEIPT_PRODUCT_SELECT`, `RECEIPT_TOTALS_LINE_SELECT`, `receiptProductTotals(lines)`, `readReceiptProductTotals(db, orderId)`
 - `apps/api/src/documents/receipt.controller.ts`: `ReceiptController{send(id, dto)}`
   - routes: `POST /orders/:id/receipt send`
 - `apps/api/src/documents/receipt.fixtures.ts`: `BRANDING`, `orderFixture(over)`, `INVOICE`, `paymentsFixture(over)`

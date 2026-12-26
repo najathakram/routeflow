@@ -1,5 +1,7 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
+import { openCreditBalance } from "@/lib/api/credit-notes";
+import { fmt } from "@/lib/formatting";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 
@@ -174,6 +176,17 @@ export function refundedLine(tender: InlineRefundTender | undefined, amount: str
 }
 export function storeCreditAddedLine(amount: string): string {
   return `${amount} given as store credit.`;
+}
+/** W-2861: what came off invoices, as Give credit says it; "store credit" only for what is left over. */
+export function creditResultLine(
+  amount: string,
+  memo?: Parameters<typeof openCreditBalance>[0],
+): string {
+  const used = Number(memo?.amountUsed ?? 0);
+  if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
+  const left = openCreditBalance(memo);
+  const came = `${fmt(used)} came off invoices.`;
+  return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
 }
 /** The hand-over instruction that follows `refundedLine` (the amount is already stated there). */
 export function handOverLine(tender: InlineRefundTender): string {

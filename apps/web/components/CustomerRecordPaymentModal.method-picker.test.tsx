@@ -19,9 +19,15 @@ const mockRecord = jest.fn();
 const mockPost = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async (url: string) =>
+    get: jest.fn(async (url: string, cfg?: { params?: { customerId?: string } }) =>
       url === "/invoices/payments/methods"
-        ? { data: { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" } }
+        ? {
+            data: {
+              methods: ["CASH", "CHECK", "OTHER"],
+              defaultMethod: "CHECK",
+              lastMethod: cfg?.params?.customerId === "paid-cash" ? "CASH" : null,
+            },
+          }
         : { data: { data: [], meta: {} } },
     ),
     post: (...a: unknown[]) => mockPost(...a),
@@ -60,5 +66,25 @@ describe("CustomerRecordPaymentModal method picker (W-1474 R4w)", () => {
     expect(body).toMatchObject({ method: "CHECK", checkNumber: "1042", bankName: "First Bank" });
     expect(body.reference).toBeUndefined();
     expect(screen.queryByText("Reference #")).toBeNull();
+  });
+
+  it("W-2957: opens on the customer's last method; a method carried from another form stays", async () => {
+    const start = { method: "OTHER", amount: "5", paidAt: "2026-11-01", settledAt: "" } as const;
+    const { unmount } = renderWithProviders(
+      <CustomerRecordPaymentModal customerId="paid-cash" onClose={jest.fn()} />,
+    );
+    const value = () => (screen.getByLabelText("Payment method *") as HTMLSelectElement).value;
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3));
+    await waitFor(() => expect(value()).toBe("CASH"));
+    unmount();
+    renderWithProviders(
+      <CustomerRecordPaymentModal
+        customerId="paid-cash"
+        start={{ ...start, reference: "", notes: "" }}
+        onClose={jest.fn()}
+      />,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(value()).toBe("OTHER");
   });
 });

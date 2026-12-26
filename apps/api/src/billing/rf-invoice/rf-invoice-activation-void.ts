@@ -136,6 +136,7 @@ export interface RecentActivation {
 /**
  * PR4a idempotency (SA M3): the activation recorded by the SAME payment seconds ago. The marker row written in the
  * first activation's transaction carries the key (plan, payment method, payment reference, length); the caller
+ * passes a plan only when one was named (W-2978: a package move in between does not make the same payment a new one) and
  * looks it up under the Tenant row lock, so two clicks serialise and the second one finds the first's marker.
  * Markers written before this field existed carry no `billingPeriodDays` and never match.
  */
@@ -144,7 +145,7 @@ export async function findRecentIdenticalActivation(
   input: {
     tenantId: string;
     now: Date;
-    plan: string;
+    plan?: string | null;
     paymentMethod: string;
     paymentRef: string | null;
     days: number;
@@ -163,7 +164,7 @@ export async function findRecentIdenticalActivation(
   const m = row?.meta;
   if (!m) return null;
   if (
-    m.plan !== input.plan ||
+    (input.plan && m.plan !== input.plan) ||
     m.paymentMethod !== input.paymentMethod ||
     (m.paymentRef ?? null) !== input.paymentRef ||
     m.billingPeriodDays !== input.days

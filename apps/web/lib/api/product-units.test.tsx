@@ -84,7 +84,11 @@ describe("unit writes refresh the price grid (B1245)", () => {
       await result.current[fn](arg);
     });
     expect(keys(spy)).toEqual(
-      expect.arrayContaining([["products", "p1", "units"], priceGridKey("p1")]),
+      expect.arrayContaining([
+        ["products", "p1", "units"],
+        priceGridKey("p1"),
+        ["audit-history", "Product", "p1"], // W-3030
+      ]),
     );
   });
 });

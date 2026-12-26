@@ -453,6 +453,58 @@ describeDb("a lower re-price never leaves an invoice overpaid or silently PAID (
     expect(after.map((r) => r.unitPrice)).toEqual([8, 8, 8, 8, 8]);
   });
 
+  it("W-3095: the overpaid invoice is left out, the rest is written, and the order it shares stays right", async () => {
+    const b = await seedBatch("leave-one", [0, 100, 0]); // source, then two invoices of one order
+    const order = await prisma.order.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: (await prisma.invoice.findUnique({ where: { id: b.rows[0].invoiceId } }))!
+          .customerId,
+        status: "DELIVERED",
+        subtotal: 300,
+        total: 300,
+      },
+    });
+    const first = await prisma.invoiceItem.findUnique({ where: { id: b.rows[0].lineId } });
+    const orderItem = await prisma.orderItem.create({
+      data: {
+        tenantId: b.tenantId,
+        orderId: order.id,
+        productId: first!.productId,
+        qty: 20,
+        unitPrice: 15,
+        subtotal: 300,
+      },
+    });
+    for (const row of b.rows.slice(1)) {
+      await prisma.invoice.update({ where: { id: row.invoiceId }, data: { orderId: order.id } });
+      await prisma.invoiceItem.update({
+        where: { id: row.lineId },
+        data: { orderItemId: orderItem.id },
+      });
+    }
+
+    const refused = await attempt(bulk(b, 8));
+    const body = (refused as BadRequestException).getResponse() as any;
+    expect(body.cannotChange.map((c: any) => c.invoiceId)).toEqual([b.rows[1].invoiceId]);
+    expect(body.canChange).toBe(2);
+
+    await tenantCtx.run(b.tenantId, () =>
+      invoices.applyPriceAdjustment(b.rows[0].invoiceId, {
+        items: [{ itemId: b.rows[0].lineId, newUnitPrice: 8 }],
+        scope: "ALL_CUSTOMER_SINCE",
+        sinceDate: "2000-01-01",
+        leaveOutInvoiceIds: [b.rows[1].invoiceId],
+      }),
+    );
+
+    const after = await Promise.all(b.rows.map(read));
+    expect(after.map((r) => r.total)).toEqual([80, 150, 80]);
+    expect(after[1].notes).toBeNull();
+    const synced = await prisma.order.findUnique({ where: { id: order.id } });
+    expect(Number(synced!.total)).toBe(230);
+  });
+
   // ── The pre-flight's PROJECTED total is the total the real run WRITES (B1058) ────────────────────
   // The overpay judgment is only as good as the total it compares against. Each case runs the REAL bulk
   // re-price through the service (real tenant client, real transactions); the spy above hands back what

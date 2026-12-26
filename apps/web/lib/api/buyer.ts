@@ -464,13 +464,13 @@ export function useBuyerOrderTracking(orderId: string) {
   });
 }
 
-export function useBuyerCreateOrder() {
+export function useBuyerCreateOrder({ muted }: { muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
     // The cart and shelf render their own sentence for the "order already placed" refusals and for a paused seller.
     meta: {
       localErrorToast: (err: unknown) =>
-        buyerKeyRefusal(err) !== null || isSellerUnavailableRefusal(err),
+        buyerKeyRefusal(err) !== null || isSellerUnavailableRefusal(err) || !!muted?.(err),
     },
     mutationFn: ({
       again,

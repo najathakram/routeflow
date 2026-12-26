@@ -7,13 +7,13 @@
 - `apps/web/lib/admin-api.ts`: `superAdminClient`
 - `apps/web/lib/after-menu-closes.ts`: `afterMenuCloses(fn)`
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
-- `apps/web/lib/api-client.ts`: `apiClient`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
+- `apps/web/lib/api-client.ts`: `apiClient`, `tokenClaims(token)`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
 - `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
 - `apps/web/lib/auth-context.tsx`: `{AuthUser}`, `AuthProvider({…})`, `useOptionalAuth()`, `useAuth()`
-- `apps/web/lib/auth-keys.ts`: `OP_KEYS`, `BUYER_KEYS`, `DRIVER_KEYS`
-- `apps/web/lib/auth.ts`: `{OP_PRESENCE_COOKIE, clearOpPresenceCookie} from ./presence-cookies`, `interface AuthUser`, `interface AuthResponse`, `getStoredUser()`, `isAccountAdmin(user)`, `getSessionTenantSlug()`, `adoptTokenPair(data)`, `login(username, password)`, `endStaffSession()`, `logout()`, `refreshTokens()`, `changePassword(currentPassword, newPassword)`, `setPassword(newPassword)`, `onCrossTabTokenChange(cb)`
+- `apps/web/lib/auth-keys.ts`: `OP_KEYS`, `SESSION_REFRESHED`, `announceSessionRefresh()`, `BUYER_KEYS`, `DRIVER_KEYS`
+- `apps/web/lib/auth.ts`: `{OP_PRESENCE_COOKIE, clearOpPresenceCookie} from ./presence-cookies`, `interface AuthUser`, `interface AuthResponse`, `getStoredUser()`, `isAccountAdmin(user)`, `getSessionTenantSlug()`, `adoptTokenPair(data)`, `login(username, password, tenantId?)`, `endStaffSession()`, `logout()`, `refreshTokens()`, `changePassword(currentPassword, newPassword)`, `setPassword(newPassword)`, `onCrossTabTokenChange(cb)`
 - `apps/web/lib/backorder-tag-text.ts`: `BACKORDER_HINT`, `interface BackorderUnit`, `backorderQtyText(pieces, unit?)`, `backorderTagText(pieces, unit?, soldPieces?)`
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
@@ -21,7 +21,7 @@
 - `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
-- `apps/web/lib/billing-paid-notice.ts`: `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
+- `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
 - `apps/web/lib/brand-domain.ts`: `BRAND_DOMAIN`
 - `apps/web/lib/bulk-cancel-summary.ts`: `BULK_CANCEL_GENERIC_FAILURE`, `bulkCancelFailureTitle(failures)`
 - `apps/web/lib/buyer-api-client.ts`: `buyerApiClient`
@@ -36,7 +36,7 @@
 - `apps/web/lib/buyer-fulfilment.ts`: `type BuyerOrderTravelView`, `type ShipmentState`, `SHIPMENT_STATE_LABEL`, `SHIP_STEP_LABELS`, `NO_FLEET_STEP_LABELS`, `PICKUP_STEP_LABELS`, `isConfiguredSeller(cap)`, `sellerShowsRouteWording(cap)`, `orderTravelView(fulfillPath, cap, capLoading)`, `shipStepIndex(o)`, `noFleetStepIndex(status)`, `pickupStepIndex(status)`, `shipmentState(o)`, `buyerStatusLabel(o, view)`, `buyerOrderStatusLabel(o, cap, capLoading)`, `interface BuyerFulfilmentChoice`, `buyerFulfilmentChoice(offer)`, `FULFIL_METHOD_LABEL`, `FULFIL_METHOD_NOT_OFFERED_COPY`, `isFulfilMethodNotOffered(err)`, `buyerTimelineNote(view)`
 - `apps/web/lib/buyer-invoice-status.ts`: `invoiceStatusVariant(status)`
 - `apps/web/lib/buyer-order-again.ts`: `ORDER_AGAIN_STATUSES`, `orderAgainCartLines(lines, orderStatus?)`
-- `apps/web/lib/buyer-order-conflict.ts`: `BUYER_ORDER_CONFLICT_COPY`, `BUYER_ORDER_CONFLICT_NO_ID_COPY`, `BUYER_ORDER_REPLAYED_COPY`, `BUYER_ORDER_EDITED_COPY`, `BUYER_ORDER_CANCELLED_COPY`, `BUYER_ORDER_TOO_HINT`, `BUYER_ORDER_NOT_SENT_COPY`, `BUYER_ORDER_BUSY_COPY`, `buyerOrderConflict(err)`, `type BuyerKeyRefusal`, `buyerRefusalForOrder(refusal, status)`, `buyerReplayBox(result)`, `buyerKeyRefusal(err)`
+- `apps/web/lib/buyer-order-conflict.ts`: `BUYER_ORDER_CONFLICT_COPY`, `BUYER_ORDER_CONFLICT_NO_ID_COPY`, `BUYER_ORDER_REPLAYED_COPY`, `BUYER_ORDER_EDITED_COPY`, `BUYER_ORDER_CANCELLED_COPY`, `BUYER_ORDER_TOO_HINT`, `BUYER_ORDER_NOT_SENT_COPY`, `BUYER_ORDER_BUSY_COPY`, `buyerOrderConflict(err)`, `type BuyerKeyRefusal`, `buyerRefusalForOrder(refusal, status)`, `buyerReplayBox(result)`, `buyerKeyRefusal(err)`, `orderUnconfirmed(err)`
 - `apps/web/lib/buyer-portal-landing.ts`: `sellerLandingHref(slug)`
 - `apps/web/lib/buyer-reorder-review.ts`: `interface ReorderReviewLine`, `interface ReorderReview`, `liveTemplateItems(template)`, `priceReorderReview(template, products, promoRules)`, `reorderSkippedNote(res)`, `reorderNoneAvailable(err)`
 - `apps/web/lib/buyer-seller-route.ts`: `type SellerRoute`, `resolveSellerRoute({…})`
@@ -69,7 +69,7 @@
 - `apps/web/lib/counter-order-date.ts`: `futureLimitWords(days)`, `orderDateRefusalCopy(err, sentDay?)`, `isOrderDateRefusalCopy(s)`, `ORDER_DATE_REFUSAL_CODES`, `dateIfNotToday(day, today)`
 - `apps/web/lib/counter-park.ts`: `PARK_TENANT_LIMIT_COPY`, `PARK_LIMIT_COPY`, `PARK_TAKEN_COPY`, `PARK_TOO_BIG_COPY`, `PARK_TOO_MANY_LINES_COPY`, `PARK_ID_CONFLICT_COPY`, `PARK_FAILED_COPY`, `PARK_INVALID_COPY`, `RESUME_FAILED_COPY`, `DISCARD_FAILED_COPY`, `PARKED_LIST_FAILED_COPY`, `PARKED_EMPTY_COPY`, `PARKED_STALE_COPY`, `PARK_CHANGED_COPY`, `PARKED_EDITED_PRICES_COPY`, `parkErrorCopy(err)`, `resumeErrorCopy(err)`, `discardErrorCopy(err)`, `interface ParkCartInput`, `buildParkPayload(cart)`, `parkRefusalCopy(reason)`, `isStaleParked(createdAtIso, nowMs)`, `formatParkedTime(iso, timeZone?)`, `parkedRowTitle(label, createdAt, timeZone?)`
 - `apps/web/lib/counter-part-pay.ts`: `PLAIN_MONEY`, `tenderAmount(text)`, `TENDER_NOT_NUMBERS_COPY`, `tenderTextProblem(text)`, `type TenderIntent`, `tenderIntent(input)`, `onAccountCopy(total, creditMayApply)`, `onAccountLabel(then?)`, `ON_ACCOUNT_ARM_COPY`, `partPaySplit(input)`, `PART_PAY_FULL_COPY`, `partPayEqualsTotal(input)`, `partPayCopy(split, creditMayApply)`, `creditMayApply(available)`, `counterPaymentAmount(input)`, `PART_PAY_AMOUNT_COPY`, `partPayOverTotalCopy(typed, total, method)`, `isPartPayOverTotalCopy(message)`, `partPayOverTotalProblem(input)`, `partPayOverCreditCopy(max)`, `PART_PAY_CREDIT_COVERS_COPY`, `PART_PAY_CREDIT_FAILED_COPY`, `isPartPayExceedsTotal(res)`, `isPartPayProblemCopy(message)`, `PART_PAY_CREDIT_PENDING_COPY`, `partPayAmountProblem(input)`
-- `apps/web/lib/counter-price-edit.ts`: `type PriceEditMode`, `type PriceEditRefusal`, `interface PriceEditLine`, `type PriceEditResult`, `isBoxedLine(line)`, `lineTotalAt(line, unitPrice)`, `lineDiscount(line, unitPrice)`, `resolveCounterPriceEdit(mode, value, line, reason?)`, `interface PriceOverride`, `typedPriceEditChip(override, tierPrice, netPrice)`, `priceEditChip(override, tierPrice, netPrice)`
+- `apps/web/lib/counter-price-edit.ts`: `type PriceEditMode`, `type PriceEditRefusal`, `interface PriceEditLine`, `type PriceEditResult`, `isBoxedLine(line)`, `lineTotalAt(line, unitPrice)`, `lineDiscount(line, unitPrice)`, `resolveCounterPriceEdit(mode, value, line)`, `interface PriceOverride`, `typedPriceEditChip(override, tierPrice, netPrice)`, `priceEditChip(override, tierPrice, netPrice)`
 - `apps/web/lib/counter-quick-key-label.ts`: `quickKeyLabel(k)`
 - `apps/web/lib/counter-receipt.ts`: `interface ReceiptLineInput`, `interface ReceiptBusinessProfile`, `type CounterReceiptLine`, `type CounterReceiptModel`, `adjustmentLabel`, `{formatReceiptMoney}`, `receiptHeader(profile)`, `receiptCustomerName(customer)`, `tenderRows(input)`, `buildCounterReceipt(input)`, `interface ReprintOrderLike`, `interface ReprintSaleFacts`, `type ReprintTender`, `formatSaleDay(day)`, `formatSaleTime(at, timeZone)`, `formatSaleDayTime(at, timeZone)`, `receiptModelFromOrder(input)`
 - `apps/web/lib/counter-sale.ts`: `{CartCategory, CartLine}`, `interface CounterSaleGate`, `isStoreOnly(cap)`, `counterSaleGate(cap)`, `type NewOrderEntry`, `interface NewOrderGate`, `newOrderEntry(gate)`, `newOrderIntent(entry, readOnly)`, `regularOrderSubtitle(cap)`, `preselectFulfilment(customerPath, cap)`, `interface CartTotalsContext`, `cartTotals(lines, taxRate, ctx)`, `interface QuickTender`, `quickTenderOptions(total)`, `changeDue(total, tendered)`, `TENDER_ARM_OVER`, `tenderNeedsSecondEnter(total, tendered)`, `amountDue(total, tendered)`, `interface PaymentMethodOption`, `paymentMethodOptions(isWalkIn, first?)`, `COUNTER_MAX_TENDER`, `COUNTER_MAX_REFERENCE_LENGTH`, `CHECK_NOT_RECEIVED_LABEL`, `resolveTender(method, checkNotReceived)`, `type PaymentProblem`, `validatePayment(input)`, `TENDER_SHORT_PREFIX`, `tenderShortCopy(total)`, `isTenderShortCopy(text)`, `PAYMENT_PROBLEM_COPY`, `paymentProblemCopy(problem, total)`, `COUNTER_CHECK_POSTDATED_COPY`, `COUNTER_CHECK_ZONE_LOADING_COPY`, `COUNTER_CHECK_ZONE_FAILED_COPY`, `COUNTER_ORDER_DATE_ZONE_FAILED_COPY`, `isPostdatedCheck(checkDate, today)`, `parseScanField(raw)`, `COUNTER_SALES_DISABLED_COPY`, `COUNTER_NO_ACCESS_COPY`, `COUNTER_GATE_STILL_OFFLINE_COPY`, `COUNTER_GATE_CHECK_FAILED_COPY`, `COUNTER_LOOKUP_FAILED_COPY`, `COUNTER_OUTCOME_UNKNOWN_COPY`, `COUNTER_OFFLINE_COPY`, `isNotSentOffline(err, offlineAtSend)`, `COUNTER_SALE_DAY_CLOSED_TILL_COPY`, `isDefinitiveCounterSaleRefusal`, `isCounterSaleNotFound(err)`, `COUNTER_SALE_VOIDED_COPY`, `isCounterSaleVoided(err)`, `COUNTER_SALE_CHANGED_COPY`, `isCounterSaleChanged(err)`, `isFinalSaleMessage(message)`, `finalCounterSaleCopy(err)`, `isCounterSaleIncomplete(err)`, `COUNTER_PRICE_EDIT_NOT_PERMITTED_COPY`, `counterSaleErrorCopy(err, opts)`, `newIdempotencyKey`, `AUTO_PRINT_KEY`, `readAutoPrint()`, `writeAutoPrint(on)`, `PICKUP_DEAD_INVOICE`, `pickupBalanceDue(orderTotal, invoices)`, `PICKUP_NOT_READY_COPY`, `PICKUP_ONLY_COPY`, `PICKUP_GENERIC_COPY`, `PICKUP_DAY_CLOSED_COPY`, `pickupDayClosedCopy(balanceDue)`, `PICKUP_PAYMENT_REQUIRED_COPY`, `PICKUP_TENDER_SHORT_COPY`, `PICKUP_KEY_CONFLICT_COPY`, `PICKUP_INVOICE_MISSING_COPY`, `PICKUP_INVOICE_OUT_OF_STEP_COPY`, `PICKUP_WALK_IN_CREDIT_COPY`, `pickupErrorCode(err)`, `pickupCompleteErrorCopy(err, balanceDue?, complete)`, `HELD_ATTEMPT_KEY`, `interface HeldAttemptSnapshot`, `COUNTER_DISCARD_COPY`, `heldAttemptKey(tenant?, userId?)`, `{validLine, validCustomer} from @routeflow/pricing`, `readHeldAttempt(storeKey)`, `writeHeldAttempt(storeKey, snap)`, `clearHeldAttempt(storeKey)`, `COMPLETE_HARD_REFUSAL_CODES`, `isCounterSaleHandledError(err)`, `isPickupHandledError(err)`, `HELD_PICKUP_KEY`, `heldPickupStoreKey(tenant?, userId?, orderId?)`, `readHeldPickupKey(storeKey)`, `writeHeldPickupKey(storeKey, key)`, `clearHeldPickupKey(storeKey)`
@@ -77,10 +77,11 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
+- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
 - `apps/web/lib/credit-back.ts`: `interface CreditBackMemo`, `rememberSavedCredit(invoiceId, customerId, before, saved)`, `readCreditBack(invoiceId)`, `creditBackSources(advances, paymentIds, memo)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
-- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `outcomeUnknown(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
@@ -103,7 +104,7 @@
 - `apps/web/lib/drafts.ts`: `interface DraftLineItem`, `interface DraftCustomer`, `interface OrderDraftPayload`, `draftDeviceLabel()`, `parkedAgo(iso)`, `orderSideDrafts(drafts)`, `draftSummary(draft)`
 - `apps/web/lib/drive-mode.tsx`: `interface UseDriveMode`, `useDriveMode()`
 - `apps/web/lib/driver-stop-copy.ts`: `interface StopErrorCopy`, `STOP_KEY_CONFLICT_COPY`, `STOP_GENERIC_COPY`, `STOP_MOVED_COPY`, `STOP_REOPENED_COPY`, `STOP_BUSY_COPY`, `STOP_NOT_ACCEPTED_COPY`, `STOP_UNDO_REFUSED_COPY`, `STOP_UNDO_HAS_RETURN_COPY`, `RUN_CANNOT_FINISH_COPY`, `stopErrorCopy(err)`, `stopUndoErrorCopy(err)`, `runActionErrorCopy(err)`, `leftToDeliverText(line, productUnit?)`
-- `apps/web/lib/duplicate-payment-ref.ts`: `isDuplicatePaymentRef(err)`, `isRecordPaymentLocalRefusal(err)`, `duplicatePaymentRefMessage(err)`, `retryCanHelp(outcome)`, `toastDuplicatePaymentRef(err, toast, role, resend)`
+- `apps/web/lib/duplicate-payment-ref.ts`: `isDuplicatePaymentRef(err)`, `isRecordPaymentLocalRefusal(err)`, `duplicatePaymentRefMessage(err)`, `retryCanHelp(outcome)`, `toastDuplicatePaymentRef(err, toast, role, resend)`, `useDuplicatePaymentWarning(key)`
 - `apps/web/lib/e2e-auth-dir.ts`: `e2eAuthDir(env)`
 - `apps/web/lib/e2e-operator-state.ts`: `OPERATOR_ACCESS_KEY`, `OPERATOR_REFRESH_KEY`, `DEFAULT_REFRESH_INTERVAL_MS`, `interface RefreshOperatorStateInput`, `refreshOperatorState(input)`, `interface StartRefresherInput`, `startOperatorStateRefresher(input)`
 - `apps/web/lib/e2e-run-options.ts`: `QUARANTINE_TAG`, `interface E2eRunOptions`, `e2eRunOptions(env)`
@@ -140,7 +141,7 @@
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
 - `apps/web/lib/invoice-customer-move-failure-copy.ts`: `moveFailureCopy(err, targetName?)`
-- `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
+- `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `interface SubmitKey`, `createSubmitKey(onChange?)`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
 - `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
 - `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason, body?)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
@@ -162,6 +163,7 @@
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
 - `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
+- `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
 - `apps/web/lib/kpi-tile.ts`: `KPI_TILE`
@@ -271,7 +273,7 @@
 - `apps/web/lib/run-settlement-controls.ts`: `runHoldsMoney(run)`, `type DriverRunFooter`, `driverRunFooter(run)`, `interface OfficeSettlementControls`, `officeSettlementControls(run, isOperator)`
 - `apps/web/lib/safe-text-error-copy.ts`: `SAFE_TEXT_FIELD_LABELS`, `OVERRIDE_REASON_FORMULA_COPY`, `safeTextBodyCopy(body)`, `safeTextErrorCopy(err)`
 - `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
-- `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineMovedOffSpecial(li)`, `saleLineNeedsReason(li)`
+- `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineStaffPriced(li)`
 - `apps/web/lib/sale-lines.ts`: `interface CartLine`, `interface CartCategory`, `saleLinesOf(lines, categories?)`
 - `apps/web/lib/scan-aim.ts`: `AIM_BOX_FRACTION`, `interface VideoGeometry`, `aimBoxInVideoPixels(g)`, `interface ResultPointLike`, `boundsFromResultPoints(points)`
 - `apps/web/lib/scan-bill-payload.ts`: `interface ScanBillPayloadInput`, `buildVendorBillPayload(inv, items)`
@@ -293,16 +295,17 @@
 - `apps/web/lib/ship-with-tracking.ts`: `interface ShipWithTrackingValues`, `shipWithTracking(deps, values)`
 - `apps/web/lib/shipment-display.ts`: `shipmentListShippedAt(inv)`
 - `apps/web/lib/shipping.ts`: `interface CarrierOption`, `CARRIERS`, `normalizeCarrier(carrier?)`, `getTrackingUrl(carrier?, trackingNumber?)`, `carrierLabel(carrier?)`
+- `apps/web/lib/short-name-list.ts`: `shortNameList(names, unnamed)`
 - `apps/web/lib/site-raw-path.ts`: `type SitePathClass`, `classifySitePath(rawPath)`
 - `apps/web/lib/socket.ts`: `interface SocketAuthRecovery`, `isJwtExpired(token, nowMs)`, `connectSocket(token, recovery?)`, `disconnectSocket()`
 - `apps/web/lib/split-invoice-line.ts`: `interface SplitInvoiceLine`, `interface SplitSourceLine`, `toSplitInvoiceLine(li, productName)`, `previewSplitLineTotal(line, billQty)`
-- `apps/web/lib/staff-price-override.ts`: `interface OverridableLine`, `reasonRequiredMessage(productName)`, `applyTypedPrice(li, typed, opts?)`, `lineNeedsReason(li)`
+- `apps/web/lib/staff-price-override.ts`: `interface OverridableLine`, `applyTypedPrice(li, typed, opts?)`
 - `apps/web/lib/static-site-page.ts`: `{STATIC_SITE_PAGES, STATIC_SITE_PAGE_NAMES, StaticSitePage}`, `ANALYTICS_SRC`, `FIRST_TOUCH_SRC`, `FIRST_TOUCH_TAG`, `BRAND_TOKENS_ID`, `brandTokensTag(palette)`, `renderSitePage(html, brand, palette)`, `visitCountTags(page, websiteId)`, `withVisitCount(html, page, websiteId)`, `withFirstTouch(html)`
 - `apps/web/lib/static-site-pages.ts`: `STATIC_SITE_PAGES`, `type StaticSitePage`, `STATIC_SITE_PAGE_NAMES`
 - `apps/web/lib/stock-label.ts`: `{unitsLabel} from @routeflow/pricing`
 - `apps/web/lib/stock-status.ts`: `type StockState`, `stockState(item)`, `STOCK_BADGE`
 - `apps/web/lib/stop-completion-key.ts`: `stopKey(stopId)`, `releaseStopKey(stopId)`
-- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
+- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `addsCardInTrial(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
 - `apps/web/lib/tenant-cookie.ts`: `setTenantCookie(slug)`, `getTenantCookie()`, `clearTenantCookie()`
 - `apps/web/lib/tenant-display-name.ts`: `tenantDisplayName(tenant)`
 - `apps/web/lib/tenant-features.ts`: `useTenantFeatures(options?)`
@@ -337,6 +340,7 @@
 - `apps/web/lib/use-invoice-tax-split.ts`: `useInvoiceTaxSplit(invoice, enabled)`, `useOrderCharges(lines, enabled)`
 - `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `useListboxNav({…})`
 - `apps/web/lib/use-main-scroll-padding.ts`: `useMainScrollPadding(heightPx, opts?)`
+- `apps/web/lib/use-muted-while-open.ts`: `useMutedWhileOpen(muted)`
 - `apps/web/lib/use-no-shell-scroll.ts`: `useNoShellScroll(ref)`
 - `apps/web/lib/use-order-line-order.ts`: `LINE_ORDER_BUSY`, `LINE_ORDER_CLOSED`, `LINE_ORDER_CHANGED`, `useOrderLineOrder({…})`
 - `apps/web/lib/use-payment-status-check.ts`: `useHolderUnknown(holder, isOpen)`, `usePaymentStatusCheck(holder, onRecorded?, isOpen)`, `type PaymentStatusCheck`
@@ -344,6 +348,7 @@
 - `apps/web/lib/use-reduced-motion.ts`: `useReducedMotion()`
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
+- `apps/web/lib/use-reveal-first.ts`: `useRevealFirst(ref)`, `invalidProps(error, id)`
 - `apps/web/lib/use-sale-attempt-key.ts`: `useSaleAttemptKey()`
 - `apps/web/lib/use-scan-pack-choice.ts`: `useScanPackChoice(productIds)`
 - `apps/web/lib/use-shell-left.ts`: `interface ShellInsets`, `useShellInsets(active)`, `useShellLeft(active)`

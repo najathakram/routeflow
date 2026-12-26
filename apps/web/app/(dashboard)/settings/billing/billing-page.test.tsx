@@ -47,6 +47,7 @@ let mockProrationPreview: {
 } = { isLoading: false, isFetching: false, isError: false };
 
 jest.mock("@/lib/api/billing", () => ({
+  useFinishCheckout: () => ({ mutate: jest.fn() }),
   useBillingStatus: () => ({ data: mockBillingStatus }),
   useSubscription: () => ({
     data: mockSubscriptionView,

@@ -602,11 +602,18 @@ export default function InvoicesPage() {
   // The status cell also carries the staff's To collect chip, which has its own choice.
   const showToCollect = !isCustomer && show("toCollect");
   const showStatusCell = show("status") || showToCollect;
-  // With Status hidden nothing else says "late" in words (Due Date may be hidden too): the mark moves next to it.
-  const lateMark = (inv: Invoice) =>
-    !show("status") && resolveInvoiceListBalanceTone(inv) === "danger" ? (
+  // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
+  // too): the word moves next to the Invoice #.
+  const lateMark = (inv: Invoice) => {
+    if (show("status")) return null;
+    if (inv.status === "VOID" || inv.status === "DRAFT") {
+      const word = inv.status === "VOID" ? "Void" : "Draft";
+      return <span className="font-sans text-xs font-semibold text-navy/70">{word}</span>;
+    }
+    return resolveInvoiceListBalanceTone(inv) === "danger" ? (
       <span className="font-sans text-xs font-semibold text-danger">Overdue</span>
     ) : null;
+  };
   // Invoice #, Customer and the actions, plus the columns that show.
   const span =
     3 +
@@ -942,13 +949,7 @@ export default function InvoicesPage() {
             {statusKeyOpen && <InvoiceStatusLegend className="mt-1.5" />}
           </div>
         )}
-        {columns.picker && (
-          <ColumnPicker
-            {...columns.picker}
-            onPhone
-            description="Choose what this list shows. Saved for everyone in your business. Invoice # and Customer always show."
-          />
-        )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       {/* Phone cards — below md; the table below takes over from md up. Same balance helper and

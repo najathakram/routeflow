@@ -350,7 +350,7 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     });
   });
 
-  it("R7 (must 2): a box-split override is not kept once the product's box size changed (12 to 6); it prices fresh", async () => {
+  it("R7 (W-3100): a box-split override keeps its price and its box once the product's box size changed (12 to 6)", async () => {
     const p = await product("r7");
     // stored: 2 boxes of 12 (24 pieces) at the kept $8 box price = $16.00
     const o = await order([
@@ -359,15 +359,9 @@ describeDb("row 497 — a buyer's full-list replace keeps unchanged overrides, r
     await raw.product.update({ where: { id: p }, data: { unitsPerBox: 6 } });
     await buyerEdit(o.id, [{ productId: p, qty: 24, orderItemId: o.lineItems[0].id }]);
     const live = await rows(o.id);
-    // hand: 24 pieces are now 4 boxes of 6, at the tier $12 a box = $48.00 (a kept $8 would be $32.00)
-    expect(shape(live[0])).toMatchObject({
-      unitPrice: 12,
-      priceType: "STANDARD",
-      subtotal: 48,
-      overrideReason: null,
-      overriddenBy: null,
-    });
-    expect(live[0].boxes).toBe(4);
+    // hand: still 2 boxes of 12 at $8 = $16.00 (never 4 boxes of 6 at $8 = $32.00, nor $48.00 at today's $12)
+    expect(shape(live[0])).toMatchObject({ ...KEPT, subtotal: 16 });
+    expect(live[0].boxes).toBe(2);
     expect(live[0].pieces).toBe(0);
   });
 

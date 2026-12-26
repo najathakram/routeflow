@@ -10,6 +10,9 @@ import CustomersPage from "./page";
  */
 let mockSearch = "";
 const mockReplace = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
   usePathname: () => "/customers",

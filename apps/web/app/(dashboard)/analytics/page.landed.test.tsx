@@ -46,9 +46,7 @@ describe("Analytics gross margin card, landed-cost of-which line", () => {
 
   it("returned cost 6 shows 'of which -$6.00' (W-2565); 0 hides it", async () => {
     arrange(0, 6);
-    expect(
-      await screen.findByText("Goods back on the shelf, from credit memos"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Goods back on the shelf, from returns")).toBeInTheDocument();
     expect(screen.getByText("of which -$6.00")).toBeInTheDocument();
   });
 
@@ -56,6 +54,6 @@ describe("Analytics gross margin card, landed-cost of-which line", () => {
     arrange(0);
     await screen.findByText("Gross margin %");
     expect(screen.queryByText(LABEL)).toBeNull();
-    expect(screen.queryByText("Goods back on the shelf, from credit memos")).toBeNull();
+    expect(screen.queryByText("Goods back on the shelf, from returns")).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { keptDraftInvoiceId, keptOrderId } from "../kept-draft-invoice";
 import { isDefinitiveSaleRefusal } from "@routeflow/types/sale-attempt";
 import type {
@@ -574,6 +575,10 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["orders", id] });
+    },
+    // W-2934: the status DID save when only the invoice is missing: show it.
+    onError: (err) => {
+      if (savedWithoutInvoice(err)) void qc.invalidateQueries({ queryKey: ["orders"] });
     },
   });
 }

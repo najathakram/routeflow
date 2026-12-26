@@ -23,6 +23,7 @@ const AREA_LABELS: Record<AuditArea, string> = {
   SUPPLIER_BILLS: "Supplier bills",
   COST: "Cost",
   STOCK: "Stock",
+  PRICES: "Prices",
   PEOPLE: "People",
   SETTINGS: "Settings",
 };

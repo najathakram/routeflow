@@ -40,6 +40,9 @@ import { isAccountAdmin } from "@/lib/auth";
 import { usePageTitle } from "@/lib/page-title-context";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CustomerFormModal } from "./_components/CustomerFormModal";
+import { CUSTOMER_COLUMNS } from "./customer-columns";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import {
   useCustomers,
   useUpdateCustomerStatus,
@@ -62,6 +65,7 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { fmt, displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 import { STATEMENT_UNAVAILABLE } from "@/lib/customer-statement-display";
+import { shortNameList } from "@/lib/short-name-list";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { CUSTOMER_IMPORT_COLUMNS, CUSTOMER_IMPORT_TEMPLATE_HEADERS } from "@routeflow/types";
@@ -346,12 +350,20 @@ export default function CustomersPage() {
   };
   const customersQuery = useCustomers(customersQueryParams, { enabled: pageSize.ready });
   const { data: result, isError, refetch } = customersQuery;
+  // W-2863: the columns the business shows (display only).
+  const businessColumns = useBusinessColumns("customers", CUSTOMER_COLUMNS);
+  const show = businessColumns.show;
+  const showPhone = show("phone");
+  const showTags = show("tags");
   // Held until the page size is known; a held read is still loading, not an empty list.
-  const isLoading = customersQuery.isLoading || (!pageSize.ready && !result);
+  const isLoading =
+    customersQuery.isLoading || (!pageSize.ready && !result) || businessColumns.loading;
   const customers: Customer[] = result?.data ?? [];
   const meta = result?.meta;
   const rowIds = React.useMemo(() => result?.data?.map((c: Customer) => c.id), [result?.data]);
   useDropStatementParamNotOnPage(rowIds);
+  // W-2863: a `?statement=<id>` link opens the statement with Open balance hidden too, so no cell is there to take it.
+  const [linkedStatement] = React.useState(() => searchParams.get("statement"));
   useClampPage(setPage, page, meta?.totalPages);
 
   const { data: assignments } = useCustomerRouteAssignments();
@@ -420,18 +432,37 @@ export default function CustomersPage() {
         // blocking relation (PAID/SENT invoices, etc).
         toast({
           title: `Deleted ${res.deleted}, ${res.failed.length} failed`,
-          description: res.failed.map((f) => f.reason).join("; "),
+          description: res.failed
+            .map((f) => f.reason)
+            .join("; ")
+            .replace(/\.?$/, res.deleted === 0 ? ". Nothing was deleted." : "$&"),
           variant: res.deleted > 0 ? "success" : "error",
         });
       }
-      exitSelectMode();
+      if (res.failed.length === 0) exitSelectMode();
+      else setSelected(new Set(res.failed.map((f) => f.id))); // shows which ones were not deleted
     } catch (err: any) {
       // R5/REG-B130: batchDelete's PAID/SENT pre-flight throws a ConflictException
       // for the WHOLE batch, so the per-customer breakdown arrives as a 409 message
       // rather than in failed[]. Surface it, same shape as the branch above.
+      // W-2984: that breakdown lists customer ids, every one of them; say at most three names and a count
+      // instead. Nothing was deleted, so the whole selection stays ticked.
+      const text = err?.response?.data?.message;
+      const blocked =
+        typeof text === "string" ? Array.from(selected).filter((id) => text.includes(id)) : [];
+      // The list can refresh and drop a ticked customer: that one is counted, never shown by id.
+      const names = blocked.flatMap((id) => {
+        const c = customers.find((x) => x.id === id);
+        return c?.businessName?.trim() || c?.contactName || [];
+      });
+      const who = names.length
+        ? shortNameList(names, blocked.length - names.length)
+        : `${blocked.length} customer${blocked.length !== 1 ? "s" : ""} not shown in this list`;
       toast({
         title: "Failed to delete customers",
-        description: err?.response?.data?.message,
+        description: blocked.length
+          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${who}. Nothing was deleted.`
+          : text,
         variant: "error",
       });
     } finally {
@@ -575,7 +606,9 @@ export default function CustomersPage() {
         cell: ({ row }) => {
           const c = row.original;
           const tagList = c.tagAssignments ?? [];
-          const hasSecondary = Boolean(c.phone) || tagList.length > 0;
+          const phone = showPhone ? c.phone : undefined;
+          const shownTags = showTags ? tagList : [];
+          const hasSecondary = Boolean(phone) || shownTags.length > 0;
           return (
             <div className="min-w-0 max-w-[4.5rem] [overflow-wrap:anywhere] sm:max-w-none">
               <Link
@@ -595,17 +628,17 @@ export default function CustomersPage() {
                   data-testid="name-secondary-line"
                   className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-navy/70 sm:hidden"
                 >
-                  {c.phone && (
+                  {phone && (
                     <a
                       data-testid="name-secondary-phone"
-                      href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
+                      href={`tel:${phone.replace(/[^\d+]/g, "")}`}
                       onClick={(e) => e.stopPropagation()}
                       className="font-mono text-[11px] tabular-nums underline"
                     >
-                      {c.phone}
+                      {phone}
                     </a>
                   )}
-                  {tagList.slice(0, 2).map((ta) => (
+                  {shownTags.slice(0, 2).map((ta) => (
                     <span
                       key={ta.tag.id}
                       data-testid="name-secondary-tag"
@@ -616,7 +649,7 @@ export default function CustomersPage() {
                       {ta.tag.name}
                     </span>
                   ))}
-                  {tagList.length > 2 && <span>+{tagList.length - 2}</span>}
+                  {shownTags.length > 2 && <span>+{shownTags.length - 2}</span>}
                 </div>
               )}
             </div>
@@ -843,6 +876,8 @@ export default function CustomersPage() {
       someChecked,
       sortBy,
       sortDir,
+      showPhone,
+      showTags,
     ],
   );
 
@@ -1269,6 +1304,20 @@ export default function CustomersPage() {
             />
           </div>
 
+          {!businessColumns.loading &&
+            !show("receivables") &&
+            customers.some((c) => c.id === linkedStatement && c.openBalance != null) && (
+              <OpenBalanceButton customerId={linkedStatement} className="hidden">
+                {null}
+              </OpenBalanceButton>
+            )}
+
+          {businessColumns.picker && (
+            <div className="order-5 md:order-4 md:ml-auto">
+              <ColumnPicker {...businessColumns.picker} onPhone business />
+            </div>
+          )}
+
           {/* Search — first at every width (F012) */}
           <input
             type="search"
@@ -1289,7 +1338,8 @@ export default function CustomersPage() {
                 const name = c.contactName || c.businessName;
                 const status = c.user?.status ?? "ACTIVE";
                 const balance = c.openBalance;
-                const tagList = c.tagAssignments ?? [];
+                const tagList = showTags ? (c.tagAssignments ?? []) : [];
+                const showBalance = show("receivables");
                 const tap =
                   "grid min-h-[44px] min-w-[44px] place-items-center rounded p-1.5 transition-colors";
                 return (
@@ -1300,7 +1350,7 @@ export default function CustomersPage() {
                     titleKind="name"
                     amount={
                       // IF-5a: a hidden balance is a dash with no statement button, as in the table cell.
-                      balance == null ? (
+                      !showBalance ? null : balance == null ? (
                         STATEMENT_UNAVAILABLE
                       ) : (
                         <OpenBalanceButton
@@ -1311,14 +1361,14 @@ export default function CustomersPage() {
                         </OpenBalanceButton>
                       )
                     }
-                    amountLabel="Open balance"
+                    amountLabel={showBalance ? "Open balance" : undefined}
                     amountTone={balance != null && balance > 0 ? "danger" : "default"}
                     subtitle={
                       c.businessName && c.businessName !== name ? c.businessName : undefined
                     }
                     badges={
                       <>
-                        {c.deletedAt ? (
+                        {!show("status") ? null : c.deletedAt ? (
                           <Badge variant="danger" label="Removed" />
                         ) : (
                           <Badge status={status as BadgeStatus} />
@@ -1344,7 +1394,7 @@ export default function CustomersPage() {
                       </>
                     }
                     meta={
-                      c.phone ? (
+                      showPhone && c.phone ? (
                         <a
                           href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
                           className="relative z-10 inline-flex min-h-[44px] items-center font-mono text-[11px] tabular-nums underline"
@@ -1429,6 +1479,7 @@ export default function CustomersPage() {
               className="border-0 rounded-none overflow-x-auto"
               data={visibleCustomers}
               columns={columns}
+              columnVisibility={Object.fromEntries(CUSTOMER_COLUMNS.map((c) => [c.id, show(c.id)]))}
               // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
               sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
               manualSorting

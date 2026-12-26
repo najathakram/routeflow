@@ -54,8 +54,13 @@ function fakeTx(invoices: Inv[], orderCustomers: string[] = []) {
     },
     invoicePayment: {
       findMany: jest.fn().mockResolvedValue([]),
-      create: jest.fn(async () => ({ id: `pay-${(n += 1)}` })),
+      create: jest.fn(async ({ data }: any) => ({
+        id: `pay-${(n += 1)}`,
+        tenantId: "t-1",
+        ...data,
+      })),
     },
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
     order: { findMany: jest.fn(async () => orderCustomers.map((customerId) => ({ customerId }))) },
     $executeRaw: jest.fn().mockResolvedValue(1),
   };
@@ -150,6 +155,23 @@ describe("W-1899 W1899-2: the door collection's group and link", () => {
     expect(createAdvanceInTx).not.toHaveBeenCalled();
   });
 
+  const lineActions = (tx: any) => tx.auditLog.create.mock.calls.map((c: any) => c[0].data.action);
+
+  it("W-2963: one customer's split is one Activity line; two customers' rows are two", async () => {
+    const one = fakeTx([
+      { id: "a", customerId: "c-1", total: 100 },
+      { id: "b", customerId: "c-1", total: 100 },
+    ]);
+    await run(one, 200);
+    expect(lineActions(one)).toEqual(["payment.recorded", "payment.recorded-part"]);
+    const two = fakeTx([
+      { id: "a", customerId: "c-1", total: 100 },
+      { id: "b", customerId: "c-2", total: 100 },
+    ]);
+    await run(two, 200);
+    expect(lineActions(two)).toEqual(["payment.recorded", "payment.recorded"]);
+  });
+
   it("each collection gets its own group id", async () => {
     const mk = () =>
       fakeTx([
@@ -169,8 +191,10 @@ describe("W-1899 W1899-2: the door collection's group and link", () => {
       { id: "a", customerId: "c-1", total: 100 },
     ]);
     await run(tx, 200);
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    const [, ...values] = tx.$executeRaw.mock.calls[0];
+    // the history lines' SAVEPOINT statements are not locks
+    const locks = tx.$executeRaw.mock.calls.filter((c: any) => !String(c[0]).includes("SAVEPOINT"));
+    expect(locks).toHaveLength(1);
+    const [, ...values] = locks[0];
     expect(values[0]).toEqual(Prisma.join(["a", "b"]));
   });
 });

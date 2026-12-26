@@ -14,7 +14,10 @@ function make(opts: { status: string; sub?: unknown; casCount?: number; reRead?:
       updateMany: jest.fn().mockResolvedValue({ count: opts.casCount ?? 1 }),
       findUnique: jest.fn().mockResolvedValue({ status: opts.reRead ?? "READ_ONLY" }),
     },
-    tenantSubscription: { update: jest.fn().mockResolvedValue({}) },
+    tenantSubscription: {
+      findUnique: jest.fn().mockResolvedValue(opts.sub ?? null),
+      update: jest.fn().mockResolvedValue({}),
+    },
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
@@ -76,12 +79,13 @@ describe("SubscriptionMutationService.cancel on a TRIAL tenant", () => {
     expect(tenantStatus.invalidate).toHaveBeenCalledWith("t-acme");
   });
 
-  it("REG-B396: the row-less trial cancel never reads the subscription row, never writes one, never calls Stripe", async () => {
+  it("REG-B396: the row-less trial cancel never writes a subscription row and never calls Stripe", async () => {
     const { svc, tx, prisma, stripe } = make({ status: "TRIAL", sub: null });
     await svc.cancel("t-acme");
     expect(prisma.tenantSubscription.findUnique).not.toHaveBeenCalled();
     expect(tx.tenantSubscription.update).not.toHaveBeenCalled();
     expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.cancelSubscription).not.toHaveBeenCalled();
   });
 
   it("REG-B396: a lost compare-and-swap onto an ACTIVE tenant refuses; a trial cancel never overwrites a paying tenant", async () => {

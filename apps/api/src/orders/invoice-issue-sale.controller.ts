@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import type { IssueSaleResult } from "@routeflow/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -23,7 +24,11 @@ import { clearIssuedRunError } from "../recurring-invoices/recurring-run-issued"
 import { IssueSaleDto } from "./dto/issue-sale.dto";
 import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
-import { readIssuableSale } from "./invoice-issue-offer";
+import {
+  assertNotWaitingForStop,
+  readIssuableSale,
+  STOP_ORDER_SELECT,
+} from "./invoice-issue-offer";
 import { assertRevisionCurrent } from "./locked-edit-guards";
 import { OrdersService } from "./orders.service";
 
@@ -65,12 +70,18 @@ export class InvoiceIssueSaleController {
     const invoice = await read();
     if (!invoice) throw new NotFoundException("Invoice not found");
     const sale = await readIssuableSale(db, invoice);
-    if (!sale) throw notAvailable();
+    if (!sale) {
+      const where = { id: invoice.orderId ?? "" };
+      const order = await db.order.findUnique({ where, select: STOP_ORDER_SELECT });
+      await assertNotWaitingForStop(prisma, order); // W-2860: out with a driver: the answer is the stop
+      throw notAvailable();
+    }
     await assertInvoiceFirstSaleDoor(
       { permissions: this.permissions, featureConfig, prisma },
       user,
       sale.key,
     );
+    const left: IssueSaleResult = {};
     if (!sale.done) {
       const { expectedUpdatedAt, expectedOrderRevisionNumber: revision, ...ack } = dto;
       try {
@@ -85,6 +96,7 @@ export class InvoiceIssueSaleController {
             await assertRevisionCurrent(db, current.orderId!, revision);
           },
           expectedRevision: revision,
+          onLeftAsDraft: (drafts) => void (left.leftAsDraft = drafts),
         });
       } catch (err) {
         if (!(await read())) throw notAvailable(); // discarded while this ran
@@ -92,6 +104,7 @@ export class InvoiceIssueSaleController {
       }
     }
     await clearIssuedRunError(db, sale.key); // W-2609: also when a second press finds the sale done
-    return invoicesService.findOne(id, user);
+    const issued = await invoicesService.findOne(id, user);
+    return left.leftAsDraft?.length ? { ...issued, ...left } : issued;
   }
 }

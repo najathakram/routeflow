@@ -16,6 +16,8 @@ export interface ModalProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** Opt-in: a decorative icon to the left of the title and description. */
+  titleIcon?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -82,6 +84,7 @@ export const Modal = ({
   open,
   onClose,
   title,
+  titleIcon,
   description,
   children,
   footer,
@@ -176,24 +179,27 @@ export const Modal = ({
         >
           {/* Header */}
           <div className={cn("mb-4 flex items-start justify-between gap-4", scroll && "shrink-0")}>
-            <div className="min-w-0">
-              {title ? (
-                <Dialog.Title
-                  tabIndex={-1}
-                  className="text-lg font-semibold text-navy outline-none"
-                >
-                  {title}
-                </Dialog.Title>
-              ) : (
-                <Dialog.Title className="sr-only">Dialog</Dialog.Title>
-              )}
-              {description ? (
-                <Dialog.Description className="mt-1 text-sm text-navy/70">
-                  {description}
-                </Dialog.Description>
-              ) : (
-                <Dialog.Description className="sr-only">Modal dialog</Dialog.Description>
-              )}
+            <div className={cn("min-w-0", titleIcon && "flex items-center gap-2")}>
+              {titleIcon}
+              <div className="min-w-0">
+                {title ? (
+                  <Dialog.Title
+                    tabIndex={-1}
+                    className="text-lg font-semibold text-navy outline-none"
+                  >
+                    {title}
+                  </Dialog.Title>
+                ) : (
+                  <Dialog.Title className="sr-only">Dialog</Dialog.Title>
+                )}
+                {description ? (
+                  <Dialog.Description className="mt-1 text-sm text-navy/70">
+                    {description}
+                  </Dialog.Description>
+                ) : (
+                  <Dialog.Description className="sr-only">Modal dialog</Dialog.Description>
+                )}
+              </div>
             </div>
             {headerActions ? (
               <div className="ml-auto flex flex-shrink-0 items-center gap-1">

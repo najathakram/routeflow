@@ -23,8 +23,11 @@ registry was refuted on investigation. Bug work is test-heavy and cause-skeptica
 
 ## MODEL POLICY (same rule as dev-pipeline)
 
+> **OWNER 2026-12-23 — CURRENT:** `opus`, `sonnet` and `haiku` are aliases and always mean the newest model. A version
+> number in older text below is history.
+
 > **OWNER RULING 2026-10-15 — CURRENT: we do not use Fable.** Every "Fable" role below is **Opus** (generic alias `opus`,
-> always the latest Opus, never a pinned version); the unused `CFG.models.fable` entry stays defined in the engine until R7-d removes it.
+> always the latest Opus, never a pinned version); the unused `CFG.models.fable` entry was removed from the engine on 2026-12-23.
 
 > **OWNER RULING 2026-09-29 — CURRENT, supersedes the Fable roles below:** every role this file gives to Fable (S3 fix
 > ruling, S4/S5 rulings, final-pass rulings) is **Opus @ high** now; Opus also reviews EVERY task (medium
@@ -38,9 +41,9 @@ registry was refuted on investigation. Bug work is test-heavy and cause-skeptica
 > shared engine** (`~/.claude/skills/dev-pipeline/pipeline.js`, run here with `mode: 'bugfix'`) —
 > it authors the **S3 fix ruling** and the **S4/S5 test-plan and build-plan rulings** in the
 > session, from a Sonnet-transcribed brief, and rules on final-pass candidates in the session too.
-> (`CFG.models.fable` is still defined but unused since 2026-10-15; R7-d removes it.)
+> (`CFG.models.fable` was removed on 2026-12-23.)
 
-**Opus 5.5** (`claude-opus-5-5`) is the engine's HIGH-risk judgment tier: the **HIGH-risk reviewer** on a `fix` or
+**Opus** (`opus`) is the engine's HIGH-risk judgment tier: the **HIGH-risk reviewer** on a `fix` or
 `docs` task touching a HIGH-risk file (money, auth, tenancy, schema, PII) — the only two task types whose chain
 runs `reviewStage` at all; `root-cause`'s own implementer-risk routing (next paragraph) instead; `repro-test`'s
 RED check is purely mechanical; `revert-probe` is deliberately Haiku-only (a scripted mechanical operation,
@@ -52,7 +55,7 @@ lands, Opus also does the final-pass read on a `major` diff touching a HIGH-risk
 wrapped by `withToolCap()` (`CFG.caps.toolCalls` = 12). Opus is a **peer tier chosen directly** for these
 roles, not a fallback.
 
-**Sonnet 5.5 (`claude-sonnet-5-5`) does all in/out** (token-class routing, owner ruling 2026-09-10, model updated by the 2026-09-13/
+**Sonnet (`sonnet`) does all in/out** (token-class routing, owner ruling 2026-09-10, model updated by the 2026-09-13/
 2026-09-14 rulings above; plan: `model-routing/references/ROUTING-PLAN.md`): the S1 evidence brief, root-cause
 investigation and its review on non-HIGH-risk tasks, the repro-test author, **every `fix` implementer including
 HIGH-risk** (`implementHigh` effort), (the routine reviewer — Opus @ medium since 2026-09-29), **the fix EXECUTOR in every round** (rounds 1–2
@@ -60,15 +63,15 @@ with no designer; round 3+ executing Opus's design), and the sibling-sweep judge
 whole batch of `git grep` hits, run on Sonnet unless any task anywhere in the run is HIGH-risk, in which case
 Opus takes that single call (never a per-hit decision).
 
-**Haiku 4.5 runs every mechanical step:** Baseline's gates/manifest, the S5.5 grounding pass, per-task
+**Haiku runs every mechanical step:** Baseline's gates/manifest, the S5.5 grounding pass, per-task
 checkpoints, the post-loop sibling-sweep `git grep` over `args.siblingPatterns`, and the `revert-probe`
 `checksum:after` verification against Baseline's recorded digests — never a judgment call, always at `low`.
 
-`CFG.models.fallbackModel` (also `claude-opus-5-5`) is a leftover refusal-fallback constant that only backs the
+`CFG.models.fallbackModel` (also `opus`) is a leftover refusal-fallback constant that only backs the
 now-dead `executorIsDesigner` path — it is not evidence Opus is "fallback only": Opus is chosen directly for
 every role named above.
 
-Every agent gets an explicit full model id and an explicit effort; nothing inherits the session's (see
+Every agent gets an explicit model alias and an explicit effort; nothing inherits the session's (see
 `model-routing`). The routing scorecard reverts any demotion whose confirmed-finding rate fell — a bug
 pipeline that stops catching real causes is the one failure this ruling forbids.
 
@@ -162,9 +165,9 @@ Opus (Fable, retired, before 2026-09-29) receives S1 + S2 verbatim and rules onc
    named REG test must go red for each; the engine runs these strictly sequentially after the wave loop and
    verifies every restore with one shared `checksum:after` agent (see S6).
 
-### S4 — Test plan (Opus 5.5 @ high rules; Sonnet 5.5 @ medium transcribes)
+### S4 — Test plan (Opus @ high rules; Sonnet @ medium transcribes)
 
-Opus 5.5 rules the decisions — REG token per bug id, the exact expected value TODAY (the wrong one) and AFTER the
+Opus rules the decisions — REG token per bug id, the exact expected value TODAY (the wrong one) and AFTER the
 fix, the harness note — as a compact ruling. A Sonnet `medium` agent expands that ruling into the full
 `bug-test-plan.md` template (per test: id T#, REG token, setup, Given/When/Then, the harness note the engine's
 harness-integrity check will verify) and returns a **≤ 1.5K diff brief**: what it filled, what it could not
@@ -173,7 +176,7 @@ carry no REG token and stay outside the red gate. **The red bar is behavioral**:
 own wrong value, not merely fail — reproduction is the point, and the engine enforces it in bugfix mode (a red
 set that stays non-behavioral after remediation is a major blocker, not a note).
 
-### S5 — Build plan + args (Opus 5.5 @ high rules; Sonnet 5.5 @ medium transcribes; the args block is mandatory)
+### S5 — Build plan + args (Opus @ high rules; Sonnet @ medium transcribes; the args block is mandatory)
 
 Same split as S4: Opus's ruling covers the package boundaries, file ownership, the hard lines and the tiered
 commands; a Sonnet `medium` agent transcribes `build-plan.md` with the standard package structure (see
@@ -191,7 +194,7 @@ money/auth/tenancy files.
 
 ### S5.5 — Grounding pass (Haiku `low`)
 
-Before approval, one Haiku 4.5 agent verifies every fact the build plan asserts against the tree — each path
+Before approval, one Haiku agent verifies every fact the build plan asserts against the tree — each path
 exists, each verification command's script exists in the manifest, the base sha equals the integration
 branch's head, every `revert-probe` task's `file` names a real path, and the engine-level `siblingPatterns`
 (when present) are well-formed regexes — and returns a pass/fail list. A fail blocks S6; the plan is corrected,

@@ -121,6 +121,30 @@ describe("vendor-bills ProductCombobox keyboard + ARIA (W-758)", () => {
     expect(escapeRef.current).toBeNull();
   });
 
+  it("Enter after typed text (a scanner) leaves the list open", () => {
+    const { input } = setup();
+    fireEvent.change(input, { target: { value: "MP" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
+
+  it("Enter on the arrowed row in an empty box picks it and submits nothing", () => {
+    const { input, onChange } = setup();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false); // default prevented
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ productId: "p1" }));
+  });
+
+  it("typing over a picked product keeps what is typed, also when the line re-renders", () => {
+    const value = { ...VALUE, productId: "p1", description: "Mint Pod" };
+    const props = { onChange: jest.fn(), onCreateNew: jest.fn() };
+    const { rerender } = render(<ProductCombobox value={value} {...props} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Man" } });
+    rerender(<ProductCombobox value={{ ...value, unitCost: "3" }} {...props} />);
+    expect(input).toHaveValue("Man");
+  });
+
   it("Tab still closes the popup (shared useDismissOnLeave)", () => {
     const { input } = setup();
     fireEvent.keyDown(input, { key: "Tab" });

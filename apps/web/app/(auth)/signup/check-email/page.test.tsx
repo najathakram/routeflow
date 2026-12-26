@@ -60,7 +60,7 @@ describe("CheckEmailPage — emailSent=false and resend-failed branches (PR #778
     await user.click(screen.getByRole("button", { name: /resend verification email/i }));
 
     expect(
-      await screen.findByText("Something went wrong. Please try again in a moment."),
+      await screen.findByText("We couldn't do that right now. Try again in a minute."),
     ).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining("/public/tenants/resend-verification"),
@@ -79,7 +79,7 @@ describe("CheckEmailPage — emailSent=false and resend-failed branches (PR #778
     await user.click(screen.getByRole("button", { name: /resend verification email/i }));
 
     expect(
-      await screen.findByText("Something went wrong. Please try again in a moment."),
+      await screen.findByText("We couldn't do that right now. Try again in a minute."),
     ).toBeInTheDocument();
   });
 
@@ -90,15 +90,21 @@ describe("CheckEmailPage — emailSent=false and resend-failed branches (PR #778
 
     await user.click(screen.getByRole("button", { name: /resend verification email/i }));
 
-    expect(await screen.findByText(/if that address has a pending account/i)).toBeInTheDocument();
     expect(
-      screen.queryByText("Something went wrong. Please try again in a moment."),
+      await screen.findByText(
+        "If this address is waiting, a link is on its way. You can ask again in 2 minutes.",
+      ),
+    ).toHaveAttribute("role", "status");
+    // they can ask again: the button stays
+    expect(screen.getByRole("button", { name: /resend verification email/i })).toBeEnabled();
+    expect(
+      screen.queryByText("We couldn't do that right now. Try again in a minute."),
     ).not.toBeInTheDocument();
   });
 });
 
 // W2 B1 + B5 (COPY.md 2l): sign-in asks for the Workspace ID typed, and no screen showed it. The box
-// shows in both states (the account exists either way), and the wrong-email line names both real doors.
+// shows in both states (the account exists either way), and the wrong-email line says where to write.
 describe("CheckEmailPage — Workspace ID box and wrong-email line (W2)", () => {
   beforeEach(() => {
     global.fetch = jest.fn() as unknown as typeof fetch;
@@ -151,13 +157,13 @@ describe("CheckEmailPage — Workspace ID box and wrong-email line (W2)", () => 
     expect(screen.queryByText("Distributor workspace")).not.toBeInTheDocument();
   });
 
-  it("B5: wrong-email line names both doors: sign up again, or email us", () => {
+  it("B5: wrong-email line says where to write, and never offers one more sign-up", () => {
     renderWithProviders(<CheckEmailPage />);
 
     expect(screen.getByText(/^Wrong email/)).toHaveTextContent(
-      "Wrong email? Sign up again with a new Workspace ID, or email hello@routeflow.info.",
+      "Wrong email? Write to hello@routeflow.info.",
     );
-    expect(screen.getByRole("link", { name: "Sign up again" })).toHaveAttribute("href", "/signup");
+    expect(screen.queryByRole("link", { name: "Sign up again" })).not.toBeInTheDocument();
     // the site footer carries the same address, so look inside the line itself
     expect(
       within(screen.getByText(/^Wrong email/)).getByRole("link", { name: "hello@routeflow.info" }),

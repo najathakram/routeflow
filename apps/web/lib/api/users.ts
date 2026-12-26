@@ -75,7 +75,7 @@ export function useUpdateUser() {
 }
 
 export function useResetUserPassword() {
-  return useMutation<{ tempPassword: string }, Error, string>({
+  return useMutation<{ tempPassword: string; emailSkippedReason?: string }, Error, string>({
     mutationFn: (id) => apiClient.post(`/users/${id}/reset-password`).then((r) => r.data),
   });
 }

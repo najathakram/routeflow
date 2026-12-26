@@ -30,8 +30,10 @@ import {
   type VendorBill,
   type CreateVendorBillItem,
 } from "@/lib/api/vendor-bills";
-import { fmt, fmtCalendarDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { tenantTodayIso, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { roundMoney } from "@routeflow/pricing";
+import { newCreateKeys, savedTry, type CreateKeys } from "@/lib/create-key";
 
 // ─── Client-computed sections ───────────────────────────────────────────────
 // Neither `SupplierStatementsService` nor `statement-matcher.ts` (WP2, as
@@ -161,6 +163,8 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   const { toast } = useToast();
   const applyMutation = useApplyStatement(result.scanId ?? "");
   const createBill = useCreateVendorBill();
+  // W-3004: one key holder per statement line, never one for all.
+  const lineKeys = React.useRef(new Map<string, CreateKeys>());
 
   // 500 mirrors RecordSupplierPaymentModal's own ceiling — a single
   // supplier's open bills should never approach it.
@@ -321,12 +325,14 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   ]);
 
   const [createdFromLine, setCreatedFromLine] = React.useState<
-    Record<number, { billId: string; billNumber: string }>
+    Record<number, { billId: string; billNumber: string | null }>
   >({});
 
   const [impliedPaidArmed, setImpliedPaidArmed] = React.useState(false);
   const [impliedPaidConfirmOpen, setImpliedPaidConfirmOpen] = React.useState(false);
   const [notes, setNotes] = React.useState("");
+  // read once per draw, so a click after midnight saves the day the screen shows
+  const today = tenantTodayIso(useTenantTimeZone());
 
   const setRow = (idx: number, patch: Partial<RowState>) =>
     setRows((prev) => ({ ...prev, [idx]: { ...(prev[idx] ?? emptyRow()), ...patch } }));
@@ -463,7 +469,7 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
       toast({ title: "No supplier identified — can't create a bill", variant: "error" });
       return;
     }
-    const billDate = m.line.date ?? todayIso();
+    const billDate = m.line.date || today;
     const items: CreateVendorBillItem[] = [
       {
         description: m.line.refNumber ? `Statement line — ${m.line.refNumber}` : "Statement line",
@@ -471,8 +477,12 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
         unitCost: m.line.amount,
       },
     ];
+    const slot = `${result.scanId}:${idx}`;
+    const keys = lineKeys.current.get(slot) ?? newCreateKeys();
+    lineKeys.current.set(slot, keys);
     createBill.mutate(
       {
+        keys,
         supplierId: result.supplierId,
         billDate,
         // No terms to read off a statement line — same-day is the honest
@@ -496,10 +506,16 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
           toast({ title: `Bill ${bill.billNumber} created`, variant: "success" });
         },
         onError: (e: unknown) => {
+          const first = savedTry(e);
+          if (first?.link) {
+            // The line has its bill: link it, offer no second create.
+            const billId = first.link.href.split("/").pop() as string;
+            setCreatedFromLine((prev) => ({ ...prev, [idx]: { billId, billNumber: null } }));
+          }
           const err = e as { response?: { data?: { message?: string } }; message?: string };
           toast({
-            title: "Couldn't create the bill",
-            description: err?.response?.data?.message ?? err?.message,
+            title: first?.text ?? "Couldn't create the bill",
+            description: first ? undefined : (err?.response?.data?.message ?? err?.message),
             variant: "error",
           });
         },
@@ -799,17 +815,26 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
                       href={`/vendor-bills/${created.billId}`}
                       className="text-xs font-medium text-brand-600 hover:underline"
                     >
-                      Bill {created.billNumber} created →
+                      {created.billNumber
+                        ? `Bill ${created.billNumber} created →`
+                        : "Saved on the first try →"}
                     </Link>
                   ) : m.line.kind === "INVOICE" ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleCreateBillFromLine(idx, m)}
-                      loading={createBill.isPending}
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Create bill from line
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!m.line.date && result.supplierId && (
+                        <span className="text-xs text-navy/70">
+                          Bill date will be {fmtCalendarDate(today)}
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleCreateBillFromLine(idx, m)}
+                        loading={createBill.isPending}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Create bill from line
+                      </Button>
+                    </div>
                   ) : (
                     <span className="text-xs text-navy/40">Not an invoice — no local action</span>
                   )}

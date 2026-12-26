@@ -29,6 +29,19 @@ export async function onlinePaymentGroups(
   return new Set(rows.map((r) => r.paymentGroupId as string));
 }
 
+/** What a customer's settled CARD requests wrote: the payment groups, and the PaymentIntents a kept-whole advance refers to. */
+export async function settledCardMarksOf(
+  db: Pick<OnlineKindDb, "buyerPaymentRequest">,
+  customerId: string,
+): Promise<{ groupIds: string[]; paymentIds: string[] }> {
+  const rows = await db.buyerPaymentRequest.findMany({
+    where: { customerId, ...SETTLED_CARD },
+    select: { paymentGroupId: true, providerPaymentId: true },
+  });
+  const of = (k: "paymentGroupId" | "providerPaymentId") => rows.flatMap((r) => r[k] ?? []);
+  return { groupIds: of("paymentGroupId"), paymentIds: of("providerPaymentId") };
+}
+
 /** Which of these advances came from a settled CARD request. */
 export async function onlineAdvanceIds(
   db: OnlineKindDb,

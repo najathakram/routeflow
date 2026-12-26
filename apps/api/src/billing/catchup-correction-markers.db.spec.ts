@@ -87,6 +87,7 @@ describeDb("SA-733r11 correction markers (real Postgres)", () => {
       prisma as any,
       stripe as any,
       {
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: async () => ({
           planKey: "ENTERPRISE",
           monthly: 100,

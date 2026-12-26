@@ -450,7 +450,7 @@ describe("CrmConnectionService (T40-T44, T50, T53 + fix round)", () => {
     expect(prisma.crmHandoff.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ tenantId: "tenant-1", status: "NEEDS_REVIEW" }),
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 25,
         skip: 25,
       }),

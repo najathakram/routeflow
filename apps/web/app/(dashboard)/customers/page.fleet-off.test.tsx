@@ -7,6 +7,9 @@ import CustomersPage from "./page";
 let fleet = true;
 let search = "";
 const replace = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useFleetAccess: () => ({ fleet, loading: false }),

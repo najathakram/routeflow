@@ -76,13 +76,14 @@ describe("AuthService — password reset (RF-018)", () => {
 
   /** One fixture list drives both user lookups, honouring email, tenant, active/not-deleted, order, take. */
   const stubUsers = (rows: UserRow[]) => {
+    // the address compare itself (capitals, wildcards) is proven on Postgres: account-mail-reach.db.spec.ts
     const match = (where: Record<string, unknown> = {}) =>
       rows.filter(
         (r) =>
-          (where.email === undefined || r.email === where.email) &&
+          r.email === (where.email as { equals: string }).equals &&
           (where.tenantId === undefined || r.tenantId === where.tenantId) &&
           (r.deletedAt === undefined || r.deletedAt === null) &&
-          (r.status === undefined || r.status === "ACTIVE"),
+          (r.status ?? "ACTIVE") === where.status,
       );
     (prisma.user.findFirst as jest.Mock).mockImplementation(
       async (args: { where?: Record<string, unknown> } = {}) => match(args.where)[0] ?? null,
@@ -227,7 +228,7 @@ describe("AuthService — password reset (RF-018)", () => {
       expect(prisma.passwordResetToken.create).toHaveBeenCalledTimes(1);
       expect((prisma.user.findMany as jest.Mock).mock.calls[0]![0].where).toEqual(
         expect.objectContaining({
-          email: "alice@example.com",
+          email: { equals: "alice@example.com", mode: "insensitive" },
           deletedAt: null,
           status: "ACTIVE",
         }),
@@ -423,6 +424,11 @@ describe("AuthService — password reset (RF-018)", () => {
       (bcrypt.hash as jest.Mock).mockResolvedValue("$2b$10$newhash");
     });
 
+    const endedSessions = () =>
+      (prisma.$executeRaw as jest.Mock).mock.calls.some((c) =>
+        c[0][0].includes(`DELETE FROM "RefreshToken"`),
+      );
+
     it("updates password when token is valid, claiming the link with its own predicate", async () => {
       (prisma.passwordResetToken.findUnique as jest.Mock).mockResolvedValue(baseRecord);
 
@@ -436,8 +442,14 @@ describe("AuthService — password reset (RF-018)", () => {
       });
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: "user-1" },
-        data: { password: "$2b$10$newhash", forcePasswordChange: false },
+        data: {
+          password: "$2b$10$newhash",
+          forcePasswordChange: false,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
       });
+      expect(endedSessions()).toBe(true);
     });
 
     it("a lost claim (count 0) writes no password and no session delete", async () => {
@@ -448,7 +460,7 @@ describe("AuthService — password reset (RF-018)", () => {
         "Reset link is invalid or has already been used.",
       );
       expect(prisma.user.update).not.toHaveBeenCalled();
-      expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
+      expect(endedSessions()).toBe(false);
     });
 
     it("a non-active account is refused with the spent-link text, after the claim", async () => {
@@ -460,7 +472,7 @@ describe("AuthService — password reset (RF-018)", () => {
       );
       expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledTimes(1);
       expect(prisma.user.update).not.toHaveBeenCalled();
-      expect(prisma.refreshToken.deleteMany).not.toHaveBeenCalled();
+      expect(endedSessions()).toBe(false);
     });
 
     it("throws 400 when token is not found", async () => {

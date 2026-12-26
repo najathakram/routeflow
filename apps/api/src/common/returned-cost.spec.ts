@@ -9,8 +9,8 @@ describe("returned cost, the size of its reads", () => {
     const db = {
       creditNote: { findMany: async () => memos },
       return: {
-        findMany: async ({ where }: { where: { creditNoteId: { in: string[] } } }) => {
-          lists.push(where.creditNoteId.in.length);
+        findMany: async ({ where }: { where: { creditNoteId?: { in?: string[] } } }) => {
+          lists.push(where.creditNoteId?.in?.length ?? 0); // the cash refunds' read sends no list
           return [];
         },
       },

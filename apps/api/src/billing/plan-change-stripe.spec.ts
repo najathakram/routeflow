@@ -73,6 +73,14 @@ const PROD_PRISMA = {
   tenant: { findUnique: jest.fn(async () => ({ class: "PRODUCTION" })) },
 } as any;
 
+it("W-3027: a plan change drops the scheduled price's note, so it can't undo an amount set by hand later", async () => {
+  const stripe = fakeStripeSubscription([BASE]);
+  stripe.state.metadata = { scheduledPrice: "GROWTH:9900", other: "kept" };
+  await pushPlanChange({ stripe: stripe as any, logger, prisma: PROD_PRISMA }, args());
+  expect(stripe.amountOf("si_base")).toBe(24900);
+  expect(stripe.state.metadata).toEqual({ other: "kept" });
+});
+
 describe("pushPlanChange", () => {
   it("a scheduled downgrade pushes the downgraded price with proration_behavior none", async () => {
     const stripe = stripeWith();

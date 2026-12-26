@@ -150,7 +150,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
     const tenantId = await mkTenant("b");
     const keeper = await mkUser(tenantId, "keeper", UserStatus.ACTIVE);
     const pending = await mkUser(tenantId, "pending", UserStatus.INACTIVE);
-    await issueSignupLink(prisma, pending.id);
+    await issueSignupLink(prisma, pending.id, new Date(Date.now() - 3 * 60_000));
     expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const oldLink = lastLinkToken();
     expect(oldLink).not.toBe("");
@@ -174,18 +174,21 @@ describeDb("B448: the sign-up verification link on a real database", () => {
     );
   });
 
-  it("a pending sign-up alone in its business: resend rotates the row, the new link verifies once, the old one never", async () => {
+  it("a pending sign-up alone in its business: a resend adds a link, the earlier one still works, opening one ends both", async () => {
     const tenantId = await mkTenant("c");
     const pending = await mkUser(tenantId, "solo", UserStatus.INACTIVE);
-    await issueSignupLink(prisma, pending.id);
+    await issueSignupLink(prisma, pending.id, new Date(Date.now() - 3 * 60_000));
     expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const first = lastLinkToken();
+    await prisma.userEmailVerificationToken.updateMany({
+      where: { userId: pending.id },
+      data: { createdAt: new Date(Date.now() - 3 * 60_000) },
+    });
     expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const second = lastLinkToken();
-    expect(await liveRows(pending.id)).toBe(1);
+    expect(await liveRows(pending.id)).toBe(3);
 
-    await expect(auth.verifyEmailAndLogin(first)).rejects.toMatchObject({ status: 400 });
-    await expect(auth.verifyEmailAndLogin(second)).resolves.toHaveProperty("accessToken");
+    await expect(auth.verifyEmailAndLogin(first)).resolves.toHaveProperty("accessToken");
     expect((await prisma.user.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(
       UserStatus.ACTIVE,
     );
@@ -196,7 +199,7 @@ describeDb("B448: the sign-up verification link on a real database", () => {
   it("an expired live row is refused and activates nothing", async () => {
     const tenantId = await mkTenant("e");
     const pending = await mkUser(tenantId, "expired", UserStatus.INACTIVE);
-    await issueSignupLink(prisma, pending.id);
+    await issueSignupLink(prisma, pending.id, new Date(Date.now() - 3 * 60_000));
     expect(await tenants.sendVerificationAgain(pending.email)).toBe(true);
     const link = lastLinkToken();
     await prisma.userEmailVerificationToken.updateMany({

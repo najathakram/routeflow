@@ -234,6 +234,8 @@ const MODE_SITES: Record<string, string[]> = {
   "apps/api/src/orders/order-find-one.ts": ["discountModeOf(order)"], // SA-1160: findOne moved here verbatim
   "apps/api/src/orders/order-merge-fold.ts": ["discountModeOf(winner)", "discountModeOf(winner)"], // SA-1162: the merge pair moved here verbatim
   "apps/api/src/orders/order-totals.ts": ["discountModeOf(order)"],
+  // W-2801: the credit check's second total (the order without its kept loose pieces), on the ORDER's own mode (SA-1141 R3).
+  "apps/api/src/orders/unit-line-edit.ts": ["discountModeOf(order)"],
   // C-10: the mobile twin of web's seam below
   "apps/mobile/lib/discount-tax-base.ts": [
     "DISCOUNT_PRE_TAX_FROM",

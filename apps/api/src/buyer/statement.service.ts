@@ -10,7 +10,9 @@ import {
   splitConfirmed,
   sumConfirmed,
 } from "../invoices/payment-predicates";
-import { settledDateFilter } from "../invoices/settled-date-filter";
+import { settledInPeriodFilter } from "../invoices/settled-date-filter";
+import { collectedDayOf, tenantPeriod, tenantTodayDay } from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { loadAvailableCredit } from "../customers/available-credit";
 import { methodWords } from "../customers/account-statement-pdf-model";
 
@@ -71,6 +73,11 @@ export class StatementService {
       throw new BadRequestException("month must be formatted YYYY-MM");
     }
     const { from, to } = monthRange(month);
+    // W-3064: a payment's day is the business's day (collectedDayOf); invoice dates are plain days already.
+    const zone = await tenantTimeZone(this.prisma);
+    const lastDay = new Date(to.getTime() - 1).toISOString().slice(0, 10);
+    const collectedDate = (p: Parameters<typeof collectedDateOf>[0]) =>
+      new Date(`${collectedDayOf(collectedDateOf(p) as Date, zone)}T00:00:00.000Z`);
     const db = this.prisma.forTenant();
 
     const [customer, invoices, monthPayments, walletCredit] = await Promise.all([
@@ -109,7 +116,7 @@ export class StatementService {
           // check-payments PR-2b (M2): a payment lands in this month's
           // statement on its collected date (settledAt ?? paidAt), same
           // basis as getCashFlow/getSummary — never the raw paidAt alone.
-          ...settledDateFilter({ gte: from, lt: to }),
+          ...settledInPeriodFilter(tenantPeriod({ fromDay: `${month}-01`, toDay: lastDay }, zone)),
         },
         orderBy: { paidAt: "asc" },
         select: {
@@ -143,9 +150,7 @@ export class StatementService {
           .reduce((sum, inv) => {
             // check-payments PR-2b (M2): a payment has reduced the balance as
             // of its collected date (settledAt ?? paidAt), not its paidAt.
-            const paid = sumConfirmed(
-              inv.payments.filter((p) => (collectedDateOf(p) as Date) < boundary),
-            );
+            const paid = sumConfirmed(inv.payments.filter((p) => collectedDate(p) < boundary));
             return sum + roundMoney(Number(inv.total) - paid);
           }, 0),
       );
@@ -183,7 +188,7 @@ export class StatementService {
         amount: roundMoney(Number(inv.total)),
       })),
       ...paymentRows.map((p) => ({
-        date: (collectedDateOf(p) as Date).toISOString(),
+        date: collectedDate(p).toISOString(),
         type: "PAYMENT" as const,
         description: `Payment — ${methodWords(p.method)}${
           p.reference ? ` (${p.reference})` : ""
@@ -192,7 +197,7 @@ export class StatementService {
         amount: roundMoney(-Number(p.amount)),
       })),
       ...creditRows.map((p) => ({
-        date: (collectedDateOf(p) as Date).toISOString(),
+        date: collectedDate(p).toISOString(),
         type: "CREDIT" as const,
         description: `${p.method === "ADVANCE" ? "Advance applied" : "Credit applied"} to #${
           p.invoice.invoiceNumber
@@ -236,8 +241,9 @@ export class StatementService {
 
     const firstBucket = periodBucketOf(earliest.issueDate);
     const months: string[] = [];
-    let y = now.getUTCFullYear();
-    let m = now.getUTCMonth() + 1;
+    const today = tenantTodayDay(await tenantTimeZone(this.prisma), now);
+    let y = Number(today.slice(0, 4));
+    let m = Number(today.slice(5, 7));
     for (let i = 0; i < 12; i++) {
       const bucket = `${y}-${String(m).padStart(2, "0")}`;
       if (bucket < firstBucket) break;

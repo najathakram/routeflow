@@ -2,7 +2,9 @@ import * as React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { CounterSaleRequest, CounterSaleResponse } from "@routeflow/types";
 import { forgetCounterSale, rememberCounterSale } from "@/lib/counter-last-sale";
+import { buildCounterReceipt } from "@/lib/counter-receipt";
 import { CounterPaymentNotRecorded } from "./CounterPaymentNotRecorded";
+import { CounterReceiptView } from "./CounterReceiptView";
 
 /**
  * SA-837b item 3: the till's escape from a duplicate payment reference. The panel shows only for that cause, names the
@@ -108,5 +110,55 @@ describe("CounterPaymentNotRecorded", () => {
       <CounterPaymentNotRecorded receipt={receipt} onReceipt={jest.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("W-2977: Record anyway, answer not received", () => {
+  const http = (status: number) => Object.assign(new Error("x"), { response: { status } });
+  const UNSURE =
+    "We couldn't confirm the payment. Check the invoice, or press Record anyway again: it won't be recorded twice.";
+  const REFUSED = "The payment could not be recorded. Try again, or record it on the invoice.";
+  it.each([
+    ["no answer", new Error("Network Error"), UNSURE],
+    ["a 500", http(500), UNSURE],
+    ["a 408", http(408), UNSURE],
+    ["a refusal", http(400), REFUSED],
+  ])("%s", async (_n, error, sentence) => {
+    mutateAsync.mockRejectedValueOnce(error);
+    render(<CounterPaymentNotRecorded receipt={dup()} onReceipt={jest.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Record anyway" }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+
+  /** The receipt and the panel under one state, as the till mounts them. */
+  function Till() {
+    const [receipt, setReceipt] = React.useState<CounterSaleResponse>(dup());
+    const model = buildCounterReceipt({
+      receipt,
+      lines: [],
+      enteredTender: null,
+      profile: null,
+      now: new Date("2026-10-01T12:00:00.000Z"),
+    });
+    return (
+      <>
+        <CounterReceiptView model={model} />
+        <CounterPaymentNotRecorded receipt={receipt} onReceipt={setReceipt} />
+      </>
+    );
+  }
+  it.each([
+    ["no answer", new Error("Network Error"), UNSURE, "Sale recorded — payment not confirmed"],
+    ["a refusal", http(400), REFUSED, "Sale recorded — payment not recorded"],
+  ])("the receipt's title after %s", async (_n, error, sentence, title) => {
+    mutateAsync.mockRejectedValueOnce(error);
+    render(<Till />);
+    fireEvent.click(screen.getByRole("button", { name: "Record anyway" }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.getByTestId("counter-payment-not-recorded").querySelector("p")).toHaveTextContent(
+      title,
+    );
+    expect(screen.getByRole("link", { name: "Record payment" })).toBeInTheDocument();
+    expect(screen.getByText("Balance due")).toBeInTheDocument();
   });
 });

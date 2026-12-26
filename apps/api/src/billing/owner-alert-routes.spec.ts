@@ -38,6 +38,8 @@ const ALERTING = {
 /** Routes that move no plan: a hosted page, or a priced add-on on a card the owner never sees. */
 const EXEMPT: Record<string, string> = {
   createCheckout: "opens Stripe Checkout; the card is taken there and Stripe bills it",
+  finishCheckout:
+    "applies a checkout the account already paid at Stripe; its card is on file and Stripe bills it",
   createPortal: "opens the Stripe portal; an account with no Stripe customer cannot",
   enableAddon: "add-ons are priced through the plan's own billing path, with the add-on ledger",
   disableAddon: "add-ons are priced through the plan's own billing path, with the add-on ledger",

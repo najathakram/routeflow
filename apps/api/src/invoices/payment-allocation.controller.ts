@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Post,
+  Query,
   UseGuards,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
@@ -31,9 +32,12 @@ export class PaymentAllocationController {
     private readonly policies: PolicyService,
   ) {}
 
-  /** W-1474 R3: the business's payment methods and default, for the staff payment forms (advisory). */
+  /**
+   * W-1474 R3: the business's payment methods and default, for the staff payment forms (advisory). W-2957: with a
+   * `customerId`, also `lastMethod`, how that customer last paid.
+   */
   @Get("payments/methods")
-  methods(@CurrentUser() user: JwtPayload) {
+  methods(@CurrentUser() user: JwtPayload, @Query("customerId") customerId?: string) {
     if (!user?.tenantId) {
       throw new ForbiddenException({
         statusCode: 403,
@@ -41,7 +45,15 @@ export class PaymentAllocationController {
         message: "Payment methods are per business; no tenant context on this token.",
       });
     }
-    return readPaymentMethods(this.policies, user.tenantId);
+    // a repeated query key arrives as an array: only one plain id is looked up
+    const id = typeof customerId === "string" ? customerId : "";
+    return this.methodsFor(user.tenantId, id);
+  }
+
+  private async methodsFor(tenantId: string, customerId: string) {
+    const methods = await readPaymentMethods(this.policies, tenantId);
+    if (!customerId) return methods;
+    return { ...methods, lastMethod: await this.allocation.lastMethod(customerId) };
   }
 
   /** The plan for a payment over the customer's open invoices; writes nothing. */

@@ -270,6 +270,7 @@ export function IssuedEditReview({
           {chosen?.orderBackToPending && <p>Order #{orderNumber} goes back to Pending.</p>}
         </div>
       )}
+      {chosen?.notice && <p className="text-sm text-navy">{chosen.notice}</p>}
       {stale && (
         <div
           role="alert"

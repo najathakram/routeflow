@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { BillingEventsList } from "./BillingEventsList";
 
 // R-2 test 21 (SA-1297 W8): the list renders `label ?? type`, the ruled staff-refund row, and the empty line.
@@ -61,6 +61,19 @@ describe("test 21: the Billing events list", () => {
     render(<BillingEventsList tenantId="tenant-1" />);
     expect(await screen.findByText("No billing events yet.")).toBeInTheDocument();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  });
+
+  it("reads again with the business, and a failed re-read keeps the rows (W-2967)", async () => {
+    mockList.mockResolvedValueOnce([{ ...rows[1], label: "Plan changed" }]);
+    const { rerender } = render(<BillingEventsList tenantId="tenant-1" readAgainOn={1} />);
+    expect(await screen.findByText("Plan changed")).toBeInTheDocument();
+
+    mockList.mockRejectedValueOnce(new Error("down"));
+    await act(async () => {
+      rerender(<BillingEventsList tenantId="tenant-1" readAgainOn={2} />);
+    });
+    expect(mockList).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Plan changed")).toBeInTheDocument();
   });
 
   it("a failed read does not crash the tab and shows the empty line", async () => {

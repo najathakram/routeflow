@@ -3,7 +3,7 @@ name: architect-panel
 description: >-
   Architect panel for RouteFlow decisions: five seats with opposing incentives (Architect, Bug
   skeptic, User advocate, Business seat, Red team) score 2-4 options blind from one shared evidence
-  pack, cross-examine once, and a chair (Fable 5.2) rules with type-based weights, hard vetoes and an
+  pack, cross-examine once, and a chair (Opus) rules with type-based weights, hard vetoes and an
   owner-decision test. Output is one decision record with a filled Design Gate block, bundled
   same-file bug fixes, the failing tests and the builder brief. The Senior Architect runs every
   evaluation through it at some tier: Full only for items whose risk class is money, db, tenancy
@@ -22,11 +22,11 @@ implements, pushes, merges, flips or runs prod commands.
 
 ## 1. Tier (pick before spawning; the SA states it in the ruling)
 
-| Tier      | When                                                                                                                                                                                                     | Seats                                                                             | Chair           |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
-| **Full**  | Only an item whose risk class is **money** (money, units, ledger, stock, billing), **db** (schema, migrations, backfills), **tenancy** or **signin** (sign-in, auth, roles, sessions); or the owner asks | all 5                                                                             | Fable 5.2 @high |
-| **Quick** | Medium design questions, a PR read with a design question in it                                                                                                                                          | Architect, Bug skeptic, User advocate                                             | Opus @high      |
-| **Lens**  | Routine PR read against an existing ruling, sequencing, a LOW fix                                                                                                                                        | no subagents: the SA itself answers the 5 seat questions in section 3 in one pass | the SA          |
+| Tier      | When                                                                                                                                                                                                     | Seats                                                                             | Chair      |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------- |
+| **Full**  | Only an item whose risk class is **money** (money, units, ledger, stock, billing), **db** (schema, migrations, backfills), **tenancy** or **signin** (sign-in, auth, roles, sessions); or the owner asks | all 5                                                                             | Opus @high |
+| **Quick** | Medium design questions, a PR read with a design question in it                                                                                                                                          | Architect, Bug skeptic, User advocate                                             | Opus @high |
+| **Lens**  | Routine PR read against an existing ruling, sequencing, a LOW fix                                                                                                                                        | no subagents: the SA itself answers the 5 seat questions in section 3 in one pass | the SA     |
 
 Every evaluation runs at least **Lens**. Escalate a tier when any seat question has no
 confident answer, but an evaluation outside the four risk classes stops at **Quick** unless the
@@ -60,12 +60,12 @@ lane waits for a ruling.
   request goes to the lead, who either accepts the ruling or splits the item. Count runs per item in
   `PANEL-LOG.md` (section 7) before you start.
 
-Owner exception on record: Fable is used here as **chair only** (owner ask 2026-11-19, this skill
-only); every other role follows model-routing (Opus judges, Sonnet builds, Haiku mechanics).
+The chair is Opus (owner 2026-12-10: the Fable model is not used anywhere, this skill
+included); every other role follows model-routing (Opus judges, Sonnet builds, Haiku mechanics).
 
 ## 2. The run
 
-1. **Evidence pack** (Haiku 4.5 @low or Sonnet 5.5 @low; mechanics only). At a pinned sha write
+1. **Evidence pack** (Haiku @low or Sonnet @low; mechanics only). At a pinned sha write
    `<run>/pack.md`:
    - the problem in the owner's words;
    - the files involved, with line counts and size-ratchet status;

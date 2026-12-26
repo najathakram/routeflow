@@ -52,6 +52,16 @@ export function heldAuditMeta(
 export const STRIPE_CHECKOUT_ENTITY = "stripe_checkout_session";
 export const STRIPE_CHECKOUT_APPLIED_ACTION = "STRIPE_CHECKOUT_APPLIED";
 /**
+ * W-2917: everything after an APPLIED row is done too (activation, add-ons, price, coupon, catch-up claim). An APPLIED row
+ * whose meta holds `from` (the business's state when it was applied) and that has no FINISHED row broke off halfway: the
+ * job, the return and a late message carry on with it. A row without `from` is from before this and counts as finished.
+ */
+export const STRIPE_CHECKOUT_FINISHED_ACTION = "STRIPE_CHECKOUT_FINISHED";
+/** W-2917: staff were told, once per session, of a card payment the job leaves to them. Decides nothing for Stripe's message. */
+export const STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION = "STRIPE_CHECKOUT_LEFT_TO_STAFF";
+/** W-2917's release: staff or the business may have acted since on a payment lost before it, so the job only tells staff. */
+export const LOST_CHECKOUTS_SINCE_S = Date.parse("2026-12-24T02:00:00Z") / 1000;
+/**
  * SA-774 (card first, then active): a checkout LINKS a Stripe subscription to the tenant without activating it.
  * The LINKED marker (entityType `STRIPE_CHECKOUT_LINK`, entityId = the Stripe subscription id, meta carries the
  * session id and the pick) stays "link-pending" until the ACTIVATED marker (`STRIPE_CHECKOUT_APPLIED_ACTION`,
@@ -91,3 +101,9 @@ export const STRIPE_CHECKOUT_DUPLICATE_ACTION = "STRIPE_CHECKOUT_DUPLICATE";
 /** An automatic restore that failed or was abandoned: the plan change went ahead without it. */
 export const CONFIG_SNAPSHOT_RESTORE_FAILED_ACTION = "CONFIG_SNAPSHOT_RESTORE_FAILED";
 export const STRIPE_CHECKOUT_HOOK_FAILED_ACTION = "STRIPE_CHECKOUT_HOOK_FAILED";
+/** W-2917: ending a business's card payments (`end-card-billing.ts`). */
+export const CARD_BILLING_END_ENTITY = "card_billing_end";
+/** The open row: `entityId` = the released subscription id (null = only pay pages to close). */
+export const CARD_BILLING_STILL_TO_END_ACTION = "CARD_BILLING_STILL_TO_END";
+/** The resolution: `entityId` = the open row's own id. */
+export const CARD_BILLING_ENDED_ACTION = "CARD_BILLING_ENDED";

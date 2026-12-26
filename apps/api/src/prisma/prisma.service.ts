@@ -6,6 +6,7 @@ import { TenantContextService, type TenantContextKind } from "../tenant/tenant-c
 import { utcPoolConfig } from "../common/pg-session";
 import { CUSTOMER_IDENTITY_OMIT } from "../customers/customer-identity-fields";
 import { callPlace } from "../common/call-place";
+import { refuseAfterEnd } from "./finished-tx-guard";
 import {
   checkTenantNested,
   checkTenantRead,
@@ -205,7 +206,7 @@ export class PrismaService
   constructor(@Optional() private readonly tenantCtx?: TenantContextService) {
     // Row 361: the session time zone is pinned to UTC on every connection (common/pg-session.ts).
     const pool = new Pool(utcPoolConfig({ connectionString: process.env.DATABASE_URL }));
-    const adapter = new PrismaPg(pool);
+    const adapter = refuseAfterEnd(new PrismaPg(pool));
     // SA-1084: customer identity values leave every query unless a reader names them (customer-identity-fields.ts).
     super({ adapter, omit: CUSTOMER_IDENTITY_OMIT });
     this.pgPool = pool;

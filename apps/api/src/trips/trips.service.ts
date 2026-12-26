@@ -219,7 +219,7 @@ export class TripsService {
       this.prisma.order.findMany({
         where,
         include: { ...TRIP_ORDER_INCLUDE, _count: { select: { lineItems: true } } },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),

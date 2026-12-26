@@ -187,7 +187,7 @@ export function stockTx(base: Record<string, unknown>, stock: { v: number }) {
     ...base,
     $executeRaw: jest.fn(async (s: TemplateStringsArray) => {
       const text = s.join("?");
-      events.push(/FOR UPDATE/.test(text) ? "for-update" : "executeRaw");
+      events.push(/FOR (NO KEY )?UPDATE/.test(text) ? "for-update" : "executeRaw");
       if (/PolicyValue/.test(text)) events.push("policy-sql");
       return 0;
     }),

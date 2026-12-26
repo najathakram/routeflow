@@ -11,6 +11,9 @@ let mockSettings: Record<string, unknown> | Error = {};
 let mockPrefs: Record<string, string> | Error = {};
 const patch = jest.fn();
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn((url: string) => {

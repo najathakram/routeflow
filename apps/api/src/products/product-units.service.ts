@@ -27,6 +27,7 @@ import { CreateProductUnitDto, UpdateProductUnitDto } from "./dto/product-unit.d
 import { readFamilyPriceMode, recipeFamilyIdOf } from "./family-price";
 import { assertUnitPriceWritable } from "./product-units-price-guard";
 import { rematerializePack } from "./pack-rematerialize";
+import { unitPriceDiff, writePriceLines, type PriceChange } from "./price-audit";
 
 interface PackInfo {
   label: string;
@@ -137,8 +138,11 @@ export class ProductUnitsService {
     return this.locked(productId, async (tx) => {
       const created = await this.createInTransaction(tx, productId, dto, actorId);
       // W-930 slice 6: a priced level can anchor the pack, so the pack columns follow it (SA-795 h, R-1315).
-      if (isPriced(dto))
-        await this.rematerialize(tx, productId, await this.loadPack(tx, productId));
+      if (isPriced(dto)) {
+        const changes: PriceChange[] = [];
+        await this.rematerialize(tx, productId, await this.loadPack(tx, productId), changes);
+        await this.writeLine(tx, changes);
+      }
       return created;
     });
   }
@@ -261,7 +265,11 @@ export class ProductUnitsService {
         descendants.length > 0 ||
         dto.parentUnitId !== undefined ||
         dto.perParent !== undefined;
-      if (moved) await this.rematerialize(tx, productId, pack);
+      // W-2963: the unit's own prices, and the pack's if they move, on one line.
+      const units = unitPriceDiff(label, row, updated);
+      const changes: PriceChange[] = [{ productId, before: {}, after: {}, units }];
+      if (moved) await this.rematerialize(tx, productId, pack, changes);
+      await this.writeLine(tx, changes);
       return link ? withNotListed(updated, link) : updated;
     });
   }
@@ -278,6 +286,7 @@ export class ProductUnitsService {
         where: { id: unitId, productId },
         select: {
           id: true,
+          label: true,
           price: true,
           priceTier2: true,
           priceTier3: true,
@@ -294,7 +303,10 @@ export class ProductUnitsService {
       }
       await tx.productUnit.delete({ where: { id: unitId } });
       // W-930 slice 6: removing a priced level can move the pack's anchor.
-      if (isPriced(row)) await this.rematerialize(tx, productId, pack);
+      const units = unitPriceDiff(row.label, row, null);
+      const changes: PriceChange[] = [{ productId, before: {}, after: {}, units }];
+      if (isPriced(row)) await this.rematerialize(tx, productId, pack, changes);
+      await this.writeLine(tx, changes);
       return { deleted: true };
     });
   }
@@ -502,12 +514,22 @@ export class ProductUnitsService {
   }
 
   /** R-1315: the pack follows the ladder by `priceAuthority` of the subject `loadPack` built, in the request's mode. */
-  private async rematerialize(tx: any, productId: string, pack: PackInfo): Promise<boolean> {
+  private async rematerialize(
+    tx: any,
+    productId: string,
+    pack: PackInfo,
+    priceChanges: PriceChange[],
+  ): Promise<boolean> {
     return rematerializePack(tx, productId, {
       subject: pack.governed,
       mode: await this.priceMode(),
       tenantId: this.prisma.getTenantId() as string,
+      priceChanges,
     });
+  }
+
+  private async writeLine(tx: any, changes: PriceChange[]): Promise<void> {
+    await writePriceLines(tx, this.prisma.getTenantId() as string, changes);
   }
 
   private priceMode() {

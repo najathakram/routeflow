@@ -21,6 +21,9 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  *   - overall, the billed value <= the larger of the PO's two sums (so a mixed-cost
  *     PO can't have its cheap lines billed at its dear price).
  *
+ * A line also passes when its stored cost per piece is at or below a PO line's (W-3052: a 10.00 case on an order
+ * stored at 9.9996); the bill-wide cent then widens by that line's rounding only.
+ *
  * One bill per PO (`VendorBill.purchaseOrderId` is unique), so "remaining" is the
  * whole ordered quantity. Three-way match against goods receipts is deferred.
  * Tax is not compared here: the PO carries no tax to compare against.
@@ -156,6 +159,13 @@ export function findPoMatchViolations(
 
     const lines = poLines.get(line.productId)!;
     if (!lines.some((p) => lineWithinPoLine(p, qty, lineValue))) {
+      // W-3052: `unitCost` is the piece cost as the bill line is stored (4 dp), the figure the PO line holds.
+      const rated = lines.map((p) => D(p.unitCost)).filter((c) => D(line.unitCost).lte(c));
+      if (rated.length > 0) {
+        const rounding = lineValue.sub(qty.mul(Prisma.Decimal.max(...rated)));
+        tolerance = tolerance.add(Prisma.Decimal.max(0, rounding.sub(PO_LINE_TOLERANCE)));
+        continue;
+      }
       const allowedCost = Prisma.Decimal.max(...lines.map(bestPieceRate));
       violations.push({
         reason: "PRICE_EXCEEDS_PO",

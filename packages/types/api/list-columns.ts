@@ -4,7 +4,13 @@
 // it never changes a permission, a sum, a search, a sort or an export.
 
 /** Every list that has a column choice. The API keeps a runtime copy pinned equal by spec. */
-export const BUSINESS_LIST_IDS = ["vendorBills", "orders", "invoices"] as const;
+export const BUSINESS_LIST_IDS = [
+  "vendorBills",
+  "orders",
+  "invoices",
+  "customers",
+  "products",
+] as const;
 export type BusinessListId = (typeof BUSINESS_LIST_IDS)[number];
 
 export const LIST_COLUMNS_MAX_HIDDEN = 40;

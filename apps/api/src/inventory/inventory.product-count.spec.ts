@@ -322,7 +322,7 @@ describe("InventoryService reasons and countProduct (SA-828 / SA-804(3))", () =>
       const sql = exec.mock.calls.map((c) => (c[0] as string[]).join("?"));
       const order = (i: number) => exec.mock.invocationCallOrder[i];
       const shared = sql.findIndex((q) => q.includes("pg_advisory_xact_lock_shared"));
-      const stock = sql.findIndex((q) => q.includes("FOR UPDATE"));
+      const stock = sql.findIndex((q) => q.includes("FOR NO KEY UPDATE"));
       expect(shared).toBeGreaterThanOrEqual(0);
       expect(sql.some((q) => /pg_advisory_xact_lock\(/.test(q))).toBe(false); // never EXCLUSIVE
       expect(stock).toBeGreaterThan(shared);

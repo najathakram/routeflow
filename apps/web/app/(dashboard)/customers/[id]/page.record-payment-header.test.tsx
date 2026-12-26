@@ -76,7 +76,9 @@ describe("customers/[id] header Record payment (W-1474 R1)", () => {
     const row = await headerRow();
     fireEvent.click(within(row).getByRole("button", { name: /Record payment/ }));
     expect(await screen.findByRole("heading", { name: FORM_HEADING })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Profile" }).getAttribute("aria-selected")).toBe("true");
+    expect(
+      screen.getByRole("tab", { name: "Profile", hidden: true }).getAttribute("aria-selected"),
+    ).toBe("true");
   });
 
   it("an operator with Finance denied does not get the header button", async () => {

@@ -1,4 +1,4 @@
-import { isNsfLine, normalizeBoxesPieces } from "@routeflow/pricing";
+import { type HeldSplitLine, isNsfLine, normalizeBoxesPieces } from "@routeflow/pricing";
 import type { PriceType } from "@routeflow/types";
 import type { Invoice, UpdateInvoiceItem } from "@/lib/api/invoices";
 import type { StartedFrom } from "./EditLineAids";
@@ -17,6 +17,8 @@ export interface LineItemState {
   orderItemId?: string | null;
   /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
   unitLabel?: string;
+  /** W-2801: that line as stored: its loose pieces count while the count stays (`storedUnitSplit`). Never sent. */
+  storedLine?: HeldSplitLine;
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
    *  split not derivable). Shown read-only until the operator sets the pack. */
   locked?: boolean;

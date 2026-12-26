@@ -44,7 +44,13 @@ const SITES: Record<string, string[]> = {
   "manual_activation.price": [
     "billing/manual-activation-addons.ts#priceUnbilledAddonsOnActivation",
   ],
-  "lock.cancel_clear_item": ["billing/billing-cron.service.ts#applyScheduledCancellations"],
+  "lock.cancel_clear_item": [
+    "billing/billing-cron.service.ts#applyScheduledCancellations",
+    // W-2917: a person left card billing; the actor is that person, the items end with the subscription
+    "billing/subscription-mutation.service.ts#openTrialCardEndTx",
+    "platform-admin/platform-admin.service.ts#activateManualSubscription",
+    "platform-admin/platform-admin.service.ts#extendTrial",
+  ],
   // enable AND disable are named by the CALLER (platform-admin.controller, via PROFILE_APPLY_SOURCE); the one
   // literal in the service is the disable's record actor
   "profile.apply": ["billing/addon.service.ts#disableAddon"],

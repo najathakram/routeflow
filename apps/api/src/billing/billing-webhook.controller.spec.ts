@@ -92,6 +92,16 @@ describe("BillingWebhookController — signature vs handler failures", () => {
     expect(json).toHaveBeenCalledWith({ error: "Webhook signature verification failed" });
   });
 
+  it("W-2917: a missing Stripe key is a 503 (Stripe redelivers), never a 200 that loses the message", async () => {
+    const { controller, stripe, billing, res, req } = build();
+    stripe.isConfigured = false;
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(billing.handleWebhookEvent).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+  });
+
   it("a HANDLER failure is a 500 (Stripe redelivers), never the 'signature verification failed' 400", async () => {
     const { controller, res, json, req } = build({
       handle: async () => {

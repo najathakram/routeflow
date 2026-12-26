@@ -495,4 +495,117 @@ describe("PlatformPricingService", () => {
       expect(annual.product).toBe(monthly.product); // one product for both intervals
     });
   });
+
+  describe("resolveScheduledMove (W-2978)", () => {
+    const at = new Date("2027-02-01T23:00:00.000Z");
+    const armed = (over: Record<string, unknown> = {}) =>
+      prisma.tenant.findUnique.mockResolvedValue(
+        makeTenant({
+          subscription: {
+            planKey: "GROWTH",
+            priceOverrideMonthly: null,
+            priceOverrideAnnual: null,
+            downgradeToPlanKey: "STARTER",
+            downgradeEffectiveAt: at,
+            ...over,
+          },
+        }),
+      );
+    const growth = makeDefinition({ planKey: "GROWTH", name: "Growth", monthlyPrice: 249 });
+    const publish = (definitions: ReturnType<typeof makeDefinition>[]) => {
+      (catalog as any).getPublishedVersion = jest
+        .fn()
+        .mockResolvedValue(makeVersion(definitions, "ver-new"));
+    };
+    beforeEach(() => publish([makeDefinition({ monthlyPrice: 129 })]));
+
+    it("the target's price from the pinned list, and the date", async () => {
+      armed();
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition(), growth], "old"));
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toEqual({
+        planKey: "STARTER",
+        planName: "Starter",
+        monthly: 99,
+        annual: 990,
+        source: "catalog",
+        currency: "usd",
+        effectiveAt: at,
+      });
+    });
+
+    it("the published list when the pinned one lacks the target", async () => {
+      armed();
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([growth], "old"));
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        monthly: 129,
+      });
+    });
+
+    it("a special price is kept", async () => {
+      armed({ priceOverrideMonthly: 100, priceOverrideAnnual: 900 });
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition(), growth]));
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        planKey: "STARTER",
+        monthly: 100,
+        annual: 900,
+        source: "override",
+      });
+    });
+
+    it("a special price on a target with no list price", async () => {
+      armed({ downgradeToPlanKey: "ENTERPRISE", priceOverrideMonthly: 180 });
+      catalog.getVersionForTenant.mockResolvedValue(
+        makeVersion([makeDefinition({ planKey: "ENTERPRISE", monthlyPrice: null })]),
+      );
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        planKey: "ENTERPRISE",
+        monthly: 180,
+      });
+    });
+
+    it("reads the subscription's own list, not the business's", async () => {
+      armed({ planVersionId: "ver-sub" });
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition()]));
+      await service.resolveScheduledMove("tenant-1");
+      expect(catalog.getVersionForTenant).toHaveBeenCalledWith("ver-sub");
+    });
+
+    it('an outage is not "no price"', async () => {
+      armed();
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([growth], "old"));
+      (catalog as any).getPublishedVersion.mockRejectedValue(new Error("db down"));
+      await expect(service.resolveScheduledMove("tenant-1")).rejects.toThrow("db down");
+    });
+
+    it.each([
+      ["no target", { downgradeToPlanKey: null }],
+      ["no date", { downgradeEffectiveAt: null }],
+    ])("%s: null", async (_n, over) => {
+      armed(over);
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toBeNull();
+    });
+
+    it("a window before the date: null, and the target is never priced", async () => {
+      armed();
+      await expect(
+        service.resolveScheduledMove("tenant-1", new Date("2027-01-01T12:00:00.000Z")),
+      ).resolves.toBeNull();
+      expect(catalog.getVersionForTenant).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no price", [makeDefinition({ monthlyPrice: null })]],
+      ["in no list", [growth]],
+    ])("an unresolvable target (%s) is a BadRequest", async (_n, defs) => {
+      armed();
+      publish(defs);
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion(defs, "old"));
+
+      await expect(service.resolveScheduledMove("tenant-1")).rejects.toThrow(BadRequestException);
+    });
+  });
 });

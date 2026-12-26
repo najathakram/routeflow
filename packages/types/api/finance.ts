@@ -304,6 +304,15 @@ export interface PriorScanSummary {
   total: number | null;
 }
 
+/** W-3070: a bill posted from an earlier scan with the same items and total. A warning, never a refusal. */
+export interface SameLinesBill {
+  billId: string;
+  number: string;
+  date: string | null;
+  total: number;
+  supplierId: string | null;
+}
+
 export interface CheckVendorBillDuplicateDto {
   supplierId?: string;
   supplierInvoiceNumber?: string;

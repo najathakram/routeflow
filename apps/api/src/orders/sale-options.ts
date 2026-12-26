@@ -28,6 +28,8 @@ export interface SaleOptions {
   counterSale?: boolean;
   /** IF-1S.7 7b: create()'s `invoiceFirstDraft` (the draft wrapper only). */
   invoiceFirstDraft?: boolean;
+  /** W-2860: an invoice-led plain sale; when it ends up delivered later its order takes the same origin mark. */
+  markDeliverLater?: true;
   suppressInvoiceNotify?: boolean;
   priceEditAllowed?: boolean;
   onReplay?: (order: ReplayedOrder, cart?: ReplayedCart) => void;
@@ -125,12 +127,16 @@ export function saleCreateOptions(
   sale: SaleOptions,
   idempotencyKey: string | undefined,
   markReplay: () => void,
+  deliveredNow?: boolean,
 ): CreateOrderOptions {
   return {
     skipAutoMerge: true,
     ...(sale.fulfillPath ? { fulfillPath: sale.fulfillPath } : {}),
     ...(sale.counterSale ? { counterSale: true } : {}),
     ...(sale.invoiceFirstDraft ? { invoiceFirstDraft: true as const } : {}),
+    ...(sale.markDeliverLater && deliveredNow === false
+      ? { invoiceFirstDraft: true as const, deliverLater: true as const }
+      : {}),
     ...(sale.priceEditAllowed !== undefined ? { priceEditAllowed: sale.priceEditAllowed } : {}),
     ...(sale.beforeWrite ? { beforeWrite: sale.beforeWrite } : {}),
     ...(sale.sourceLines ? { sourceLines: sale.sourceLines } : {}),

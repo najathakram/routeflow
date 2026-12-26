@@ -1,3 +1,5 @@
+import * as React from "react";
+import { useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   RECORD_ANYWAY_LABEL,
@@ -24,6 +26,7 @@ export const isRecordPaymentLocalRefusal = (err: unknown): boolean =>
   isDayClosedRefusal(err) || isDuplicatePaymentRef(err);
 
 type ToastFn = (t: {
+  id?: string;
   title: string;
   description?: string;
   variant?: "error" | "warning";
@@ -67,4 +70,21 @@ export function toastDuplicatePaymentRef(
     ...(canRecordAnyway(role) ? { action: { label: RECORD_ANYWAY_LABEL, onClick: resend } } : {}),
   });
   return true;
+}
+
+/**
+ * W-2931 / W-2937: one message per `key` (the customer; on an edit, the payment). `key` set = that form is open: opening
+ * it takes the key's old message away, and `drop` (call it as a save starts) does too, so an old button never records or
+ * overwrites after a newer attempt. Another key's message stays.
+ */
+export function useDuplicatePaymentWarning(key: string | null | undefined) {
+  const { toast, dismiss } = useToast();
+  const id = key ? `duplicate-payment:${key}` : undefined;
+  const drop = React.useCallback(() => {
+    if (id) dismiss?.(id);
+  }, [dismiss, id]);
+  React.useEffect(drop, [drop]);
+  const warn = (err: unknown, role: string | null | undefined, resend: () => void) =>
+    toastDuplicatePaymentRef(err, (t) => toast({ ...t, id }), role, resend);
+  return { drop, warn };
 }

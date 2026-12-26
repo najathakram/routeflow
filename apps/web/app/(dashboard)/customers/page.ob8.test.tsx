@@ -28,6 +28,9 @@ let mockFilters: Record<string, unknown> = {
 };
 
 // the statement sheet's own read (L6): it answers "couldn't load" here, which is all this file needs of it
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn().mockRejectedValue(new Error("no network in this test")),

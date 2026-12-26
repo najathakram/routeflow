@@ -14,6 +14,8 @@ let mockDenied: string[] = [];
 let mockInvoiceFirst = false;
 let mockOrderStatus = "CONFIRMED";
 let mockPaid = "0.00";
+let mockCounterSale = false;
+const mockVoid = jest.fn();
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceFirstBusiness: () => mockInvoiceFirst,
   useInvoiceLedSwitch: () => mockInvoiceFirst,
@@ -58,6 +60,7 @@ jest.mock("@/lib/api/invoices", () => {
   return {
     ...actual,
     ...hooks,
+    useVoidInvoice: () => ({ mutate: mockVoid, isPending: false }),
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -72,7 +75,7 @@ jest.mock("@/lib/api/invoices", () => {
         items: [],
         payments: [],
         orderId: "o1",
-        order: { status: mockOrderStatus },
+        order: { status: mockOrderStatus, counterSale: mockCounterSale },
         voidSaleOffered: mockOffered,
       },
       isLoading: false,
@@ -110,6 +113,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockInvoiceFirst = false;
     mockOrderStatus = "CONFIRMED";
     mockPaid = "0.00";
+    mockCounterSale = false;
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -143,7 +147,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
   it.each([
     [true, "DELIVERED", false],
     [true, "CONFIRMED", true],
-    [false, "DELIVERED", true],
+    [false, "DELIVERED", false],
   ])(
     "W-2588: invoice-first %s, order %s: plain Void invoice offered %s",
     async (first, status, offered) => {
@@ -168,6 +172,54 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     renderWithProviders(<InvoiceDetailPage />);
     await openMenu();
     expect(await screen.findByText("Void invoice")).toBeInTheDocument();
+  });
+
+  // The server takes the plain Void wherever it doesn't take Void sale (invoice-sale-void-guard.db.spec.ts), so it stays.
+  it.each([
+    ["the setting off, or two live invoices", "SENT", false],
+    ["part paid, not offered", "PARTIAL", false],
+    ["the offer not read yet", "SENT", undefined],
+  ])(
+    "W-2857: a delivered sale keeps Void invoice, and it works: %s",
+    async (_n, status, offered) => {
+      mockStatus = status;
+      mockOrderStatus = "DELIVERED";
+      mockOffered = offered;
+      renderWithProviders(<InvoiceDetailPage />);
+      await openMenu();
+      expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByText("Void invoice"));
+      const box = await screen.findByRole("dialog", { name: "Void invoice?" });
+      fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Wrong customer" } });
+      fireEvent.click(within(box).getByRole("button", { name: "Void invoice" }));
+      expect(mockVoid.mock.calls[0][0]).toEqual({ id: "inv-1", reason: "Wrong customer" });
+    },
+  );
+
+  it.each([
+    ["Finance", ["FINANCE"], false],
+    ["voiding a till sale", ["COUNTER"], true],
+  ])(
+    "W-2857: a person without the right for %s sees no Void sale, so Void invoice stays",
+    async (_n, denied, till) => {
+      mockOrderStatus = "DELIVERED";
+      mockDenied = denied;
+      mockCounterSale = till;
+      renderWithProviders(<InvoiceDetailPage />);
+      await openMenu();
+      expect(await screen.findByText("Void invoice")).toBeInTheDocument();
+      expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+    },
+  );
+
+  it("a business that starts with invoices: a person without the right for Void sale sees neither, both are refused", async () => {
+    mockInvoiceFirst = true;
+    mockOrderStatus = "DELIVERED";
+    mockDenied = ["FINANCE"];
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMenu();
+    expect(screen.queryByText("Void invoice")).not.toBeInTheDocument();
+    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
   });
 
   it("W-2588: a paid sale the server offers has Void sale, what the Change customer notice points at", async () => {

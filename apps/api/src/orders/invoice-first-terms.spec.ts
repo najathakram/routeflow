@@ -177,3 +177,22 @@ describe("restampPatch", () => {
     ).toBeNull();
   });
 });
+
+/** W-2860: a sale saved to deliver later keeps a typed due date even beside a readable label; a saved draft is unchanged. */
+describe("a due date that is not the invoice date plus the label's days", () => {
+  const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
+  const row = { issueDate: day("2026-12-18"), paymentTermsLabel: "Net 30" };
+  it.each([
+    ["typed, deliver later", "2027-03-15", true, "2027-03-15"],
+    ["worked out, deliver later", "2027-01-17", true, "2027-01-21"],
+    ["typed, saved draft", "2027-03-15", false, "2027-01-21"],
+  ])("%s", (_name, due, deliverLater, want) => {
+    const own = { ...row, dueDate: day(due) };
+    const on = day("2026-12-22");
+    expect(draftTermsOverrides([own], on, deliverLater)).toEqual({
+      paymentTermsLabel: "Net 30",
+      dueDate: want,
+    });
+    expect(restampPatch({ ...own, status: "DRAFT" }, on, deliverLater)?.dueDate).toBe(want);
+  });
+});

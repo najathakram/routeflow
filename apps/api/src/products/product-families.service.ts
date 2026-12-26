@@ -17,6 +17,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
+import { priceActor, writePriceLines, type PriceChange } from "./price-audit";
 import {
   codeTakenBy,
   familyGridConflicts,
@@ -736,10 +737,11 @@ export class ProductFamiliesService {
               ])
             : [],
         );
+        const priceChanges: PriceChange[] = [];
         for (const u of update) {
           const ladder = ladders.get(u.id);
           // eslint-disable-next-line no-await-in-loop
-          await tx.product.update({
+          const written = await tx.product.update({
             where: { id: u.id },
             data: {
               ...this.variantPatch(u, oldPrices.get(u.id)),
@@ -753,6 +755,8 @@ export class ProductFamiliesService {
                 : {}),
             },
           });
+          const old = oldPrices.get(u.id);
+          if (old) priceChanges.push({ productId: u.id, before: old, after: written ?? {} });
           if (u.standardCost !== undefined) {
             // eslint-disable-next-line no-await-in-loop -- one row per variant whose cost moved (4 dp), same tx
             await writeCostChanged(tx, {
@@ -823,6 +827,9 @@ export class ProductFamiliesService {
             unitsPerBox: v.unitsPerBox ?? null,
           });
         }
+        await writePriceLines(tx, tenantId, priceChanges, {
+          actor: priceActor(actorId, opts?.impersonatedBy),
+        });
         return { added, updated: update.map((u) => u.id), deactivated: deactivate };
       });
 

@@ -19,7 +19,8 @@ const signed = (n: number, fmt: (v: number) => string) =>
  *
  * Tolerance: a row whose value variance is within the helper's one-cent tolerance (`valueWithinCent`, owned by
  * `reconcilePoLines` in @routeflow/pricing) shows no value variance, so hidden 1-cent rows may not sum to the
- * Totals variance, which is the raw server total. The web never recomputes either rule.
+ * Totals variance, which is the raw server total (not coloured when the
+ * server says it is only rounding, `roundingOnly`). The web never recomputes either rule.
  */
 export function PoReconciliation({
   poId,
@@ -131,7 +132,7 @@ export function PoReconciliation({
               ))}
               <td />
               <td
-                className={`px-3 py-2 text-right ${totals.variance > 0 ? "text-danger" : totals.variance < 0 ? "text-warning" : ""}`}
+                className={`px-3 py-2 text-right ${totals.roundingOnly ? "" : totals.variance > 0 ? "text-danger" : totals.variance < 0 ? "text-warning" : ""}`}
               >
                 {signed(totals.variance, formatMoney)}
               </td>

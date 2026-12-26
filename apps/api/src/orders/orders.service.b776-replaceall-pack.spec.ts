@@ -54,7 +54,7 @@ describe("OrdersService.updateOrderItems replaceAll — SA-124g/h R1's ONE guard
     h = await buildOrdersService();
   });
 
-  it("gate (c): a payload item carrying its own 12-pack against a live-repacked-to-6 product refuses — nothing written", async () => {
+  it("gate (c): a payload item carrying a pack that is neither the live 6 nor its line's own 12 refuses — nothing written", async () => {
     h.prisma.product.findMany.mockResolvedValue([
       {
         id: "prod-repack",
@@ -77,10 +77,10 @@ describe("OrdersService.updateOrderItems replaceAll — SA-124g/h R1's ONE guard
           items: [
             {
               productId: "prod-repack",
-              qty: 12,
+              qty: 24,
               boxes: 1,
               pieces: 0,
-              unitsPerBox: 12,
+              unitsPerBox: 24,
               unitPrice: 36,
             },
           ],
@@ -93,11 +93,49 @@ describe("OrdersService.updateOrderItems replaceAll — SA-124g/h R1's ONE guard
     expect(err.response ?? err).toMatchObject(
       expect.objectContaining({
         code: "MERGE_PACK_MISMATCH",
-        existingPacks: [12],
+        existingPacks: [24],
         incomingPack: 6,
       }),
     );
     expect(h.prisma.orderItem.create).not.toHaveBeenCalled();
+  });
+
+  it("gate (c), W-3100: the line re-listed at the 12-pack it was sold in is saved in that pack at its price", async () => {
+    h.prisma.product.findMany.mockResolvedValue([
+      {
+        id: "prod-repack",
+        name: "Widget",
+        unitsPerBox: 6,
+        pricePerUnit: 6,
+        trackedCategoryId: null,
+      },
+    ]);
+    h.prisma.order.findUnique.mockResolvedValue({
+      ...MOCK_ORDER,
+      lineItems: [line({ id: "li-12" })],
+    });
+
+    await h.service.updateOrderItems(
+      "ord-1",
+      {
+        replaceAll: true,
+        items: [
+          {
+            productId: "prod-repack",
+            qty: 12,
+            boxes: 1,
+            pieces: 0,
+            unitsPerBox: 12,
+            unitPrice: 36,
+          },
+        ],
+      } as never,
+      operatorPayload as never,
+    );
+
+    expect(h.prisma.orderItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ qty: 12, boxes: 1, unitsPerBox: 12, subtotal: 36 }),
+    });
   });
 
   it("gate (e): a normal same-pack replace-all (payload pack matches live pack) is unchanged from master — no refusal", async () => {

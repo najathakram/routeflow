@@ -197,6 +197,10 @@ export const CATALOG_READS: Readonly<Record<string, string>> = {
     "TARGET: the recommended plan's price",
   "platform-admin/platform-admin.service.ts#resolvePublishedPlan.getPublishedVersion":
     "TARGET: the published plan an admin move lands on (every pin writer pairs it with pinPlanVersionTx)",
+  "platform-admin/platform-admin.service.ts#resolveKeptPlan.getVersionForTenant":
+    "PIN: W-2967, a payment with no plan stays on the business's own list (resolvePlanVersionId)",
+  "platform-admin/platform-admin.service.ts#resolveKeptPlan.getPublishedVersion":
+    "LIST: W-2967, only the add-on SKUs its own list predates (SA-815e)",
   "platform-admin/platform-admin.service.ts#resolveCatalogPlan.getPublishedVersion":
     "TARGET: the published plan whose catalog price an admin edit changes (the PATCH and the R24 price-impact read share it)",
 };
@@ -251,6 +255,7 @@ describe("SA-815a P3 - the named sites read through the resolver", () => {
         "billing/addon.service.ts#inclusionContextOf",
         "billing/addon.service.ts#uncompAddon",
         "billing/billing-cron.service.ts#applyScheduledDowngrades",
+        "billing/platform-pricing.service.ts#resolveScheduledMove",
         "billing/subscription-mutation.service.ts#addonPricingCatalog",
         "billing/subscription-mutation.service.ts#downgradeNoticeDetails",
         "billing/subscription-mutation.service.ts#inclusionCatalog",

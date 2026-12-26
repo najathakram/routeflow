@@ -1,4 +1,5 @@
 import { billLineUnit, derivedCaseCost, linePack, normalizeBoxesPieces } from "@routeflow/pricing";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { fmtPdfDate } from "../common/pdf-date";
 import { fmtPdfMoney } from "../common/pdf-money";
 import { productDisplayName } from "../products/product-display-name";
@@ -134,11 +135,11 @@ function row(item: PoPdfSource["items"][number]): PoPdfRow {
   };
 }
 
-export function buildPurchaseOrderPdfModel(po: PoPdfSource): PoPdfModel {
+export function buildPurchaseOrderPdfModel(po: PoPdfSource, timeZone?: string | null): PoPdfModel {
   return {
     title: `Purchase order ${po.poNumber}`,
     poNumber: po.poNumber,
-    dateLabel: fmtPdfDate(po.createdAt),
+    dateLabel: fmtPdfDate(startOfCalendarDay(po.createdAt, timeZone)),
     expectedLabel: po.expectedDate ? fmtPdfDate(po.expectedDate) : null,
     supplierLines: supplierLines(po.supplier),
     notes: clean(po.notes),

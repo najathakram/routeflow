@@ -60,6 +60,20 @@ describe("LoginPage (operator)", () => {
 
   // B891: the Enter-in-username handler focuses getElementById("password"); the field's id is
   // explicit, so the useId default can never break it.
+  it("fills in the Workspace ID the link names, over the one remembered here (W-2916)", async () => {
+    window.localStorage.setItem("rf-last-workspace", "acme-old");
+    window.history.replaceState(null, "", "/login?workspace=acme");
+    renderWithProviders(<LoginPage />);
+    await waitFor(() => expect(screen.getByLabelText(/workspace id/i)).toHaveValue("acme"));
+  });
+
+  it("fills in the Workspace ID an Ask to Pay mail carries inside the page to return to (W-2917)", async () => {
+    const back = encodeURIComponent("/settings/billing?workspace=acme");
+    window.history.replaceState(null, "", `/login?redirect=${back}`);
+    renderWithProviders(<LoginPage />);
+    await waitFor(() => expect(screen.getByLabelText(/workspace id/i)).toHaveValue("acme"));
+  });
+
   it("the password field is findable by its explicit id, and its label targets it", () => {
     renderWithProviders(<LoginPage />);
     const byId = document.getElementById("password");
@@ -330,8 +344,8 @@ describe("LoginPage — Workspace ID (W2 B3)", () => {
   it("labels the field Workspace ID and says where to find it", () => {
     renderWithProviders(<LoginPage />);
     const field = screen.getByLabelText("Workspace ID");
-    expect(screen.getByText("It’s in your sign-up email.")).toBeInTheDocument();
-    expect(field).toHaveAccessibleDescription("It’s in your sign-up email.");
+    expect(screen.getByText("It’s in the email we sent you.")).toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription("It’s in the email we sent you.");
   });
 
   it("starts empty on a device that has signed in to nothing", () => {

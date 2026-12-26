@@ -12,8 +12,8 @@
 > reviews and implements HIGH-risk tasks, Sonnet reviews and implements routine ones, Opus is kept only
 > as `CFG.fallbackModel` for a Fable refusal. See `## 2026-09-12 — task-loop rebuild` below.
 
-Downstream the engine fixes the rest: **Sonnet** authors tests, implementation and mechanical fixes; **Opus 5.5**
-(`claude-opus-5-5`) runs the review lenses, refuters, red-gate audit, UI verification, mutation probes, judgment fixes
+Downstream the engine fixes the rest: **Sonnet** authors tests, implementation and mechanical fixes; **Opus**
+(`opus`) runs the review lenses, refuters, red-gate audit, UI verification, mutation probes, judgment fixes
 and the re-check; **Haiku** at `effort: 'low'` runs the baseline gate, manifest, grounding, gates, red-run and
 checksums. **Fable helps the Opus review at exactly two built-in points** (`CFG.tieBreakModel` /
 `CFG.finalPassModel`), scope-limited so the strongest model reads the least text that still carries the risk: a

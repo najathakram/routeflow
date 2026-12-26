@@ -886,7 +886,7 @@ export class ReturnsService {
           customer: { select: { id: true, businessName: true } },
           items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),

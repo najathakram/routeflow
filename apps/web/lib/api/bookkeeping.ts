@@ -3,6 +3,7 @@ import { apiClient } from "../api-client";
 import type { AnyPaymentMethod } from "../payment-methods";
 import { isDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { roundMoney } from "@routeflow/pricing";
 
 export interface Transaction {
   id: string;
@@ -15,10 +16,19 @@ export interface Transaction {
   status: "UNPAID" | "PARTIAL" | "PAID";
   totalOwed: number;
   totalPaid: number;
+  /** Credit-note and advance applications: `totalPaid` is cash only (B421). */
+  creditApplied?: number;
+  advanceApplied?: number;
   dueDate?: string;
   paidAt?: string;
   createdAt: string;
   payments?: Payment[];
+}
+
+/** What is still owed, the invoice page's figure: total less cash, credit and advance, never below 0. */
+export function owedOn(tx: Transaction): number {
+  const settled = tx.totalPaid + (tx.creditApplied ?? 0) + (tx.advanceApplied ?? 0);
+  return Math.max(0, roundMoney(tx.totalOwed - settled));
 }
 
 export interface Payment {

@@ -115,6 +115,10 @@ describe("BillingModule wiring: the @Optional collaborators are really provided"
       expect((moduleRef.get(BillingCronService, { strict: false }) as any).mutations).toBe(
         mutations,
       );
+      // W-2917 P3: absent, every "Your trial ends" mail would ask for a plan and never offer the card step
+      expect((moduleRef.get(BillingCronService, { strict: false }) as any).subscription).toBe(
+        moduleRef.get(SubscriptionService, { strict: false }),
+      );
       expect(Reflect.getMetadata("exports", BillingModule)).toContain(SubscriptionMutationService);
     } finally {
       await moduleRef.close();

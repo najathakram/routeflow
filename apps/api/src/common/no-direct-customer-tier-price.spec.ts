@@ -89,6 +89,11 @@ const ALLOW: Record<string, Entry> = {
     showsList: true,
   },
   // ── api: chains and maps that remain (none prices a customer line; proofs named in units-prices-v2-readers.spec)
+  "apps/api/src/products/price-audit.ts": {
+    counts: { getTierPrice: 1, chain: 1 },
+    why: "W-2963 History line: the list price a tier gave and gives; charges and shows no cart price",
+    showsList: true,
+  },
   "apps/api/src/customers/customers.service.ts": {
     counts: { chain: 1 },
     why: "a write of the customer's own tier field",

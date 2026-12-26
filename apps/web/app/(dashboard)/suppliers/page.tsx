@@ -30,6 +30,7 @@ import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { useSavedView } from "@/components/list-kit/useSavedView";
 import { PREF } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { shortNameList } from "@/lib/short-name-list";
 import {
   useSuppliers,
   useCreateSupplier,
@@ -781,19 +782,37 @@ export default function SuppliersPage() {
     setIsDeleting(true);
     try {
       const ids = Array.from(selected);
-      const results = await Promise.allSettled(ids.map((id) => deleteSupplier.mutateAsync(id)));
-      const failed = ids.filter((_, i) => results[i].status === "rejected");
-      if (failed.length === 0) {
-        toast({
-          title: `${ids.length} supplier${ids.length !== 1 ? "s" : ""} deleted`,
-          variant: "success",
+      // A 404 is gone from this list: deleted earlier, or another business's. The words fit both.
+      let gone = 0;
+      const remove = (id: string) =>
+        deleteSupplier.mutateAsync(id).catch((e) => {
+          if (e?.response?.status !== 404) throw e;
+          gone++;
         });
+      const results = await Promise.allSettled(ids.map(remove));
+      const failed = ids.filter((_, i) => results[i].status === "rejected");
+      const deleted = ids.length - failed.length - gone;
+      const note = gone ? `${gone} ${gone === 1 ? "is" : "are"} no longer in your list.` : "";
+      if (failed.length === 0) {
+        const all = `${ids.length} supplier${ids.length !== 1 ? "s" : ""}`;
+        if (!gone) toast({ title: `${all} deleted`, variant: "success" });
+        else if (deleted)
+          toast({ title: `Deleted ${deleted} of ${ids.length}`, description: note });
+        else toast({ title: `${all} ${gone === 1 ? "is" : "are"} no longer in your list` });
         exitSelectMode();
       } else {
-        const names = failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id).join(", ");
+        // A supplier no longer listed (a search after selecting) is counted, never shown by id.
+        const known = failed.flatMap((id) => suppliers.find((s) => s.id === id)?.name || []);
+        const names = known.length ? `: ${shortNameList(known, failed.length - known.length)}` : "";
+        // Said only when the server refused every one; a lost connection or a 5xx may have deleted.
+        const lost = results.some((r: any) => r.reason && !(r.reason.response?.status < 500));
+        const none = results.every(
+          (r) => r.status === "rejected" && r.reason?.response?.status < 500,
+        );
+        const why = `${failed.length} couldn't be deleted${names}${lost ? ". Refresh to check." : none ? ". Nothing was deleted." : ""}`;
         toast({
-          title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
-          description: `${failed.length} couldn't be deleted: ${names}`,
+          title: `Deleted ${deleted} of ${ids.length}`,
+          description: note ? `${why.replace(/\.?$/, ".")} ${note}` : why,
           variant: "error",
         });
         setSelected(new Set(failed)); // a retry confirms the right count
@@ -864,7 +883,8 @@ export default function SuppliersPage() {
       toast({ title: "Supplier deleted", variant: "success" });
     } catch (err: any) {
       const msg = err?.response?.data?.message ?? "Failed to delete supplier";
-      toast({ title: "Cannot delete supplier", description: msg, variant: "error" });
+      const text = err?.response?.status < 500 ? msg : msg.replace(/\.?$/, ". Refresh to check.");
+      toast({ title: "Cannot delete supplier", description: text, variant: "error" });
     }
   };
 

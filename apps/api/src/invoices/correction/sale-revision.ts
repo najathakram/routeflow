@@ -235,3 +235,14 @@ export interface SaleEditPort {
     actor?: object,
   ): Promise<import("./invoice-line-to-order-edit").SalePreview | null>;
 }
+
+/** W-2860: void-sale.ts's InvoiceSaleVoider, attached to InvoicesService as the sale editor is. */
+export interface UnissuedSaleVoider {
+  /** `null`: not a sale of this kind, void it as ever; `plainVoid` is that void, run in the sale's own turn. */
+  voidUnissued(
+    inv: { id: string; orderId?: string | null },
+    reason: string | undefined,
+    user: object,
+    plainVoid: () => Promise<any>,
+  ): Promise<any>;
+}

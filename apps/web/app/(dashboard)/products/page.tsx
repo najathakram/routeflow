@@ -98,6 +98,10 @@ import { BulkDeleteSkipReport, type SkippedProduct } from "@/components/BulkDele
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ProductsExportButton } from "./_components/ProductsExportButton";
 import { ProductNameLink } from "./_components/ProductNameLink";
+import { PRODUCT_COLUMNS } from "./_components/product-columns";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { RestrictMenu } from "@/components/restrictions/RestrictMenu";
 import { SelectAllMatching } from "@/components/restrictions/SelectAllMatching";
 import { OFF_PAGE_HINT, OFF_PAGE_HINT_ID } from "@/lib/rule-chooser";
@@ -202,6 +206,7 @@ function ProductCard({
   selectionMode,
   onAddVariant,
   sectionNameById,
+  show,
 }: {
   product: ApiProduct;
   onClick: () => void;
@@ -210,6 +215,7 @@ function ProductCard({
   selectionMode: boolean;
   onAddVariant?: (parentId: string) => void;
   sectionNameById: Map<string, string>;
+  show: (id: string) => boolean;
 }) {
   const status = getProductStatus(product);
   const trackedTypeTitle = product.trackedCategoryId
@@ -271,7 +277,9 @@ function ProductCard({
       {/* Info */}
       <div className="flex flex-1 flex-col gap-2 p-3" onClick={selectionMode ? undefined : onClick}>
         <div>
-          <p className="font-mono text-[11px] text-navy/70">{product.sku || "No SKU"}</p>
+          {show("sku") && (
+            <p className="font-mono text-[11px] text-navy/70">{product.sku || "No SKU"}</p>
+          )}
           <p
             className="mt-0.5 text-sm font-semibold leading-snug text-navy line-clamp-2"
             title={displayProductName(product)}
@@ -281,29 +289,37 @@ function ProductCard({
             {selectionMode ? (
               displayProductName(product)
             ) : (
-              <ProductNameLink id={product.id} stretched srNote={trackedTypeTitle}>
+              <ProductNameLink
+                id={product.id}
+                stretched
+                srNote={show("section") ? trackedTypeTitle : undefined}
+              >
                 {displayProductName(product)}
               </ProductNameLink>
             )}
           </p>
         </div>
         <div className="mt-auto flex items-end justify-between gap-1">
-          <p className="font-mono tabular-nums text-base font-bold text-navy">
-            ${parseFloat(String(product.pricePerUnit)).toFixed(2)}
-            <span className="ml-1 font-sans text-xs font-normal text-navy/70">
-              / {pricedPerLabel({ unit: product.unit, unitsPerBox: product.unitsPerBox }).word}
-            </span>
-          </p>
+          {show("pricePerUnit") && (
+            <p className="font-mono tabular-nums text-base font-bold text-navy">
+              ${parseFloat(String(product.pricePerUnit)).toFixed(2)}
+              <span className="ml-1 font-sans text-xs font-normal text-navy/70">
+                / {pricedPerLabel({ unit: product.unit, unitsPerBox: product.unitsPerBox }).word}
+              </span>
+            </p>
+          )}
           {product.variants && product.variants.length > 0 && (
-            <span className="shrink-0 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-600 ring-1 ring-brand-200">
+            <span className="ml-auto shrink-0 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-medium text-brand-600 ring-1 ring-brand-200">
               {product.variants.length} var.
             </span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          <ProductStatusBadge status={status} currentStock={product.currentStock} />
-          <MerchBadges product={product} />
-          {product.trackedCategoryId && (
+          {show("currentStock") && (
+            <ProductStatusBadge status={status} currentStock={product.currentStock} />
+          )}
+          {show("badges") && <MerchBadges product={product} />}
+          {show("section") && product.trackedCategoryId && (
             <span
               title={trackedTypeTitle}
               aria-hidden="true"
@@ -333,6 +349,17 @@ function ProductCard({
 }
 
 // ─── Table column defs ────────────────────────────────────────────────────────
+
+function NoCostChip() {
+  return (
+    <span
+      title="No cost basis recorded — set one from Inventory → Set Costs, or receive a purchase"
+      className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+    >
+      No cost set
+    </span>
+  );
+}
 
 function makeTableColumns(
   selected: Set<string>,
@@ -366,6 +393,8 @@ function makeTableColumns(
   ) => void,
   hasMsrpAddon: boolean,
   tierLabels: TierLabelsConfig | undefined,
+  show: (id: string) => boolean,
+  seesCost: boolean,
 ): ColumnDef<ApiProduct, unknown>[] {
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someSelected = !allSelected && allIds.some((id) => selected.has(id));
@@ -504,7 +533,7 @@ function makeTableColumns(
                 ) : (
                   <ProductNameLink id={p.id}>{displayProductName(p)}</ProductNameLink>
                 )}
-                {(p as any).isTobacco && (
+                {show("badges") && (p as any).isTobacco && (
                   <span
                     title="Tobacco product — tracked separately for monthly tax reports"
                     className="ml-2 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold bg-amber-100 text-amber-800"
@@ -512,15 +541,28 @@ function makeTableColumns(
                     tobacco
                   </span>
                 )}
-                <span className="ml-2 inline-flex align-middle">
-                  <MerchBadges product={p} />
-                </span>
+                {show("badges") && (
+                  <span className="ml-2 inline-flex align-middle">
+                    <MerchBadges product={p} />
+                  </span>
+                )}
+                {seesCost && !show("averageCost") && show("noCost") && p.averageCost == null && (
+                  <>
+                    {" "}
+                    <NoCostChip />
+                  </>
+                )}
               </p>
               <p className="text-[11px] text-navy/40">
-                {p.sku ? `${p.sku} · ` : ""}
-                {p.unitsPerBox && p.unitsPerBox > 1
-                  ? `${UW.pack.lower} + ${UW.base.lower}`
-                  : p.unit}
+                {[
+                  show("sku") && p.sku,
+                  show("unit") &&
+                    (p.unitsPerBox && p.unitsPerBox > 1
+                      ? `${UW.pack.lower} + ${UW.base.lower}`
+                      : p.unit),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
             </div>
           </div>
@@ -665,14 +707,7 @@ function makeTableColumns(
         const p = row.original;
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;
         if (cost == null) {
-          return (
-            <span
-              title="No cost basis recorded — set one from Inventory → Set Costs, or receive a purchase"
-              className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-            >
-              No cost set
-            </span>
-          );
+          return show("noCost") ? <NoCostChip /> : <span className="text-navy/30">—</span>;
         }
         return (
           <CostPerBox
@@ -1210,6 +1245,14 @@ export default function ProductsPage() {
     { enabled: sizeChoice.ready },
   );
   const { data: result, isError } = productsQuery;
+  // W-2863: the columns the business shows (display only). Quick Edit shows them all, so no cell goes missing.
+  const businessColumns = useBusinessColumns("products", PRODUCT_COLUMNS);
+  const show = quickEditMode ? () => true : businessColumns.show;
+  // A withheld cost reads as null, so "No cost set" beside a name is only true for someone who may see cost.
+  const deniedState = useDeniedGroupsState();
+  const permsFailed = usePermissionsReadFailed();
+  const seesCost = !deniedState.pending && !permsFailed && !deniedState.denied.includes("PRICING");
+  const columnVisibility = Object.fromEntries(PRODUCT_COLUMNS.map((c) => [c.id, show(c.id)]));
   // Held until the page size is known; a held read is still loading, not an empty list.
   const isLoading = productsQuery.isLoading || (!sizeChoice.ready && !result);
 
@@ -1345,6 +1388,8 @@ export default function ProductsPage() {
         handleSectionSave,
         hasMsrpAddon,
         tierLabels,
+        show,
+        seesCost,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -1363,8 +1408,18 @@ export default function ProductsPage() {
       handleSectionSave,
       hasMsrpAddon,
       tierLabels,
+      JSON.stringify(columnVisibility),
+      seesCost,
     ],
   );
+
+  // The picker lists what this business can see on the list, in its own tier words.
+  const pickerColumns = PRODUCT_COLUMNS.filter(
+    (c) => (c.id !== "section" || hasSections) && (c.id !== "msrp" || hasMsrpAddon),
+  ).map((c) => {
+    const tier = /^priceTier(\d)$/.exec(c.id)?.[1];
+    return tier ? { ...c, label: tierLabels?.[tier]?.trim() || c.label } : c;
+  });
 
   return (
     <div className="space-y-5 p-6">
@@ -1597,6 +1652,20 @@ export default function ProductsPage() {
             <LayoutList className="h-4 w-4" />
           </button>
         </div>
+
+        {businessColumns.picker && (
+          <ColumnPicker
+            {...businessColumns.picker}
+            columns={pickerColumns}
+            onPhone
+            business
+            note={
+              quickEditMode
+                ? "Quick Edit shows every column. Your choice applies when you finish."
+                : undefined
+            }
+          />
+        )}
       </div>
 
       <PortalHiddenFilterHelp />
@@ -1751,7 +1820,7 @@ export default function ProductsPage() {
       />
 
       {/* Content */}
-      {isLoading ? (
+      {isLoading || businessColumns.loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {Array.from({ length: 10 }).map((_, i) => (
             <div
@@ -1808,6 +1877,7 @@ export default function ProductsPage() {
                 setShowCreate(true);
               }}
               sectionNameById={sectionNameById}
+              show={show}
             />
           ))}
         </div>
@@ -1815,6 +1885,7 @@ export default function ProductsPage() {
         <Table
           data={filtered}
           columns={tableColumns}
+          columnVisibility={columnVisibility}
           onRowClick={(row) => {
             if (selectMode) toggleOne(row.original.id);
             else router.push(`/products/${row.original.id}`);

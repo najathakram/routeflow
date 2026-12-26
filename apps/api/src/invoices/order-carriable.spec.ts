@@ -1,6 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
-import { uncarriedFigures } from "./order-carriable";
+import { sentPieces, uncarriedFigures } from "./order-carriable";
 
 /**
  * IF-1S.R PR 1 (G1): the list of figures an order line cannot carry (line discount, tax rate, free units, unit, wording)
@@ -103,5 +103,22 @@ describe("uncarriedFigures: the one list, asked directly", () => {
       "free units",
       "unit",
     ]);
+  });
+});
+
+describe("sentPieces (W-2580, W-2801): what a line counts, in pieces", () => {
+  const part = { unitLabel: "Case", boxes: 3, pieces: 8, unitsPerBox: 12, qty: "44" };
+  const whole = { ...part, pieces: 0, qty: "36" };
+  it.each([
+    ["an unchanged count keeps the 8 loose pieces", 3, "Case", part, 44], // before: 36, asked about as a cut
+    ["a changed count is whole Cases", 4, "Case", part, 48],
+    ["a smaller count is whole Cases", 2, "Case", part, 24],
+    ["no loose pieces: 3 Cases", 3, "Case", whole, 36],
+    ["another unit is counted, never kept", 3, "Pack", part, 36],
+    ["a split that disagrees with its own qty is counted", 3, "Case", { ...part, qty: "40" }, 36],
+    ["no unit named: already pieces", 40, undefined, part, 40],
+    ["a line not on the invoice yet", 3, "Case", undefined, 3],
+  ])("%s", (_what, qty, unitLabel, row, pieces) => {
+    expect(sentPieces({ qty, unitLabel }, row)).toBe(pieces);
   });
 });

@@ -1,4 +1,9 @@
-import { DUNNING_CLOCK, type PaymentDueView, type SubscriptionView } from "@routeflow/types";
+import {
+  DUNNING_CLOCK,
+  type PaymentDueView,
+  type SelfPayView,
+  type SubscriptionView,
+} from "@routeflow/types";
 import { readOnlyCopyForView } from "./read-only-copy";
 
 /**
@@ -227,7 +232,8 @@ export function payNowOffer(
 ): PayNowOffer {
   const selfPay = view?.selfPay;
   if (selfPay?.eligible === true && isAdmin) return "pay-now";
-  if (selfPay?.reason === "not_admin") return "ask-admin";
+  // W-2917 P3: nothing is due while the trial runs, so staff are asked for nothing
+  if (selfPay?.reason === "not_admin" && selfPay.offerReason !== "trial_active") return "ask-admin";
   return null;
 }
 
@@ -246,6 +252,16 @@ export function isTrialEndedView(view: SubscriptionView | null | undefined): boo
       ? selfPay.offerReason
       : undefined;
   return reason === "trial_expired";
+}
+
+/** W-2917 P3: this reader can add the card now, during the trial (charged after it). */
+export function addsCardInTrial(
+  view: Pick<SubscriptionView, "selfPay"> | null | undefined,
+): view is { selfPay: SelfPayView } {
+  const pay = view?.selfPay;
+  // `chargesToday` is sent only during a live trial: an invited Lite business says `lite_payment_due` there
+  if (pay?.eligible !== true || pay.reason === "trial_expired") return false; // never beside "ended"
+  return pay.reason === "trial_active" || pay.chargesToday != null;
 }
 
 /** Staff can't pay; they're told who can. */

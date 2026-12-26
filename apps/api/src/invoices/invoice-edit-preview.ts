@@ -375,6 +375,7 @@ function saleEditPreview(
       ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
       ...(f?.memoUsed ? { memoUsed: f.memoUsed } : {}),
       ...(f?.orderBackToPending ? { orderBackToPending: true } : {}),
+      notice: r.notice,
     };
   };
   const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };

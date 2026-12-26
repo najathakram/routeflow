@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
 
@@ -20,7 +20,7 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn().mockResolvedValue({ data: {} }),
+    get: jest.fn().mockResolvedValue({ data: { timezone: "America/Chicago" } }),
     post: jest.fn(),
     patch: jest.fn(),
     delete: jest.fn(),
@@ -62,7 +62,8 @@ jest.mock("@/lib/api/invoices", () => {
             status: "PAID",
             reference: "1001",
             imageKey: "k/1.jpg",
-            paidAt: "2026-10-02T00:00:00.000Z",
+            paidAt: "2026-10-02T02:00:00.000Z", // 9 PM on Oct 1 in Chicago
+            settledAt: "2026-10-05T00:00:00.000Z", // a typed day
             createdAt: "2026-10-02T00:00:00.000Z",
           },
           {
@@ -106,6 +107,13 @@ describe("invoices/[id]: View receipt on a payment row (M1-03)", () => {
     const links = await screen.findAllByRole("link", { name: "View receipt" });
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute("href", "/finance/payments/pay-chk");
+  });
+
+  it("W-3064: the row names the business's day of the payment, a typed bank date as typed", async () => {
+    seedSession("OPERATOR");
+    renderWithProviders(<InvoiceDetailPage />);
+    const landed = await screen.findByText(/landed Oct 5, 2026/);
+    await waitFor(() => expect(landed.parentElement).toHaveTextContent(/^Oct 1, 2026/));
   });
 
   it("calls the attached photo 'View image', so 'View receipt' means one thing", async () => {

@@ -7,6 +7,7 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { NoImpersonation } from "../auth/decorators/no-impersonation.decorator";
 import { UserRole } from "@prisma/client";
 import { assertRouteAdmission } from "./checkout-admission";
+import { firstChargeAnchor } from "./checkout-anchor";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { QuoteDto } from "./dto/quote.dto";
 import { cardFirstUnavailable } from "./subscription-mutation.service";
@@ -71,16 +72,18 @@ function make(
       ),
     checkoutPickMonthly: jest.fn().mockResolvedValue(opts.pickMonthly ?? 99),
     // W2 fix round: the quote's CHECKOUT reads every line the session bills (here the plan line only)
-    checkoutPickLines: jest.fn().mockResolvedValue({
+    checkoutPickLines: jest.fn(async () => ({
       monthly: opts.pickMonthly ?? 99,
       lines: opts.pickLines ?? [{ name: "Core", quantity: 1, monthly: opts.pickMonthly ?? 99 }],
       total: opts.pickMonthly ?? 99,
-    }),
-    checkoutPayNowLines: jest.fn().mockResolvedValue({
+      firstChargeAt: firstChargeAnchor(new Date()),
+    })),
+    checkoutPayNowLines: jest.fn(async () => ({
       monthly: 99,
       lines: opts.payNowLines ?? [{ name: "Starter", quantity: 1, monthly: 99 }],
       total: 99,
-    }),
+      firstChargeAt: firstChargeAnchor(new Date()),
+    })),
   } as any;
   // AUTOPAY-1 PR-1: the card-first switch (absent = OFF) and the gate's outcome for a plan pick
   const cardFirst =
@@ -274,8 +277,18 @@ describe("AUTOPAY-1 PR-1: checkout compares the terms the page showed", () => {
     const { controller, billing } = make({ selfPay } as any);
     // the fast compare reads 99; once the hold is taken the pinned figure reads 109
     billing.checkoutPayNowLines
-      .mockResolvedValueOnce({ monthly: 99, lines: [STARTER_LINE], total: 99 })
-      .mockResolvedValue({ monthly: 109, lines: [{ ...STARTER_LINE, monthly: 109 }], total: 109 });
+      .mockResolvedValueOnce({
+        monthly: 99,
+        lines: [STARTER_LINE],
+        total: 99,
+        firstChargeAt: new Date(ANCHOR),
+      })
+      .mockResolvedValue({
+        monthly: 109,
+        lines: [{ ...STARTER_LINE, monthly: 109 }],
+        total: 109,
+        firstChargeAt: new Date(ANCHOR),
+      });
     await controller.createCheckout(
       user as any,
       {

@@ -2,7 +2,7 @@
 import { BETA_JUDGE_MODEL } from "./config.mjs";
 
 export function assertJudgeModel(model) {
-  if (!/^claude-(sonnet|haiku)-/.test(model ?? ""))
+  if (!/^(sonnet|haiku)$|^claude-(sonnet|haiku)-/.test(model ?? ""))
     throw new Error(`beta judge runs on Haiku or Sonnet only (owner rule), got ${model}`);
 }
 

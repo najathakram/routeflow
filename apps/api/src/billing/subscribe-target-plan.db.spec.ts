@@ -200,7 +200,7 @@ describeDb(
           class: TenantClass.PRODUCTION,
           status: TenantStatus.TRIAL,
           planVersionId: versionId,
-          trialEndsAt: new Date(Date.now() + 7 * 86_400_000),
+          trialEndsAt: new Date(Date.now() - 3_600_000), // ended: a pick with days left keeps the trial (W-2917 P3)
         },
       });
       tenantIds.push(tenant.id);

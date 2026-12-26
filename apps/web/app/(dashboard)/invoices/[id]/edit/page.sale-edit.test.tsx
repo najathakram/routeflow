@@ -129,7 +129,7 @@ describe("W-2583 sent sale edit", () => {
   it("Case line opens and sends its unit name and count", async () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByLabelText("Qty")).toHaveValue("2");
-    expect(screen.getByText("Case")).toBeInTheDocument();
+    expect(screen.getByText("Cases")).toBeInTheDocument();
     const dto = await review();
     expect(dto.items[0]).toMatchObject({ qty: 2, unitLabel: "Case", unitPrice: 20 });
     expect(dto.items[0]).not.toHaveProperty("boxes");
@@ -1065,5 +1065,24 @@ describe("W-2653 a charge on a sent sale", () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByText("Delivery")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Delivery")).not.toBeInTheDocument();
+  });
+});
+
+describe("W-2956 a line the save leaves", () => {
+  it("the saved toast says which line stayed", async () => {
+    const notice = "“Gum” stayed on the invoice: a credit memo or return already covers it.";
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT", notice }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    await review();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ description: `Saved. ${notice}` }),
+      ),
+    );
   });
 });

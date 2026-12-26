@@ -27,12 +27,7 @@ jest.mock("resend", () => ({ Resend: jest.fn() }));
 const ALLOWED = /send\.routeflow\.info/gi;
 
 /** Outputs whose name-ending sentence is deliberately left for the wave-4 flip (see T-B4). */
-const NAME_ENDS_SENTENCE = [
-  "bill-trial-TRIAL_ENDING_7D",
-  "bill-trial-TRIAL_ENDING_1D",
-  "bill-trial-env",
-  "svc-test-email",
-];
+const NAME_ENDS_SENTENCE = ["svc-test-email"];
 const isNameEnder = (k: string) => NAME_ENDS_SENTENCE.some((p) => k.startsWith(p));
 
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

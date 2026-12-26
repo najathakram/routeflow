@@ -27,7 +27,7 @@ export const AUDIT_READ_ACCESS_BY_ENTITY: Readonly<Record<string, AuditReadAcces
 
 /**
  * The record's read access, ENFORCED here whatever the global permissions mode (the guard only logs in shadow): a
- * tenant admin always reads; an operator reads a FINANCE or CATALOG record while that group is on, and never a
+ * tenant admin always reads; an operator reads a FINANCE, CATALOG or CUSTOMERS record while that group is on, and never a
  * TENANT_ADMIN one (people, settings). The deny list is read live (`operatorDeniedGroups`), as price edits do.
  */
 export async function assertMayReadHistory(
@@ -64,7 +64,7 @@ export class AuditController {
 
   @Get("history")
   @Roles(UserRole.OPERATOR)
-  @RequirePermission("FINANCE", "CATALOG")
+  @RequirePermission("FINANCE", "CATALOG", "CUSTOMERS")
   async history(
     @CurrentUser() user: JwtPayload,
     @Query() q: AuditHistoryQueryDto,

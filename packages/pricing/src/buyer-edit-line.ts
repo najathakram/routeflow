@@ -6,15 +6,15 @@
  *
  * A row counts in ONE unit, decided once from the stored row and kept for the whole edit session (a grid stores it
  * as `unit` at seed), so typing never flips a row between boxes and pieces:
- * - CASE: a named line with a stored split, whose stored pack equals the live pack (a whole number above 1) and
+ * - CASE: a named line with a stored split, whose stored pack equals the row's pack (a whole number above 1) and
  *   whose qty is a positive multiple of it. The count is boxes; the qty is `count x unitsPerBox` PIECES.
- * - PIECE: a named split line that fails any of those (loose pieces, or repacked since). It counts pieces, so a
- *   row is never stepped at a pack the buyer did not sell it in.
+ * - PIECE: a named split line that fails any of those (loose pieces, or a grid that passes another pack). It counts
+ *   pieces, so a row is never stepped at a pack it was not sold in.
  * - PACK: a named line stored in packs (no split), and every row added in this session. The count IS the qty
  *   (a plain qty on a new row counts packs, SA-601).
  *
  * The wire is unchanged: the grid still sends `{ productId, qty, orderItemId? }` and `qty` stays PIECES on a split
- * line; the server re-splits it at the live pack. Money stays `computeLineSubtotal`. Pure and display-free.
+ * line; the server re-splits it at the pack the line was sold in (W-3100), a new row at the live pack. Money stays `computeLineSubtotal`. Pure and display-free.
  */
 import { packFromOwnSplit } from "./pricing";
 import { pricedPerLabel } from "./priced-per-label";
@@ -35,7 +35,7 @@ export interface EditRow {
   pieces?: number | null;
   /** The pack the LINE was sold in (its snapshot). Absent: read from its own split. */
   storedUnitsPerBox?: number | null;
-  /** The product's pack TODAY; the server re-splits at this one. */
+  /** The pack the row counts in: its line's own (the web portal, W-3100), else the product's pack today. */
   unitsPerBox?: number | null;
   /** The unit decided at seed. When set it is honoured, so the unit never changes in an edit session. */
   unit?: EditRowUnit;

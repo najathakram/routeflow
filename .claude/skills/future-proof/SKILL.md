@@ -38,8 +38,8 @@ models; and a boundary patched for four rounds. Each class maps to a check below
 | P0 security or money hotfix (live harm now)                                              | **Hotfix** (3 lines)                    | hotfix PR body, plus an ACTION-ITEMS row                          | lead                               | PR reviewer; the follow-up gets Full or Lite |
 | Typo-class edit (a string, a label, a comment)                                           | exempt                                  | —                                                                 | —                                  | —                                            |
 
-- **Routing** (`model-routing`). Decisions run on **Opus 5.5 @ high**; use `xhigh` only to frame money, auth, tenancy
-  or schema work. The fact pack is gathered read-only by **Sonnet 5.5 @ medium**, or by Haiku 4.5 @ low for pure
+- **Routing** (`model-routing`). Decisions run on **Opus @ high**; use `xhigh` only to frame money, auth, tenancy
+  or schema work. The fact pack is gathered read-only by **Sonnet @ medium**, or by Haiku @ low for pure
   listing. The pack holds the area-sweep lists, the call-site inventory, the program rows and the path:line reads.
   Gatherers never rule.
 - **Timing.** The gate is written **during** planning (dev-pipeline S1–S2, bug-pipeline S3), while it can still change
@@ -202,7 +202,7 @@ This is an owner addition from 10-08. It binds bug-pipeline and every fix.
 - **The lead, before review.** Run `check-gate.mjs` on the spec before dispatching any review. Exit 1 returns the spec
   to the SA unreviewed. A spec without a gate is not reviewed, ruled on or briefed. A ruling that folds review text
   names the gate headings it re-checked.
-- **Optional pre-pass.** A Sonnet 5.5 @ medium pre-review against the checklist can run before the Opus review, to cut
+- **Optional pre-pass.** A Sonnet @ medium pre-review against the checklist can run before the Opus review, to cut
   fold loops.
 - **The spec reviewer (Opus)** also returns `GATE: PASS | FAIL (G#: reason)`. A FAIL on any heading fails the spec.
 - **The builder's brief** carries the BUILD NOW and SEAM NOW lists (with where each seam lives), the pin, the red rows

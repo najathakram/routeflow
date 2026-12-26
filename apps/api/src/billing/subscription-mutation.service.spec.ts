@@ -269,10 +269,16 @@ interface Opts {
 }
 
 function make(opts: Opts = {}) {
+  // W-2917: no card end was ever recorded for this business; a created row comes back as the database gives it.
+  const auditLog = {
+    findFirst: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
+    create: jest.fn(async ({ data }: any) => ({ id: "audit_1", createdAt: new Date(), ...data })),
+  };
   const tx = {
     tenantSubscription: {
       upsert: jest.fn().mockResolvedValue({}),
-      update: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue(opts.sub ?? {}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       // F1 (pre-merge review): `subscribe()`'s locked re-read — defaults to MIRROR the pre-tx
       // `prisma.tenantSubscription.findUnique` fixture (opts.sub), so every existing test's
@@ -330,6 +336,7 @@ function make(opts: Opts = {}) {
       // A race test overrides this to diverge from `opts.priorAddons` (a concurrent commit).
       findMany: jest.fn().mockResolvedValue(opts.priorAddons ?? []),
     },
+    auditLog,
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
@@ -361,6 +368,7 @@ function make(opts: Opts = {}) {
       findFirst: jest.fn().mockResolvedValue(opts.addonRow ?? null),
     },
     user: { count: jest.fn().mockResolvedValue(opts.activeTeam ?? 0) },
+    auditLog,
     $transaction: jest.fn(async (fn: any) => fn(tx)),
   } as any;
   const cat = {
@@ -418,7 +426,11 @@ function make(opts: Opts = {}) {
     invalidateCaches: jest.fn(),
   } as any;
   // R1 option B: resume() asks it to undo a pre-renewal downgrade price push.
-  const scheduledPrice = { restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined) };
+  const scheduledPrice = {
+    restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined),
+    restoreBeforeRescheduleLocked: jest.fn(),
+    applyDueLocked: jest.fn(),
+  };
   const svc = new SubscriptionMutationService(
     prisma,
     cat,
@@ -3250,13 +3262,18 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     expect(emitted(events)).toContain(BILLING_EVENTS.SUBSCRIPTION_CANCELED);
   });
 
-  it("cancel() on a TRIAL tenant ends the trial without ever touching Stripe, even with a stripeSubId on the row", async () => {
-    const { svc, stripe } = make({
-      tenantStatus: "TRIAL",
-      sub: activeSub({ stripeSubId: "sub_x" }),
+  it("W-2917: cancel() on a TRIAL tenant ends the trial and the stored Stripe subscription, never reschedules it", async () => {
+    const sub = activeSub({ stripeSubId: "sub_x" });
+    const { svc, stripe, tx } = make({ tenantStatus: "TRIAL", sub });
+    // the release is seen by the read after it, as in the database
+    tx.tenantSubscription.updateMany.mockImplementation(async ({ data }: any) => {
+      Object.assign(sub, data);
+      return { count: 1 };
     });
     await expect(svc.cancel("t1", "admin")).resolves.toEqual({ cancelled: "trial" });
     expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+    expect(stripe.cancelSubscription.mock.calls[0][0]).toBe("sub_x");
   });
 
   it("R1 option B: resume() of a SCHEDULED DOWNGRADE on a Stripe tenant asks for the pushed lower price to be put back (after the local write)", async () => {
