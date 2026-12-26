@@ -1997,17 +1997,25 @@ export class InlineReturnsService {
       const uses = await db.invoicePayment.findMany({
         where: { creditNoteId: ret.creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
         orderBy: [{ paidAt: "asc" }, { id: "asc" }],
-        select: { invoice: { select: { invoiceNumber: true, orderId: true } } },
+        select: { amount: true, invoice: { select: { invoiceNumber: true, orderId: true } } },
       });
       // Invoice numbers only for who may read the memo; others learn whether it is this order's.
       const sees =
         user.role !== UserRole.OPERATOR || !!(await this.permissions?.hasAny(user, ["FINANCE"]));
       const own = new Set((ret.items ?? []).map((i: any) => i.sourceOrderId).concat(ret.orderId));
-      const on = uses.map((u: any) => {
-        if (sees) return u.invoice.invoiceNumber;
-        return own.has(u.invoice.orderId) ? "this order's invoice" : "another invoice";
-      });
       const used = Number(note.amountUsed);
+      // no split when some was paid out in cash, or when it would tell them another order's amount
+      const applied = roundMoney(uses.reduce((n: number, u: any) => n + Number(u.amount), 0));
+      if (applied !== used || (!sees && uses.some((u: any) => !own.has(u.invoice.orderId))))
+        return ret;
+      const orderIds = uses.map((u: any) => u.invoice.orderId);
+      const several =
+        !sees &&
+        (await db.invoice.count({
+          where: { orderId: { in: orderIds }, status: { not: "VOID" } },
+        })) > 1;
+      const mine = several ? "an invoice of this order" : "this order's invoice";
+      const on = uses.map((u: any) => (sees ? u.invoice.invoiceNumber : mine));
       const left = roundMoney(Number(note.amount) - used);
       return { ...ret, creditLine: { used, left, on: [...new Set(on)] } };
     } catch (err) {

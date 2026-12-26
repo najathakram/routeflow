@@ -582,4 +582,110 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     expect(await paid(older.id)).toEqual([18]);
     expect(await paid(newer.id)).toEqual([]);
   }, 60_000);
+
+  // W-3184: the save's own answer says where the credit went. `staff` is an operator with no finance access here.
+  const admin = (s: Seed) => ({ ...staff(s), role: "TENANT_ADMIN" as any });
+  const storeCredit = (s: Seed, orderId: string, returnKey: string, user = admin(s)) =>
+    inTenant(s, () =>
+      inline.capture(
+        {
+          customerId: s.customerId,
+          orderId,
+          preferOrderId: orderId,
+          items: [{ productId: s.productId, qty: 2, boxes: 0, pieces: 2 }],
+          returnKey,
+          resolution: "STORE_CREDIT",
+        },
+        user,
+      ),
+    );
+  const invoiceOf = (orderId: string) => prisma.invoice.findFirstOrThrow({ where: { orderId } });
+
+  it("W-3184 1. all of it comes off this invoice", async () => {
+    const s = await named("line-all", { paidB: false });
+    const r = await storeCredit(s, s.orderB, `w3184-${RUN}-1`);
+    const { invoiceNumber } = await invoiceOf(s.orderB);
+    expect(r.creditLine).toEqual({ used: 16, left: 0, on: [invoiceNumber] });
+  }, 60_000);
+
+  it("W-3184 2, 5. split over this and another invoice; without finance, no number", async () => {
+    const s = await named("line-split", { paidB: false });
+    const [mine, other] = [await invoiceOf(s.orderB), await invoiceOf(s.orderA)];
+    const pay = { tenantId: s.tenantId, status: "PAID" };
+    await prisma.invoicePayment.create({
+      data: { ...pay, invoiceId: mine.id, amount: 74, method: "CASH" } as any,
+    });
+    const key = `w3184-${RUN}-2`;
+    const first = await storeCredit(s, s.orderB, key);
+    expect(first.creditLine).toEqual({ used: 6, left: 10, on: [mine.invoiceNumber] });
+    // some of what is left is used on another sale's invoice, then the same save is sent again
+    await prisma.invoicePayment.create({
+      data: {
+        ...pay,
+        invoiceId: other.id,
+        amount: 4,
+        method: "CREDIT_NOTE",
+        creditNoteId: first.creditNoteId,
+      } as any,
+    });
+    await prisma.creditNote.update({
+      where: { id: first.creditNoteId },
+      data: { amountUsed: 10 },
+    });
+    expect((await storeCredit(s, s.orderB, key)).creditLine).toEqual({
+      used: 10,
+      left: 6,
+      on: [mine.invoiceNumber, other.invoiceNumber],
+    });
+    // without finance: the split would tell the other invoice's amount, so none
+    expect((await storeCredit(s, s.orderB, key, staff(s))).creditLine).toBeUndefined();
+  }, 60_000);
+
+  it("W-3184 5b. without finance, two invoices on the order: neither is called 'the' one", async () => {
+    const s = await named("line-two", { paidB: false });
+    const first = await invoiceOf(s.orderB);
+    await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: s.orderB,
+        invoiceNumber: `INV-W3184-${RUN}`,
+        status: "SENT",
+        subtotal: 0,
+        taxAmount: 0,
+        total: 0,
+        issueDate: new Date(),
+      } as any,
+    });
+    const r = await storeCredit(s, s.orderB, `w3184-${RUN}-5`, staff(s));
+    expect(first.orderId).toBe(s.orderB);
+    expect(r.creditLine).toEqual({ used: 16, left: 0, on: ["an invoice of this order"] });
+  }, 60_000);
+
+  it("W-3184 6. money paid out of the memo is never said to have come off an invoice", async () => {
+    const s = await named("line-payout");
+    const key = `w3184-${RUN}-6`;
+    const first = await storeCredit(s, s.orderA, key);
+    // cash paid out raises amountUsed with no invoice use
+    await prisma.creditNote.update({ where: { id: first.creditNoteId }, data: { amountUsed: 10 } });
+    expect((await storeCredit(s, s.orderA, key)).creditLine).toBeUndefined();
+  }, 60_000);
+
+  it("W-3184 7. store credit instead of a refund says the same, and again", async () => {
+    const s = await named("line-instead");
+    const saved = await capture(s, 2, { orderId: s.orderA, preferOrderId: s.orderA });
+    const convert = () => inTenant(s, () => inline.storeCreditInstead(saved.id, admin(s)));
+    expect((await convert()).creditLine).toEqual({ used: 0, left: 20, on: [] });
+    expect((await convert()).creditLine).toEqual({ used: 0, left: 20, on: [] });
+  }, 60_000);
+
+  it("W-3184 3, 4. all of it stays as credit, and the same request again says the same", async () => {
+    const s = await named("line-credit");
+    const key = `w3184-${RUN}-3`;
+    const first = await storeCredit(s, s.orderA, key);
+    expect(first.creditLine).toEqual({ used: 0, left: 20, on: [] });
+    const again = await storeCredit(s, s.orderA, key);
+    expect(again.id).toBe(first.id);
+    expect(again.creditLine).toEqual(first.creditLine);
+  }, 60_000);
 });

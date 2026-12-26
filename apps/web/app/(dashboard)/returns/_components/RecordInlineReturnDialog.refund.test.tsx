@@ -777,6 +777,7 @@ describe("refund flow", () => {
       ...RECORD,
       creditNoteId: "cn-1",
       refundAmount: "12.4000",
+      creditLine: { used: 12.4, left: 0, on: ["INV-7"] },
     });
     const { onRecorded } = await refundFlow();
     fireEvent.click(confirmBtn(/^take back items and refund/i));
@@ -788,8 +789,10 @@ describe("refund flow", () => {
       expect(onRecorded).toHaveBeenCalledWith(expect.anything(), {
         resolution: "STORE_CREDIT",
         amount: 12.4,
+        creditLine: { used: 12.4, left: 0, on: ["INV-7"] },
       }),
     );
+    expect(screen.getByText("$12.40 came off INV-7.")).toBeInTheDocument();
     expect(captureMutate).toHaveBeenCalledTimes(1);
     expect(refundReturn).toHaveBeenCalledTimes(1);
   });
@@ -1165,9 +1168,9 @@ describe("SA-929: the words after submit come from the server's answer", () => {
       ...RECORD,
       creditNoteId: "cn-1",
       refundAmount: "10.0000",
-      creditLine: { used: 0, left: 10, on: [] },
+      creditLine: { used: 4, left: 6, on: ["INV-7"] },
     });
-    await screen.findByText("$10.00 given as store credit.");
+    await screen.findByText("$4.00 came off INV-7. $6.00 given as store credit.");
     expect(onRecorded).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ resolution: "STORE_CREDIT", amount: 10 }),

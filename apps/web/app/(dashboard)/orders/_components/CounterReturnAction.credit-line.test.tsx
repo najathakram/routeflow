@@ -11,6 +11,11 @@ jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useOptionalAuth: () => ({ user: { role: "OPERATOR" } }),
 }));
+const secondRead = jest.fn(() => ({ data: undefined, isLoading: false }));
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useCreditNote: () => secondRead(),
+}));
 let recorded: (r: unknown, info: unknown) => void;
 jest.mock("@/app/(dashboard)/returns/_components/RecordInlineReturnDialog", () => ({
   RecordInlineReturnDialog: (p: { onRecorded: typeof recorded }) => {
@@ -24,10 +29,11 @@ it.each([
   [{ used: 25, left: 0, on: ["INV-1"] }, "$25.00 came off INV-1 for Jo."],
   [{ used: 0, left: 25, on: [] }, "$25.00 given as store credit for Jo."],
   [undefined, "$25.00 credited for Jo."],
-])("the answer says %p", (creditLine, line) => {
+])("the answer says %p", async (creditLine, line) => {
   renderWithProviders(<CounterReturnAction orderId="o1" />);
   act(() =>
     recorded({ creditNoteId: "cn1" }, { resolution: "STORE_CREDIT", amount: 25, creditLine }),
   );
-  expect(screen.getByRole("status")).toHaveTextContent(`Return recorded. ${line}`);
+  expect(await screen.findByText(`Return recorded. ${line}`)).toBeInTheDocument();
+  expect(secondRead).not.toHaveBeenCalled(); // the line never waits for another read
 });

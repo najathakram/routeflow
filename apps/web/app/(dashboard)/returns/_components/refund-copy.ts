@@ -1,6 +1,5 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
-import { openCreditBalance, type CreditNote } from "@/lib/api/credit-notes";
 import { fmt } from "@/lib/formatting";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
@@ -176,21 +175,6 @@ export function refundedLine(tender: InlineRefundTender | undefined, amount: str
 }
 export function storeCreditAddedLine(amount: string): string {
   return `${amount} given as store credit.`;
-}
-/** W-2861: what came off invoices, as Give credit says it; "store credit" only for what is left over. */
-export function creditResultLine(
-  amount: string,
-  memo?: Parameters<typeof openCreditBalance>[0] & Pick<CreditNote, "uses">,
-): string {
-  const used = Number(memo?.amountUsed ?? 0);
-  if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
-  const left = openCreditBalance(memo);
-  // W-3140: with two open invoices the credit can land on another than the one on screen, so it is named
-  const on = [...new Set((memo.uses ?? []).map((u) => u.status === "LIVE" && u.invoiceNumber))]
-    .filter(Boolean)
-    .join(", ");
-  const came = `${fmt(used)} came off ${on || "invoices"}.`;
-  return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
 }
 /** W-3184: the return's last screen, from the save's own answer; "store credit" is never a guess. */
 export function returnCreditLine(

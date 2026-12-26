@@ -1,9 +1,8 @@
 import { act, fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import { RecordInlineReturnDialog } from "./RecordInlineReturnDialog";
 
-/** W-2861: the picker asks for an invoice where the business works from invoices; the result reads the credit memo. */
+/** W-2861: the picker asks for an invoice where the business works from invoices; the result reads the save's answer. */
 let mockInvoiceFirst = false;
-let mockMemo: Record<string, unknown> | undefined;
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceFirstBusiness: () => mockInvoiceFirst,
 }));
@@ -28,10 +27,6 @@ jest.mock("@/lib/api/invoices", () => ({
       ],
     },
   }),
-}));
-jest.mock("@/lib/api/credit-notes", () => ({
-  ...jest.requireActual("@/lib/api/credit-notes"),
-  useCreditNote: () => ({ data: mockMemo, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: { data: [] } }) }));
 jest.mock("./RefundSlipAction", () => ({ RefundSlipAction: () => null }));
@@ -60,7 +55,6 @@ const open = () =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockInvoiceFirst = false;
-  mockMemo = undefined;
 });
 
 describe("the picker (W-2861)", () => {
@@ -111,20 +105,15 @@ describe("the result line (W-2861)", () => {
   }
 
   it("says what came off invoices, and store credit only for what is left", async () => {
-    await record({ used: 20, left: 5, on: [] });
+    await record({ used: 20, left: 5, on: ["INV-7"] });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "$20.00 came off invoices. $5.00 given as store credit.",
+      "$20.00 came off INV-7. $5.00 given as store credit.",
     );
   });
 
   it("all of it came off invoices: no store credit is claimed", async () => {
     await record({ used: 25, left: 0, on: [] });
     expect(screen.getByRole("status")).toHaveTextContent(/^\$25\.00 came off invoices\.$/);
-  });
-
-  it("nothing came off: store credit, as before", async () => {
-    await record({ used: 0, left: 25, on: [] });
-    expect(screen.getByRole("status")).toHaveTextContent("$25.00 given as store credit.");
   });
 
   it("the save could not read it: credited, never store credit by guess", async () => {
