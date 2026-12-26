@@ -431,22 +431,24 @@ export function useBuyerEditPreview(
   const wanted = JSON.stringify({ items, namesLines: true, expectedRevisionNumber });
   const body = useDebounce(wanted, 400);
   const on = enabled && items.length > 0;
+  // null until this opening's list has settled: an earlier opening's answer is dropped, and it asks once
+  const key = on && body === wanted ? body : null;
   const q = useQuery<BuyerEditPreview>({
-    queryKey: ["buyer", "editPreview", sellerSlug, orderId, body],
+    queryKey: ["buyer", "editPreview", sellerSlug, orderId, key],
     queryFn: () =>
       buyerApiClient
-        .post(`/buyer/orders/${orderId}/items/preview`, JSON.parse(body))
+        .post(`/buyer/orders/${orderId}/items/preview`, JSON.parse(key!))
         .then((r) => r.data),
-    enabled: on,
+    enabled: key !== null,
     // one request per list: no refetch without a change; gcTime 0 asks again when the list is shown again
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
-  const current = on && body === wanted && !q.isFetching && !q.isError ? q.data : undefined;
+  const current = !q.isFetching && !q.isError ? q.data : undefined;
   return {
     preview: current?.estimate === false ? current : undefined,
-    busy: on && (body !== wanted || q.isFetching),
+    busy: on && (key === null || q.isFetching),
   };
 }
 

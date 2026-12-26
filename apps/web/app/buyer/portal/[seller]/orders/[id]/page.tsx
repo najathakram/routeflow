@@ -250,20 +250,19 @@ function orderLevyOf(order: {
   return roundMoney(billedChargeLines(live).reduce((n, c) => n + c.amount, 0));
 }
 
-/** The summary card's rows; none while the server's figures for an edit aren't here. */
-function summaryRows(
-  f:
-    | {
-        subtotal: number;
-        tax: number;
-        levy: number;
-        shipping?: number;
-        discount: number;
-        total: number;
-      }
-    | undefined,
-): Array<{ label: string; value: string; bold?: boolean }> {
-  if (!f) return [];
+/** The edit page's words under the summary card; the longest one reserves the card's room. */
+const ESTIMATES = "Line amounts are estimates until then.";
+const NOT_WORKED_OUT = "The total couldn't be worked out. Your order is priced when you save.";
+
+/** The summary card's rows. */
+function summaryRows(f: {
+  subtotal: number;
+  tax: number;
+  levy: number;
+  shipping?: number;
+  discount: number;
+  total: number;
+}): Array<{ label: string; value: string; bold?: boolean }> {
   return [
     { label: "Subtotal", value: fmt(f.subtotal) },
     { label: "Tax", value: fmt(f.tax) },
@@ -984,6 +983,28 @@ export default function BuyerOrderDetailPage() {
     );
   }
 
+  const figures = !editMode
+    ? {
+        subtotal: Number(order.subtotal),
+        tax: Number(order.tax),
+        levy: orderLevyOf(order),
+        discount: Number(order.discountAmount),
+        total: Number(order.total),
+      }
+    : preview && {
+        subtotal: preview.subtotal,
+        tax: preview.tax,
+        levy: preview.categoryTax,
+        shipping: preview.shippingFee,
+        discount: preview.discountAmount,
+        total: preview.total,
+      };
+
+  // without figures the same rows stand, with a placeholder
+  const summaryCells = summaryRows(
+    figures || { subtotal: 0, tax: 0, levy: orderLevyOf(order), discount: 0, total: 0 },
+  );
+
   return (
     <div className="p-6 max-w-4xl">
       {/* Back + header */}
@@ -1077,44 +1098,40 @@ export default function BuyerOrderDetailPage() {
         data-testid="order-summary"
         className="mb-6 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-surface-border bg-white p-4 sm:grid-cols-4"
       >
-        {summaryRows(
-          !editMode
-            ? {
-                subtotal: Number(order.subtotal),
-                tax: Number(order.tax),
-                levy: orderLevyOf(order),
-                discount: Number(order.discountAmount),
-                total: Number(order.total),
-              }
-            : preview && {
-                subtotal: preview.subtotal,
-                tax: preview.tax,
-                levy: preview.categoryTax,
-                shipping: preview.shippingFee,
-                discount: preview.discountAmount,
-                total: preview.total,
-              },
-        ).map((c) => (
+        {summaryCells.map((c) => (
           <div key={c.label}>
             <dt className="text-xs text-navy/70 mb-1">{c.label}</dt>
             <dd className={`text-lg ${c.bold ? "font-bold text-navy" : "text-navy/80"}`}>
-              {c.value}
+              {figures ? c.value : <span aria-hidden="true">—</span>}
             </dd>
           </div>
         ))}
-        {/* the list is still the one opened (any change makes a new array) and its total already differs */}
-        {preview && editItems === openedRows.current && preview.total !== Number(order.total) && (
-          <p className="col-span-full text-sm text-navy/70">
-            Saving works the order out again, so its total differs from the one before.
-          </p>
-        )}
-        {editMode && !preview && (
-          <p role="status" className="col-span-full text-sm text-navy/70">
-            {previewBusy
-              ? "Working out the total…"
-              : "The total couldn't be worked out. Your order is priced when you save."}{" "}
-            Line amounts are estimates until then.
-          </p>
+        {/* W-3129: a tap must not move the list, so while editing the card holds six figures' room
+            and the longest message's, whatever it shows */}
+        {editMode && (
+          <>
+            {Array.from({ length: 6 - summaryCells.length }, (_, n) => (
+              <div key={n} aria-hidden="true" className="invisible">
+                <dt className="text-xs mb-1">&nbsp;</dt>
+                <dd className="text-lg">&nbsp;</dd>
+              </div>
+            ))}
+            <div className="col-span-full grid text-sm text-navy/70 [&>*]:[grid-area:1/1]">
+              <p
+                aria-hidden="true"
+                data-room={`${NOT_WORKED_OUT} ${ESTIMATES}`}
+                className="invisible before:content-[attr(data-room)]"
+              />
+              <p role="status">
+                {!preview
+                  ? `${previewBusy ? "Working out the total…" : NOT_WORKED_OUT} ${ESTIMATES}`
+                  : // the list is still the one opened (any change makes a new array) and its total already differs
+                    editItems === openedRows.current && preview.total !== Number(order.total)
+                    ? "Saving works the order out again, so its total differs from the one before."
+                    : ""}
+              </p>
+            </div>
+          </>
         )}
       </dl>
 

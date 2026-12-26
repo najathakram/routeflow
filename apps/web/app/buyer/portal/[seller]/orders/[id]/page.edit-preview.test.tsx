@@ -228,6 +228,20 @@ describe("W-3129: the edit page shows what the server says the save will store",
     expect(screen.queryByText(/total differs from the one before/) !== null).toBe(shown);
   });
 
+  it("opening Edit again asks again: the earlier opening's total is never shown", async () => {
+    mockPost.mockResolvedValue(answer(2, 10));
+    edit();
+    await waitFor(() => expect(summary()).toHaveTextContent("Total$21.00"));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /discard changes/i }));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    mockPost.mockResolvedValue(answer(2, 13));
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    expect(summary()).not.toHaveTextContent("$21.00");
+    await waitFor(() => expect(summary()).toHaveTextContent("Total$27.00"));
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
   it("a total that moved between showing and saving is said plainly", async () => {
     mockPost.mockResolvedValue(answer(2, 10));
     mockUpdateItems.mockResolvedValueOnce({ total: 26 });
