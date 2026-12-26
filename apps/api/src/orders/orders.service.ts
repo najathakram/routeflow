@@ -3348,9 +3348,8 @@ export class OrdersService implements OnApplicationBootstrap {
               {
                 customerId: order.customerId,
                 excludeOrderId: orderId,
-                // The exact total the order.update below writes — Σ of stored
-                // computeLineSubtotal results + regular tax + category tax, cents-
-                // rounded, less the order's discount (W-762).
+                // The exact total the order.update below writes: Σ of stored computeLineSubtotal results
+                // + regular tax + category tax, cents-rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 storedTotal: priorOrderTotal,
                 raisedTotal: () => creditTotalOf(tx, activeItems, total), // W-3068
@@ -4295,10 +4294,9 @@ export class OrdersService implements OnApplicationBootstrap {
         // A throw rolls back the claim AND the merge. Resolver role drives the
         // stock guard's block/warn semantics (DRIVER hard-blocks; operators
         // warn-only, matching create()/edit posture). Credit blocks all roles.
-        // WP1: this now also SETTLES the delta into currentStock (order.status
-        // is always PENDING/CONFIRMED/OUT_FOR_DELIVERY here — see the
-        // CHANGE_WINDOW_CLOSED guard above — so settleStockForEdit's internal
-        // DRAFT no-op never triggers on this call site).
+        // WP1: this now also SETTLES the delta into currentStock (order.status is always
+        // PENDING/CONFIRMED/OUT_FOR_DELIVERY here — see the CHANGE_WINDOW_CLOSED guard above — so
+        // settleStockForEdit's internal DRAFT no-op never triggers on this call site).
         const blockCredits = await carrierGuard.blockCreditsUnderLock(tx, order.id, carrier); // SA-696
         await this.settleStockForEdit(tx, order, heldItems, activeItems, resolver, undefined, {
           blockCredits,
