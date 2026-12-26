@@ -17,6 +17,9 @@ export function splitInvoiceRetry(): ServiceUnavailableException {
   return new ServiceUnavailableException(SPLIT_INVOICE_RETRY);
 }
 
+/** The other refusal of createSplitInvoices that names no next step a screen offers. */
+export const INVOICE_NUMBER_CONFLICT = "Invoice number conflict — please retry.";
+
 /** Prisma's interactive-transaction timeout / closed-transaction error. */
 export function isTxTimeout(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === "P2028";
