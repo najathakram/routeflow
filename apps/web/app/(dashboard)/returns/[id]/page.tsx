@@ -117,10 +117,13 @@ function ResolveReturnModal({
   refundEstimateReason,
   tenderRequired = false,
   walkIn = false,
+  neverBilled = 0,
 }: {
   isOpen: boolean;
   /** W-913: a walk-in return is refunded at the till; store credit is not offered (the server refuses it). */
   walkIn?: boolean;
+  /** W-3157: pieces frozen as never billed at receive; they get no credit. */
+  neverBilled?: number;
   /** SA-740r2: a COUNTER order's recorded refund must say how it was paid (the cash cap treats none as cash). */
   tenderRequired?: boolean;
   onClose: () => void;
@@ -173,6 +176,9 @@ function ResolveReturnModal({
     >
       <div className="space-y-3">
         {estimateReasonLabel && <p className="text-xs text-navy/70">{estimateReasonLabel}</p>}
+        {neverBilled > 0 && (
+          <p className="text-xs text-navy/70">{neverBilled} not billed · no credit</p>
+        )}
         {!walkIn && (
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-surface-border p-3 hover:bg-surface-raised">
             <input
@@ -427,12 +433,12 @@ export default function ReturnDetailPage() {
   // REG-B1: approve, reject, in transit, receive and resolve are staff-only in the API; one guard for the whole group.
   // A customer keeps Cancel (the API lets the owner of a return cancel it).
   const staffActions = !isInline && seesStaffControls(user?.role);
-  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received
-  // held or awaiting its refund. A $0.00 capture (RECEIVED, no hold, no memo, no refund) was never billed: nothing to undo.
+  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received,
+  // held or not. W-3157: a $0.00 capture (never billed) counts too, so a mistyped count can be undone.
   // PR-2b: a STANDARD return can be undone once it is refunded to credit (the server decides the rest, by code).
   const canUndoInline = isInline
     ? (status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
-      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod))
+      status === "RECEIVED"
     : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =
@@ -895,6 +901,7 @@ export default function ReturnDetailPage() {
         refundEstimateReason={ret.refundEstimateReason}
         tenderRequired={ret.order?.counterSale === true}
         walkIn={ret.customer?.isWalkIn === true}
+        neverBilled={ret.items.reduce((n, i) => n + Number(i.neverBilledQty ?? 0), 0)}
       />
 
       <ConfirmActionModal

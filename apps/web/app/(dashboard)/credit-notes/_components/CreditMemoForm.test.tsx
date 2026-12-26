@@ -19,6 +19,7 @@ const mockCreateMutate = jest.fn();
 const mockInlineQuoteMutate = jest.fn();
 const mockCnMutate = jest.fn();
 jest.mock("@/lib/api/credit-memos", () => ({
+  ...jest.requireActual("@/lib/api/credit-memos"),
   useCreditMemoQuote: () => ({ mutate: mockQuoteMutate, isPending: false }),
   useCreateCreditMemo: () => ({ mutate: mockCreateMutate, isPending: false }),
 }));
@@ -396,6 +397,48 @@ describe("test 4: Back on the shelf", () => {
       }),
     );
     expect(screen.getByText("Not added to stock.")).toBeTruthy();
+  });
+});
+
+describe("W-3157: pieces that were never billed", () => {
+  const free = { neverBilled: true, unitPrice: 0, subtotal: 0, taxAmount: 0, leftToCredit: null };
+  const freeChunk = chunk({ ...free, pieces: 34, sourceInvoiceItemId: null } as never);
+
+  it("a price under the selling price is not a raise, though a never-billed piece reads 0.00", async () => {
+    nextQuote = () => memoQuote({ chunks: [freeChunk, chunk({ pieces: 6, unitPrice: 2 })] });
+    mockRole = "OPERATOR";
+    renderForm();
+    await addProduct();
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/credit price/i), { target: { value: "1.50" } });
+    fireEvent.change(screen.getByLabelText(/why the lower price/i), {
+      target: { value: "Damaged" },
+    });
+    wait(DEBOUNCE);
+    expect(screen.queryByText(/not raise it/i)).toBeNull();
+    expect(giveButton()).toBeEnabled();
+  });
+
+  it("all unbilled: says so before saving, and never claims a memo after", async () => {
+    nextQuote = () => memoQuote({ chunks: [freeChunk], subtotal: 0, taxAmount: 0, total: 0 });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText(
+        "These 34 pieces were never billed, so there's nothing to credit. To give money anyway, use Just an amount.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(giveButton());
+    act(() =>
+      mockCreateMutate.mock.calls[0][1].onSuccess({
+        id: "ret-1",
+        orderId: "order-carry",
+        customerId: "cust-1",
+        creditNoteId: null,
+      }),
+    );
+    expect(screen.getByText("Return saved. No credit memo.")).toBeTruthy();
+    expect(screen.queryByText("Credit memo saved.")).toBeNull();
   });
 });
 

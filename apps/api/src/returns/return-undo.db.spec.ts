@@ -412,7 +412,7 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
     await expectRefused(s, id, 409, "RETURN_UNDO_LEGACY");
   });
 
-  it("8) never-billed return closed at 0.00: 409 RETURN_UNDO_NOTHING_BILLED", async () => {
+  it("8) never-billed return closed at 0.00 (W-3157): the goods leave again, no memo and no money moves", async () => {
     const s = await seed("zero", { status: "PAID", paid: 100 });
     const id = await returnFour(s, { refund: false });
     await prisma.return.update({
@@ -424,7 +424,15 @@ describeDb("B1660 PR-2a: undo a STANDARD return refunded to credit — real Post
         refundedAt: new Date(),
       },
     });
-    await expectRefused(s, id, 409, "RETURN_UNDO_NOTHING_BILLED");
+    const owed = await balanceOf(s);
+    const planned = await preview(s, id);
+    expect(planned).toMatchObject({ creditNoteId: null, creditRemoved: 0, invoices: [] });
+    expect(planned.stock).toEqual([{ productId: s.productId, quantity: 4 }]);
+    const two = await Promise.allSettled([undo(s, id), undo(s, id)]);
+    expect(two.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(net(await movements(s, id))).toBe(0);
+    expect((await prisma.return.findUniqueOrThrow({ where: { id } })).status).toBe("CANCELLED");
+    expect(await balanceOf(s)).toBe(owed);
   });
 
   type RaceMode = "sweep" | "invoice" | "newPayment";

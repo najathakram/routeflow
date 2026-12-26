@@ -20,7 +20,8 @@ import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
 /** What an undo takes back. The preview and the write both come from planReturnUndo, so they cannot drift (L-425). */
 export interface ReturnUndoPlan {
   returnId: string;
-  creditNoteId: string;
+  /** null: a 0.00 return (nothing billed), so there is no memo to take back. */
+  creditNoteId: string | null;
   creditNoteNumber: string;
   /** The memo's amount that stops being credit (0 when the memo is already void). */
   creditRemoved: number;
@@ -51,8 +52,8 @@ type UndoRow = {
 
 const refuse = (code: string, message: string) => new ConflictException({ code, message });
 
-/** B1660: the refusals, decided on the row (under the Return lock on the write). Returns the memo to undo. */
-function undoableNote(row: UndoRow): string {
+/** B1660: the refusals, decided on the row (under the Return lock on the write). Returns the memo to undo, if any. */
+function undoableNote(row: UndoRow): string | null {
   if (row.kind === "INLINE")
     throw new BadRequestException(API_ERROR_CODES.INLINE_RETURN_USE_INLINE_ENDPOINTS);
   if (row.status === "CANCELLED") throw new ConflictException("This return is already cancelled.");
@@ -74,7 +75,7 @@ function undoableNote(row: UndoRow): string {
       API_ERROR_CODES.RETURN_UNDO_CREDIT_PENDING,
       "The credit memo for this return is still being made. Try again in a moment.",
     );
-  if (!row.creditNoteId)
+  if (!row.creditNoteId && row.refundMethod !== "CREDIT_NOTE")
     throw refuse(
       API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED,
       "Nothing was billed for this return, so there's no credit to undo. To fix the count, adjust stock in Inventory.",
@@ -89,24 +90,28 @@ export async function planReturnUndo(
   returns: Pick<ReturnsService, "restockPiecesToUndo">,
 ): Promise<ReturnUndoPlan> {
   const creditNoteId = undoableNote(row);
-  const note = await db.creditNote.findFirst({
-    where: { id: creditNoteId },
-    select: { creditNoteNumber: true, amount: true, status: true },
-  });
+  const note = creditNoteId
+    ? await db.creditNote.findFirst({
+        where: { id: creditNoteId },
+        select: { creditNoteNumber: true, amount: true, status: true },
+      })
+    : null;
   const payments: Array<{
     invoiceId: string;
     amount: unknown;
     invoice: { invoiceNumber: string; status: string } | null;
     // scan-ok: draft-payment-not-void — method-scoped to CREDIT_NOTE, never written as DRAFT.
-  }> = await db.invoicePayment.findMany({
-    where: { creditNoteId, method: PaymentMethod.CREDIT_NOTE, status: { not: "VOID" } },
-    select: {
-      invoiceId: true,
-      amount: true,
-      invoice: { select: { invoiceNumber: true, status: true } },
-    },
-    orderBy: { invoiceId: "asc" },
-  });
+  }> = creditNoteId
+    ? await db.invoicePayment.findMany({
+        where: { creditNoteId, method: PaymentMethod.CREDIT_NOTE, status: { not: "VOID" } },
+        select: {
+          invoiceId: true,
+          amount: true,
+          invoice: { select: { invoiceNumber: true, status: true } },
+        },
+        orderBy: { invoiceId: "asc" },
+      })
+    : [];
   if (payments.some((p) => p.invoice?.status === "WRITTEN_OFF"))
     throw refuse(
       API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF,
@@ -174,8 +179,9 @@ export class ReturnUndoService {
       if (!fresh) throw new NotFoundException("Return not found");
       const creditNoteId = undoableNote(fresh);
       const ret = await ledgerDocumentTargets(tx, { returnId: id });
-      const note = await ledgerDocumentTargets(tx, { creditNoteId });
-      const paid = await creditPaymentTargets(tx, creditNoteId);
+      const none = { orderIds: [] as string[], invoiceIds: [] as string[] };
+      const note = creditNoteId ? await ledgerDocumentTargets(tx, { creditNoteId }) : none;
+      const paid = creditNoteId ? await creditPaymentTargets(tx, creditNoteId) : none;
       const lockedOrders = [
         ...(fresh.orderId ? [fresh.orderId] : []),
         ...ret.orderIds,
@@ -187,8 +193,8 @@ export class ReturnUndoService {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
       });
-      await lockCreditNotes(tx, tenantId, [creditNoteId]);
-      const now = await creditPaymentTargets(tx, creditNoteId);
+      if (creditNoteId) await lockCreditNotes(tx, tenantId, [creditNoteId]);
+      const now = creditNoteId ? await creditPaymentTargets(tx, creditNoteId) : none;
       const orders = new Set(lockedOrders);
       const invoices = new Set(lockedInvoices);
       if (now.orderIds.some((o) => !orders.has(o)) || now.invoiceIds.some((i) => !invoices.has(i)))
@@ -206,13 +212,19 @@ export class ReturnUndoService {
       const moved = await this.returns.undoReturnStockAndLedgerInTx(tx, fresh, user);
       let amendedPeriod: FiledPeriod | null = moved.amendedPeriod;
       // Pulls back every live payment of this ONE memo and voids it; RETURN_CREDIT_CONSUMED if some use can't be traced.
-      const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
+      const cancelledNote = creditNoteId
+        ? await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId)
+        : null;
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
       voidedNote = cancelledNote?.voided;
-      await tx.orderCreditNote.deleteMany({ where: { creditNoteId } });
+      if (creditNoteId) await tx.orderCreditNote.deleteMany({ where: { creditNoteId } });
       const cancelled = await tx.return.findUnique({ where: { id } });
       // the stock answer is what the moved block WROTE (its scan runs after the parked delete, under the stock lock)
-      const undo = { ...plan, stock: stockLines(moved.undo), restored: cancelledNote.restored };
+      const undo = {
+        ...plan,
+        stock: stockLines(moved.undo),
+        restored: cancelledNote?.restored ?? 0,
+      };
       return { ...cancelled, amendedPeriod, undo };
     });
     // B548: announced once the transaction has committed, never from inside it.

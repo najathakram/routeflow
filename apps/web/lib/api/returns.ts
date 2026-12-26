@@ -34,6 +34,8 @@ export type ReturnReason =
   "DAMAGED" | "WRONG_ITEM" | "EXCESS_ORDER" | "CUSTOMER_REFUSED" | "QUALITY_ISSUE";
 
 export interface ReturnItem {
+  /** W-3157: part of `qty` frozen as never billed at receive. */
+  neverBilledQty?: number | string | null;
   id: string;
   productId: string;
   product?: { id: string; name: string; unit?: string };

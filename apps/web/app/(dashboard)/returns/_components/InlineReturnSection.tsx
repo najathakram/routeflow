@@ -819,15 +819,18 @@ function ReturnLine({
     stocks === null ? null : stocks ? "Back to stock" : "Not added to stock",
   ].filter(Boolean);
 
+  const freePieces = facts?.extraDeliveryPieces ?? 0;
+  const excessPick = onlyBoughtActive ? "Return only what was bought" : "Credit at current price";
+  const both = freePieces > 0 && hasExcess; // W-3157: one heading, split by what each part gets
   const flagWords = [
-    facts && facts.extraDeliveryPieces > 0
-      ? `${facts.extraDeliveryPieces} not billed · no credit`
-      : null,
+    both
+      ? `${freePieces + facts!.notOnInvoicePieces} not billed · ${freePieces} no credit · ${facts!.notOnInvoicePieces} ${onlyBoughtActive ? "not returned" : "at current price"}`
+      : freePieces > 0
+        ? `${freePieces} not billed · no credit`
+        : null,
     hasAlreadyReturned ? ALREADY_RETURNED_LABEL : null,
-    hasExcess
-      ? `${facts!.notOnInvoicePieces} not on any invoice · ${
-          onlyBoughtActive ? "Return only what was bought" : "Credit at current price"
-        }`
+    hasExcess && !both
+      ? `${facts!.notOnInvoicePieces} not on any invoice · ${excessPick}`
       : onlyBoughtActive
         ? "Returning only what was bought"
         : null,

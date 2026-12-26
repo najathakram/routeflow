@@ -190,6 +190,20 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     expect(screen.getByRole("radio", { name: /credit at current price/i })).toBeChecked();
   });
 
+  it("W-3157: never-billed pieces and pieces beyond the invoice read as one 'not billed' count", async () => {
+    renderSection();
+    await addProductAndQuote("40");
+    resolveNextQuote(
+      quoteResponse([
+        chunk({ pieces: 34, neverBilled: true, subtotal: 0 }),
+        chunk({ sourceOrderId: null, sourceInvoiceItemId: null, pieces: 6, subtotal: 15 }),
+      ]),
+    );
+    expect(await screen.findByTestId("return-line-flag-prod-1")).toHaveTextContent(
+      "40 not billed · 34 no credit · 6 at current price",
+    );
+  });
+
   it("getQuoteEnabled=false asks nothing even with qty entered (dialog's own carrying-order gate)", async () => {
     renderSection({ getQuoteEnabled: false, waitingFor: "Choose the order above." });
     await pick();

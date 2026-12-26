@@ -253,6 +253,28 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     return { ...s, as, now, receive, refund, back, notes, undo };
   }
 
+  it("a mistyped 0.00 return is undone and recorded again, also after the goods were sold on", async () => {
+    const s = await sale();
+    const shelf = async () =>
+      Number(
+        (await h.prisma.product.findUniqueOrThrow({ where: { id: s.product.id } })).currentStock,
+      );
+    const before = await shelf();
+    const id = await s.receive(34);
+    await s.refund(id);
+    await s.as(() => s.undo.undo(id, s.admin));
+    expect([await shelf(), (await s.notes()).length]).toEqual([before, 0]);
+    const again = await s.receive(34);
+    await s.refund(again);
+    expect(await shelf()).toBe(before + 34);
+    const item = await h.prisma.returnItem.findFirstOrThrow({ where: { returnId: again } });
+    expect(Number(item.neverBilledQty)).toBe(34);
+    // sold on: the undo takes the pieces off whatever is there, as the credited path does
+    await h.prisma.product.update({ where: { id: s.product.id }, data: { currentStock: 0 } });
+    await s.as(() => s.undo.undo(again, s.admin));
+    expect(await shelf()).toBe(-34);
+  });
+
   it.each(["DRAFT", "SENT"] as const)(
     "T1: 34 unbilled pieces back, invoice %s: no credit, the invoice still owes 12.00",
     async (kind) => {

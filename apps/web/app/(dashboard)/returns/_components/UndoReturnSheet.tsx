@@ -123,6 +123,16 @@ export function UndoReturnSheet({
     : ret
       ? stockLines(ret)
       : [];
+  // W-3157: no credit to take back still moves stock: one sentence with the count.
+  const leaving = standard
+    ? (up.data?.stock ?? []).reduce((n, s) => n + s.quantity, 0)
+    : stock.length
+      ? (ret?.items ?? []).filter((i) => i.restock).reduce((n, i) => n + Number(i.qty), 0)
+      : 0;
+  const noCredit =
+    !hasCredit && leaving > 0
+      ? `No credit to take back. ${leaving} ${leaving === 1 ? "piece leaves" : "pieces leave"} the shelf again.`
+      : null;
   const memo = from === "memo";
   // The STANDARD preview answers a refusal as a coded 409: that is the sheet's refusal, with no confirm behind it.
   const previewRefusal: Refused | null =
@@ -245,7 +255,9 @@ export function UndoReturnSheet({
         ) : (
           <>
             {hasCredit && <p>The {fmt(credit)} credit is taken back.</p>}
-            {stock.length ? (
+            {noCredit ? (
+              <p>{noCredit}</p>
+            ) : stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
             ) : (
               <p>Nothing goes in or out of stock.</p>
