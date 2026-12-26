@@ -13,13 +13,14 @@ import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
 import { useAfterPress } from "./use-after-press";
 import type { LineItemState } from "./_components/use-sale-submit";
-import { toUnitLine, withTypedPrice } from "./invoice-line-unit-adapter";
+import { hasPackSnapshot, toUnitLine, withTypedPrice } from "./invoice-line-unit-adapter";
 
 /** W-3138: New sale's side of the family price: which line asks, the tap and its Undo. */
 
 type Goods = LineItemState & { product?: any };
 type Line = FamilyPriceLine & { name: string; item: Goods };
-type Anchor = { key: string; before: number | null };
+/** `of` = the product and size a price was typed on; another one means nobody typed this price. */
+type Anchor = { key: string; before: number | null; of?: string };
 /** Undo puts back exactly these; the quantity stays. */
 const PRICE_FIELDS = [
   "unitPrice",
@@ -69,12 +70,18 @@ export function useFamilyPrice({
   customer,
   customerPricesData,
   layerLineFor,
+  layerLevelLine,
+  priceLayer,
+  pricingGate,
 }: {
   goods: Goods[];
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
   customer: Customer | null;
   customerPricesData: unknown;
   layerLineFor: (product: any) => unknown;
+  layerLevelLine: (line: LineItemState, unitLabel: string) => unknown;
+  priceLayer: { layerOf: (productId: string) => unknown };
+  pricingGate: { blockPick: boolean };
 }) {
   const allowed = usePriceEditAllowed();
   const [anchor, setAnchor] = React.useState<Anchor | null>(null);
@@ -90,6 +97,13 @@ export function useFamilyPrice({
   const afterPress = useAfterPress();
 
   const ownRows = (customerPricesData ?? []) as CustomerPrice[];
+  // The customer's price for the line's OWN unit; one that cannot be matched counts as special.
+  const layerSpecial = (g: Goods) =>
+    !g.unitLabel
+      ? layerLineFor(g.product)
+      : hasPackSnapshot(g)
+        ? layerLevelLine(g, g.unitLabel)
+        : priceLayer.layerOf(g.productId!);
   const lines: Line[] = goods.map((g) => ({
     key: g.key,
     productId: g.productId,
@@ -101,7 +115,7 @@ export function useFamilyPrice({
     typed: !!g.priceEdited,
     special:
       !!g.product &&
-      (!!layerLineFor(g.product) ||
+      (!!layerSpecial(g) ||
         ownRows.some((c) => c.productId === g.productId && c.pricingTier != null)),
     locked: isPendingDefaultUnit(toUnitLine(g)),
     name: g.product?.name ?? g.description,
@@ -114,6 +128,12 @@ export function useFamilyPrice({
     setChanged(false);
   };
 
+  const sizeOf = (key?: string) => {
+    const l = lines.find((x) => x.key === key);
+    return l && `${l.productId} ${l.size}`;
+  };
+  if (anchor && anchor.before !== null && anchor.of !== sizeOf(anchor.key)) setAnchor(null);
+
   // One line added (a pick, a scan) takes the offer; many at once (a restored draft) do not.
   const seen = React.useRef(new Set<string>());
   const picked = goods.filter((g) => g.productId).map((g) => `${g.key} ${g.productId}`);
@@ -122,7 +142,8 @@ export function useFamilyPrice({
     seen.current = new Set(picked);
     if (added.length !== 1) return;
     setAnchor({ key: added[0].split(" ")[0], before: null });
-    forget();
+    setEditing(false);
+    setChanged(false);
   }, [picked.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A customer change (removing one counts) ends the offer; the note waits for the next customer.
@@ -144,11 +165,25 @@ export function useFamilyPrice({
     const before = Number(goods.find((g) => g.key === key)?.unitPrice ?? 0);
     forget();
     setEditing(true);
-    setAnchor((a) => (a?.key === key && a.before !== null ? a : { key, before }));
+    const of = sizeOf(key);
+    setAnchor((a) => (a?.key === key && a.before !== null ? a : { key, before, of }));
     setItems((prev) => prev.map((it) => (it.key === key ? withTypedPrice(it, unitPrice) : it)));
   }
 
-  const offer = allowed && !editing && !done && anchor ? familyPriceOffer(lines, anchor) : null;
+  // Unread customer prices: who is special is unknown, so nothing is offered.
+  const offer =
+    allowed && !pricingGate.blockPick && !editing && anchor
+      ? familyPriceOffer(lines, anchor)
+      : null;
+  // Undo ends at a customer change, a save, a typed price, or here: a new offer takes its place.
+  if (done && offer) setDone(null);
+  // Under the typed line; if that was removed, under the last moved line still there.
+  const has = (key: string) => lines.some((l) => l.key === key);
+  const doneAt =
+    done &&
+    (has(done.anchor.key)
+      ? done.anchor.key
+      : [...done.lines].reverse().find((was) => has(was.key))?.key);
 
   function apply() {
     if (!offer || !anchor) return;
@@ -161,7 +196,7 @@ export function useFamilyPrice({
       at: Date.now(),
       lines: lines.filter((l) => movers.has(l.key)),
     });
-    setAnchor({ key: anchor.key, before: offer.target });
+    setAnchor({ ...anchor, before: offer.target, of: sizeOf(anchor.key) });
     setItems((prev) =>
       prev.map((it) =>
         movers.has(it.key)
@@ -212,9 +247,9 @@ export function useFamilyPrice({
   function under(key: string): React.ReactNode {
     const note = keptNote(key);
     if (note) return <FamilyPriceOffer text={note} />;
-    if (anchor?.key !== key) return null;
-    if (done) return <FamilyPriceOffer text={done.text} action="Undo" onAction={undo} />;
-    if (!offer) return null;
+    if (done && key === doneAt)
+      return <FamilyPriceOffer text={done.text} action="Undo" onAction={undo} />;
+    if (anchor?.key !== key || !offer) return null;
     const n = offer.movers.length;
     const at = money(offer.target);
     const added = anchor.before === null;
@@ -239,6 +274,7 @@ export function useFamilyPrice({
   return {
     under,
     typed,
+    saved: () => setDone(null),
     /** "Use this price" from the history: typing and leaving the box in one. */
     used: (key: string, unitPrice: number) => {
       typed(key, unitPrice);

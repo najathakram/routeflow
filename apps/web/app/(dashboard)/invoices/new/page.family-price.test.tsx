@@ -8,6 +8,7 @@ import NewInvoicePage from "./page";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 let mockCustomerPrices: Array<Record<string, unknown>> = [];
+let mockRead: Record<string, unknown> = {};
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({
     data: {
@@ -17,7 +18,7 @@ jest.mock("@/lib/api/customers", () => ({
       ],
     },
   }),
-  useCustomerPrices: () => ({ data: mockCustomerPrices }),
+  useCustomerPrices: () => ({ data: mockCustomerPrices, refetch: jest.fn(), ...mockRead }),
 }));
 let mockSearchProducts: Array<Record<string, unknown>> = [];
 jest.mock("@/lib/api/products", () => ({
@@ -112,6 +113,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   localStorage.clear();
   mockCustomerPrices = [];
+  mockRead = {};
   mockPriceRight = true;
   mockSearchProducts = ["Lime", "Mango", "Peach", "Grape", "Plum"].map((n) => flavor(n, "12.50"));
   jest.spyOn(Date, "now").mockImplementation(() => clock);
@@ -258,5 +260,28 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await user.click(await screen.findByText("Beta Co"));
     await waitFor(() => expect(screen.getByText("2 flavors keep $12.00.")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("offers nothing while the customer's prices could not be read", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    await add(user, "Lime", "Mango");
+    mockRead = { data: undefined, isError: true, error: { response: { status: 500 } } };
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await type(user, 0, "12");
+    expect(offer()).not.toBeInTheDocument();
+  });
+
+  it("keeps Undo, and it works, after the typed line is removed", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango", "Peach");
+    await type(user, 0, "12");
+    await tap(user, "Make the other 2 $12.00");
+    clock += 700;
+    await user.click(screen.getAllByRole("button", { name: /^remove (line|cola|item)/i })[0]);
+    await tap(user, "Undo");
+    expect(values()).toEqual(["12.50", "12.50"]);
   });
 });

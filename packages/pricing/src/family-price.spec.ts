@@ -101,3 +101,17 @@ describe("familySizeKey", () => {
     );
   });
 });
+
+it("no offer from a changed line that is itself locked", () => {
+  const l = (key: string, price: number, locked?: boolean) => ({
+    key,
+    productId: key,
+    family: "f",
+    size: "s",
+    price,
+    typed: false,
+    special: false,
+    locked,
+  });
+  expect(familyPriceOffer([l("a", 12, true), l("b", 13)], { key: "a", before: 13 })).toBeNull();
+});

@@ -643,6 +643,7 @@ export default function NewInvoicePage() {
    * default unit FIRST. Nothing pending = the synchronous path, unchanged. Blocked = nothing is sent.
    */
   function withResolvedItems(run: (lines: LineItemState[]) => unknown) {
+    fam.saved();
     if (!items.some((i) => isPendingDefaultUnit(toUnitLine(i)))) return void run(items);
     if (resolvingRef.current) return;
     resolvingRef.current = true;
@@ -945,7 +946,8 @@ export default function NewInvoicePage() {
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
   const totalQty = goodsCount(goods);
-  const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, layerLineFor });
+  const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate };
+  const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
 
   // ── Item helpers ────────────────────────────────────────────────────────────
