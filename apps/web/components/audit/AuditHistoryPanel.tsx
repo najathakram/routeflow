@@ -217,7 +217,7 @@ function Subjects({ entry }: { entry: AuditHistoryEntry }) {
 /** `own`: shown on the record's own page, which already names the customer. */
 export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
-    <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
+    <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm [overflow-wrap:anywhere] last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
         {entry.label}
       </p>
