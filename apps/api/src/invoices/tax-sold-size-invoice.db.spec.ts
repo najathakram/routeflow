@@ -472,6 +472,57 @@ describeDb("W-3068: the invoice doors", () => {
     );
   });
 
+  // Two singles at 5.00, a pack of 24 as "pieces", billed or saved then, the pack cleared, then 24 as "these were boxes".
+  describe("the invoice row stored one piece, then a boxes answer: a box back is one of the two sold [18.78]", () => {
+    const wrote: Record<string, (w: World) => Promise<unknown>> = {
+      "a bill in parts, Update from order": (w) => w.updateFromOrder(),
+      "a price on the order": (w) => w.edit({ unitPrice: 7, overrideReason: "x" }),
+      "a bill in parts, void and bill again": async (w) => {
+        const { id } = await w.invoice();
+        await w.run(() => w.h.invoicesService.voidInvoice(id, w.admin, { reason: "w3068" } as any));
+        await w.bill();
+      },
+    };
+    async function sold(first: string) {
+      const w = await worlds.world(A);
+      if (first.includes("parts")) {
+        await w.generate(2);
+        await w.billPart(1);
+      } else await w.createSale(2);
+      await w.repack();
+      await wrote[first](w);
+      expect((await w.invoice()).items[0].unitsPerBox).toBe(1);
+      await w.setPack(null, "piece");
+      await w.setPack(24, "box");
+      await w.edit({ unitPrice: 7, overrideReason: "y" });
+      await w.deliver();
+      await w.send();
+      expect(await w.figures()).toMatchObject({ invTotal: 14.2, pieces: 2, reported: 0.2 });
+      return w;
+    }
+    const box = { boxes: 1, pieces: 0 };
+
+    describe.each(Object.keys(wrote))("%s", (first) => {
+      it("Record return: 7.10, then 7.10, and no third", async () => {
+        const w = await sold(first);
+        expect(await w.takeBack(box)).toEqual({ credit: 7.1, shelf: 24 });
+        expect(await w.figures()).toMatchObject({ pieces: 1, reported: 0.1 });
+        expect(await w.takeBack(box)).toEqual({ credit: 7.1, shelf: 24 });
+        expect(await w.figures()).toMatchObject({ pieces: 0, reported: 0 });
+        await expect(w.takeBack(box)).rejects.toThrow();
+      });
+
+      it("a credit memo for a box, and one from the Returns page", async () => {
+        const w = await sold(first);
+        expect(await w.takeBack(box, "credit-memo")).toEqual({ credit: 7.1, shelf: 24 });
+        await w.goodsBack();
+        const back = await w.p.return.findMany({ where: { tenantId: w.tenantId } });
+        expect(back.map((r) => Number(r.refundAmount))).toEqual([7.1, 7.1]);
+        expect(await w.figures()).toMatchObject({ pieces: 0, reported: 0 });
+      });
+    });
+  });
+
   it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
     const w = await worlds.world({ ...B, to: 12, reading: "piece" });
     await w.invoiceAlone();
