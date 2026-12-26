@@ -3,7 +3,7 @@
 import "./local-tree.mjs";
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -23,6 +23,7 @@ import { makeRegisterRepo } from "./register-fixture.mjs";
 import * as store from "../lib/store.mjs";
 import { appendEvents, readAllEvents, syncSpecs, withSpecsLock } from "../lib/store.mjs";
 import { newEventId } from "../lib/ids.mjs";
+import { pidAlive } from "../lib/single-instance.mjs";
 import { createCollector } from "../lib/collector.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -397,3 +398,47 @@ test("a read waits out a file being replaced, and says so when it stays missing"
   }
   assert.match(said.join(""), /may be incomplete/);
 });
+
+const gone = async (pid) => {
+  while (pidAlive(pid)) await new Promise((r) => setTimeout(r, 50));
+};
+
+test(
+  "a killed holder is waited for while its git runs, and replaced at once after",
+  T,
+  async () => {
+    const ownerFile = join(env.RF_OPS_HOME, "specs.lock", "owner.json");
+    const marker = join(tmp, "in-hook");
+    const hook = join(env.RF_SPECS_DIR, ".git", "hooks", "pre-push");
+    const sh = marker.replaceAll("\\", "/");
+    writeFileSync(hook, `#!/bin/sh\nrm -f "$0"\necho x > "${sh}"\nsleep 60\n`);
+    chmodSync(hook, 0o755);
+    const holder = spawn(
+      process.execPath,
+      [RF, "item", "new", "--id", "W-70", "--title", "item W-70", "--type", "chore"],
+      { env, stdio: "ignore" },
+    );
+    while (!existsSync(marker)) await new Promise((r) => setTimeout(r, 50));
+    const git = JSON.parse(readFileSync(ownerFile, "utf8")).gits?.at(-1);
+    holder.kill("SIGKILL");
+    await gone(holder.pid);
+    try {
+      assert.ok(git && pidAlive(git), `git ${git} outlives its holder`);
+      await assert.rejects(
+        withSpecsLock(() => {}, { home: env.RF_OPS_HOME, waitMs: 1500 }),
+        { code: "SPECS_BUSY" },
+      );
+    } finally {
+      if (git && process.platform === "win32")
+        spawnSync("taskkill", ["/pid", String(git), "/T", "/F"], { stdio: "ignore" });
+      else if (git) process.kill(-git, "SIGKILL");
+    }
+    await gone(git);
+    const started = Date.now();
+    const next = await newItem("W-71");
+    assert.equal(next.code, 0, next.stderr);
+    assert.ok(Date.now() - started < 20000, `${Date.now() - started} ms`);
+    for (const id of ["W-70", "W-71"])
+      assert.equal(onRemote().filter((t) => t.includes(id)).length, 1, id);
+  },
+);

@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import { BUG_ID_RE, validateEvent } from "./schema.mjs";
 import { fold, holderLabel, holdsClaim } from "./fold.mjs";
 import { allocateItemId, utcDate } from "./ids.mjs";
+import { pidAlive } from "./single-instance.mjs";
 import { REPO_ROOT, loadConfig, opsHome, specsDir } from "./config.mjs";
 import { RegistryUnavailable, registryDir } from "./registry.mjs";
 
@@ -92,6 +93,7 @@ export function exec(cmd, args = [], opts = {}) {
       input,
       timeoutMs: opts.timeoutMs,
       deadline: lease?.until,
+      onSpawn: lease?.spawned,
     }).catch((e) => ({
       code: 1,
       stdout: "",
@@ -160,6 +162,16 @@ function leaseOver(owner, graceMs) {
   return Number.isFinite(until) && Date.now() > until + graceMs;
 }
 
+// Dead holder: only when it ran here and both it and every git it started are gone. A reused pid
+// looks alive, which only means waiting out the stale time.
+function holderGone(owner) {
+  return (
+    owner?.host === hostname() &&
+    Array.isArray(owner.gits) &&
+    [owner.pid, ...owner.gits].every((pid) => !pidAlive(pid))
+  );
+}
+
 function readOwner(lock) {
   try {
     return JSON.parse(readFileSync(join(lock, "owner.json"), "utf8"));
@@ -212,8 +224,10 @@ async function acquireLock(
       if (!["EEXIST", "EPERM", "EACCES"].includes(e.code)) throw e;
       const age = lockAgeMs(lock);
       if (age === null) continue; // vanished between mkdir and stat: retry now
-      const expired = leaseOver(readOwner(lock), leaseGraceMs);
-      if (age > staleMs || expired) {
+      const owner = readOwner(lock);
+      const expired = leaseOver(owner, leaseGraceMs);
+      const dead = holderGone(owner);
+      if (age > staleMs || expired || dead) {
         // Atomic rename so only one waiter reclaims a stale lock. The judgment and the rename are
         // not one step: if the holder refreshed it, or another waiter reclaimed it and a new
         // holder took it, in between, the lock we renamed is a live one. Two tells: its token
@@ -229,7 +243,7 @@ async function acquireLock(
           continue; // someone else reclaimed it
         }
         let refreshed = false;
-        if (!expired)
+        if (!expired && !dead)
           try {
             refreshed = Date.now() - statSync(join(trash, "owner.json")).mtimeMs <= staleMs;
           } catch {
@@ -260,17 +274,16 @@ async function acquireLock(
   const acquired = Date.now();
   const until = acquired + leaseMs;
   const ownerPath = join(lock, "owner.json");
+  const owner = {
+    token,
+    pid: process.pid,
+    host: hostname(),
+    at: new Date(acquired).toISOString(),
+    leaseUntil: new Date(until).toISOString(),
+    gits: [],
+  };
   try {
-    writeFileSync(
-      ownerPath,
-      JSON.stringify({
-        token,
-        pid: process.pid,
-        host: hostname(),
-        at: new Date(acquired).toISOString(),
-        leaseUntil: new Date(until).toISOString(),
-      }),
-    );
+    writeFileSync(ownerPath, JSON.stringify(owner));
   } catch (e) {
     rmSync(lock, { recursive: true, force: true });
     throw e;
@@ -291,6 +304,14 @@ async function acquireLock(
     if (readOwner(lock)?.token === token) rmSync(lock, { recursive: true, force: true });
   };
   release.until = until;
+  release.spawned = (pid) => {
+    owner.gits = [...owner.gits.filter(pidAlive), pid];
+    try {
+      if (readOwner(lock)?.token === token) writeFileSync(ownerPath, JSON.stringify(owner));
+    } catch {
+      /* unrecorded: a waiter falls back to the stale time only if this git outlives us */
+    }
+  };
   return release;
 }
 
@@ -324,7 +345,7 @@ export async function withSpecsLock(
     _beforeReclaim,
   });
   try {
-    return await held.run({ until: release.until }, fn);
+    return await held.run(release, fn);
   } finally {
     release();
   }
@@ -352,7 +373,7 @@ export async function tryWithSpecsLock(
   });
   if (!release) return { ran: false };
   try {
-    return { ran: true, value: await held.run({ until: release.until }, fn) };
+    return { ran: true, value: await held.run(release, fn) };
   } finally {
     release();
   }
