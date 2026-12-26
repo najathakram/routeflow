@@ -58,7 +58,6 @@ export type AuditReadDb = Pick<
   | "auditLog"
   | "creditNote"
   | "customer"
-  | "customerRefund"
   | "invoice"
   | "invoicePayment"
   | "product"

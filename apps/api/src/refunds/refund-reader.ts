@@ -23,6 +23,18 @@ export async function readRefundPaidStamp(
   });
 }
 
+/** Whose refunds these are, any status and never an amount: the Activity feed names them (W-3020). */
+export async function readRefundCustomers(
+  db: any,
+  tenantId: string,
+  ids: ReadonlyArray<string>,
+): Promise<Array<{ id: string; customer: { id: string; businessName: string } }>> {
+  return db.customerRefund.findMany({
+    where: { tenantId, id: { in: [...ids] } },
+    select: { id: true, customer: { select: { id: true, businessName: true } } },
+  });
+}
+
 /** The row a retry's key claimed (a replay), or null. */
 export async function readRefundByKey(
   db: any,

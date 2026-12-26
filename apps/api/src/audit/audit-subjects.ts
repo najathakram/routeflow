@@ -1,4 +1,5 @@
 import type { AuditHistoryEntry, AuditRef } from "@routeflow/types";
+import { readRefundCustomers } from "../refunds/refund-reader";
 
 /**
  * W-3020: what each Activity line is about. One row per record type in `SOURCES`; one read per type per page of lines,
@@ -26,7 +27,12 @@ const theSupplier = (r: any): Subject[] =>
 /** A record with its own name or number. */
 const own = (type: string, r: any, name: string): Subject => ({ type, id: r.id, name });
 
-const SOURCES: Record<string, { model: string; select: object; of: (r: any) => Subject[] }> = {
+type Source = { of: (r: any) => Subject[] } & (
+  | { model: string; select: object }
+  | { read: (db: any, tenantId: string, ids: string[]) => Promise<any[]> }
+);
+
+const SOURCES: Record<string, Source> = {
   Invoice: {
     model: "invoice",
     select: { invoiceNumber: true, customer },
@@ -51,7 +57,7 @@ const SOURCES: Record<string, { model: string; select: object; of: (r: any) => S
   Supplier: { model: "supplier", select: { name: true }, of: (r) => [own("Supplier", r, r.name)] },
   User: { model: "user", select: { username: true }, of: (r) => [own("User", r, r.username)] },
   AdvancePayment: { model: "advancePayment", select: { customer }, of: (r) => [theCustomer(r)] },
-  CustomerRefund: { model: "customerRefund", select: { customer }, of: (r) => [theCustomer(r)] },
+  CustomerRefund: { read: readRefundCustomers, of: (r) => [theCustomer(r)] },
   Return: { model: "return", select: { customer }, of: (r) => [theCustomer(r)] },
   SupplierCredit: { model: "supplierCredit", select: { supplier }, of: theSupplier },
 };
@@ -108,12 +114,17 @@ export async function auditSubjects<L extends Line>(
   const found = new Map<string, Subject[]>();
   await Promise.all(
     Object.entries(SOURCES).map(async ([type, source]) => {
-      const ids = lines.flatMap((l) => l.refs.filter((r) => r.type === type).map((r) => r.id));
+      const ids = [
+        ...new Set(lines.flatMap((l) => l.refs.filter((r) => r.type === type).map((r) => r.id))),
+      ];
       if (!ids.length) return;
-      const rows = await (db as any)[source.model].findMany({
-        where: { tenantId, id: { in: [...new Set(ids)] } },
-        select: { id: true, ...source.select },
-      });
+      const rows =
+        "read" in source
+          ? await source.read(db, tenantId, ids)
+          : await (db as any)[source.model].findMany({
+              where: { tenantId, id: { in: ids } },
+              select: { id: true, ...source.select },
+            });
       for (const row of rows) found.set(`${type}:${row.id}`, source.of(row));
     }),
   );
