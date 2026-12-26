@@ -656,6 +656,74 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  // 4 singles at 5.00, one credited. The list writes the order's line again: until it is saved the bill row names no line.
+  describe.each([
+    [null, "piece", 1], // W-3008 alone: the one back counts 0.042
+    [null, "box", 24],
+    [1, "piece", 1],
+    [1, "box", 24], // W-3008 alone: it counts 24, so a list of 3 is refused
+  ])(
+    "the invoice row stored %s, then a pack of 24 (%s), a whole list saved",
+    (stored, reading, one) => {
+      it.each(["customer", "driver"])(
+        "%s: 0.5 refused, 3 saved, then 5.00 each and two left",
+        async (who) => {
+          const w = await worlds.world({ ...A, reading });
+          await w.p.product.update({
+            where: { id: w.product.id },
+            data: { trackedCategoryId: null },
+          });
+          await w.generate(4);
+          await w.bill();
+          const { id } = (await w.invoice()).items[0];
+          await w.p.invoiceItem.update({ where: { id }, data: { unitsPerBox: stored } });
+          await w.repack();
+          const line = await w.line();
+          const item = {
+            tenantId: w.tenantId,
+            productId: w.product.id,
+            qty: one,
+            subtotal: 5,
+            sourceOrderId: line.orderId,
+            sourceOrderItemId: line.id,
+            sourceInvoiceItemId: id,
+          };
+          const head = { orderId: line.orderId, customerId: w.customer.id, kind: "INLINE" };
+          const done = { reason: "DAMAGED", status: "REFUNDED", returnNumber: `RTN-${w.tenantId}` };
+          await w.p.return.create({
+            data: { tenantId: w.tenantId, ...head, ...done, items: { create: [item] } } as any,
+          });
+          const driver = who === "driver" && (await w.atStop()).driver;
+          // The customer's page names the line; a driver's list names none.
+          const list = (qty: number) =>
+            driver
+              ? w.update({ replaceAll: true, items: [{ productId: w.product.id, qty }] }, driver)
+              : w.update(
+                  {
+                    namesLines: true,
+                    items: [{ orderItemId: line.id, productId: w.product.id, qty }],
+                  },
+                  w.buyer,
+                  { buyerLineIds: true },
+                );
+          const credited = { qty: 1, amount: 5, items: 0 };
+          const refused = { response: { code: "ORDER_EDIT_BELOW_CREDIT", credited } };
+          await expect(list(0.5)).rejects.toMatchObject(refused);
+          await list(3);
+          const offRun = { routeRunId: null, routeRunStopId: null };
+          await w.p.order.update({ where: { id: line.orderId }, data: offRun });
+          await w.deliver();
+          await w.send();
+          expect(Number((await w.invoice()).total)).toBe(15);
+          const back = { boxes: 0, pieces: one };
+          for (let n = 0; n < 2; n++)
+            expect(await w.takeBack(back)).toEqual({ credit: 5, shelf: one });
+          await expect(w.takeBack(back)).rejects.toThrow();
+        },
+      );
+    },
+  );
+
   it.each([
     [2, 0.1, "piece", 2], // [48]
     [4, 0.1, "piece", 4], // [96]

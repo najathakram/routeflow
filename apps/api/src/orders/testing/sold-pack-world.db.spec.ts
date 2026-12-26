@@ -557,6 +557,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       billPart,
       pending,
       merge,
+      atStop,
       atDoor,
       updateFromOrder,
       storeTax,
