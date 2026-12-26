@@ -1581,6 +1581,7 @@ export default function InvoiceDetailPage() {
 
             {/* More actions (...) */}
             <InvoiceMoreMenu
+              key={invoice.id}
               invoice={invoice}
               onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[

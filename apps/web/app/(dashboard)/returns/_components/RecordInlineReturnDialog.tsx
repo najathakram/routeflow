@@ -86,7 +86,7 @@ export interface RecordInlineReturnDialogProps {
   /** W-3140: one line after the customer's name (the invoice door says the form shows the whole sale). */
   note?: string;
   /** The return is saved (before any refund of it): the refreshed lists hold it from here on. */
-  onCaptured?: () => void;
+  onCaptured?: (ret: InlineReturnRecord) => void;
   /** The order this dialog was opened FROM — pre-filters Step 1 to its line items and is
    *  used as the carrying order (capture's `orderId`) with no extra picker. Omit when
    *  opening from customer detail (the order picker below is then required). */
@@ -452,7 +452,7 @@ export function RecordInlineReturnDialog({
       },
       {
         onSuccess: (data) => {
-          onCaptured?.();
+          onCaptured?.(data);
           if (showChoice && effResolution === "REFUND") {
             setSaved(data);
             doRefund(data);

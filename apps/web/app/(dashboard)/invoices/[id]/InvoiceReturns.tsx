@@ -31,7 +31,7 @@ const qtyOf = (r: Return) =>
   r.items
     .map((i) => {
       const qty = returnedItemQtyText({ ...i, kind: r.kind });
-      return r.items.length > 1 ? `${i.product?.name ?? "Item"} ${qty}` : qty;
+      return r.items.length > 1 && i.product ? `${i.product.name} ${qty}` : qty;
     })
     .join(", ");
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };

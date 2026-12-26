@@ -9,6 +9,8 @@ import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { invoiceTakesCredit } from "../../credit-notes/_components/memo-invoice-status";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
+import type { InlineReturnRecord } from "@/lib/api/inline-returns";
+import type { Return } from "@/lib/api/returns";
 import { alreadyReturned, useSaleReturns } from "./InvoiceReturns";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { RecordReturnAction } from "../../returns/_components/RecordReturnAction";
@@ -29,12 +31,16 @@ export function InvoiceMoreMenu({
   const hasReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const [open, setOpen] = React.useState(false);
   const { list, failed } = useSaleReturns(invoice.orderId);
-  // the first list to arrive while the form is open is kept, so the saved screen does not count itself
-  const [kept, setKept] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (open && list) setKept((was) => was ?? alreadyReturned(list));
-  }, [open, list]);
-  const past = kept ?? (failed ? " Couldn't check earlier returns." : "");
+  // what this page saved, from the save's own answer: counted until the list has it, not on its own saved screen
+  const [saved, setSaved] = React.useState<Return[]>([]);
+  const [now, setNow] = React.useState<string[]>([]); // saved since the form was opened
+  const keep = (ret: InlineReturnRecord) => {
+    setSaved((was) => [...was.filter((r) => r.id !== ret.id), ret as unknown as Return]);
+    setNow((was) => [...was, ret.id]);
+  };
+  const unseen = saved.filter((r) => !list?.some((l) => l.id === r.id));
+  const earlier = [...unseen, ...(list ?? [])].filter((r) => !now.includes(r.id));
+  const past = alreadyReturned(earlier) + (failed ? " Couldn't check earlier returns." : "");
   const box = React.useRef<HTMLSpanElement>(null);
   const qc = useQueryClient();
   const { orderId, customer } = invoice;
@@ -43,7 +49,7 @@ export function InvoiceMoreMenu({
   const record = {
     label: "Record return",
     onSelect: afterMenuCloses(() => {
-      setKept(null);
+      setNow([]);
       setOpen(true);
     }),
     disabled: readOnly,
@@ -75,10 +81,10 @@ export function InvoiceMoreMenu({
             box.current?.querySelector("button")?.focus();
           }}
           note={`This form shows the whole sale, not only this invoice.${past}`}
-          // saved: a list that arrives now holds this return, so take no more
-          onCaptured={() => setKept((was) => was ?? "")}
+          onCaptured={keep}
           // a refund or store credit chosen after the save changes money again
-          onRecorded={() => {
+          onRecorded={(ret) => {
+            keep(ret);
             invalidateInvoiceMoney(qc);
             qc.invalidateQueries({ queryKey: ["returns"] }); // the card: a refund is its own call
           }}

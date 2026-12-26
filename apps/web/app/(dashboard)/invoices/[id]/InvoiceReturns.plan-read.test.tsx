@@ -12,14 +12,32 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
     open,
     note,
     onCaptured,
+    onClose,
   }: {
     open: boolean;
     note: string;
-    onCaptured: () => void;
+    onCaptured: (ret: unknown) => void;
+    onClose: () => void;
   }) =>
     open ? (
       <div>
-        <button onClick={() => onCaptured()}>saved</button>
+        {/* what the save answers: the return, its lines without product names */}
+        <button
+          onClick={() =>
+            onCaptured({
+              id: "r2",
+              kind: "INLINE",
+              createdAt: "2026-12-26T13:00:00.000Z",
+              status: "REFUNDED",
+              items: [{ qty: 3 }],
+              refundAmount: "30",
+              creditNoteId: "cn2",
+            })
+          }
+        >
+          saved
+        </button>
+        <button onClick={onClose}>close</button>
         <p data-testid="note">{note}</p>
         <input aria-label="typed line" />
       </div>
@@ -165,7 +183,8 @@ it("the saved return is not counted as an earlier one", async () => {
   const { queryClient } = await openForm();
   await waitFor(() => expect(note()).toMatch(said));
   const before = note();
-  list = answer({ data: [{ ...row, id: "r2" }, row] });
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  list = answer({ data: [{ ...row, id: "r2", items: [{ qty: 3 }] }, row] });
   await listAgain(queryClient);
   await settle();
   expect(note()).toBe(before);
@@ -176,7 +195,41 @@ it("a list that only comes after the save is not read back as an earlier return"
   list = () => new Promise((resolve) => (release = resolve));
   await openForm();
   await userEvent.click(screen.getByRole("button", { name: "saved" }));
-  await act(async () => release({ data: { data: [row] } }));
+  await act(async () => release({ data: { data: [{ ...row, id: "r2" }] } }));
   await settle();
   expect(note()).not.toContain("Already returned");
+});
+
+const reopen = async () => {
+  await userEvent.click(screen.getByRole("button", { name: "close" }));
+  await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Record return" }));
+  await screen.findByTestId("note");
+};
+const times = (words: string) => (note() ?? "").split(words).length - 1;
+
+it.each([
+  ["before the refreshed list lands", () => new Promise(() => {}), ""],
+  ["after the refresh failed", down, "Couldn't check earlier returns."],
+])("reopened %s, the return just made is still counted", async (_when, after, also) => {
+  const { queryClient } = await openForm();
+  await waitFor(() => expect(note()).toMatch(said));
+  list = after;
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  await listAgain(queryClient);
+  await settle();
+  await reopen();
+  expect(times("3 pcs on ")).toBe(1);
+  expect(times("2 pcs on ")).toBe(1);
+  expect(note()).toContain(also);
+});
+
+it("once the list has the saved return it is counted once", async () => {
+  const { queryClient } = await openForm();
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  list = answer({ data: [{ ...row, id: "r2", items: [{ qty: 3 }] }, row] });
+  await listAgain(queryClient);
+  await reopen();
+  await waitFor(() => expect(times("3 pcs on ")).toBe(1));
+  expect(times("2 pcs on ")).toBe(1);
 });
