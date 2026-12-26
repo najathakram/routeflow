@@ -264,7 +264,7 @@ export async function coveredFromNow(
   const windows: PaidWindow[] = [
     ...paid,
     ...trials,
-    ...invoices.filter((w) => w.status !== "VOID"),
+    ...invoices.filter((inv) => inv.status !== "VOID"),
   ];
   const { paidThrough, reached } = walkCoverage(new Date(), windows);
   const payments: RecordedPayment[] = rows.flatMap((r) => {
