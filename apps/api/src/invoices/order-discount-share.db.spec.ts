@@ -422,6 +422,11 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return [one.revisedAt, row.revisedAt, one.revisionCount];
       },
       order: () => p.order.findUnique({ where: { id: order.id } }),
+      /** Staff say how much of this line was really delivered, on an order still open. */
+      correct: async (i: number, qty: number, status = "PARTIALLY_DELIVERED") => {
+        await p.order.update({ where: { id: order.id }, data: { status } });
+        return s.edit({ id: ids[i], qty, correctDelivered: true });
+      },
       /** A credit memo that cites no line of this invoice. */
       memo: async (i: number, amount: number) => {
         const { id: invoiceId } = await at(i);
@@ -1340,6 +1345,65 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       },
       60_000,
     );
+
+    const A4: Step = (s) => s.part([0, 4]);
+    it.each<[string, Step[], [number, number, string?], string[]]>([
+      ["10 to 4", [A4, BC], [0, 4], ["17.32 (4.00)", "16.02 (11.20)"]],
+      ["10 to 4, Confirmed", [A4, BC], [0, 4, "CONFIRMED"], ["17.32 (4.00)", "16.02 (11.20)"]],
+      ["10 to 1", [A4, BC], [0, 1], ["1.08 (4.00)", "16.02 (11.20)"]],
+      ["10 to 4, all on one draft", [(s) => s.part([0, 4], B, C)], [0, 4], ["33.34 (15.20)"]],
+      [
+        "10 to 4, its own invoice sent",
+        [A4, BC, (s) => s.sent(0)],
+        [0, 4],
+        ["17.32 (4.00)", "16.02 (11.20)"],
+      ],
+      [
+        "10 to 4, B and C sent",
+        [A4, BC, (s) => s.sent(1)],
+        [0, 4],
+        ["10.82 (10.00)", "22.52 (5.20)"],
+      ],
+      ["10 to 4, billed whole", [(s) => s.rest()], [0, 4], ["33.34 (15.20)"]],
+    ])(
+      "a delivered line corrected, %s",
+      async (_n, steps, change, bills) => {
+        const s = await world({ delivered: true });
+        await each(s, steps);
+        await s.correct(...change);
+        expect(await billed(s)).toEqual([bills, 0]);
+        for (const notes of ["n", "m"]) {
+          await s.edit({ id: s.ids[2], qty: 2, notes });
+          expect(await billed(s)).toEqual([bills, 0]);
+        }
+      },
+      60_000,
+    );
+
+    it.each([
+      ["up to 12", "CONFIRMED", 12],
+      ["to 0", "CONFIRMED", 0],
+    ])(
+      "a delivered line corrected %s leaves the drafts as they are",
+      async (_n, status, qty) => {
+        const s = await world({ delivered: true });
+        await each(s, [A4, BC, (w) => w.correct(0, qty, status)]);
+        expect(await s.bills()).toEqual(["17.32 (4.00)", "22.52 (5.20)"]);
+      },
+      60_000,
+    );
+
+    it("an invoice taken back by an order edit keeps its mark when only a price follows", async () => {
+      const s = await world({ delivered: true });
+      await each(s, [(w) => w.part(B), (w) => w.part(C), typed(12), (w) => w.sent(0)]);
+      await s.undeliver();
+      await s.edit({ id: s.ids[1], qty: 5, notes: "n" });
+      expect((await s.at(0)).status).toBe("DRAFT");
+      await s.edit({ id: s.ids[1], qty: 5, unitPrice: 2 });
+      expect(Number((await s.at(0)).discount)).toBe(10);
+      await s.sent(0);
+      expect(await s.revised(0)).toEqual([expect.any(Date), expect.any(Date), expect.any(Number)]);
+    }, 60_000);
 
     it("goods the customer takes off may still not go below a credit memo, as on master", async () => {
       const s = await world({ delivered: true });

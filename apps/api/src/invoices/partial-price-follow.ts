@@ -117,6 +117,8 @@ export async function planPartialPriceFollow(
       orderId: true,
       invoiceNumber: true,
       status: true,
+      sentAt: true, // W-3086: was it ever sent
+      internalNotes: true,
       items: {
         select: {
           ...REVISION_SELECT.line,
@@ -302,10 +304,9 @@ export async function applyPartialPriceFollow(
     );
   }
   const followed = plan.drafts.map((d) => d.invoiceId);
-  const less = plan.drafts.filter((d) => Number(d.was.discount) > d.discount);
-  const cut = roundMoney(less.reduce((t, d) => t + Number(d.was.discount) - d.discount, 0));
-  const full = less.map((d) => d.invoiceId);
   const left = await unbilledDiscount(db, orderId, deps.unbilled ?? 0);
-  await shiftDiscount(db, orderId, full, { cut: cut + left });
+  const less = (d: FollowDraftPlan) => Number(d.was.discount ?? 0) - d.discount;
+  const cut = roundMoney(plan.drafts.reduce((t, d) => t + less(d), left));
+  await shiftDiscount(db, orderId, [], { cut });
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
 }

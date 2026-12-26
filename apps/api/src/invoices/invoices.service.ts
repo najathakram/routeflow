@@ -2086,6 +2086,7 @@ export class InvoicesService {
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
+    unbilled?: number, // W-3086: `unbilledDiscount` before the edit
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
@@ -2102,6 +2103,7 @@ export class InvoicesService {
         preserveStatus: true,
         actor,
         sale,
+        unbilled,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled

@@ -445,6 +445,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             after,
             i.user?.sub ?? null,
             sale,
+            unbilled,
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
