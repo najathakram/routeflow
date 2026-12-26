@@ -65,7 +65,7 @@ import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { nextLineKey, placeScan } from "../_components/bill-scan";
+import { nextLineKey, packText, placeScan, rowsForScan } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
@@ -693,12 +693,8 @@ function EditLineItems({
       if (target && !target.locked && target.productId && target.productId !== product.id)
         return prev.map((r, i) => (i === at ? patched(r, linePrefillFor(product, r)) : r));
       const into = intoKey === undefined ? undefined : at;
-      // A locked line is never counted up; an order's or lot's `unitLabel` line is skipped by scanTarget.
-      const seen = prev.map((r) => ({
-        productId: r.locked ? "" : r.productId,
-        packSize: parseInt(r.packSize, 10) || undefined,
-        unitLabel: r.unitLabel ?? undefined,
-      }));
+      // An order's or lot's `unitLabel` line is skipped by scanTarget.
+      const seen = rowsForScan(prev);
       const { existing, fresh } = scanTarget(product, seen);
       const own = into !== undefined && scanTarget(product, [seen[into]]).existing === 0;
       const line: EditLineItemRow = {
@@ -707,7 +703,7 @@ function EditLineItems({
         description: displayProductName(product),
         qty: fresh.qty,
         unitCost: fresh.unitCost,
-        packSize: fresh.packSize ? String(fresh.packSize) : "",
+        packSize: packText(fresh),
         suspectCost: fresh.suspectCost,
       };
       // The stored line total is sent back on save, so it follows the new count.

@@ -55,3 +55,15 @@ export function placeScan<
 let lineKey = 0;
 /** Which row this is, whatever its position: a lookup can answer after rows moved. Screen-only. */
 export const nextLineKey = () => `line-${++lineKey}`;
+
+/** A saved bill's Edit rows as `scanTarget` reads them; a locked line is never counted up. */
+export const rowsForScan = (
+  rows: Array<{ productId: string; packSize: string; unitLabel?: string | null; locked?: boolean }>,
+) =>
+  rows.map((r) => ({
+    productId: r.locked ? "" : r.productId,
+    packSize: parseInt(r.packSize, 10) || undefined,
+    unitLabel: r.unitLabel ?? undefined,
+  }));
+
+export const packText = ({ packSize }: { packSize?: number }) => (packSize ? String(packSize) : "");

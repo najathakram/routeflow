@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 let mockProducts: { data: any[]; isLoading: boolean; isError: boolean };
 const mockScan = jest.fn();
@@ -51,7 +51,13 @@ jest.mock("@/lib/api-client", () => ({
 }));
 jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
 jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
-jest.mock("./SearchableProductPicker", () => ({ SearchableProductPicker: () => null }));
+let mockPick: (id: string, product: object) => void;
+jest.mock("./SearchableProductPicker", () => ({
+  SearchableProductPicker: ({ onChange }: { onChange: typeof mockPick }) => {
+    mockPick = onChange;
+    return null;
+  },
+}));
 jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
 jest.mock("@/components/PdfPreview", () => ({
   PDF_PREVIEW_UNAVAILABLE: "x",
@@ -124,6 +130,26 @@ describe("ScanInvoiceModal pack choice (W-2149)", () => {
     expect(screen.getByText("Units per case must be 2 or more")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
     expect(createButton()).toBeDisabled();
+  });
+
+  const pickProduct = (id: string, unitsPerBox: number) =>
+    act(() => mockPick(id, { id, name: `Acme ${id}`, unitsPerBox }));
+
+  it("a second product picked over a first one offers its own case size", async () => {
+    mockProducts = { data: boxed, isLoading: false, isError: false };
+    await openReview();
+    pickProduct("p1", 24);
+    pickProduct("p2", 12);
+    expect(screen.getByDisplayValue("12")).toBeTruthy();
+  });
+
+  it("a typed case size stays through another pick", async () => {
+    mockProducts = { data: boxed, isLoading: false, isError: false };
+    await openReview();
+    pickProduct("p1", 24);
+    fireEvent.change(screen.getByDisplayValue("24"), { target: { value: "30" } });
+    pickProduct("p2", 12);
+    expect(screen.getByDisplayValue("30")).toBeTruthy();
   });
 
   it("while the products load, a linked line is undecided and Create is off", async () => {

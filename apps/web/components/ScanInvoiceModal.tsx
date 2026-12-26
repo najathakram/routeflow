@@ -152,6 +152,8 @@ export interface ReviewItem {
    * operator explicitly switches this line to Boxes.
    */
   ppbDraft?: number | null;
+  /** `ppbDraft` came from the linked product, so another product replaces it. */
+  ppbFromCatalog?: boolean;
   /** W-2149: set once the user taps Pieces on a boxed product's line. */
   packChoice?: PackChoice;
   /** A case size under 2 was typed or a Boxes tap had no pack to use. */
@@ -960,7 +962,8 @@ export function ScanInvoiceModal({
     const pack = boxesTapPack({ ...inputOf(item), productUnitsPerBox: hintOf(item) });
     if (pack === null) return updateItem(i, { ppbError: true });
     updateLineValue(i, { packSize: pack });
-    updateItem(i, { ppbDraft: pack, packChoice: undefined, ppbError: undefined });
+    const ppbFromCatalog = item.ppbDraft == null || item.ppbFromCatalog;
+    updateItem(i, { ppbDraft: pack, ppbFromCatalog, packChoice: undefined, ppbError: undefined });
   };
 
   /**
@@ -974,7 +977,8 @@ export function ScanInvoiceModal({
     if (unitOfItem(item) !== "boxes") {
       // Just arming the draft — no conversion attempted yet, so any warning
       // from a PRIOR attempt no longer describes this (unattempted) value.
-      updateItem(i, { ppbDraft: ppb, unitWarning: undefined, ppbError: ppb !== null && ppb < 2 });
+      const ppbError = ppb !== null && ppb < 2;
+      updateItem(i, { ppbDraft: ppb, ppbFromCatalog: false, unitWarning: undefined, ppbError });
       return;
     }
     const snap =
@@ -987,6 +991,7 @@ export function ScanInvoiceModal({
     );
     updateItem(i, {
       ppbDraft: ppb,
+      ppbFromCatalog: false,
       preConvert: snap,
       qty: String(result.qty),
       unitCost: String(result.unitCost),
@@ -1017,6 +1022,8 @@ export function ScanInvoiceModal({
     if (product) {
       const catalogUnitsPerBox =
         product.unitsPerBox && product.unitsPerBox > 1 ? product.unitsPerBox : null;
+      // A case size typed or read from the bill stays; one the previous product gave does not.
+      const own = item.ppbFromCatalog ? null : (item.ppbDraft ?? item.packSize);
       // Only update the product link + description.
       // Keep the invoice-extracted price — that is what the supplier is actually charging.
       // The product's averageCost is our historical average, not the current invoice price.
@@ -1037,7 +1044,8 @@ export function ScanInvoiceModal({
         // Arm the Boxes draft from the catalog when the line doesn't already
         // have one of its own — but NEVER touch `packSize` here: linking a
         // product must not silently change the bill's actual unit.
-        ppbDraft: item.ppbDraft ?? item.packSize ?? catalogUnitsPerBox,
+        ppbDraft: own ?? catalogUnitsPerBox,
+        ppbFromCatalog: own == null,
       });
     } else {
       updateItem(i, {
