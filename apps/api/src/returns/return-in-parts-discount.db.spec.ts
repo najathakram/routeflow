@@ -239,8 +239,8 @@ async function buildHarness() {
   /** What the return page sends on the first press: the choice, and in cash the amount it shows (with less left, that). */
   async function windowOf(s: Seed, id: string, tender?: Tender) {
     const ret = (await inTenant(s, () => returns.findOne(id, actor(s)))) as any;
-    if (tender !== "CASH") return tender ? { method: "EXTERNAL_REFUND", tender } : {};
-    const short = ret.cashLeft > 0 && ret.cashLeft < ret.refundEstimate;
+    if (!tender) return {};
+    const short = tender === "CASH" && ret.cashLeft > 0 && ret.cashLeft < ret.refundEstimate;
     const expectedAmount = Number(short ? ret.cashLeft : ret.refundEstimate);
     return { method: "EXTERNAL_REFUND", tender, expectedAmount };
   }
@@ -555,13 +555,18 @@ describeDb(
       });
     });
 
-    it("a pickup rung at a till, tender not recorded: the cash left is saved on the first press", async () => {
+    it("a pickup rung at a till, no tender and no amount sent: saved at the cash left, as master saves its 21.98", async () => {
       const s = await h.seed([{ ...one, paid: 42, card: 23.82 }]);
       const till = { fulfillPath: "PICKUP", registerKey: "till-1" } as any;
       await h.prisma.order.update({ where: { id: s.orderId }, data: till });
       await h.back(s, [["A", 4]], "CASH");
       const id = await h.received(s, [["A", 6]]);
-      await h.refund(s, id, { method: "EXTERNAL_REFUND" });
+      expect(await h.seenBy(s, id, "OPERATOR")).toMatchObject({ noTenderIsCash: true });
+      expect(await h.seenBy(s, id, "CUSTOMER")).not.toHaveProperty("noTenderIsCash");
+      expect(await h.refund(s, id, { method: "EXTERNAL_REFUND" })).toMatchObject({ notPaid: 1.3 });
+      const log = { entityId: id, action: "return.refund-recorded" };
+      const { meta } = await h.prisma.auditLog.findFirstOrThrow({ where: log });
+      expect(meta).toMatchObject({ amount: 24.68, notPaid: 1.3 });
       const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
       expect(Number(row.refundAmount)).toBe(24.68);
     });
@@ -580,7 +585,7 @@ describeDb(
 
     describe("a credit memo on the order", () => {
       it.each([undefined, "CASH", "CARD"] as const)(
-        "given for this sale while the window shows 5.20 (%s): 0.20 on the first press",
+        "given for this sale while the window shows 5.20 (%s): 0.20, for cash and card after it is shown",
         async (tender) => {
           const s = await h.seed([tender ? fivePaid : one]);
           await inParts(s, five.slice(0, 4), tender);
@@ -588,7 +593,14 @@ describeDb(
           expect(await h.shownOf(s, id)).toBe(5.2);
           const press = await h.windowOf(s, id, tender);
           await h.memo(s, 0, 5);
-          await h.refund(s, id, press);
+          const changed = { response: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 } };
+          const old = { response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM", amount: 0.2 } };
+          if (tender) {
+            await expect(h.refund(s, id, press)).rejects.toMatchObject(changed);
+            const unseen = { method: "EXTERNAL_REFUND", tender }; // no amount sent: refused, as on master
+            await expect(h.refund(s, id, unseen)).rejects.toMatchObject(old);
+          }
+          await h.refund(s, id, tender ? { ...press, expectedAmount: 0.2 } : press);
           const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
           expect(Number(row.refundAmount)).toBe(0.2);
         },

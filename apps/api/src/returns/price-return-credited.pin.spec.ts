@@ -102,15 +102,15 @@ describe("SA-840 A-2 pin: priceReturn reads credits it is GIVEN", () => {
     expect(src.match(/this\.creditsForPricing\(/g)).toHaveLength(3);
   });
 
-  it("only findOne names a return to leave out (excludeReturnId): exactly 1 of the 3 reader calls has a third argument", () => {
+  it("only findOne names a return to leave out (excludeReturnId): exactly 1 of the 3 reader calls has a returnId", () => {
     const calls = [...src.matchAll(/this\.creditsForPricing\(/g)].map((m) => ({
       at: m.index!,
       args: argsOf(src, m.index! + m[0].length - 1),
     }));
     expect(calls).toHaveLength(3);
-    const withThird = calls.filter((c) => c.args.length === 3);
+    const withThird = calls.filter((c) => /returnId/.test(c.args[2] ?? ""));
     expect(withThird).toHaveLength(1);
-    expect(calls.filter((c) => c.args.length === 2)).toHaveLength(2);
+    expect(calls.map((c) => c.args[2]).filter(Boolean)).toContain("{ atList }"); // W-3198: never a return
     const findOne = src.slice(src.indexOf("async findOne("));
     expect(withThird[0].at).toBeGreaterThan(src.indexOf("async findOne("));
     expect(findOne).toContain("this.creditsForPricing(");

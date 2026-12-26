@@ -336,6 +336,8 @@ type RefundBasis = {
   refusal?: string;
   /** B1458: every returned piece was never billed, so the 0.00 is the real answer (a cash refund skips the paid-in-full gate). */
   neverBilledOnly?: boolean;
+  /** W-3198: a recorded refund before it was cut to what the sale has left. */
+  worth?: number;
   /** SA-840: net / tax / category tax of the refund, frozen on the Return in the claim; `amount` is their total. */
   split?: RefundSplit;
 };
@@ -1513,7 +1515,7 @@ export class ReturnsService {
   private async creditsForPricing(
     order: any,
     db: any,
-    own?: { returnId: string; creditNoteId?: string | null },
+    own?: { returnId?: string; creditNoteId?: string | null; atList?: boolean },
   ): Promise<{ credited: Map<string, LineCredit>; pool?: OrderPool }> {
     const creditable: any[] = (order?.invoices ?? []).filter(
       (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
@@ -1524,6 +1526,7 @@ export class ReturnsService {
     );
     const exclude = {
       excludeReturnId: own?.returnId,
+      atList: own?.atList,
       ...(own?.creditNoteId ? { excludeCreditNoteId: own.creditNoteId } : {}),
     };
     if (creditable.length >= 2 && order?.id) {
@@ -1544,7 +1547,12 @@ export class ReturnsService {
    * single pricing axis (B969): that has no refund amount to record, and a recorded $0 would feed net sales silently. Refused
    * 409 RETURN_MIXED_UNIT_PRODUCT, like the mint.
    */
-  private async externalRefundBasis(items: any[], order?: any, db: any = this.prisma.forTenant()) {
+  private async externalRefundBasis(
+    items: any[],
+    order?: any,
+    db: any = this.prisma.forTenant(),
+    atList?: boolean, // W-3198: earlier refunds counted at list price, as before
+  ) {
     // B1458 (R-404 MINOR 4): the never-billed part is named (SA-C §A, never a silent $0); a wholly never-billed return is 0.00
     const { billed, neverBilled } = splitReturnItems(items);
     const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
@@ -1555,8 +1563,9 @@ export class ReturnsService {
         split: NO_SPLIT,
         unbilledItems: neverDelivered,
         neverBilledOnly: true,
+        worth: 0,
       };
-    const { credited } = await this.creditsForPricing(order, db);
+    const { credited } = await this.creditsForPricing(order, db, { atList });
     const priced = this.priceReturn(
       billed,
       order,
@@ -1569,7 +1578,7 @@ export class ReturnsService {
     // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
     if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
     const split = await this.cutToRoom(priced.split, order, db);
-    const cut = { ...priced, split, amount: splitTotal(split) };
+    const cut = { ...priced, split, amount: splitTotal(split), worth: roundMoney(priced.amount) };
     return neverDelivered.length > 0 ? { ...cut, unbilledItems: neverDelivered } : cut;
   }
 
@@ -2142,25 +2151,31 @@ export class ReturnsService {
             // only a wholly never-billed return is exempt: a VOID-only order also prices 0.00 and stays refused (SA-740r2)
             if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
+            // W-3198: less than the person saw is asked first. A request that names no amount is held to what it was paid before
+            const asked =
+              expectedAmount ??
+              (await this.externalRefundBasis(locked.items, locked.order, tx, true)).worth;
             if (orderId) {
               const cashLeft = await assertCashRefundWithinCap(tx, {
                 returnId: id,
                 tender,
                 counterOrder: registerKey != null,
                 perOrder: new Map([[orderId, refundAmount]]),
-                // a pickup with no tender recorded saves the cash left at once; a counter order must name its tender
-                offerLeft: expectedAmount != null || (!tender && !ret.order?.counterSale),
+                offerFrom: expectedAmount == null ? asked : 0,
               });
               refundAmount = cashLeft ?? refundAmount;
-              // W-3198: cut to less cash than the person saw: they see that amount before they hand it over
-              if (cashLeft != null && expectedAmount != null && expectedAmount !== cashLeft)
-                throw new ConflictException({
-                  code: API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
-                  message: "The refund amount changed. Review the new amount and confirm again.",
-                  amount: refundAmount,
-                  expectedAmount,
-                });
             }
+            if (refundAmount < asked && refundAmount < (basis.worth ?? 0))
+              throw new ConflictException({
+                code:
+                  expectedAmount == null
+                    ? API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM
+                    : API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
+                message: `Only $${refundAmount.toFixed(2)} is left to give back on this sale. Review the amount and confirm again.`,
+                amount: refundAmount,
+                orderBound: true,
+                remaining: refundAmount,
+              });
             // A WRITE, not just a lock: a lump credit note's Serializable transaction took its snapshot before it waited on these
             // invoices, and only a new row version makes it re-read (40001, then its bounded retry) and see this refund.
             if (resolved.invoiceIds.length > 0)
@@ -2168,6 +2183,7 @@ export class ReturnsService {
           }
 
           const split = basis.split && scaleFrozenSplit(basis.split, refundAmount);
+          const notPaid = roundMoney((basis.worth ?? refundAmount) - refundAmount) || undefined; // W-3198
 
           // SA-758 CR-2: a recorded refund's refundedAt is the DATABASE clock, read after the close lock
           const refundedAt = external ? await dbClockNow(tx) : new Date();
@@ -2212,6 +2228,7 @@ export class ReturnsService {
                   customerId: locked.customerId,
                   invoiceIds: resolved.invoiceIds,
                   amount: refundAmount,
+                  notPaid,
                   tender: tender ?? null,
                   actor: actor?.sub ?? null,
                   impersonatedBy: actor?.impersonatedBy ?? null,
@@ -2224,7 +2241,7 @@ export class ReturnsService {
           return {
             row:
               external && row
-                ? { ...row, refundTender: refundTenderOfColumn(row.refundTender) }
+                ? { ...row, refundTender: refundTenderOfColumn(row.refundTender), notPaid }
                 : row,
             basis: { ...basis, amount: refundAmount, split },
           };
@@ -2507,6 +2524,8 @@ export class ReturnsService {
             orderNumber: true,
             // SA-740r2: the web requires a refund tender for a COUNTER order (the cash cap treats no tender as cash)
             counterSale: true,
+            registerKey: true,
+            fulfillPath: true,
             // F08 B53: same creditable-invoice shape as processRefund, so
             // refundEstimate below is priced by the same billedBasisFor helper.
             invoices: {
@@ -2617,11 +2636,11 @@ export class ReturnsService {
 
     // The invoice graph is fetched only to price the row — strip it back out (this
     // read returned no invoice money before F08 B53).
-    const { invoices: _invoices, ...orderWithoutInvoices } = (ret.order ?? {}) as any;
+    const { invoices: _i, registerKey: _r, fulfillPath: _f, ...order } = (ret.order ?? {}) as any;
 
     return {
       ...ret,
-      order: ret.order ? orderWithoutInvoices : ret.order,
+      order: ret.order ? order : ret.order,
       items: enrichedItems,
       creditNote,
       refundEstimate,
@@ -2636,6 +2655,7 @@ export class ReturnsService {
                     ret.orderId,
                   )
                 : null,
+            noTenderIsCash: !ret.order?.counterSale && tillRegisterOfSale(ret.order) != null,
             refundedBy: await this.refundActorName(
               this.prisma.forTenant(),
               ret,

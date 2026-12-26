@@ -8,12 +8,12 @@
  * 4 pieces at $5.00 = $20.00, its PAID invoice (a CASH payment of $20.00) and the real services, wired like
  * inline-returns-refund.db.spec.ts. Run with `npm run local:test:db` (fresh `rf_dbspec_*` database).
  *
- *   RR-1  lump note $20, then a recorded (standard) cash refund of the 4 pieces: it closes at 0.00 (W-3198; was a 409)
+ *   RR-1  lump note $20, then a recorded (standard) cash refund of the 4 pieces: 409 RETURN_REFUND_OVER_LINE_HEADROOM
  *   RR-2  lump note $20, then an inline REFUND capture: 409
  *   RR-3  lump note $20, then an inline store-credit capture: 409
  *   RR-4  recorded cash refund of $20, then a lump note $20: 400 CREDIT_NOTE_OVER_HEADROOM
  *   RR-5  inline store credit of $20, then a lump note $20: 400 CREDIT_NOTE_OVER_HEADROOM
- *   RR-6  lump note $5 on $20: a refund of 3 pieces ($15) passes, the 4th piece gives what is left, 0.00
+ *   RR-6  lump note $5 on $20: a refund of 3 pieces ($15) passes, the 4th piece ($5 more) is refused
  *   RR-7  the lump note voided: the room comes back
  *   RR-8  a goodwill note with no invoice counts nothing
  *   RR-9  a refund's own note, and an inline return's standalone note, are each counted ONCE
@@ -279,8 +279,8 @@ describeDb("SA-1091 piece 1: one order-wide bound for every value-giver — real
     await prisma.return.update({ where: { id: ret.id }, data: { status: "RECEIVED" } });
     return ret.id;
   }
-  const refundRecorded = async (s: Seed, pieces = PIECES) => {
-    const id = await standardReturn(s, pieces);
+  const refundRecorded = async (s: Seed, pieces = PIECES, existing?: string) => {
+    const id = existing ?? (await standardReturn(s, pieces));
     return {
       id,
       ...(await settle(
@@ -318,12 +318,6 @@ describeDb("SA-1091 piece 1: one order-wide bound for every value-giver — real
   const liveNotes = (s: Seed) =>
     prisma.creditNote.count({ where: { tenantId: s.tenantId, status: { not: "VOID" } } });
   const returnRows = (s: Seed) => prisma.return.count({ where: { tenantId: s.tenantId } });
-  /** W-3198: a refund RouteFlow works out is cut to what the order has left, never refused. */
-  const given = async (r: { ok: boolean; id: string; error?: any }) => {
-    expect(r.ok ? "ok" : String(r.error?.message)).toBe("ok");
-    const row = await prisma.return.findUniqueOrThrow({ where: { id: r.id } });
-    return [row.status, Number(row.refundAmount)];
-  };
   const refusedReturn = (r: { ok: boolean; error?: any }) => {
     expect(r.ok).toBe(false);
     expect(status(r.error)).toBe(409);
@@ -344,10 +338,14 @@ describeDb("SA-1091 piece 1: one order-wide bound for every value-giver — real
     else expect(body).toMatchObject({ orderBound: true, remaining: expect.any(Number) });
   };
 
-  it("RR-1: a $20 lump note, then a recorded cash refund of the whole sale — closes at 0.00, nothing given twice", async () => {
+  it("RR-1: a $20 lump note, then a recorded cash refund of the whole sale — 409, nothing recorded", async () => {
     const s = await seed("rr1");
     expect((await lump(s, 20)).ok).toBe(true);
-    expect(await given(await refundRecorded(s))).toEqual(["REFUNDED", 0]);
+    const out = await refundRecorded(s);
+    refusedReturn(out);
+    const row = await prisma.return.findUniqueOrThrow({ where: { id: out.id } });
+    expect(row.status).toBe("RECEIVED");
+    expect(row.refundAmount).toBeNull();
   }, 60_000);
 
   it("RR-2: a $20 lump note, then an inline REFUND capture — 409, no return, no stock", async () => {
@@ -385,23 +383,25 @@ describeDb("SA-1091 piece 1: one order-wide bound for every value-giver — real
     expect(await liveNotes(s)).toBe(1); // the inline return's own note
   }, 60_000);
 
-  it("RR-6: a $5 lump note — a refund of 3 pieces ($15) passes, the 4th piece gives what is left, 0.00", async () => {
+  it("RR-6: a $5 lump note — a refund of 3 pieces ($15) passes, the 4th piece is refused", async () => {
     const s = await seed("rr6");
     expect((await lump(s, 5)).ok).toBe(true);
     const fits = await refundRecorded(s, 3);
     expect(fits.ok ? "ok" : String(fits.error?.message)).toBe("ok");
-    expect(await given(await refundRecorded(s, 1))).toEqual(["REFUNDED", 0]); // $5 more would be $25 on $20
+    refusedReturn(await refundRecorded(s, 1)); // $5 more would be $25 given back on $20
   }, 90_000);
 
   it("RR-7: voiding the lump note gives the room back", async () => {
     const s = await seed("rr7");
     const made = await lump(s, 20);
     expect(made.ok).toBe(true);
-    expect(await given(await refundRecorded(s, 1))).toEqual(["REFUNDED", 0]);
+    const refused = await refundRecorded(s);
+    refusedReturn(refused);
     const noteId = (made as { value: { id: string } }).value.id;
     await inTenant(s, () => creditNotes.voidWithReversal(noteId, s.userId, "rr7"));
-    // the next return has the room back; the one that gave 0.00 stays as it was given
-    expect(await given(await refundRecorded(s, PIECES - 1))).toEqual(["REFUNDED", 15]);
+    // the SAME return, retried: the refusal left it RECEIVED, and the voided note gave the room back
+    const again = await refundRecorded(s, PIECES, refused.id);
+    expect(again.ok ? "ok" : String(again.error?.message)).toBe("ok");
   }, 90_000);
 
   it("RR-8: a goodwill note with no invoice counts nothing", async () => {
@@ -449,10 +449,10 @@ describeDb("SA-1091 piece 1: one order-wide bound for every value-giver — real
       } as any,
     });
     expect((await lump(s, 10)).ok).toBe(true); // all of the first invoice
-    // the order was billed $20 and $10 is gone: a cash refund of 2 pieces ($10) fits, 2 more give 0.00
+    // the order was billed $20 and $10 is gone: a cash refund of 2 pieces ($10) fits, 2 more ($10) are refused
     const fits = await refundRecorded(s, 2);
     expect(fits.ok ? "ok" : String(fits.error?.message)).toBe("ok");
-    expect(await given(await refundRecorded(s, 2))).toEqual(["REFUNDED", 0]);
+    refusedReturn(await refundRecorded(s, 2));
   }, 90_000);
 
   it("LK-2 (piece 2): a never-invoiced order's store-credit refund is linked to its note, so once the order is invoiced a typed credit on the line is counted", async () => {

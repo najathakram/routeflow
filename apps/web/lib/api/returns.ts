@@ -111,6 +111,8 @@ export interface Return {
   refundEstimateReason?: string | null;
   /** W-3198: what the sale can still give back in cash; staff reads of a received return only. */
   cashLeft?: number | null;
+  /** W-3198: a pickup rung at a till, where a refund with no tender counts as cash; staff reads only. */
+  noTenderIsCash?: boolean;
 }
 
 interface PaginatedResponse<T> {
@@ -239,7 +241,7 @@ export interface ProcessRefundDto {
   method?: RefundMethod;
   /** SA-740r2: how a recorded refund (EXTERNAL_REFUND) was paid out. Optional; never sent with store credit (the server 400s). */
   tender?: InlineRefundTender;
-  /** W-3198: the cash the person sees; when less is left, the answer is 409 REFUND_AMOUNT_CHANGED with that amount. */
+  /** W-3198: the amount the person sees; when less is left, the answer is 409 REFUND_AMOUNT_CHANGED with that amount. */
   expectedAmount?: number;
 }
 
@@ -247,6 +249,8 @@ export interface ProcessRefundDto {
 export type ProcessRefundResult = Return & {
   unbilledItems?: UnbilledReturnItem[];
   creditApplied?: RefundCreditApplied | null;
+  /** W-3198: what of the return was not paid, when less was left to give back on the sale. */
+  notPaid?: number;
 };
 
 export function useProcessRefund() {

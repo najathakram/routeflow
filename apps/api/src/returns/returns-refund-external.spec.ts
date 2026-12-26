@@ -327,14 +327,17 @@ describe("ReturnsService.processRefund EXTERNAL_REFUND: paid-in-full, locked, te
       expect(prisma.return.updateMany).not.toHaveBeenCalled();
     });
 
-    it("W-829: a Store pickup sale with a stamped register and no tender is capped as cash too: it saves the 15.00 left (W-3198)", async () => {
+    it("W-829: a Store pickup sale with a stamped register and no tender is capped as cash too", async () => {
       setReturn({ counterSale: false, fulfillPath: "PICKUP", registerKey: "main" });
       prisma.invoicePayment.findMany.mockResolvedValue([
         { amount: 15, invoice: { orderId: "ord-1" } },
       ]);
-      await refund({});
-      const [claim] = prisma.return.updateMany.mock.calls[0];
-      expect(Number(claim.data.refundAmount)).toBe(15);
+      const err: any = await refund({}).catch((e) => e);
+      expect(err.getResponse()).toMatchObject({
+        code: "REFUND_EXCEEDS_CASH_PAID",
+        maxCashRefund: 15,
+      });
+      expect(prisma.return.updateMany).not.toHaveBeenCalled();
     });
 
     it("CARD, CHECK and an omitted tender (non-counter order) are not capped", async () => {

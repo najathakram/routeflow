@@ -792,7 +792,7 @@ describeDb("SA-737 the STANDARD refund claim under the Order lock — real Postg
       expect(out.ok).toBe(true);
     });
 
-    it("a no-tender refund of a STAMPED pickup is capped as cash: it saves the $15.00 left (W-3198; was refused); the same refund on an unstamped pickup is not capped", async () => {
+    it("a no-tender refund of a STAMPED pickup is capped as cash: 409 REFUND_EXCEEDS_CASH_PAID over the cash taken; the same refund on an unstamped pickup is not capped", async () => {
       const capped = async (label: string, registerKey: string | null) => {
         const s = await seedUnstampedPickup(label);
         await prisma.order.update({ where: { id: s.orderId }, data: { registerKey } as any });
@@ -816,9 +816,11 @@ describeDb("SA-737 the STANDARD refund claim under the Order lock — real Postg
 
       const stamped = await capped("t11-stamped", "w829r");
       // red before: the pickup's refund was not "a counter order's", so no tender meant no cap and $20.00 left a $15.00 drawer
-      expect(stamped.out.ok).toBe(true);
+      expect(statusOf(stamped.out)).toBe(409);
+      expect(codeOf(stamped.out)).toBe("REFUND_EXCEEDS_CASH_PAID");
+      expect((stamped.out as any).e.getResponse().maxCashRefund).toBe(15);
       const row = await returnRow(stamped.s);
-      expect([row.status, Number(row.refundAmount)]).toEqual(["REFUNDED", 15]);
+      expect([row.status, row.refundedAt]).toEqual(["RECEIVED", null]);
 
       const unstamped = await capped("t11-unstamped", null);
       expect(unstamped.out.ok).toBe(true); // not a till sale: a no-tender refund is not assumed to be cash

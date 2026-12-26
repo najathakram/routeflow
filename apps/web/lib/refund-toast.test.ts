@@ -40,6 +40,14 @@ describe("refundSuccessToast (B959)", () => {
     });
   });
 
+  it("W-3198: a recorded refund names what was paid, and what wasn't", () => {
+    const said = (r: object) => refundSuccessToast("EXTERNAL_REFUND", r).description;
+    expect(said({ refundAmount: "20" })).toBe("$20.00 was returned to the customer.");
+    expect(said({ refundAmount: "15", notPaid: 5 })).toBe(
+      "$15.00 was returned to the customer. $5.00 of this return was not paid: less was left to give back on this sale.",
+    );
+  });
+
   describe("B1458 (SA-C W-1447 §A): nothing refunded", () => {
     const never = [
       {

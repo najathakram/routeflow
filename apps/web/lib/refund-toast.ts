@@ -12,7 +12,7 @@ import { formatMoney } from "@/lib/format";
  */
 export function refundSuccessToast(
   method: "CREDIT_NOTE" | "EXTERNAL_REFUND",
-  res: Pick<ProcessRefundResult, "unbilledItems" | "refundAmount" | "creditApplied"> & {
+  res: Pick<ProcessRefundResult, "unbilledItems" | "refundAmount" | "creditApplied" | "notPaid"> & {
     creditNoteId?: string | null;
   },
 ): { title: string; description: string } {
@@ -37,7 +37,14 @@ export function refundSuccessToast(
           ? "A credit memo was issued to the customer."
           : method === "CREDIT_NOTE"
             ? "No credit memo was needed."
-            : "The return has been marked as refunded."),
+            : res?.refundAmount == null
+              ? "The return has been marked as refunded."
+              : `${formatMoney(res.refundAmount)} was returned to the customer.`),
+      ...(res?.notPaid
+        ? [
+            `${formatMoney(res.notPaid)} of this return was not paid: less was left to give back on this sale.`,
+          ]
+        : []),
       ...unbilled.map((u) => u.message),
     ].join(" "),
   };
