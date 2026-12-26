@@ -2559,13 +2559,13 @@ export class PlatformAdminService {
       if (e instanceof BadRequestException) return null;
       throw e;
     };
-    const [pricing, paid, tenant, sub] = await Promise.all([
-      this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
-      coveredFromNow(this.prisma, id, new Date(0)),
+    const [tenant, pricing, paid, sub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id },
         select: { status: true, trialEndsAt: true },
       }),
+      this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
+      coveredFromNow(this.prisma, id, new Date(0)),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
         select: {

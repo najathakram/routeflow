@@ -1,3 +1,4 @@
+import { annualPrice } from "../billing/billing-math";
 import { nextBillingWindow, effectiveCycle } from "../billing/rf-invoice/calendar-windows";
 import { readCatchupMarkers } from "../billing/catchup-markers";
 import { planCatchup } from "../billing/catchup-plan";
@@ -130,7 +131,7 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
       subs[0]?.downgradeToPlanKey && subs[0].downgradeEffectiveAt <= from
         ? { ...price, planKey: "LITE", monthly: 49, annual: 490 }
         : null,
-    resolveTenantPricing: async () => ({ ...price, annual: price.monthly * 10 }),
+    resolveTenantPricing: async () => ({ ...price, annual: annualPrice(price.monthly) }),
   };
   const issuer = new RfInvoiceIssuerService(
     db as any,
