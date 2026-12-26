@@ -7,7 +7,12 @@ import { useListboxNav } from "@/lib/use-listbox-nav";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { AnchoredList, isInsideAnchoredList } from "./AnchoredList";
-import { sellableFlat } from "@/lib/product-search-groups";
+import { isFamilyProduct, sellableFlat } from "@/lib/product-search-groups";
+import {
+  archivedMessage,
+  resolveProductByCode,
+  SCAN_LOOKUP_TIMEOUT_MS,
+} from "@/lib/barcode-resolve";
 
 interface PickerProduct {
   id: string;
@@ -136,7 +141,7 @@ export function SearchableProductPicker({
   // Async mode: search the whole catalog server-side, only while this picker
   // is open (the `enabled` gate matters — a scan table can render ~50 of
   // these, only the OPEN one may fetch).
-  const { data: asyncData } = useProducts(
+  const { data: asyncData, isLoading } = useProducts(
     {
       search: debouncedSearch || undefined,
       isActive: true,
@@ -241,6 +246,29 @@ export function SearchableProductPicker({
     setOpen(false);
   };
 
+  // W-3265: a scan sends Enter inside the debounce, while the list still answers older text.
+  const unsettled = !!asyncMode && (search !== debouncedSearch || isLoading);
+  const arrowedRows = React.useRef<PickerProduct[] | null>(null);
+  const lookup = React.useRef(0);
+  const [lookupNote, setLookupNote] = React.useState("");
+  // A late answer is dropped once the text or selection changes, the list closes or the field is gone.
+  React.useEffect(() => {
+    setLookupNote("");
+    return () => void lookup.current++;
+  }, [search, open, value]);
+  const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
+  selectRef.current = handleSelect;
+  const pickByCode = async (code: string) => {
+    const asked = ++lookup.current;
+    const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
+    const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
+    if (asked !== lookup.current) return;
+    const one = hit?.notFound || hit?.ambiguous ? undefined : hit?.product;
+    if (!hit) setLookupNote("Couldn't look up that code. Check your connection and try again.");
+    else if (hit.archived) setLookupNote(archivedMessage(hit.product));
+    else if (one && !isFamilyProduct(one) && !excludeSet.has(one.id)) selectRef.current(one);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // B672 audit: a wedge-scan Enter (BarcodeScannerButton, when this input carries a companion
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
@@ -256,6 +284,16 @@ export function SearchableProductPicker({
       setOpen(true);
       return;
     }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
+    const arrowed = arrowedRows.current === sourceProducts;
+    if (open && e.key === "Enter" && unsettled && !arrowed && search.trim()) {
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.select(); // the next scan replaces this code instead of adding to it
+      void pickByCode(search);
+      return;
+    }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
   };
 
@@ -266,6 +304,7 @@ export function SearchableProductPicker({
       value={open ? search : closedLabel}
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
+        arrowedRows.current = null;
         setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
@@ -337,6 +376,11 @@ export function SearchableProductPicker({
       </div>
 
       <AnchoredList anchorRef={containerRef} open={open} id={listId} maxHeight={288}>
+        {lookupNote && (
+          <p role="alert" className="px-3 py-2 text-xs text-danger">
+            {lookupNote}
+          </p>
+        )}
         {visibleProducts.length === 0 ? (
           <p className="px-3 py-2 text-xs text-navy/70">
             {search.trim() ? "No matches." : (emptyHint ?? "No products yet.")}
