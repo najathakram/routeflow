@@ -1,4 +1,5 @@
 import * as React from "react";
+import { cleanup } from "@testing-library/react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
@@ -314,10 +315,14 @@ describe("New supplier bill: case hint (W-2347)", () => {
   const CASE30 = { id: "p5", unitsPerBox: 30, pricePerUnit: "36", averageCost: "30" };
   const hint = /This product comes 30 to a case/;
 
-  async function costThenPick(cost: string) {
+  /** Every line's product is read in one call: GET /products?ids=. */
+  const serve = (...products: object[]) =>
     mockGet.mockImplementation((url: string) =>
-      Promise.resolve({ data: url === "/products/p5" ? CASE30 : {} }),
+      Promise.resolve({ data: url === "/products" ? { data: products } : {} }),
     );
+
+  async function costThenPick(cost: string) {
+    serve(CASE30);
     const dialog = await openDialog();
     fireEvent.change(within(dialog).getByLabelText("Unit Cost ($)"), { target: { value: cost } });
     await pick(dialog, "Acme Cola");
@@ -327,9 +332,9 @@ describe("New supplier bill: case hint (W-2347)", () => {
 
   it("asks, one tap fills 30 and nothing else, clearing the box brings it back", async () => {
     const dialog = await costThenPick("30");
-    expect(await within(dialog).findByText(hint)).toHaveTextContent(
-      "Did you mean 15 cases (450 pieces)?",
-    );
+    const said = await within(dialog).findByRole("status");
+    expect(said).toHaveTextContent(/^This product comes 30 to a case\.$/);
+    expect(said.parentElement).toHaveTextContent("Did you mean 15 cases (450 pieces)?");
     const use = within(dialog).getByRole("button", { name: "Use cases of 30" });
     expect(use).toHaveAttribute("type", "button");
     fireEvent.click(use);
@@ -364,8 +369,97 @@ describe("New supplier bill: case hint (W-2347)", () => {
 
   it("stays quiet for a piece price (at or below what one piece sells for)", async () => {
     const dialog = await costThenPick("1.20");
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/p5"));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products", expect.anything()));
     await new Promise((r) => setTimeout(r, 20));
     expect(within(dialog).queryByText(hint)).not.toBeInTheDocument();
+  });
+
+  const tap = async (dialog: HTMLElement) => {
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Use cases of 30" }));
+  };
+  const sent = () => mockCreateBill.mock.calls[0][0].items[0];
+
+  it("a tapped pack leaves with its product: a single-piece one is sent with no pack", async () => {
+    const dialog = await costThenPick("30");
+    await tap(dialog);
+    await pick(dialog, "Acme Bag");
+    submit(dialog);
+    expect(sent()).toMatchObject({ productId: "p1", qty: 15, unitCost: 30 });
+    expect(sent().packSize).toBeUndefined();
+  });
+
+  it("a 12-a-case product after the tap is judged fresh, as without the tap", async () => {
+    const dialog = await costThenPick("30");
+    await tap(dialog);
+    serve(CASE30, { id: "p6", unitsPerBox: 12, pricePerUnit: "36" });
+    await pick(dialog, "Acme Crate");
+    expect(await within(dialog).findByText(/comes 12 to a case/)).toBeInTheDocument();
+    submit(dialog);
+    expect(sent()).toMatchObject({ productId: "p6", qty: 15, unitCost: 30 });
+    expect(sent().packSize).toBeUndefined();
+  });
+
+  it("a typed pack stays when the product changes, as on master; a typed 1 is not asked", async () => {
+    const dialog = await costThenPick("30");
+    const pack = within(dialog).getByLabelText("Pcs/case");
+    fireEvent.change(pack, { target: { value: "30" } });
+    await pick(dialog, "Acme Bag");
+    expect(pack).toHaveValue(30);
+    await pick(dialog, "Acme Cola");
+    await within(dialog).findByRole("button", { name: /^Create bill$/ });
+    fireEvent.change(pack, { target: { value: "" } });
+    await within(dialog).findByText(hint);
+    fireEvent.change(pack, { target: { value: "1" } });
+    expect(within(dialog).queryByText(hint)).not.toBeInTheDocument();
+  });
+
+  it("a piece price under one cent is not rounded away: 100 a box at 1.49, cost 0.012", async () => {
+    mockCreateBill.mockClear();
+    serve({ id: "p5", unitsPerBox: 100, pricePerUnit: "1.49" });
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText("Unit Cost ($)"), {
+      target: { value: "0.012" },
+    });
+    await pick(dialog, "Acme Cola");
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products", expect.anything()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(dialog).queryByRole("button", { name: /Use cases of/ })).not.toBeInTheDocument();
+  });
+
+  it("after the tap the number is selected, so typing replaces it", async () => {
+    const select = jest.spyOn(HTMLInputElement.prototype, "select");
+    const dialog = await costThenPick("30");
+    await tap(dialog);
+    const pack = within(dialog).getByLabelText("Pcs/case") as HTMLInputElement;
+    expect(select.mock.contexts).toContain(pack);
+    expect(pack).toHaveValue(30);
+    select.mockRestore();
+  });
+
+  it.each([
+    ["31", "$465.00"],
+    ["7.99", "$119.85"],
+  ])("15 at %s: the tap sends and totals what typing 30 does, %s", async (cost, total) => {
+    // 7.99 is above one piece's 0.20, so both are asked.
+    const run = async (fill: (d: HTMLElement) => Promise<void> | void) => {
+      mockCreateBill.mockClear();
+      serve({ ...CASE30, pricePerUnit: "6" });
+      const dialog = await openDialog();
+      fireEvent.change(within(dialog).getByLabelText("Unit Cost ($)"), { target: { value: cost } });
+      await pick(dialog, "Acme Cola");
+      fireEvent.change(within(dialog).getAllByRole("spinbutton")[0], { target: { value: "15" } });
+      await fill(dialog);
+      expect(within(dialog).getByText(`Total: ${total}`)).toBeInTheDocument();
+      submit(dialog);
+      const { keys: _keys, ...payload } = mockCreateBill.mock.calls[0][0];
+      cleanup();
+      return payload;
+    };
+    const tapped = await run(tap);
+    const typed = await run((d) => {
+      fireEvent.change(within(d).getByLabelText("Pcs/case"), { target: { value: "30" } });
+    });
+    expect(tapped).toEqual(typed);
+    expect(tapped.items[0]).toMatchObject({ qty: 15, unitCost: Number(cost), packSize: 30 });
   });
 });

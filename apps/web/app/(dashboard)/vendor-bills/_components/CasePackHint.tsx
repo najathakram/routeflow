@@ -1,5 +1,4 @@
-import { perUnitPrice } from "@routeflow/pricing";
-import { useProduct } from "@/lib/api/products";
+import { flushSync } from "react-dom";
 
 /**
  * W-2347: a case-sold product on a bill line with no Pcs/case books its qty as PIECES. Ask, and fill the box on
@@ -7,7 +6,7 @@ import { useProduct } from "@/lib/api/products";
  * average cost is not read, because an earlier booking like this one has already skewed it.
  */
 export function CasePackHint({
-  productId,
+  product,
   packSize,
   qty,
   unitCost,
@@ -15,26 +14,28 @@ export function CasePackHint({
   onUse,
   className = "",
 }: {
-  productId: string;
+  /** The line's product, from the form's one `useProductsByIds` read. */
+  product?: { unitsPerBox?: number | null; pricePerUnit?: number | string | null };
   packSize?: number | string;
   qty: string;
   unitCost: string;
-  /** The Pcs/case box: it takes the focus after the tap, so the filled number is read. */
+  /** The Pcs/case box: after the tap it has the focus and its number is selected. */
   inputId: string;
   onUse: (packSize: number) => void;
   className?: string;
 }) {
-  const open = !(Number(packSize) > 1);
-  const { data: product } = useProduct(open ? productId : "");
   const upb = Math.trunc(Number(product?.unitsPerBox ?? 0));
-  if (!open || !(upb > 1)) return null;
-  const pieceSells = perUnitPrice(Number(product?.pricePerUnit ?? 0), upb) ?? 0;
+  // A typed 1 is an answer too: sold by the piece.
+  if (Number(packSize) >= 1 || !(upb > 1)) return null;
+  // Compared only, never stored or sent: unrounded, so a cheap piece price is not rounded away.
+  const pieceSells = Number(product?.pricePerUnit ?? 0) / upb;
   if (unitCost !== "" && pieceSells > 0 && Number(unitCost) <= pieceSells) return null;
   const cases = Number(qty);
   return (
     <div className={`flex flex-wrap items-center gap-2 text-xs text-navy ${className}`}>
-      <p role="status" className="min-w-0 break-words">
-        This product comes {upb} to a case.
+      <p className="min-w-0 break-words">
+        {/* Only the fixed sentence is live: it is read when it appears, not on every quantity key. */}
+        <span role="status">This product comes {upb} to a case.</span>
         {Number.isInteger(cases) &&
           cases > 0 &&
           ` Did you mean ${cases} ${cases === 1 ? "case" : "cases"} (${cases * upb} pieces)?`}
@@ -42,8 +43,10 @@ export function CasePackHint({
       <button
         type="button"
         onClick={() => {
-          onUse(upb);
-          document.getElementById(inputId)?.focus();
+          flushSync(() => onUse(upb));
+          const box = document.getElementById(inputId) as HTMLInputElement | null;
+          box?.focus();
+          box?.select(); // typing replaces the number instead of adding to it
         }}
         className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
       >
