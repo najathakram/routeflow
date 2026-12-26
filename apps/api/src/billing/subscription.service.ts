@@ -14,6 +14,7 @@ import { addonOfferState } from "./addon-adds-something";
 import { EntitlementAuthority } from "./entitlement-authority.service";
 import { computeServedFlags } from "./plan-flag-policy";
 import { resolvePlanPrice } from "./plan-price";
+import { hasCustomFee, priceOverrideOf } from "./price-override";
 import {
   AUTO_LOCK_KINDS,
   autoLockAllowed,
@@ -25,7 +26,10 @@ import { AutoLockSwitchService } from "./auto-lock-switch.service";
 import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
 import { firstChargeAnchor } from "./checkout-anchor";
+import { dunningZone } from "./dunning-zone";
+import { isFirstCharge, liveTrialEnd, trialCharge } from "./trial-first-charge";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
+import { lastPayRequest } from "./pay-request";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -158,7 +162,8 @@ export class SubscriptionService {
   }
 
   /** The tenant's current plan + add-ons + renewal state (settings-billing header). */
-  async getSubscription(tenantId: string) {
+  async getSubscription(tenantId: string, opts?: { fresh?: boolean }) {
+    if (opts?.fresh) this.billingExtras?.forgetOnReturn(tenantId);
     const ent = await this.entitlements.resolve(tenantId);
     const version = await this.catalog.getVersionForTenant(ent.planVersionId);
     const def = version.definitions.find((d) => d.planKey === ent.planKey);
@@ -256,6 +261,7 @@ export class SubscriptionService {
             : def?.annualPrice != null
               ? Number(def.annualPrice)
               : null,
+      ownPrice: hasCustomFee(sub) ? { monthly: priceOverrideOf(sub) } : null,
       isCustom: def?.isCustom ?? false,
       renewalAt: sub?.periodEnd ?? null,
       cancelAtPeriodEnd: sub?.cancelAtPeriodEnd ?? false,
@@ -276,6 +282,12 @@ export class SubscriptionService {
       openInvoiceAmount: extras.openInvoiceAmount,
       paymentMethodSummary: extras.paymentMethodSummary,
       nextCharge: extras.nextCharge,
+      firstChargeAt: await this.firstChargeOf(tenantId, ent, sub),
+      // the subscription is still in Stripe's free days: nothing is charged before this, not even part of a month
+      freeDaysEndAt:
+        sub?.stripeSubId && sub.nextChargeAt && sub.nextChargeAt > new Date()
+          ? sub.nextChargeAt
+          : null,
       pastDueMonthLabel: extras.pastDueMonthLabel,
       graceEndsLabel: extras.graceEndsLabel,
       // B2: only the SERVER knows whether a pause will really happen (BILLING_PAUSE_MODE=enforced). In dark / off the
@@ -284,6 +296,18 @@ export class SubscriptionService {
       // SA-775 rollout: true when the pause holds the lock a banner would threaten, so it drops that line.
       ...(await this.heldLockFlags(tenantId)),
     };
+  }
+
+  /** W-2917 P3: the day a card added in the trial is first charged, while it is ahead and nothing was charged before it. */
+  private async firstChargeOf(
+    tenantId: string,
+    ent: { status: string; trialEndsAt?: Date | null },
+    sub: { stripeSubId?: string | null; nextChargeAt?: Date | null } | null,
+  ): Promise<Date | null> {
+    const at = sub?.stripeSubId ? sub.nextChargeAt : null;
+    if (ent.status !== "ACTIVE" || !at || at <= new Date() || !ent.trialEndsAt) return null;
+    const zone = await dunningZone(this.prisma, tenantId);
+    return isFirstCharge(at, ent.trialEndsAt, zone) ? at : null;
   }
 
   /**
@@ -328,7 +352,11 @@ export class SubscriptionService {
       // AUTOPAY-1 PR-A1: the switch and the open-invoice fact are read only for an ACTIVE business with no card, so no
       // other row pays an extra query. The switch fails closed (unknown and absent are off).
       const activeNoCardRow = i.ent.status === "ACTIVE" && !stripeSubId;
-      const activeNoCardPayNow = activeNoCardRow && (await this.activeNoCard?.isEnabled()) === true;
+      // W-2917: or for the one business staff asked to pay, until it does.
+      const activeNoCardPayNow =
+        activeNoCardRow &&
+        ((await this.activeNoCard?.isEnabled()) === true ||
+          (await lastPayRequest(this.prisma, tenantId))?.settledAt === null);
       const openRfInvoice =
         activeNoCardPayNow &&
         (await this.prisma.rfInvoice.findFirst({
@@ -347,10 +375,15 @@ export class SubscriptionService {
         linkPending: stripeSubId ? await isLinkPending(this.prisma, tenantId, stripeSubId) : false,
         monthly: i.monthly,
         // the end instant reached, billing-status.ts's own rule (`<=`); judged here, the helper stays clock-free
-        trialEnded: trialEnd != null && new Date(trialEnd).getTime() <= now.getTime(),
+        trialEnded: trialEnd == null ? null : new Date(trialEnd).getTime() <= now.getTime(),
         activeNoCardPayNow,
         openRfInvoice,
       };
+      // W-2917 P3: with days left in the trial the card is first charged on the 1st after it, else on the next 1st
+      const liveEnd = liveTrialEnd(i.ent, now);
+      const anchor = liveEnd
+        ? trialCharge(liveEnd, await dunningZone(this.prisma, tenantId), now).startsAt
+        : firstChargeAnchor(now);
       let verdict = selfCheckoutEligibility(facts);
       if (verdict.eligible) {
         const tenant = await this.prisma.tenant.findUnique({
@@ -359,10 +392,11 @@ export class SubscriptionService {
         });
         if (!tenant) return { ...base, eligible: false, reason: "unavailable" as const };
         // L3: the ONE resolver checkout bills from (OP-14). A business refusal (an unpriceable plan) is "no price".
+        // W-3024: for the day the confirm and the checkout price: a live trial's first charge, else today.
         let monthly = facts.monthly;
         if (this.pricing) {
           try {
-            monthly = (await this.pricing.resolveTenantPricing(tenantId)).monthly;
+            monthly = (await this.pricing.priceAt(tenantId, liveEnd ? anchor : now)).monthly;
           } catch (err) {
             if (!(err instanceof HttpException)) throw err;
             monthly = null;
@@ -377,7 +411,6 @@ export class SubscriptionService {
         });
       }
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
-      const anchor = firstChargeAnchor(now);
       const held = new Set(i.alreadyHaveAddonSkus);
       return {
         ...verdict,

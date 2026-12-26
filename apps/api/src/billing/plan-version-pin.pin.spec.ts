@@ -255,6 +255,7 @@ describe("SA-815a P3 - the named sites read through the resolver", () => {
         "billing/addon.service.ts#inclusionContextOf",
         "billing/addon.service.ts#uncompAddon",
         "billing/billing-cron.service.ts#applyScheduledDowngrades",
+        "billing/platform-pricing.service.ts#resolveScheduledMove",
         "billing/subscription-mutation.service.ts#addonPricingCatalog",
         "billing/subscription-mutation.service.ts#downgradeNoticeDetails",
         "billing/subscription-mutation.service.ts#inclusionCatalog",

@@ -14,7 +14,7 @@
  * The real B91-web regression test now lives at
  * `app/(dashboard)/customers/_components/authorizations-expiry.logic.test.ts`.
  */
-import { fmtCalendarDate, fmtCalendarDateWithWeekday } from "./formatting";
+import { fmtCalendarDate, fmtCalendarDateWithWeekday, fmtPaymentDay } from "./formatting";
 
 describe("fmtCalendarDate", () => {
   it("renders a UTC-midnight calendar date as its own day, in any viewer timezone", () => {
@@ -36,5 +36,17 @@ describe("fmtCalendarDateWithWeekday", () => {
   it("returns the same fallback as fmtCalendarDate for empty input", () => {
     expect(fmtCalendarDateWithWeekday(null, "short")).toBe(fmtCalendarDate(null));
     expect(fmtCalendarDateWithWeekday(undefined, "long")).toBe(fmtCalendarDate(undefined));
+  });
+});
+
+describe("fmtPaymentDay (W-3064)", () => {
+  // Checks the option itself: on a computer set to UTC the printed day is the same without it.
+  it("reads the business's day as a plain date, and only a bare moment in the computer's zone", () => {
+    const print = jest.spyOn(Date.prototype, "toLocaleDateString");
+    expect(fmtPaymentDay("2026-11-30", "2026-12-01T02:00:00.000Z")).toBe("30 Nov 2026");
+    expect(print.mock.calls[0]![1]).toMatchObject({ timeZone: "UTC" });
+    fmtPaymentDay(undefined, "2026-12-01T02:00:00.000Z");
+    expect(print.mock.calls[1]![1]).not.toHaveProperty("timeZone");
+    print.mockRestore();
   });
 });

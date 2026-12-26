@@ -90,6 +90,8 @@ export interface SessionTerms {
   paidThrough?: Date;
   /** The payment recorded last (its marker id): a later one is new terms, though the dates may not move. */
   lastPayment?: string;
+  /** W-2917 P3: a card added in the trial, and the cents it charges today (0 = nothing). Absent on every other offer. */
+  chargesToday?: number;
 }
 export interface OpenLink {
   kind: "card" | "catch_up";
@@ -378,6 +380,7 @@ const termsHash = (terms: SessionTerms, surface: CheckoutSurface) =>
       ...(terms.paidThrough
         ? [`paidThrough:${terms.paidThrough.getTime()}:${terms.lastPayment}`]
         : []),
+      ...(terms.chargesToday != null ? [`chargesToday:${terms.chargesToday}`] : []),
     ]),
   ).slice(0, 32);
 

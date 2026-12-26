@@ -278,7 +278,7 @@ function make(opts: Opts = {}) {
   const tx = {
     tenantSubscription: {
       upsert: jest.fn().mockResolvedValue({}),
-      update: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue(opts.sub ?? {}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       // F1 (pre-merge review): `subscribe()`'s locked re-read — defaults to MIRROR the pre-tx
       // `prisma.tenantSubscription.findUnique` fixture (opts.sub), so every existing test's
@@ -426,7 +426,11 @@ function make(opts: Opts = {}) {
     invalidateCaches: jest.fn(),
   } as any;
   // R1 option B: resume() asks it to undo a pre-renewal downgrade price push.
-  const scheduledPrice = { restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined) };
+  const scheduledPrice = {
+    restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined),
+    restoreBeforeRescheduleLocked: jest.fn(),
+    applyDueLocked: jest.fn(),
+  };
   const svc = new SubscriptionMutationService(
     prisma,
     cat,

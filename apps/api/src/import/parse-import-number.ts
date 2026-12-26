@@ -20,3 +20,23 @@ export function parseImportMoney(raw: unknown): number {
   const n = parseImportNumber(raw);
   return Number.isFinite(n) ? roundMoney(n) : n;
 }
+
+/** The amount columns (first one filled wins) and the date column of each importer's row. */
+const CELLS = {
+  payment: ["Amount Applied to Invoice", "Amount", "Date"],
+  expense: ["Total", "Expense Amount", "Expense Date"],
+} as const;
+
+/** W-2988: why a row's amount or date cell cannot be read, or null. */
+export function unreadableCell(
+  row: Record<string, string>,
+  kind: keyof typeof CELLS,
+  amount: number,
+  date: Date,
+): string | null {
+  const [first, second, dateColumn] = CELLS[kind];
+  const amountColumn = row[first] ? first : second;
+  if (!Number.isFinite(amount)) return `${amountColumn} "${row[amountColumn]}" is not a number`;
+  if (Number.isNaN(date.getTime())) return `${dateColumn} "${row[dateColumn]}" is not a date`;
+  return null;
+}

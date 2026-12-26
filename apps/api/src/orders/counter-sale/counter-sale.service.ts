@@ -549,7 +549,7 @@ export class CounterSaleService {
               invoices.flatMap((i) => (i.payments ?? []).filter(isTender).map((p) => p.id)),
             ),
           };
-          for (const { invoiceId, due } of writes) {
+          for (const [i, { invoiceId, due }] of writes.entries()) {
             // SA-750r3: the shared close lock is already held on the pinned connection (tillLockHeld)
             await this.invoices.recordPayment(
               invoiceId,
@@ -564,6 +564,8 @@ export class CounterSaleService {
                 tillLockHeld: TILL_LOCK_HELD,
                 paymentAttempt,
                 refDedupe: tenderRefDedupe(user, dto.payment),
+                // the ROW stays ungrouped: that is how the sale's own tender is recognised (counter-tender-row.ts)
+                ...(writes.length > 1 && { lineGroupId: orderId, laterPart: i > 0 }),
               },
             );
           }

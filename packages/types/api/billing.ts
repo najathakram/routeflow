@@ -104,6 +104,12 @@ export interface SelfPayView<TDate = string> {
   checkoutLines?: CheckoutPickLine[] | null;
   /** The month's total of `checkoutLines`. */
   checkoutTotal?: number | null;
+  /**
+   * W-2917 P3: only while a card is added during the free trial (reason `trial_active`): the dollars taken today. 0 =
+   * nothing; else the whole month named by `chargesTodayFor` ("January 2027"), and `firstFullChargeAt` is the 1st after it.
+   */
+  chargesToday?: number;
+  chargesTodayFor?: string | null;
 }
 
 export interface SubscriptionView<TDate = string> {
@@ -138,6 +144,9 @@ export interface SubscriptionView<TDate = string> {
    *  with no price and no button. The server decides (`addonOfferState`); `[]` when its resolver cannot answer. Absent
    *  (an older server) reads as `[]`. A capacity SKU is never in it. */
   alreadyHaveAddonSkus?: string[];
+  /** W-3038: non-null when the business has a special price (`monthlyPrice` / `annualPrice` are then it); `monthly` is
+   *  the monthly figure that stays when the plan changes, null for a yearly-only one. Absent reads as null. */
+  ownPrice?: { monthly: number | null } | null;
   paymentRequired: boolean;
   /** SA-1547: who may pay now and what the confirm prints. Absent (an older server) reads as not eligible. */
   selfPay?: SelfPayView<TDate>;
@@ -157,6 +166,10 @@ export interface SubscriptionView<TDate = string> {
   paymentMethodSummary?: PaymentMethodSummary | null;
   /** What the next renewal charges and when (dollars, ISO date). */
   nextCharge?: { amount: number; date: TDate; dateLabel?: string } | null;
+  /** W-2917 P3: a card added in the trial that nothing has been charged to yet: when it first is. null once that day comes. */
+  firstChargeAt?: TDate | null;
+  /** While Stripe takes nothing (free days): the day it next charges the saved card. */
+  freeDaysEndAt?: TDate | null;
   /** The month the failed charge was for ("November") and the grace deadline ("Nov 8"), formatted by the SERVER in
    *  the tenant's zone - render verbatim, never re-derive a date in the browser's zone. */
   pastDueMonthLabel?: string | null;
@@ -256,6 +269,8 @@ export interface PaymentDueView {
   periodLabel: string | null;
   /** ISO start of the period the payment covers; null when nothing is due. */
   periodStart: string | null;
+  /** What follows on the 1st of each month, whole cents; only while a payment is due. */
+  thenMonthlyCents?: number;
   /**
    * SA-801 / SA-806: nothing is charged now but the card must be added by `cardBy`. `due` stays false. The banner
    * reads "Add your card before {cardBy} to keep RouteFlow running." / "You won't be charged until {chargeStartsOn}."
@@ -301,6 +316,8 @@ export interface CheckoutShown {
   monthly: number | null;
   firstFullChargeAt: string | null;
   checkoutLines: CheckoutPickLine[];
+  /** W-2917 P3: `selfPay.chargesToday`, when the confirm showed it. */
+  chargesToday?: number;
 }
 
 /**

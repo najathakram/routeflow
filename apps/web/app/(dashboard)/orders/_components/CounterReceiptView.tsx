@@ -185,7 +185,9 @@ export function CounterReceiptView({
           className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
           data-testid="counter-payment-not-recorded"
         >
-          <p className="font-semibold">Sale recorded — payment not recorded</p>
+          <p className="font-semibold">
+            Sale recorded — payment {m.paymentUnconfirmed ? "not confirmed" : "not recorded"}
+          </p>
           <WriteLink
             href={`/invoices/${m.invoiceId}`}
             className="inline-flex min-h-[44px] min-w-[44px] items-center text-brand-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 print:hidden"

@@ -9,6 +9,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 
 /**
  * W-2762: a buyer presses Place order, the answer is lost, and presses again. The second press must carry the SAME
@@ -386,7 +387,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     await failed();
     pressToo();
     await calls(2);
-    await screen.findByText(/failed to create order/i);
+    await screen.findByText(/couldn't confirm your order/i);
     pressToo(); // the box is still there
     await calls(3);
     expect(keyOf(2)).toBe(keyOf(1));
@@ -760,7 +761,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     await failed();
     pressToo();
     await calls(2);
-    await screen.findByText(/failed to create order/i);
+    await screen.findByText(/couldn't confirm your order/i);
     fireEvent.click(emptyButton());
     cleanup();
     seedCart();
@@ -832,5 +833,110 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
     later.mockRestore();
     expect(held()).toEqual({ ...before, emptied: true });
+  });
+});
+
+describe("W-2977: the answer is lost", () => {
+  const UNSURE = "We couldn't confirm your order. Check Orders before you press the button again.";
+  const failWith = (status: number, data: unknown) =>
+    post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status, data } }));
+  it.each<[string, () => unknown]>([
+    ["no answer", lost],
+    ["a 500 with no words", () => failWith(500, {})],
+    ["a 502 with no body", () => failWith(502, "")],
+    ["a 504 page", () => failWith(504, "<html>Gateway Timeout</html>")],
+    [
+      "the API's plain 500",
+      () => failWith(500, { statusCode: 500, message: "Internal server error" }),
+    ],
+  ])("%s: says where to look, keeps the cart, sends the same key", async (_n, answer) => {
+    answer();
+    answer();
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toBe(UNSURE);
+    expect(stored()).toHaveLength(1);
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  // At 390 px the message is drawn below the screen: each press brings it into view.
+  it.each<[string, () => unknown, boolean]>([
+    ["a lost answer", lost, false],
+    ["a 500", () => failWith(500, {}), false],
+    ["a refusal", () => failWith(400, { message: "Minimum order is $50." }), false],
+    ["a lost answer, reduced motion", lost, true],
+  ])("%s: the message is scrolled into view, again on the next press", async (_n, answer, calm) => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    jest
+      .spyOn(window, "matchMedia")
+      .mockImplementation((q) => ({ matches: calm && q.includes("reduce") }) as MediaQueryList);
+    answer();
+    answer();
+    mount();
+    await press(1);
+    const box = await failed();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(box);
+    expect(scroll).toHaveBeenCalledWith({ block: "center", behavior: calm ? "auto" : "smooth" });
+    await press(2);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(scroll.mock.instances[1]).toBe(await failed());
+  });
+
+  // The other box in the same place: the earlier order's answer.
+  it("the earlier-order box is scrolled into view by the press that shows it, not on opening", async () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    refused({ code: "IDEMPOTENCY_KEY_CONFLICT", reason: "CART_MISMATCH", orderId: "o1" });
+    mount();
+    expect(scroll).not.toHaveBeenCalled();
+    await press(1);
+    const box = await failed();
+    expect(box.textContent).toContain(MISMATCH);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(box);
+    // "Order this cart too" with its answer lost: the new message is what scrolls, not the old box.
+    lost();
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart too" }));
+    const unsure = await screen.findByText(UNSURE);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(scroll.mock.instances[1]).toBe(unsure);
+    // Pressed again: the old box does not jump into view while the answer is out.
+    post.mockReturnValueOnce(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart too" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(scroll).toHaveBeenCalledTimes(2);
+    reload();
+    await screen.findByRole("button", { name: /place order/i });
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it("a 503 with a code keeps its own words", async () => {
+    failWith(503, { code: "INVOICE_SWITCH_UNREADABLE", message: "Nothing was saved." });
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toBe("Nothing was saved.");
+  });
+
+  it.each<[string, boolean, number]>([
+    ["while open, the page says it alone", false, 0],
+    ["left while sending, the app says it", true, 1],
+  ])("%s", async (_n, leave, times) => {
+    const app = jest.fn();
+    let drop!: (e: unknown) => void;
+    post.mockReturnValueOnce(new Promise((_r, reject) => (drop = reject)));
+    const Page = require("./page").default as React.ComponentType;
+    const view = render(
+      <QueryClientProvider client={queryClientWithGlobalErrorToast(app)}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    await press(1);
+    if (leave) view.unmount();
+    await act(async () => drop(new Error("Network Error")));
+    if (!leave) await failed();
+    expect(app).toHaveBeenCalledTimes(times);
   });
 });

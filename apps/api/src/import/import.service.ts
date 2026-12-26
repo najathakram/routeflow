@@ -23,7 +23,7 @@ import type {
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantTimeZone } from "../common/tenant-time-zone";
-import { calendarStampFromInput } from "../common/calendar-date";
+import { calendarStampFromInput, startOfCalendarDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
 import { customerNameViolation } from "../customers/customer-name-guard";
@@ -37,7 +37,7 @@ import {
 } from "../common/text-cell-guards";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
-import { ProductsService } from "../products/products.service";
+import { onePriceLine, ProductsService } from "../products/products.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -59,7 +59,7 @@ import {
   importPaymentRefusal,
   importPaymentStatus,
 } from "./import-payment-status";
-import { parseImportMoney, parseImportNumber } from "./parse-import-number";
+import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
@@ -527,12 +527,12 @@ export class ImportService {
     const hasDiff = Object.keys(diff).length > 0;
     const hasCompliance = Object.keys(compliance).length > 0;
     const hasConsent = consentChanges.length > 0;
-    if (!hasDiff && !hasCompliance && !hasConsent) return planned;
-    if (dryRun) return planned;
+    if (dryRun || (!hasDiff && !hasCompliance && !hasConsent)) return planned;
 
     if (hasDiff || hasCompliance) {
       await this.customersService.update(customerId, diff as any, {
         compliance: hasCompliance ? compliance : undefined,
+        ...(!existing.id && { justCreated: true }),
       });
     }
 
@@ -1868,7 +1868,7 @@ export class ImportService {
     // file still both import while a re-upload of the same file creates nothing.
     const preRunPayments = new Map<string, { amount: number; method: string; createdAt: Date }[]>();
 
-    for (const row of rows) {
+    for (const [rowIdx, row] of rows.entries()) {
       const invoiceNumber = row["Invoice Number"];
       if (!invoiceNumber) {
         skipped++;
@@ -1922,11 +1922,12 @@ export class ImportService {
 
       const method = this.mapPaymentMethod(row["Mode"]) as any;
       const reference = row["Reference Number"] || null;
-      let createdAt = new Date();
-      try {
-        if (row["Date"]) createdAt = new Date(row["Date"]);
-      } catch (_e) {
-        /* ignore */
+      const createdAt = row["Date"] ? new Date(row["Date"]) : new Date();
+      const bad = unreadableCell(row, "payment", amount, createdAt);
+      if (bad) {
+        errors.push(`Row ${rowIdx + 1} (payment for ${invoiceNumber}): ${bad}`);
+        skipped++;
+        continue;
       }
 
       // Zoho's InvoicePayment ID used as zohoId for deduplication
@@ -2210,7 +2211,7 @@ export class ImportService {
       }
       otherCategoryId = otherCat.id;
     }
-
+    const today = startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma)); // W-3037
     // ── Step 4: Import expense rows ──────────────────────────────────────────
     // W-2015: plan the whole file before writing, so row order cannot change which rows are kept.
     const planned: PlannedExpense[] = [];
@@ -2229,11 +2230,12 @@ export class ImportService {
         continue;
       }
 
-      let date = new Date();
-      try {
-        if (row["Expense Date"]) date = new Date(row["Expense Date"]);
-      } catch (_e) {
-        /* ignore */
+      const date = row["Expense Date"] ? new Date(row["Expense Date"]) : today;
+      const bad = unreadableCell(row, "expense", amount, date);
+      if (bad) {
+        errors.push(`Row ${rowIdx + 1}: ${bad}`);
+        skipped++;
+        continue;
       }
 
       const referenceNumber = (row["Reference#"] || row["Reference Number"] || "").trim() || null;
@@ -2321,7 +2323,7 @@ export class ImportService {
               requireSupplier: false,
               supplierId: supplierId ?? undefined,
               totalOwed: amount,
-              billDate: date.toISOString(),
+              billDate: (date === today ? new Date() : date).toISOString(), // no date in the file: as before, W-3087 decides
               notes: p.description ?? undefined,
               items: [],
               ...(separate ? { allowDuplicate: true } : {}),
@@ -2553,6 +2555,7 @@ export class ImportService {
    * (SA-1193, superseding SA-284 b's whole-file refusal for denials; an entitlement outage still refuses).
    * A bad cell skips only that ROW with a reason; blank never clears an existing value.
    */
+  @onePriceLine
   async importProducts(
     buffer: Buffer,
     userId: string,

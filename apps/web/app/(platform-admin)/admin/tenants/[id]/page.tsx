@@ -35,6 +35,7 @@ import {
   tenantLabel,
 } from "../../../_components/TenantActionDialogs";
 import { TenantPricingCard } from "./_components/TenantPricingCard";
+import { GetPaidCard } from "./_components/GetPaidCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
 import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
@@ -652,24 +653,37 @@ function BillingTab({
 
   // The line above the button: a choice of figure from the reads on this page, never money math.
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
+  // W-2917: while Ask to Pay works, the hand-copied payment link isn't offered beside it.
+  const [canAsk, setCanAsk] = React.useState(true);
   const afterPlan = manualForm.plan ?? currentPlan;
-  const untouched = manualForm.plan === null;
-  const afterPrice = untouched
+  const kept = afterPlan === currentPlan;
+  const afterPrice = kept
     ? pricing?.monthly
     : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
   const priceNotRead =
     !pricing ||
     (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
-    (untouched
+    (kept
       ? !pricing.resolvable
       : afterPrice == null && (planOptions.loading || planOptions.unavailable));
-  const afterPayment = `After this payment: ${planLabel(afterPlan)}${
+  // W-2978: a payment with no package picked keeps a scheduled move; picking one cancels it.
+  const move =
+    manualForm.plan === null && (pricing?.planKey ?? currentPlan) === currentPlan
+      ? pricing?.scheduled
+      : null;
+  let afterPayment = `After this payment: ${planLabel(afterPlan)}${
     priceNotRead
       ? "."
       : afterPrice == null
         ? ". No monthly price is set."
         : `, ${formatMoney(afterPrice)} a month.`
   }`;
+  if (move) {
+    const at = new Date(move.effectiveAt);
+    const until = at > new Date() ? `${planLabel(currentPlan)} until ${longDate(at)}, then ` : "";
+    const price = move.monthly == null ? "" : `, ${formatMoney(move.monthly)} a month`;
+    afterPayment = `After this payment: ${until}${planLabel(move.planKey)}${price}.`;
+  }
 
   const sub = tenant.subscription;
   const paymentMethodLabel = sub?.externalPayment
@@ -712,14 +726,15 @@ function BillingTab({
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenant.id}/activate-subscription`,
         {
-          plan: manualForm.plan ?? undefined,
+          plan: kept ? undefined : afterPlan,
+          keepPackage: (kept && manualForm.plan !== null) || undefined,
           paymentMethod: manualForm.paymentMethod,
           paymentRef: manualForm.paymentRef || undefined,
           billingPeriodDays: manualForm.billingPeriodDays,
           notes: manualForm.notes || undefined,
         },
       );
-      const { cardBillingEnded } = res.data as ManualActivationResult;
+      const { cardBillingEnded, repeated } = res.data as ManualActivationResult;
       const cardLine =
         cardBillingEnded === true
           ? "Payment recorded. Their card won't be charged. "
@@ -729,10 +744,13 @@ function BillingTab({
               ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
               : "";
       setMsg({
-        type: "success",
-        text: `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+        type: repeated ? "info" : "success",
+        text: repeated
+          ? "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
+          : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
+      setManualForm((f) => ({ ...f, plan: null })); // a pick belongs to the payment it was made for
       onRefreshTenant();
     } catch (err: unknown) {
       setMsg({ type: "error", text: activationErrorText(err) });
@@ -743,6 +761,8 @@ function BillingTab({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <GetPaidCard tenantId={tenant.id} readAgainOn={[tenant, pricing]} onCanAsk={setCanAsk} />
+
       {/* Current Plan */}
       <AdminCard title="Current plan" className="min-w-0">
         <div className="flex items-center gap-4 mb-4">
@@ -926,10 +946,7 @@ function BillingTab({
             <select
               aria-label="Plan"
               value={manualForm.plan ?? currentPlan}
-              onChange={(e) => {
-                const picked = e.target.value === currentPlan ? null : e.target.value;
-                setManualForm((f) => ({ ...f, plan: picked }));
-              }}
+              onChange={(e) => setManualForm((f) => ({ ...f, plan: e.target.value }))}
               className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
             >
               {withCurrentPlan(withCurrentPlan(planOptions.planKeys, currentPlan), afterPlan).map(
@@ -1051,7 +1068,12 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} onPricing={setPricing} />
+      <TenantPricingCard
+        tenantId={tenant.id}
+        readAgainOn={tenant}
+        onPricing={setPricing}
+        askInstead={canAsk}
+      />
     </div>
   );
 }

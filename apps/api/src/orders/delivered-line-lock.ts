@@ -130,6 +130,8 @@ export function entryChangesQuantity(entry: DeliveredLockEntry, held: DeliveredL
     return (entry.boxes ?? 0) !== (held.boxes ?? 0) || (entry.pieces ?? 0) !== (held.pieces ?? 0);
   }
   if (entry.qty != null) {
+    // W-2956: 0 on a line that holds pieces takes it off; "0 Cases + 8 pcs" has 0 boxes and is not at 0.
+    if (entry.qty === 0 && Number(held.qty) > 0) return true;
     // A unit-aware line stores its COUNT in `boxes` (units_v1); every other line's quantity is `qty`.
     const stored = held.unitLabel != null ? Number(held.boxes ?? 0) : Number(held.qty ?? 0);
     return Math.abs(entry.qty - stored) > QTY_EPS;

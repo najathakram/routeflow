@@ -29,6 +29,11 @@ import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import { equalsAnyCase } from "../common/any-case";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import {
+  priceActor,
+  writeCustomerPriceTierLine,
+  writeCustomerTierLine,
+} from "../products/price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { isInternalEmail } from "../common/internal-email";
 import { assertCleanupImportedEnabled } from "./cleanup-imported-disabled";
@@ -65,12 +70,14 @@ import {
   type KeyedWriterOpts,
 } from "../invoices/payment-idempotency";
 import { collectedDateOf, sumConfirmed } from "../invoices/payment-predicates";
-import { settledDateFilter } from "../invoices/settled-date-filter";
+import { settledInPeriodFilter } from "../invoices/settled-date-filter";
+import { collectedDayOf, tenantPeriod, tenantTodayDay } from "../common/calendar-date";
 import { loadMoneyReceived } from "../invoices/money-received";
 import { CREDIT_NOT_APPLICABLE } from "../invoices/invoice-status-sets";
 import { assertPayable } from "../invoices/invoice-send-guard";
 import { statusFromPayments } from "../invoices/invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { openBalancesByCustomer } from "./open-balances";
 import { customerBalanceReadable } from "./balance-access";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
@@ -454,6 +461,10 @@ export class CustomersService {
       ? await Promise.all(dto.addresses.map((addr) => this.geocodeIfPossible(addr)))
       : [];
 
+    // The agent's first day is the business's day, so that day's invoice gets the agent.
+    const agentFrom = dto.salesAgentId
+      ? startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma))
+      : null;
     const result = await this.prisma.tenantTransaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -515,7 +526,7 @@ export class CustomersService {
             message: "Unknown sales agent",
           });
         await tx.agentAssignment.create({
-          data: { customerId: customer.id, agentId: agent.id, effectiveFrom: new Date() },
+          data: { customerId: customer.id, agentId: agent.id, effectiveFrom: agentFrom! },
         });
       }
 
@@ -710,6 +721,14 @@ export class CustomersService {
       where: { id },
       data: compliance.withCompliance(options, customerUpdateData(dto)),
     });
+    await writeCustomerPriceTierLine(
+      this.prisma.forTenant(),
+      existing.tenantId!,
+      id,
+      existing.pricingTier,
+      options?.justCreated ? undefined : dto.pricingTier,
+      priceActor(actor?.sub, actor?.impersonatedBy),
+    );
     await recordCreditLimitChange(this.audit, this.prisma.getTenantId(), existing, dto, actor);
     return updated;
   }
@@ -1122,12 +1141,13 @@ export class CustomersService {
       if (existing) {
         // Clearing both fields removes the row (role already gated above — B132).
         await this.prisma.forTenant().customerPrice.delete({ where: { id: existing.id } });
+        await this.writeTierLine(customerId, dto.productId, existing.pricingTier, null);
       }
       return null;
     }
 
     await assertProductIdNotFamily(this.prisma, dto.productId, "customer price"); // B1216
-    return this.prisma.forTenant().customerPrice.upsert({
+    const saved = await this.prisma.forTenant().customerPrice.upsert({
       where: {
         customerId_productId: { customerId, productId: dto.productId },
       },
@@ -1159,6 +1179,8 @@ export class CustomersService {
         },
       },
     });
+    await this.writeTierLine(customerId, dto.productId, existing?.pricingTier, nextPricingTier);
+    return saved;
   }
 
   async deleteCustomerPrice(customerId: string, priceId: string) {
@@ -1167,6 +1189,22 @@ export class CustomersService {
       throw new NotFoundException("Customer price not found");
     }
     await this.prisma.forTenant().customerPrice.delete({ where: { id: priceId } });
+    await this.writeTierLine(customerId, cp.productId, cp.pricingTier, null);
+  }
+
+  /** W-2963: the History line of a customer-price write, after it. */
+  private writeTierLine(
+    customerId: string,
+    productId: string,
+    from: number | null | undefined,
+    to: number | null,
+  ): Promise<void> {
+    return writeCustomerTierLine(this.prisma.forTenant(), this.prisma.getTenantId()!, {
+      customerId,
+      productId,
+      from: from ?? null,
+      to,
+    });
   }
 
   /**
@@ -1559,18 +1597,15 @@ export class CustomersService {
   async getIncomeChart(customerId: string) {
     await this.findCustomerOrThrow(customerId);
 
-    const now = new Date();
-    const months: Array<{ month: string; start: Date; end: Date }> = [];
-
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const start = new Date(d.getFullYear(), d.getMonth(), 1);
-      const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
-      const label = d.toLocaleString("en-US", { month: "short", year: "numeric" });
-      months.push({ month: label, start, end });
-    }
-
-    const sixMonthsAgo = months[0].start;
+    // W-3064: this month and the five before it, on the business's own days
+    const zone = await tenantTimeZone(this.prisma);
+    const [y, m] = tenantTodayDay(zone).split("-").map(Number);
+    const months = [5, 4, 3, 2, 1, 0].map((back) => new Date(Date.UTC(y, m - 1 - back, 1)));
+    const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+    const period = tenantPeriod(
+      { fromDay: dayOf(months[0]), toDay: dayOf(new Date(Date.UTC(y, m, 0))) },
+      zone,
+    );
 
     // Money received (W-2567, the same rule as getCashFlow) for this customer in the last 6 months: CONFIRMED only, never
     // a credit memo (B421), on the settledAt ?? paidAt basis (check-payments PR-2b, M2).
@@ -1578,7 +1613,7 @@ export class CustomersService {
     const payments = await this.prisma.forTenant().invoicePayment.findMany({
       where: money.where({
         invoice: { customerId },
-        ...settledDateFilter({ gte: sixMonthsAgo }),
+        ...settledInPeriodFilter(period),
       }),
       select: { id: true, status: true, amount: true, paidAt: true, settledAt: true },
     });
@@ -1587,26 +1622,24 @@ export class CustomersService {
     const expenses = await this.prisma.forTenant().expense.findMany({
       where: {
         customerId,
-        date: { gte: sixMonthsAgo },
+        date: period.days,
         deletedAt: null,
       },
       select: { amount: true, date: true },
     });
 
-    return months.map(({ month, start, end }) => {
+    return months.map((start) => {
+      const key = dayOf(start).slice(0, 7);
       const income = payments
-        .filter((p) => {
-          const collected = collectedDateOf(p) as Date;
-          return collected >= start && collected <= end;
-        })
+        .filter((p) => collectedDayOf(collectedDateOf(p) as Date, zone).startsWith(key))
         .reduce((sum, p) => sum + money.amountOf(p), 0);
 
       const expense = expenses
-        .filter((e) => e.date >= start && e.date <= end)
+        .filter((e) => dayOf(e.date).startsWith(key))
         .reduce((sum, e) => sum + Number(e.amount), 0);
 
       return {
-        month,
+        month: start.toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }),
         income: roundMoney(income),
         expenses: roundMoney(expense),
       };

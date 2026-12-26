@@ -16,6 +16,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -40,6 +41,7 @@ import { StripeService } from "../billing/stripe.service";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { ScheduledPriceChangeService } from "../billing/scheduled-price-change";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
+import { SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
 import { AuditService } from "../audit/audit.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { TenantMirrorService } from "./tenant-mirror.service";
@@ -66,6 +68,7 @@ import {
  */
 describe("PlatformAdminService — audit provenance", () => {
   let service: PlatformAdminService;
+  let module: TestingModule;
   let prisma: ReturnType<typeof createMockPrisma>;
   let auditLog: jest.Mock;
   let planCatalogService: { getPublishedVersion: jest.Mock };
@@ -263,7 +266,7 @@ describe("PlatformAdminService — audit provenance", () => {
       }),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       providers: [
         PlatformAdminService,
         { provide: PrismaService, useValue: prisma },
@@ -278,6 +281,7 @@ describe("PlatformAdminService — audit provenance", () => {
         { provide: BillingEventService, useValue: billingEventService },
         { provide: MeterService, useValue: meterService },
         { provide: TenantStatusGuard, useValue: { invalidate: jest.fn() } },
+        { provide: SubscriptionBillingExtras, useValue: { forget: jest.fn() } },
         { provide: AuditService, useValue: { log: auditLog } },
         { provide: MrrService, useValue: mrrService },
         { provide: TenantMirrorService, useValue: tenantMirror },
@@ -1352,6 +1356,13 @@ describe("PlatformAdminService — audit provenance", () => {
         } as any);
       });
 
+      it("W-3011: a RUNNING trial that is extended drops the stored answers too", async () => {
+        prisma.tenant.updateMany.mockResolvedValue({ count: 1 });
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({ catchupState: null });
+        await service.extendTrial(TENANT_ID, 30, ADMIN_ID);
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
+      });
+
       it("SA-733r5: a tenant with a catch-up claim held is refused 409 CATCHUP_SUBSCRIPTION before any write", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           catchupState: "AWAITING_FIRST_PAYMENT",
@@ -1387,6 +1398,8 @@ describe("PlatformAdminService — audit provenance", () => {
         });
 
         await service.extendTrial(TENANT_ID, 14, ADMIN_ID);
+        // W-3011: the 30 s entitlement answer goes too, so the page never shows the old end
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
 
         // Tenant FOR UPDATE first, then the subscription clear, in ONE transaction
         expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -3000,6 +3013,41 @@ describe("PlatformAdminService — audit provenance", () => {
         );
       });
 
+      describe("W-3027: a scheduled change (made, altered or cleared) closes the page, best effort", () => {
+        const armed = { stripeCustomerId: "cus_1", downgradeToPlanKey: "GROWTH" };
+        const doors: [string, string, Record<string, unknown>][] = [
+          ["made", "STARTER", { stripeCustomerId: "cus_1" }],
+          ["altered", "STARTER", armed],
+          ["cleared by the same plan again", "PROFESSIONAL", armed],
+        ];
+        const saved = () =>
+          [
+            ...(prisma as any).tenantSubscription.update.mock.calls,
+            ...(prisma as any).tenantSubscription.updateMany.mock.calls,
+          ].filter((c: any[]) => "downgradeToPlanKey" in c[0].data);
+        beforeEach(() => {
+          (prisma as any).tenantSubscription.update.mockClear();
+          (prisma as any).tenantSubscription.updateMany.mockClear();
+        });
+
+        it.each(doors)("%s: the open session is expired", async (_n, plan, sub) => {
+          arrange({ from: "PROFESSIONAL", fromKey: "SCALE", sub });
+          const expire = open();
+          await service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+          expect(expire).toHaveBeenCalledWith("cs_open");
+          expect(saved()).toHaveLength(1);
+        });
+
+        it.each(doors)("%s: closing fails and the change still saves", async (_n, plan, sub) => {
+          arrange({ from: "PROFESSIONAL", fromKey: "SCALE", sub });
+          const expire = open();
+          expire.mockRejectedValue(new Error("stripe down"));
+          await service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+          expect(expire).toHaveBeenCalled();
+          expect(saved()).toHaveLength(1);
+        });
+      });
+
       it("E5: re-saving the same plan keeps the open session", async () => {
         arrange({ from: "SCALE", fromKey: "SCALE", sub: { stripeCustomerId: "cus_1" } });
         const expire = open();
@@ -3131,6 +3179,112 @@ describe("PlatformAdminService — audit provenance", () => {
       );
       expect(stripe.updateSubscription.mock.calls[1][1].proration_behavior).toBe(
         "create_prorations",
+      );
+    });
+
+    describe("W-3027: altering or clearing a scheduled change undoes the price it put on the card", () => {
+      // On SCALE ($499) with a change to GROWTH ($249) already on the card.
+      const pushed = (cents = 24900) => {
+        arrange({
+          from: "PROFESSIONAL",
+          fromKey: "SCALE",
+          sub: { downgradeToPlanKey: "GROWTH", downgradeEffectiveAt: periodEnd },
+          stripeItems: [ITEM("si_base", cents, "prod_growth")],
+        });
+        (service as any).scheduledPrice = new ScheduledPriceChangeService(prisma as any, stripe, {
+          getVersionForTenant: jest.fn(async () => await planCatalogService.getPublishedVersion()),
+          getPublishedVersion: jest.fn().mockResolvedValue(null),
+        } as any);
+      };
+      const save = (plan: string) => service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+
+      it("altered to another plan: the kept plan's price is back before the row gets the new target [24900]", async () => {
+        pushed();
+        const write = (prisma as any).tenantSubscription.update as jest.Mock;
+        write.mockClear();
+        expect(await save("STARTER")).toMatchObject({ downgradeToPlanKey: "STARTER" });
+        expect(stripe.amountOf("si_base")).toBe(49900);
+        expect(stripe.updateSubscription.mock.calls[0][1].proration_behavior).toBe("none");
+        expect(stripe.updateSubscription.mock.invocationCallOrder[0]).toBeLessThan(
+          write.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("cleared by saving the plan it is on: the kept plan's price is back [24900]", async () => {
+        pushed();
+        await save("PROFESSIONAL");
+        expect(stripe.amountOf("si_base")).toBe(49900);
+      });
+
+      describe("a renewal within the hourly check's 48 hours", () => {
+        const due = () => {
+          const soon = new Date(Date.now() + 60 * 60 * 1000);
+          pushed(49900);
+          Object.assign(stripe.state.items[0], {
+            current_period_start: soon.getTime() / 1000 - 86400,
+            current_period_end: soon.getTime() / 1000,
+          });
+          const row = { planKey: "SCALE", stripeSubId: "sub_1", periodEnd: soon };
+          (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+            ...row,
+            downgradeToPlanKey: "GROWTH",
+            downgradeEffectiveAt: soon,
+            tenant: { status: "ACTIVE", deletedAt: null },
+          });
+          (prisma as any).tenantSubscription.findMany.mockResolvedValue([{ tenantId: TENANT_ID }]);
+        };
+
+        it("the saved change's price is pushed at once, after the row is written [no push]", async () => {
+          due();
+          const write = (prisma as any).tenantSubscription.update as jest.Mock;
+          write.mockClear();
+          await save("GROWTH");
+          expect(stripe.amountOf("si_base")).toBe(24900);
+          expect(write.mock.invocationCallOrder[0]).toBeLessThan(
+            stripe.updateSubscription.mock.invocationCallOrder[0],
+          );
+        });
+
+        it.each(["the push", "the read of what is due"])(
+          "%s fails: the change still saves",
+          async (which) => {
+            due();
+            const failing =
+              which === "the push"
+                ? stripe.updateSubscription
+                : (prisma as any).tenantSubscription.findMany;
+            failing.mockRejectedValue(new Error("down"));
+            await expect(save("GROWTH")).resolves.toMatchObject({ downgradeToPlanKey: "GROWTH" });
+            expect(failing).toHaveBeenCalled();
+          },
+        );
+      });
+
+      it("the same change saved again leaves the card as it is", async () => {
+        pushed();
+        await save("GROWTH");
+        expect(stripe.updateSubscription).not.toHaveBeenCalled();
+      });
+
+      it.each(["STARTER", "PROFESSIONAL"])(
+        "an amount that isn't ours is never overwritten (%s)",
+        async (plan) => {
+          pushed(12345);
+          await save(plan);
+          expect(stripe.amountOf("si_base")).toBe(12345);
+        },
+      );
+
+      it.each(["STARTER", "PROFESSIONAL"])(
+        "Stripe can't be reached: the save answers as it does today (%s), and the card is flagged",
+        async (plan) => {
+          pushed();
+          stripe.getSubscription.mockRejectedValue(new Error("stripe down"));
+          const error = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+          await expect(save(plan)).resolves.toMatchObject({ id: TENANT_ID });
+          expect(error.mock.calls.map((c) => String(c[0])).join("\n")).toContain("needs_reconcile");
+          error.mockRestore();
+        },
       );
     });
 
@@ -8160,6 +8314,42 @@ describe("PlatformAdminService — audit provenance", () => {
     });
   });
 
+  describe("W-2978: getTenantPricing names a scheduled move", () => {
+    const at = new Date("2027-01-23T12:00:00.000Z");
+    const read = async (sub: Record<string, unknown> | null, move?: jest.Mock) => {
+      (platformPricingService as any).resolveScheduledMove = move ?? jest.fn();
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(sub);
+      return ((await service.getTenantPricing(TENANT_ID)) as any).scheduled;
+    };
+    const armed = { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: at };
+
+    it("package, price and date", async () => {
+      const move = jest.fn().mockResolvedValue({ planKey: "STARTER", monthly: 99 });
+      expect(await read(armed, move)).toEqual({
+        planKey: "STARTER",
+        monthly: 99,
+        effectiveAt: at,
+      });
+    });
+
+    it("a price that can't be resolved is null, never an error", async () => {
+      const move = jest.fn().mockRejectedValue(new BadRequestException("no price"));
+      expect(await read(armed, move)).toEqual({
+        planKey: "STARTER",
+        monthly: null,
+        effectiveAt: at,
+      });
+    });
+
+    it.each([
+      ["no subscription row", null],
+      ["nothing scheduled", { downgradeToPlanKey: null, downgradeEffectiveAt: null }],
+      ["a target with no date", { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: null }],
+    ])("%s: null", async (_n, sub) => {
+      expect(await read(sub)).toBeNull();
+    });
+  });
+
   // W-2967: a payment that names no plan must not move the business's package or its price list.
   describe("W-2967: activateManualSubscription with no plan keeps the business's own package", () => {
     const noPlan = { billingPeriodDays: 30, paymentMethod: "BANK_TRANSFER" } as any;
@@ -8351,6 +8541,161 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(rows[0].meta.plan).toBe("GROWTH");
       expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
       expect(rows.filter((r) => r.action === "TENANT_MANUAL_ACTIVATION_MARKER")).toHaveLength(1);
+    });
+
+    const moving = (effectiveAt: Date) =>
+      business({
+        subscription: {
+          planKey: "GROWTH",
+          planVersionId: "v-old",
+          discount: 0,
+          downgradeToPlanKey: "STARTER",
+          downgradeEffectiveAt: effectiveAt,
+          retainedUserIds: ["u-1"],
+        },
+      });
+    const clearedFields = {
+      downgradeToPlanKey: null,
+      downgradeEffectiveAt: null,
+      retainedUserIds: [],
+    };
+
+    it.each([
+      ["a future date", new Date("2027-01-23T12:00:00.000Z")],
+      ["a past date", new Date("2026-01-23T12:00:00.000Z")],
+    ])("W-2978: no package sent keeps a scheduled move (%s) and names it", async (_n, at) => {
+      moving(at);
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      for (const k of Object.keys(clearedFields)) expect(written()).not.toHaveProperty(k);
+      expect(written().cancelAtPeriodEnd).toBe(false);
+      expect(marker()).toMatchObject({
+        downgradeLeftArmed: "STARTER",
+        downgradeEffectiveAt: at.toISOString(),
+      });
+    });
+
+    it("W-2978: a package sent cancels the scheduled move", async () => {
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+
+      await service.activateManualSubscription(TENANT_ID, { ...noPlan, plan: "SCALE" }, ADMIN_ID);
+
+      expect(written()).toMatchObject(clearedFields);
+      expect(marker()).not.toHaveProperty("downgradeLeftArmed");
+      expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
+    });
+
+    it("W-2978: picking the package it already has cancels the move and keeps its own price list", async () => {
+      // The newest list no longer has it: still not refused.
+      planCatalogService.getPublishedVersion.mockResolvedValue({ ...newest, definitions: [] });
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+
+      await service.activateManualSubscription(
+        TENANT_ID,
+        { ...noPlan, keepPackage: true },
+        ADMIN_ID,
+      );
+
+      expect(written()).toMatchObject({ planKey: "GROWTH", ...clearedFields });
+      expect(pinned()).toBe("v-old");
+      expect(billingEventService.emit).not.toHaveBeenCalled();
+    });
+
+    it("W-2978: no move scheduled, so the marker names none", async () => {
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(marker()).not.toHaveProperty("downgradeLeftArmed");
+      expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
+    });
+
+    it("W-2978: a special price on a package with no list price: the first payment books it", async () => {
+      const custom = { id: "v-old", definitions: [def("ENTERPRISE", null as any)], addonSkus: [] };
+      versionFor.mockResolvedValue(custom);
+      business({
+        status: "TRIAL",
+        plan: "ENTERPRISE",
+        subscription: {
+          planKey: "ENTERPRISE",
+          planVersionId: "v-old",
+          priceOverrideMonthly: "180",
+        },
+      });
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written()).toMatchObject({ planKey: "ENTERPRISE", basePriceSnapshot: 180 });
+      expect(billingEventService.emit.mock.calls[0][3]).toMatchObject({ amountDelta: 180 });
+    });
+
+    it.each([
+      ["picked: the move is cancelled", { keepPackage: true }, 1],
+      ["not picked: the move stays", {}, 0],
+    ])("W-2978: the same payment again, package %s, one payment", async (_n, again, clears) => {
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+      const rows: any[] = [];
+      (prisma as any).auditLog.create.mockImplementation(async ({ data }: any) => rows.push(data));
+      (prisma as any).auditLog.findFirst.mockImplementation(
+        async ({ where }: any) => rows.find((r) => r.action === where.action) ?? null,
+      );
+      (prisma as any).tenantSubscription.update.mockClear();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+      const res: any = await service.activateManualSubscription(
+        TENANT_ID,
+        { ...noPlan, ...again } as any,
+        ADMIN_ID,
+      );
+
+      expect(res.repeated).toBe(true);
+      expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
+      const cleared = (prisma as any).tenantSubscription.update.mock.calls.filter(
+        ([c]: any) => c.data.downgradeToPlanKey === null,
+      );
+      expect(cleared).toHaveLength(clears);
+      if (clears) expect(cleared[0][0].data).toEqual(clearedFields);
+    });
+
+    describe("W-2978: paid, moved to another package, then the same payment again", () => {
+      const payMoveThenPay = async (again: Record<string, unknown>) => {
+        business();
+        const rows: any[] = [];
+        (prisma as any).auditLog.create.mockImplementation(async ({ data }: any) =>
+          rows.push(data),
+        );
+        (prisma as any).auditLog.findFirst.mockImplementation(
+          async ({ where }: any) => rows.find((r) => r.action === where.action) ?? null,
+        );
+        await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+        business({
+          plan: "STARTER",
+          subscription: { planKey: "STARTER", planVersionId: "v-old", discount: 0 },
+        });
+        return service.activateManualSubscription(
+          TENANT_ID,
+          { ...noPlan, ...again },
+          ADMIN_ID,
+        ) as Promise<any>;
+      };
+      const saved = () => (prisma as any).tenantSubscription.upsert.mock.calls.length;
+
+      it("no package picked: one payment", async () => {
+        expect(await payMoveThenPay({})).toMatchObject({ repeated: true });
+        expect(saved()).toBe(1);
+      });
+
+      it.each([
+        ["a package picked by hand", { plan: "SCALE" }],
+        ["the package it now has, picked by hand", { keepPackage: true }],
+        ["another reference", { paymentRef: "ZL-2" }],
+        ["another length", { billingPeriodDays: 60 }],
+        ["another method", { paymentMethod: "CHEQUE" }],
+      ])("%s: a second payment is recorded", async (_n, again) => {
+        expect((await payMoveThenPay(again)).repeated).toBeUndefined();
+        expect(saved()).toBe(2);
+      });
     });
   });
 });

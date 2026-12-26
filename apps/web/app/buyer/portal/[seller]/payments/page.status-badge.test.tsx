@@ -87,3 +87,17 @@ describe("buyer Payments page: the status cell (B1151, SA-1240)", () => {
     expect(screen.getByText(/NSF fee/)).toBeInTheDocument();
   });
 });
+
+describe("buyer Payments page: the date is the business's day (W-3064)", () => {
+  const paidAt = "2026-12-15T12:00:00.000Z";
+
+  it("prints the sent day, not the moment read on this computer", () => {
+    show([pay({ paidAt, day: "2026-11-30" })]);
+    expect(screen.getByText("30 Nov 2026")).toBeInTheDocument();
+  });
+
+  it("with no day (an older API) formats the moment as before", () => {
+    show([pay({ paidAt })]);
+    expect(screen.getByText("15 Dec 2026")).toBeInTheDocument();
+  });
+});

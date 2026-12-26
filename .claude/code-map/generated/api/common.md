@@ -25,6 +25,7 @@
 - `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`, `type CostReadTreatment`, `COST_READ_KEY`, `CostRead(treatment)`, `redactPoCharge(charge, costVisible)`, `redactPurchaseOrder(po, costVisible)`, `redactPurchaseOrderPage(page, costVisible)`, `redactMovement(m, costVisible)`, `redactMovementsPage(page, costVisible)`, `redactProductCost(product, costVisible)`, `redactOrderCost(order)`, `redactCustomerPrices(rows)`, `redactOrderSuggestions(body)`, `COST_NEEDED_FOR_ITEMS`, `costNeededForItems()`, `costNeededForDocument()`, `costNeededForReport()`, `redactTobaccoInventory`, `redactTobaccoPurchases`, `redactTobaccoMonthly`, `redactTobaccoOverview(o)`, `redactTobaccoReports(reports)`
 - `apps/api/src/common/cost-read-viewer.ts`: `costVisibleFor(prisma, user)`, `mayHoldAnyOf(prisma, user, groups)`
 - `apps/api/src/common/cost-read.interceptor.ts`: `CostReadInterceptor{intercept(context, next)}`
+- `apps/api/src/common/create-replay.ts`: `createReplay(o)`
 - `apps/api/src/common/credit-words.ts`: `CREDIT_WORDS_API`
 - `apps/api/src/common/cron-lock.ts`: `CRON_LOCK_FAMILY`, `type LeaderCronOptions`, `LeaderCron(cronTime, name, options)`
 - `apps/api/src/common/csv.ts`: `CSV_BOM`, `FORMULA_LEAD`, `PLAIN_DECIMAL`, `interface CsvCellOptions`, `csvCell(value, options)`, `csvRow(cells)`
@@ -69,7 +70,7 @@
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
 - `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`, `prismaFkConstraint(e)`
-- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds)`
+- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds, opts)`
 - `apps/api/src/common/redacted-route.ts`: `GLOBAL_PREFIX`, `REDACTED_SEGMENT`, `interface RouteRequestLike`, `matchedTemplateParts(req)`, `rawPath(req)`, `redactPath(path)`, `redactedRoute(req)`, `pathForTag(req)`
 - `apps/api/src/common/redis-throttler.storage.ts`: `RedisThrottlerStorage{onModuleDestroy(), increment(key, ttl, limit, blockDuration, throttlerName)}`
 - `apps/api/src/common/refund-net-terms.ts`: `CREDIT_NOTE_RETURN_FILTER`, `SPLIT_TAX_SUM`, `interface SplitTax`, `splitTax(r)`, `refundNet(r)`, `externalSplitWhere(base)`, `noteReturnWhere(base)`, `interface SplitTaxAggregateDb`, `interface SplitTaxGroupByDb`, `sumSplitTax(db, where)`, `groupSplitTax(db, where)`

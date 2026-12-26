@@ -6,7 +6,9 @@ import { writeAuditEvent } from "../audit/audit-event";
 import { AUDIT_REASON_MAX } from "../audit/audit-event-registry";
 import { sumConfirmed } from "./payment-predicates";
 import { confirmedBalance } from "./invoice-balance-classify";
-import type { AuditActor } from "../audit/request-actor";
+import { auditActorOf, type AuditActor } from "../audit/request-actor";
+import { bestEffortLine } from "../audit/best-effort-line";
+import { currentRequestRole, currentRequestUserId } from "../tenant/impersonation-context";
 
 /**
  * SA-763r P-3: the invoice-money audit rows, written IN the writer's own transaction (an audit row for a
@@ -448,5 +450,24 @@ export function auditInvoiceDeleted(
     { status: inv.status, total: roundMoney(Number(inv.total)) },
     null,
     { refs: [{ type: "Invoice", id: inv.id, label: inv.invoiceNumber }] },
+  );
+}
+
+/** The History line of a draft issued with no email (Mark as Sent, hand-over, deposit, delivery). Never blocks the issue. */
+export function auditInvoiceMarkedSent(
+  db: any,
+  invoice: { id: string; tenantId: string | null | undefined },
+  actor: AuditActor = auditActorOf({ sub: currentRequestUserId(), role: currentRequestRole() }),
+): Promise<void> {
+  return bestEffortLine(db, `invoice ${invoice.id}`, () =>
+    writeAuditEvent(db, {
+      tenantId: invoice.tenantId as string,
+      action: "invoice.marked-sent",
+      entity: { type: "invoice", id: invoice.id },
+      actor,
+      before: { status: "DRAFT" },
+      after: { status: "SENT" },
+      refs: [],
+    }),
   );
 }

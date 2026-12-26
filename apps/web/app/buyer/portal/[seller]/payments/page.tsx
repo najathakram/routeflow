@@ -29,6 +29,7 @@ import { buyerApiClient } from "@/lib/buyer-api-client";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { paymentRowBadge } from "@/lib/check-badge";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { fmtPaymentDay } from "@/lib/formatting";
 import { BuyerOpenBalanceButton } from "@/components/account-statement/BuyerOpenBalanceButton";
 import { MakePaymentPanel } from "./_components/MakePaymentPanel";
 
@@ -36,14 +37,6 @@ import { MakePaymentPanel } from "./_components/MakePaymentPanel";
 
 function fmt(amount: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount);
-}
-
-function fmtDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
 }
 
 /** "YYYY-MM" → "July 2026", UTC-safe (never shifts across a local-timezone day boundary). */
@@ -341,7 +334,9 @@ function BuyerPaymentsPageInner() {
                       const voided = p.status === "VOID";
                       return (
                         <tr key={p.id} className="hover:bg-surface-raised/50">
-                          <td className="px-4 py-3 text-sm text-navy/70">{fmtDate(p.paidAt)}</td>
+                          <td className="px-4 py-3 text-sm text-navy/70">
+                            {fmtPaymentDay(p.day, p.paidAt)}
+                          </td>
                           <td className="px-4 py-3 text-sm font-medium">
                             <Link
                               href={`/buyer/portal/${sellerSlug}/invoices/${p.invoiceId}`}
