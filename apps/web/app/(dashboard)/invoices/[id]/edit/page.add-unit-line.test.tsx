@@ -1,4 +1,3 @@
-import { fireEvent } from "@testing-library/react";
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
