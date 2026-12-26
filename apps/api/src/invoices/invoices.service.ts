@@ -1903,6 +1903,7 @@ export class InvoicesService {
         total: 0,
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
         nsf: NO_KEPT as KeptLines, // #2242: set per draft below
+        given: undefined as number | undefined, // W-3086: how far the total falls only by more discount
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
