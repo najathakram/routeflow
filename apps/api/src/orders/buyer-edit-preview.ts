@@ -263,6 +263,7 @@ export async function previewBuyerEdit(
       // The credit floor (judgeTail) judges the rows a save wrote, so it can't be asked here: a bill with anything
       // credited or returned is Save's to answer, never shown as fine.
       const bills = await db.invoice.findMany({
+        // discount-source: exempt (line ids only, nothing is priced)
         where: { orderId, status: { not: InvoiceStatus.VOID } },
         select: { id: true, items: { select: { id: true } } },
       });

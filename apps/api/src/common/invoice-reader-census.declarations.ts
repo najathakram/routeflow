@@ -165,6 +165,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "orders/buyer-edit-preview.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/counter-sale/counter-sale.service.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
