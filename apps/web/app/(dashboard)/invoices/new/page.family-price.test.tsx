@@ -419,13 +419,16 @@ describe("W-3138 New sale: one price for all flavors", () => {
     const user = await open();
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
+    const arrived = (text: string) => waitFor(() => expect(screen.getByText(text)).toHaveFocus());
     await tap(user, "Make it $12.00 too");
+    await arrived("You set 1 Cola flavor to $12.00.");
     clock += 700;
     await type(user, 0, "11");
     await tap(user, "Make it $11.00 too");
+    await arrived("You set 1 Cola flavor to $11.00.");
     clock += 700;
     await tap(user, /^Undo/);
-    expect(screen.getByText("The other flavor is still $12.00.")).toHaveFocus();
+    await arrived("The other flavor is still $12.00.");
   });
 
   it("a customer change keeps the typed prices and says which", async () => {

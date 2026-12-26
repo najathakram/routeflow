@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 
@@ -74,9 +74,13 @@ async function type(user: User, row: number, price: string) {
   await act(() => new Promise((r) => setTimeout(r, 0)));
 }
 const offer = () => screen.queryByRole("button", { name: /^Make / });
+/** Press, then wait for the cursor to reach the sentence, so no key can run ahead of it. */
 const tap = async (user: User, name: string | RegExp) => {
   clock += 700;
-  await user.click(screen.getByRole("button", { name }));
+  const button = screen.getByRole("button", { name });
+  const sentence = button.previousElementSibling;
+  await user.click(button);
+  await waitFor(() => expect(sentence).toHaveFocus());
 };
 const apply = () => screen.getByRole("button", { name: /Apply price changes/ });
 

@@ -120,9 +120,13 @@ async function type(user: User, row: number, price: string) {
   await act(() => new Promise((r) => setTimeout(r, 0)));
 }
 const offer = () => screen.queryByRole("button", { name: /^Make / });
+/** Press, then wait for the cursor to reach the sentence, so no key can run ahead of it. */
 const tap = async (user: User, name: string | RegExp) => {
   clock += 700;
-  await user.click(screen.getByRole("button", { name }));
+  const button = screen.getByRole("button", { name });
+  const sentence = button.previousElementSibling;
+  await user.click(button);
+  await waitFor(() => expect(sentence).toHaveFocus());
 };
 const save = async (user: User) => {
   await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -236,7 +240,6 @@ it("a scan after the press changes no price and presses nothing, also from the b
   await type(user, 0, "12");
   await tap(user, "Make it $12.00 too");
   const said = screen.getByText("You set 1 Cola flavor to $12.00.");
-  expect(said).toHaveFocus();
   await wedge(user);
   expect(values()).toEqual(["12.00", "12.00"]);
   await user.tab();
