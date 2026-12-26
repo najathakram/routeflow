@@ -592,9 +592,12 @@ export async function assertNoCutBelowCredit(
         price: Number(nowRows[0]?.unitPrice ?? 0),
       };
       changes[s.id] = {
-        qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
-        subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
-        ...(sharing[0] && keptOf(s.id, sharing, wasRows, nowRows, taken)),
+        ...(sharing[0]
+          ? keptOf(s.id, sharing, wasRows, nowRows, taken)
+          : {
+              qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
+              subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
+            }),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
