@@ -4,13 +4,31 @@ import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partitio
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
-import type { HeldCounts } from "./merge-idempotency";
+import { shortDraftOf, type HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
   invoiceId: string;
   reason: OutOfStepReason;
 }
+
+/** What a change request approved at the stop answers. */
+export type MergedAtStop = { merged: true; subtotal: number; tax: number; total: number } & {
+  invoiceOutOfStep?: InvoiceOutOfStep;
+};
+
+/** After a change request approved at the stop: the draft follows in lockstep, never by a new money formula. */
+export const followAtStop = (
+  invoices: Pick<InvoicesService, "reconcileOrderDraftInvoice">,
+  order: { id: string; lineItems: Parameters<typeof shortDraftOf>[0] },
+  held: HeldCounts | undefined,
+) =>
+  invoices.reconcileOrderDraftInvoice(order.id, {
+    basis: "order",
+    shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
+    held,
+    owed: true,
+  });
 
 /** W-2846: the marker for an invoice a door left as it is. */
 export const leftInvoice = (invoiceId?: string): { invoiceOutOfStep?: InvoiceOutOfStep } =>

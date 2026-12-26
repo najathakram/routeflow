@@ -185,7 +185,7 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
-import { rebuildOwed } from "../orders/invoice-owed";
+import { giveBackTaken, rebuildOwed } from "../orders/invoice-owed";
 import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
@@ -1368,12 +1368,11 @@ export class InvoicesService {
    */
   async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
-    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) => {
-      const by = { orderId, tenantId: this.prisma.getTenantId(), userId: opts.actor };
-      const run = (held: HeldCounts | undefined) =>
-        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, held });
-      return opts.owed ? rebuildOwed(tx, by, opts.held, run) : run(opts.held);
-    });
+    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
+      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, (held) =>
+        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, held }),
+      ),
+    );
   }
 
   private followDeps(): FollowDeps {
@@ -1406,8 +1405,7 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    // draft: the pre-delivery reconcile (W-2635); held: W-2846
-    scope: { resync: boolean; partials: boolean; draft?: boolean; held?: HeldCounts },
+    scope: { resync: boolean; partials: boolean; draft?: boolean; held?: HeldCounts }, // draft: W-2635; held: W-2846
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
     if (scope.draft)
       return planOrderDraft(
@@ -2091,10 +2089,8 @@ export class InvoicesService {
    * BAILS rather than risk a double-bill, leaving the invoices as-is. Runs in its own
    * transaction when none is supplied (mirrors the post-commit reconcile call site).
    *
-   * PRECONDITION (caller-enforced): the order must be either wholly un-invoiced OR wholly invoiced (EVERY billable line's
-   * cumulative invoicedQty == its qty), or the caller names the lines billed short before the edit (`held`, W-2846): each of
-   * those bills no more than it billed. Without it this method rebuilds each invoice at the full current line qty and would
-   * expand an already-issued invoice to cover units/lines it never billed.
+   * PRECONDITION (caller-enforced): the order is wholly un-invoiced or wholly invoiced, or `held` names the lines billed
+   * short before the edit (W-2846). Else this rebuilds at full line qty and bills units an issued invoice never billed.
    */
   async resyncOrderInvoicesForEdit(
     orderId: string,
@@ -3454,6 +3450,7 @@ export class InvoicesService {
       await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
+      await giveBackTaken(tx, inv, this); // W-2938
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);

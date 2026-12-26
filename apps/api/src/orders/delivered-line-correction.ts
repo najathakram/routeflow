@@ -8,7 +8,7 @@ import type { InvoicesService } from "../invoices/invoices.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
-import { editCopyFor } from "../invoices/invoice-order-match";
+import { editCopyFor, splitAfterEdit } from "../invoices/invoice-order-match";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
 import { newExcessMoves, type ExcessMoves } from "../invoices/excess-to-credit";
 import { settleRestatedMoneyInTx, type RestatedMoneyDeps } from "../invoices/restated-money";
@@ -486,7 +486,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
-        throw needReview("the invoices cannot be restated"); // an unclean partition
+        // W-2938: split after an edit that kept a count: saved, the invoices stay as they are and the answer says so
+        const second = !i.sale && !i.correction && (await splitAfterEdit(tx, i.order.id, led));
+        if (!second) throw needReview("the invoices cannot be restated"); // an unclean partition
+        kept = restatedByEdit = true;
+        if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);
+        keptInvoiceId = second;
+        return ended(tx);
       }
       if (projectedPass) {
         // R1: a cut changes no issued invoice upward; a rise (price drift, a moved discount or tax) rolls the edit back

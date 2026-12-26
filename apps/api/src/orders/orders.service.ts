@@ -54,7 +54,8 @@ import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edi
 import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
-import { leftInvoice, syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
+import { followAtStop, type MergedAtStop, leftInvoice } from "./order-edit-invoice-sync";
+import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -142,7 +143,6 @@ import {
   IDEMPOTENCY_KEY_CONFLICT,
   otherOrderConflict,
   shouldSkipInPlaceResync,
-  shortDraftOf,
   findOrderIdByKeyCheckingReturn as findOrderIdByKey,
   insertMergeIdempotencyKey,
   loadReplayCandidateByKey,
@@ -3734,9 +3734,7 @@ export class OrdersService implements OnApplicationBootstrap {
     resolver: JwtPayload,
     reason?: string | null,
     ack?: rGate.Ack,
-  ): Promise<
-    { merged: true; subtotal: number; tax: number; total: number } & ReturnType<typeof leftInvoice>
-  > {
+  ): Promise<MergedAtStop> {
     const cr = await this.prisma.forTenant().changeRequest.findUnique({ where: { id: crId } });
     if (!cr) throw new NotFoundException("Change request not found");
     if (cr.status !== ChangeRequestStatus.PENDING) {
@@ -4372,12 +4370,7 @@ export class OrdersService implements OnApplicationBootstrap {
       { timeout: 15_000 },
     );
 
-    await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
-      basis: "order", // post-commit: the draft follows in lockstep, never by a new money formula
-      shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
-      held,
-      owed: true,
-    });
+    await followAtStop(this.invoicesService, order, held);
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
     // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at

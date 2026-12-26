@@ -179,6 +179,66 @@ export async function noteVoided(
   for (const l of [...asked(before, last), ...asked(await linesNow(tx, by.orderId), last)])
     held.set(l.id, Math.max(held.get(l.id) ?? 0, Number(l.invoicedQty)));
   await noteOwed(tx, by, { held, kept: last?.kept });
+  // W-2938: what this invoice billed, for its un-void (`giveBackTaken`)
+  const after = await linesNow(tx, by.orderId);
+  const billed = before
+    .map((l) => {
+      const was = Number(l.invoicedQty ?? 0);
+      return {
+        id: l.id,
+        was,
+        n: was - Number(after.find((a) => a.id === l.id)?.invoicedQty ?? was),
+      };
+    })
+    .filter((l) => l.n > QTY_EPSILON);
+  if (billed.length)
+    await tx.auditLog.create({
+      data: {
+        tenantId: by.tenantId,
+        userId: by.userId ?? null,
+        action: AUDIT_ACTIONS.ORDER_INVOICE_OWED,
+        entityType: VOIDED,
+        entityId: voidedId,
+        meta: { at: new Date().toISOString(), lines: billed },
+      },
+    });
+}
+
+/** Not "Order": `newestOwed` must never read these. */
+const VOIDED = "VoidedInvoice";
+
+/**
+ * W-2938: before an invoice is un-voided. A save made while it was void billed its goods on the order's other draft;
+ * that draft gives them back first, so no unit ends up on both. The rebuild leaves alone whatever it may not rewrite.
+ */
+export async function giveBackTaken(
+  tx: OwedTx,
+  { id: invoiceId, orderId }: { id: string; orderId?: string | null },
+  invoices: { reconcileOrderDraftInvoice(orderId: string, opts: object): Promise<unknown> },
+): Promise<void> {
+  if (!orderId) return;
+  const rows = await tx.auditLog.findMany({
+    where: { entityType: VOIDED, entityId: invoiceId, action: AUDIT_ACTIONS.ORDER_INVOICE_OWED },
+    select: { meta: true },
+  });
+  const voids = rows.map(
+    (r) =>
+      r.meta as unknown as { at: string; lines: Array<{ id: string; was: number; n: number }> },
+  );
+  const last = voids.sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (!last) return;
+  const lines = await linesNow(tx, orderId);
+  const held = new Map(heldShortCounts(lines));
+  let taken = false;
+  for (const t of last.lines) {
+    const count = Number(lines.find((l) => l.id === t.id)?.invoicedQty ?? 0);
+    // nothing took it over, or all of it is billed: then the un-void is refused as always
+    const room = Number(lines.find((l) => l.id === t.id)?.qty ?? 0) - count;
+    if (count < t.was - QTY_EPSILON || room < t.n - QTY_EPSILON) continue;
+    held.set(t.id, count - t.n);
+    taken = true;
+  }
+  if (taken) await invoices.reconcileOrderDraftInvoice(orderId, { basis: "order", tx, held });
 }
 
 async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void> {
@@ -238,10 +298,14 @@ export async function shortLinesOf(tx: OwedTx, orderId: string): Promise<LineBef
  */
 export async function rebuildOwed<R>(
   tx: OwedTx,
-  by: OwedBy,
-  held: HeldCounts | undefined,
+  tenantId: string | null,
+  orderId: string,
+  opts: { owed?: true; held?: HeldCounts; actor?: string | null },
   rebuild: (held: HeldCounts | undefined) => Promise<R>,
 ): Promise<R | typeof RECONCILE_KEPT> {
+  const { held } = opts;
+  if (!opts.owed) return rebuild(held);
+  const by = { orderId, tenantId, userId: opts.actor };
   const live = await liveInvoices(tx, by.orderId);
   const owed = standing(await newestOwed(tx, by.orderId), live);
   if (owed?.kept) return RECONCILE_KEPT;

@@ -16,7 +16,11 @@ import {
   creditRefusalOf,
   cutsOf,
 } from "../invoices/invoice-edit-policy";
-import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
+import {
+  assertEditReachesInvoices,
+  isOutOfStepRefusal,
+  splitAfterEdit,
+} from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
@@ -272,7 +276,7 @@ export async function judgeEditTail(
   edit: EditTailInput,
 ): Promise<boolean> {
   const iu = edit.invoiceUpdate;
-  if (!iu?.block) return judgeOrKeepInvoices(deps, tx, orderId, edit);
+  if (!iu?.block) return judgeOrLeaveSplit(deps, tx, orderId, edit);
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
@@ -300,7 +304,7 @@ export async function judgeEditTail(
     excessToCredit: undefined,
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
-    await judgeOrKeepInvoices(deps, tx, orderId, rest);
+    await judgeOrLeaveSplit(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
     edit.markRestated?.(rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
@@ -308,7 +312,7 @@ export async function judgeEditTail(
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
   let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
   if (!wouldRefuse)
-    await judgeOrKeepInvoices(deps, tx, orderId, rest)
+    await judgeOrLeaveSplit(deps, tx, orderId, rest)
       .then(() => edit.checkParts?.(tx))
       .catch((e) => {
         const code =
@@ -421,6 +425,27 @@ const isMoneyRefusal = (e: unknown): boolean => {
     code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
   );
 };
+
+/**
+ * W-2938: an order split after an edit takes its saves. Where the invoice rule would turn one away, the order is saved,
+ * the invoices stay as they are and the save says so. A save of the invoice itself can't leave it.
+ */
+async function judgeOrLeaveSplit(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+): Promise<boolean> {
+  return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
+    const { keepInvoices } = edit;
+    if (!keepInvoices || edit.sale || !isOutOfStepRefusal(e)) throw e;
+    const second = await splitAfterEdit(tx, orderId, !!edit.invoiceLed);
+    if (!second) throw e;
+    edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
+    await keepInvoices(tx, [], second);
+    return edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems);
+  });
+}
 
 /**
  * W-2846: holding a short line's count never turns a save away and never takes a bill below 0. Where money, a credit

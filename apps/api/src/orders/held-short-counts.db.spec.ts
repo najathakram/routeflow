@@ -1396,6 +1396,33 @@ describeDb(
         const draft: Seed = { status: "CONFIRMED", on: false, invoice: "DRAFT" };
         const says = (s: Seeded) => ({ invoiceId: s.first, reason: "RESYNC_BAILED" });
 
+        // W-2938
+        it("a unit of C billed by hand, voided, saved, brought back: it is on one invoice only", async () => {
+          const s = await seed({ ...draft, lines: [A, B, { qty: 4, billed: 1, price: 6 }] });
+          const c = s.rows[2];
+          expect(await save(s, otherQty(s))).toBe("saved");
+          const hand = await byHand(s, [{ orderItemId: c.id, qty: 1 }]);
+          const before = await total(s);
+          await voided(s, hand);
+          expect(await save(s, orderNote())).toBe("saved"); // the draft bills the voided unit
+          await h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.unvoidInvoice(hand, s.principal("TENANT_ADMIN") as any),
+          );
+          await notes(s, before); // was one more unit of C on the draft
+          const rows = await h.prisma.invoiceItem.findMany({
+            where: { orderItemId: c.id, invoice: { status: { not: "VOID" } } },
+          });
+          expect(rows.map((r) => Number(r.qty))).toEqual([1, 1]);
+        }, 120_000);
+
+        it("billed short, edited, then the rest split onto a second invoice: every save is taken", async () => {
+          const s = await seed({ status: "CONFIRMED", invoice: "DRAFT" });
+          expect(await save(s, orderNote())).toBe("saved");
+          const hand = await byHand(s, [{ orderItemId: s.a.id, qty: 4 }]);
+          const right = await total(s);
+          await notes(s, right, { invoiceId: hand, reason: "RESYNC_BAILED" }); // was 409
+        }, 120_000);
+
         it("kept under a discount, A's rest billed by hand: every note is saved, the draft stays", async () => {
           const s = await seed({ ...draft, discount: 100 });
           await expectKept(s, await save(s, aAt(s, 24)), 20);
