@@ -51,6 +51,7 @@ import {
   lockInlineReturnsOfSale,
   takeBackPaymentsInTx,
 } from "./take-back-payments";
+import { addTakenBackCredits, readVoidSaleRecord } from "./void-sale-record";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -353,8 +354,10 @@ export async function voidSale(
           .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
           .filter((p): p is string => p != null); // a custom line has no product, so no return of it
         await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        const record = await readVoidSaleRecord(tx, id, now.lines);
         if (dto.takeBack) {
           credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
+          await addTakenBackCredits(tx, record);
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -365,6 +368,7 @@ export async function voidSale(
           voidReason: dto.reason ?? null,
           cameBackLines,
           keptLines,
+          voidSale: record,
           fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
