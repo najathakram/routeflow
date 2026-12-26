@@ -57,6 +57,7 @@ const TODAYS_PACK: Record<string, string[]> = {
   "src/orders/settle-split-free-units.ts": ["await tx.product.findMany("],
   "src/orders/orders.controller.ts": ["ordersService.liveUnitsPerBoxByProduct("],
   "src/orders/stored-line-merge.ts": ["product.unitsPerBox"],
+  "src/products/billed-at-sold-size.ts": [], // the size it replaces is the pack stored on the invoice row, not today's
   // the first call sizes lines whose packs its caller read and hands in
   "src/returns/returns-restock-pieces.ts": [
     "packs: Awaited<ReturnType<typeof resolvePackFactors>>",

@@ -1,3 +1,4 @@
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import {
   BadRequestException,
   ConflictException,
@@ -96,7 +97,7 @@ import {
 } from "./counter-close-lock";
 import { assertCounterWindowOpen } from "./counter-close-window";
 import { refundTenderData, refundTenderOfColumn } from "./refund-tender";
-import { roundMoney, unitWords } from "@routeflow/pricing";
+import { roundMoney, scaleFrozenSplit, unitWords } from "@routeflow/pricing";
 import type { ProcessRefundDto } from "./dto/process-refund.dto";
 import { CREDIT_SOURCE_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
@@ -123,9 +124,9 @@ import {
 import {
   assertLineCaps,
   groupInvoiceItems,
-  groupReturnItems,
   lineOfItem,
   nameUnnamedLines,
+  refundGroups,
   resolveLineItems,
   withLines,
 } from "./return-line-items";
@@ -326,6 +327,7 @@ type CreatedReturn = Prisma.ReturnGetPayload<{ include: { items: true } }>;
 type RefundBasis = {
   amount: number;
   invoiceId?: string;
+  otherInvoiceIds?: string[];
   items?: RefundItem[];
   pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
   unbilledItems?: UnbilledReturnItem[];
@@ -1220,6 +1222,7 @@ export class ReturnsService {
   ): Promise<{
     amount: number;
     invoiceId?: string;
+    otherInvoiceIds?: string[];
     items?: RefundItem[];
     pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
     unbilledItems?: UnbilledReturnItem[];
@@ -1246,6 +1249,7 @@ export class ReturnsService {
   ): Promise<{
     amount: number;
     invoiceId?: string;
+    otherInvoiceIds?: string[];
     items?: RefundItem[];
     pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
     unbilledItems?: UnbilledReturnItem[];
@@ -1257,13 +1261,15 @@ export class ReturnsService {
     // SA-840 A-2: what the lines already carry is read FIRST (under the claim's locks when SA-737 recomputes), so the price, the
     // itemiser and the pooled refusal below all read the same credits.
     const { credited, pool } = await this.creditsForPricing(order, db);
-    const { amount, invoiceId, creditable, refusal, unresolvedProductId, split } = this.priceReturn(
+    const priced = this.priceReturn(
       items,
       order,
       packBases,
       credited,
       await this.priorBilledFor(order, db, ownReturnId),
     );
+    const { invoiceId, creditable, refusal, unresolvedProductId } = priced;
+    let { amount, split } = priced;
     if (refusal === "NOTHING_CREDITABLE") {
       throw new BadRequestException(NOTHING_CREDITABLE_MESSAGE);
     }
@@ -1359,30 +1365,14 @@ export class ReturnsService {
     const source = creditable.find((inv: any) => inv.id === invoiceId);
 
     if (creditable.length >= 2) {
-      const totalBilled = creditable.reduce(
-        (sum: number, inv: any) => sum + Number(inv.total ?? 0),
-        0,
-      );
-      const creditableIds = creditable.map((inv: any) => inv.id);
-      // Scope the credited side by the ORDER, not just by invoice id: an unsourced
-      // credit note (invoiceId null — exactly what the pre-fix code minted for a
-      // 2+-invoice order) is linked to the order through OrderCreditNote, and must
-      // still reduce the headroom.
-      const creditedScope: any[] = [{ invoiceId: { in: creditableIds } }];
-      if (order?.id) creditedScope.push({ orderLinks: { some: { orderId: order.id } } });
-      const agg = await db.creditNote.aggregate({
-        where: {
-          status: { not: "VOID" },
-          OR: creditedScope,
-        },
-        _sum: { amount: true },
-      });
-      const alreadyCredited = Number((agg as any)?._sum?.amount ?? 0);
-      const headroom = totalBilled - alreadyCredited;
-      if (amount > headroom + 0.001) {
-        throw new BadRequestException(
-          "Refund exceeds the remaining headroom on this order's billed invoices",
-        );
+      const room = await this.roomOverInvoices(order, creditable, db);
+      if (amount > room + 0.001) {
+        if (room <= 0.001)
+          throw new BadRequestException(
+            "Refund exceeds the remaining headroom on this order's billed invoices",
+          );
+        split = scaleFrozenSplit(split, room);
+        amount = splitTotal(split);
       }
     }
 
@@ -1419,7 +1409,7 @@ export class ReturnsService {
       Array<{ productId: string; orderItemId: string | null; qty: number }> | undefined;
     if (creditable.length >= 2 && pool) {
       pooledRefund = [];
-      for (const group of groupReturnItems(items).values()) {
+      for (const group of refundGroups(items, creditable, packBases, credited).values()) {
         // priced only when billed (qty > 0) on the group's own lines: an unbilled line group was priced 0 (B959), nothing to check
         if (!groupInvoiceItems<HeadroomLine>(group, pool.lines).some((l) => Number(l.qty) > 0))
           continue;
@@ -1449,7 +1439,8 @@ export class ReturnsService {
       _sum: { amount: true },
     });
     const sourceRoom = Number(source?.total ?? 0) - Number((sourceAgg as any)?._sum?.amount ?? 0);
-    if (effectiveAmount > sourceRoom + 0.001) {
+    // 2+ invoices: one memo for all of them, held by the room over the order above (create() checks it again under the locks)
+    if (creditable.length === 1 && effectiveAmount > sourceRoom + 0.001) {
       // The operator reads this string verbatim, so it names the invoice the way the
       // UI does. `invoiceNumber` is selected by every caller that can reach this line
       // (processRefund's query); the `?? invoiceId` fallback covers only the impossible
@@ -1464,9 +1455,32 @@ export class ReturnsService {
       invoiceId,
       split: effectiveSplit,
       ...(refundItems ? { items: refundItems } : {}),
-      ...(pooledRefund ? { pooledRefund } : {}),
+      ...(pooledRefund
+        ? { pooledRefund, otherInvoiceIds: priced.touched?.filter((id) => id !== invoiceId) }
+        : {}),
       ...(unbilledItems ? { unbilledItems } : {}),
     };
+  }
+
+  /** What 2+ invoices of one order can still give back together: their total less every credit and refund on them. */
+  private async roomOverInvoices(order: any, creditable: any[], db: any): Promise<number> {
+    const billed = creditable.reduce((sum: number, inv: any) => sum + Number(inv.total ?? 0), 0);
+    // Scope the credited side by the ORDER, not just by invoice id: an unsourced
+    // credit note (invoiceId null — exactly what the pre-fix code minted for a
+    // 2+-invoice order) is linked to the order through OrderCreditNote, and must
+    // still reduce the headroom.
+    const creditedScope: any[] = [{ invoiceId: { in: creditable.map((inv: any) => inv.id) } }];
+    if (order?.id) creditedScope.push({ orderLinks: { some: { orderId: order.id } } });
+    const agg = await db.creditNote.aggregate({
+      where: {
+        status: { not: "VOID" },
+        OR: creditedScope,
+      },
+      _sum: { amount: true },
+    });
+    const alreadyCredited = Number((agg as any)?._sum?.amount ?? 0);
+    const given = await loadOrderRefundRoom(db, { orderId: order?.id });
+    return roundMoney(Math.min(billed - alreadyCredited, given?.room ?? Infinity));
   }
 
   /**
@@ -1539,6 +1553,10 @@ export class ReturnsService {
   ): Promise<{ credited: Map<string, LineCredit>; pool?: OrderPool }> {
     const creditable: any[] = (order?.invoices ?? []).filter(
       (inv: any) => !CREDIT_SOURCE_EXCLUDED.includes(inv.status as any),
+    );
+    await billedAtSoldSize(
+      db,
+      creditable.flatMap((inv: any) => inv.items ?? []),
     );
     const exclude = {
       excludeReturnId: own?.returnId,
@@ -1623,7 +1641,7 @@ export class ReturnsService {
     const out: RefundItem[] = [];
     const refundable = toRefundableInvoice(invoice);
     // SA-1042 rule 7: a line group is credited against the invoice items billed from its line, a pooled group against the product's.
-    for (const group of groupReturnItems(returnItems).values()) {
+    for (const group of refundGroups(returnItems, [invoice], packBases, credited).values()) {
       const { productId, qty: returnedQty } = group;
       const billed = groupInvoiceItems<any>(group, invoice.items ?? []);
       const billedIds = new Set(billed.map((it: any) => it.id));
@@ -1679,6 +1697,8 @@ export class ReturnsService {
     amount: number;
     invoiceId?: string;
     creditable: any[];
+    /** The invoices whose lines the refund was priced on (2+ creditable invoices only). */
+    touched?: string[];
     refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED" | "ALREADY_REFUNDED";
     /** B969: the first returned product with no single pricing axis (mixed units); set with `UNIT_UNRESOLVED`. */
     unresolvedProductId?: string;
@@ -1735,7 +1755,7 @@ export class ReturnsService {
     // SA-1042 rule 7: price per GROUP (product + line when named): a line group's billed items are the creditable invoice items
     // billed from that order line, a pooled group's are all of the product's (SA-628b, the pooled average, unchanged).
     const billedAll: any[] = creditable.flatMap((inv: any) => inv.items ?? []);
-    const groups = groupReturnItems(items);
+    const groups = refundGroups(items, creditable, packBases, credited);
     const billedQtyOf = (g: { productId: string; orderItemId: string | null }) =>
       groupInvoiceItems<any>(g, billedAll).reduce((t: number, it: any) => t + Number(it.qty), 0);
     // SA-840: each returned group is FILLED over its billed lines by `planProductRefund` (the same fill the mint uses) and every
@@ -1802,6 +1822,7 @@ export class ReturnsService {
     return {
       amount,
       invoiceId: refundSourceInvoice(creditable, touched),
+      touched: [...touched],
       creditable,
       split,
       ...why,
@@ -1858,6 +1879,7 @@ export class ReturnsService {
     const {
       amount: refundAmount,
       invoiceId: sourceInvoiceId,
+      otherInvoiceIds,
       items: refundItems,
       pooledRefund,
       unbilledItems,
@@ -1973,7 +1995,10 @@ export class ReturnsService {
       throw err;
     }
     // SA-1553 + r1 (row 28): the credit lands on its own source invoice, in its own transaction after the mint (never nested).
-    const creditApplied = await this.applyRefundCreditToSource(id, cn.id, sourceInvoiceId);
+    // Goods billed on several invoices: what is left of the memo then pays the return's other invoices.
+    let creditApplied: RefundCreditApplied | null = null;
+    for (const invoiceId of [sourceInvoiceId, ...(otherInvoiceIds ?? [])])
+      creditApplied = (await this.applyRefundCreditToSource(id, cn.id, invoiceId)) ?? creditApplied;
     return withUnbilled({ ...updated, creditNoteId: cn.id, creditApplied });
   }
 
@@ -2602,13 +2627,22 @@ export class ReturnsService {
         returnId: ret.id,
         creditNoteId: ret.creditNoteId,
       });
-      ({ amount: refundEstimate, refusal } = this.priceReturn(
+      const priced = this.priceReturn(
         ret.items,
         ret.order ?? undefined,
         await this.packBasesOf(ret.order),
         credited,
         await this.priorBilledFor(ret.order, this.prisma.forTenant(), ret.id),
-      ));
+      );
+      ({ amount: refundEstimate, refusal } = priced);
+      if (ret.status !== "REFUNDED" && priced.creditable.length >= 2) {
+        const room = await this.roomOverInvoices(
+          ret.order,
+          priced.creditable,
+          this.prisma.forTenant(),
+        );
+        if (room > 0.001) refundEstimate = Math.min(refundEstimate, room); // what the refund pays
+      }
     }
 
     // The invoice graph is fetched only to price the row — strip it back out (this

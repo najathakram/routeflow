@@ -885,16 +885,8 @@ export class PlatformAdminController {
     return this.featureOverrides.list(id);
   }
 
-  @Post("tenants/:id/feature-overrides")
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({
-    summary: "Grant or deny a tenant a specific feature key, overriding its plan/addon state",
-  })
-  async createFeatureOverride(
-    @Param("id") id: string,
-    @Body() dto: CreateFeatureOverrideDto,
-    @CurrentUser() admin: JwtPayload,
-  ) {
+  // Not a route (W-1968): staff change features through features/changes. `applyIo` calls these two.
+  async createFeatureOverride(id: string, dto: CreateFeatureOverrideDto, admin: JwtPayload) {
     // B524: enforces the registry key's `requires` (allOf/anyOf) for a GRANT — DENY is never
     // checked (denying something has no prerequisite to satisfy). The actual check is
     // `EntitlementAuthority.assertFeatureRequiresMet`, shared with `AddonService.enableAddon`'s
@@ -941,14 +933,7 @@ export class PlatformAdminController {
     return result;
   }
 
-  @Post("tenants/:id/feature-overrides/:overrideId/revoke")
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Revoke a tenant feature override (immediate — history is kept)" })
-  async revokeFeatureOverride(
-    @Param("id") id: string,
-    @Param("overrideId") overrideId: string,
-    @CurrentUser() admin: JwtPayload,
-  ) {
+  async revokeFeatureOverride(id: string, overrideId: string, admin: JwtPayload) {
     const result = await this.featureOverrides.revoke(id, overrideId);
     // B524 fix round (F1) — same resolver-cache staleness as createFeatureOverride above,
     // in the other direction: a revoke that removes a `requires` prerequisite must be visible

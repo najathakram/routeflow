@@ -9,7 +9,9 @@ import { useCustomers } from "@/lib/api/customers";
 import { usePaymentReview } from "@/lib/api/payment-review";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { usePageTitle } from "@/lib/page-title-context";
-import { fmt, fmtDate } from "@/lib/formatting";
+import { useIsoDate } from "@/lib/day-label";
+import { useTenantTimeZone } from "@/lib/tenant-timezone";
+import { fmt } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 
 /**
@@ -48,6 +50,7 @@ const TABS: Array<{ key: PaymentReviewCategory; label: string; checks: string }>
 ];
 
 function RowView({ row, repeated }: { row: PaymentReviewRow; repeated: boolean }) {
+  const payDate = useIsoDate();
   const how = [row.method ? paymentMethodLabel(row.method) : null, row.reference]
     .filter(Boolean)
     .join(" ");
@@ -56,7 +59,7 @@ function RowView({ row, repeated }: { row: PaymentReviewRow; repeated: boolean }
       <div className="min-w-0 md:flex-1">
         <div className="font-semibold">{row.customerName}</div>
         <div className="text-navy/70">
-          {fmtDate(row.date)}
+          {payDate(row.date)}
           {how ? ` · ${how}` : ""}
         </div>
         {row.reason && <div className="text-navy/70">{row.reason}</div>}
@@ -83,6 +86,7 @@ function RowView({ row, repeated }: { row: PaymentReviewRow; repeated: boolean }
 }
 
 export default function ReviewPaymentsPage() {
+  useTenantTimeZone(); // loads the zone the row dates read
   const { setTitle } = usePageTitle();
   React.useEffect(() => setTitle("Review payments"), [setTitle]);
 

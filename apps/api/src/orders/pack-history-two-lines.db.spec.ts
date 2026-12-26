@@ -457,6 +457,15 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
     );
   });
 
+  it("an add at the stop of 0 pieces and no boxes, beside a line of another size: refused, no empty line", async () => {
+    const p = await product(null, 5);
+    const o = await sell(p, { qty: 4, unitPrice: 5, subtotal: 20 });
+    await setPack(p, 24, 60);
+    const add = { productId: p, qty: 2, pieces: 0 };
+    await expect(atDoor(o, "ADD_ITEM", add)).rejects.toMatchObject({ status: 409 });
+    expect(await bill(o)).toEqual([[4, 5, 0, 20]]);
+  }, 60_000);
+
   describe("3 packs added in steps earn what 3 at once earn, and never cost more than on master", () => {
     const BREAK = { id: "q", type: "QTY_BREAK", value: 10, minQty: 72, scope: "ALL" };
     const doors: Record<string, (o: { id: string }, p: string, n: number) => Promise<unknown>> = {

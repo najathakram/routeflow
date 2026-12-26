@@ -119,7 +119,8 @@ async function boot() {
       oversellReaderOffProvider,
       { provide: InvoicesService, useValue: { findOne, findAll } },
       { provide: InvoicePdfService, useValue: { getOrGenerate: jest.fn() } },
-      { provide: PrismaService, useValue: { forTenant: () => db } },
+      // getTenantId: the detail reads the zone (W-3064); none here = UTC
+      { provide: PrismaService, useValue: { forTenant: () => db, getTenantId: () => null } },
       { provide: FeatureConfigService, useValue: { getEffectiveMode: async () => "on" } },
       ...[
         BuyerService,

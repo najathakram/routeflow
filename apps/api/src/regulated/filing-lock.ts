@@ -30,7 +30,7 @@ import { periodBucketOf } from "./period";
  *      past: a manual past `issueDate` on an invoice, or an invoice made from a backdated order. When that date
  *      is in a locked month this guard refuses it on EVERY retry (a permanent cause, not only a race across a
  *      bucket boundary), so the user-facing copy asks for a date in the current period. W-965: the order bill (an
- *      INHERITED date) no longer reaches this refusal: `writeSaleEntries` with `lockedPeriod: "BOOK_CURRENT"` routes
+ *      INHERITED date) and the estimate convert (W-2840) no longer reach this refusal: `writeSaleEntries` with `lockedPeriod: "BOOK_CURRENT"` routes
  *      its rows first (`routeSaleRowsForLockedPeriods`). A date chosen at the request ("REFUSE") still does.
  * Returns and credit notes against a locked-period sale are NOT blocked at the edit guard: a return is a new
  * event booked today, and the locked period's SUM is untouched.

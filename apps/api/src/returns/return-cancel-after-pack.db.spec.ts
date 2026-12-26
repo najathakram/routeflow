@@ -33,6 +33,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { recordPackChange } from "../products/pack-history";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { fetchAccrualNetSales } from "../common/invoiced-sales";
 import { SalesFactsService } from "../sales-facts/sales-facts.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -40,6 +41,7 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
 import { bookRestockMovement } from "./returns-restock.util";
+import { ReturnUndoService } from "./return-undo";
 import { ReturnsService } from "./returns.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -411,7 +413,19 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
       await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: oldPack } });
       await inTenant(w, () =>
-        prisma.tenantTransaction((tx: any) => recordPackChange(tx, { ...t, to: pack })),
+        prisma.tenantTransaction((tx: any) =>
+          oldPack === 1
+            ? applyPackIntroduction(tx, {
+                tenantId: w.tenantId,
+                productId: w.productId,
+                from: null,
+                to: pack,
+                reading: "piece",
+                data: {},
+                actorId: null,
+              })
+            : recordPackChange(tx, { ...t, to: pack }),
+        ),
       );
       await prisma.product.update({
         where: { id: w.productId },
@@ -514,6 +528,22 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       ]);
     });
 
+    it.each([
+      ["before", 1],
+      ["after", 24],
+    ])(
+      "4 singles billed %s the pack of 24, and a new box: the box is 5.00, a single is 5.00",
+      async (_, unitsPerBox) => {
+        const w = await twoSizes(1, 24);
+        const old = Object.keys(w.names).find((id) => w.names[id] === "old")!;
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: old }, data: { unitsPerBox } });
+        expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["new", 24, 5]]); // was the 4 singles first: 24.17
+        expect(await record(w, pcs(1))).toEqual([["old", 1, 5]]);
+        const other = await twoSizes(1, 24);
+        expect(await record(other, pcs(24))).toEqual([["new", 24, 5]]);
+      },
+    );
+
     it("more than the older line has left: the other line if it holds them all, else the older one first", async () => {
       const w = await twoSizes(12, 24);
       expect(await record(w, pcs(40))).toEqual([["old", 40, 16.67]]);
@@ -612,13 +642,20 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           ),
         );
       /** Create, approve, receive, refund: [refund, pieces back on the shelf]. */
-      const through = async (w: Two, counts: Array<[string, object]>, role?: string) => {
+      const through = async (
+        w: Two,
+        counts: Array<[string, object]>,
+        role?: string,
+        dto?: { method: "EXTERNAL_REFUND" },
+      ) => {
         const before = await shelf(w);
         const { id } = await create(w, counts, role);
         await inTenant(w, () => returns.approve(id));
         await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
-        await inTenant(w, () => returns.processRefund(id, undefined, staff(w)));
+        const { refundEstimate } = await inTenant(w, () => returns.findOne(id));
+        await inTenant(w, () => returns.processRefund(id, dto, staff(w)));
         const done = await prisma.return.findUniqueOrThrow({ where: { id } });
+        expect(refundEstimate).toBe(Number(done.refundAmount)); // the screen shows what is paid
         return [Number(done.refundAmount), (await shelf(w)) - before];
       };
       const box = { boxes: 1, pieces: 0 };
@@ -692,16 +729,60 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           } as any,
         });
 
-      /** Four boxes of 24 left, then the pack is cleared: one line, no other. */
-      const onlyOld = async () => {
-        const w = await twoSizes(24, 1);
-        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+      /** Four boxes of 24 left, then the pack is cleared (or changed `to` another): one line, no other. */
+      const onlyOld = async (pack = 24, to: number | null = null) => {
+        const w = await twoSizes(pack, to ?? 1);
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: to } });
         const added = { orderItemId: lineOf(w, "new") };
         await prisma.invoiceItem.deleteMany({ where: added });
         await prisma.orderItem.delete({ where: { id: added.orderItemId } });
-        await bookOut(w, 96);
+        await bookOut(w, 4 * pack);
         return w;
       };
+
+      describe.each([
+        ["before", null, "SENT"],
+        ["after", 24, "SENT"],
+        ["after", 24, "PAID"],
+      ])("4 singles at 5.00, billed %s the pack of 24 (row pack %s, %s)", (_when, pack, status) => {
+        const singles = async () => {
+          const w = await onlyOld(1, 24);
+          const bill = { where: { invoiceId: w.invoiceId } };
+          await prisma.invoiceItem.updateMany({ ...bill, data: { unitsPerBox: pack } });
+          await prisma.invoice.update({
+            where: { id: w.invoiceId },
+            data: { status: status as "SENT" | "PAID" },
+          });
+          return w;
+        };
+
+        it.each([1, 2, 4])("%i back: its price and its pieces, at both doors", async (n) => {
+          const w = await singles();
+          expect(await record(w, pcs(n))).toEqual([["old", n, 5 * n]]); // was 0.21, 0.42, 0.83
+          expect(await shelf(w)).toBe(n);
+          const named = await singles();
+          expect(await through(named, [["old", { qty: n }]])).toEqual([5 * n, n]); // the goods waited
+        });
+
+        it("in parts through both doors: 20.00 and 4 in all, never a fifth", async () => {
+          const w = await singles();
+          expect(await record(w, pcs(1))).toEqual([["old", 1, 5]]);
+          expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 2]);
+          await expect(create(w, [["old", { qty: 2 }]])).rejects.toMatchObject({ status: 400 });
+          expect(await record(w, pcs(1))).toEqual([["old", 1, 5]]);
+          expect(await shelf(w)).toBe(4);
+        });
+      });
+
+      it("a pack of 12, billed after it became 24: 12 pieces are one of its packs", async () => {
+        const w = await onlyOld(12, 24);
+        await prisma.invoiceItem.updateMany({
+          where: { invoiceId: w.invoiceId },
+          data: { unitsPerBox: 24 },
+        });
+        expect(await record(w, pcs(12))).toEqual([["old", 12, 5]]);
+        expect(await through(w, [["old", { qty: 3 }]])).toEqual([15, 36]);
+      });
 
       it("the pack is cleared and nothing is added: the same", async () => {
         const w = await onlyOld();
@@ -731,9 +812,9 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       });
 
       /** The same four boxes billed after the pack was cleared (the row reads 1 a box); `singles` added since. */
-      const billedAfterClear = async (singles = 0) => {
-        const w = await (singles ? twoSizes(24, 1) : onlyOld());
-        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+      const billedAfterClear = async (singles = 0, pack = 24, to: number | null = null) => {
+        const w = await (singles ? twoSizes(pack, 1) : onlyOld());
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: to } });
         const bare = { unitsPerBox: null, boxes: null, pieces: null };
         await prisma.invoiceItem.updateMany({ where: { invoiceId: w.invoiceId }, data: bare });
         if (!singles) return w;
@@ -743,7 +824,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: line });
         const money = { subtotal: 20 + 5 * singles, total: 20 + 5 * singles };
         await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
-        await bookOut(w, 96 + singles);
+        await bookOut(w, 4 * pack + singles);
         return w;
       };
 
@@ -764,25 +845,14 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 48]);
       });
 
-      /** The goods come in; nothing is billed for them any more, so the refund is refused. */
-      const takenIn = async (w: Two, counts: Array<[string, object]>) => {
-        const { id } = await create(w, counts);
-        await inTenant(w, () => returns.approve(id));
-        await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
-        await expect(
-          inTenant(w, () => returns.processRefund(id, undefined, staff(w))),
-        ).rejects.toMatchObject({ status: expect.any(Number) });
-        return shelf(w);
-      };
-
       it("billed after the pack was cleared: one box counted as 24 pieces, the other 3 boxes still come in", async () => {
         const one = await billedAfterClear();
         await record(one, pcs(24)); // the bill's 20.00 and 20 pieces at 0.00, as on master
-        expect(await takenIn(one, [["old", { qty: 3 }]])).toBe(96); // was refused: "Already returned: 4 of 4"
+        expect(await through(one, [["old", { qty: 3 }]])).toEqual([0, 72]); // was refused: "Already returned: 4 of 4"
         await expect(create(one, [["old", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
         const two = await billedAfterClear(2);
         await record(two, pcs(96));
-        expect(await takenIn(two, [["new", { qty: 2 }]])).toBe(98); // was refused
+        expect(await through(two, [["new", { qty: 2 }]])).toEqual([0, 2]); // was refused
         await expect(create(two, [["new", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
       });
 
@@ -796,7 +866,17 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         await expect(
           create(w, [...rest, ["new", { qty: 1 }] as [string, object]]),
         ).rejects.toMatchObject({ status: 400 });
-        expect(await takenIn(w, rest)).toBe(98);
+        expect(await through(w, rest)).toEqual([0, 74]); // the bill's 30.00 is all credited
+      });
+
+      it("2 singles by Record return, then more than the bill has left: refunded at what is left", async () => {
+        const w = await billedAfterClear(2);
+        expect(await record(w, pcs(2))).toEqual([["old", 2, 10]]);
+        const rest: Array<[string, object]> = [
+          ["old", { qty: 3 }],
+          ["new", { qty: 2 }],
+        ];
+        expect(await through(w, rest)).toEqual([20, 74]); // 25.00 asked, 20.00 left; was refused, the goods in
       });
 
       it("billed before the pack was cleared: a box by Record return, the rest in one Create Return", async () => {
@@ -818,6 +898,212 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await through(w, rest)).toEqual([15, 26]); // 20.00 of 20.00, 50 pieces of 50
         expect(await shelf(w)).toBe(50);
       });
+
+      /** 4 packs for 20.00 on one invoice, 2 singles for 10.00 on a newer one. */
+      const onTwoBills = async (pack = 24, to: number | null = null) => {
+        const w = await billedAfterClear(2, pack, to);
+        const old = { where: { orderItemId: lineOf(w, "old") } };
+        await prisma.invoiceItem.updateMany({ ...old, data: { unitsPerBox: pack } });
+        const { id: _id, ...bill } = await prisma.invoice.findUniqueOrThrow({
+          where: { id: w.invoiceId },
+        });
+        const own = { invoiceNumber: `${bill.invoiceNumber}-2`, subtotal: 10, total: 10 };
+        const { id: secondId } = await prisma.invoice.create({
+          data: { ...bill, ...own, createdAt: new Date() } as any,
+        });
+        const added = { where: { orderItemId: lineOf(w, "new") } };
+        await prisma.invoiceItem.updateMany({ ...added, data: { invoiceId: secondId } });
+        const rest = { subtotal: 20, total: 20 };
+        await prisma.invoice.update({ where: { id: w.invoiceId }, data: rest });
+        return { ...w, secondId };
+      };
+
+      describe("one return over two invoices (W-3008)", () => {
+        type Bills = Awaited<ReturnType<typeof onTwoBills>>;
+        const both: Array<[string, object]> = [
+          ["old", { qty: 4 }],
+          ["new", { qty: 2 }],
+        ];
+        /** What the return's memo paid on the older and the newer invoice, and the memos: [amount, left, status]. */
+        const paid = async (w: Bills) => {
+          const live = { method: "CREDIT_NOTE" as const, status: { not: "VOID" as const } };
+          const on = async (invoiceId: string) =>
+            (await prisma.invoicePayment.findMany({ where: { invoiceId, ...live } })).reduce(
+              (sum, p) => sum + Number(p.amount),
+              0,
+            );
+          const memos = await prisma.creditNote.findMany({
+            where: { tenantId: w.tenantId },
+            orderBy: { createdAt: "asc" },
+          });
+          return [
+            await on(w.invoiceId),
+            await on(w.secondId),
+            ...memos.map((m) => [
+              Number(m.amount),
+              Number(m.amount) - Number(m.amountUsed),
+              m.status,
+            ]),
+          ];
+        };
+        const used = (amount: number) => [amount, 0, "APPLIED"];
+
+        it.each([
+          ["its lines named", 24, both, 98],
+          ["no line named", 24, [["", { qty: 6 }]], 98],
+          ["no pack at any time", 1, both, 6],
+          ["no pack at any time, no line named", 1, [["", { qty: 6 }]], 6],
+        ])("%s: each invoice is credited for its own goods", async (_, pack, counts, back) => {
+          const w = await onTwoBills(pack as number);
+          expect(await through(w, counts as typeof both)).toEqual([30, back]); // was refused
+          expect(await paid(w)).toEqual([20, 10, used(30)]);
+          const more = { customerId: w.customerId, invoiceId: w.invoiceId, amount: 1 };
+          await expect(inTenant(w, () => inline.creditNotes.create(more))).rejects.toMatchObject({
+            status: 400, // 30.00 billed, 30.00 credited: nothing more on either invoice
+          });
+        });
+
+        it("counts once: on the memo's page and in the sales figures", async () => {
+          const w = await onTwoBills();
+          await through(w, both);
+          const memo = await prisma.creditNote.findFirstOrThrow({
+            where: { tenantId: w.tenantId },
+          });
+          const page = await inTenant(w, () =>
+            inline.creditNotes.findOneForUser(memo.id, staff(w)),
+          );
+          expect([page.amountApplied, page.paidOut]).toEqual([30, 0]);
+          expect(page.uses.map((u: { amount: number }) => Number(u.amount)).sort()).toEqual([
+            10, 20,
+          ]);
+          const window = { gte: new Date(Date.now() - 864e5), lte: new Date(Date.now() + 864e5) };
+          const sales = await inTenant(w, () =>
+            fetchAccrualNetSales(prisma as any, w.tenantId, window),
+          );
+          expect(sales).toMatchObject({ creditNotes: 30, externalRefunds: 0 });
+        });
+
+        it("in two parts, 20.00 then 10.00", async () => {
+          const w = await onTwoBills();
+          expect(await through(w, [both[0]])).toEqual([20, 96]);
+          expect(await through(w, [both[1]])).toEqual([10, 2]);
+          expect(await paid(w)).toEqual([20, 10, used(20), used(10)]);
+        });
+
+        it("with 10% tax", async () => {
+          const w = await onTwoBills();
+          const taxed = (id: string, net: number) =>
+            prisma.invoice.update({
+              where: { id },
+              data: { taxAmount: net / 10, total: net * 1.1 },
+            });
+          await taxed(w.invoiceId, 20);
+          await taxed(w.secondId, 10);
+          expect(await through(w, both)).toEqual([33, 98]);
+          expect(await paid(w)).toEqual([22, 11, used(33)]);
+        });
+
+        it.each([
+          ["older", 0, 10, 20],
+          ["newer", 20, 0, 10],
+        ])("the %s invoice paid: its part stays as credit", async (which, first, second, left) => {
+          const w = await onTwoBills();
+          const id = which === "older" ? w.invoiceId : w.secondId;
+          const { total: amount } = await prisma.invoice.update({
+            where: { id },
+            data: { status: "PAID" },
+          });
+          await prisma.invoicePayment.create({
+            data: {
+              invoiceId: id,
+              tenantId: w.tenantId,
+              amount,
+              method: "CASH",
+              status: "PAID",
+            } as any,
+          });
+          expect(await through(w, both)).toEqual([30, 98]);
+          expect(await paid(w)).toEqual([first, second, [30, left, "ISSUED"]]);
+        });
+
+        it("undone: both invoices owe again, the memo is void, the goods are off the shelf", async () => {
+          const w = await onTwoBills();
+          await through(w, both);
+          const { id } = await prisma.return.findFirstOrThrow({ where: { orderId: w.orderId } });
+          const undo = new ReturnUndoService(prisma, returns, inline.creditNotes, inline.gateway);
+          await inTenant(w, () => undo.undo(id, staff(w)));
+          expect(await paid(w)).toEqual([0, 0, [30, 30, "VOID"]]);
+          expect(await shelf(w)).toBe(0);
+          expect(await through(w, both)).toEqual([30, 98]);
+        });
+
+        it("cancelled before its refund: nothing was credited, and the next return pays in full", async () => {
+          const w = await onTwoBills();
+          const { id } = await create(w, both);
+          await inTenant(w, () => returns.approve(id));
+          await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
+          await inTenant(w, () => returns.cancel(id, staff(w)));
+          expect(await paid(w)).toEqual([0, 0]);
+          expect(await through(w, both)).toEqual([30, 98]);
+        });
+
+        it("5.00 already credited by staff: the refund is the 25.00 that is left", async () => {
+          const w = await onTwoBills();
+          const memo = { customerId: w.customerId, invoiceId: w.invoiceId, amount: 5 };
+          await inTenant(w, () => inline.creditNotes.create(memo));
+          expect(await through(w, both)).toEqual([25, 98]);
+        });
+      });
+
+      it.each([
+        ["all that is left", 24, null, 24, 5, 25, 74, "OPERATOR"],
+        ["one less", 24, null, 24, 4, 20, 73, "OPERATOR"],
+        ["a driver", 24, null, 24, 5, 25, 74, "DRIVER"],
+        ["2 packs recorded", 24, null, 48, 4, 20, 50, "OPERATOR"],
+        ["5 pieces recorded", 24, null, 5, 5, 15.41, 74, "OPERATOR"],
+        ["a pack of 12", 12, null, 12, 5, 25, 38, "OPERATOR"],
+        ["the pack set to 1", 24, 1, 24, 5, 25, 74, "OPERATOR"],
+        ["its lines named", 24, null, 24, 0, 25, 74, "OPERATOR"],
+        ["the 2 singles recorded", 24, null, 2, 4, 20, 96, "OPERATOR"],
+        ["the 2 singles recorded, lines named", 24, null, 2, 0, 15.42, 74, "OPERATOR"], // 25.00 asked
+        ["the 2 singles recorded, a driver", 24, null, 2, 0, 15.42, 74, "DRIVER"],
+      ])(
+        "no line named after a Record return, %s: all of it comes in, credited up to what is still billed",
+        async (_, pack, to, first, qty, credit, back, role) => {
+          const w = await onTwoBills(pack, to);
+          await record(w, pcs(first));
+          const named: Array<[string, object]> = [
+            ["old", { qty: 3 }],
+            ["new", { qty: 2 }],
+          ];
+          // 24 pieces are a pack; once the singles' bill is used up, their pieces are credited on the old line's
+          expect(await through(w, qty ? [["", { qty }]] : named, role)).toEqual([credit, back]);
+        },
+      );
+
+      it.each([
+        ["15.42 left for them on two bills", 15.42, 2, () => onTwoBills()],
+        ["nothing left on one bill", 0, 24, () => billedAfterClear(2)],
+      ])(
+        "a driver's return with %s: saved at that, as a credit memo or in cash",
+        async (_, left, first, sale) => {
+          const rest: Array<[string, object]> = [
+            ["old", { qty: 3 }],
+            ["new", { qty: 2 }],
+          ];
+          for (const dto of [undefined, { method: "EXTERNAL_REFUND" as const }]) {
+            const w = await sale();
+            if (dto)
+              for (const bill of await prisma.invoice.findMany({ where: { orderId: w.orderId } })) {
+                const cash = { tenantId: w.tenantId, invoiceId: bill.id, method: "CASH" as const };
+                await prisma.invoicePayment.create({ data: { ...cash, amount: bill.total } });
+                await prisma.invoice.update({ where: { id: bill.id }, data: { status: "PAID" } });
+              }
+            await record(w, pcs(first));
+            expect(await through(w, rest, "DRIVER", dto)).toEqual([left, 74]);
+          }
+        },
+      );
 
       it("the older boxes back through Create Return, their bill row without a pack: a new box is still credited", async () => {
         const w = await twoSizes(12, 24);
@@ -1112,21 +1398,21 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       expect(await parks(w)).toHaveLength(0);
     }, 60_000);
 
-    it("guard: a plain line sold before still parks", async () => {
+    it("W-3008: a plain line sold before adds 3 of today's 24, it no longer parks", async () => {
       const w = await beforeBoxes("c4plain", {});
 
       await standardReturn(w, 3);
 
-      expect(await stock(w)).toBe(120);
-      expect(await parks(w)).toHaveLength(1);
+      expect(await stock(w)).toBe(192);
+      expect(await parks(w)).toHaveLength(0);
     }, 60_000);
 
     it.each([
-      ["cleared: 24, not 2", null, 24],
-      ["cleared, then 24: parks as before", 24, 0],
+      ["cleared", null],
+      ["cleared, then 24", 24],
     ])(
-      "W-3008: 2 back of a line of 12-packs, pack %s",
-      async (_name, to, added) => {
+      "W-3008: 2 back of a line of 12-packs, pack %s: 24, not 2",
+      async (_name, to) => {
         const w = await seed("c4own");
         await stocked(w, { currentStock: 100, unitsPerBox: 12 });
         const change = (pack: number | null) =>
@@ -1145,8 +1431,8 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
 
         await standardReturn(w, 2);
 
-        expect(await stock(w)).toBe(100 + added);
-        expect(await parks(w)).toHaveLength(added ? 0 : 1);
+        expect(await stock(w)).toBe(124);
+        expect(await parks(w)).toHaveLength(0);
       },
       60_000,
     );

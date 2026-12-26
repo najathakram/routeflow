@@ -4,6 +4,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { loadPdfLetterhead } from "../common/pdf-letterhead";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { StatementTenantInfo } from "../buyer/statement-pdf-shared";
 import { buildEstimatePdfModel, type EstimatePdfSource } from "./estimate-pdf-model";
 import { EstimatePdfTemplate } from "./estimate-pdf-template";
@@ -34,7 +35,7 @@ export class EstimatePdfService {
   ): Promise<Buffer> {
     try {
       const element = React.createElement(EstimatePdfTemplate as any, {
-        model: buildEstimatePdfModel(estimate),
+        model: buildEstimatePdfModel(estimate, await tenantTimeZone(this.prisma)),
         tenant,
         generatedAt: now,
       });

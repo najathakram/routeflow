@@ -32,6 +32,8 @@ export interface ContinuousScanCamera {
   refocus: () => void;
   /** Operator-readable reason the camera could not start; null while it is fine. */
   error: string | null;
+  /** Clears the reason and asks the camera again. */
+  retry: () => void;
 }
 
 /**
@@ -61,6 +63,7 @@ export function useContinuousScanCamera({
   const [torchAvailable, setTorchAvailable] = React.useState(false);
   const [torchOn, setTorchOn] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -130,7 +133,7 @@ export function useContinuousScanCamera({
       controlsRef.current = null;
       trackRef.current = null;
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
   const toggleTorch = React.useCallback(async () => {
     const track = trackRef.current;
@@ -144,6 +147,12 @@ export function useContinuousScanCamera({
     void nudgeFocus(trackRef.current);
   }, []);
 
+  // Both in one commit, so the <video> is back before the new attempt reaches for it.
+  const retry = React.useCallback(() => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
   return {
     videoRef,
     torchAvailable,
@@ -151,5 +160,6 @@ export function useContinuousScanCamera({
     toggleTorch: () => void toggleTorch(),
     refocus,
     error,
+    retry,
   };
 }

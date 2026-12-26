@@ -416,6 +416,14 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
           () => cancel(o),
         ),
       ).toEqual([94, 100]);
+      ({ p, o } = await singles());
+      expect(
+        await shelfAfter(
+          p,
+          () => editLine(o, { qty: 3 }),
+          () => cancel(o),
+        ),
+      ).toEqual([97, 100]);
       ({ p, o } = await singles(10));
       const { id } = o.lineItems[0];
       const items = [{ id, productId: p, qty: 6, unitPrice: "5.00" }];

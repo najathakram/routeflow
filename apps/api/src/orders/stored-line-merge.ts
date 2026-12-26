@@ -150,6 +150,9 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   return { ok: true, ...s, unitsPerBox: pack, pack, addInLineUnit: addPieces, usedLivePack };
 }
 
+const isEmptySplit = (add: StoredLineAdd): boolean =>
+  (add.boxes != null || add.pieces != null) && int(add.boxes) === 0 && int(add.pieces) === 0;
+
 /**
  * The at-stop add's target: `pickHeldMergeTarget` over the held lines of the size this add is sold in. W-3008: a plain line
  * sold before the product's pack changed is of another size, so the add opens its own line; also when such a line was set
@@ -165,9 +168,8 @@ export async function heldMergeTarget(
   const livePack = Number(product.unitsPerBox ?? 0);
   const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
   await markOwnPack(tx, lines, new Map([[product.id, livePack]]));
-  const emptySplit = add.boxes != null && int(add.boxes) === 0 && int(add.pieces) === 0;
   const sameSize = lines.filter(
-    (h) => (h.ownPack == null && h.soldPack == null) || (emptySplit && livePack > 1),
+    (h) => (h.ownPack == null && h.soldPack == null) || (isEmptySplit(add) && livePack > 1),
   );
   const target = pickHeldMergeTarget(sameSize, product.id, add, livePack);
   if (!target || sameSize.length === lines.length) return target;
@@ -215,8 +217,6 @@ export function pickHeldMergeTarget<
   const packOfLine = (h: H) => packOf(resolveLinePack(h, int(livePack)).pack);
   const boxes = int(add.boxes);
   const loose = boxes === 0 && int(add.pieces) > 0;
-  const emptySplit =
-    (add.boxes != null || add.pieces != null) && boxes === 0 && int(add.pieces) === 0;
   if (loose) {
     // a line that only counts boxes takes whole boxes only: other loose pieces go to a line that knows its boxes
     const target = pool.find((h) => packOfLine(h) === today) ?? pool[0];
@@ -226,6 +226,6 @@ export function pickHeldMergeTarget<
   }
   return (
     pool.find((h) => packOfLine(h) === (filed ?? today)) ??
-    ((emptySplit && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
+    ((isEmptySplit(add) && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
   );
 }

@@ -17,7 +17,7 @@ import { useBuyerAuth } from "@/lib/buyer-auth-context";
 import { useBuyerAnalytics, useBuyerStatement } from "@/lib/api/buyer";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { refundHow } from "@routeflow/types";
-import { fmtCalendarDate } from "@/lib/formatting";
+import { fmtCalendarDate, fmtPaymentDay } from "@/lib/formatting";
 import { MovedToCredit } from "@/components/MovedToCredit";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -31,14 +31,6 @@ function fmtMonth(monthStr: string): string {
   return new Date(Number(year), Number(month) - 1).toLocaleDateString("en-US", {
     month: "short",
     year: "2-digit",
-  });
-}
-
-function fmtDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
   });
 }
 
@@ -243,7 +235,7 @@ export default function FinancesPage() {
               <div key={c.id} className="flex items-center justify-between py-2.5">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-navy truncate">{c.description}</p>
-                  <p className="text-[11px] text-navy/70 mt-0.5">{fmtDate(c.date)}</p>
+                  <p className="text-[11px] text-navy/70 mt-0.5">{fmtPaymentDay(c.day, c.date)}</p>
                 </div>
                 <span className="ml-3 flex-shrink-0 text-sm font-semibold text-buyer-600">
                   {fmt(c.remaining)}
@@ -330,7 +322,7 @@ export default function FinancesPage() {
                       Invoice #{p.invoiceNumber}
                     </p>
                     <p className="text-[11px] text-navy/70 mt-0.5">
-                      {fmtDate(p.date)} · {paymentMethodLabel(p.method)}
+                      {fmtPaymentDay(p.day, p.date)} · {paymentMethodLabel(p.method)}
                     </p>
                   </div>
                   <span className="ml-3 flex-shrink-0 text-sm font-semibold text-success">

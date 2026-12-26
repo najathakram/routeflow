@@ -28,6 +28,7 @@
  * `reverseReturnEntries`'s `returnedUnit` above, not here.
  */
 
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { regulatedUnitBasis } from "@routeflow/pricing";
 import { ConflictException } from "@nestjs/common";
 import {
@@ -573,8 +574,16 @@ async function piecesPerBilledPiece(
   if (sizes.size === 0) return sizes;
   const rows = await tx.invoiceItem!.findMany({
     where: { id: { in: [...sizes.keys()] } },
-    select: { id: true, qty: true, boxes: true, pieces: true, unitsPerBox: true },
+    select: {
+      id: true,
+      orderItemId: true,
+      qty: true,
+      boxes: true,
+      pieces: true,
+      unitsPerBox: true,
+    },
   });
+  await billedAtSoldSize(tx, rows);
   return new Map(
     rows
       .filter((r) => r.boxes == null)

@@ -50,6 +50,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "stock-count",
   "route-stop",
   "Customer",
+  "SalesAgent",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
 
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
@@ -220,6 +221,11 @@ export const AUDIT_EVENT_REGISTRY = {
     ["user.driver-permit-changed", "none", "Driving permission changed"],
     ["user.unlocked", "none", "Account unlocked"],
     ["user.password-reset", "none", "Password reset"],
+  ]),
+  // W-3037: a same-day agent or percentage change. Never on "Customer": its History is open without commission access.
+  ...area("PEOPLE", "SalesAgent", TENANT_ADMIN, [
+    ["sales-agent.customer-moved", "none", "Sales agent changed"],
+    ["sales-agent.rate-changed", "none", "Commission rate changed"],
   ]),
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
