@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { paymentKeys, postWithKey, type Keyed } from "../create-key";
+import { targetKeys, postWithKey, type Keyed } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { genericToastCopy } from "../generic-toast-copy";
 import { roundMoney } from "@routeflow/pricing";
@@ -70,7 +70,7 @@ export function useRecordSupplierPayment() {
       postWithKey<RecordSupplierPaymentResult>(
         "/vendor-bills/payments/record",
         dto,
-        paymentKeys(`supplier:${dto.supplierId}`),
+        targetKeys(`supplier:${dto.supplierId}`),
       ),
     meta: { localErrorToast: true }, // the window toasts it
     // W-3005: also after a failure, so a lost answer re-reads what was saved.

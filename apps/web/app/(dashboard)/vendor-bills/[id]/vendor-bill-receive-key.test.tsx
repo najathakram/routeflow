@@ -1,0 +1,248 @@
+import * as React from "react";
+import { createTestQueryClient, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { handleMutationError } from "@/lib/mutation-error-toast";
+import userEvent from "@testing-library/user-event";
+import VendorBillDetailPage from "./page";
+
+/** W-2018: receiving again after a lost answer books the stock once (one Idempotency-Key per bill). */
+let mockId = "rbill-0";
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: mockId }),
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+}));
+const mockToast = jest.fn((o: { title: string }) => `t-${o.title}`);
+const mockDismiss = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
+}));
+
+const reads = jest.fn();
+let qtyReceived: number | null = null;
+const bill = () => ({
+  id: mockId,
+  billNumber: "BILL-000001",
+  supplierId: "sup-1",
+  supplier: { id: "sup-1", name: "Acme Supply" },
+  status: "DRAFT",
+  receivedDate: null,
+  billDate: "2026-12-01",
+  dueDate: "2026-12-31",
+  totalOwed: 100,
+  totalPaid: 0,
+  items: [
+    {
+      id: "item-1",
+      productId: "p-1",
+      product: { id: "p-1", name: "Widget" },
+      description: "Widget",
+      qty: 10,
+      qtyReceived,
+      unitCost: 10,
+      lineTotal: 100,
+    },
+  ],
+  payments: [],
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+});
+
+type Config = { headers?: Record<string, string> };
+const mockPost = jest.fn((_url: string, _body?: unknown, _config?: Config) =>
+  Promise.resolve({ data: {} as unknown }),
+);
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => {
+      if (url !== `/vendor-bills/${mockId}`) return Promise.resolve({ data: [] });
+      reads();
+      return Promise.resolve({ data: bill() });
+    },
+    post: (url: string, body?: unknown, config?: Config) => mockPost(url, body, config),
+    patch: () => Promise.resolve({ data: {} }),
+    delete: jest.fn(),
+  },
+}));
+
+const lost = () => Promise.reject({ request: {}, message: "Network Error" });
+const refused = (status: number, code: string) => () =>
+  Promise.reject({ response: { status, data: { code } } });
+const answer = (data: object) => () => Promise.resolve({ data: { status: "PARTIAL", ...data } });
+
+const receipts = () => mockPost.mock.calls.filter(([url]) => url.endsWith("/receive"));
+const keys = () => receipts().map(([, , config]) => config?.headers?.["Idempotency-Key"]);
+const box = () => screen.queryByLabelText("Quantity to receive for Widget");
+
+let n = 0;
+beforeEach(() => {
+  mockId = `rbill-${++n}`; // the key is held per bill for the whole session
+  qtyReceived = null;
+  jest.clearAllMocks();
+  mockPost.mockImplementation(answer({}));
+});
+
+async function page(queryClient: QueryClient = createTestQueryClient()) {
+  const user = userEvent.setup();
+  const view = renderWithProviders(<VendorBillDetailPage />, { queryClient });
+  const open = async () => {
+    const [button] = await screen.findAllByRole("button", { name: "Mark received" });
+    await user.click(button);
+  };
+  const type = async (value: string) => {
+    await user.clear(box() as HTMLElement);
+    await user.type(box() as HTMLElement, value);
+  };
+  const press = () => user.click(screen.getByTestId("receive-confirm"));
+  const sent = async (count: number) => {
+    await waitFor(() => expect(receipts()).toHaveLength(count));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(count));
+  };
+  await open();
+  return { user, open, type, press, sent, leave: view.unmount };
+}
+
+describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)", () => {
+  it("lost answer, same press: same key, 'Already received', re-read, old message gone", async () => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(answer({ replayed: true }));
+    const f = await page();
+    await f.type("4");
+    const before = reads.mock.calls.length;
+    await f.press();
+    await f.sent(1);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "We don't know if the goods on BILL-000001 were received",
+      description: "Press the button again to find out. The same delivery is not counted twice.",
+      variant: "error",
+    });
+    // Not re-read yet: the window keeps what was typed, so the same press sends the same delivery.
+    expect(reads.mock.calls.length).toBe(before);
+    expect(box()).toHaveValue(4);
+    await f.press();
+    await f.sent(2);
+    expect(keys()[0]).toEqual(expect.any(String));
+    expect(keys()[1]).toBe(keys()[0]);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Already received",
+      description: "This delivery was saved on your first try. Nothing was added again.",
+      variant: "success",
+    });
+    expect(mockDismiss).toHaveBeenCalledWith(
+      "t-We don't know if the goods on BILL-000001 were received",
+    );
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(box()).not.toBeInTheDocument());
+    // A new press after the page reloaded is a new delivery.
+    await f.open();
+    await f.type("4");
+    await f.press();
+    await f.sent(3);
+    expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  it("a press after a lost answer that the server did NOT save says the usual words", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await f.sent(2);
+    expect(keys()[1]).toBe(keys()[0]);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Partial delivery received" }),
+    );
+  });
+
+  it.each([
+    [409, "VENDOR_BILL_RECEIVE_KEY_CONFLICT", "Your first try was saved, so those goods"],
+    [410, "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED", "has since been undone"],
+    [409, "VENDOR_BILL_ALREADY_RECEIVED", "The goods on this bill are already in"],
+  ])("%i %s: says it, closes the window and re-reads", async (status, code, words) => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(refused(status, code));
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.type("6");
+    const before = reads.mock.calls.length;
+    await f.press();
+    await f.sent(2);
+    expect(keys()[1]).toBe(keys()[0]);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Failed to mark BILL-000001 received",
+      description: expect.stringContaining(words),
+      variant: "error",
+    });
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() => expect(box()).not.toBeInTheDocument());
+  });
+
+  it("the unlinked-lines acknowledge retry goes through with a new key", async () => {
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject({
+        response: {
+          status: 409,
+          data: { code: "UNLINKED_ITEMS", message: "Some line items", unlinkedItems: [] },
+        },
+      }),
+    );
+    const f = await page();
+    await f.press();
+    await f.user.click(await screen.findByRole("button", { name: /receive anyway/i }));
+    await waitFor(() => expect(receipts()).toHaveLength(2));
+    expect(receipts()[1][1]).toMatchObject({ acknowledgeUnlinked: true });
+    expect(keys()[1]).not.toBe(keys()[0]);
+  });
+
+  it.each([
+    ["a lost answer", lost, "We don't know if the goods on BILL-000001 were received"],
+    [
+      "a refusal",
+      refused(409, "VENDOR_BILL_ALREADY_RECEIVED"),
+      "Failed to mark BILL-000001 received",
+    ],
+    [
+      "an unlinked-lines refusal",
+      refused(409, "UNLINKED_ITEMS"),
+      "Failed to mark BILL-000001 received",
+    ],
+  ])("%s after the page is left is still told once, with the bill", async (_, reply, title) => {
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (finish = () => void reply().then(resolve, reject))),
+    );
+    const f = await page(appClient());
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(1));
+    f.leave();
+    finish();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast.mock.calls).toEqual([[expect.objectContaining({ title })]]);
+  });
+
+  it("after a refusal the window keeps what was typed, though less is outstanding", async () => {
+    mockPost.mockImplementationOnce(refused(400, "SOMETHING_ELSE"));
+    const f = await page(appClient());
+    await f.type("4");
+    qtyReceived = 3; // someone else
+    const before = reads.mock.calls.length;
+    await f.press();
+    await f.sent(1);
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(box()).toHaveValue(4);
+  });
+});
+
+/** The app's own wiring: the app-wide error toast, unless the mutation says it owns it. */
+function appClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    mutationCache: new MutationCache({
+      onError: (error, _v, _c, mutation) =>
+        handleMutationError(error, mutation, mockToast, { push: jest.fn() }),
+    }),
+  });
+}

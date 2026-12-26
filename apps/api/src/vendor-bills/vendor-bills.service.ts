@@ -280,6 +280,12 @@ function withSupplierNumber<
   return { ...bill, supplierInvoiceNumber: stored ?? null };
 }
 
+const alreadyReceived = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED,
+    message: "Bill already received",
+  });
+
 @Injectable()
 export class VendorBillsService {
   private readonly logger = new Logger(VendorBillsService.name);
@@ -1534,7 +1540,66 @@ export class VendorBillsService {
     });
   }
 
-  async receive(id: string, dto?: ReceiveVendorBillDto, performedById?: string) {
+  /** W-2018: with an Idempotency-Key, a delivery sent again is booked once and answered as the first was. */
+  async receive(
+    id: string,
+    dto?: ReceiveVendorBillDto,
+    performedById?: string,
+    idempotencyKey?: string,
+  ) {
+    type Kept = { receivedAt?: string; gapsDetected: any[]; landedCostUnplaceable: any[] };
+    const replay = createReplay({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "vendorBillReceive",
+      body: { billId: id, ...dto },
+      conflict: {
+        code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+        idField: "savedBillId",
+        message:
+          "Your first try was saved, so those goods are already in and these changes were not saved. Check what is received before you receive more.",
+      },
+      gone: {
+        code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+        message:
+          "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
+      },
+      // A bill reverted (and perhaps received anew) or voided since no longer holds this receipt: 410.
+      load: async (billId, more) => {
+        const { receivedAt, ...gaps } = more as Kept;
+        const bill = await this.prisma.forTenant().vendorBill.findUnique({
+          where: { id: billId },
+          include: {
+            supplier: { select: { id: true, name: true } },
+            items: {
+              include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+            },
+          },
+        });
+        return bill && bill.status !== "VOID" && bill.receivedDate?.toISOString() === receivedAt
+          ? { ...bill, ...gaps }
+          : null;
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+    try {
+      return await this.receiveUnlessReplayed(replay, id, dto, performedById);
+    } catch (error) {
+      // A twin with this key may have received it since `before()`: its receipt is the answer, not the refusal.
+      const twin = await replay.before();
+      if (twin) return twin;
+      throw error;
+    }
+  }
+
+  private async receiveUnlessReplayed(
+    replay: ReturnType<typeof createReplay<any>>,
+    id: string,
+    dto?: ReceiveVendorBillDto,
+    performedById?: string,
+  ) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
       include: {
@@ -1565,11 +1630,11 @@ export class VendorBillsService {
     };
     if (bill.receivedDate != null) {
       if (!linked.some((i) => remainingOf(i).gt(0))) {
-        throw new ConflictException("Bill already received");
+        throw alreadyReceived();
       }
     } else if (bill.status === "RECEIVED") {
       // Legacy rows: status defaulted to RECEIVED without a receivedDate.
-      throw new ConflictException("Bill already received");
+      throw alreadyReceived();
     }
 
     // Cost-integrity guard: unmapped lines don't update inventory or costs.
@@ -1839,11 +1904,15 @@ export class VendorBillsService {
         },
       });
 
-      return { updatedBill, restockedIds, gapsDetected, landedCostUnplaceable };
+      const receivedAt = updatedBill?.receivedDate?.toISOString();
+      const more = { receivedAt, gapsDetected, landedCostUnplaceable };
+      return { id, more, updatedBill, restockedIds, gapsDetected, landedCostUnplaceable };
     };
+    // The key commits with the stock, the lots and the received counts.
     const updated = await retryStockTx("vendorBills.receive", () =>
-      this.prisma.tenantTransaction(runBody, STOCK_TX_OPTIONS),
+      this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => runBody(tx)), STOCK_TX_OPTIONS),
     );
+    if ("twin" in updated) return replay.replay(updated.twin);
 
     // Bill receive is the main restock path — fire the same low-stock-cleared
     // alerts a manual purchase does (it never did).

@@ -54,6 +54,7 @@ import {
   type PriorScanSummary,
   type ScanArchive,
 } from "@/lib/api/vendor-bills";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import type { SameLinesBill } from "@routeflow/types";
 import {
   BillActions,
@@ -1418,6 +1419,10 @@ export function ScanInvoiceModal({
               const n = packUnknown.packSizeUnknownItems.length;
               notes.push(
                 `Supplier bill created in Draft — ${n} line${n === 1 ? "" : "s"} don't state units per case. Open the bill to set case sizes (or receive them as loose pieces) before stock updates.`,
+              );
+            } else if (outcomeUnknown(receiveErr)) {
+              notes.push(
+                "Supplier bill created. We don't know if its goods were received: open the bill and check before you receive.",
               );
             } else {
               // Bill was created but receive failed — surface the issue but don't lose the bill

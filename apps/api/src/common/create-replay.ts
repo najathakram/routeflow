@@ -20,27 +20,27 @@ export function createReplay<T extends object>(o: {
   /** `idField` is how the 409 body names the saved row. */
   conflict: { code: ApiErrorCode; idField: string; message: string };
   gone: { code: ApiErrorCode; message: string };
-  /** The saved row in the create's response shape, or null when it has since been removed. */
-  load: (id: string) => Promise<T | null>;
+  /** The saved row in the create's response shape, or null when it has since been removed. `more`: what the write kept. */
+  load: (id: string, more?: unknown) => Promise<T | null>;
 }) {
   const { idempotency, scope } = o;
   const key = idempotency ? o.key : undefined;
   const tenantId = o.prisma.getTenantId() ?? null;
   const fingerprint = key ? invoiceCreateFingerprint(o.body) : "";
 
-  type Hit = { id: string; changed: boolean };
+  type Hit = { id: string; changed: boolean; more?: unknown };
   const find = async (tx: any): Promise<Hit | null> => {
-    const hit = await idempotency!.check<{ fingerprint: string; id: string }>(
+    const hit = await idempotency!.check<{ fingerprint: string; id: string; more?: unknown }>(
       key!,
       tenantId,
       scope,
       tx,
     );
-    return hit ? { id: hit.id, changed: hit.fingerprint !== fingerprint } : null;
+    return hit ? { id: hit.id, more: hit.more, changed: hit.fingerprint !== fingerprint } : null;
   };
   // Never called inside the create's transaction: `load` reads on its own connection.
-  const replay = async ({ id, changed }: Hit): Promise<T & { replayed: true }> => {
-    const saved = await o.load(id);
+  const replay = async ({ id, changed, more }: Hit): Promise<T & { replayed: true }> => {
+    const saved = await o.load(id, more);
     if (!saved) throw new GoneException(o.gone);
     if (changed) {
       const { code, idField, message } = o.conflict;
@@ -58,7 +58,7 @@ export function createReplay<T extends object>(o: {
       return hit ? replay(hit) : null;
     },
     /** Inside the create's transaction: lock, re-check, `write`, save. `twin` = one got there first. */
-    async inTx<W extends { id: string }>(
+    async inTx<W extends { id: string; more?: unknown }>(
       tx: any,
       write: () => Promise<W>,
     ): Promise<W | { twin: Hit }> {
@@ -67,7 +67,8 @@ export function createReplay<T extends object>(o: {
       const twin = await find(tx);
       if (twin) return { twin };
       const created = await write();
-      await idempotency!.save(key, tenantId, scope, { fingerprint, id: created.id }, tx);
+      const { id, more } = created;
+      await idempotency!.save(key, tenantId, scope, { fingerprint, id, more }, tx);
       return created;
     },
   };

@@ -14,7 +14,7 @@ import {
   type RecordSupplierPaymentDto,
 } from "@/lib/api/supplier-payments";
 import { clampAllocationInput } from "@/lib/payment-allocation";
-import { isSpentPaymentKey } from "@/lib/create-key";
+import { isSpentKey } from "@/lib/create-key";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -164,7 +164,7 @@ export function RecordSupplierPaymentModal({
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      if (isSpentPaymentKey(err)) onClose(); // the first try is saved: look first
+      if (isSpentKey(err)) onClose(); // the first try is saved: look first
       ownedErrorToast(toast, err, () =>
         paymentFailureToast(err, "Check the supplier's statement before you pay again."),
       );

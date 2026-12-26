@@ -565,6 +565,13 @@ const CODE_COPY: Record<string, string> = {
     "Your first try was saved as an expense, so these changes weren't saved. Open your expenses to make them.",
   [API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED]:
     "The expense saved from your first try has since been deleted. Save again to enter it as a new expense.",
+  // W-2018: a repeated or further receipt of a supplier bill.
+  [API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED]:
+    "The goods on this bill are already in, so nothing was added.",
+  [API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT]:
+    "Your first try was saved, so those goods are already in and these changes weren't saved. Check what's received before you receive more.",
+  [API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED]:
+    "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
   // W-3005: a repeated supplier payment.
   [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
     "Your first try was saved as a supplier payment, so these changes weren't saved. Check the saved payment before you record another.",

@@ -37,6 +37,7 @@ import {
   type DuplicateVendorBillInfo,
   useSaveProductMapping,
   getUnlinkedItemsError,
+  isAlreadyReceived,
   type UnlinkedItemsError,
   getPackSizeUnknownError,
   type PackSizeUnknownError,
@@ -54,7 +55,8 @@ import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { ALREADY_SAVED_COPY, paymentFailureToast } from "@/lib/api/supplier-payments";
-import { isSpentPaymentKey } from "@/lib/create-key";
+import { isSpentKey } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -438,12 +440,12 @@ function ReceiveBillModal({
   const unlinkedCount = (bill.items ?? []).length - linked.length;
   const [qtys, setQtys] = React.useState<Record<string, string>>({});
 
-  // Re-prime the inputs to "everything outstanding" each time the modal opens.
+  // Primed to "everything outstanding" each time the modal opens, and left as typed while it is open.
   React.useEffect(() => {
     if (!isOpen) return;
     setQtys(Object.fromEntries(linked.map((i) => [i.id, String(lineRemaining(bill, i))])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, bill]);
+  }, [isOpen]);
 
   const parsed = linked.map((item) => {
     const remaining = lineRemaining(bill, item);
@@ -819,11 +821,17 @@ export default function VendorBillDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const { setTitle } = usePageTitle();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
+  const receiveErrors = React.useRef<string[]>([]); // W-2018: old messages go when a receive goes through
 
   const tenantToday = useTenantToday(); // SA-964 §4
   const { data: bill, isLoading } = useVendorBill(id);
-  const receiveBill = useReceiveVendorBill();
+  const receiveBill = useReceiveVendorBill(true);
+  const onPage = React.useRef(true); // a refusal's dialog needs the page; after it, a toast
+  React.useEffect(() => {
+    onPage.current = true;
+    return () => void (onPage.current = false);
+  }, []);
   const voidBill = useVoidVendorBill();
   const recordPayment = useRecordVendorBillPayment();
   const revertToDraft = useRevertVendorBillToDraft();
@@ -961,63 +969,92 @@ export default function VendorBillDetailPage() {
     acknowledgePackSizeUnknown = false,
   ) => {
     setLastAckUnlinked(acknowledgeUnlinked);
-    receiveBill.mutate(
-      { id: bill.id, acknowledgeUnlinked, acknowledgePackSizeUnknown, items },
-      {
-        onSuccess: (updated) => {
+    // Not per-call mutate callbacks: those never run once the page is left.
+    const done = {
+      onSuccess: (updated: Awaited<ReturnType<typeof receiveBill.mutateAsync>>) => {
+        receiveErrors.current.splice(0).forEach((t) => dismiss(t));
+        setUnlinkedConfirm(null);
+        setPackSizeConfirm(null);
+        setIsReceiveOpen(false);
+        setPendingReceiveItems(undefined);
+        const partial = updated?.status === "PARTIAL";
+        const saved = {
+          title: partial ? "Partial delivery received" : "Bill marked as received",
+          description: bill.purchaseOrder
+            ? // A PO-linked bill is money only — the purchase order moves the stock (guard e).
+              `Recorded on the bill only — stock is moved by purchase order ${bill.purchaseOrder.poNumber}, not by this bill.${
+                partial ? ` The rest of bill ${bill.billNumber} stays outstanding.` : ""
+              }`
+            : partial
+              ? `Stock updated for what arrived — the rest of bill ${bill.billNumber} stays outstanding.`
+              : `Bill ${bill.billNumber} is now in Received status.`,
+          variant: "success" as const,
+        };
+        toast(
+          updated?.replayed
+            ? {
+                title: "Already received",
+                description: "This delivery was saved on your first try. Nothing was added again.",
+                variant: "success",
+              }
+            : saved,
+        );
+        // B562: quantity was still received for every line and costed
+        // normally (the weighted-average bump uses the real currentStock,
+        // independent of this) — this only flags that a product's
+        // HISTORICAL cost snapshots weren't recomputed because its stock
+        // ledger has a gap (usually past sales). The copy must not imply
+        // the cost wasn't updated — that reads as an invitation to hand-fix
+        // a value that is already correct.
+        // This receive-time toast says "Ask an admin" (nothing is blocked; the cost history
+        // just needs a look). The revert path's INVENTORY_LEDGER_GAP conflict is different: it
+        // refuses, so its text says to void the bill and enter it again. Neither says "No
+        // action needed" any more — it is one ledger gap, told honestly per surface.
+        const gapsToast = costHistoryGapToast(updated?.gapsDetected, "received");
+        if (gapsToast) toast(gapsToast);
+      },
+      onError: (err: any) => {
+        // B743: lines of a case-sold product with no units per case → an explicit choice.
+        const packUnknown = getPackSizeUnknownError(err);
+        if (packUnknown && onPage.current) {
+          setUnlinkedConfirm(null);
+          setPackSizeConfirm(packUnknown);
+          return;
+        }
+        // Unmapped lines → show the confirm dialog listing what gets skipped
+        const unlinked = getUnlinkedItemsError(err);
+        if (unlinked && onPage.current) {
+          setUnlinkedConfirm(unlinked);
+          return;
+        }
+        // The goods are in, or this window's delivery is out of date: close it, the bill has re-read.
+        if (isSpentKey(err) || isAlreadyReceived(err)) {
           setUnlinkedConfirm(null);
           setPackSizeConfirm(null);
           setIsReceiveOpen(false);
-          setPendingReceiveItems(undefined);
-          const partial = updated?.status === "PARTIAL";
-          toast({
-            title: partial ? "Partial delivery received" : "Bill marked as received",
-            description: bill.purchaseOrder
-              ? // A PO-linked bill is money only — the purchase order moves the stock (guard e).
-                `Recorded on the bill only — stock is moved by purchase order ${bill.purchaseOrder.poNumber}, not by this bill.${
-                  partial ? ` The rest of bill ${bill.billNumber} stays outstanding.` : ""
-                }`
-              : partial
-                ? `Stock updated for what arrived — the rest of bill ${bill.billNumber} stays outstanding.`
-                : `Bill ${bill.billNumber} is now in Received status.`,
-            variant: "success",
-          });
-          // B562: quantity was still received for every line and costed
-          // normally (the weighted-average bump uses the real currentStock,
-          // independent of this) — this only flags that a product's
-          // HISTORICAL cost snapshots weren't recomputed because its stock
-          // ledger has a gap (usually past sales). The copy must not imply
-          // the cost wasn't updated — that reads as an invitation to hand-fix
-          // a value that is already correct.
-          // This receive-time toast says "Ask an admin" (nothing is blocked; the cost history
-          // just needs a look). The revert path's INVENTORY_LEDGER_GAP conflict is different: it
-          // refuses, so its text says to void the bill and enter it again. Neither says "No
-          // action needed" any more — it is one ledger gap, told honestly per surface.
-          const gapsToast = costHistoryGapToast(updated?.gapsDetected, "received");
-          if (gapsToast) toast(gapsToast);
-        },
-        onError: (err: any) => {
-          // B743: lines of a case-sold product with no units per case → an explicit choice.
-          const packUnknown = getPackSizeUnknownError(err);
-          if (packUnknown) {
-            setUnlinkedConfirm(null);
-            setPackSizeConfirm(packUnknown);
-            return;
-          }
-          // Unmapped lines → show the confirm dialog listing what gets skipped
-          const unlinked = getUnlinkedItemsError(err);
-          if (unlinked) {
-            setUnlinkedConfirm(unlinked);
-            return;
-          }
-          toast({
-            title: "Failed to mark received",
-            description: genericToastCopy(err),
-            variant: "error",
-          });
-        },
+        }
+        ownedErrorToast(
+          (o) => receiveErrors.current.push(toast(o)),
+          err,
+          () =>
+            outcomeUnknown(err)
+              ? {
+                  title: `We don't know if the goods on ${bill.billNumber} were received`,
+                  description:
+                    "Press the button again to find out. The same delivery is not counted twice.",
+                  variant: "error",
+                }
+              : {
+                  title: `Failed to mark ${bill.billNumber} received`,
+                  description: genericToastCopy(err),
+                  variant: "error",
+                },
+        );
       },
-    );
+    };
+    receiveBill
+      .mutateAsync({ id: bill.id, acknowledgeUnlinked, acknowledgePackSizeUnknown, items })
+      .then(done.onSuccess, done.onError);
   };
 
   const handleVoid = (reason: string) => {
@@ -1209,7 +1246,7 @@ export default function VendorBillDetailPage() {
           });
         },
         onError: (err) => {
-          if (isSpentPaymentKey(err)) setIsPaymentOpen(false); // the first try is saved: look first
+          if (isSpentKey(err)) setIsPaymentOpen(false); // the first try is saved: look first
           ownedErrorToast(toast, err, () =>
             paymentFailureToast(err, "Check the payments on this bill before you pay again."),
           );

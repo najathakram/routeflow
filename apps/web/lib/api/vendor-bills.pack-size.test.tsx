@@ -28,17 +28,33 @@ describe("B743 — receive payload and the PACK_SIZE_UNKNOWN refusal (REG-B743-w
   it("a plain receive never sends acknowledgePackSizeUnknown", async () => {
     const { result } = renderHook(() => useReceiveVendorBill(), { wrapper: Wrapper });
     await act(() => result.current.mutateAsync({ id: "bill-1", acknowledgeUnlinked: true }));
-    expect(mockedPost).toHaveBeenCalledWith("/vendor-bills/bill-1/receive", {
-      acknowledgeUnlinked: true,
-    });
+    expect(mockedPost).toHaveBeenCalledWith(
+      "/vendor-bills/bill-1/receive",
+      { acknowledgeUnlinked: true },
+      { headers: { "Idempotency-Key": expect.any(String) } },
+    );
   });
 
   it("the explicit loose-pieces choice sends it", async () => {
     const { result } = renderHook(() => useReceiveVendorBill(), { wrapper: Wrapper });
     await act(() => result.current.mutateAsync({ id: "bill-1", acknowledgePackSizeUnknown: true }));
-    expect(mockedPost).toHaveBeenCalledWith("/vendor-bills/bill-1/receive", {
-      acknowledgePackSizeUnknown: true,
-    });
+    expect(mockedPost).toHaveBeenCalledWith(
+      "/vendor-bills/bill-1/receive",
+      { acknowledgePackSizeUnknown: true },
+      { headers: { "Idempotency-Key": expect.any(String) } },
+    );
+  });
+
+  it("a receive pressed again after a lost answer keeps its key; one after a success gets a new one", async () => {
+    mockedPost.mockRejectedValueOnce({ request: {}, message: "Network Error" });
+    const { result } = renderHook(() => useReceiveVendorBill(), { wrapper: Wrapper });
+    const press = () => act(() => result.current.mutateAsync({ id: "bill-1" }).catch(() => {}));
+    await press();
+    await press();
+    await press();
+    const [lost, again, next] = mockedPost.mock.calls.map((c) => c[2].headers["Idempotency-Key"]);
+    expect(again).toBe(lost);
+    expect(next).not.toBe(again);
   });
 
   it("getPackSizeUnknownError recognises only the PACK_SIZE_UNKNOWN 409", () => {

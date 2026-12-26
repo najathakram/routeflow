@@ -1,10 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { isSavedTry, paymentKeys, postWithKey, type CreateKeys, type Keyed } from "../create-key";
+import { isSavedTry, targetKeys, postWithKey, type CreateKeys, type Keyed } from "../create-key";
 import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "../generic-toast-copy";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import type {
   CheckVendorBillDuplicateDto,
   DuplicateVendorBillError,
@@ -447,10 +448,16 @@ export function voidFailureToast(err: unknown): {
   return { title: "Failed to void bill", description, variant: "error" };
 }
 
-export function useReceiveVendorBill() {
+/** W-2018: nothing was left to receive. */
+export const isAlreadyReceived = (err: unknown) =>
+  (err as { response?: { data?: { code?: string } } })?.response?.data?.code ===
+  API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED;
+
+/** `quiet`: the caller tells every failure itself, also after it is left. */
+export function useReceiveVendorBill(quiet = false) {
   const qc = useQueryClient();
   return useMutation<
-    VendorBill & { gapsDetected: VendorBillReceiveGap[] },
+    VendorBill & { gapsDetected: VendorBillReceiveGap[]; replayed?: true },
     Error,
     {
       id: string;
@@ -461,14 +468,19 @@ export function useReceiveVendorBill() {
     }
   >({
     mutationFn: ({ id, acknowledgeUnlinked, acknowledgePackSizeUnknown, items }) =>
-      apiClient
-        .post(`/vendor-bills/${id}/receive`, {
+      postWithKey<VendorBill & { gapsDetected: VendorBillReceiveGap[]; replayed?: true }>(
+        `/vendor-bills/${id}/receive`,
+        {
           ...(acknowledgeUnlinked ? { acknowledgeUnlinked } : {}),
           ...(acknowledgePackSizeUnknown ? { acknowledgePackSizeUnknown } : {}),
           ...(items ? { items } : {}),
-        })
-        .then((r) => r.data),
-    onSuccess: (_, { id }) => {
+        },
+        targetKeys(`receive:${id}`),
+      ),
+    meta: { localErrorToast: quiet }, // the bill page and the scan window word it
+    // W-2018: a lost answer keeps the window as typed, so the same press sends the same delivery; any answer re-reads.
+    onSettled: (_, err, { id }) => {
+      if (err && outcomeUnknown(err)) return;
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
       qc.invalidateQueries({ queryKey: ["inventory"] });
@@ -532,7 +544,7 @@ export function useRecordVendorBillPayment() {
   const qc = useQueryClient();
   return useMutation<Keyed<VendorBill>, Error, RecordVendorBillPaymentDto>({
     mutationFn: ({ id, ...data }) =>
-      postWithKey<VendorBill>(`/vendor-bills/${id}/payments`, data, paymentKeys(`bill:${id}`)),
+      postWithKey<VendorBill>(`/vendor-bills/${id}/payments`, data, targetKeys(`bill:${id}`)),
     meta: { localErrorToast: true }, // the bill page toasts it
     // W-3005: also after a failure, so a lost answer re-reads what was saved.
     onSettled: (_, __, { id }) => {

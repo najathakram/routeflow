@@ -11,21 +11,23 @@ import { CODED_COPY } from "./generic-toast-copy";
 export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
-/** W-3005: one holder per paid bill / supplier for the session, so Cancel -> reopen keeps an unknown key. */
-const paymentHolders = new Map<string, CreateKeys>();
-export const paymentKeys = (target: string): CreateKeys => {
-  const keys = paymentHolders.get(target) ?? newCreateKeys();
-  paymentHolders.set(target, keys);
+/** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
+const targetHolders = new Map<string, CreateKeys>();
+export const targetKeys = (target: string): CreateKeys => {
+  const keys = targetHolders.get(target) ?? newCreateKeys();
+  targetHolders.set(target, keys);
   return keys;
 };
 
-/** A supplier payment's key answers that prove the first try landed: only a new key can record another. */
-const PAYMENT_KEY_SPENT = new Set<string | undefined>([
+/** Payment and receipt key answers that prove the first try landed: only a new key can record another. */
+const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
   API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+  API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
 ]);
-export const isSpentPaymentKey = (err: unknown) =>
-  PAYMENT_KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
+export const isSpentKey = (err: unknown) =>
+  KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
 
 /** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
 export const newKeySet = () => ({
@@ -93,7 +95,7 @@ export async function postWithKey<T>(
     return (sentBefore ? { ...res.data, sentBefore } : res.data) as Keyed<T>;
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
-    const spent = ROW_GONE.has(data?.code) || isSpentPaymentKey(error);
+    const spent = ROW_GONE.has(data?.code) || isSpentKey(error);
     keys.settle(key, spent ? { ok: true } : { ok: false, error });
     throw error;
   }
