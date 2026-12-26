@@ -360,6 +360,25 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect((await savedTwice())[0]).toMatchObject({ qty: 12, boxes: 1, pieces: 0, unitPrice: 24 });
   });
 
+  it("Piece shows 'pcs' and the price of one piece; Box shows neither; a typed price moves it", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText(/search for a product/i).at(-1)!, "Cola");
+    await user.click(await screen.findByRole("button", { name: /^Cola box/ }));
+    const unit = screen.getByRole("combobox", { name: /sell cola box by/i });
+    expect(screen.queryByText(/\/pc$/)).toBeNull();
+    expect(screen.getAllByLabelText("Unit price").at(-1)).toHaveAccessibleDescription("");
+    await user.selectOptions(unit, "Piece");
+    const price = screen.getAllByLabelText("Unit price").at(-1)!;
+    expect(screen.getAllByLabelText("Qty").at(-1)).toHaveAccessibleDescription("pcs");
+    expect(price).toHaveAccessibleDescription("$2.00/pc");
+    await user.clear(price);
+    await user.type(price, "4");
+    expect(price).toHaveAccessibleDescription("$0.33/pc");
+    expect((await savedTwice())[0]).toMatchObject({ qty: 12, boxes: 1, pieces: 0, unitPrice: 4 });
+  });
+
   it.each(["5", "2.5"])("%s typed before the product stays that many each", async (count) => {
     mockDefaultSelling = true;
     renderWithProviders(<EditInvoicePage />);
