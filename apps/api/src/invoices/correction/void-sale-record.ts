@@ -38,6 +38,7 @@ export async function readVoidSaleRecord(
     select: { id: true, status: true, sentAt: true, paidAt: true },
   });
   const order = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
+  // scan-ok: draft-payment-not-void — the record keeps draft payments too, each with its status
   const payments: any[] = await tx.invoicePayment.findMany({
     where: { invoiceId, status: { not: "VOID" } },
     select: {
