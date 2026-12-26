@@ -25,7 +25,6 @@ import {
   ConflictException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
