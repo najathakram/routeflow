@@ -19,6 +19,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { attachLineEditModes } from "../../orders/delivered-line-facts";
 import { ReturnsService } from "../../returns/returns.service";
+import { InvoiceCustomerMove } from "../invoice-customer-move";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
 
@@ -320,8 +321,8 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
       ),
     );
   const TAKEN = { qty: 5, price: 2, count: 5 };
-  const sale = (first: Line = STAMPED, more: Line[] = [TAKEN]) =>
-    seed([first, ...more], { on: false });
+  const sale = (first: Line = STAMPED, more: Line[] = [TAKEN], status?: string) =>
+    seed([first, ...more], { on: false, status });
   /** A draft whose invoice no longer bills line 0 (the line is cancelled, its goods stay booked out). */
   async function takenOff(s: Seeded, off: Change = { 0: null }) {
     await invoiceTo(s, "DRAFT");
@@ -459,6 +460,7 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
         promoFreeUnits: 2,
         taxRate: 0.1,
         baseLabel: "Each",
+        backorderedPieces: 25,
       },
     });
     // No stock row on the second sale, so it gets a new line: the reference.
@@ -482,6 +484,7 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
       rows.push(JSON.parse(JSON.stringify(rest)));
     }
     expect((await linesOf(back)).map((l) => l.id)).toEqual([back.ids[0]]);
+    expect(Number((rows[0] as any).backorderedPieces)).toBe(0); // R6
     expect(rows[0]).toEqual(rows[1]);
   }, 90_000);
 
@@ -503,6 +506,175 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     expect(await figures(s)).toEqual(["PENDING 40/40"]);
     expect(await stockRows(s)).toBe(before);
   }, 120_000);
+
+  /** A return of line 0's product, approved and received back to stock. */
+  async function giveBack(s: Seeded, qty: number) {
+    const returns: any = h.module.get(ReturnsService);
+    const line = (await linesOf(s)).find((l) => l.status !== "CANCELLED");
+    const r: any = await as(s, () =>
+      returns.create(
+        {
+          orderId: s.order.id,
+          reason: "EXCESS_ORDER",
+          items: [
+            {
+              productId: s.products[0],
+              ...(line ? { orderItemId: line.id } : { unit: "PIECES" }),
+              qty,
+              restock: true,
+            },
+          ],
+        },
+        s.principal().sub,
+        "TENANT_ADMIN",
+      ),
+    );
+    await as(s, () => returns.approve(r.id));
+    await as(s, () => returns.receive(r.id, s.principal().sub, { restock: true }));
+  }
+  const BOXED: Line = { qty: 36, price: 2, count: 36, boxes: 3, pack: 12 };
+
+  it.each<[string, "before" | "after", Line, string | undefined, Record<string, number>, number]>([
+    ["R1: return before the take-off", "before", STAMPED, undefined, { qty: 40 }, 60],
+    ["R2: return after the take-off", "after", STAMPED, undefined, { qty: 40 }, 60],
+    ["R3: boxes", "before", BOXED, undefined, { qty: 36, boxes: 3, pieces: 0 }, 64],
+    ["R3: a refused order", "before", STAMPED, "REFUSED", { qty: 40 }, 60],
+  ])(
+    "%s, then added again: booked out again, and it can come back again",
+    async (_name, when, first, status, line, shelf) => {
+      const s = await sale(first, [TAKEN], status);
+      if (when === "before") await giveBack(s, first.qty);
+      await takenOff(s);
+      if (when === "after") await giveBack(s, first.qty);
+      expect(await shelfOf(s)).toBe(100);
+      await addAgain(s, line);
+      expect(await shelfOf(s)).toBe(shelf);
+      await giveBack(s, first.qty);
+      expect(await shelfOf(s)).toBe(100);
+    },
+    90_000,
+  );
+
+  it("R4: a part return leaves master's lines and shelf (a named limit)", async () => {
+    const s = await sale();
+    await takenOff(s);
+    await giveBack(s, 15);
+    await addAgain(s, { qty: 25 });
+    expect({ shelf: await shelfOf(s), lines: await figures(s) }).toEqual({
+      shelf: 50,
+      lines: ["CANCELLED 0/40", "PENDING 25/25"],
+    });
+  }, 90_000);
+
+  const partly = (s: Seeded) =>
+    h.prisma.order.update({ where: { id: s.order.id }, data: { status: "PARTIALLY_DELIVERED" } });
+
+  it("R5: 25 of 40 delivered, partly delivered: master's lines, shelf and left to deliver", async () => {
+    const s = await sale({ ...STAMPED, count: 25 });
+    await partly(s);
+    await takenOff(s);
+    await addAgain(s, { qty: 40 });
+    expect({ shelf: await shelfOf(s), lines: await figures(s) }).toEqual({
+      shelf: 35,
+      lines: ["CANCELLED 0/25", "PENDING 40/0"],
+    });
+  }, 90_000);
+
+  it.each<[string, Record<string, unknown>]>([
+    ["raise", { qty: 45 }],
+    ["cut", { qty: 30 }],
+    ["strike", { action: "DELETE" }],
+    ["re-price", { unitPrice: 3, overrideReason: "agreed" }],
+  ])(
+    "R5: partly delivered when added again, then %s on the order page is accepted",
+    async (_name, edit) => {
+      const s = await sale();
+      await partly(s);
+      await takenOff(s);
+      await addAgain(s, { qty: 40 });
+      const line = (await linesOf(s)).find((l) => l.status !== "CANCELLED")!;
+      await as(s, () =>
+        h.orders.updateOrderItems(
+          s.order.id,
+          { replaceAll: false, items: [{ id: line.id, ...edit }] } as any,
+          s.principal("OPERATOR"),
+        ),
+      );
+    },
+    90_000,
+  );
+
+  it.each([
+    [0.1, 0.3, 99.7],
+    [1.1, 3.3, 96.7],
+  ])(
+    "R7: %s raised to %s, off and on, is booked once",
+    async (sold, raised, shelf) => {
+      const s = await sale({ qty: sold, price: 2, count: sold });
+      await invoiceTo(s, "DRAFT");
+      await save(s, { 0: { qty: raised } });
+      await takenOff(s);
+      await addAgain(s, { qty: raised });
+      expect(await shelfOf(s)).toBeCloseTo(shelf, 3);
+      expect(await figures(s)).toEqual([`PENDING ${raised}/${raised}`]);
+    },
+    90_000,
+  );
+
+  it("boxes stored without a split are sized by the product's pack", async () => {
+    const s = await sale({ qty: 3, price: 24, count: 3, pack: 12 });
+    await takenOff(s);
+    await addAgain(s, { qty: 3, unitPrice: 24 });
+    expect(await shelfOf(s)).toBe(64);
+    expect(await figures(s)).toEqual(["PENDING 3/3"]);
+  }, 90_000);
+
+  it.each([false, true])(
+    "delivered, then moved to another customer back to draft: off and on stays at 60 (setting on %s)",
+    async (on) => {
+      const s = await sale();
+      if (on) h.switchOn.add(s.tenantId);
+      const userId = (
+        await h.prisma.user.create({
+          data: {
+            email: `c2-${s.tenantId}@example.invalid`,
+            username: `c2-${s.tenantId}`,
+            role: "CUSTOMER",
+            tenantId: s.tenantId,
+          },
+        })
+      ).id;
+      const other = await h.prisma.customer.create({
+        data: { userId, businessName: "Acme Two", contactName: "Tester", tenantId: s.tenantId },
+      });
+      const mover = new InvoiceCustomerMove(
+        h.prisma,
+        { syncInvoiceCommissionSafe: jest.fn().mockResolvedValue(undefined) } as never,
+        { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
+        { can: async () => false } as never,
+      );
+      const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      await as(s, () =>
+        mover.move(
+          s.invoice.id,
+          {
+            customerId: other.id,
+            expectedUpdatedAt: inv.updatedAt.toISOString(),
+            reason: "wrong account",
+          } as never,
+          s.principal(),
+        ),
+      );
+      const moved = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      expect(moved.status).toBe("DRAFT");
+      await save(s, { 0: null });
+      expect(await shelfOf(s)).toBe(60);
+      await addAgain(s, { qty: 40 });
+      expect(await shelfOf(s)).toBe(60);
+      expect(await figures(s)).toEqual(["PENDING 40/40"]);
+    },
+    90_000,
+  );
 
   /** Every case the rule leaves alone: master's lines and shelf. */
   it.each<

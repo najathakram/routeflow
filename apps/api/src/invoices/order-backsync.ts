@@ -3,6 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
+import { resetMarkers } from "../orders/backorder-marker-writes";
 import { linePositionAllocator } from "../orders/line-position";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -101,7 +102,7 @@ export async function recomputeOrderFromInvoices(
     return coverage.totals;
   }
 
-  const revive = await takenOffLinesToRevive(db, orderId, order.lineItems as any[], byTarget); // W-3158
+  const revive = await takenOffLinesToRevive(db, order as any, byTarget); // W-3158
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of byTarget) {
@@ -195,6 +196,7 @@ export async function recomputeOrderFromInvoices(
   });
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
   const revived = new Set([...revive.values()].map((l) => l.id as string));
+  await resetMarkers(db, [...revived]); // a new line starts with no backorder mark; the settle then judges it
   if (touched.lines)
     await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId, revived);
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).

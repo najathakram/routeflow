@@ -1,4 +1,4 @@
-import { toPieces } from "@routeflow/pricing"; // discount-source: exempt (order back-sync; reads no mode)
+import { round3, toPieces } from "@routeflow/pricing"; // discount-source: exempt (order back-sync; reads no mode)
 import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import { snapshotKeyOf, type OrderBacksyncAgg } from "./order-backsync-aggregate";
 import { orderLineShape } from "./order-backsync-lines";
@@ -30,21 +30,24 @@ export const revivedLineColumns = (sample: any, position: number) => ({
  * W-3158: a line taken off the draft after its goods left stays CANCELLED with its delivered count, and the stock
  * rows keep those goods booked out. Adding the product again must bring that line back, never book a second line.
  * Returns, per new target of the back-sync, the line to bring back; anything unclear gets none (a new line, as before).
+ * Unclear includes a partly delivered order (the line would be locked on the order page) and any return of the product
+ * on the order, in whatever state: SALE rows do not say what came back.
  * Read under the recompute's order lock, in its transaction.
  */
 export async function takenOffLinesToRevive(
   db: any,
-  orderId: string,
-  orderLines: any[],
+  order: { id: string; status: string; lineItems: any[] },
   byTarget: ReadonlyMap<string, OrderBacksyncAgg>,
 ): Promise<Map<string, any>> {
   const revive = new Map<string, any>();
+  if (order.status === "PARTIALLY_DELIVERED") return revive;
+  const orderId = order.id;
   let booked: Map<string, number> | undefined;
   for (const [key, agg] of byTarget) {
     const productId = agg.productId;
     if (agg.line || !productId) continue;
     if ([...byTarget.values()].filter((a) => a.productId === productId).length !== 1) continue;
-    const mine = orderLines.filter((l) => l.productId === productId);
+    const mine = order.lineItems.filter((l) => l.productId === productId);
     if (mine.length !== 1 || mine[0].status !== "CANCELLED") continue; // no live line, one cancelled
     const line = mine[0];
     const delivered = Number(line.deliveredQty ?? 0);
@@ -53,13 +56,18 @@ export async function takenOffLinesToRevive(
     if ([...agg.packs].some((pack) => pack !== Number(line.unitsPerBox ?? 0))) continue;
     if (snapshotKeyOf(line) !== snapshotKeyOf(agg.sample)) continue;
     if ((await db.deliveryMutation.count({ where: { orderItemId: line.id } })) > 0) continue;
+    // Either link: the order the return is on, or (inline) the order the goods were sold on.
+    const returned = await db.returnItem.count({
+      where: { productId, OR: [{ return: { orderId } }, { sourceOrderId: orderId }] },
+    });
+    if (returned > 0) continue;
     booked ??= await bookedOutByProduct(db, orderId);
     const product = await db.product.findUnique({
       where: { id: productId },
       select: { unitsPerBox: true },
     });
     const left = toPieces(orderLineShape(undefined, agg), delivered, product?.unitsPerBox);
-    if (booked.get(productId) !== left) continue;
+    if (round3(booked.get(productId) ?? 0) !== round3(left)) continue;
     revive.set(key, line);
   }
   return revive;

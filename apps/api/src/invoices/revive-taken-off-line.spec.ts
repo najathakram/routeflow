@@ -12,6 +12,9 @@ describe("takenOffLinesToRevive", () => {
       targets?: number;
       mutations?: number;
       booked?: number;
+      returned?: number;
+      status?: string;
+      pack?: number;
     } = {},
   ) {
     const db = {
@@ -19,21 +22,33 @@ describe("takenOffLinesToRevive", () => {
       stockMovement: {
         findMany: async () => [{ productId: "p", quantity: -(opts.booked ?? 40) }],
       },
-      product: { findUnique: async () => ({ unitsPerBox: null }) },
+      returnItem: { count: async () => opts.returned ?? 0 },
+      product: { findUnique: async () => ({ unitsPerBox: opts.pack ?? null }) },
     };
     const agg = { ...AGG, ...opts.agg };
     const byTarget = new Map(
       Array.from({ length: opts.targets ?? 1 }, (_, i) => [`k${i}`, agg as any]),
     );
     const lines = opts.lines ?? [{ ...LINE, ...opts.line }];
-    return (await takenOffLinesToRevive(db, "o", lines, byTarget)).size;
+    const order = { id: "o", status: opts.status ?? "DELIVERED", lineItems: lines };
+    return (await takenOffLinesToRevive(db, order, byTarget)).size;
   }
 
   it("brings the line back when all hold", async () => {
     expect(await run()).toBe(1);
   });
 
+  it("sizes a line stored without a split by the product's live pack", async () => {
+    expect(await run({ line: { deliveredQty: 3 }, booked: 36, pack: 12 })).toBe(1);
+  });
+
+  it("compares booked and delivered rounded", async () => {
+    expect(await run({ line: { deliveredQty: 0.3 }, booked: 0.1 + 0.2 })).toBe(1);
+  });
+
   it.each([
+    ["the order is partly delivered", { status: "PARTIALLY_DELIVERED" }],
+    ["the product has a return on the order", { returned: 1 }],
     ["the only line of the product is live", { line: { status: "PENDING" } }],
     ["two cancelled lines", { lines: [LINE, { ...LINE, id: "l2" }] }],
     ["two new targets", { targets: 2 }],
