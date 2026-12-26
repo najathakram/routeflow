@@ -62,6 +62,21 @@ export function fmtCalendarDate(d?: string | null): string {
 }
 
 /**
+ * A payment's day on a buyer portal page ("30 Nov 2026"): the server's `day` (the business's, W-3064), read as a plain
+ * date; without it (an older API during a deploy) the moment on this computer. "N/A" with neither.
+ */
+export function fmtPaymentDay(day: string | undefined, moment: string | null): string {
+  const value = day ?? moment;
+  if (!value) return "N/A";
+  return new Date(value).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    ...(day ? { timeZone: "UTC" } : {}),
+  });
+}
+
+/**
  * A stock movement's `effectiveAt` is either a day somebody chose (stored at exactly 00:00:00.000Z) or the
  * real moment it happened. Same rule as the API's `collectedDayOf`: exact UTC midnight is a day, the rest a moment.
  * Returns "UTC" for a chosen day, else undefined (the viewer's zone), for `timeZone:` in a caller's own format.

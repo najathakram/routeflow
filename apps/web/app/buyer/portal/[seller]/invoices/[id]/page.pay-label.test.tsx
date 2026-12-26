@@ -92,3 +92,26 @@ describe("buyer invoice detail — pay button label (UX guide B3)", () => {
     expect(push).toHaveBeenCalledWith(expect.stringContaining("amount=60.00"));
   });
 });
+
+describe("buyer invoice detail: a payment's date is the business's day (W-3064)", () => {
+  const paidAt = "2026-12-15T12:00:00.000Z";
+  const show = (day?: string) => {
+    const payment = { id: "p1", amount: 10, method: "CASH", status: "PAID", paidAt, day };
+    mockUseBuyerInvoice.mockReturnValue({
+      data: makeInvoice({ payments: [payment] }),
+      isLoading: false,
+      isError: false,
+    });
+    renderWithProviders(<Page />);
+  };
+
+  it("prints the sent day, not the moment read on this computer", () => {
+    show("2026-11-30");
+    expect(screen.getByText("30 Nov 2026")).toBeInTheDocument();
+  });
+
+  it("with no day (an older API) formats the moment as before", () => {
+    show();
+    expect(screen.getByText("15 Dec 2026")).toBeInTheDocument();
+  });
+});

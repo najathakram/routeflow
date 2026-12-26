@@ -71,6 +71,7 @@ async function boot(row: ReturnType<typeof invoice>) {
       {
         provide: PrismaService,
         useValue: {
+          getTenantId: () => null, // W-3064: the detail reads the zone; none here = UTC
           forTenant: () => ({
             invoice: { update, findMany: async () => [] },
             auditLog: { findMany: async () => [] },

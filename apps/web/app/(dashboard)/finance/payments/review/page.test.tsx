@@ -82,13 +82,16 @@ const PAGES: Record<string, PaymentReviewRow[]> = {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockImplementation((_url: string, cfg: { params: { category: string } }) =>
+  mockGet.mockImplementation((url: string, cfg: { params: { category: string } }) =>
     Promise.resolve({
-      data: {
-        category: cfg.params.category,
-        rows: PAGES[cfg.params.category] ?? [],
-        hasMore,
-      },
+      data:
+        url === "/settings"
+          ? { timezone: "America/Chicago" }
+          : {
+              category: cfg.params.category,
+              rows: PAGES[cfg.params.category] ?? [],
+              hasMore,
+            },
     }),
   );
 });
@@ -136,6 +139,16 @@ describe("Review payments page (W-1491 P1b)", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     const main = screen.getByRole("tabpanel");
     expect(within(main).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("W-3064: a row names the business's day, a typed day as typed", async () => {
+    PAGES.UNAPPLIED = [
+      row({ date: "2026-12-05T00:00:00.000Z" }),
+      row({ id: "adv-2", date: "2026-12-01T02:00:00.000Z" }), // 8 PM on Nov 30 in Chicago
+    ];
+    renderWithProviders(<ReviewPaymentsPage />);
+    expect(await screen.findByText(/Dec 5, 2026/)).toBeTruthy();
+    expect(await screen.findByText(/Nov 30, 2026/)).toBeTruthy();
   });
 
   it("a key shared by no other row on screen is not shown as a group", async () => {

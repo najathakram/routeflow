@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { keptDraftInvoiceId, keptOrderId } from "../kept-draft-invoice";
 import { isDefinitiveSaleRefusal } from "@routeflow/types/sale-attempt";
 import type {
@@ -235,6 +236,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   pieces?: number | null;
   /** Sale-time box-size snapshot. Box math must use THIS, not the live product. */
   unitsPerBox?: number | null;
+  /** W-3008, staff reads: the size a plain line was sold in (1 = singly) when its product's pack changed since; else absent. */
+  ownPack?: number;
   /** units_v1: set when this line sells by a named unit (Case, Pallet, Piece…) — `boxes` is then
    *  the COUNT of that unit (never a physical box) and `qty` the base-piece total. Null = the pack. */
   unitLabel?: string | null;
@@ -574,6 +577,10 @@ export function useUpdateOrderStatus(options?: LocalErrorToastOption) {
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["orders"] });
       qc.invalidateQueries({ queryKey: ["orders", id] });
+    },
+    // W-2934: the status DID save when only the invoice is missing: show it.
+    onError: (err) => {
+      if (savedWithoutInvoice(err)) void qc.invalidateQueries({ queryKey: ["orders"] });
     },
   });
 }

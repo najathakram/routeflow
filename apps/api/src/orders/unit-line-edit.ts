@@ -41,7 +41,7 @@ import {
 } from "./delivered-line-edit-mode";
 import { linesPriceAtCustomerTier } from "./driver-line-price";
 import { orderTotalsOf } from "./order-totals";
-import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 
 /**
@@ -562,7 +562,8 @@ export function unitLineData(
 
 export async function updateUnitLine(ctx: UnitWriteContext, ...args: DropCtx) {
   const data = unitLineData(ctx, ...args);
-  await writeLineUpdate(ctx.tx, ctx.orderId, args[0], data); // #2577: { id, orderId }, never bare
+  // #2577: { id, orderId }, never bare; args[4] = isSubstitute
+  await writeLineUpdate(ctx.tx, ctx.orderId, args[0], data, args[4]);
 }
 
 type DropCtx = Parameters<typeof unitLineData> extends [unknown, ...infer R] ? R : never;
@@ -571,6 +572,7 @@ type DropCtx = Parameters<typeof unitLineData> extends [unknown, ...infer R] ? R
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
  * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
  * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
+ * W-3068: nor does a wrong tax the save puts right (`creditTotalOf`).
  */
 export async function totalWithoutKeptPieces(
   tx: unknown,
@@ -598,10 +600,11 @@ export async function totalWithoutKeptPieces(
       subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
     };
   });
-  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
+  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true, held);
   const discountBase = discountModeOf(order);
   const discount = Number(order.discountAmount ?? 0);
-  return Math.max(0, orderTotalsOf(whole, { ...o, discount, discountBase }).total);
+  const { total } = orderTotalsOf(whole, { ...o, discount, discountBase });
+  return creditTotalOf(tx, whole, Math.max(0, total)); // W-3068
 }
 
 /**

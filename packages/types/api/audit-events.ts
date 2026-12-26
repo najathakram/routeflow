@@ -57,6 +57,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "stock-count",
   "route-stop",
   "Customer",
+  "SalesAgent",
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
 
@@ -226,6 +227,11 @@ export const AUDIT_EVENT_REGISTRY = {
     ["user.unlocked", "none", "Account unlocked"],
     ["user.password-reset", "none", "Password reset"],
   ]),
+  // W-3037: a same-day agent or percentage change. Never on "Customer": its History is open without commission access.
+  ...area("PEOPLE", "SalesAgent", TENANT_ADMIN, [
+    ["sales-agent.customer-moved", "none", "Sales agent changed"],
+    ["sales-agent.rate-changed", "none", "Commission rate changed"],
+  ]),
   ...area("SETTINGS", "SystemConfig", TENANT_ADMIN, [
     ["settings.changed", "none", "Setting changed"],
     ["tenant.financial-data-cleared", "none", "Financial data cleared", { entityType: "tenant" }],
@@ -352,6 +358,10 @@ export type AuditHistoryEntry = {
   legacy: boolean;
   /** W-1949: only on an `invoice.customer-changed` row. Names come from the customers' rows; null when one cannot be read. */
   customerMove?: AuditCustomerMove;
+  /** W-3020: Activity only, what the line is about, names read live. `id` is "" for a gone record (no page to open). */
+  subjects?: { type: string; id: string; name: string }[];
+  /** W-3020: per type, how many more records the line stores than `subjects` names (at most 3 of a type). */
+  moreSubjects?: Record<string, number>;
 };
 
 /** W-1949: what an invoice's History shows of a customer move. `paidByName` is the customer who paid, else null (no answer asked). */

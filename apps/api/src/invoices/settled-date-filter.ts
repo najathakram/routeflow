@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { collectedInPeriod, type TenantPeriod } from "../common/calendar-date";
 
 /**
  * Post-dated check payments — collected-basis window on InvoicePayment (M2):
@@ -25,6 +26,16 @@ export interface DateRange {
 export function settledDateFilter(range: DateRange): Prisma.InvoicePaymentWhereInput {
   return {
     OR: [{ settledAt: { ...range } }, { settledAt: null, paidAt: { ...range } }],
+  };
+}
+
+/** W-3064: the same settledAt-else-paidAt basis, on the business's own days (a report period, never a rolling window). */
+export function settledInPeriodFilter(p: TenantPeriod): Prisma.InvoicePaymentWhereInput {
+  return {
+    OR: [
+      ...collectedInPeriod("settledAt", p),
+      { settledAt: null, OR: collectedInPeriod("paidAt", p) },
+    ],
   };
 }
 

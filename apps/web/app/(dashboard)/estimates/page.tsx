@@ -9,6 +9,7 @@ import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { estimateRevisionTag } from "@routeflow/types";
 import { useEstimates, type Estimate } from "@/lib/api/estimates";
+import { useIsoDate } from "@/lib/day-label";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { CreateEstimateModal } from "./EstimateFormModal";
@@ -71,6 +72,7 @@ const STATUS_OPTIONS = [
 
 export default function EstimatesPage() {
   const router = useRouter();
+  const isoDate = useIsoDate();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
     setTitle("Estimates");
@@ -329,7 +331,7 @@ export default function EstimatesPage() {
                       {est.customer?.businessName ?? "—"}
                     </td>
                     <td className="px-4 py-3 text-navy">
-                      {fmtCalendarDate(est.issueDate ?? est.createdAt)}
+                      {isoDate(est.issueDate ?? est.createdAt)}
                     </td>
                     <td className="px-4 py-3 text-navy">
                       {fmtCalendarDate((est as any).expiresAt ?? (est as any).expiryDate)}

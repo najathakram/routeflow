@@ -48,6 +48,7 @@ import { apiClient } from "@/lib/api-client";
 import { useTierLabels } from "@/lib/api/tier-labels";
 import { tierLabel } from "@/lib/tier-label";
 import { fmt } from "@/lib/formatting";
+import { tenantDateOf, useTenantTimeZone } from "@/lib/tenant-timezone";
 import type { PriceType } from "@routeflow/types";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
@@ -260,6 +261,7 @@ export function CreateEstimateModal({
     return productGroups.rows.slice(0, 10);
   }, [productGroups, debouncedProductSearch]);
 
+  const zone = useTenantTimeZone();
   // Reset on open: blank for a new estimate, the draft as stored for an edit.
   React.useEffect(() => {
     if (isOpen) {
@@ -275,7 +277,7 @@ export function CreateEstimateModal({
           contactName: estimate.customer?.contactName,
         });
         setLineItems(estimate.items.map(heldLine));
-        const issued = (estimate.issueDate ?? estimate.createdAt ?? "").slice(0, 10);
+        const issued = estimate.issueDate?.slice(0, 10) ?? tenantDateOf(estimate.createdAt, zone);
         setIssueDate(issued || defaultIssueDate());
         setExpiryDate((estimate.expiresAt ?? "").slice(0, 10));
         setNotes(estimate.notes ?? "");

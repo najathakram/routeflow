@@ -29,6 +29,7 @@ import {
 } from "../../returns/_components/UndoReturnSheet";
 import { creditNoteErrorCopy } from "@/lib/credit-note-error-copy";
 import { useInvoices } from "@/lib/api/invoices";
+import { useIsoDate } from "@/lib/day-label";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
@@ -180,6 +181,7 @@ export default function CreditNoteDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  const isoDate = useIsoDate();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
@@ -405,7 +407,7 @@ export default function CreditNoteDetailPage() {
                 </p>
                 <p className="text-sm text-navy/70">
                   <span className="font-medium text-navy">Issue Date:</span>{" "}
-                  {fmtCalendarDate(cn.issueDate ?? cn.createdAt)}
+                  {isoDate(cn.issueDate ?? cn.createdAt)}
                 </p>
                 {cn.invoiceId && (
                   <p className="mt-1 text-sm text-navy/70">
@@ -491,7 +493,7 @@ export default function CreditNoteDetailPage() {
               </div>
               <div className="flex justify-between">
                 <dt className="text-navy/70">Issue Date</dt>
-                <dd className="text-navy">{fmtCalendarDate(cn.issueDate ?? cn.createdAt)}</dd>
+                <dd className="text-navy">{isoDate(cn.issueDate ?? cn.createdAt)}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-navy/70">Expires</dt>

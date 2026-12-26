@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { createTestQueryClient, renderWithProviders, screen, within } from "@/test-utils/render";
 import type { Estimate } from "@/lib/api/estimates";
 import { CreateEstimateModal } from "./EstimateFormModal";
 
@@ -169,6 +169,20 @@ describe("estimate form: edit a draft", () => {
       { id: "item-1", productId: "prod-1", description: "Widget", qty: 2, unitPrice: 30 },
     ]);
     expect(onSuccess).toHaveBeenCalledWith("est-1");
+  });
+
+  it("no date of its own: opens on the business's day it was made, and a save keeps that day (W-3064)", async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(["settings"], { timezone: "America/Chicago" });
+    const estimate = { ...DRAFT, issueDate: null, createdAt: "2026-08-11T01:00:00.000Z" }; // 8 PM on the 10th
+    renderWithProviders(
+      <CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={jest.fn()} estimate={estimate} />,
+      { queryClient },
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByDisplayValue("2026-08-10")).toBeInTheDocument();
+    await submit(dialog, "Save changes");
+    expect(mockUpdate.mock.calls[0][0].dto.issueDate).toBe("2026-08-10");
   });
 
   it("without price rights: no price box, and the held typed price is re-sent unchanged", async () => {

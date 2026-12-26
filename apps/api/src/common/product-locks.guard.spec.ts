@@ -350,6 +350,7 @@ describe("W-2949: every caller of the stock lock is classified by strength", () 
     // FOR UPDATE: counts or reads what points at the product, or deletes it
     "products/product-delete-classify.ts": { update: 1 }, // product delete (single and bulk)
     "products/pack-intro-apply.ts": { update: 1 }, // open order lines in their own unit, stock lots
+    "products/pack-history.ts": { update: 1 }, // the newest order line at a pack change
     "products/product-price-write.service.ts": { update: 1 }, // unit and customer price rows
     "inventory/b562-repair/d2-repair.ts": { update: 1 }, // plan re-derived from order lines and ledger
     "inventory/unit-repair/unit-repair.ts": { update: 2 }, // apply and reverse re-read the ledger

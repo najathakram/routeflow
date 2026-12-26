@@ -1,3 +1,4 @@
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
@@ -17,6 +18,7 @@ import {
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
 import { statusFromPayments } from "../invoices/invoice-status";
+import { localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
@@ -224,7 +226,8 @@ export class CreditNotesService {
     });
     const totalExisting = roundMoney(ownNotes.reduce((sum, n) => sum + Number(n.amount), 0));
     const invoiceTotal = Number(invoice.total);
-    if (totalExisting + dto.amount > invoiceTotal + 0.001) {
+    // A return's refund over several invoices is one memo: the order-wide checks below hold it, not this one invoice.
+    if (!opts.pooledRefund && totalExisting + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
         `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
@@ -342,6 +345,7 @@ export class CreditNotesService {
     // B960: with the order pool active (2+ creditable invoices) the pool is the ONE source for itemless refund lumps (it attributes
     // each across the COMBINED lines); the per-invoice legacy term would attribute the same lump to THIS invoice's lines and
     // refuse what the pool allows. The line's own credit note items and inline returns still bind per line.
+    await billedAtSoldSize(db, invoice.items ?? []);
     const lineCredits = await loadLineCredits(
       db,
       dto.invoiceId,
@@ -942,11 +946,8 @@ export class CreditNotesService {
     const where: any = {};
     if (customerId) where.customerId = customerId;
     if (status) where.status = status;
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom);
-      if (dateTo) where.createdAt.lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    if (dateFrom || dateTo)
+      where.createdAt = localInstantRange(dateFrom, dateTo, await tenantTimeZone(this.prisma));
     if (search) {
       where.OR = [
         { creditNoteNumber: { contains: search, mode: "insensitive" } },

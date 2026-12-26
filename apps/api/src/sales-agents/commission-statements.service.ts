@@ -15,6 +15,7 @@ import {
 } from "./commission-statements.controller";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { paidInstantOf } from "../common/paid-instant";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { lockCommissionStatement } from "./commission-statement-locks";
 import { resolveSystemExpenseCategoryInTx } from "../bookkeeping/system-expense-category";
 
@@ -374,7 +375,7 @@ export class CommissionStatementsService {
       // SA-943: the payout row's paidAt is an INSTANT (tenant-local day, today = now); Expense.date is a CALENDAR column
       // and keeps its date-only value exactly as before (never through the paid-instant helper).
       const paidAt = paidInstantOf(dto.paidAt, tz);
-      const expenseDate = dto.paidAt ? new Date(dto.paidAt) : new Date();
+      const expenseDate = dto.paidAt ? new Date(dto.paidAt) : startOfCalendarDay(new Date(), tz);
       const expense = await tx.expense.create({
         data: {
           categoryId: category.id,

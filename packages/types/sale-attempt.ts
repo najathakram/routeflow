@@ -1,4 +1,9 @@
 import { API_ERROR_CODES } from "./api/error-codes";
+import {
+  type SavedWithoutInvoice,
+  savedWithoutInvoice,
+  savedWithoutInvoiceSentence,
+} from "./api/saved-without-invoice";
 
 /**
  * Row 485: the ONE retry rule for a sale ring (web counter + New sale, mobile New sale). A sale call
@@ -210,6 +215,8 @@ export async function withAttemptKey<T>(
 export interface UnknownSale {
   invoiceId: string | null;
   orderId: string | null;
+  /** W-2934: the answer proved the order is saved and its invoice missing. */
+  missing?: SavedWithoutInvoice;
 }
 
 /** Where "open it" goes for an unknown sale: the invoice, else the order, else the recent-orders list. */
@@ -247,6 +254,7 @@ export const SALE_RECOVERY_COPY = {
 
 /** The full body line, its closing clause matching the one action offered (invoice, order, or recent orders). */
 export function saleRecoveryBody(unknown: UnknownSale): string {
+  if (unknown.missing) return savedWithoutInvoiceSentence(unknown.missing, true);
   const r = saleRecovery(unknown);
   const end =
     r.kind === "invoice"
@@ -287,7 +295,12 @@ export function createSaleKeyHolder(mint: () => string = mintSaleKey) {
         return;
       }
       const data = (outcome.error as ApiErrorLike)?.response?.data;
-      unknown = { invoiceId: idOrNull(data?.invoiceId), orderId: idOrNull(data?.orderId) };
+      const missing = savedWithoutInvoice(outcome.error);
+      unknown = {
+        invoiceId: idOrNull(data?.invoiceId),
+        orderId: idOrNull(data?.orderId),
+        ...(missing && { missing }),
+      };
     },
     unknown(): UnknownSale | null {
       return unknown;

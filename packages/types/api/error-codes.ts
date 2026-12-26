@@ -1239,7 +1239,7 @@ export const API_ERROR_CODES = {
   PICKUP_KEY_CONFLICT: "PICKUP_KEY_CONFLICT",
   PICKUP_INVOICE_MISSING: "PICKUP_INVOICE_MISSING",
   /**
-   * SA-727 (counter refund). POST /returns/inline/:id/refund: the return was already resolved (store credit, or a refund
+   * SA-727 (counter refund); W-3008: POST /returns/:id/refund too (cancelled or gone as well). POST /returns/inline/:id/refund: the return was already resolved (store credit, or a refund
    * with a different tender or amount). 409. A same-tender, same-amount replay is a 200 with the stored result instead.
    */
   RETURN_ALREADY_RESOLVED: "RETURN_ALREADY_RESOLVED",

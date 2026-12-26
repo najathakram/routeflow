@@ -166,3 +166,30 @@ it("Total quantity reads a bare line of a boxed product as boxes", async () => {
   const dt = await screen.findByText("Total quantity");
   expect(dt.parentElement!.textContent).toBe("Total quantity2 boxes");
 });
+
+it("W-3008: Total quantity reads a plain line in the size it was sold in, like its own row", async () => {
+  const line = (id: string, qty: number, unitsPerBox: number | null, ownPack: number) => ({
+    id,
+    productId: id,
+    product: { id, name: `Acme ${id}`, unit: "each", unitsPerBox },
+    qty,
+    ownPack,
+    unitPrice: 12,
+    subtotal: qty * 12,
+    status: "CONFIRMED",
+  });
+  // 4 singles of what is now a 24-pack; 2 packs of 24 of what is now sold singly
+  const lineItems = [line("p1", 4, 24, 1), line("p2", 2, null, 24)];
+  get.mockImplementation((url: string) => {
+    if (url === "/orders/o1") return Promise.resolve({ data: { ...order, lineItems } });
+    if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
+    return Promise.resolve({ data: [] });
+  });
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  const dt = await screen.findByText("Total quantity");
+  expect(dt.parentElement!.textContent).toBe("Total quantity2 boxes · 4 pcs");
+});

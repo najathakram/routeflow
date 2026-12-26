@@ -326,6 +326,23 @@ describe("SA-1078 account statement (PR-1)", () => {
       expect(res.credits.map((c) => c.date)).toEqual(["2026-10-30", "2026-10-30"]);
     });
 
+    it.each([
+      ["America/Chicago", "2026-12-01T02:00:00.000Z", "2026-11-30"],
+      ["America/Chicago", "2026-11-30T00:00:00.000Z", "2026-11-30"],
+      ["Australia/Sydney", "2026-11-30T14:00:00.000Z", "2026-12-01"],
+      [null, "2026-12-01T02:00:00.000Z", "2026-12-01"],
+    ])("W-3064: zone %s, %s reads %s for a payment and its credit", async (zone, at, expected) => {
+      jest.setSystemTime(new Date("2026-12-05T15:00:00.000Z"));
+      arrange({
+        zone,
+        payments: [payRow(at)],
+        advances: [{ id: "ad1", balance: 5, reference: null, receivedAt: new Date(at) }],
+      });
+      const res = await read();
+      expect(res.recentPayments[0].date).toBe(expected);
+      expect(res.credits.map((c) => c.date)).toEqual([expected]);
+    });
+
     it("S23: an advance’s staff notes never reach the statement, on either view; a credit note keeps its reason", async () => {
       arrange({
         credits: [

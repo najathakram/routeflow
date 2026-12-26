@@ -46,6 +46,7 @@ import { PlatformConfigService } from "../platform-admin/platform-config.service
 import { AI_TASKS, type AiTask } from "../platform-admin/ai-models";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { dateWhereMatches } from "../common/testing/date-where-match";
 import {
   customersFromFindMany,
   isReceivablesStatement,
@@ -1337,8 +1338,14 @@ describe("BookkeepingService", () => {
       if (cond && typeof cond === "object") {
         if (cond.gte !== undefined && !(value && value >= cond.gte)) return false;
         if (cond.lte !== undefined && !(value && value <= cond.lte)) return false;
-        // B421: RECEIVED_METHOD_FILTER is `{ not: "CREDIT_NOTE" }`.
-        if (cond.not !== undefined && value === cond.not) return false;
+        if (cond.lt !== undefined && !(value && value < cond.lt)) return false;
+        if (cond.equals !== undefined && +value !== +cond.equals) return false;
+        // B421: RECEIVED_METHOD_FILTER is `{ not: "CREDIT_NOTE" }`; `+` compares the day filter's Date by value.
+        if (
+          cond.not !== undefined &&
+          (cond.not instanceof Date ? +value === +cond.not : value === cond.not)
+        )
+          return false;
         return true;
       }
       return value === cond;
@@ -1552,13 +1559,6 @@ describe("BookkeepingService", () => {
       if (cond.in !== undefined) return (cond.in as string[]).includes(value);
       return true;
     };
-    const matchesCreatedAt = (value: Date, cond: any): boolean => {
-      if (cond === undefined) return true;
-      if (cond.gte !== undefined && value < cond.gte) return false;
-      if (cond.lte !== undefined && value > cond.lte) return false;
-      if (cond.lt !== undefined && value >= cond.lt) return false;
-      return true;
-    };
     // check-payments PR-2b (M2): the service now filters receipts through
     // `settledDateFilter` — `where: { OR: [{settledAt: <range>}, {settledAt:
     // null, paidAt: <range>}] }` — instead of a bare `where.createdAt` range.
@@ -1569,29 +1569,11 @@ describe("BookkeepingService", () => {
       payment: { paidAt: Date; settledAt?: Date | null },
       where: any,
     ): boolean => {
-      const cond = where?.OR;
-      if (cond !== undefined) {
-        return (cond as any[]).some((branch) => {
-          if (branch.settledAt === null) {
-            return payment.settledAt == null && matchesCreatedAt(payment.paidAt, branch.paidAt);
-          }
-          return payment.settledAt != null && matchesCreatedAt(payment.settledAt, branch.settledAt);
-        });
-      }
-      // Fallback for a reader that still filters on a plain paidAt/createdAt
-      // range instead of settledDateFilter's OR shape.
-      if (where?.paidAt !== undefined) return matchesCreatedAt(payment.paidAt, where.paidAt);
-      if (where?.createdAt !== undefined) {
-        return matchesCreatedAt((payment as any).createdAt ?? payment.paidAt, where.createdAt);
-      }
-      // Opus review of check-payments PR-2b: neither shape present — the
-      // query under test dropped its date filter entirely. Silently
-      // matching every row would hide that regression whenever every
-      // fixture row happens to share one date; fail loudly instead.
-      throw new Error(
-        "matchesSettledDate: where clause has neither `OR` (settledDateFilter) nor a plain " +
-          "paidAt/createdAt range — the query under test appears to have dropped its date filter",
-      );
+      // Opus review of check-payments PR-2b: no date filter at all must fail
+      // loudly; silently matching every row would hide that regression.
+      if (where?.OR === undefined)
+        throw new Error("matchesSettledDate: the query under test dropped its date filter");
+      return dateWhereMatches({ ...payment, settledAt: payment.settledAt ?? null }, where);
     };
     // Simulates the real DB: sums FAKE_PAYMENTS honoring whatever `where` the
     // service actually passes, so the assertion pins the resulting NUMBER —
@@ -1764,7 +1746,7 @@ describe("BookkeepingService", () => {
       expect(dashboard.totalCollected).toBe(200);
     });
 
-    it("REG-M2-cap: getFinanceDashboard's current-month bucket window is capped at now, not the month's last instant (Opus review of PR-2b)", async () => {
+    it("REG-M2-cap: getFinanceDashboard's current-month bucket window ends with today, not on the month's last day (Opus review of PR-2b; W-3064)", async () => {
       const calls: any[] = [];
       prisma.invoicePayment.aggregate.mockImplementation(async (args: any) => {
         calls.push(args);
@@ -1782,15 +1764,13 @@ describe("BookkeepingService", () => {
         (c) => c.where?.OR?.[0]?.settledAt?.gte?.getTime() === startOfThisMonth.getTime(),
       );
       expect(thisMonthCall).toBeDefined();
-      const upperBound: Date = thisMonthCall.where.OR[0].settledAt.lte;
-      expect(upperBound.getTime()).toBeLessThanOrEqual(nowInTest.getTime()); // SA-1057 F-5: capped at now, as on master
-      // The uncapped month-end instant is always later than `now` (unless the
-      // test happens to run in the month's final millisecond) — proves the
-      // cap actually did something, not just that `lte` exists.
-      const rawMonthEnd = new Date(
-        Date.UTC(nowInTest.getUTCFullYear(), nowInTest.getUTCMonth() + 1, 1) - 1,
+      // W-3064: the window ends with today (was: capped at `now`), never on the month's last day
+      const startOfTomorrow = Date.UTC(
+        nowInTest.getUTCFullYear(),
+        nowInTest.getUTCMonth(),
+        nowInTest.getUTCDate() + 1,
       );
-      expect(upperBound.getTime()).not.toBe(rawMonthEnd.getTime());
+      expect(thisMonthCall.where.OR[0].settledAt.lt.getTime()).toBe(startOfTomorrow);
     });
 
     // ── the sibling endpoints in this same file ──────────────────────────────
@@ -1877,8 +1857,6 @@ describe("BookkeepingService", () => {
   describe("getCashFlow — supplier cash out (SA-814n)", () => {
     const FROM = "2026-01-01";
     const TO = "2026-03-31";
-    const inWindow = (d: Date, w: any) =>
-      !w || ((w.gte === undefined || d >= w.gte) && (w.lte === undefined || d <= w.lte));
     const notMethod = (method: string, cond: any) => cond?.not === undefined || method !== cond.not;
 
     const billPay = (over: Record<string, any>) => ({
@@ -1899,14 +1877,10 @@ describe("BookkeepingService", () => {
     /** The mock does not evaluate `where`: apply the service's own window + method filter. */
     const stub = (payments: any[], credits: any[]) => {
       prisma.billPayment.findMany.mockImplementation(async ({ where }: any) =>
-        payments.filter(
-          (p) => inWindow(p.paidAt, where.paidAt) && notMethod(p.method, where.method),
-        ),
+        payments.filter((p) => dateWhereMatches(p, where) && notMethod(p.method, where.method)),
       );
       (prisma.supplierCredit as any).findMany.mockImplementation(async ({ where }: any) =>
-        credits.filter(
-          (c) => inWindow(c.receivedAt, where.receivedAt) && notMethod(c.method, where.method),
-        ),
+        credits.filter((c) => dateWhereMatches(c, where) && notMethod(c.method, where.method)),
       );
     };
 
@@ -2780,9 +2754,17 @@ describe("BookkeepingService", () => {
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
     });
 
-    it("getReceivableSummary: the credit-note read filters on the tenant-local instants", async () => {
+    it("getReceivableSummary: credit notes and payments filter on the tenant-local instants", async () => {
       await service.getReceivableSummary("2026-10-01", "2026-10-31");
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
+      expect(prisma.invoicePayment.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
+    });
+
+    it("getEstimateDetails: estimates filter on the tenant-local instants (W-3064)", async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      (prisma.forTenant() as any).estimate = { findMany };
+      await service.getEstimateDetails("2026-10-01", "2026-10-31");
+      expect(findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
     });
 
     it("a null zone keeps UTC days (the same window as today)", async () => {
@@ -2795,11 +2777,9 @@ describe("BookkeepingService", () => {
     });
   });
 
-  // SA-1057 F-4 / SA-906 MUST 3: RECEIPTS (collected money) keep master's bounds: UTC days, `now` as the cap, whatever the tenant's
-  // zone. The head moved them to the tenant's today, which hid an evening payment (west of UTC) or today's morning payment (east)
-  // until local midnight. SA-943 PR-B moves receipts to the tenant's zone; until then these rows pin master.
-  describe("SA-1057 F-4: receipts keep master's bounds at every site (R13)", () => {
-    const settledOf = (where: any) => where.OR[0].settledAt as { gte: Date; lte: Date };
+  // W-3064 (replaces the SA-1057 F-4 pins of master's UTC receipts window): money received and paid out is windowed on the
+  // business's own day. Rows are filtered by the `where` the service sends, so these pin figures, not query shapes.
+  describe("W-3064: receipts and cash out fall on the business's day", () => {
     const setNow = (iso: string, zone: string | null) => {
       jest.useFakeTimers({
         now: new Date(iso),
@@ -2809,87 +2789,119 @@ describe("BookkeepingService", () => {
     };
     afterEach(() => jest.useRealTimers());
 
-    it("R13a: Chicago, a manual payment dated 2026-10-01 (stored 00:00Z) stays in October's cash flow", async () => {
-      setNow("2026-11-05T15:00:00.000Z", "America/Chicago");
-      await service.getCashFlow("2026-10-01", "2026-10-31");
-      expect(settledOf(prisma.invoicePayment.findMany.mock.calls[0][0].where)).toEqual({
-        gte: new Date("2026-10-01T00:00:00.000Z"),
-        lte: new Date("2026-10-31T23:59:59.999Z"),
+    const paid = (amount: number, paidAt: string) => ({
+      id: `p-${amount}`,
+      amount,
+      status: "PAID",
+      method: "CASH",
+      paidAt: new Date(paidAt),
+      settledAt: null,
+      invoiceId: "inv-1",
+      invoice: { invoiceNumber: "INV-1", customer: { businessName: "Acme" } },
+    });
+    const serve = (rows: any[]) => {
+      const hit = (where: any) => rows.filter((r) => dateWhereMatches(r, where));
+      prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) => hit(where));
+      prisma.invoicePayment.aggregate.mockImplementation(async ({ where }: any) => ({
+        _sum: { amount: hit(where).reduce((s, r) => s + r.amount, 0) },
+      }));
+    };
+
+    // Chicago, Fri 30 Oct 2026 8 PM CDT = 31 Oct 01:00Z
+    const EVENING = "2026-10-31T01:00:00.000Z";
+    const CHICAGO_ROWS = [
+      paid(1, "2026-10-30T00:00:00.000Z"), // typed "30 Oct" before SA-943
+      paid(2, "2026-10-30T13:00:00.000Z"), // 8 AM
+      paid(4, EVENING), // 8 PM, the next UTC day
+      paid(8, "2026-10-30T03:00:00.000Z"), // 29 Oct 10 PM
+    ];
+
+    it("Today at 8 PM holds the whole day's takings, and the bars' current month is this month", async () => {
+      setNow(EVENING, "America/Chicago");
+      serve([...CHICAGO_ROWS, paid(16, "2026-11-01T00:00:00.000Z")]); // typed 1 Nov: a month not begun
+      const { summaryTable, monthlySales } = await service.getFinanceDashboard();
+      expect(summaryTable.today.receipts).toBe(7);
+      expect(summaryTable.thisMonth.receipts).toBe(15);
+      expect(monthlySales.data.map((m) => m.receipts)).toEqual([
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0,
+      ]);
+      expect((await service.getMobileDashboard()).totalCollected).toBe(15);
+    });
+
+    it("Sydney at 9 AM: a payment typed as today (00:00Z, later than now) is in Today", async () => {
+      setNow("2026-10-04T22:00:00.000Z", "Australia/Sydney"); // Mon 5 Oct 09:00 AEDT
+      serve([paid(1, "2026-10-05T00:00:00.000Z"), paid(2, "2026-10-04T12:00:00.000Z")]);
+      expect((await service.getFinanceDashboard()).summaryTable.today.receipts).toBe(1);
+    });
+
+    it("payments received names the same day as the dashboard, with the stamp period it always sent", async () => {
+      setNow(EVENING, "America/Chicago");
+      serve(CHICAGO_ROWS);
+      const report = await service.getPaymentsReceivedReport("2026-10-30", "2026-10-30");
+      expect(report.total).toBe(7);
+      expect(report.period).toEqual({
+        from: new Date("2026-10-30T00:00:00.000Z"),
+        to: new Date("2026-10-30T23:59:59.999Z"),
+      });
+      // no `to`: the period ends with the business's today (it was capped at `now`)
+      expect((await service.getPaymentsReceivedReport()).period.to).toEqual(report.period.to);
+    });
+
+    it("cash flow counts money in and every kind of money out on the same days", async () => {
+      setNow(EVENING, "America/Chicago");
+      serve(CHICAGO_ROWS);
+      const out = (amount: number, iso: string, column: string) =>
+        CHICAGO_ROWS.map((r, i) => ({
+          amount: amount * r.amount,
+          id: `${column}-${i}`,
+          [column]: r.paidAt,
+        }));
+      for (const [model, column] of [
+        ["billPayment", "paidAt"],
+        ["supplierCredit", "receivedAt"],
+      ]) {
+        const rows = out(1, EVENING, column);
+        (prisma as any)[model].findMany.mockImplementation(async ({ where }: any) =>
+          rows.filter((r) => dateWhereMatches(r, where)),
+        );
+      }
+      const flow = await service.getCashFlow("2026-10-30", "2026-10-30");
+      expect(flow.totalIn).toBe(7);
+      expect(flow.totalOut).toBe(14); // bills 7 + supplier credits 7
+      expect(prisma.customerRefund.findMany.mock.calls[0][0].where.refundedAt).toEqual({
+        gte: new Date("2026-10-30T05:00:00.000Z"),
+        lt: new Date("2026-10-31T05:00:00.000Z"),
       });
     });
 
-    it("R13b: Chicago at 2026-10-31T01:00Z (Oct 30 20:00 CDT): the dashboard's today, month and monthly bucket end at now", async () => {
-      const NOW_ISO = "2026-10-31T01:00:00.000Z";
-      setNow(NOW_ISO, "America/Chicago");
-      prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
-      await service.getFinanceDashboard();
-      const bounds = prisma.invoicePayment.aggregate.mock.calls.map((c: any) =>
-        settledOf(c[0].where),
-      );
-      const now = new Date(NOW_ISO);
-      expect(bounds).toContainEqual({ gte: new Date("2026-10-31T00:00:00.000Z"), lte: now }); // today
-      expect(bounds).toContainEqual({ gte: new Date("2026-10-01T00:00:00.000Z"), lte: now }); // this month + October's bucket
-      expect(bounds.map((b) => b.lte.toISOString())).not.toContain("2026-10-30T23:59:59.999Z");
-    });
-
-    it("R13c: Sydney at 2026-10-31T23:30Z (Nov 1 10:30 AEDT): the dashboard's today still opens at the UTC day", async () => {
-      setNow("2026-10-31T23:30:00.000Z", "Australia/Sydney");
-      prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
-      await service.getFinanceDashboard();
-      const bounds = prisma.invoicePayment.aggregate.mock.calls.map((c: any) =>
-        settledOf(c[0].where),
-      );
-      expect(bounds).toContainEqual({
-        gte: new Date("2026-10-31T00:00:00.000Z"),
-        lte: new Date("2026-10-31T23:30:00.000Z"),
-      }); // the UTC day, not the tenant's own Sydney day (which would open at 2026-10-31T13:00Z)
-      expect(bounds.map((b) => b.gte.toISOString())).not.toContain("2026-10-31T13:00:00.000Z");
-    });
-
-    it("R13d: Chicago, no `to`: cash flow, payments received and time to get paid end at now; a named `to` ends its day", async () => {
-      const NOW_ISO = "2026-10-31T01:00:00.000Z";
-      setNow(NOW_ISO, "America/Chicago");
-      const now = new Date(NOW_ISO);
-      const endOf30 = new Date("2026-10-30T23:59:59.999Z");
-      const lteOfCall = (mock: jest.Mock, i: number) => settledOf(mock.mock.calls[i][0].where).lte;
-
-      await service.getCashFlow();
-      await service.getPaymentsReceivedReport();
-      await service.getTimeToGetPaid();
-      expect(lteOfCall(prisma.invoicePayment.findMany, 0)).toEqual(now); // cash flow
-      expect(lteOfCall(prisma.invoicePayment.findMany, 1)).toEqual(now); // payments received
-      expect(prisma.invoice.findMany.mock.calls.at(-1)![0].where.paidAt.lte).toEqual(now); // time to get paid
-
-      await service.getCashFlow(undefined, "2026-10-30");
-      await service.getPaymentsReceivedReport(undefined, "2026-10-30");
-      await service.getTimeToGetPaid(undefined, "2026-10-30");
-      expect(lteOfCall(prisma.invoicePayment.findMany, 2)).toEqual(endOf30);
-      expect(lteOfCall(prisma.invoicePayment.findMany, 3)).toEqual(endOf30);
-      expect(prisma.invoice.findMany.mock.calls.at(-1)![0].where.paidAt.lte).toEqual(endOf30);
-    });
-
-    it("R13f: a named `to` AFTER now keeps the end of its own day, uncapped, at all three sites (master)", async () => {
-      setNow("2026-10-31T01:00:00.000Z", "America/Chicago");
-      const endOfNov15 = new Date("2026-11-15T23:59:59.999Z");
-      const lteOfCall = (mock: jest.Mock, i: number) => settledOf(mock.mock.calls[i][0].where).lte;
-
-      await service.getCashFlow(undefined, "2026-11-15");
-      await service.getPaymentsReceivedReport(undefined, "2026-11-15");
-      await service.getTimeToGetPaid(undefined, "2026-11-15");
-      expect(lteOfCall(prisma.invoicePayment.findMany, 0)).toEqual(endOfNov15);
-      expect(lteOfCall(prisma.invoicePayment.findMany, 1)).toEqual(endOfNov15);
-      expect(prisma.invoice.findMany.mock.calls.at(-1)![0].where.paidAt.lte).toEqual(endOfNov15);
-    });
-
-    it("R13e: the mobile year to date is master's UTC year to now", async () => {
-      const NOW_ISO = "2026-10-31T01:00:00.000Z";
-      setNow(NOW_ISO, "America/Chicago");
-      prisma.invoicePayment.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
-      await service.getMobileDashboard();
-      expect(settledOf(prisma.invoicePayment.aggregate.mock.calls[0][0].where)).toEqual({
-        gte: new Date("2026-01-01T00:00:00.000Z"),
-        lte: new Date(NOW_ISO),
+    it("time to get paid counts calendar days to the business's collection day", async () => {
+      setNow(EVENING, "America/Chicago");
+      const inv = (id: string, paidAt: string, issued = "2026-10-30") => ({
+        id,
+        issueDate: new Date(`${issued}T00:00:00.000Z`),
+        paidAt: new Date(paidAt),
+        total: 1,
       });
+      const rows = [
+        inv("same-evening", EVENING),
+        inv("typed", "2026-10-30T00:00:00.000Z"),
+        inv("issued-tomorrow", EVENING, "2026-10-31"),
+      ];
+      prisma.invoice.findMany.mockImplementation((async ({ where }: any) =>
+        rows.filter((r) => dateWhereMatches(r, where))) as any);
+      const report = await service.getTimeToGetPaid("2026-10-30", "2026-10-30");
+      expect(report.data.map((r) => [r.id, r.daysToPayment])).toEqual([
+        ["same-evening", 0],
+        ["typed", 0],
+        ["issued-tomorrow", 0],
+      ]);
+    });
+
+    it("no zone: master's UTC days", async () => {
+      setNow(EVENING, null);
+      serve(CHICAGO_ROWS);
+      expect((await service.getFinanceDashboard()).summaryTable.today.receipts).toBe(4);
+      expect((await service.getPaymentsReceivedReport("2026-10-30", "2026-10-30")).total).toBe(11);
     });
   });
 });

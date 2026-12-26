@@ -11,7 +11,8 @@ import { assertUnitLineSplit } from "../orders/unit-line-split";
  *  - ONE billed line WITHOUT a split over a split order line (SA-227): the order line's own split and pack are
  *    KEPT (never re-normalized, so 1 box + 14 pieces stays 1 + 14); only a moved qty re-splits, at its own pack.
  *  - A line whose figures do not change is never re-derived; a no-split invoice line billing a no-split order line
- *    leaves it box-unaware and keeps the order line's own pack (as master did).
+ *    leaves it box-unaware and keeps the order line's own pack (as master did). W-3008: a plain order line sold in
+ *    another size (`agg.ownPack`) than the invoice line's pack stays without one, or 10 singles would turn into 10 packs.
  *  - INVARIANT (SA-257): any split written satisfies boxes x pack + pieces === qty. A copied or kept split that
  *    would not (a legacy 1 + 0 line with no pack over an order line at pack 12; a stored 1 + 14 re-billed at a
  *    different pack) is re-split at the resolved pack; with no known pack, 0 boxes => pieces = qty.
@@ -20,7 +21,7 @@ import { assertUnitLineSplit } from "../orders/unit-line-split";
  */
 export function orderLineShape(
   existing: any,
-  agg: { qty: number; sample: any; n?: number; packs?: ReadonlySet<number> },
+  agg: { qty: number; sample: any; n?: number; packs?: ReadonlySet<number>; ownPack?: number },
 ): ReturnType<typeof rawShape> {
   const shape = consistentSplit(rawShape(existing, agg), agg.qty);
   // #2230 / SA-388d: never mirror B718's all-empty split back onto the order line.
@@ -36,7 +37,7 @@ export function orderLineShape(
 
 function rawShape(
   existing: any,
-  agg: { qty: number; sample: any; n?: number; packs?: ReadonlySet<number> },
+  agg: { qty: number; sample: any; n?: number; packs?: ReadonlySet<number>; ownPack?: number },
 ): {
   qty: number;
   boxes: number | null;
@@ -65,8 +66,10 @@ function rawShape(
         : Number(existing?.unitsPerBox ?? 0)
       : Number(existing?.unitsPerBox ?? sample?.unitsPerBox ?? 0);
   const held = existing ?? sample;
-  if (held?.boxes == null)
-    return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox: upb > 0 ? upb : null };
+  if (held?.boxes == null) {
+    const billedPack = upb > 0 && (agg.ownPack ?? upb) === upb;
+    return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox: billedPack ? upb : null };
+  }
   // Unchanged qty over a stored split at a known pack: keep the split exactly as stored (no re-normalizing).
   if (single && Number(existing?.unitsPerBox) > 1 && Number(existing?.qty) === agg.qty) {
     return {

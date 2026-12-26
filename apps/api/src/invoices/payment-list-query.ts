@@ -15,6 +15,8 @@ import {
 } from "./payment-receipt-group";
 import { buildPaymentsCsv } from "./payments-csv";
 import { tenantCalendarDayEnd, tenantCalendarDayStart } from "./paid-window-bounds";
+import { calendarDayOf } from "./settled-date-filter";
+import { addCalendarDays, collectedInPeriod } from "../common/calendar-date";
 
 export interface PaymentListDeps {
   prisma: PrismaService;
@@ -42,13 +44,22 @@ async function buildPaymentListQuery(deps: PaymentListDeps, filters: PaymentList
   if (method) where.method = method;
   if (status) where.status = status;
   if (dateFrom || dateTo) {
-    // B89/L-047: paidAt is a REAL instant (not a UTC-midnight calendar
-    // stamp), so its day-window bounds are evaluated in the TENANT's own
-    // timezone — never the host clock's `setHours`.
-    const tenantDefaults = await deps.resolveTenantInvoiceDefaults();
-    where.paidAt = {};
-    if (dateFrom) where.paidAt.gte = tenantCalendarDayStart(dateFrom, tenantDefaults.timezone);
-    if (dateTo) where.paidAt.lte = tenantCalendarDayEnd(dateTo, tenantDefaults.timezone);
+    // B89/L-047 + W-3064: paidAt is a real moment (day bounds in the TENANT's zone, never the host clock's) or a typed
+    // day stored as 00:00Z. A side not given stays open. In `AND`: the search below owns the top-level `OR`.
+    const { timezone } = await deps.resolveTenantInvoiceDefaults();
+    const stamp = (raw: string, field: string) =>
+      new Date(`${calendarDayOf(raw, field)}T00:00:00.000Z`);
+    const days: { gte?: Date; lt?: Date } = {};
+    const instants: { gte?: Date; lt?: Date } = {};
+    if (dateFrom) {
+      days.gte = stamp(dateFrom, "dateFrom");
+      instants.gte = tenantCalendarDayStart(dateFrom, timezone);
+    }
+    if (dateTo) {
+      days.lt = addCalendarDays(stamp(dateTo, "dateTo"), 1);
+      instants.lt = new Date(tenantCalendarDayEnd(dateTo, timezone).getTime() + 1);
+    }
+    where.AND = [{ OR: collectedInPeriod("paidAt", { days, instants }) }];
   }
   if (search) {
     where.OR = [
@@ -118,6 +129,7 @@ export async function listAllPayments(
     ...summaryWhereRest,
     status: "PAID",
     AND: [
+      ...(where.AND ?? []), // the day filter
       { method: RECEIVED_METHOD_FILTER },
       ...(whereMethod != null ? [{ method: whereMethod }] : []),
     ],
@@ -198,5 +210,6 @@ export async function exportPayments(
     },
   });
 
-  return buildPaymentsCsv(rows);
+  const { timezone } = await deps.resolveTenantInvoiceDefaults();
+  return buildPaymentsCsv(rows, timezone);
 }

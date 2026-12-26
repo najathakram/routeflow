@@ -93,7 +93,7 @@
 - `apps/web/lib/customer-search-copy.ts`: `LONG_SEARCH_CHARS`, `shortenTerm(term)`, `noCustomersText(term, base)`, `addNewCustomerLabel(term)`
 - `apps/web/lib/customer-statement-display.ts`: `STATEMENT_UNAVAILABLE`, `statementMoney(statement, failed, pick, format)`
 - `apps/web/lib/day-closed-copy.ts`: `DAY_CLOSED_FOR_PAYMENT_DATE_COPY`, `COUNTER_SALE_DAY_CLOSED_COPY`, `REFUND_DAY_CLOSED_COPY`, `isDayClosedRefusal(err)`, `isCounterSaleDayClosed(err)`, `dayClosedCopy(err)`
-- `apps/web/lib/day-label.ts`: `formatDayLabel(day, now)`, `useIsoDayLabel()`
+- `apps/web/lib/day-label.ts`: `formatDayLabel(day, now)`, `useIsoDayLabel()`, `useIsoDate()`
 - `apps/web/lib/days-past-due.ts`: `daysPastDue(tenantDay, dueDate)`
 - `apps/web/lib/default-unit-line.ts`: `UNITS_LOADING_SCAN_MESSAGE`, `interface DefaultUnitLine`, `isShapedLine(line)`, `keepsDefaultStart(prev, dflt?)`, `pendingCount(line)`, `isPendingDefaultUnit(line)`, `interface UnitFold`, `applyUnitToLines(prev, tempId, option, refresh, tier, layer?, remembered?)`, `applyUnitToLinesDetailed(prev, tempId, option, refresh, tier, layer?, remembered?)`, `startLineOnDefault(line, units, tier, remembered?)`, `isStaffRole(role?)`, `seesStaffControls(role?)`, `interface DefaultUnitDeps`, `refreshUnitsAnswer`, `resolvePendingDefaultUnits(lines, deps)`, `mergeResolvedLines(cur, before, done, folds)`, `undoScanOnLines(lines, entry, step)`
 - `apps/web/lib/dialog-portal-host.ts`: `dialogPortalHost(anchor)`
@@ -124,7 +124,7 @@
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
 - `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
-- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
+- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtPaymentDay(day, moment)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
@@ -164,7 +164,7 @@
 - `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`
-- `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
+- `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`, `recordedSale(err)`, `keptSale(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
 - `apps/web/lib/kpi-tile.ts`: `KPI_TILE`
 - `apps/web/lib/last-known-routes-access.ts`: `lastKnownRoutesKey(tenantSlug, userId)`, `useLastKnownRoutesAccess(user, routes)`
@@ -310,7 +310,7 @@
 - `apps/web/lib/tenant-display-name.ts`: `tenantDisplayName(tenant)`
 - `apps/web/lib/tenant-features.ts`: `useTenantFeatures(options?)`
 - `apps/web/lib/tenant-host.ts`: `PLATFORM_HOSTS`, `HOSTING_PROVIDER_DOMAINS`, `tenantSlugFromHostname(hostname)`
-- `apps/web/lib/tenant-timezone.ts`: `useTenantTimeZoneQuery(enabled)`, `TIME_ZONE_SETTINGS_HREF`, `isZoneUnset(zone)`, `useTenantTimeZone(enabled)`, `useTenantToday(enabled)`, `useOnTenantToday(apply, enabled)`, `useShippedWeekFrom(enabled)`, `useShippedWeek(enabled)`, `tenantTodayIso(zone, now)`, `tenantDateOf(iso, zone)`, `useResyncOnZone(zone, defaultFor, current, apply)`
+- `apps/web/lib/tenant-timezone.ts`: `useTenantTimeZoneQuery(enabled)`, `TIME_ZONE_SETTINGS_HREF`, `isZoneUnset(zone)`, `useTenantTimeZone(enabled)`, `useTenantToday(enabled)`, `useOnTenantToday(apply, enabled)`, `useShippedWeekFrom(enabled)`, `useShippedWeek(enabled)`, `tenantTodayIso(zone, now)`, `tenantDateOf(iso, zone)`, `useResyncOnZone(zone, defaultFor, current, apply)`, `useTodayField()`
 - `apps/web/lib/tenant-week.ts`: `startOfTenantWeek(now, timeZone)`
 - `apps/web/lib/test-tenant-slug.ts`: `isTestTenantSlug(slug)`
 - `apps/web/lib/tier-label.ts`: `tierLabel(labels, n)`

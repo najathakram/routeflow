@@ -521,7 +521,7 @@ describe("test 6: already credited in full", () => {
     nextQuote = () => memoQuote({}, { leftToCredit: 0 });
     renderForm();
     await addProduct();
-    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect(screen.getByText("Credited before")).toBeTruthy();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
       target: { value: "Customer rang to say the second box was bad too" },
@@ -555,7 +555,7 @@ describe("the server's already-credited refusal (B961) when the quote did not fl
     fireEvent.click(giveButton());
     const firstKey = mockCreateMutate.mock.calls[0][0].returnKey;
     expect(screen.getByRole("alert").textContent).toBe(SENTENCE);
-    expect(screen.getByText("Already credited")).toBeTruthy();
+    expect(screen.getByText("Credited before")).toBeTruthy();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
       target: { value: "Rang to say the replacement box was bad too" },
@@ -588,7 +588,7 @@ describe("TEST A: leftToCredit null is not 'already credited'", () => {
     renderForm();
     await addProduct("Widget");
     await addProduct("Gadget");
-    expect(screen.getAllByText("Already credited")).toHaveLength(1);
+    expect(screen.getAllByText("Credited before")).toHaveLength(1);
     expect(screen.queryByLabelText(/why credit gadget again/i)).toBeNull();
     fireEvent.change(screen.getByLabelText(/why credit widget again/i), {
       target: { value: "Rang to say it was bad" },
@@ -600,7 +600,7 @@ describe("TEST A: leftToCredit null is not 'already credited'", () => {
     nextQuote = () => memoQuote({}, { leftToCredit: null });
     renderForm();
     await addProduct();
-    expect(screen.queryByText("Already credited")).toBeNull();
+    expect(screen.queryByText("Credited before")).toBeNull();
     expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
   });
 });
@@ -798,6 +798,22 @@ describe("test 10: the done line", () => {
     act(() => mockCreateMutate.mock.calls[0][1].onSuccess(saved));
   }
 
+  it("goods credited before (W-3008): the form says why it gives less, and the save says its own amount", async () => {
+    nextQuote = () => memoQuote({ total: 100, alreadyCredited: 25.08 });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText(/\$25\.08 was already credited, so it isn't given again\./),
+    ).toBeTruthy();
+    fireEvent.click(giveButton());
+    mockSavedMemo = { id: "cn-1", amount: 90, amountUsed: 0 };
+    const answer = { ...saved, alreadyCredited: 35.08 }; // one more memo since the form
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess(answer));
+    expect(screen.getByText(/\$90\.00 credit given\./)).toBeTruthy();
+    expect(screen.getByText(/\$35\.08 was already credited/)).toBeTruthy();
+    expect(screen.queryByText(/\$25\.08/)).toBeNull();
+  });
+
   it("reads the saved memo: credit given, what came off, what is on the account", async () => {
     mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 100 };
     await save();
@@ -954,7 +970,7 @@ const forInvoice = () => screen.getByLabelText(/^for invoice$/i) as HTMLSelectEl
 const lastQuoteDto = () => mockQuoteMutate.mock.calls[mockQuoteMutate.mock.calls.length - 1][0];
 
 describe("PR-3c test 1/2: opened for an invoice", () => {
-  it("shows the invoice in 'For invoice' and lists its lines with 'up to N'; a used-up line is greyed 'Already credited'", () => {
+  it("shows the invoice in 'For invoice' and lists its lines with 'up to N'; a used-up line is greyed 'Credited before'", () => {
     seedInvoice([
       invLine(),
       invLine({ invoiceItemId: "ii-2", productId: "prod-2", leftToCredit: 0 }),
@@ -964,7 +980,7 @@ describe("PR-3c test 1/2: opened for an invoice", () => {
     expect(forInvoice().value).toBe("inv-1");
     expect(screen.getByTestId("invoice-line-ii-1").textContent).toMatch(/Widget.*up to 3/);
     const used = screen.getByTestId("invoice-line-ii-2");
-    expect(used.textContent).toMatch(/Gadget.*Already credited/);
+    expect(used.textContent).toMatch(/Gadget.*Credited before/);
     expect(used.className).toContain("text-navy/50");
   });
 

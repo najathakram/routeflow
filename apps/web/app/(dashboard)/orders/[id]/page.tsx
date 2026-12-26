@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { useParams, useRouter } from "next/navigation";
 import { useEditFromInvoice } from "./_components/useEditFromInvoice";
 import {
@@ -80,6 +81,7 @@ import { UnmarkShippedConfirm } from "./UnmarkShippedConfirm";
 import { useSentInvoiceEditConfirm } from "./_components/SentInvoiceEditConfirm";
 import { orderHasFinalInvoice } from "@/lib/unmark-shipped";
 import { orderActionAccess } from "./order-action-access";
+import { useInvoiceMissing } from "./_components/useInvoiceMissing";
 import { ShippedOrderExits } from "./ShippedOrderExits";
 import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
@@ -143,13 +145,14 @@ import {
 import { CreditLimitGuardDialog } from "@/components/CreditLimitGuardDialog";
 import { parseCreditLimitError, type CreditLimitInfo } from "@/lib/api/credit-limit";
 import { customerTierFor, roundMoney } from "@routeflow/pricing";
+import { formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
 import { PriceLayerNotice, pricesUnconfirmed } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { MoneyInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { boxesIfUnclear, formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
+import { countAsSold } from "@/lib/line-own-pack";
 import { isEditDirty, useOrderEditLeaveGuard } from "./edit-leave-guard";
 import { AppliedCreditsPanel, appliedOnOrderRows } from "./AppliedCreditsPanel";
 import { SplitInvoiceModal } from "../_components/SplitInvoiceModal";
@@ -246,7 +249,11 @@ export default function OrderDetailPage() {
     void customerPricesQuery.refetch();
   };
   const router = useRouter();
-  const updateStatus = useUpdateOrderStatus();
+  const invoiceMissing = useInvoiceMissing(); // W-2934
+  // W-2934: "saved, no invoice" is said by guardError below; every other error keeps the global toast.
+  const updateStatus = useUpdateOrderStatus({
+    localErrorToast: (err) => !!savedWithoutInvoice(err),
+  });
   // The cancel flow renders its own error (every other status change keeps the global toast), so it has its own instance.
   const cancelOrder = useUpdateOrderStatus({ localErrorToast: true });
   // SA-1101 A-5: the demotion owns only the live-return refusal; every other error reaches the global toast.
@@ -312,6 +319,7 @@ export default function OrderDetailPage() {
   // Opens the guard modal on a REGULATED_AUTH_REQUIRED 409; other errors fall
   // through to the global mutation toast.
   const guardError = (retry: () => void) => (err: unknown) => {
+    if (invoiceMissing(err, setLocalStatus)) return;
     if (overpay.capture(err) || stale.capture(err) || sentEdit.capture(err, retry)) return; // B1372 N2
     if (rw.handle(err, retry)) return;
     const restricted = parseSellingRestricted(err);
@@ -957,7 +965,7 @@ export default function OrderDetailPage() {
       ? order.lineItems
       : order.lineItems.filter((li) => li.status !== "CANCELLED");
   // W-1185: the shared line/unit counts (boxes and pieces are never added together). W-2776: a bare boxed line is boxes.
-  const counts = summarizeLineCounts(summaryLineItems.map(boxesIfUnclear));
+  const counts = summarizeLineCounts(summaryLineItems.map(countAsSold));
 
   const shipFirst = order.fulfillPath === "SHIP";
   const shipmentSection = (

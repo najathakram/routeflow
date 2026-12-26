@@ -22,6 +22,8 @@ export interface SplitPromoGroup {
   denomination: { boxes: number | null; pieces: number | null; unitsPerBox: number | null };
   /** This entry's share of the product's `totalFree` free units (allocated once, on first ask). */
   share(item: object, totalFree: number): number;
+  /** W-3008: false for a line of another size than today's pack (`ownPack`): it is priced on its own quantity. */
+  covers(item: object): boolean;
 }
 
 interface PlanItem {
@@ -39,14 +41,16 @@ export function planSplitPromos(
     productId?: string | null;
     boxes?: unknown;
     pieces?: unknown;
+    ownPack?: number;
   }>,
   productMap: ReadonlyMap<string, { unitsPerBox?: unknown }>,
   pieceDenominated: ReadonlySet<string>,
   namesLines: boolean,
 ): Map<string, SplitPromoGroup> {
+  const otherSize = new Set(lineItems.filter((l) => l.ownPack != null).map((l) => l.id));
   const byProduct = new Map<string, PlanItem[]>();
   for (const it of items) {
-    if (!it.productId || !it.qty) continue;
+    if (!it.productId || !it.qty || (it.sourceLineId && otherSize.has(it.sourceLineId))) continue;
     byProduct.set(it.productId, [...(byProduct.get(it.productId) ?? []), it]);
   }
   const out = new Map<string, SplitPromoGroup>();
@@ -103,6 +107,7 @@ export function planSplitPromos(
         pieces: combined.pieces,
         unitsPerBox: combined.unitsPerBox,
       },
+      covers: (item) => indexOf.has(item),
       share(item, totalFree) {
         const alloc = (shares ??= allocateFreeUnits(totalFree, caps));
         return alloc[indexOf.get(item) ?? 0] ?? 0;

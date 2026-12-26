@@ -443,6 +443,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
       checkStatus: "BOUNCED",
       nsfFeeAmount: 25,
       paidAt: "2026-07-01T00:00:00.000Z",
+      day: "2026-07-01",
     });
   });
 

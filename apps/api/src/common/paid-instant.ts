@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { parseCalendarDay, startOfLocalDay, tenantTodayDay } from "./calendar-date";
+import { collectedDayOf, parseCalendarDay, startOfLocalDay, tenantTodayDay } from "./calendar-date";
 
 /**
  * SA-943 PR-A (W-765): THE write seam for a paid / settled / received date on an INSTANT column (`paidAt`, `settledAt`,
@@ -54,8 +54,8 @@ export function paidInstantOf(
 }
 
 /**
- * An EDIT never re-stamps (SA-943 MUST 2): a date-only value equal to the tenant-local date of the STORED instant keeps
- * the stored instant (the edit form resends the date it shows), so editing only a reference leaves the real time alone.
+ * An EDIT never re-stamps (SA-943 MUST 2): a date-only value equal to the day of the STORED instant (`collectedDayOf`)
+ * keeps the stored instant (the edit form resends the date it shows), so editing only a reference leaves the real time alone.
  * Anything else is `paidInstantOf`.
  */
 export function keptPaidInstantOf(
@@ -79,7 +79,7 @@ export function keptGivenPaidInstant(
   now: Date = new Date(),
   field = "paidAt",
 ): Date | null {
-  if (stored && isDateOnly(input) && input.trim() === tenantTodayDay(zone, stored)) return stored;
+  if (stored && isDateOnly(input) && input.trim() === collectedDayOf(stored, zone)) return stored;
   return givenPaidInstant(input, zone, now, field);
 }
 

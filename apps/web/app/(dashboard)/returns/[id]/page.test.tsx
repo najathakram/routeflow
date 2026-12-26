@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import ReturnDetailPage from "./page";
 import { seedSession } from "@/test-utils/session";
 import type { Return } from "@/lib/api/returns";
@@ -276,20 +276,55 @@ describe("ReturnDetailPage (#2406)", () => {
     }
   });
 
-  it("B1660 PR-2b: a resolve that fails with no code shows fixed copy, never the server's text", async () => {
-    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) =>
-      opts.onError({ response: { status: 500, data: { message: "RAW SERVER TEXT" } } }),
-    );
+  it.each([
+    [
+      "a refusal with no code: the server's sentence, and the goods stay in",
+      { response: { status: 400, data: { message: "Refund 30 exceeds the room on INV-7." } } },
+      "Refund 30 exceeds the room on INV-7. Nothing was refunded. The return stays received, and goods already back in stock stay there.",
+    ],
+    [
+      "a server error (B1660 PR-2b): never its text, and check first",
+      { response: { status: 500, data: { message: "RAW SERVER TEXT" } } },
+      "We couldn't confirm whether this went through. Refresh and check before trying again.",
+    ],
+  ])("a resolve that fails, %s", async (_name, error, text) => {
+    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) => opts.onError(error));
     mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
     const user = userEvent.setup();
     renderWithProviders(<ReturnDetailPage />);
     await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
-    expect(
-      await screen.findByText("Couldn't resolve this return. Nothing was changed."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
+  });
+
+  it("refunded in a second tab: says so, and the read after it takes Resolve Return away", async () => {
+    mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
+    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) => {
+      mockReturn = { ...mockReturn, status: "REFUNDED" } as Return; // what the hook's re-read brings
+      opts.onError({
+        response: {
+          status: 400,
+          data: {
+            code: "RETURN_ALREADY_RESOLVED",
+            message: "Only RECEIVED returns can be refunded",
+          },
+        },
+      });
+    });
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(<ReturnDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
+    expect(
+      await screen.findByText("This return was already settled or changed. Refresh to see it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was refunded/)).not.toBeInTheDocument();
+    rerender(<ReturnDetailPage />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Resolve Return" })).not.toBeInTheDocument();
   });
 
   // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.

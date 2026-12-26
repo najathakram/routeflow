@@ -185,7 +185,7 @@ describe("ImportService — import robustness (F17)", () => {
       const written = prisma.expense.create.mock.calls.map((c: any) => c[0].data);
       expect(written.map((d: any) => d.amount)).toEqual([1234.5, 12]);
       expect(written[0].date).toEqual(new Date("2026-01-05"));
-      expect(Date.now() - written[1].date.getTime()).toBeLessThan(60_000); // empty date cell: today
+      expect(written[1].date).toEqual(new Date(new Date().toISOString().slice(0, 10))); // empty date cell: today, no zone = UTC day
     });
 
     it("payments: a bad date and a bad amount are named, the other rows import", async () => {

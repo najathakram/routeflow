@@ -54,7 +54,9 @@ import {
   stampConvertedLinePrices,
 } from "./estimate-convert-lines";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
+import { calendarDayRange, localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { NumberingService } from "../import/numbering.service";
 import {
   assertMoneyInvariantsOrThrow,
@@ -527,10 +529,17 @@ export class EstimatesService {
     const where: any = {};
     if (customerId) where.customerId = customerId;
     if (status) where.status = status;
+    // W-3064: by the date the list shows: the estimate's own, else the business's day it was made
     if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom);
-      if (dateTo) where.createdAt.lte = new Date(dateTo + "T23:59:59.999Z");
+      const made = localInstantRange(dateFrom, dateTo, await tenantTimeZone(this.prisma));
+      where.AND = [
+        {
+          OR: [
+            { issueDate: calendarDayRange(dateFrom, dateTo) },
+            { issueDate: null, createdAt: made },
+          ],
+        },
+      ];
     }
     if (search) {
       where.OR = [
@@ -714,7 +723,8 @@ export class EstimatesService {
       { customerId: existing.customerId, items: existing.items ?? [] },
       this.entitlements,
     );
-    const acceptedOn = estimateAcceptedOn(existing, await tenantTimeZone(this.prisma));
+    const zone = await tenantTimeZone(this.prisma);
+    const acceptedOn = estimateAcceptedOn(existing, zone);
     const quotedReason = `Quoted on ${existing.estimateNumber}${acceptedOn ? `, accepted on ${acceptedOn}` : ""}.`;
 
     // B100/F16b: reserved BEFORE the transaction below opens (fix-round-2.md D1).
@@ -840,6 +850,7 @@ export class EstimatesService {
             invoiceNumber,
             customerId: est.customerId,
             status: "DRAFT",
+            issueDate: startOfCalendarDay(new Date(), zone), // W-2840: the business's day, as on every other invoice
             subtotal,
             taxAmount: taxTotal,
             discount,
@@ -871,7 +882,7 @@ export class EstimatesService {
             soldAt: inv.issueDate ?? new Date(),
             lines: toSaleLedgerLines(invItems, packMap),
             db: tx,
-            lockedPeriod: "REFUSE", // W-965: the invoice is dated now, so the mode is moot; the guard stays
+            lockedPeriod: "BOOK_CURRENT", // W-2840: a convert running over midnight can find its month locked; it books in the open one
           });
         }
 

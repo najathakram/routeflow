@@ -38,8 +38,9 @@ import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off
 import { useCustomers } from "@/lib/api/customers";
 import { useToast, EmptyState, Button, Badge, Select, Modal, cn } from "@routeflow/ui/web";
 import Link from "next/link";
-import { fmt, fmtDate } from "@/lib/formatting";
+import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useIsoDate } from "@/lib/day-label";
 import {
   SELECTABLE_PAYMENT_METHODS,
   ALL_PAYMENT_METHODS,
@@ -505,6 +506,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function FinancePaymentsPage() {
+  useTenantTimeZone(); // W-3064: rows are dated on the business's day, as the filter is
+  const payDate = useIsoDate();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
     setTitle("Payments received");
@@ -977,7 +980,7 @@ export default function FinancePaymentsPage() {
               }
               meta={
                 <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{fmtDate(p.paidAt ?? p.createdAt)}</span>
+                  <span>{payDate(p.paidAt ?? p.createdAt)}</span>
                   {((p.reference && p.paymentNumber) || p.imageKey) && (
                     <span className="inline-flex items-center gap-1">
                       {p.imageKey && (
@@ -1097,9 +1100,9 @@ export default function FinancePaymentsPage() {
                     onClick={() => router.push(`/finance/payments/${p.id}`)}
                     className={`cursor-pointer hover:bg-surface-raised/50 transition-colors ${p.status === "VOID" ? "opacity-50" : ""}`}
                   >
-                    <td className="px-4 py-3 text-navy">{fmtDate(p.paidAt ?? p.createdAt)}</td>
+                    <td className="px-4 py-3 text-navy">{payDate(p.paidAt ?? p.createdAt)}</td>
                     <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
-                      {p.settledAt ? fmtDate(p.settledAt) : "—"}
+                      {p.settledAt ? payDate(p.settledAt) : "—"}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-navy">
                       {p.receiptGroup?.number ?? p.paymentNumber ?? "—"}

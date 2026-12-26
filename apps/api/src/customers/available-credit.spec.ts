@@ -311,6 +311,27 @@ describe("SA-1214 D7': the buyer route's credit tile and list", () => {
   const buyerView = async (rows: Parameters<typeof arrange>[0]) =>
     toBuyerStatement(await buildOperatorStatement(arrange(rows) as any, CUSTOMER)) as any;
 
+  it.each([
+    ["America/Chicago", "2026-10-01T02:00:00.000Z", "2026-09-30"],
+    ["America/Chicago", "2026-09-30T00:00:00.000Z", "2026-09-30"],
+    ["Australia/Sydney", "2026-09-30T14:00:00.000Z", "2026-10-01"],
+    [null, "2026-10-01T02:00:00.000Z", "2026-10-01"],
+  ])("W-3064: zone %s, a credit from a payment at %s reads %s", async (timezone, at, expected) => {
+    const prisma = arrange({
+      notes: [],
+      advances: [advance({ balance: 200, receivedAt: new Date(at) })],
+    });
+    jest
+      .requireMock("../common/tenant-time-zone")
+      .tenantTimeZone.mockResolvedValueOnce(timezone ?? "UTC");
+    const view = toBuyerStatement(await buildOperatorStatement(prisma as any, CUSTOMER)) as any;
+    expect(view.creditItems[0]).toMatchObject({
+      date: at,
+      day: expected,
+      description: `Credit from payment, ${expected}`,
+    });
+  });
+
   it("an advance-only $200 buyer: tile $200.00 and one row, no reference", async () => {
     const view = await buyerView({
       notes: [],
