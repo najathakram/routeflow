@@ -123,9 +123,12 @@ function RecordPaymentModal({
   });
   const [amountError, setAmountError] = React.useState("");
 
-  // Filled when the form opens and never again while it is open: a re-read keeps what was typed.
+  // Follows the bill and the usual method until the person types or presses Record payment; from then on
+  // nothing changes until the form is opened again.
+  const touched = React.useRef(false);
   React.useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) touched.current = false;
+    else if (!touched.current) {
       setForm({
         method: defaultMethod ?? "ACH",
         amount: balance > 0 ? balance.toFixed(2) : "",
@@ -134,11 +137,11 @@ function RecordPaymentModal({
       });
       setAmountError("");
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, balance, defaultMethod]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    touched.current = true;
     const amt = parseFloat(form.amount);
     if (!form.amount || isNaN(amt) || amt <= 0) {
       setAmountError("Enter an amount greater than 0.");
@@ -165,7 +168,13 @@ function RecordPaymentModal({
         </>
       }
     >
-      <form id="bill-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form
+        id="bill-payment-form"
+        onSubmit={handleSubmit}
+        onChange={() => (touched.current = true)}
+        noValidate
+        className="space-y-4"
+      >
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
           <select
@@ -836,6 +845,11 @@ export default function VendorBillDetailPage() {
   }, []);
   const voidBill = useVoidVendorBill();
   const recordPayment = useRecordVendorBillPayment();
+  const onPage = React.useRef(true); // a saved message read elsewhere names the bill
+  React.useEffect(() => {
+    onPage.current = true;
+    return () => void (onPage.current = false);
+  }, []);
   const revertToDraft = useRevertVendorBillToDraft();
   const movePaymentToCredit = useMoveVendorBillPaymentToCredit();
   const updateBill = useUpdateVendorBill();
@@ -1237,10 +1251,12 @@ export default function VendorBillDetailPage() {
       });
       setIsPaymentOpen(false);
       savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
+      const said = saved.replayed
+        ? alreadySaved(fmt(amount))
+        : { title: "Payment recorded", description: `Payment of ${fmt(amount)} recorded.` };
       toast({
-        ...(saved.replayed
-          ? alreadySaved(fmt(amount))
-          : { title: "Payment recorded", description: `Payment of ${fmt(amount)} recorded.` }),
+        ...said,
+        title: onPage.current ? said.title : `${said.title} on ${bill.billNumber}`,
         variant: "success",
       });
     } catch (err) {
