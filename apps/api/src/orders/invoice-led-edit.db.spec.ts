@@ -1331,10 +1331,10 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
   /** The second line (B) is on the order but not on the sent invoice. */
   it.each([
     ["delivered", {}, "DELIVERED"],
-    ["not yet delivered", { pickup: true }, "CONFIRMED"],
+    ["not yet delivered", { pickup: true }, "PENDING"], // an edit of a confirmed order goes back to pending
   ] as const)(
     "guard: switched off: a quantity change on a line that is not on the sent invoice saves (%s)",
-    async (_n, shape) => {
+    async (_n, shape, status) => {
       const s = await seed({ ...shape, on: false, withB: { d: 0 } });
       const inv = s.invoice!.id;
       await prisma.invoiceItem.deleteMany({ where: { invoiceId: inv, productId: s.pB.id } });
@@ -1350,6 +1350,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       await editWith(s, { items: [{ id: lineB.id, qty: 6 }], ackSentRevert: true });
       expect(Number((await lineOf(lineB.id)).qty)).toBe(6);
       expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      expect(order.status).toBe(status);
     },
     90_000,
   );
