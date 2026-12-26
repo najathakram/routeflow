@@ -149,7 +149,7 @@ it("two fast scans in one field: the last one wins", async () => {
 
 it.each<[string, (input: HTMLInputElement, unmount: () => void) => void]>([
   ["the text changed", (i) => fireEvent.change(i, { target: { value: "x" } })],
-  ["the list closed", (i) => fireEvent.keyDown(i, { key: "Tab" })],
+  ["Escape was pressed", (i) => fireEvent.keyDown(i, { key: "Escape" })],
   ["another product was picked", () => fireEvent.mouseDown(screen.getByRole("option"))],
   ["the field is gone", (_i, unmount) => unmount()],
 ])("a late answer is dropped when %s", async (_label, act_) => {
@@ -307,4 +307,140 @@ it("a scanned code that is part of another product's SKU is looked up, not taken
   await scan(input);
   await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it("the same text put back after closing the list: Enter picks the settled row", async () => {
+  byBarcode = notFound;
+  searchRows = [{ ...OTHER, sku: "XY-12345" }];
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: "XY-123" } });
+  await screen.findByRole("option", { name: /XY-12345/ }, { timeout: 2000 });
+  fireEvent.keyDown(input, { key: "Escape" });
+  await scan(input, "XY-123");
+  expect(onChange).toHaveBeenCalledWith("p-other", expect.objectContaining({ id: "p-other" }));
+});
+
+/** Bill lines keyed by position, each onChange closing over the rows of its own render (as the saved bill does). */
+function Lines({ start }: { start: Array<{ id: string; label: string }> }) {
+  const [rows, setRows] = React.useState(start);
+  return (
+    <>
+      {rows.map((row, i) => (
+        <div key={i}>
+          <SearchableProductPicker
+            async
+            value={row.id}
+            selectedLabel={row.label}
+            onChange={(id, p) =>
+              setRows(rows.map((r, n) => (n === i ? { id, label: p?.name ?? "" } : r)))
+            }
+          />
+          <button onClick={() => setRows(rows.filter((_, n) => n !== i))}>remove {i}</button>
+        </div>
+      ))}
+    </>
+  );
+}
+const EMPTY = { id: "", label: "" };
+const lines = () => screen.getAllByRole("textbox") as HTMLInputElement[];
+const shown = () => lines().map((i) => i.value);
+async function scanLine(n: number, code = CODE) {
+  act(() => lines()[n].focus());
+  await scan(lines()[n], code);
+}
+const tab = (n: number) => fireEvent.keyDown(lines()[n], { key: "Tab" });
+const clickAway = () => fireEvent.mouseDown(document.body);
+
+it.each([
+  ["a saved line, then Tab", { id: "p-old", label: "Old Product" }, tab],
+  ["an empty line, then Tab", EMPTY, tab],
+  ["an empty line, then a click elsewhere", EMPTY, clickAway],
+])("%s during a slow lookup still gets the product", async (_label, line, leave) => {
+  const releases = held();
+  renderWithProviders(<Lines start={[line]} />);
+  await scanLine(0);
+  await wait(100);
+  act(() => void leave(0));
+  act(() => lines()[0].blur());
+  await act(async () => releases[0](SCANNED));
+  expect(shown()).toEqual(["Cherry"]);
+  expect(document.activeElement).toBe(document.body);
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["in order", [0, 1]],
+  ["second first", [1, 0]],
+])("two lines scanned quickly, answers %s: each in its own line", async (_label, order) => {
+  const releases = held();
+  renderWithProviders(<Lines start={[EMPTY, EMPTY]} />);
+  await scanLine(0, "111");
+  act(() => void tab(0));
+  await scanLine(1, "222");
+  for (const n of order)
+    await act(async () => releases[n]({ ...SCANNED, id: `p-${n}`, name: `Item ${n}` }));
+  expect(shown()).toEqual(["Item 0", "Item 1"]);
+  expect(document.activeElement).toBe(lines()[1]);
+});
+
+it.each([
+  ["this line is removed", 0],
+  ["an earlier line is removed", 1],
+])("when %s, no other line gets the product, and it says so", async (_label, scanned) => {
+  const releases = held();
+  renderWithProviders(<Lines start={[EMPTY, EMPTY, EMPTY]} />);
+  await scanLine(scanned);
+  act(() => void clickAway());
+  fireEvent.click(screen.getByRole("button", { name: "remove 0" }));
+  await act(async () => releases[0](SCANNED));
+  expect(shown()).toEqual(["", ""]);
+  expect(screen.getByRole("alert")).toHaveTextContent(`No product was picked for "${CODE}"`);
+});
+
+it.each([
+  ["nothing is found", notFound, /No product was picked for "012345678905"/],
+  ["the lookup fails", () => Promise.reject(new Error("offline")), /Couldn't look up that code/],
+])("after Tab, when %s the line still says so", async (_label, answer, words) => {
+  let release = () => {};
+  byBarcode = () => new Promise((res, rej) => (release = () => void answer().then(res, rej)));
+  renderWithProviders(<Lines start={[{ id: "p-old", label: "Old Product" }]} />);
+  await scanLine(0);
+  act(() => void tab(0));
+  await act(async () => release());
+  expect(await screen.findByRole("alert")).toHaveTextContent(words);
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+it("another product picked by hand in that line wins over the late answer", async () => {
+  const releases = held();
+  renderWithProviders(<Lines start={[EMPTY]} />);
+  await scanLine(0);
+  act(() => void tab(0));
+  act(() => lines()[0].blur());
+  act(() => lines()[0].focus());
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 }));
+  await act(async () => releases[0](SCANNED));
+  expect(shown()).toEqual(["Acme Apple"]);
+});
+
+it("the edit cancelled meanwhile: nothing comes back, and the cursor stays where it is", async () => {
+  const releases = held();
+  const picked = jest.fn();
+  function Edit() {
+    const [editing, setEditing] = React.useState(true);
+    return (
+      <>
+        {editing && <SearchableProductPicker async value="" onChange={picked} />}
+        <button onClick={() => setEditing(false)}>cancel</button>
+        <input aria-label="note" />
+      </>
+    );
+  }
+  renderWithProviders(<Edit />);
+  await scanLine(0);
+  act(() => screen.getByLabelText("note").focus());
+  fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+  await act(async () => releases[0](SCANNED));
+  expect(picked).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByLabelText("note"));
 });

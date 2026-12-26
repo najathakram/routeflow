@@ -94,6 +94,7 @@ interface SearchableProductPickerProps {
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
 // (with the flattened async list now a new array too) loop the preview-position effect.
 const NO_PRODUCTS: PickerProduct[] = [];
+let pickersGone = 0; // lists keyed by position unmount the LAST picker, whichever line was removed
 const LOOKUP_FAILED = "Couldn't look up that code. Check your connection and try again.";
 
 /**
@@ -258,17 +259,19 @@ export function SearchableProductPicker({
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
   const [lookupNote, setLookupNote] = React.useState("");
-  // A late answer is dropped once the text or selection changes, the list closes or the field is gone.
+  // A late answer is dropped on Escape, a changed text or selection, or unmount. Leaving the field keeps it.
+  React.useEffect(() => () => void pickersGone++, []);
   React.useEffect(() => {
     setLookupNote("");
     return () => void lookup.current++;
-  }, [search, open, value]);
+  }, [search, value]);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // Exact code first; only with none does the row that was on screen answer, by its name.
   const pickByCode = async (code: string, row?: PickerProduct) => {
     const asked = ++lookup.current;
     setLookupNote("");
+    const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
     if (asked !== lookup.current) return;
@@ -276,7 +279,9 @@ export function SearchableProductPicker({
     const one = hit?.notFound || hit?.ambiguous ? (named ? row : undefined) : hit?.product;
     if (!hit) setLookupNote(LOOKUP_FAILED);
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    else if (one && !isFamilyProduct(one) && !excludeSet.has(one.id)) selectRef.current(one);
+    else if (one && gone === pickersGone && !isFamilyProduct(one) && !excludeSet.has(one.id))
+      selectRef.current(one);
+    else setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -284,6 +289,7 @@ export function SearchableProductPicker({
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
+    if (e.key === "Escape") lookup.current++;
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open
@@ -315,7 +321,7 @@ export function SearchableProductPicker({
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
         arrowedRows.current = null;
-        typing.current = true;
+        typing.current = e.target.value !== search;
         setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
@@ -386,12 +392,13 @@ export function SearchableProductPicker({
         )}
       </div>
 
+      {lookupNote && (
+        <p role="alert" className="px-3 py-1 text-xs text-danger">
+          {lookupNote}
+        </p>
+      )}
+
       <AnchoredList anchorRef={containerRef} open={open} id={listId} maxHeight={288}>
-        {lookupNote && (
-          <p role="alert" className="px-3 py-2 text-xs text-danger">
-            {lookupNote}
-          </p>
-        )}
         {visibleProducts.length === 0 ? (
           <p className="px-3 py-2 text-xs text-navy/70">
             {search.trim() ? "No matches." : (emptyHint ?? "No products yet.")}
