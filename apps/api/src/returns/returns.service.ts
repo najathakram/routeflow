@@ -1649,7 +1649,7 @@ export class ReturnsService {
     packBases: Map<string, ProductPackBasis>,
     // what the invoice's lines already carry (`creditsForPricing`: the same read the price used)
     creditedBefore: ReadonlyMap<string, LineCredit>,
-    upToRoom: (productId: string) => boolean,
+    upToRoom: (productId: string) => boolean = () => false,
   ): Promise<RefundItem[]> {
     const lines: HeadroomLine[] = (invoice?.items ?? []).map(toHeadroomLine);
     if (lines.length === 0 || lines.some((l) => !l.id)) return [];

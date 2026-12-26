@@ -146,6 +146,7 @@ const GAP_ORDER_SELECT = {
           unitsPerBox: true,
           pieces: true,
           updatedAt: true,
+          categoryTaxType: true,
           product: { select: { unitsPerBox: true } },
         },
       },
@@ -233,7 +234,8 @@ export async function readNeverBilledGap(
   // a taxed row stores its line's own size: master wrote the pack of that day there
   const resized = live.filter((it) => {
     const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
-    return it.unitsPerBox != null && own != null && "size" in own;
+    const taxed = it.unitsPerBox === 1 || (it.unitsPerBox != null && it.categoryTaxType != null);
+    return taxed && own != null && "size" in own;
   });
   const history = await packHistoryOf(
     tx,
