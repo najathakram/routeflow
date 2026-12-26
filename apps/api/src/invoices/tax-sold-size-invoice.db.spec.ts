@@ -382,6 +382,96 @@ describeDb("W-3068: the invoice doors", () => {
     },
   );
 
+  describe("a full list saved after the invoice wrote the pack on the order's line [2.40 or 0.20, stock 976 or 998]", () => {
+    const wrote = {
+      "a bulk price": [(w: World) => w.bulkPrice(35), 35],
+      "Update from order": [(w: World) => w.updateFromOrder(), 36],
+    } as const;
+    const stock = async (w: World) =>
+      Number((await w.p.product.findUniqueOrThrow({ where: { id: w.product.id } })).currentStock);
+    /** Two packs of 24 sold and billed, the pack written on the line, then the pack changed. */
+    async function repacked(first: keyof typeof wrote, to: number | null) {
+      const w = await worlds.world({ ...B, to, reading: "piece" });
+      await w.generate(2);
+      await w.bill();
+      await wrote[first][0](w);
+      expect((await w.line()).unitsPerBox).toBe(24);
+      await w.repack();
+      return w;
+    }
+    const page = (w: World, items: object[]) =>
+      w.update({ namesLines: true, items }, w.buyer, { buyerLineIds: true });
+    const doors = {
+      "the customer's page": (w: World, l: any, qty: number) =>
+        page(w, [{ orderItemId: l.id, productId: l.productId, qty }]),
+      "an office list": (w: World, l: any, qty: number) =>
+        w.update({
+          replaceAll: true,
+          items: [{ id: l.id, productId: l.productId, qty, unitPrice: Number(l.unitPrice) }],
+        }),
+    };
+    const cases = (["a bulk price", "Update from order"] as const).flatMap((first) =>
+      [12, null].flatMap((to) =>
+        (Object.keys(doors) as Array<keyof typeof doors>).map((door) => ({ first, to, door })),
+      ),
+    );
+    it.each(cases)("$first, the pack now $to, $door", async ({ first, to, door }) => {
+      const w = await repacked(first, to);
+      // The customer's page prices a bulk price from the list again (36), also when no pack ever changed: not W-3068's.
+      const price = door === "the customer's page" ? 36 : wrote[first][1];
+      const priced = first === "Update from order" || door === "an office list";
+      for (const [qty, tax, left] of [
+        [2, 4.8, 952],
+        [2, 4.8, 952],
+        [3, 7.2, 928],
+      ]) {
+        await doors[door](w, await w.line(), qty);
+        const { unitPrice } = await w.line();
+        const got = { ...(await w.figures()), price: Number(unitPrice), stock: await stock(w) };
+        const total = Math.round((qty * price + tax) * 100) / 100;
+        expect(got).toMatchObject({
+          ...{ tax, invTax: tax, reported: tax, pieces: qty * 24, stock: left },
+          ...(priced && { price, total, invTotal: total }),
+        });
+      }
+    });
+
+    it("the line removed and the product added again is sold in today's pack", async () => {
+      const w = await repacked("a bulk price", 12);
+      await page(w, [{ productId: w.product.id, qty: 2 }]);
+      expect([(await w.figures()).tax, await stock(w)]).toEqual([2.4, 976]);
+    });
+
+    it("a box and 3 pieces typed on an office list are today's box", async () => {
+      const w = await repacked("a bulk price", 12);
+      const { id, productId, unitPrice } = await w.line();
+      const typed = { id, productId, qty: 15, boxes: 1, pieces: 3, unitPrice: Number(unitPrice) };
+      await w.update({ replaceAll: true, items: [typed] });
+      expect([(await w.figures()).tax, await stock(w)]).toEqual([1.5, 985]);
+    });
+
+    it.each([
+      ["a bulk price", "box", 11424],
+      ["a bulk price", "piece", 952],
+      ["Update from order", "box", 11424],
+      ["Update from order", "piece", 952],
+    ] as const)(
+      "24 to single, %s, then 12 answered %s: stock %d, the line keeps its tax and price",
+      async (first, reading, left) => {
+        const w = await worlds.world({ ...B, to: null, reading: "piece" });
+        await w.generate(2);
+        await w.repack();
+        await w.bill();
+        await wrote[first][0](w);
+        await w.setPack(12, reading);
+        await w.plainSave();
+        const { unitPrice } = await w.line();
+        const got = [await stock(w), (await w.figures()).tax, Number(unitPrice)];
+        expect(got).toEqual([left, 4.8, wrote[first][1]]);
+      },
+    );
+  });
+
   it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
     const w = await worlds.world({ ...B, to: 12, reading: "piece" });
     await w.invoiceAlone();
