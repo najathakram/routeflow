@@ -776,4 +776,25 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
       160,
     );
   }, 60_000);
+
+  it("W-3157: after a truck return took unbilled pieces on a line, a Record return still credits the billed ones, with no reason", async () => {
+    const b = await base("w3157-then");
+    const o = await addOrder(b, { ordered: 20, delivered: 40, invoiced: 20, evidence: false });
+    const created: any = await inTenant(b, () =>
+      returns.create(
+        {
+          orderId: o.orderId,
+          reason: "EXCESS_ORDER",
+          items: [{ productId: b.productId, orderItemId: o.lineId, qty: 22 }],
+        } as any,
+        b.operatorId,
+        "OPERATOR",
+      ),
+    );
+    await inTenant(b, () => returns.approve(created.id));
+    await inTenant(b, () => returns.receive(created.id, b.operatorId));
+    expect(await frozenOf(created.id)).toBe(20);
+    const r = await capture(b, o.orderId, 11);
+    expect(Number(retOf(r).creditSubtotal)).toBe(11 * PRICE);
+  }, 60_000);
 });

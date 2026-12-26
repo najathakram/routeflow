@@ -595,8 +595,18 @@ export class InlineReturnsQuoteService {
     // One read finds the orders that have any; only those read their gap.
     const frozenOrders = await this.ordersWithFrozenNeverBilled(db, distinctOrderIds);
     const priorNeverBilled = new Map<string, Map<string, number>>();
-    for (const orderId of frozenOrders)
-      priorNeverBilled.set(orderId, frozenPiecesByProduct(await gapOf(orderId)));
+    for (const orderId of frozenOrders) {
+      const gap = await gapOf(orderId);
+      priorNeverBilled.set(orderId, frozenPiecesByProduct(gap));
+      // W-3157: a truck return's never-billed pieces used up none of the billed line it names
+      for (const f of gap.standardFrozen) {
+        const rows = matchingSet.filter(
+          (l) => l.sourceOrderId === orderId && l.sourceOrderItemId === f.sourceOrderItemId,
+        );
+        if (rows.length === 1)
+          rows[0].returnedPieces = Math.max(0, (rows[0].returnedPieces ?? 0) - (f.pieces ?? 0));
+      }
+    }
 
     const remainingByKey: RemainingSupply[] = [];
     for (const [key, sold] of soldByOrderProduct) {
