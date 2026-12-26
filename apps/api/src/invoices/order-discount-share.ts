@@ -11,6 +11,7 @@ import {
   planHeaderOnlyTotals,
   type IssuedEditCtx,
 } from "./locked-invoice-edit";
+import { revisedRowsOf } from "./invoice-detail-read";
 import { editedItemsTotals } from "./invoice-edit-figures";
 import { revisionSides } from "./invoice-revisions";
 import { allocateOrderRegularTax } from "./manual-invoice-context";
@@ -31,6 +32,11 @@ export interface DiscountPart {
   kept?: number;
   qty: ReadonlyMap<string, number>;
 }
+/**
+ * What a save moves over the order's other open drafts: `cut` no longer fits its own invoice (`own` of it is the share of
+ * goods that left unbilled), `hand` is what each has back (+) or hands back (-).
+ */
+export type Shift = { cut: number; own?: number; hand: ReadonlyMap<string, number> };
 /** An invoice as a plan would leave it (the counter's preview), read in place of the stored one. */
 export type PlannedInvoice = { id: string; discount: number; taxAmount: number; lines: any[] };
 
@@ -115,9 +121,49 @@ export async function unbilledDiscount(db: any, orderId: string, before?: number
 }
 
 /**
+ * What a save's cuts moved off each of these (+) or onto it (-), from its History: `moved` on the "Revised" rows, newest
+ * first while each "after" is the figure known. A discount a person typed since ends it.
+ */
+async function movedOff(db: any, invoices: any[]): Promise<number[]> {
+  const where = { ...revisedRowsOf(""), entityId: { in: invoices.map((i) => i.id) } };
+  const rows: any[] = await db.auditLog.findMany({ where, orderBy: { createdAt: "desc" } });
+  return invoices.map((i) => {
+    let had = num(i.discount);
+    let off = 0;
+    for (const { meta } of rows.filter((r) => r.entityId === i.id)) {
+      const before = num(meta.before?.discount);
+      if (num(meta.after?.discount) !== had || (meta.moved === undefined && before !== had)) break;
+      had = before;
+      off -= num(meta.moved);
+    }
+    return roundMoney(off);
+  });
+}
+
+/**
+ * An invoice whose goods go up (`goods`: of each the save writes, after it) has back what a cut took from it, never more
+ * than the rise: first from the open drafts that have it, then what was lost. A sent invoice keeps what it took.
+ */
+export async function handBack(db: any, live: any[], goods: ReadonlyMap<string, number>) {
+  const rise = (i: any) => (goods.get(i.id) ?? 0) - num(i.subtotal);
+  if (!live.some((i) => rise(i) >= 0.005)) return new Map<string, number>();
+  const off = await movedOff(db, live);
+  const took: number[] = [];
+  for (const [n, i] of live.entries()) {
+    const has = off[n] < 0 && i.status === InvoiceStatus.DRAFT;
+    took.push(has && (goods.has(i.id) || (await withMore(db, i, off[n]))) ? -off[n] : 0);
+  }
+  const room = (i: any) => (goods.get(i.id) ?? 0) - num(i.discount);
+  const most = live.map((i, n) => Math.min(off[n], rise(i), room(i)));
+  const back = largestFirst(sum(off) + sum(took), most);
+  const less = largestFirst(sum(back), took);
+  return new Map(live.map((i, n) => [i.id as string, roundMoney(back[n] - less[n])]));
+}
+
+/**
  * The discount of each of these invoices, and `taxed`: the order's tax for the goods of new ones together (the last goods
- * take what the others leave of it), in the shape the tax allocators read. `over`: what no longer fits any of them.
- * `stored`: each part's row before the save. `unbilled`: what `unbilledDiscount` said before it.
+ * take what the others leave of it), in the shape the tax allocators read. `shift`: what moves over the other drafts.
+ * `stored`: each part's row before the save, and what is `moved` onto it. `unbilled`: what `unbilledDiscount` said before it.
  */
 export async function orderDiscountShare(
   db: any,
@@ -127,7 +173,7 @@ export async function orderDiscountShare(
   unbilled = 0,
 ): Promise<{
   discounts: number[];
-  over: number;
+  shift: Shift;
   taxed: { tax: number; subtotal: number };
   siblings: number;
   stored: any[];
@@ -144,14 +190,16 @@ export async function orderDiscountShare(
   const last = after < 0.005;
 
   // goods an invoice did not bill before bring their share of what is left
-  const now = stored.map((i) => num(i?.discount));
   const most = parts.map((p) => Math.max(0, p.goods + (p.kept ?? 0)));
+  const hand = await handBack(db, live, new Map(parts.map((p, i) => [p.id ?? "", most[i]])));
+  const back = parts.map((p) => hand.get(p.id ?? "") ?? 0);
+  const now = stored.map((i, n) => roundMoney(num(i?.discount) + back[n]));
   const fresh = parts.map((p, i) => {
     if (!stored[i]) return p.goods;
     const before = qtyByLine(stored[i].items);
     return value(new Map([...p.qty].map(([id, q]) => [id, q - (before.get(id) ?? 0)])));
   });
-  const left = all - sum(live.map(had));
+  const left = all - sum(live.map(had)) - sum([...hand.values()]);
   const brought = sum(fresh);
   const add = shareByValue(
     last ? left : (left * brought) / (brought + after),
@@ -159,18 +207,20 @@ export async function orderDiscountShare(
   );
   const fit = now.map((d, i) => roundMoney(Math.min(d + add[i], most[i])));
   // what no longer fits its goods, and the share of goods that left unbilled, goes to the open drafts
-  const cut = sum(now.map((d, i) => Math.max(0, d - most[i]))) + freed(unbilled, sum(add) + after);
-  const more = largestFirst(
-    cut,
-    fit.map((d, i) => (stored[i]?.status === InvoiceStatus.DRAFT ? most[i] - d : 0)),
-  );
+  const cuts = now.map((d, i) => Math.max(0, d - most[i]));
+  const free = freed(unbilled, sum(add) + sum([...hand.values()]) + after);
+  const room = fit.map((d, i) => (stored[i]?.status === InvoiceStatus.DRAFT ? most[i] - d : 0));
+  const more = largestFirst(sum(cuts) + free, room);
   const discounts = fit.map((d, i) => roundMoney(d + more[i]));
-  const over = roundMoney(cut - sum(more));
+  const cut = roundMoney(sum(cuts) + free - sum(more));
+  const shift = { cut, own: Math.min(cut, free), hand };
+  for (const [i, onto] of largestFirst(sum(cuts), room).entries())
+    if (stored[i]) stored[i] = { ...stored[i], moved: roundMoney(back[i] - cuts[i] + onto) };
 
   const goods = roundMoney(sum(parts.map((p) => p.goods)));
   const taxed = { tax: num(order.tax), subtotal: num(order.subtotal) || 1 };
   const siblings = others.length + parts.length;
-  if (!others.length) return { discounts, over, taxed, siblings, stored };
+  if (!others.length) return { discounts, shift, taxed, siblings, stored };
   // cumulative, so any split adds up to the order's tax; before the cutover the discount does not lower it
   const net = discountModeOf(order) === "PRE_TAX" ? 1 : 0;
   const base = taxed.subtotal - net * all;
@@ -189,7 +239,7 @@ export async function orderDiscountShare(
     ),
   );
   if (last && Math.abs(moved) < 0.015 && rest >= 0) tax = rest;
-  return { discounts, over, taxed: { tax: Math.max(0, tax), subtotal: goods }, siblings, stored };
+  return { discounts, shift, taxed: { tax: Math.max(0, tax), subtotal: goods }, siblings, stored };
 }
 
 /**
@@ -250,8 +300,8 @@ export function partTax(
 }
 
 /**
- * The totals of a line edit. On an order's draft a discount the edit leaves alone fits the goods; `cut` is the rest, for the
- * other drafts. The order's only invoice, voided ones counted, stays refused: nothing can have moved onto it.
+ * The totals of a line edit. On an order's draft a discount the edit leaves alone fits the goods, or has back what was cut:
+ * `cut` is what moves then. The order's only invoice, voided ones counted, is refused a cut: nothing can have moved onto it.
  */
 export async function editedDraftTotals(
   tx: any,
@@ -259,20 +309,25 @@ export async function editedDraftTotals(
   invoice: any,
   dto: { discount?: number | null; shippingFee?: number | null },
   isTaxExempt: boolean,
-) {
+): Promise<ReturnType<typeof editedItemsTotals> & { cut?: Shift }> {
   const totals = editedItemsTotals(itemsData, invoice, dto, isTaxExempt);
   const { discount, subtotal } = totals;
-  const cut = roundMoney(discount - subtotal);
   const { id, orderId } = invoice;
-  const fits = cut <= 0 || subtotal < 0 || discount !== num(invoice.discount);
-  if (fits || !orderId || invoice.status !== InvoiceStatus.DRAFT) return { ...totals, cut: 0 };
-  if (!(await tx.invoice.count({ where: { orderId, id: { not: id } } })))
-    return { ...totals, cut: 0 };
-  const fitted = { ...dto, discount: subtotal };
-  return { ...editedItemsTotals(itemsData, invoice, fitted, isTaxExempt), cut };
+  const typed = subtotal < 0 || discount !== num(invoice.discount);
+  if (typed || !orderId || invoice.status !== InvoiceStatus.DRAFT) return totals;
+  const all: any[] = await tx.invoice.findMany({ where: { orderId } });
+  const live = all.filter((i) => i.status !== InvoiceStatus.VOID);
+  const hand = await handBack(tx, live, new Map([[id, subtotal]]));
+  const cut = all.length > 1 ? Math.max(0, roundMoney(discount - subtotal)) : 0;
+  if (!cut && !hand.get(id)) return totals;
+  const fitted = { ...dto, discount: roundMoney(discount + (hand.get(id) ?? 0) - cut) };
+  return { ...editedItemsTotals(itemsData, invoice, fitted, isTaxExempt), cut: { cut, hand } };
 }
 
-/** The one History line of an order's draft whose stored discount a save changes; an issued one has its own. */
+/**
+ * The one History line of an order's draft whose stored discount a save changes; an issued one has its own. `was.moved`: how
+ * much of the change a cut took off it (-) or moved onto it (+), its share of the order's discount left out.
+ */
 export async function auditDiscount(tx: any, was: any, now: any, source?: InvoiceRevisionSource) {
   if (was?.status !== InvoiceStatus.DRAFT || num(was.discount) === num(now.discount)) return;
   await auditRestatement(tx, {
@@ -281,77 +336,95 @@ export async function auditDiscount(tx: any, was: any, now: any, source?: Invoic
     ...revisionSides(was, was.items, now),
     linesChanged: countLinesChanged(was.items, now.items),
     paid: 0,
-    ...(source && { extra: { source } }),
+    extra: { moved: num(was.moved), ...(source && { source }) },
   });
 }
 
+/** An open draft's figures with this much more discount; null: what typing it there would refuse (its tax, a payment, a credit memo). */
+async function withMore(tx: any, draft: any, more: number) {
+  try {
+    const locked = await loadLockedInvoiceForEdit(tx, draft.id);
+    const discount = roundMoney(num(draft.discount) + more);
+    const { subtotal: _same, ...figures } = planHeaderOnlyTotals(locked, { discount });
+    const change = { money: true, newTotal: figures.total };
+    await judgeCutAgainstPaid(tx, locked, figures.total, "DRAFT");
+    await assertEditableUnderLock(tx, locked, { mode: "DRAFT" } as IssuedEditCtx, change);
+    return figures;
+  } catch (err) {
+    if (!(err instanceof ConflictException)) throw err;
+    return null;
+  }
+}
+
 /**
- * The order's other open drafts take `cut`, a discount that no longer fits its own invoice, the largest first. Without it
- * (the invoice `not` is restored) they instead give back what they took after its void, up to what is more than the
- * order's discount. The void's History line has what each had then; an older line only its time. Returns how much of `cut` moved.
+ * The order's other open drafts take the cut, the largest first, and hand back what a risen invoice has back. Without a
+ * `shift` (the invoice `not` is restored) they give back what they took after its void, up to what is more than the order's
+ * discount, and what was moved onto the restored one and is back where it came from comes off it. The void's History line
+ * has what each had then; an older line only its time. Returns how much of the cut moved.
  */
 export async function shiftDiscount(
   tx: any,
   orderId: string,
   not: string[],
-  { cut, source }: { cut?: number; source?: InvoiceRevisionSource },
+  shift?: Shift,
+  source?: InvoiceRevisionSource,
 ): Promise<number> {
-  const back = cut === undefined;
   const gone =
-    back &&
+    !shift &&
     (await tx.auditLog.findFirst({
       where: { entityType: "invoice", entityId: not[0], action: "invoice.voided" },
       orderBy: { createdAt: "desc" },
     }));
-  if (back ? !gone : cut <= 0) return 0;
+  if (shift ? shift.cut <= 0 && !shift.hand.size : !gone) return 0;
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { lineItems: true } });
   const all = num(order?.discountAmount);
-  if (back && all <= 0) return 0;
   const { live, share } = await discountGiven(tx, order);
   const open = (i: any) => num(i.subtotal) - num(i.discount);
   const drafts = live
-    .filter((i) => i.status === InvoiceStatus.DRAFT && !not.includes(i.id))
+    .filter((i) => i.status === InvoiceStatus.DRAFT && !(shift && not.includes(i.id)))
     .sort((a, b) => open(b) - open(a) || a.createdAt - b.createdAt);
-  // a person's own discount on the restored invoice counts only up to its share
-  const given = (i: any) =>
-    not.includes(i.id) ? Math.min(num(i.discount), share(i)) : num(i.discount);
-  const had = (i: any) =>
-    num(gone.meta.extra?.discounts?.[i.id] ?? (i.createdAt > gone.createdAt ? 0 : i.discount));
-  const less = back
-    ? shareByValue(
-        sum(live.map(given)) - all,
-        drafts.map((i) => num(i.discount) - had(i)),
-      )
-    : [];
-  let left = cut ?? 0;
-  for (const [i, draft] of drafts.entries()) {
-    const move = back ? -less[i] : roundMoney(Math.min(left, open(draft)));
-    if (back ? !move : move <= 0) continue;
-    try {
-      const locked = await loadLockedInvoiceForEdit(tx, draft.id);
-      const discount = roundMoney(num(draft.discount) + move);
-      const { subtotal: _same, ...figures } = planHeaderOnlyTotals(locked, { discount });
-      const change = { money: true, newTotal: figures.total };
-      await judgeCutAgainstPaid(tx, locked, figures.total, "DRAFT");
-      await assertEditableUnderLock(tx, locked, { mode: "DRAFT" } as IssuedEditCtx, change);
-      const data = { ...figures, pdfUrl: null };
-      const include = { items: true };
-      const now = await tx.invoice.update({ where: { id: draft.id }, data, include });
-      await auditDiscount(tx, draft, now, source);
-      left = roundMoney(left - move);
-    } catch (err) {
-      if (!(err instanceof ConflictException)) throw err; // what typing it there would refuse (its tax, a payment, a credit memo): the next draft takes it
-    }
+  const hand = new Map(shift?.hand);
+  let less: number[] = [];
+  if (!shift) {
+    const off = await movedOff(tx, live);
+    const had = (i: any) =>
+      num(gone.meta.extra?.discounts?.[i.id] ?? (i.createdAt > gone.createdAt ? 0 : i.discount));
+    const since = (i: any) => (i.id === not[0] ? 0 : Math.max(0, num(i.discount) - had(i)));
+    const its = -off[live.findIndex((i) => i.id === not[0])];
+    const twice = Math.max(0, Math.min(its, -sum(off), sum(live.map(since))));
+    hand.set(not[0], -twice);
+    // a person's own discount on the restored invoice counts only up to its share
+    const given = (i: any) =>
+      i.id === not[0] ? Math.min(num(i.discount) - twice, share(i)) : num(i.discount);
+    less = shareByValue(all > 0 ? sum(live.map(given)) - all : 0, drafts.map(since));
   }
-  return roundMoney((cut ?? 0) - left);
+  const { cut = 0, own = 0 } = shift ?? {};
+  let left = cut;
+  for (const [n, draft] of drafts.entries()) {
+    const back = hand.get(draft.id) ?? 0;
+    const take = roundMoney(Math.max(0, Math.min(left, open(draft))));
+    const more = roundMoney(back + take - (less[n] ?? 0));
+    const figures = more && (await withMore(tx, draft, more));
+    if (!figures) continue; // the next draft takes it
+    const data = { ...figures, pdfUrl: null };
+    const include = { items: true };
+    const now = await tx.invoice.update({ where: { id: draft.id }, data, include });
+    const moved = roundMoney(back + Math.min(take, Math.max(0, left - own)));
+    await auditDiscount(tx, { ...draft, moved }, now, source);
+    left = roundMoney(left - take);
+  }
+  return roundMoney(cut - left);
 }
 
-/** A line edit on a draft's own page cut its discount to its goods: the rest moves, and the save says so. */
-export async function moveCut(tx: any, was: any, now: any, cut: number): Promise<object> {
-  if (!cut) return {};
-  await auditDiscount(tx, was, now, "invoice-edit");
-  const moved = await shiftDiscount(tx, was.orderId, [was.id], { cut, source: "invoice-edit" });
+/** A line edit on a draft's own page cut its discount to its goods, or gave it back what was cut: the save says so. */
+export async function moveCut(tx: any, was: any, now: any, shift?: Shift): Promise<object> {
+  if (!shift) return {};
+  const back = num(shift.hand.get(was.id));
+  const from = back - sum([...shift.hand.values()]);
+  await auditDiscount(tx, { ...was, moved: roundMoney(back - shift.cut) }, now, "invoice-edit");
+  const moved = await shiftDiscount(tx, was.orderId, [was.id], shift, "invoice-edit");
   const usd = (n: number) => `$${roundMoney(n).toFixed(2)}`;
-  const rest = moved ? `, and ${usd(moved)} is on the order's other invoices` : "";
+  const others = moved ? `${usd(moved)} is on` : from >= 0.005 ? `${usd(from)} came off` : "";
+  const rest = others && `, and ${others} the order's other invoices`;
   return { notice: `This invoice now has a discount of ${usd(num(now.discount))}${rest}.` };
 }

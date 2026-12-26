@@ -445,13 +445,14 @@ export class UpdateFromOrderService {
       include: { items: true, payments: true },
     });
     await deps.ledger(invoice.id, order.id, updated.items, tx);
-    await shiftDiscount(tx, order.id, [invoice.id], { cut: share.over });
+    await shiftDiscount(tx, order.id, [invoice.id], share.shift);
     await auditRestatement(tx, {
       orderId: order.id,
       actor: s.actor,
       ...revisionSides(invoice, invoice.items, updated),
       linesChanged: countLinesChanged(invoice.items, updated.items),
       paid: 0, // a draft with any payment row is refused
+      extra: { moved: share.stored[0].moved }, // W-3086
     });
     await setInvoicedQty(tx, order);
     // W-3086: the switch brings the others in step with the order next, so their old lines don't go back onto it

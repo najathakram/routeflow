@@ -9,7 +9,7 @@ import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
  * The control opens the invoice's update-from-order sheet when that invoice is a DRAFT (R-1544 note 4), else the invoice.
  * W-1763: else, when the edit restated a sent or paid invoice (`invoicesRestated`), a warning that says the customer still
  * holds the earlier one, with Review and resend to the invoice's saved=issued prompt (nothing is sent from the edit).
- * W-3086: a draft somebody had kept as it was, and this save brought back in step with the order, is named with its totals.
+ * W-3086: a draft that did not match the order before this save, and that the save changed, is named with its totals.
  * W-2591: and where the invoice's money went, when the edit moved any (`creditMovedWords`).
  * Without either field it is today's success toast.
  */
@@ -17,7 +17,7 @@ export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Op
 
 export const INVOICE_RESTATED_TITLE = "Saved. The customer still has the earlier invoice.";
 
-export const DRAFT_FOLLOWS_TITLE = "Saved. The draft invoice follows the order again.";
+export const DRAFT_FOLLOWS_TITLE = "Saved. The draft invoice changed too.";
 
 export function orderEditSavedToast(
   title: string,
