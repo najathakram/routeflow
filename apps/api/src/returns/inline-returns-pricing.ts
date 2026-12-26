@@ -382,7 +382,9 @@ export function allocateReturnedPieces(
       left -= take;
     }
 
-  if (left > 0) chunks.push({ line: null, pieces: left });
+  // W-3008: earlier part boxes are stored to 3 decimals (0.667 of 6 is 4.002 pieces): what that leaves over is no goods
+  const byPack = chunks.some((c) => (c.line?.unitsPerBox ?? 0) > 1);
+  if (left > (byPack ? 0.1 : 0)) chunks.push({ line: null, pieces: left });
   return chunks;
 }
 
@@ -635,6 +637,7 @@ export function cutChunksTo(
   if ((left.requestedQty ?? 0) > (left.remainingQty ?? 0) + 0.001) return false;
   if (!(left.remainingAmount > 0)) return false;
   const worth = chunks.map((c) => toCents(c.subtotal + (gross ? c.taxAmount + c.categoryTax : 0)));
+  if (worth.reduce((a, b) => a + b, 0) <= toCents(left.remainingAmount)) return false; // it only ever lowers
   allocateCentsLargestRemainder(left.remainingAmount, worth).forEach((to, i) => {
     const c = chunks[i];
     const was = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };

@@ -44,6 +44,7 @@ import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
 import { bookRestockMovement } from "./returns-restock.util";
 import { ReturnUndoService } from "./return-undo";
+import { ReturnsController } from "./returns.controller";
 import { ReturnsService } from "./returns.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -56,6 +57,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
   let tenantCtx: TenantContextService;
   let returns: any;
   let inline: any;
+  let door: ReturnsController;
   let orders: any;
   const tenantIds: string[] = [];
   let seq = 0;
@@ -100,6 +102,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       ),
       idempotency: new IdempotencyService(),
     });
+    door = new ReturnsController(returns, inline, {} as any, {} as any);
     // C-6 writes its lines through the real merge and edit paths, built as b1050-delivered-edit.db.spec.ts does.
     orders = Object.assign(Object.create(OrdersService.prototype), {
       prisma,
@@ -992,6 +995,51 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           expect(await paid(w)).toEqual([20, 10, used(20), used(10)]);
         });
 
+        const old1: typeof both = [["old", { qty: 1 }]];
+        const old4: typeof both = [["old", { qty: 4 }]];
+        const new1: typeof both = [["new", { qty: 1 }]];
+        describe.each(["WRITTEN_OFF", "VOID", "not billed yet"])("one of the two: %s", (state) => {
+          const without = async (w: Bills, which: "old" | "new") => {
+            const id = which === "old" ? w.invoiceId : w.secondId;
+            if (state !== "not billed yet")
+              return prisma.invoice.update({ where: { id }, data: { status: state as any } });
+            await prisma.orderItem.update({
+              where: { id: lineOf(w, which) },
+              data: { invoicedQty: 0 },
+            });
+            await prisma.invoiceItem.deleteMany({ where: { invoiceId: id } });
+            return prisma.invoice.delete({ where: { id } });
+          };
+
+          it.each([
+            ["1 pack of the older", 24, 12, "old", old1, 5],
+            ["all 4 of the older", 24, 12, "old", old4, 10],
+            ["all 6 without the older", 24, 12, "old", both, 10],
+            ["1 of the newer", 24, 12, "new", new1, 5],
+            ["1 single from before a pack of 24", 1, 24, "old", old1, 5],
+          ] as const)(
+            "%s is paid from the other invoice",
+            async (_, pack, to, which, counts, due) => {
+              const w = await onTwoBills(pack, to);
+              await without(w, which);
+              expect((await through(w, [...counts]))[0]).toBe(due); // was refused, the goods already in
+            },
+          );
+
+          it("refused as before: the pack since cleared, or neither on a live invoice", async () => {
+            const cleared = await onTwoBills(24, null);
+            await without(cleared, "old");
+            await expect(through(cleared, old1)).rejects.toMatchObject({ status: 400 });
+            const none = await onTwoBills(24, 12);
+            await without(none, "old");
+            await prisma.invoiceItem.updateMany({
+              where: { invoiceId: none.secondId },
+              data: { qty: 0 },
+            });
+            await expect(through(none, old1)).rejects.toMatchObject({ status: 400 });
+          });
+        });
+
         it("with 10% tax", async () => {
           const w = await onTwoBills();
           const taxed = (id: string, net: number) =>
@@ -1077,7 +1125,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           const { actor, ...stop } = driver ? await onRun(w) : { actor: staff(w) };
           const items = [{ productId: w.productId, qty: 1, ...pcs(pieces), restock: true }];
           const dto = { customerId: w.customerId, items, ...stop };
-          const shown = await inTenant(w, () => inline.quoteService.quote(dto as any, actor));
+          const shown = await inTenant(w, () => door.quoteInline(dto as any, actor));
           const returnKey = `retbills-${RUN}-${++keySeq}`;
           await inTenant(w, () =>
             inline.capture({ ...dto, orderId: w.orderId, returnKey } as any, actor),
@@ -1373,6 +1421,35 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           expect(await through(w, both)).toEqual([25, 98]);
         });
 
+        it("the form refuses nobody the price engine lets through, but without the add-on: as the save does", async () => {
+          for (const who of ["OPERATOR", "TENANT_ADMIN", "own stop", "another stop", "no stop"])
+            for (const on of [true, false]) {
+              const w = await onTwoBills();
+              const driver = who.endsWith("stop") && (await onRun(w));
+              const other = who === "another stop" ? await onRun(await onTwoBills()) : driver;
+              const actor = driver ? driver.actor : { ...staff(w), role: who as any };
+              const at = other && who !== "no stop" && { routeRunStopId: other.routeRunStopId };
+              const items = [{ productId: w.productId, qty: 1, ...pcs(1), restock: true }];
+              const ask = { customerId: w.customerId, items, ...at };
+              const key = { orderId: w.orderId, returnKey: `retwho-${RUN}-${++keySeq}` };
+              const granted = jest.spyOn(inline.addonService, "hasAddon").mockResolvedValue(on);
+              const said = (call: () => Promise<any>) =>
+                inTenant(w, call).then(
+                  () => "goes through",
+                  (e) => [e.getStatus(), e.message],
+                );
+              const form = await said(() => door.quoteInline(ask as any, actor));
+              const save = await said(() => door.captureInline({ ...ask, ...key } as any, actor));
+              const priced = await said(() => inline.quoteService.quote(ask, actor));
+              granted.mockRestore();
+              expect([who, on, form]).toEqual([who, on, on ? priced : save]);
+              const allowed = on && !["another stop", "no stop"].includes(who);
+              expect([who, on, form, save].filter((x) => x === "goes through")).toHaveLength(
+                allowed ? 2 : 0,
+              );
+            }
+        });
+
         describe("Record return after a credit memo: what is left is credited, never refused (W-3008)", () => {
           /** Two bills of 4 and 2 packs at 5.00, less a discount, plus tax; `paid`: in cash, in full. */
           const billed = async (
@@ -1424,8 +1501,9 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             customerId: w.customerId,
             items: [{ productId: w.productId, qty: 1, boxes: 0, pieces, restock: true }],
           });
+          /** What the form shows: the route's own answer, not the service's. */
           const quote = (w: Bills, pieces: number) =>
-            inTenant(w, () => inline.quote(ask(w, pieces), staff(w))) as Promise<any>;
+            inTenant(w, () => door.quoteInline(ask(w, pieces), staff(w))) as Promise<any>;
           const save = (w: Bills, pieces: number, resolution = "STORE_CREDIT") =>
             inTenant(w, () =>
               inline.capture(
@@ -1493,6 +1571,25 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
                 expect([kind, parts, await given(w)]).toEqual([kind, parts, total]);
               }
           });
+
+          it.each([
+            [6, [0.667]],
+            [6, [0.167, 0.167, 0.167, 0.167]],
+            [24, Array(8).fill(0.042)], // each is stored as 1.008 pieces
+          ])(
+            "part boxes of %d by Create Return, the pack cleared, then the rest: no reason asked, 30.00 in all",
+            async (pack, parts) => {
+              for (const before of [0, 1]) {
+                const w = await billedAs4And2(pack, null);
+                if (before) await memo(w, before);
+                for (const qty of parts) await through(w, [["old", { qty }]]);
+                const gone = parts.reduce((n: number, qty) => n + Math.round(qty * pack), 0);
+                await back(w, 6 * pack - gone);
+                const shelved = Math.round((await shelf(w)) * 10) / 10;
+                expect([before, await given(w), shelved]).toEqual([before, 30, 6 * pack]);
+              }
+            },
+          );
 
           it("a refund in cash after a memo: with it, no more than was paid in", async () => {
             for (const tax of [0, 0.0825]) {

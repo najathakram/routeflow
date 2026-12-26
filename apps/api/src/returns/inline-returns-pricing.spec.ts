@@ -6,6 +6,7 @@ import {
   allocateReturnedPieces,
   applyCreditOverride,
   CREDIT_OVERRIDE_EQUAL_TOLERANCE,
+  cutChunksTo,
   priceMatchedChunk,
   priceUnreferencedChunk,
   resolveReturnPackFactor,
@@ -479,6 +480,20 @@ describe("applyCreditOverride (#2695, SA-557: lower-only staff credit price)", (
       overCap: false,
       chunk: net,
     });
+  });
+});
+
+describe("cutChunksTo (W-3008)", () => {
+  it.each([
+    [{ remainingAmount: 20 }, false, 10], // it never raises a credit
+    [{ remainingAmount: 10 }, false, 10],
+    [{ remainingAmount: 4 }, true, 4],
+    [{ remainingAmount: 4, requestedQty: 2, remainingQty: 1 }, false, 10],
+    [{ remainingAmount: 0 }, false, 10],
+  ])("a credit of 10.00 with %j: %s, %d", (left, cut, subtotal) => {
+    const chunk = { subtotal: 10, taxAmount: 0, categoryTax: 0, unitPrice: 5 };
+    expect(cutChunksTo([chunk], left)).toBe(cut);
+    expect(chunk.subtotal).toBe(subtotal);
   });
 });
 
