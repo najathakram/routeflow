@@ -123,9 +123,9 @@ import {
 import {
   assertLineCaps,
   groupInvoiceItems,
-  groupReturnItems,
   lineOfItem,
   nameUnnamedLines,
+  refundGroups,
   resolveLineItems,
   withLines,
 } from "./return-line-items";
@@ -1419,7 +1419,7 @@ export class ReturnsService {
       Array<{ productId: string; orderItemId: string | null; qty: number }> | undefined;
     if (creditable.length >= 2 && pool) {
       pooledRefund = [];
-      for (const group of groupReturnItems(items).values()) {
+      for (const group of refundGroups(items, creditable, packBases, credited).values()) {
         // priced only when billed (qty > 0) on the group's own lines: an unbilled line group was priced 0 (B959), nothing to check
         if (!groupInvoiceItems<HeadroomLine>(group, pool.lines).some((l) => Number(l.qty) > 0))
           continue;
@@ -1623,7 +1623,7 @@ export class ReturnsService {
     const out: RefundItem[] = [];
     const refundable = toRefundableInvoice(invoice);
     // SA-1042 rule 7: a line group is credited against the invoice items billed from its line, a pooled group against the product's.
-    for (const group of groupReturnItems(returnItems).values()) {
+    for (const group of refundGroups(returnItems, [invoice], packBases, credited).values()) {
       const { productId, qty: returnedQty } = group;
       const billed = groupInvoiceItems<any>(group, invoice.items ?? []);
       const billedIds = new Set(billed.map((it: any) => it.id));
@@ -1735,7 +1735,7 @@ export class ReturnsService {
     // SA-1042 rule 7: price per GROUP (product + line when named): a line group's billed items are the creditable invoice items
     // billed from that order line, a pooled group's are all of the product's (SA-628b, the pooled average, unchanged).
     const billedAll: any[] = creditable.flatMap((inv: any) => inv.items ?? []);
-    const groups = groupReturnItems(items);
+    const groups = refundGroups(items, creditable, packBases, credited);
     const billedQtyOf = (g: { productId: string; orderItemId: string | null }) =>
       groupInvoiceItems<any>(g, billedAll).reduce((t: number, it: any) => t + Number(it.qty), 0);
     // SA-840: each returned group is FILLED over its billed lines by `planProductRefund` (the same fill the mint uses) and every

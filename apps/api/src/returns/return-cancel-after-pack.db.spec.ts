@@ -617,8 +617,10 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         const { id } = await create(w, counts, role);
         await inTenant(w, () => returns.approve(id));
         await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
+        const { refundEstimate } = await inTenant(w, () => returns.findOne(id));
         await inTenant(w, () => returns.processRefund(id, undefined, staff(w)));
         const done = await prisma.return.findUniqueOrThrow({ where: { id } });
+        expect(refundEstimate).toBe(Number(done.refundAmount)); // the screen shows what is paid
         return [Number(done.refundAmount), (await shelf(w)) - before];
       };
       const box = { boxes: 1, pieces: 0 };
@@ -820,16 +822,17 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       });
 
       it.each([
-        ["all that is left", 24, null, 24, 5, 98, "OPERATOR"],
-        ["one less", 24, null, 24, 4, 97, "OPERATOR"],
-        ["a driver", 24, null, 24, 5, 98, "DRIVER"],
-        ["2 packs recorded", 24, null, 48, 4, 98, "OPERATOR"],
-        ["5 pieces recorded", 24, null, 5, 5, 79, "OPERATOR"],
-        ["a pack of 12", 12, null, 12, 5, 50, "OPERATOR"],
-        ["the pack set to 1", 24, 1, 24, 5, 98, "OPERATOR"],
+        ["all that is left", 24, null, 24, 5, 15.42, 74, "OPERATOR"],
+        ["one less", 24, null, 24, 4, 15.21, 73, "OPERATOR"],
+        ["a driver", 24, null, 24, 5, 15.42, 74, "DRIVER"],
+        ["2 packs recorded", 24, null, 48, 4, 10.42, 50, "OPERATOR"],
+        ["5 pieces recorded", 24, null, 5, 5, 15.41, 74, "OPERATOR"],
+        ["a pack of 12", 12, null, 12, 5, 15.83, 38, "OPERATOR"],
+        ["the pack set to 1", 24, 1, 24, 5, 15.42, 74, "OPERATOR"],
+        ["its lines named", 24, null, 24, 0, 15.42, 74, "OPERATOR"],
       ])(
-        "no line named after a Record return, %s: whole packs off the old line, the rest off the singles",
-        async (_, pack, to, first, qty, back, role) => {
+        "no line named after a Record return, %s: all of it comes in, credited up to what is still billed",
+        async (_, pack, to, first, qty, credit, back, role) => {
           const w = await billedAfterClear(2, pack, to);
           const old = { where: { orderItemId: lineOf(w, "old") } };
           await prisma.invoiceItem.updateMany({ ...old, data: { unitsPerBox: pack } });
@@ -846,7 +849,12 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           const rest = { subtotal: 20, total: 20 };
           await prisma.invoice.update({ where: { id: w.invoiceId }, data: rest });
           await record(w, pcs(first));
-          expect(await takenIn(w, [["", { qty }]], role)).toBe(back); // was refused at the start
+          const named: Array<[string, object]> = [
+            ["old", { qty: 3 }],
+            ["new", { qty: 2 }],
+          ];
+          // Record return has credited the singles' bill, so their pieces are credited on the old line's
+          expect(await through(w, qty ? [["", { qty }]] : named, role)).toEqual([credit, back]);
         },
       );
 

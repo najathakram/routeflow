@@ -9,7 +9,13 @@ import { BadRequestException } from "@nestjs/common";
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  compareInvoiceFillOrder,
+  piecesPerQtyOf,
+  type LineCredit,
+} from "../credit-notes/line-credit-headroom";
+import {
   capBasis,
+  returnPricingAxis,
   shelfPiecesOf,
   shippedQtyOf,
   type OrderForPieces,
@@ -303,6 +309,49 @@ export function groupInvoiceItems<T>(
       (group.orderItemId == null || row.orderItemId === group.orderItemId)
     );
   });
+}
+
+/**
+ * W-3008: the groups a refund is priced, checked and minted on. Record return counts pieces and may have credited one line for
+ * the goods of another, so a line that counts by itself can have less left on its bills than comes back on it. What it has no
+ * room for moves to the product's other lines, oldest bill first. More than all of them have left moves nowhere: it is refused.
+ */
+export function refundGroups(
+  items: GroupableItem[],
+  invoices: ReadonlyArray<{ id?: string; createdAt?: Date | string | null; items?: any[] | null }>,
+  packBases: Map<string, ProductPackBasis>,
+  credited: ReadonlyMap<string, LineCredit>,
+): Map<string, ReturnGroup> {
+  const out = groupReturnItems(items);
+  const billed = [...invoices].sort(compareInvoiceFillOrder).flatMap((inv) => inv.items ?? []);
+  for (const productId of new Set([...out.values()].map((g) => g.productId))) {
+    const rows = billed.filter((it) => it.productId === productId && Number(it.qty) > 0);
+    const lines = [...new Set(rows.map((it) => it.orderItemId as string | null))].map((id) => {
+      const key = lineBasisKey(productId, id ?? "");
+      const own = rows.filter((it) => it.orderItemId === id);
+      const packs = new Set(own.map(piecesPerQtyOf));
+      const [pack] = packs;
+      const axis = returnPricingAxis(packBases, key, 1, own);
+      if (!packBases.has(key) || packs.size > 1 || "unresolved" in axis) return null;
+      const unit = axis.pieces ? axis.returned : axis.returned * pack; // pieces in one of the line's own unit
+      const left = own.reduce((t, it) => t + Number(it.qty) - (credited.get(it.id)?.qty ?? 0), 0);
+      const back = (out.get(key)?.qty ?? 0) * unit;
+      return { id, key, unit, back, room: Math.max(0, left * pack), tol: 0.001 * pack };
+    });
+    const known = lines.flatMap((l) => (l ? [l] : []));
+    const tol = known.reduce((t, l) => t + l.tol, 0);
+    let over = known.reduce((t, l) => t + Math.max(0, l.back - l.room), 0);
+    const free = known.reduce((t, l) => t + Math.max(0, l.room - l.back), 0);
+    if (known.length < lines.length || over <= tol || over > free + tol) continue;
+    for (const { id, key, unit, back, room } of known) {
+      const more = Math.min(over, Math.max(0, room - back));
+      const qty = (Math.min(back, room) + more) / unit;
+      over -= more;
+      if (qty > 0) out.set(key, { key, productId, orderItemId: id, qty });
+      else out.delete(key);
+    }
+  }
+  return out;
 }
 
 /** The order line a standard item names, as the wire shows it (a snapshot of the line, never the live product), or null. */
