@@ -314,7 +314,8 @@ export function groupInvoiceItems<T>(
 /**
  * W-3008: the groups a refund is priced, checked and minted on. Record return counts pieces and may have credited one line for
  * the goods of another, so a line that counts by itself can have less left on its bills than comes back on it. What it has no
- * room for moves to the product's other lines, oldest bill first. More than all of them have left moves nowhere: it is refused.
+ * room for moves to the product's other lines, oldest bill first. The goods are in: more than all of them have left is refunded at
+ * what is left, 0.00 when that is nothing.
  */
 export function refundGroups(
   items: GroupableItem[],
@@ -341,8 +342,7 @@ export function refundGroups(
     const known = lines.flatMap((l) => (l ? [l] : []));
     const tol = known.reduce((t, l) => t + l.tol, 0);
     let over = known.reduce((t, l) => t + Math.max(0, l.back - l.room), 0);
-    const free = known.reduce((t, l) => t + Math.max(0, l.room - l.back), 0);
-    if (known.length < lines.length || over <= tol || over > free + tol) continue;
+    if (known.length < lines.length || over <= tol) continue;
     for (const { id, key, unit, back, room } of known) {
       const more = Math.min(over, Math.max(0, room - back));
       const qty = (Math.min(back, room) + more) / unit;

@@ -14,6 +14,7 @@
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
 import { ReturnStatus } from "@prisma/client";
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -214,6 +215,10 @@ export async function readNeverBilledGap(
   const invoices: any[] = (order as any)?.invoices ?? [];
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
+  );
+  await billedAtSoldSize(
+    tx,
+    creditable.flatMap((inv) => inv.items ?? []),
   );
   const gap: NeverBilledGap = {
     lines,

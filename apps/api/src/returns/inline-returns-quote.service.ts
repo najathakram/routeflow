@@ -7,6 +7,7 @@
  * then hands everything to the pure `inline-returns-pricing.ts` engine. Read-only:
  * nothing here writes a Return/ReturnItem row (that's PR-1c/1d's capture path).
  */
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import {
   BadRequestException,
   ConflictException,
@@ -269,23 +270,23 @@ export class InlineReturnsQuoteService {
       ...src.map((r) => r.invoiceId),
       ...orderInvoices.map((i) => i.id),
     ])) {
-      const lines = (
-        await db.invoiceItem.findMany({
-          where: { invoiceId },
-          select: {
-            id: true,
-            orderItemId: true,
-            productId: true,
-            subtotal: true,
-            qty: true,
-            boxes: true,
-            unitsPerBox: true,
-            pieces: true,
-            product: { select: { unitsPerBox: true } },
-          },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        })
-      ).map(toHeadroomLine);
+      const rows: any[] = await db.invoiceItem.findMany({
+        where: { invoiceId },
+        select: {
+          id: true,
+          orderItemId: true,
+          productId: true,
+          subtotal: true,
+          qty: true,
+          boxes: true,
+          unitsPerBox: true,
+          pieces: true,
+          product: { select: { unitsPerBox: true } },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      await billedAtSoldSize(db, rows);
+      const lines = rows.map(toHeadroomLine);
       linesOf.set(invoiceId, lines);
       const credited = await loadLineCredits(db, invoiceId, lines);
       for (const line of lines) {
@@ -1275,6 +1276,10 @@ export class InlineReturnsQuoteService {
       },
     });
 
+    await billedAtSoldSize(
+      db,
+      invoices.flatMap((inv: any) => inv.items),
+    );
     const lines: CandidateInvoiceLine[] = [];
     // B786 Amendment 1: each product's pack introductions, read once and only for a line nothing else resolved
     const introsByProduct = new Map<string, Promise<PackIntroRow[]>>();

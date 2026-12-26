@@ -24,6 +24,7 @@
  * (see `issueCreditInTx`'s doc comment and `sumInlineReturnCredit`'s), HIGH-3 moves approve's
  * body onto a validated DTO, MED-5/6/7 are documented at their own call sites below.
  */
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import {
@@ -975,6 +976,7 @@ export class InlineReturnsService {
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       });
+      await billedAtSoldSize(tx, rows);
       const lines: HeadroomLine[] = rows.map(toHeadroomLine);
       const credited = await loadLineCredits(tx, invoiceId, lines);
       for (const line of lines) {

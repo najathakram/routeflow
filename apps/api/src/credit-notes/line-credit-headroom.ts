@@ -1,3 +1,4 @@
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { packFromOwnSplit, roundMoney } from "@routeflow/pricing";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { billedPart } from "../returns/never-billed-split";
@@ -741,6 +742,10 @@ export async function loadOrderPool(
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  await billedAtSoldSize(
+    db,
+    invoices.flatMap((inv) => inv.items ?? []),
+  );
   // the replay fills lines in the pricer's order (SA-840 A-2), whatever order the rows came back in
   invoices.sort(compareInvoiceFillOrder);
   const ids = invoices.map((i) => i.id);
