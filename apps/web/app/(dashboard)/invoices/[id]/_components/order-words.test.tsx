@@ -339,6 +339,7 @@ describe("invoice page: order words for an invoice-first business", () => {
       status: "VOID",
       balanceDue: "0.00",
       order: { status: "CANCELLED", orderNumber: "ORD-9" },
+      restoreOffered: true,
     });
     mockPost.mockResolvedValue({ data: res });
     await settled(await show());
@@ -361,5 +362,30 @@ describe("invoice page: order words for an invoice-first business", () => {
     mockInvoice = invoice({ status: "VOID", order: { status: "CANCELLED", orderNumber: "ORD-9" } });
     await settled(await show());
     expect(screen.queryByRole("button", { name: "Unvoid" })).not.toBeInTheDocument();
+  });
+
+  it("W-3171 switch off: a sale voided with Void sale still has Unvoid", async () => {
+    answer({ invoiceLed: false });
+    mockInvoice = invoice({
+      status: "VOID",
+      order: { status: "CANCELLED", orderNumber: "ORD-9" },
+      restoreOffered: true, // the server says how it was voided
+    });
+    await settled(await show());
+    expect(screen.getByRole("button", { name: "Unvoid" })).toBeInTheDocument();
+  });
+
+  it("W-3171 a voided sale says what Sell again does to the shelf", async () => {
+    mockInvoice = invoice({
+      status: "VOID",
+      order: { status: "CANCELLED", orderNumber: "ORD-9" },
+      restoreOffered: true,
+    });
+    await settled(await show());
+    expect(
+      screen.getByText(
+        "Voided by mistake? Use Unvoid. Sell again takes the goods off your stock again.",
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -264,6 +264,7 @@ export interface Invoice extends Pick<
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
+  restoreOffered?: boolean;
   /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
   linesEditableBeforeDelivery?: boolean;
   /** W-2592: the order's edit revision, sent back with a line edit before delivery. */

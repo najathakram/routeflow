@@ -21,6 +21,21 @@ import { recorderOf } from "../payment-row-writer";
 
 const logger = new Logger("RestoreSale");
 
+/** The sale can be brought back whole: it was voided with Void sale, or the business is invoice-led today. */
+export async function restoreOffered(
+  featureConfig: InvoiceLedConfig | undefined,
+  db: any,
+  tenantId: string,
+  orderId: string,
+): Promise<boolean> {
+  const cancelled = await db.auditLog.findFirst({
+    where: { action: AUDIT_ACTIONS.ORDER_CANCELLED, entityId: orderId },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  return !!cancelled?.meta?.voidSale || readInvoiceLed({ featureConfig }, db, tenantId);
+}
+
 export interface RestoreSaleDeps {
   prisma: PrismaService;
   featureConfig?: InvoiceLedConfig;
@@ -52,7 +67,7 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
   if (inv.status !== InvoiceStatus.VOID)
     return inv.status === InvoiceStatus.DRAFT && inv.orderId ? { ...inv, leftAsDraft: true } : inv;
   const orderId: string | null = inv.orderId;
-  if (!orderId || !(await readInvoiceLed({ featureConfig }, db, tenantId)))
+  if (!orderId || !(await restoreOffered(featureConfig, db, tenantId, orderId)))
     return invoices.unvoidInvoice(id, user, dto);
   const order = await db.order.findUnique({
     where: { id: orderId },

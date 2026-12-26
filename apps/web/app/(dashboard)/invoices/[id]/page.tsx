@@ -164,7 +164,7 @@ import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
-import { VoidedPaymentLine } from "./VoidedPaymentLine";
+import { VoidedPaymentLine, VoidedSaleHint } from "./VoidedPaymentLine";
 import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -836,7 +836,8 @@ export default function InvoiceDetailPage() {
     (!invoiceFirst || isPendingMirror) &&
     (!saleUi.issuable || saleUi.deliver) &&
     !!(invoice as any).orderId;
-  const canUnvoid = status === "VOID" && (invoice.order?.status !== "CANCELLED" || invoiceLed);
+  const canUnvoid =
+    status === "VOID" && (invoice.order?.status !== "CANCELLED" || !!invoice.restoreOffered);
   const saleBack = canUnvoid && invoice.order?.status === "CANCELLED"; // W-2697: Unvoid brings the sale back
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
@@ -1758,6 +1759,7 @@ export default function InvoiceDetailPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
         <div className="lg:col-span-2">
+          {saleBack && isStaff && <VoidedSaleHint />}
           <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-4 shadow-card sm:p-8">
             {/* Status ribbon */}
             <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />

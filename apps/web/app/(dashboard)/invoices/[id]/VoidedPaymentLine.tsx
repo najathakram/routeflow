@@ -44,3 +44,12 @@ export function VoidedPaymentLine({
     </div>
   );
 }
+
+/** W-3171: on a voided sale that Unvoid can bring back, before anyone presses Sell again. */
+export function VoidedSaleHint() {
+  return (
+    <p className="text-sm text-navy/70">
+      Voided by mistake? Use Unvoid. Sell again takes the goods off your stock again.
+    </p>
+  );
+}

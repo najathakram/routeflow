@@ -223,7 +223,8 @@ export async function cancelOrderInTx(
       action: AUDIT_ACTIONS.ORDER_CANCELLED,
       entityType: "Order",
       entityId: id,
-      meta: { fromStatus: lockedStatus },
+      // W-2697: only Void sale passes cameBackLines; its undo reads this mark, whatever the switch says by then.
+      meta: { fromStatus: lockedStatus, ...(cameBackLines ? { voidSale: true } : {}) },
     },
   });
   if (cancelReturnsStock) {

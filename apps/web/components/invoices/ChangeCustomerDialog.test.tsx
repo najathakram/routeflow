@@ -313,6 +313,19 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
       h.onError({ response: { data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason } } }),
     );
 
+  it("W-2697: a voided sale cannot move, so no promise to unvoid it after the move", async () => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={{ ...(voided as object), order: { status: "CANCELLED" } } as never}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    expect(screen.queryByText(/After the move, unvoid it/)).toBeNull();
+  });
+
   it("T13: Change is shown on a VOID invoice, with the stays-void notice once a customer is picked; a written-off one has none", async () => {
     const { unmount } = renderWithProviders(
       <ChangeCustomerAction

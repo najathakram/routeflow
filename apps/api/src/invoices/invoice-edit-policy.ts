@@ -758,6 +758,12 @@ export async function invoiceStaffDetailFields(
     ...send,
     issuedEditOn,
     voidSaleOffered: await voidSaleOffered,
+    // W-2697: Unvoid on a cancelled sale follows how it was voided; the web never derives it.
+    restoreOffered:
+      !!tenantId &&
+      inv.status === InvoiceStatus.VOID &&
+      !!inv.orderId &&
+      (await voids.restoreOffered(featureConfig, prisma.forTenant(), tenantId, inv.orderId)),
     issueSaleOffered: await issueSaleOffered({ prisma, featureConfig }, actor, inv),
     deliverLater,
     voidCancelsSale:
