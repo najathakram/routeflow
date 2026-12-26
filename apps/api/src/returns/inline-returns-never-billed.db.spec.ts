@@ -146,16 +146,20 @@ describeDb(
      */
     async function seed(
       label: string,
-      o: { pack?: number; dropped?: { billed: number; left: number } } = {},
+      o: {
+        pack?: number;
+        dropped?: { billed: number; left: number };
+        cut?: { billed: number; delivered: number; price: number };
+      } = {},
     ) {
       // pack 12: the line is 1 box billed of 2 delivered at 120.00 a box; else 8 pieces billed of 10 at 10.00
       const pack = o.pack ?? null;
       // B1531b: a product dropped from the draft: its line is CANCELLED (qty 0), an invoice item still names it for `billed`
       // pieces, and `left` pieces went out of stock on the order's SALE rows
       const dropped = o.dropped;
-      const billedQty = dropped ? dropped.billed : pack ? 1 : 8;
-      const deliveredQty = dropped ? 0 : pack ? 2 : 10;
-      const unitPrice = pack ? 120 : 10;
+      const billedQty = dropped ? dropped.billed : (o.cut?.billed ?? (pack ? 1 : 8));
+      const deliveredQty = dropped ? 0 : (o.cut?.delivered ?? (pack ? 2 : 10));
+      const unitPrice = o.cut?.price ?? (pack ? 120 : 10);
       const total = billedQty * unitPrice;
       seq += 1;
       const slug = assertTestTenant(
@@ -396,6 +400,25 @@ describeDb(
       expect(creditOf(r)).toBe(20);
       expect(await frozenOf(retOf(r).id)).toBe(0);
       expect(await stockOf(s)).toBe(2);
+    }, 60_000);
+
+    it("W-3157 T6: 40 handed over, 6 billed at 2.00, an office Record return of 34: 0.00, 34 frozen, shelf +34; saved twice is one return", async () => {
+      const s = await seed("w3157", { cut: { billed: 6, delivered: 40, price: 2 } });
+      expect((await quote(s, 34)).total).toBe(0);
+      const dto = {
+        customerId: s.customerId,
+        orderId: s.orderId,
+        items: [{ productId: s.productId, qty: 34, boxes: 0, pieces: 34 }],
+        returnKey: `f8-${RUN}-w3157`,
+        resolution: "STORE_CREDIT",
+      };
+      const save = () => inTenant(s, () => inline.capture(dto, userOf(s, "OPERATOR")));
+      const r = await save();
+      await save();
+      expect(creditOf(r)).toBe(0);
+      expect(await frozenOf(retOf(r).id)).toBe(34);
+      expect(await stockOf(s)).toBe(34);
+      expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(1);
     }, 60_000);
 
     it("NB-4 two driver captures of 2 share ONE gap: the first is 0.00, the second credits 20.00", async () => {

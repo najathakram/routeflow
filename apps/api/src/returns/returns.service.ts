@@ -159,7 +159,12 @@ import {
   splitReturnItems,
   overDeliveryLeft,
 } from "./never-billed-split";
-import { freezeFromGap, gapFactorOf, readNeverBilledGap } from "./never-billed-gap";
+import {
+  freezeFromGap,
+  gapFactorOf,
+  readNeverBilledGap,
+  unbilledFirstItems,
+} from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
   CHARGE_ITEM_SELECT,
@@ -1130,14 +1135,22 @@ export class ReturnsService {
       (p) => gapFactorOf(gap, p),
       gap.basis,
     );
+    // W-3157: more coming back than is still billed: the unbilled pieces come first
+    const first = droppedOnly ? await unbilledFirstItems(tx, orderId, gap, ret) : new Set<string>();
     const scope = droppedOnly
-      ? ret.items.filter((it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0)
+      ? ret.items.filter(
+          (it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0 || first.has(it.id),
+        )
       : ret.items;
     if (scope.length === 0) return ret.items;
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
-        if (!gone.has(productId)) gap.offLine.delete(productId);
-    const frozen = freezeFromGap(gap, scope, droppedOnly);
+        if (
+          !gone.has(productId) &&
+          !ret.items.some((i) => i.productId === productId && first.has(i.id))
+        )
+          gap.offLine.delete(productId);
+    const frozen = freezeFromGap(gap, scope, droppedOnly, first);
     // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
     // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
     for (const it of scope) {

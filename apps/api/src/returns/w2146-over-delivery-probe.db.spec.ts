@@ -620,7 +620,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     return { b, line, invoice, edit };
   }
 
-  it("(b2) ordered 160, stamped delivered 160 (no evidence), draft cut to 23: paid first, nothing frozen, both doors", async () => {
+  it("(b2) ordered 160, stamped delivered 160 (no evidence), draft cut to 23: 137 back is unbilled first, 23 back paid first, both doors", async () => {
     const { b, line, invoice, edit } = await b2(false);
     await edit();
     const after = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
@@ -639,8 +639,8 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     }).toEqual({
       storedQty: 23,
       deliveredQty: 160,
-      draftQuote: 57.5,
-      sentQuote: 57.5,
+      draftQuote: 0, // W-3157: 137 back on 23 billed, so the unbilled 114 come first
+      sentQuote: 0,
       paid23: 57.5,
       frozen: 0,
     });
@@ -665,14 +665,14 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     expect(await frozenOf(created.id)).toBe(0);
   }, 60_000);
 
-  it("(a) with no evidence row the same 23/160 line is paid first: 57.50, the stamped gap beyond the billed 23 is master's 114", async () => {
+  it("(a) with no evidence row, 137 back on 23 billed (W-3157): 0.00, the 137 are the stamped gap", async () => {
     const b = await base("a-noev");
     const o = await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23, evidence: false });
     const q = await quote(b, 137);
     const r = await capture(b, o.orderId, 137);
     expect({ quoted: q.total, frozen: await frozenOf(retOf(r).id) }).toEqual({
-      quoted: 57.5,
-      frozen: 114, // master: 23 billed, the 114 beyond them is the stamped gap
+      quoted: 0,
+      frozen: 137,
     });
   }, 60_000);
 

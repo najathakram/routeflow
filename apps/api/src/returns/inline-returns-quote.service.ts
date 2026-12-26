@@ -46,7 +46,7 @@ import {
   type ReturnedCount,
 } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
-import { takesNeverBilledFirst } from "./never-billed-split";
+import { takesNeverBilledFirst, unbilledFirst } from "./never-billed-split";
 import {
   boxIntrosIn,
   introsAfterLine,
@@ -860,7 +860,12 @@ export class InlineReturnsQuoteService {
         // the opened order's own group: pieces that never reached the customer do not come first
         const opened = staffGroups.length > 1 ? staffGroups[0] : null;
         for (const orders of staffGroups) {
-          const extra = await takeGap(want, true, orders);
+          // W-3157: more back than this group still has billed: the handed-over unbilled pieces come first
+          const billedLeft = remainingByKey
+            .filter((r) => r.productId === item.productId && orders.includes(r.sourceOrderId))
+            .reduce((n, r) => n + r.remainingPieces, 0);
+          const first = unbilledFirst(want, billedLeft);
+          const extra = await takeGap(want, !first, orders, first);
           const part = allocateReturnedPieces(
             linesBySize.filter((l) => orders.includes(l.sourceOrderId)),
             remainingByKey,

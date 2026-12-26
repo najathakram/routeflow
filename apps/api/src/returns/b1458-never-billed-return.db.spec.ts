@@ -44,7 +44,7 @@ import { readNeverBilledGap, takeNeverBilledPieces } from "./never-billed-gap";
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 const NEVER_DELIVERED_LINE =
-  "2 pieces of B1458 product were never delivered, so there's nothing to refund for them. They're back in stock.";
+  "2 pieces of B1458 product were never billed, so there's nothing to refund for them. They're back in stock.";
 
 describeDb(
   "B1458 a return of never-delivered pieces is not refunded or reversed (real Postgres)",
@@ -506,7 +506,7 @@ describeDb(
       const r = await refund(s, id);
       expect(r.amount).toBe(5);
       expect((r.res.unbilledItems ?? []).map((u: any) => u.message)).toEqual([
-        "1 piece of B1458 product was never delivered, so there's nothing to refund for it. It's back in stock.",
+        "1 piece of B1458 product was never billed, so there's nothing to refund for it. It's back in stock.",
       ]);
     }, 60_000);
 

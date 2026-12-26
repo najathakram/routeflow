@@ -172,7 +172,7 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
           name: "Widget",
           qty: 2,
           message:
-            "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+            "2 pieces of Widget were never billed, so there's nothing to refund for them. They're back in stock.",
         },
       ],
     });
@@ -194,7 +194,7 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       db,
     );
     expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
-      "1 piece of Widget was never delivered, so there's nothing to refund for it.",
+      "1 piece of Widget was never billed, so there's nothing to refund for it.",
     ]);
   });
 
@@ -208,7 +208,7 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       db,
     );
     expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
-      "2 pieces of this product were never delivered, so there's nothing to refund for them. They're back in stock.",
+      "2 pieces of this product were never billed, so there's nothing to refund for them. They're back in stock.",
     ]);
   });
 
@@ -225,7 +225,7 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
     );
     expect(basis.amount).toBe(0);
     expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
-      "2 pieces of Widget were never delivered, so there's nothing to refund for them. They're back in stock.",
+      "2 pieces of Widget were never billed, so there's nothing to refund for them. They're back in stock.",
     ]);
   });
 
@@ -248,7 +248,7 @@ describe("B1458 the refund basis of a wholly never-billed return", () => {
       db,
     );
     expect(basis.unbilledItems.map((u: any) => u.message)).toEqual([
-      "1 piece of Widget was never delivered, so there's nothing to refund for it. It's back in stock.",
+      "1 piece of Widget was never billed, so there's nothing to refund for it. It's back in stock.",
     ]); // without the filter: no stock sentence
   });
 

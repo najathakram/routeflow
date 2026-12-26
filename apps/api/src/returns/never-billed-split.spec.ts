@@ -10,6 +10,7 @@ import {
   neverBilledOf,
   neverDeliveredMessage,
   splitReturnItems,
+  unbilledFirst,
 } from "./never-billed-split";
 import { unitWords } from "@routeflow/pricing";
 import { neverBilledQtyFromBasis, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
@@ -146,27 +147,27 @@ describe("B1458 the never-delivered line (SA-C W-1447 §A + A1)", () => {
   const unit = (qty: number, baseUnitLabel?: string) => unitWords({ baseUnitLabel }).baseFor(qty);
   it("qty 1 reads in the singular, verb, pronoun and unit together", () => {
     expect(neverDeliveredMessage({ qty: 1, name: "X", unit: unit(1), restocked: true })).toBe(
-      "1 piece of X was never delivered, so there's nothing to refund for it. It's back in stock.",
+      "1 piece of X was never billed, so there's nothing to refund for it. It's back in stock.",
     );
   });
   it("qty 2 reads in the plural", () => {
     expect(neverDeliveredMessage({ qty: 2, name: "X", unit: unit(2), restocked: true })).toBe(
-      "2 pieces of X were never delivered, so there's nothing to refund for them. They're back in stock.",
+      "2 pieces of X were never billed, so there's nothing to refund for them. They're back in stock.",
     );
   });
   it("an item this receive did not restock gets no stock sentence (singular and plural)", () => {
     expect(neverDeliveredMessage({ qty: 2, name: "X", unit: unit(2), restocked: false })).toBe(
-      "2 pieces of X were never delivered, so there's nothing to refund for them.",
+      "2 pieces of X were never billed, so there's nothing to refund for them.",
     );
     expect(neverDeliveredMessage({ qty: 1, name: "X", unit: unit(1), restocked: false })).toBe(
-      "1 piece of X was never delivered, so there's nothing to refund for it.",
+      "1 piece of X was never billed, so there's nothing to refund for it.",
     );
   });
   it("a snapshot with its own base label uses it", () => {
     expect(
       neverDeliveredMessage({ qty: 3, name: "X", unit: unit(3, "Tray"), restocked: true }),
     ).toBe(
-      "3 trays of X were never delivered, so there's nothing to refund for them. They're back in stock.",
+      "3 trays of X were never billed, so there's nothing to refund for them. They're back in stock.",
     );
   });
 });
@@ -285,5 +286,41 @@ describe("R-920 MINOR 1: a named line never takes a sibling line's gap", () => {
       gap,
     );
     expect(out.get("i")).toBe(4);
+  });
+});
+
+describe("W-3157: more back than is still billed takes the unbilled pieces first", () => {
+  /** An office truck return of one item: what `freezeNeverBilledSplit` passes down, in the line's unit. */
+  const freeze = (
+    line: { qty: number; delivered: number; billed: number; counted?: number; pack?: number },
+    back: number,
+  ) => {
+    const f = line.pack ?? 1;
+    return freezeNeverBilled(
+      [{ id: "i", productId: "P", qty: back }],
+      [{ id: "L", productId: "P", qty: line.qty, deliveredQty: line.delivered }],
+      basis(line.counted === undefined ? {} : { L: line.counted }),
+      [],
+      { byLine: new Map([["L", line.billed]]), unattributed: new Map() },
+      new Map(),
+      new Map(),
+      () => f,
+      true,
+      new Set(unbilledFirst(back * f, line.billed * f) ? ["i"] : []),
+    ).get("i");
+  };
+
+  it("40 stamped, 6 billed: 6, 7, 34, 35, 40 back freeze 0, 7, 34, 34, 34", () => {
+    const sale = { qty: 6, delivered: 40, billed: 6 };
+    expect([6, 7, 34, 35, 40].map((back) => freeze(sale, back))).toEqual([0, 7, 34, 34, 34]);
+  });
+
+  it("guard: counted 8 of 10, billed 8, 9 back freezes nothing (a count says 2 never left)", () => {
+    expect(freeze({ qty: 10, delivered: 8, counted: 8, billed: 8 }, 9)).toBe(0);
+  });
+
+  it("boxes of 12, 5 out, 2 billed: 3 and 4 boxes back freeze 3", () => {
+    const sale = { qty: 2, delivered: 5, billed: 2, pack: 12 };
+    expect([freeze(sale, 3), freeze(sale, 4)]).toEqual([3, 3]);
   });
 });
