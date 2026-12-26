@@ -63,6 +63,8 @@ describe("SA-816 (d)2: the lenient pricing helpers stay display-only on the API"
     "common/staff-only-fields.ts":
       "shapes the invoice API RESPONSE (a regularTax / charge split); no write in the file",
     "documents/receipt-model.ts": "builds the receipt RENDER model; no write in the file",
+    "invoices/invoice-email-payload.ts":
+      "the invoice and reminder EMAIL rows (W-3270); pure, no write",
     "invoices/invoice-pdf-template.tsx": "the invoice PDF render; no Prisma write in the file",
     "orders/counter-sale/counter-sale-readback.ts":
       "the counter-sale read-back RESPONSE; no write in the file",
