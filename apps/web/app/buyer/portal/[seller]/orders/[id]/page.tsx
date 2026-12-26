@@ -1354,9 +1354,7 @@ export default function BuyerOrderDetailPage() {
                           )}
                         </td>
                         <td className="px-4 max-sm:px-2 py-3 text-right text-sm text-navy/70 max-sm:hidden">
-                          <span className="inline-block min-w-[5.5rem]">
-                            {item.unitPrice ? fmt(item.unitPrice) : "—"}
-                          </span>
+                          {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
                         <td className="px-4 max-sm:px-2 py-3 text-right text-sm font-medium text-navy">
                           <span className="inline-block min-w-[5.5rem]">{amountOf(item)}</span>
