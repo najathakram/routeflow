@@ -544,12 +544,11 @@ describeDb(
       );
     }
 
-    it("15. B948: a $60 credit note item on A, then an inline return of the whole $100 line is REFUSED 409 (was $160 on a $100 line)", async () => {
+    it("15. B948: a $60 credit note item on A, then an inline return of the whole $100 line credits the $40 left (W-3008; was $160 on a $100 line)", async () => {
       const s = await seed("cn-then-inline");
       await creditNoteItem(s, s.lineA, 60);
-      const err = await inlineReturn(s).catch((e) => e);
-      expect(err?.getResponse?.()).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
-      expect(await creditedWithInline(s, s.lineA)).toBeLessThanOrEqual(100);
+      await inlineReturn(s);
+      expect(await creditedWithInline(s, s.lineA)).toBe(100);
     });
 
     it("16. B948 reverse order: an inline return of the whole line first, then a $60 credit note item on A is refused; B stays creditable", async () => {

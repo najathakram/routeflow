@@ -519,14 +519,14 @@ describeDb("SA-727 counter refund: a return resolution, real Postgres", () => {
     await expect(creditItem(s, 60)).resolves.toBeDefined();
   }, 60_000);
 
-  it("8. M4 (inline), credit note THEN refund: a $70 credit note leaves $30, so a REFUND capture of 4 pieces ($40) is 409 RETURN_REFUND_OVER_LINE_HEADROOM and 3 pieces ($30) fits", async () => {
+  it("8. M4 (inline), credit note THEN refund: a $70 credit note leaves $30, so a REFUND capture of 4 pieces ($40) is worth $30 (W-3008), and one piece more is 409 RETURN_REFUND_OVER_LINE_HEADROOM", async () => {
     const s = await seed("m4-cn-then-refund");
     await creditItem(s, 70);
-    const e = await fail(capture(s, 4, "REFUND"));
+    const ok = await capture(s, 4, "REFUND");
+    const e = await fail(capture(s, 1, "REFUND"));
     expect(status(e)).toBe(409);
     expect(codeOf(e)).toBe("RETURN_REFUND_OVER_LINE_HEADROOM");
-    expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(0);
-    const ok = await capture(s, 3, "REFUND");
+    expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(1);
     await expect(refund(s, ok.id, "CASH", 30)).resolves.toMatchObject({ status: "REFUNDED" });
   }, 60_000);
 

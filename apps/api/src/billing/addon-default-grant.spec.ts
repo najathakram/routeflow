@@ -143,7 +143,7 @@ describe("(2) same tenant with a DENY override → not held", () => {
   });
   it("B1660 test 14: POST /returns/inline/quote is still 403; the memo quote and the memo create are not denied", async () => {
     const { service } = h();
-    const quoteService = { quote: jest.fn().mockResolvedValue({ total: 0 }) };
+    const quoteService = { quote: jest.fn().mockResolvedValue({ total: 0, chunks: [] }) };
     const pastGate = new Error("past the add-on check");
     const prisma = {
       getTenantId: () => TENANT,
@@ -171,6 +171,7 @@ describe("(2) same tenant with a DENY override → not held", () => {
     });
     await expect(memoInline.quote(dto, staff, "credit-memo")).resolves.toEqual({
       total: 0,
+      chunks: [],
       headroomRefusal: null,
     });
     const memo = { ...dto, orderId: "o-1", returnKey: "k-1", resolution: "STORE_CREDIT" };

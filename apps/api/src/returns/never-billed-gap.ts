@@ -15,6 +15,7 @@
  */
 import { ReturnStatus } from "@prisma/client";
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { packSizeOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -87,6 +88,15 @@ interface BilledRow {
   qty: number;
   piecesQty: number;
 }
+
+const toBilledRows = (items: any[]): BilledRow[] =>
+  items.map((it) => ({
+    productId: it.productId,
+    lineId: it.orderItemId,
+    boxes: it.boxes,
+    qty: Number(it.qty),
+    piecesQty: Number(it.qty) * piecesPerQtyOf(it),
+  }));
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
 export function gapFactorOf(
@@ -216,10 +226,15 @@ export async function readNeverBilledGap(
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
   );
-  await billedAtSoldSize(
-    tx,
-    creditable.flatMap((inv) => inv.items ?? []),
+  // W-3008: a written-off invoice billed its goods too, as long as the product has a pack: they are no never-billed goods
+  const billedRows = invoices.flatMap((inv) =>
+    ((inv.items ?? []) as any[]).filter(
+      (it) =>
+        creditable.includes(inv) ||
+        (inv.status === "WRITTEN_OFF" && packSizeOf(it.product?.unitsPerBox) > 1),
+    ),
   );
+  await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
     lines,
     basis,
@@ -237,15 +252,7 @@ export async function readNeverBilledGap(
     priorOnLine: new Map(),
     clearedLeft: new Map(),
     earlier: (named as any[]) ?? [],
-    billedRows: creditable
-      .flatMap((inv) => (inv.items ?? []) as any[])
-      .map((it) => ({
-        productId: it.productId,
-        lineId: it.orderItemId,
-        boxes: it.boxes,
-        qty: Number(it.qty),
-        piecesQty: Number(it.qty) * piecesPerQtyOf(it),
-      })),
+    billedRows: toBilledRows(creditable.flatMap((inv) => (inv.items ?? []) as any[])),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -287,7 +294,7 @@ export async function readNeverBilledGap(
   for (const [id, booked] of cleared) {
     const mine = counts.filter((c) => c.productId === id);
     if (mine.some((c) => c.pieces == null)) continue;
-    const rows = gap.billedRows.filter((r) => r.productId === id);
+    const rows = toBilledRows(billedRows).filter((r) => r.productId === id);
     const billedBack = mine.reduce(
       (n, c) =>
         n +
@@ -298,7 +305,7 @@ export async function readNeverBilledGap(
       0,
     );
     const back = mine.reduce((n, c) => n + c.pieces!, 0);
-    const billed = gap.invoiced.chargedByProduct?.get(id) ?? 0;
+    const billed = rows.reduce((n, r) => n + Math.max(0, r.piecesQty), 0);
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
     const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));

@@ -36,6 +36,7 @@ import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
 import {
+  AlreadyCredited,
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
@@ -537,6 +538,7 @@ export function CreditMemoForm({
               {done.record.creditNoteId ? "Credit memo saved." : "Return saved. No credit memo."}
             </p>
           )}
+          <AlreadyCredited amount={done.record.alreadyCredited} />
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">
             {done.record.creditNoteId && (

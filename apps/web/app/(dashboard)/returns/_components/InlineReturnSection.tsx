@@ -72,6 +72,11 @@ const UW = unitWords();
 // line and a pack line from a source order, say — can be edited/removed independently.
 type SectionLine = InlineReturnLineDraft & { lineKey: string };
 
+export const AlreadyCredited = ({ amount }: { amount?: number }) =>
+  amount ? (
+    <p className="text-sm">{money(amount)} was already credited, so it isn&apos;t given again.</p>
+  ) : null;
+
 /** A-4 (M3): the quote has priced at least one chunk of this product, so its neverSold flag is an answer rather than an absence. */
 function quotePricedProduct(facts: LineQuoteFacts): boolean {
   return facts.covered.length + facts.notOnInvoice.length + facts.alreadyReturned.length > 0;
@@ -685,6 +690,7 @@ export function InlineReturnSection({
                   <span>Total</span>
                   <span>{money(detailQuote.total)}</span>
                 </div>
+                <AlreadyCredited amount={detailQuote.alreadyCredited} />
                 {current && quoteNote !== null && !refusal && (
                   <p className="mt-2 text-xs text-navy/70">
                     {quoteNote ??
