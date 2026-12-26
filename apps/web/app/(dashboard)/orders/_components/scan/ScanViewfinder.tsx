@@ -22,17 +22,25 @@ export function ScanViewfinder({
   /** Adds "Try again" under the reason; absent = the reason only. */
   onRetry?: () => void;
 }) {
+  const rootRef = React.useRef<HTMLDivElement>(null);
   return (
     // Camera strip: wide and short (a barcode is held that way); object-cover crops the frame
     // for display only - zxing still reads all of it.
-    <div className={cn("relative h-36 shrink-0 bg-black sm:h-44", className)}>
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      className={cn("relative h-36 shrink-0 bg-black sm:h-44", className)}
+    >
       {camera.error ? (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-white/80">
-          {camera.error}
+          <p role="alert">{camera.error}</p>
           {onRetry ? (
             <button
               type="button"
-              onClick={onRetry}
+              onClick={() => {
+                rootRef.current?.focus(); // this button is about to go: focus stays with the camera
+                onRetry();
+              }}
               className="min-h-11 rounded-full bg-white px-4 text-sm font-semibold text-navy"
             >
               Try again

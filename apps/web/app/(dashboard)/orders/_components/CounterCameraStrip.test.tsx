@@ -54,6 +54,17 @@ describe("W-3137: the camera could not start", () => {
   afterEach(() => {
     captured.error = null;
   });
+  it("a working camera carries the regular order's aim line", () => {
+    captured.error = null;
+    function Harness() {
+      const engine = useCameraScanEngine();
+      return (
+        <CounterCameraStrip engine={engine} enabled frameBlocked={() => false} onCode={jest.fn()} />
+      );
+    }
+    expect(render(<Harness />).getByText("Align barcode within the box")).toBeInTheDocument();
+  });
+
   it("shows the reason with a 44 px Try again that asks the camera again", () => {
     captured.error = "The camera is already in use by another app or tab.";
     function Harness() {
@@ -63,10 +74,12 @@ describe("W-3137: the camera could not start", () => {
       );
     }
     const { getByText, getByRole } = render(<Harness />);
-    expect(getByText(captured.error)).toBeInTheDocument();
+    expect(getByRole("alert")).toHaveTextContent(captured.error);
     const button = getByRole("button", { name: "Try again" });
     expect(button.className).toMatch(/\bmin-h-11\b/);
+    button.focus();
     act(() => button.click());
     expect(captured.retry).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

@@ -57,7 +57,7 @@ export function CounterCameraStrip({
   /** SA-1071 K3: takes the latest read back; drawn beside `added` for as long as it shows. Absent = no button. */
   onUndo?: () => void;
   /** Close camera (bottom-left): the screen's own toggle. */
-  onClose?: () => void;
+  onClose?: (e: React.MouseEvent) => void;
   /** Who is buying, as one line above the picture (below md only); omitted before the question is answered. */
   buyer?: { kind: BuyerKind; name?: string };
 }) {
@@ -198,6 +198,9 @@ export function CounterCameraStrip({
           </button>
         ) : null}
       </ScanViewfinder>
+      {camera.error ? null : (
+        <p className="pt-1 text-center text-xs text-navy/70">Align barcode within the box</p>
+      )}
     </div>
   );
 }

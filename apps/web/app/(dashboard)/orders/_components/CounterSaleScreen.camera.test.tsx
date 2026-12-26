@@ -1437,3 +1437,88 @@ describe("SA-1071 K2: Payment shows once", () => {
     expect(tenderRow()).toHaveLength(1);
   });
 });
+
+describe("W-3137: the cursor rule, case by case", () => {
+  const tp = (n: number) =>
+    Object.defineProperty(navigator, "maxTouchPoints", { value: n, configurable: true });
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+  beforeEach(() => {
+    setTouchFirst(false);
+    tp(5);
+  });
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+  });
+
+  it("a touch-screen till, camera closed: cursor starts and returns to the scan field", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    renderTill(<CounterSaleScreen />);
+    expect(document.activeElement).toBe(scanField());
+    await wedge("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    scanField().blur();
+    await settle();
+    expect(document.activeElement).toBe(scanField());
+  });
+  it("a hover phone: New sale with the camera open leaves the cursor out", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    renderPhoneTill();
+    hold("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "$20" }));
+    fireEvent.click(screen.getByRole("button", { name: "Complete & show receipt" }));
+    await screen.findByTestId("counter-sale-receipt");
+    fireEvent.click(screen.getByRole("button", { name: "New sale" }));
+    await screen.findByTestId("counter-camera-strip");
+    expect(document.activeElement).not.toBe(scanField());
+    await settle();
+    expect(document.activeElement).not.toBe(scanField());
+  });
+  it("a hover phone: opening scrolls the scan bar up", () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    const scrollTo = jest.fn();
+    main.scrollTo = scrollTo as any;
+    document.body.appendChild(main);
+    renderPhoneTill();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    main.remove();
+  });
+  it("a hover phone, camera open: Enter in a quantity lets go of it and the camera counts again", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    barcodeFor["200000000002"] = () => CHIPS;
+    renderPhoneTill();
+    hold("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    const qty = screen.getByLabelText("Set quantity of Sample Cola") as HTMLInputElement;
+    qty.focus();
+    fireEvent.change(qty, { target: { value: "3" } });
+    fireEvent.keyDown(qty, { key: "Enter" });
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+    hold("200000000002");
+    await waitFor(() => expect(lines()).toHaveLength(2));
+  });
+  // jsdom reports no relatedTarget; a browser reports the button, so the field's own onBlur re-arm stands down.
+  const press = (b: HTMLElement) => {
+    const stop = (e: Event) => e.stopImmediatePropagation();
+    window.addEventListener("focusout", stop, true);
+    b.focus();
+    window.removeEventListener("focusout", stop, true);
+    fireEvent.click(b, { detail: 1 });
+  };
+  it.each(["Scan with camera", "Close camera"])(
+    "a mouse till: opened, then closed with '%s', the cursor is back in the scan field",
+    async (closer) => {
+      tp(0);
+      renderTill(<CounterSaleScreen />);
+      press(screen.getByRole("button", { name: "Scan with camera" }));
+      await settle();
+      expect(document.activeElement).toBe(scanField());
+      press(screen.getByRole("button", { name: closer }));
+      await settle();
+      expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
+      expect(document.activeElement).toBe(scanField());
+    },
+  );
+});

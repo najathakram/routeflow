@@ -1067,13 +1067,14 @@ export function CounterSaleScreen() {
   // field, so a keyboard that is already up goes down. The strip is open or closed by the clerk only.
   // SA-1071 K4: closing the camera says what happened; the line clears at the next scan or when the camera opens.
   const [cameraOffNote, setCameraOffNote] = React.useState(false);
-  const toggleCamera = () => {
+  const toggleCamera = (e: React.MouseEvent) => {
     if (!cameraOpen) {
       unlockScanCue();
       scanRef.current?.blur();
     }
     setCameraOffNote(cameraOpen);
     setCameraOpen((o) => !o);
+    refocusAfterPointer(e); // a mouse press hands the cursor back, so an empty Enter pays, not reopens
   };
   // MUST 10: below md the floating checkout bar covers the bottom of the scroller (`#main-content`, under the shell's header), and
   // the strip opens in normal flow wherever the scan bar happens to be, so it could open behind that bar with the field, the
