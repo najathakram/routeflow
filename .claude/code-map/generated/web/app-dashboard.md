@@ -195,6 +195,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx`: `RecordPaymentModal({…})`
@@ -269,8 +270,10 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
+- `apps/web/app/(dashboard)/invoices/new/use-after-press.ts`: `useAfterPress()`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
+- `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
@@ -317,7 +320,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaleNotice.tsx`: `ORDER_STALE_COPY`, `interface Snapshot`, `useOrderStaleRevision(order, editing, onRebase?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupCompleteDialog.tsx`: `type HeldPickupKey`, `PickupCompleteDialog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupHandOver.tsx`: `PickupHandOverButton({…})`, `PickupHandOverDialog({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/PosOrderActions.tsx`: `GENERATE_INVOICE_ID`, `INVOICE_CARD_ID`, `PosProgress({…})`, `interface PosMoveOptions`, `posMoveOptions(methods, formDefault)`, `PosOrderActions({…})`, `PosCutAfterHandOverNote()`, `ConfirmedPrimaryAction({…})`, `OutForDeliveryPrimary({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/PosOrderActions.tsx`: `GENERATE_INVOICE_ID`, `INVOICE_CARD_ID`, `goToGenerateInvoice()`, `PosProgress({…})`, `interface PosMoveOptions`, `posMoveOptions(methods, formDefault)`, `PosOrderActions({…})`, `PosCutAfterHandOverNote()`, `ConfirmedPrimaryAction({…})`, `OutForDeliveryPrimary({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/ReadyEmailLine.tsx`: `ReadyEmailLine({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/ReopenDeliveredTier.tsx`: `ReopenDeliveredTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/SendInvoiceModal.tsx`: `interface InvoiceModalData`, `SendInvoiceModal({…})`
@@ -339,6 +342,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-scroll-after-save.ts`: `useScrollAfterSave(isEditing)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/useEditFromInvoice.ts`: `useEditFromInvoice({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/useInvoiceMissing.ts`: `useInvoiceMissing()`
 - `apps/web/app/(dashboard)/orders/[id]/edit-cases-pieces.ts`: `isCasesPiecesLine(it)`, `casesPiecesOf(it)`, `applyCasesPieces(it, next)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-leave-guard.tsx`: `isEditDirty(seed, current)`, `leavingHref(e)`, `useEditLeaveGuard(dirty, onDiscard, onNoPreviousPage, options)`, `useOrderEditLeaveGuard(dirty, onDiscard, router)`, `useDraftEditLeaveGuard(what, draft, editing, router, backHref)`
 - `apps/web/app/(dashboard)/orders/[id]/edit-line-controls.ts`: `EDIT_CONTROL_H`, `EDIT_TAP_BELOW_LG`, `EDIT_QTY_INPUT`
@@ -598,6 +602,7 @@
 - `apps/web/app/(dashboard)/sales-agents/[id]/page.tsx`: `SalesAgentDetailPage()`
 - `apps/web/app/(dashboard)/sales-agents/_components/AgentFormModal.tsx`: `interface AgentFormModalProps`, `AgentFormModal({…})`
 - `apps/web/app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx`: `interface AssignCustomersModalProps`, `AssignCustomersModal({…})`
+- `apps/web/app/(dashboard)/sales-agents/_components/useEndAssignment.tsx`: `useEndAssignment(doneTitle)`
 - `apps/web/app/(dashboard)/sales-agents/page.tsx`: `SalesAgentsPage()`
 - `apps/web/app/(dashboard)/settings/_components/BusinessCard.tsx`: `useBusinessStatus()`, `BusinessCard(props)`
 - `apps/web/app/(dashboard)/settings/_components/BusinessIdentityFields.tsx`: `NAME_ADMIN_ONLY_COPY`, `NAME_SAVE_FAILED_COPY`, `EMAIL_READ_ONLY_COPY`, `splitProfileIdentity(values)`, `useSaveBusinessName()`, `BusinessIdentityFields(props)`
@@ -660,9 +665,3 @@
 - `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`, `useConfirmWindow()`
 - `apps/web/app/(dashboard)/settings/billing/StalePaymentLinkNotice.tsx`: `StalePaymentLinkNotice()`
 - `apps/web/app/(dashboard)/settings/billing/end-trial-toast.ts`: `endTrialToast(result)`
-- `apps/web/app/(dashboard)/settings/billing/page.tsx`: `type EnableAddonError`, `BillingSettingsPage()`
-- `apps/web/app/(dashboard)/settings/import/page.tsx`: `SettingsImportPage()`
-- `apps/web/app/(dashboard)/settings/layout.tsx`: `SettingsLayout({…})`
-- `apps/web/app/(dashboard)/settings/migration/page.tsx`: `MigrationHubPage()`
-- `apps/web/app/(dashboard)/settings/page.tsx`: `SettingsPage()`
-- `apps/web/app/(dashboard)/settings/product-categories/page.tsx`: `ProductCategoriesPage()`

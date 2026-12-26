@@ -52,4 +52,16 @@ describe("History lines (W-2963)", () => {
     });
     expect(screen.getByText("Sent to buyer@acme.invalid")).toBeInTheDocument();
   });
+
+  it("W-3148: a moved invoice date and its due date read old to new", () => {
+    show({
+      action: "invoice.revised",
+      label: "Invoice changed",
+      legacy: true,
+      before: { issueDate: "2026-12-10T00:00:00.000Z", dueDate: "2026-12-25T00:00:00.000Z" },
+      after: { issueDate: "2026-12-05T00:00:00.000Z", dueDate: "2026-12-20T00:00:00.000Z" },
+    });
+    expect(screen.getByText("Invoice date: Dec 10, 2026 → Dec 5, 2026")).toBeInTheDocument();
+    expect(screen.getByText("Due date: Dec 25, 2026 → Dec 20, 2026")).toBeInTheDocument();
+  });
 });

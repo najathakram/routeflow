@@ -200,7 +200,7 @@ describe("W-965 is unreachable while FILING_LOCK_READY is false (pin)", () => {
     ]);
   });
 
-  it("every non-spec writeSaleEntries caller names its lockedPeriod, and only the order bill books current", () => {
+  it("every non-spec writeSaleEntries caller names its lockedPeriod, and only the order bill and the estimate convert book current", () => {
     const callers: Array<{ file: string; mode: string }> = [];
     for (const f of walk(SRC)) {
       const src = fs.readFileSync(f, "utf8");
@@ -215,7 +215,7 @@ describe("W-965 is unreachable while FILING_LOCK_READY is false (pin)", () => {
       }
     }
     expect(callers.sort((a, b) => a.file.localeCompare(b.file))).toEqual([
-      { file: "estimates/estimates.service.ts", mode: "REFUSE" },
+      { file: "estimates/estimates.service.ts", mode: "BOOK_CURRENT" },
       { file: "invoices/invoices.service.ts", mode: "BOOK_CURRENT" },
       { file: "invoices/invoices.service.ts", mode: "REFUSE" },
       { file: "regulated/regulated-ledger.service.ts", mode: "REFUSE" },

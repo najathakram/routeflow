@@ -1,4 +1,4 @@
-import { formatQtySplit, plural, storedUnitSplit } from "@routeflow/pricing";
+import { formatQtySplit, plural, storedUnitSplit, unitWords } from "@routeflow/pricing";
 import { DecimalInput } from "@/components/MoneyInput";
 import type { LineItemState } from "./edit-body";
 
@@ -30,6 +30,11 @@ export function UnitLineQty({
           {plural(item.unitLabel ?? "", item.qty)}
         </span>
       </div>
+      {!item.id && (item.unitFactor ?? 0) > 1 && (
+        <span className="block text-right text-xs text-navy/70">
+          {item.qty * item.unitFactor!} {unitWords().baseShortFor(item.qty * item.unitFactor!)}
+        </span>
+      )}
       {kept && (
         <span
           data-testid="unit-line-loose"

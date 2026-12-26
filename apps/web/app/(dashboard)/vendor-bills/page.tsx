@@ -554,7 +554,7 @@ function CreateBillModal({
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
-            <Button type="submit" form="create-bill-form" loading={createBill.isPending}>
+            <Button type="button" onClick={handleSubmit} loading={createBill.isPending}>
               Create bill
             </Button>
           </>

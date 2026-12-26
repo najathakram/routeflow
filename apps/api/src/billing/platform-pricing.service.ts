@@ -11,7 +11,7 @@ import {
 import { targetVersionFor } from "./addon-inclusion";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { toCents } from "@routeflow/pricing";
-import type { ProposedOverride } from "./price-override";
+import { onArrival, overrideColumns, overrideOn, type ProposedOverride } from "./price-override";
 import {
   PLAN_PRICE_INVALID_MESSAGE,
   PLAN_PRICE_NOT_SET_MESSAGE,
@@ -42,15 +42,9 @@ export interface CheckoutPriceData {
   recurring: { interval: "month" | "year" };
 }
 
-function overridesOf(
-  sub: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
-) {
-  return { monthly: sub?.priceOverrideMonthly, annual: sub?.priceOverrideAnnual };
-}
-
 /**
  * Resolves what a tenant should actually be charged: a per-tenant custom fee
- * (`TenantSubscription.priceOverride{Monthly,Annual}`) beats the catalog; absent an
+ * (`TenantSubscription.priceOverride{Monthly,Annual}`) beats the catalog on the plan it was set for (W-3058); absent an
  * override, the tenant's PINNED PlanVersion's PlanDefinition for its current planKey
  * is the source of truth. Catalog numbers are plans-as-data — Stripe is never asked
  * for a price, it is TOLD one (inline `price_data`) at checkout/sync time.
@@ -101,11 +95,13 @@ export class PlatformPricingService {
 
   /**
    * W-2978: the price a scheduled move will leave the tenant on, by the nightly job's own rule (target's version,
-   * special price kept). Null with nothing scheduled, or when `from` is before the move (snapped as windows are).
+   * special price kept when it counts there). Null with nothing scheduled, or when `from` is before the move (snapped as windows are).
+   * `proposed`: the special price a save would leave, not written yet.
    */
   async resolveScheduledMove(
     tenantId: string,
     from?: Date,
+    proposed?: ProposedOverride,
   ): Promise<(ResolvedTenantPricing & { effectiveAt: Date }) | null> {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -116,6 +112,7 @@ export class PlatformPricingService {
             planVersionId: true,
             priceOverrideMonthly: true,
             priceOverrideAnnual: true,
+            priceOverridePlanKey: true,
             downgradeToPlanKey: true,
             downgradeEffectiveAt: true,
           },
@@ -134,13 +131,15 @@ export class PlatformPricingService {
       throw e;
     });
     const planKey = normalizePlanKey(target) ?? target;
-    return { ...this.priced(tenantId, planKey, found?.def, overridesOf(sub)), effectiveAt };
+    const special = proposed ? overrideColumns(proposed) : sub;
+    const override = overrideOn(onArrival(special, found?.def), planKey);
+    return { ...this.priced(tenantId, planKey, found?.def, override), effectiveAt };
   }
 
   /** W-3024: {@link resolveScheduledMove}, but a target nobody has priced is null (logged): today's price stays. */
-  async scheduledPrice(tenantId: string, by: Date) {
+  async scheduledPrice(tenantId: string, by: Date, proposed?: ProposedOverride) {
     try {
-      return await this.resolveScheduledMove(tenantId, by);
+      return await this.resolveScheduledMove(tenantId, by, proposed);
     } catch (e) {
       if (!(e instanceof BadRequestException)) throw e;
       this.logger.warn(`Tenant ${tenantId}: the scheduled move has no price, today's price stays`);
@@ -170,6 +169,7 @@ export class PlatformPricingService {
             planVersionId: true,
             priceOverrideMonthly: true,
             priceOverrideAnnual: true,
+            priceOverridePlanKey: true,
           },
         },
       },
@@ -190,9 +190,7 @@ export class PlatformPricingService {
       findPlanDefinition(version.definitions, planKey),
       ignoreOverrides
         ? null
-        : proposed
-          ? { monthly: proposed.monthly, annual: proposed.annual }
-          : overridesOf(tenant.subscription),
+        : overrideOn(proposed ? overrideColumns(proposed) : tenant.subscription, planKey),
     );
   }
 

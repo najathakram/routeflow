@@ -36,6 +36,7 @@
 - `apps/web/components/DraftDockSlot.tsx`: `DraftDockSlot({…})`
 - `apps/web/components/DriverReadOnlyBanner.tsx`: `DriverReadOnlyBanner()`
 - `apps/web/components/DrivingPathLayer.tsx`: `DrivingPathLayer({…})`
+- `apps/web/components/FamilyPriceOffer.tsx`: `FamilyPriceOffer({…})`
 - `apps/web/components/FiltersDisclosure.tsx`: `activeFilterCount(values, defaults)`, `FiltersDisclosure({…})`
 - `apps/web/components/GoogleMapsGate.tsx`: `MapsApiGate({…})`, `MapErrorBoundary`
 - `apps/web/components/GroupAsVariantsModal.tsx`: `GroupAsVariantsModal({…})`

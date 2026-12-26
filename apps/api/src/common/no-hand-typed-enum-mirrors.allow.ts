@@ -110,6 +110,7 @@ apps/api/src/vendor-bills/vendor-bills.service.ts | InvoiceScanStatus | 1 | pend
 apps/api/src/vendor-bills/vendor-bills.service.ts | VendorBillStatus | 1 | pending:B7 | array {RECEIVED,PARTIAL}
 apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx | PriceType | 1 | pending:B6 | object {SPECIAL,DISCOUNTED,PROMO,MANUAL}
 apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx | PaymentMethod | 1 | subset | array {CASH,CREDIT_CARD,CHECK}: the till tenders the server refuses to take back
+apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx | OrderStatus | 1 | subset | array {PENDING,CONFIRMED,OUT_FOR_DELIVERY}: the statuses Mark delivered (W-3147) is offered in; a delivered or closed sale has nothing left to mark
 apps/web/app/(dashboard)/settings/billing/page.tsx | TenantStatus | 1 | pending:B5 | object {TRIAL,ACTIVE,READ_ONLY,SUSPENDED,CANCELLED}
 apps/web/app/(dashboard)/settings/import/page.tsx | DocumentNumberType | 1 | pending:B5 | object {INVOICE,ESTIMATE,CREDIT_NOTE}
 apps/web/app/(dashboard)/suppliers/[id]/page.tsx | VendorBillStatus | 2 | pending:B5 | object {DRAFT,RECEIVED,PARTIAL,PAID,OVERDUE,VOID}

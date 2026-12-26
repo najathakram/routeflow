@@ -2085,7 +2085,7 @@ function LedgerReport() {
                   <td className="px-4 py-2.5 font-medium text-brand-600">
                     {tx.customer?.businessName ?? "\u2014"}
                   </td>
-                  <td className="px-4 py-2.5 text-navy/70">{fmtDate(tx.createdAt)}</td>
+                  <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(tx.createdAt)}</td>
                   <td className="px-4 py-2.5 text-right font-medium text-navy">
                     {fmt(tx.totalOwed)}
                   </td>
@@ -2374,16 +2374,12 @@ function FinanceReportsContent() {
     router.push(`/finance/reports?${params.toString()}`);
   };
 
-  const handleFromChange = (val: string) => {
-    setFrom(val);
+  const changeRange = (range: { from?: string; to?: string }) => {
     const p = new URLSearchParams(searchParams.toString());
-    p.set("from", val);
-    router.replace(`/finance/reports?${p.toString()}`);
-  };
-  const handleToChange = (val: string) => {
-    setTo(val);
-    const p = new URLSearchParams(searchParams.toString());
-    p.set("to", val);
+    Object.entries(range).forEach(([key, day]) => p.set(key, day));
+    if (range.from !== undefined) setFrom(range.from);
+    if (range.to !== undefined) setTo(range.to);
+    // One write: a second one would start from the same old address and drop the first date (W-3103).
     router.replace(`/finance/reports?${p.toString()}`);
   };
 
@@ -2506,14 +2502,7 @@ function FinanceReportsContent() {
                 </div>
               </div>
               {/* Date toolbar */}
-              {needsDates && (
-                <ReportToolbar
-                  from={from}
-                  to={to}
-                  onFromChange={handleFromChange}
-                  onToChange={handleToChange}
-                />
-              )}
+              {needsDates && <ReportToolbar from={from} to={to} onChange={changeRange} />}
               {/* Report content */}
               <div
                 id="report-content-area"

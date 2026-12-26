@@ -800,9 +800,10 @@ export class BuyerController {
             // fold names by `sourceLineId` KEEPS its stored price, type, original price, reason and stamp ONLY if
             // it is an operator OVERRIDE (DISCOUNTED / MANUAL, or SPECIAL with a stored reason), the product and
             // unit are unchanged and its box size is unchanged; the subtotal is recomputed from the kept price
-            // (@routeflow/pricing). Everything else re-prices at the buyer's CURRENT tier (SA-507b): a plain tier
-            // line, a new line, a changed product, and the extra quantity a fold SPLITS onto a new line (that
-            // quantity is a new sale, so it never inherits the override).
+            // (@routeflow/pricing). W-3131: a line whose quantity this save does not change stays as stored unless
+            // today's rules make it cheaper. A changed quantity, a new line, a changed product and the extra
+            // quantity a fold SPLITS onto a new line price at the buyer's CURRENT tier (SA-507b), and that split
+            // quantity never inherits the override.
             const foldResult = foldMergeItems(
               normalizeBoxUnawareSnapshots(lineItems, upbForStoredSnapshots),
               normalizedIncoming,

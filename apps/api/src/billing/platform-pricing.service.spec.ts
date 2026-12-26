@@ -354,6 +354,7 @@ describe("PlatformPricingService", () => {
       const result = await service.resolveTenantPricingWith("tenant-1", {
         monthly: 120,
         annual: null,
+        planKey: null,
       });
       expect(result).toMatchObject({ monthly: 120, annual: 1200, source: "override" });
     });
@@ -363,6 +364,7 @@ describe("PlatformPricingService", () => {
       const result = await service.resolveTenantPricingWith("tenant-1", {
         monthly: null,
         annual: null,
+        planKey: null,
       });
       expect(result).toMatchObject({ monthly: 249, source: "catalog" });
     });
@@ -372,6 +374,7 @@ describe("PlatformPricingService", () => {
       const priceData = await service.checkoutPriceData("tenant-1", "month", {
         monthly: 19.99,
         annual: null,
+        planKey: null,
       });
       expect(priceData.unit_amount).toBe(1999);
     });
@@ -552,6 +555,17 @@ describe("PlatformPricingService", () => {
         monthly: 100,
         annual: 900,
         source: "override",
+      });
+    });
+
+    it("W-3058: a move the business scheduled leaves the price on the plan it was set for", async () => {
+      armed({ priceOverrideMonthly: 100, priceOverridePlanKey: "GROWTH" });
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition(), growth]));
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        planKey: "STARTER",
+        monthly: 99,
+        source: "catalog",
       });
     });
 

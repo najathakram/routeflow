@@ -104,7 +104,7 @@ export function classifyScannerError(err: unknown): string {
     return "No camera was found on this device.";
   }
   if (name === "NotReadableError" || name === "TrackStartError") {
-    return "The camera is already in use by another app or tab.";
+    return "The camera is already in use by another app or tab. Close it there, then try again.";
   }
   return "Couldn't start the camera. Check camera permissions and try again.";
 }

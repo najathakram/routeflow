@@ -702,6 +702,36 @@ describeDb("I-120 Complete at counter — real Postgres", () => {
     expect(emailsFor(orderId)).toBe(1);
   }, 60_000);
 
+  // W-3147: the invoice page offers "Picked up" on a PENDING pickup, so its hand-over (and a second one) is pinned here.
+  it.each(["the same key again", "two people at once"])(
+    "W-3147 a PENDING PICKUP sale handed over, %s: stock unchanged, one payment, one invoice",
+    async (second) => {
+      const { orderId, invoiceId } = await seed("PENDING", "PICKUP", { total: 45 });
+      const stock = async () =>
+        Number((await raw.product.findUniqueOrThrow({ where: { id: productId } })).currentStock);
+      const before = await stock();
+      recordForReal();
+      const key = `key-${run}-w3147-${n}`;
+      if (second === "the same key again") {
+        await completeWith(orderId, 45, key);
+        await completeWith(orderId, 45, key);
+      } else {
+        const both = await Promise.allSettled([
+          completeWith(orderId, 45, `${key}-a`),
+          completeWith(orderId, 45, `${key}-b`),
+        ]);
+        expect(both.some((r) => r.status === "fulfilled")).toBe(true);
+      }
+      expect((await raw.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe(
+        "DELIVERED",
+      );
+      expect(await stock()).toBe(before);
+      expect(await amountsOf(invoiceId)).toEqual([45]);
+      expect(await raw.invoice.count({ where: { orderId } })).toBe(1);
+    },
+    60_000,
+  );
+
   it("P13.legacy a DELIVERED claim with no completionAt: a same-key replay records nothing more", async () => {
     const { orderId, invoiceId } = await seed("CONFIRMED", "ROUTE", { total: 50 });
     recordForReal();

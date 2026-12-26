@@ -3,6 +3,7 @@
 // (its history stays); it refuses while the lane still holds a claim; `rf lane unretire` undoes
 // it. `rf anomaly ack <anomaly-id> --note T` hides that one anomaly from the alarms; a NEW anomaly
 // of the same kind still alarms.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

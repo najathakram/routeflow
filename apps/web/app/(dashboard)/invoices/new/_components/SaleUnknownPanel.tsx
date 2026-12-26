@@ -45,7 +45,7 @@ export function SaleUnknownPanel({
       data-testid="sale-unknown"
       className="mx-6 mt-6 space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
     >
-      <p className="font-semibold">{COPY.title}</p>
+      {unknown.missing ? null : <p className="font-semibold">{COPY.title}</p>}
       <p>{saleRecoveryBody(unknown)}</p>
       <div className="flex flex-wrap items-center gap-3">
         <Button className="min-h-[44px]" onClick={onTryAgain} disabled={busy}>

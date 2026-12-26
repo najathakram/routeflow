@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { CreditBackButton } from "../_components/CreditBackButton";
 import { readCreditBack } from "@/lib/credit-back";
 import EditInvoicePage from "./page";
@@ -220,6 +220,47 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(post.mock.calls[0][0]).toBe("/invoices/inv-1/edit-preview");
     expect(post.mock.calls[0][1]).not.toHaveProperty("shippedLines");
     expect(invalidate).toHaveBeenCalledWith(expect.anything(), "inv-1");
+  });
+
+  const net15 = () => ({
+    ...invoice(),
+    issueDate: "2026-09-20T00:00:00.000Z",
+    paymentTermsLabel: "Net 15",
+    dueDate: "2026-10-05T00:00:00.000Z",
+  });
+  const moveDate = async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "2026-09-10" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+  };
+
+  it("W-3148: Undo of a moved date sends the old date, due date and term", async () => {
+    mockInvoice = net15();
+    checks(preview(44, 44, 0, [], { stock: [] }));
+    saves({
+      ...mockInvoice,
+      updatedAt: SAVED_AT,
+      issueDate: "2026-09-10T00:00:00.000Z",
+      dueDate: "2026-09-25T00:00:00.000Z",
+    });
+    undoCheck(preview(44, 44, 0, [], { stock: [] }));
+    await moveDate();
+    (await saveToast()).action.onClick();
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1]).toMatchObject({
+      issueDate: "2026-09-20",
+      dueDate: "2026-10-05",
+      paymentTermsLabel: "Net 15",
+    });
+  });
+
+  it("W-3148: What changes shows the moved dates", async () => {
+    mockInvoice = net15();
+    const late = preview(44, 44, 0, [], { stock: [], statusAfter: "OVERDUE" });
+    checks({ ...late, statusAfter: "OVERDUE" });
+    await moveDate();
+    expect(screen.getByText("Sep 20, 2026 → Sep 10, 2026")).toBeInTheDocument();
+    expect(screen.getByText("Oct 5, 2026 → Sep 25, 2026")).toBeInTheDocument();
   });
 
   it("W-2739: the message carries the id the edit page closes it by", async () => {
