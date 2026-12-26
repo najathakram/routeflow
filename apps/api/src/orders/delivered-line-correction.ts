@@ -163,6 +163,7 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     invoiceLed: boolean;
+    unbilled: number;
     markRestated: () => void;
     markFullyBilled: () => void;
     checkParts: (tx: any) => Promise<void>;
@@ -380,7 +381,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           });
       }
       const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
-      if ((!corrected || corrected.size === 0) && !led) {
+      // W-3086: nor does the switch once "Update invoice and save" wrote it, so what the box showed is what is stored
+      if ((!corrected || corrected.size === 0) && (!led || restatedByEdit)) {
         // W-2646: this edit rebuilds no invoice in this tx.
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
         return ended(tx);
@@ -552,6 +554,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       fullyBilledBefore = false;
       return {
         excessToCredit: excess,
+        unbilled,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
@@ -560,6 +563,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+          unbilled = 0; // W-3086: handed on by that write
         },
         markFullyBilled: () => {
           fullyBilledBefore = true;

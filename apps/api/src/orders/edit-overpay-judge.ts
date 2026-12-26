@@ -275,7 +275,7 @@ export async function judgeEditTail(
       await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
     ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
   );
-  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, edit.unbilled);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
@@ -347,7 +347,7 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   try {
     return new ConflictException({
       ...body,
-      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId),
+      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId, edit.unbilled),
     });
   } catch {
     return e; // the refusal itself still stands without a plan
@@ -377,6 +377,7 @@ export type EditTailInput = {
   markFullyBilled?: () => void;
   /** W-2646: the part check the real save runs after this judge; the dry run asks it before it stops. */
   checkParts?: (tx: any) => Promise<void>;
+  unbilled?: number; // W-3086: `unbilledDiscount` before the edit, for `invoiceUpdate`
   /** W-2635: the invoice-first switch is on, so `restateInvoices` rewrites every live invoice. */
   invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */

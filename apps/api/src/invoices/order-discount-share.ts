@@ -37,6 +37,12 @@ export type PlannedInvoice = { id: string; discount: number; taxAmount: number; 
 const num = (v: unknown) => Number(v ?? 0);
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
+/** How far an invoice's total falls only by more of the order's discount: no cut into a credit memo on it. */
+export function moreGiven(was: any, discount: number, tax: number): number | undefined {
+  const more = discount - num(was.discount);
+  return more > 0 ? more + Math.max(0, num(was.taxAmount) - tax) : undefined;
+}
+
 /** `amount` by value over these, never more than each holds. */
 function shareByValue(amount: number, over: number[]): number[] {
   const weights = over.map((v) => toCents(Math.max(0, v)));

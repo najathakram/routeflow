@@ -220,6 +220,7 @@ import {
   partTax,
   rebuiltTaxes,
   auditDiscount,
+  moreGiven,
   moveCut,
   shiftDiscount,
   type PlannedInvoice,
@@ -1959,8 +1960,7 @@ export class InvoicesService {
         }) ?? taxes[i];
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
-      const more = pd.discount - Number(pd.draft.discount ?? 0);
-      if (more > 0) pd.given = more + Math.max(0, Number(pd.draft.taxAmount ?? 0) - pd.taxAmount);
+      pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
