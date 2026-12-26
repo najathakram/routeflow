@@ -315,7 +315,16 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
    * which books one delivery out again each time. Leaves the sale on `s`.
    */
   const offAndAgain =
-    ({ qty = 40, price = 2, pack = 1, again = 40, cancels = 1, sent = false, on = false }) =>
+    ({
+      qty = 40,
+      price = 2,
+      pack = 1,
+      again = 40,
+      cancels = 1,
+      sent = false,
+      on = false,
+      cleared = false,
+    }) =>
     async (s: any) => {
       const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
       const where = { tenantId: s.tenantId };
@@ -371,6 +380,8 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       const line = await h.prisma.orderItem.findFirstOrThrow({
         where: { orderId: order.id, productId: product.id, status: { not: "CANCELLED" } },
       });
+      if (cleared)
+        await h.prisma.product.update({ where: { id: product.id }, data: { unitsPerBox: null } });
       Object.assign(s, { product, order, lines: [line] });
     };
 
@@ -420,6 +431,14 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         },
         120_000,
       );
+
+      it("24 sold at 12 (pack 12), the pack cleared since: the same money", async () => {
+        const make = { qty: 24, again: 24, price: 12, pack: 12, sent: true, cleared: true };
+        const got: any[] = [];
+        for (const parts of [[25], [24, 1], [1, 24]])
+          got.push(await inParts(make, door, parts).catch((e) => e.message));
+        expect(got).toEqual([[24], [24, 0], [1, 23]]);
+      }, 120_000);
 
       it.each([
         ["switch on", { on: true, sent: true }],
