@@ -18,6 +18,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
@@ -1704,6 +1705,113 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       shippedLines,
     });
 
+    const all = async (s: Seeded) =>
+      (
+        await h.prisma.auditLog.findMany({
+          where: { tenantId: s.tenantId, entityId: s.order.id, action: "order.cancelled" },
+          orderBy: { createdAt: "asc" },
+        })
+      ).map((r) => (r.meta as any).voidSale);
+    const credits = async (s: Seeded) =>
+      h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+
+    it("cut first: the payment names the credit this void made, not the older one of the same payment", async () => {
+      const s = await seed({ paid: 50 });
+      const row = await h.prisma.invoicePayment.findFirstOrThrow({
+        where: { invoiceId: s.invoice.id },
+      });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { total: 40, subtotal: 40, status: "PAID" },
+      });
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.prisma.tenantTransaction((tx: any) =>
+          moveInvoiceExcessToCreditInTx(
+            tx,
+            { user: s.principal, tenantId: s.tenantId, timeZone: null },
+            { invoiceId: s.invoice.id, rowId: row.id, excess: 10, body: {} },
+          ),
+        ),
+      );
+      await run(s, await takingBack(s, back(s)));
+      const made = (await record(s)).payments[0];
+      expect(made.amount).toBe(40);
+      expect(Number((await credits(s)).find((c) => c.id === made.creditId)!.amount)).toBe(40);
+    });
+
+    it("void, put back, void again, twice: a payment already at 0.00 names no credit; choices and office records are kept", async () => {
+      const s = await seed({ paid: 50 });
+      const first = await h.prisma.deliveryMutation.findFirstOrThrow({
+        where: { orderId: s.order.id },
+      });
+      await h.prisma.deliveryMutation.update({
+        where: { id: first.id },
+        data: { quantityDelivered: 4 },
+      });
+      const { id: _id, createdAt: _at, ...rest } = first as any;
+      await h.prisma.deliveryMutation.create({ data: { ...rest, quantityDelivered: 6 } });
+      const memo = await h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          creditNoteNumber: `CM-${s.order.id}`,
+          amount: 5,
+          status: "ISSUED",
+        } as any,
+      });
+      await h.prisma.orderCreditNote.create({
+        data: { tenantId: s.tenantId, orderId: s.order.id, creditNoteId: memo.id, amount: 5 },
+      });
+      await run(s, await takingBack(s, back(s)));
+      const [one] = await all(s);
+      expect(one.orderCredits).toEqual([{ creditNoteId: memo.id, amount: 5 }]);
+      expect(one.officeRows.map((r: any) => r.quantity).sort()).toEqual([4, 6]);
+      const made = one.payments[0].creditId;
+      expect(made).toBeDefined();
+
+      // by hand: reopened and unvoided, then the credit goes back onto the invoice
+      for (let round = 0; round < 2; round++) {
+        await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+        await h.tenantCtx.run(s.tenantId, () =>
+          h.invoicesService.unvoidInvoice(s.invoice.id, s.principal),
+        );
+        await h.prisma.advancePayment.update({ where: { id: made }, data: { balance: 0 } });
+        await h.prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: s.invoice.id,
+            amount: "50.00",
+            method: "ADVANCE",
+            status: "PAID",
+            advancePaymentId: made,
+          } as any,
+        });
+        await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PAID" } });
+        await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "DELIVERED" } });
+        await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { deliveredQty: 10 } });
+        await run(s, await takingBack(s, back(s)));
+      }
+      const last = (await all(s)).at(-1);
+      expect(last.payments.map((p: any) => [p.method, p.amount, p.creditId]).sort()).toEqual([
+        ["ADVANCE", 50, undefined],
+        ["CASH", 0, undefined],
+      ]);
+      expect(await credits(s)).toHaveLength(1);
+    });
+
+    it("two payments of 40.00 get two different credits", async () => {
+      const s = await seed({ pays: [{ amount: 40 }, { amount: 40 }] });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { total: 80, subtotal: 80, status: "PAID" },
+      });
+      await run(s, await takingBack(s, back(s)));
+      const { payments } = await record(s);
+      expect(new Set(payments.map((p: any) => p.creditId)).size).toBe(2);
+      for (const p of payments)
+        expect((await credits(s)).find((c) => c.id === p.creditId)!.sourcePaymentId).toBe(p.id);
+    });
+
     it("two cash payments: the invoice as it was before the take-back, each payment with its credit", async () => {
       const s = await seed({ pays: [{ amount: 30 }, { amount: 20 }] });
       const sentAt = new Date("2026-01-02T03:04:05.000Z");
@@ -1720,7 +1828,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         sentAt: sentAt.toISOString(),
         paidAt: paidAt.toISOString(),
       });
-      expect(r.lines).toEqual([{ id: s.lineA.id, deliveredQty: 10 }]);
+      expect(r.lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 10 }]);
       const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
       expect(r.payments).toHaveLength(2);
       for (const p of r.payments) {
@@ -1767,7 +1875,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     it("goods kept, after an earlier cut: the delivered figure is the one before the void (10 of a line of 8)", async () => {
       const s = await seed({ cutTo: 8 });
       await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
-      expect((await record(s)).lines).toEqual([{ id: s.lineA.id, deliveredQty: 10 }]);
+      expect((await record(s)).lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 8 }]);
     });
 
     it("two invoices on the order, B's voided earlier: every line's delivered figure", async () => {
@@ -1781,8 +1889,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       });
       const r = await record(s);
       expect([...r.lines].sort((a: any, b: any) => a.deliveredQty - b.deliveredQty)).toEqual([
-        { id: s.lineB.id, deliveredQty: 5 },
-        { id: s.lineA.id, deliveredQty: 10 },
+        { id: s.lineB.id, deliveredQty: 5, qty: 5 },
+        { id: s.lineA.id, deliveredQty: 10, qty: 10 },
       ]);
     });
 
