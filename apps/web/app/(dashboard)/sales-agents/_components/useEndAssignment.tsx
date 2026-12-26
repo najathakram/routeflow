@@ -18,12 +18,12 @@ interface EndTarget {
 
 /** A UTC-midnight stamp names its own day; a saved moment takes the business's day. */
 function startDay(start: string, zone: string | undefined) {
-  if (!zone) return { today: false, ahead: false };
+  if (!zone) return { today: false, begun: false };
   const day = start.endsWith("T00:00:00.000Z")
     ? start.slice(0, 10)
     : calendarDayInZone(zone, new Date(start));
   const now = calendarDayInZone(zone);
-  return { today: day === now, ahead: day > now };
+  return { today: day === now, begun: day <= now };
 }
 
 /** The End question, shared by the agent page and the customer page. */
@@ -73,8 +73,8 @@ export function useEndAssignment(doneTitle: string) {
       description={
         asked?.today
           ? `${asked.agentName} started today. Today's sales go back to who had them before, or to nobody. ${STATEMENTS_STAY_TEXT}`
-          : asked && !asked.ahead
-            ? `${asked.agentName} keeps commission on sales up to and including today. ${STATEMENTS_STAY_TEXT}`
+          : asked?.begun
+            ? `${asked.agentName} stays the agent for sales up to and including today. ${STATEMENTS_STAY_TEXT}`
             : ""
       }
       confirmLabel="End assignment"

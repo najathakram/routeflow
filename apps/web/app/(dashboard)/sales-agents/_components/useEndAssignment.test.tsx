@@ -50,9 +50,9 @@ jest.mock("@/lib/api-client", () => ({
 const TODAY_START = "2026-12-25T00:00:00.000Z";
 const OLD_START = "2026-12-01T00:00:00.000Z";
 const STAY =
-  "Statements already made or paid stay as they are. Any difference goes on the next one.";
+  "Approved and paid statements stay as they are, and any difference goes on the next one. A pending statement may need to be voided and made again.";
 const SAME_DAY = `Ann started today. Today's sales go back to who had them before, or to nobody. ${STAY}`;
-const KEEPS = `Ann keeps commission on sales up to and including today. ${STAY}`;
+const KEEPS = `Ann stays the agent for sales up to and including today. ${STAY}`;
 
 function serve(start: string, current: object = {}) {
   const customer = {
@@ -173,7 +173,17 @@ it("W-3123: a start still ahead: nothing said about today", async () => {
   serve("2026-12-26T00:00:00.000Z");
   const dialog = await open(AgentPage, "ag1", "End");
   expect(dialog.getByText("End Acme Foods's assignment to this agent?")).toBeInTheDocument();
-  expect(dialog.queryByText(/keeps commission/)).toBeNull();
+  expect(dialog.queryByText(/stays the agent/)).toBeNull();
+});
+
+it("W-3123: the zone is not known yet: nothing said about today", async () => {
+  serve("2026-12-26T00:00:00.000Z");
+  const answer = get.getMockImplementation()!;
+  get.mockImplementation((url: string) =>
+    url === "/settings" ? new Promise(() => {}) : answer(url),
+  );
+  const dialog = await open(AgentPage, "ag1", "End");
+  expect(dialog.queryByText(/stays the agent/)).toBeNull();
 });
 
 describe("W-3123: the customer page after End", () => {
@@ -189,15 +199,13 @@ describe("W-3123: the customer page after End", () => {
   it("nobody from tomorrow: says who still has today", async () => {
     show({ assignment: null, todayAgent: "Ben" });
     expect(
-      await screen.findByText(
-        "No agent from tomorrow. Ben still gets commission on today's sales.",
-      ),
+      await screen.findByText("No agent from tomorrow. Ben stays the agent for today's sales."),
     ).toBeInTheDocument();
   });
   it("another agent from tomorrow: says who still has today", async () => {
     show({ todayAgent: "Ben" });
     expect(
-      await screen.findByText(/Since .* · Ben still gets commission on today's sales\./),
+      await screen.findByText(/Since .* · Ben stays the agent for today's sales\./),
     ).toBeInTheDocument();
   });
   it.each([[{ assignment: null, todayAgent: null }], [{ assignment: null }]])(

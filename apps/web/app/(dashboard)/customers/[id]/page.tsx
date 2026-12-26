@@ -153,7 +153,7 @@ import { AdvanceRowActions } from "./_components/BounceAdvanceAction";
 import { FormFieldLabel } from "./_components/FormFieldLabel";
 import { CustomerHeaderActions } from "./customer-header-actions";
 import {
-  keepsTodayText,
+  staysTodayText,
   STATEMENTS_STAY_TEXT,
   useCustomerCurrentAgent,
   useSalesAgents,
@@ -665,7 +665,7 @@ function AssignAgentModal({
       open={isOpen}
       onClose={onClose}
       title="Assign sales agent"
-      description={`Sales from the start date on count for this agent. ${STATEMENTS_STAY_TEXT}`}
+      description={`Choose the agent to attribute for this customer going forward. ${STATEMENTS_STAY_TEXT}`}
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose}>
@@ -2902,7 +2902,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {currentAgent.data.customerRatePct != null &&
                             ` · customer rate ${pctLabel(currentAgent.data.customerRatePct)}`}
                           {currentAgent.data.todayAgent &&
-                            ` · ${keepsTodayText(currentAgent.data.todayAgent)}`}
+                            ` · ${staysTodayText(currentAgent.data.todayAgent)}`}
                         </p>
                         {isOperator && (
                           <div className="flex gap-2 border-t border-surface-border pt-3">
@@ -2934,7 +2934,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                       <div className="flex flex-col gap-3">
                         <p className="text-sm text-navy/70">
                           {currentAgent.data?.todayAgent
-                            ? `No agent from tomorrow. ${keepsTodayText(currentAgent.data.todayAgent)}`
+                            ? `No agent from tomorrow. ${staysTodayText(currentAgent.data.todayAgent)}`
                             : "No agent assigned (house account)."}
                         </p>
                         {isOperator && (

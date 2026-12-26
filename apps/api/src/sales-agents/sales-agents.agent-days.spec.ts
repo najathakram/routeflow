@@ -1143,13 +1143,13 @@ describe("End names the row the page shows", () => {
 });
 
 describe("W-3123: the customer page names who still gets today's sales", () => {
-  /** The page's words (open agent today, else the ended one) against who the engine pays for a sale today. */
+  /** The page's words (the ended agent, else the open one) against who the engine pays for a sale today. */
   const compare = async (t: ReturnType<typeof setup>, today = TODAY) => {
     await t.sale("INV-1", today);
     const paid = ["A", "B"].filter((id) => t.ledger(id).some((m) => m.payable > 0));
     const page = await t.service.currentAssignment("c1");
-    const open = page.assignment && page.assignment.effectiveFrom <= new Date(lastMs(today));
-    const said = open ? page.assignment!.agent.name : page.todayAgent;
+    const open = page.assignment && page.assignment.effectiveFrom <= day(today);
+    const said = page.todayAgent ?? (open ? page.assignment!.agent.name : null);
     expect([said]).toEqual([paid.length ? { A: "Ann", B: "Ben" }[paid[0]] : null]);
     return page.todayAgent;
   };
@@ -1209,6 +1209,21 @@ describe("W-3123: the customer page names who still gets today's sales", () => {
     await t.assign("A", day("2026-12-01"));
     await end(t);
     await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: TODAY }, user);
+    expect(await compare(t)).toBeNull();
+  });
+
+  it("ended today, then another agent from before that start: the ended one keeps today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-15"));
+    await end(t);
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: "2026-12-10" }, user);
+    expect(await compare(t)).toBe("Ann");
+  });
+
+  it("started today as a moment, not a day: the engine pays nobody, the page adds nobody", async () => {
+    const t = setup();
+    await t.assign("A", new Date("2026-12-25T20:00:00.000Z"));
+    await end(t);
     expect(await compare(t)).toBeNull();
   });
 

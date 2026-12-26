@@ -87,7 +87,7 @@ export interface CommissionAccrualRow {
 }
 
 export interface CurrentAssignment {
-  /** Nobody open covers today, but this ended agent still does (W-3123). Missing from an older server. */
+  /** Who holds today, when it is not `assignment` (W-3123). Missing from an older server. */
   todayAgent?: string | null;
   assignment: {
     id: string;
@@ -187,11 +187,11 @@ export function useAgentAccruals(
   });
 }
 
-export const keepsTodayText = (agent: string) => `${agent} still gets commission on today's sales.`;
+export const staysTodayText = (agent: string) => `${agent} stays the agent for today's sales.`;
 
-/** What End and a reassignment leave alone; the commission pages work the same way. */
+/** What End and a reassignment do to statements: approve refuses a pending one whose sales moved. */
 export const STATEMENTS_STAY_TEXT =
-  "Statements already made or paid stay as they are. Any difference goes on the next one.";
+  "Approved and paid statements stay as they are, and any difference goes on the next one. A pending statement may need to be voided and made again.";
 
 export function useCustomerCurrentAgent(customerId: string, opts?: { enabled?: boolean }) {
   return useQuery<CurrentAssignment>({
