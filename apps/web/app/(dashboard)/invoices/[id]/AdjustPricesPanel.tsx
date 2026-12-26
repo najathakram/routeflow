@@ -3,9 +3,20 @@
 import * as React from "react";
 import Link from "next/link";
 import { AlertTriangle, SlidersHorizontal } from "lucide-react";
-import { invoiceLineQtyText, isWholeCents, roundMoney } from "@routeflow/pricing";
+import {
+  invoiceLineQtyText,
+  isNsfLine,
+  isWholeCents,
+  packFromOwnSplit,
+  roundMoney,
+} from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
+import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
+import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
+import { customerPricingGate } from "@/lib/customer-pricing-gate";
+import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
 import { fmt } from "@/lib/formatting";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -137,6 +148,46 @@ export function AdjustPricesPanel({
       : [{ itemId: it.id, newUnitPrice: n }];
   });
 
+  // W-3138: one price for a family. Unread customer prices: who is special is unknown, so no offer.
+  const priceEditAllowed = usePriceEditAllowed();
+  const customerQuery = useCustomer(invoice.customerId);
+  const customerPricesQuery = useCustomerPrices(invoice.customerId);
+  const priceLayer = useCustomerPriceLayer(invoice.customerId);
+  const gate = customerPricingGate({ customerQuery, customerPricesQuery, priceLayer });
+  const fam = useFamilyPriceOffer<string>({
+    lines: items.map((item) => {
+      const raw = prices[item.id] ?? "";
+      const upb = Number(item.unitsPerBox ?? packFromOwnSplit(item) ?? 0);
+      return storedFamilyLine({
+        key: item.id,
+        productId: item.productId,
+        product: item.product,
+        description: item.description,
+        // a blank, unreadable or sub-cent box makes no offer, and that line never moves
+        price: subCentPrice(raw) == null ? Number(raw) || 0 : 0,
+        stored: item,
+        pack: item.boxes == null ? 1 : upb > 1 ? upb : undefined,
+        priceType: item.priceType,
+        moved: changed.some((c) => c.itemId === item.id),
+        locked: isNsfLine(item),
+        layerOf: priceLayer.layerOf,
+        customerPrices: customerPricesQuery.data,
+        item: raw,
+      });
+    }),
+    hold: !priceEditAllowed || gate.blockPick,
+    customerId: invoice.customerId,
+    write: {
+      typed: () => {}, // the box keeps its raw text, written beside the call
+      move: (keys, price) =>
+        setPrices((p) => ({
+          ...p,
+          ...Object.fromEntries([...keys].map((key) => [key, price.toFixed(2)])),
+        })),
+      restore: (was) => setPrices((p) => ({ ...p, ...Object.fromEntries(was) })),
+    },
+  });
+
   // Why Apply is off, in one short line (the sub-cent box has its own message under the field).
   const applyHint = hasSubCentPrice
     ? "Prices need whole cents."
@@ -223,7 +274,11 @@ export function AdjustPricesPanel({
         {items.map((item) => {
           const subCent = subCentPrice(prices[item.id]);
           return (
-            <div key={item.id} className="flex items-center justify-between gap-4 px-4 py-3">
+            <div
+              key={item.id}
+              onBlur={fam.leave}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3"
+            >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-navy">{item.description}</p>
                 <p className="text-xs text-navy/70">
@@ -239,7 +294,10 @@ export function AdjustPricesPanel({
                     step="0.01"
                     min="0"
                     value={prices[item.id] ?? ""}
-                    onChange={(e) => setPrices((p) => ({ ...p, [item.id]: e.target.value }))}
+                    onChange={(e) => {
+                      fam.typed(item.id, Number(e.target.value));
+                      setPrices((p) => ({ ...p, [item.id]: e.target.value }));
+                    }}
                     aria-invalid={subCent != null ? true : undefined}
                     aria-describedby={subCent != null ? `adjust-price-error-${item.id}` : undefined}
                     className={`w-28 rounded-lg border bg-white px-3 py-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 ${
@@ -259,6 +317,7 @@ export function AdjustPricesPanel({
                   </p>
                 )}
               </div>
+              {fam.under(item.id)}
             </div>
           );
         })}

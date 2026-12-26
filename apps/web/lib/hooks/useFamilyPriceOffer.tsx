@@ -1,6 +1,17 @@
 import * as React from "react";
-import { familyPriceOffer, pluralize, unitWords, type FamilyPriceLine } from "@routeflow/pricing";
+import {
+  familyPriceOffer,
+  familySizeKey,
+  pluralize,
+  productFamily,
+  unitWords,
+  type FamilyPriceLine,
+  type HeldSplitLine,
+} from "@routeflow/pricing";
+import type { PriceType } from "@routeflow/types";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
+import type { CustomerPrice } from "@/lib/api/customers";
+import { isUnitLine } from "@/lib/invoice-line-unit";
 import { fmt as money } from "@/lib/formatting";
 import { isTouchFirst } from "@/lib/touch-first";
 import { useAfterPress } from "./useAfterPress";
@@ -28,6 +39,55 @@ export function familySizeWord(
   if (unitLabel) return pluralize(unitLabel).toLowerCase();
   const w = unitWords(product ?? {});
   return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
+}
+
+const TYPED_BY_HAND: readonly PriceType[] = ["MANUAL", "DISCOUNTED"];
+
+/** A stored invoice line (Edit invoice, Adjust prices) as a family line. */
+export function storedFamilyLine<T>(l: {
+  key: string;
+  productId?: string;
+  product?: (NonNullable<Parameters<typeof productFamily>[0]> & { unit?: string | null }) | null;
+  description: string;
+  price: number;
+  /** The row as stored: a unit line is sized by its own unit. */
+  stored?: HeldSplitLine;
+  /** Pieces per priced box; 1 = not boxed, never the live product's pack; undefined = unknown. */
+  pack: number | undefined;
+  priceType?: PriceType;
+  /** Typed in this edit. */
+  moved: boolean;
+  locked: boolean;
+  layerOf: (productId: string | undefined) => unknown;
+  customerPrices: unknown;
+  item: T;
+}): FamilyLine<T> {
+  const unit = l.stored && isUnitLine(l.stored) ? l.stored : undefined;
+  const family = productFamily(l.product);
+  const size = unit
+    ? { unitLabel: unit.unitLabel, unitFactor: Number(unit.unitsPerBox) }
+    : l.pack
+      ? { unit: l.product?.unit, unitsPerBox: l.pack }
+      : undefined;
+  return {
+    key: l.key,
+    productId: l.productId,
+    family: family?.key,
+    size: size && familySizeKey(size),
+    price: l.price,
+    typed: l.moved || TYPED_BY_HAND.includes(l.priceType!),
+    // not the stored word SPECIAL: a customer on a special tier has it on every line
+    special:
+      !!l.layerOf(l.productId) ||
+      ((l.customerPrices ?? []) as CustomerPrice[]).some(
+        (c) => c.productId === l.productId && c.pricingTier != null,
+      ),
+    locked: l.locked || !l.productId,
+    name: l.product?.name ?? l.description,
+    familyName: family?.name,
+    sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, l.pack ?? 1),
+    item: l.item,
+  };
 }
 
 const nouns = (n: number, byLine: boolean) => `${byLine ? "line" : "flavor"}${n === 1 ? "" : "s"}`;
@@ -77,11 +137,11 @@ export function useFamilyPriceOffer<T>({
     anchor: Anchor;
     target: number;
     byLine: boolean;
-    /** Keys the offer's button, so it becomes this Undo's button in place. */
-    seq: number;
     lines: FamilyLine<T>[];
   } | null>(null);
   const [changed, setChanged] = React.useState(false);
+  // Keys the offer (seq + 1) and its Undo (seq), so a tap and an Undo keep the element with the cursor.
+  const [seq, setSeq] = React.useState(0);
   const afterPress = useAfterPress();
   const tappedAt = React.useRef(0);
   const tooSoon = () => Date.now() - tappedAt.current < TAP_GUARD_MS;
@@ -180,12 +240,12 @@ export function useFamilyPriceOffer<T>({
       anchor,
       target: offer.target,
       byLine: offer.byLine,
-      seq: (done?.seq ?? 0) + 1,
       lines: lines.filter((l) => movers.has(l.key)),
     });
     // an added line's offer stays one: its own price (maybe special) is never read as typed
     if (anchor.before !== null)
       setAnchor({ ...anchor, before: offer.target, of: sizeOf(anchor.key) });
+    setSeq(seq + 1);
     write.move(movers, offer.target);
   }
 
@@ -195,6 +255,7 @@ export function useFamilyPriceOffer<T>({
     offButton(e);
     write.restore(new Map([...back].map(([key, was]) => [key, was.item])));
     if (!offer) setAnchor(done.anchor); // a newer offer stands
+    setSeq(seq - 1);
     setDone(null);
   }
 
@@ -223,7 +284,7 @@ export function useFamilyPriceOffer<T>({
     );
   }
 
-  function undoAt({ seq, target, byLine, lines: moved }: NonNullable<typeof done>) {
+  function undoAt({ target, byLine, lines: moved }: NonNullable<typeof done>) {
     const family = moved[0].familyName;
     const was = [...back.values()].map((l) => l.price);
     const same = was.every((p) => p === was[0]);
@@ -251,7 +312,7 @@ export function useFamilyPriceOffer<T>({
     const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine);
     return (
       <FamilyPriceOffer
-        key={(done?.seq ?? 0) + 1}
+        key={seq + 1}
         onScanKey={toScan && (() => toScan(true))}
         text={
           (added ? `You set ${at} for this family. ` : "") +
