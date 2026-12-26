@@ -75,6 +75,8 @@ export function InvoiceMoreMenu({
             box.current?.querySelector("button")?.focus();
           }}
           note={`This form shows the whole sale, not only this invoice.${past}`}
+          // saved: a list that arrives now holds this return, so take no more
+          onCaptured={() => setKept((was) => was ?? "")}
           // a refund or store credit chosen after the save changes money again
           onRecorded={() => {
             invalidateInvoiceMoney(qc);

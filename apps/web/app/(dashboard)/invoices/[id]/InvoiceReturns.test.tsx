@@ -153,9 +153,10 @@ it("a refund not paid out yet says so", () => {
   expect(rows()).toEqual([line("$20.00 refund not recorded yet")]);
 });
 
-const sold = (unitLabel: string, qty: number, unitsPerBox = 1) => ({
+const sold = (unitLabel: string, qty: number, name?: string) => ({
   qty,
-  line: { unitLabel, unitsPerBox, boxes: null, pieces: null, qty: 10 },
+  product: name ? { name } : undefined,
+  line: { unitLabel, unitsPerBox: 1, boxes: null, pieces: null, qty: 10 },
 });
 it.each([
   ["cases", [sold("Case", 2)], "2 Cases"],
@@ -165,7 +166,11 @@ it.each([
     "25 pcs (2 Cases + 5 pcs)",
   ],
   ["a unit sold by itself", [sold("Case", 1)], "1 Case"],
-  ["two units in one return", [sold("Case", 2), sold("Bag", 3)], "2 Cases, 3 Bags"],
+  [
+    "two units in one return",
+    [sold("Case", 2, "Syrup"), sold("Bag", 3, "Ice")],
+    "Syrup 2 Cases, Ice 3 Bags",
+  ],
 ])("the quantity is said as sold: %s", (_name, items, words) => {
   mockReturns = [ret({ kind: "STANDARD", items })];
   card();
@@ -178,4 +183,20 @@ it("a void memo under a live return is not credit the customer has", () => {
   mockMemo = memo(0, [], "VOID");
   card();
   expect(rows()).toEqual([line("$20.00 credited, credit memo voided")]);
+});
+
+it("two products in one return are each named", () => {
+  mockReturns = [
+    ret({
+      kind: "INLINE",
+      items: [
+        { qty: 3, product: { name: "Widget" } },
+        { qty: 1, product: { name: "Gadget" } },
+      ],
+    }),
+  ];
+  card();
+  const words = "Widget 3 pcs, Gadget 1 pcs";
+  expect(rows()).toEqual([`${fmtDate(day)} · #RET-1 · ${words} · $20.00 refunded in cash`]);
+  expect(alreadyReturned(mockReturns as Return[])).toContain(`${words} on `);
 });

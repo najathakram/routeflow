@@ -28,7 +28,12 @@ export function useSaleReturns(orderId?: string | null) {
 const dead = (r: Return) => r.status === "CANCELLED" || r.status === "REJECTED";
 /** As sold ("2 Cases", "25 pcs (…)"): a standard return counts in the order line's own unit, not in pieces. */
 const qtyOf = (r: Return) =>
-  r.items.map((i) => returnedItemQtyText({ ...i, kind: r.kind })).join(", ");
+  r.items
+    .map((i) => {
+      const qty = returnedItemQtyText({ ...i, kind: r.kind });
+      return r.items.length > 1 ? `${i.product?.name ?? "Item"} ${qty}` : qty;
+    })
+    .join(", ");
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
 
 /** What happened with a return's money, without the memo (the dialog's sentence, and a row with no memo). */

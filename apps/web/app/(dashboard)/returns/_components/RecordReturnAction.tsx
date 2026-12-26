@@ -27,6 +27,7 @@ export interface RecordReturnActionProps {
   onOpenChange?: (open: boolean) => void;
   /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
   note?: string;
+  onCaptured?: () => void;
   onRecorded?: () => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
@@ -41,6 +42,7 @@ export function RecordReturnAction({
   open: controlledOpen,
   onOpenChange,
   note,
+  onCaptured,
   onRecorded,
   onCloseAutoFocus,
 }: RecordReturnActionProps) {
@@ -77,6 +79,7 @@ export function RecordReturnAction({
         sourceOrderId={sourceOrderId}
         allowRefund={allowRefund}
         note={note}
+        onCaptured={onCaptured}
         onRecorded={onRecorded}
         onCloseAutoFocus={onCloseAutoFocus}
       />

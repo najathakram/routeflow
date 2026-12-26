@@ -8,9 +8,18 @@ import { InvoiceMoreMenu, InvoiceReturns } from "./InvoiceMoreMenu";
 
 /** W-3140: the real plan read, made to fail or be slow, under the card and the menu together. */
 jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
-  RecordInlineReturnDialog: ({ open, note }: { open: boolean; note: string }) =>
+  RecordInlineReturnDialog: ({
+    open,
+    note,
+    onCaptured,
+  }: {
+    open: boolean;
+    note: string;
+    onCaptured: () => void;
+  }) =>
     open ? (
       <div>
+        <button onClick={() => onCaptured()}>saved</button>
         <p data-testid="note">{note}</p>
         <input aria-label="typed line" />
       </div>
@@ -160,4 +169,14 @@ it("the saved return is not counted as an earlier one", async () => {
   await listAgain(queryClient);
   await settle();
   expect(note()).toBe(before);
+});
+
+it("a list that only comes after the save is not read back as an earlier return", async () => {
+  let release!: (value: unknown) => void;
+  list = () => new Promise((resolve) => (release = resolve));
+  await openForm();
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  await act(async () => release({ data: { data: [row] } }));
+  await settle();
+  expect(note()).not.toContain("Already returned");
 });
