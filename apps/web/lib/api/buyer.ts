@@ -427,6 +427,8 @@ export function useBuyerEditPreview(
   items: BuyerOrderItemEdit[],
   expectedRevisionNumber: number | undefined,
   enabled: boolean,
+  /** which opening of Edit this is: an ask belongs to its own, even one still on its way */
+  opening: number,
 ) {
   const wanted = JSON.stringify({ items, namesLines: true, expectedRevisionNumber });
   const body = useDebounce(wanted, 400);
@@ -434,7 +436,7 @@ export function useBuyerEditPreview(
   // null until this opening's list has settled: an earlier opening's answer is dropped, and it asks once
   const key = on && body === wanted ? body : null;
   const q = useQuery<BuyerEditPreview>({
-    queryKey: ["buyer", "editPreview", sellerSlug, orderId, key],
+    queryKey: ["buyer", "editPreview", sellerSlug, orderId, opening, key],
     queryFn: () =>
       buyerApiClient
         .post(`/buyer/orders/${orderId}/items/preview`, JSON.parse(key!))

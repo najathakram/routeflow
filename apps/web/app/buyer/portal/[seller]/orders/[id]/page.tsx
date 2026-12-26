@@ -717,6 +717,7 @@ export default function BuyerOrderDetailPage() {
   const [editMode, setEditMode] = React.useState(false);
   // Row 380: the revision the editor LOADED when edit mode opened; a background refetch never moves it.
   const openedRevision = React.useRef<number | undefined>(undefined);
+  const openings = React.useRef(0);
   const openedRows = React.useRef<unknown>(null);
   const [stale, setStale] = React.useState(false);
   // B1395: the row whose count just hit the limit, so its limit line shows under the stepper.
@@ -790,6 +791,7 @@ export default function BuyerOrderDetailPage() {
     buyerEditPayloadItems(editItems),
     openedRevision.current,
     editMode && !stale,
+    openings.current,
   );
   // the save may split a row (quantity added at a new tax rate): the row shows the parts together
   const previewLine = (i: { orderItemId?: string; productId: string }) => {
@@ -809,10 +811,6 @@ export default function BuyerOrderDetailPage() {
       : undefined;
   };
 
-  const freeOf = (i: (typeof editItems)[number]) => {
-    const l = previewLine(i);
-    return l ? Number(l.promoFreeUnits ?? 0) : buyerLineAmountFreeUnits(i);
-  };
   const priced = (i: (typeof editItems)[number]) => ({
     ...i,
     unitPrice: previewLine(i)?.unitPrice ?? i.unitPrice,
@@ -832,6 +830,7 @@ export default function BuyerOrderDetailPage() {
     setActionError(null);
     setStale(false);
     openedRevision.current = order.revisionNumber;
+    openings.current += 1;
     setEditItems(
       (openedRows.current = active.map((li) => ({
         orderItemId: li.id,
@@ -1000,6 +999,14 @@ export default function BuyerOrderDetailPage() {
         total: preview.total,
       };
 
+  // the badges keep the page's own rule, so no answer resizes a row; a different count is said in the card
+  const freeDiffers = editItems.some((i) => {
+    const l = previewLine(i);
+    return l && Number(l.promoFreeUnits ?? 0) !== buyerLineAmountFreeUnits(i);
+  });
+  const free = preview?.lines.reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0);
+  const freeNote = freeDiffers && `Includes ${free || "no"} free ${free === 1 ? "unit" : "units"}.`;
+
   // without figures the same rows stand, with a placeholder
   const summaryCells = summaryRows(
     figures || { subtotal: 0, tax: 0, levy: orderLevyOf(order), discount: 0, total: 0 },
@@ -1094,46 +1101,55 @@ export default function BuyerOrderDetailPage() {
       )}
 
       {/* One summary card (P31): the four figures were four cards. */}
-      <dl
+      <div
         data-testid="order-summary"
-        className="mb-6 grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-surface-border bg-white p-4 sm:grid-cols-4"
+        className="mb-6 rounded-xl border border-surface-border bg-white p-4"
       >
-        {summaryCells.map((c) => (
-          <div key={c.label}>
-            <dt className="text-xs text-navy/70 mb-1">{c.label}</dt>
-            <dd className={`text-lg ${c.bold ? "font-bold text-navy" : "text-navy/80"}`}>
-              {figures ? c.value : <span aria-hidden="true">—</span>}
-            </dd>
-          </div>
-        ))}
-        {/* W-3129: a tap must not move the list, so while editing the card holds six figures' room
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+          {summaryCells.map((c) => (
+            <div key={c.label}>
+              <dt className="text-xs text-navy/70 mb-1">{c.label}</dt>
+              <dd
+                aria-live={c.bold ? "polite" : undefined}
+                className={`text-lg ${c.bold ? "font-bold text-navy" : "text-navy/80"}`}
+              >
+                {figures ? c.value : <span aria-hidden="true">—</span>}
+              </dd>
+            </div>
+          ))}
+          {/* W-3129: a tap must not move the list, so while editing the card holds six figures' room
             and the longest message's, whatever it shows */}
-        {editMode && (
-          <>
-            {Array.from({ length: 6 - summaryCells.length }, (_, n) => (
+          {editMode &&
+            Array.from({ length: 6 - summaryCells.length }, (_, n) => (
               <div key={n} aria-hidden="true" className="invisible">
                 <dt className="text-xs mb-1">&nbsp;</dt>
                 <dd className="text-lg">&nbsp;</dd>
               </div>
             ))}
-            <div className="col-span-full grid text-sm text-navy/70 [&>*]:[grid-area:1/1]">
-              <p
-                aria-hidden="true"
-                data-room={`${NOT_WORKED_OUT} ${ESTIMATES}`}
-                className="invisible before:content-[attr(data-room)]"
-              />
-              <p role="status">
-                {!preview
-                  ? `${previewBusy ? "Working out the total…" : NOT_WORKED_OUT} ${ESTIMATES}`
-                  : // the list is still the one opened (any change makes a new array) and its total already differs
-                    editItems === openedRows.current && preview.total !== Number(order.total)
-                    ? "Saving works the order out again, so its total differs from the one before."
-                    : ""}
-              </p>
-            </div>
-          </>
+        </dl>
+        {editMode && (
+          <div className="mt-3 grid text-sm text-navy/70 [&>*]:[grid-area:1/1]">
+            <p
+              aria-hidden="true"
+              data-room={`${NOT_WORKED_OUT} ${ESTIMATES}`}
+              className="invisible before:content-[attr(data-room)]"
+            />
+            <p role="status">
+              {!preview
+                ? `${previewBusy ? "Working out the total…" : NOT_WORKED_OUT} ${ESTIMATES}`
+                : [
+                    // the list is still the one opened (any change makes a new array) and its total already differs
+                    editItems === openedRows.current &&
+                      preview.total !== Number(order.total) &&
+                      "Saving works the order out again, so its total differs from the one before.",
+                    freeNote,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+            </p>
+          </div>
         )}
-      </dl>
+      </div>
 
       {order.urgent && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning-bg px-4 py-2.5 text-sm text-warning">
@@ -1288,9 +1304,9 @@ export default function BuyerOrderDetailPage() {
                             </button>
                             <span className="text-sm font-medium text-navy">{item.name}</span>
                             {/* BUY_N_GET_M: the preview subtotal already nets these off. */}
-                            {freeOf(item) > 0 && (
+                            {buyerLineAmountFreeUnits(item) > 0 && (
                               <span className="inline-flex items-center rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                {freeOf(item)} free
+                                {buyerLineAmountFreeUnits(item)} free
                               </span>
                             )}
                           </div>
@@ -1338,10 +1354,12 @@ export default function BuyerOrderDetailPage() {
                           )}
                         </td>
                         <td className="px-4 max-sm:px-2 py-3 text-right text-sm text-navy/70 max-sm:hidden">
-                          {item.unitPrice ? fmt(item.unitPrice) : "—"}
+                          <span className="inline-block min-w-[5.5rem]">
+                            {item.unitPrice ? fmt(item.unitPrice) : "—"}
+                          </span>
                         </td>
                         <td className="px-4 max-sm:px-2 py-3 text-right text-sm font-medium text-navy">
-                          {amountOf(item)}
+                          <span className="inline-block min-w-[5.5rem]">{amountOf(item)}</span>
                         </td>
                       </tr>
                     ))

@@ -242,6 +242,35 @@ describe("W-3129: the edit page shows what the server says the save will store",
     expect(mockPost).toHaveBeenCalledTimes(2);
   });
 
+  it("discard while the first ask is on its way, open again: that ask is not this opening's", async () => {
+    let old!: (v: unknown) => void;
+    mockPost.mockImplementationOnce(() => new Promise((r) => (old = r)));
+    mockPost.mockResolvedValue(answer(2, 13));
+    edit();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: /discard changes/i }));
+    fireEvent.click(screen.getByRole("button", { name: /edit items/i }));
+    await act(async () => old(answer(2, 10)));
+    await waitFor(() => expect(summary()).toHaveTextContent("Total$27.00"));
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["earned", 1, null, "Includes 1 free unit."],
+    ["lost", null, 1, "Includes no free units."],
+  ])(
+    "a free unit %s by the answer is said in the card; the row's badge stays the page's own",
+    async (_name, answered, stored, said) => {
+      mockOrder = { ...order(4), lineItems: [{ ...LISTED, promoFreeUnits: stored }] };
+      const a = answer(2, 10);
+      a.data.lines[0].promoFreeUnits = answered as never;
+      mockPost.mockResolvedValue(a);
+      edit();
+      await waitFor(() => expect(summary()).toHaveTextContent(said));
+      expect(screen.queryByText("1 free") !== null).toBe(stored === 1);
+    },
+  );
+
   it("a total that moved between showing and saving is said plainly", async () => {
     mockPost.mockResolvedValue(answer(2, 10));
     mockUpdateItems.mockResolvedValueOnce({ total: 26 });
