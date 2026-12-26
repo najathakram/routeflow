@@ -168,7 +168,7 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     /** The invoice as the edit page sends it: every stored line (a unit line by its count), then the added ones. */
     const bodyOf = async (
       added: object[] = [],
-      { change = (r: any) => r, keep = (_r: any) => true, header = {} } = {},
+      { change = (r: any) => r, keep = (_r: any): boolean => true, header = {} } = {},
     ) => {
       const stored = await invoice();
       return {
@@ -189,8 +189,8 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
         ...header,
       } as never;
     };
-    const save = (dto: never) => inTenant(() => h.invoicesService.update(first.id, dto, principal));
-    const preview = (dto: never) =>
+    const save = (dto: any) => inTenant(() => h.invoicesService.update(first.id, dto, principal));
+    const preview = (dto: any) =>
       inTenant(() => h.invoicesService.previewEdit(first.id, dto, principal));
     const money = async () => {
       const i = await invoice();
