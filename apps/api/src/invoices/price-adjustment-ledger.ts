@@ -26,6 +26,8 @@ import {
 } from "../common/money-invariants.util";
 import type { PriceAdjustmentCannotChange, PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
 import { isNsfLine } from "./nsf-line";
+import { heldPieceTax } from "../orders/held-piece-tax";
+import { markInvoiceSoldPack } from "../products/sold-pack";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import {
@@ -37,6 +39,7 @@ import {
 } from "./stored-tax-state";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
 import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
+import { creditTotalOf } from "../orders/recompute-line-category-taxes";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 
 const logger = new Logger("PriceAdjustment");
@@ -226,7 +229,10 @@ export function buildPriceAdjustmentUpdates(args: {
   const linePieceQty = (li: any): number =>
     regulatedUnitBasis(
       { qty: Number(li.qty) || 0, boxes: li.boxes, pieces: li.pieces, unitLabel: li.unitLabel },
-      li.unitsPerBox ?? (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ?? 0,
+      li.soldPack ??
+        li.unitsPerBox ??
+        (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ??
+        0,
     ).unitBasisQty;
   const updates: Array<{ id: string; data: Record<string, any> }> = [];
   for (const item of items) {
@@ -265,7 +271,12 @@ export function buildPriceAdjustmentUpdates(args: {
         categoriesById.get(item.trackedCategoryId),
       );
       if (r.warn) warn?.(`applyPriceAdjustment: invoice line ${item.id}: ${r.warn}`);
-      if (r.reason !== "kept-unpriceable") data.categoryTaxAmount = r.amount;
+      if (r.reason !== "kept-unpriceable") {
+        const live = unitsPerBoxByProduct.get(item.productId);
+        const sold = item.soldPack ?? item.unitsPerBox ?? live;
+        const now = { ...item, unitPrice: newPrice };
+        data.categoryTaxAmount = heldPieceTax(item, now, sold, live, r.amount); // W-3068
+      }
       if (r.stamp) Object.assign(data, r.stamp);
     }
     updates.push({ id: item.id, data });
@@ -553,6 +564,7 @@ export async function preflightBulkPriceAdjustment(
   }
   const overpaid: PriceAdjustmentOverpaidInvoice[] = [];
   const projected = new Map<string, number>();
+  const righted = new Map<string, number>(); // W-3068: the part of a raise that only puts a wrong tax right
   const cannot = new Map<string, PriceAdjustmentCannotChange>();
   const cannotAdd = (inv: BulkTarget, code: string, overpaidBy?: number) =>
     cannot.set(inv.id, {
@@ -603,6 +615,10 @@ export async function preflightBulkPriceAdjustment(
       );
       const newTotal = projectedTotals(inv, updates, isTaxExempt, restampRate ?? undefined).total;
       projected.set(inv.id, newTotal);
+      const written = new Map(updates.map((u) => [u.id, u.data]));
+      const lines = inv.items.map((li) => ({ ...li, ...written.get(li.id) }));
+      if (creditCheck && creditRaiseOf(inv, newTotal) > 0)
+        righted.set(inv.id, newTotal - (await creditTotalOf(db, lines, newTotal)));
       const entry = overpaidEntry(inv, sumConfirmed(inv.payments), newTotal);
       if (entry) {
         cannotAdd(inv, API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS, entry.overpaidBy);
@@ -617,7 +633,7 @@ export async function preflightBulkPriceAdjustment(
   if (overpaid.length > 0) refused ??= collectedOverpayRefusal(overpaid);
   const standing = plans.filter((p) => !leaveOut.has(p.inv.id) && !cannot.has(p.inv.id));
   // credit is judged on what still stands; after another refusal it is a read-only look (nothing logged)
-  const credit = await judgeBulkCredit(db, standing, projected, creditCheck, !!refused);
+  const credit = await judgeBulkCredit(db, standing, projected, creditCheck, !!refused, righted);
   for (const inv of credit?.leftOut ?? []) cannotAdd(inv, API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
   const thrown = refused ?? credit?.refusal;
   if (thrown) {
@@ -653,6 +669,7 @@ async function judgeBulkCredit(
   projected: ReadonlyMap<string, number>,
   creditCheck: CreditCheck,
   preview: boolean,
+  righted: ReadonlyMap<string, number>,
 ): Promise<{ refusal: BulkRefusal; leftOut: BulkTarget[] } | undefined> {
   const raisers = plans.filter((p) => creditRaiseOf(p.inv, projected.get(p.inv.id)) > 0);
   const refusalWithout = async (
@@ -661,7 +678,7 @@ async function judgeBulkCredit(
     const dropped = new Set(out);
     const rest = plans.filter((p) => !dropped.has(p));
     try {
-      await assertBulkRaiseCredit(db, rest, projected, creditCheck, preview);
+      await assertBulkRaiseCredit(db, rest, projected, creditCheck, preview, righted);
       return undefined;
     } catch (e) {
       if (!isBulkRefusal(e)) throw e;
@@ -712,17 +729,23 @@ export async function assertBulkRaiseCredit(
   creditCheck: CreditCheck,
   /** W-3095: a read-only look (nothing logged, nothing recorded). */
   preview = false,
+  /** W-3068: what a raise only puts right of a wrong tax, per invoice: not part of what is judged. */
+  righted?: ReadonlyMap<string, number>,
 ): Promise<void> {
   if (!creditCheck) return;
   let raise = 0;
+  let total = 0;
   let customerId: string | undefined;
   for (const { inv } of plans) {
     const own = creditRaiseOf(inv, projected.get(inv.id));
-    raise += own;
+    total += own;
+    raise += Math.max(0, own - (righted?.get(inv.id) ?? 0));
     if (own > 0) customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
+  if (raise <= 0 || !customerId) return;
+  const leftOut = roundMoney(total - raise); // in the figure a person reads, not in what is judged
+  await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview, undefined, leftOut);
 }
 
 /**
@@ -908,6 +931,7 @@ export async function loadPriceAdjustmentReference(
         select: { id: true, unitsPerBox: true },
       })
     : [];
+  await markInvoiceSoldPack(tx, regulated); // W-3068
   return {
     categoriesById: new Map<string, any>(cats.map((c: any) => [c.id, c])),
     unitsPerBoxByProduct: new Map<string, number>(
@@ -1048,8 +1072,10 @@ export async function commitPriceAdjustment(args: {
   resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   /** C-2b: the credit check, resolved once off-tx; judges this invoice's raise under its lock (not a DRAFT's). */
   creditCheck?: CreditCheck;
+  /** W-3068: the tax a bulk run has put right so far. It is owed once written, but takes no room from the run's next raise. */
+  run?: { righted: number };
 }): Promise<void> {
-  const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
+  const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt, creditCheck } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
   const { subtotal, taxAmount, total } = totalsFromLines(
     updatedItems,
@@ -1061,8 +1087,20 @@ export async function commitPriceAdjustment(args: {
   const confirmedPaid = sumConfirmed(inv.payments);
   assertNotOverpaidByPriceChange(confirmedPaid, total, inv); // B1051: before ANY invoice or ledger write
   // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
-  if (inv.status !== InvoiceStatus.DRAFT)
-    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total, false, true);
+  if (creditCheck && inv.status !== InvoiceStatus.DRAFT) {
+    const { run = { righted: 0 } } = args;
+    await assertIssuedRaiseCredit(
+      tx,
+      inv,
+      creditCheck,
+      total,
+      false,
+      true,
+      updatedItems,
+      run.righted,
+    );
+    run.righted += total - (await creditTotalOf(tx, updatedItems, total));
+  }
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
   await tx.invoice.update({
     where: { id: inv.id },

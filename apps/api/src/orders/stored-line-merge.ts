@@ -168,7 +168,9 @@ export async function heldMergeTarget(
   const livePack = Number(product.unitsPerBox ?? 0);
   const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
   await markOwnPack(tx, lines, new Map([[product.id, livePack]]));
-  const sameSize = lines.filter((h) => h.ownPack == null || (isEmptySplit(add) && livePack > 1));
+  const sameSize = lines.filter(
+    (h) => (h.ownPack == null && h.soldPack == null) || (isEmptySplit(add) && livePack > 1),
+  );
   const target = pickHeldMergeTarget(sameSize, product.id, add, livePack);
   if (!target || sameSize.length === lines.length) return target;
   const { ok } = mergeIntoStoredLine({

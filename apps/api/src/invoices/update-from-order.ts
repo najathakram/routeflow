@@ -11,6 +11,7 @@ import type {
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { markSoldPack } from "../products/sold-pack";
 import { DISCOUNT_SOURCE_SELECT, discountModeOf } from "../common/discount-tax-mode";
 import { InvoicesService } from "./invoices.service";
 import { inOrderBillingTx } from "./order-billing-lock";
@@ -209,7 +210,7 @@ export class UpdateFromOrderService {
           },
         })
       : [];
-    const lines: any[] = order?.lineItems ?? [];
+    const lines: any[] = await markSoldPack(tx, order?.lineItems ?? []); // W-3068
     // Sibling lines bound the quantity only (never a link written): the ONE pairing rule, unlinked lines included
     const { billed: elsewhere, ambiguous } = attributeSiblings(siblings, lines);
     let refusal = await refusalOf(tx, invoice, siblings, ambiguous);

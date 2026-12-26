@@ -575,6 +575,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "backorderedPieces",
     "boxes",
     "categoryPriceIncludesTax",
+    "categoryTaxAmount", // W-3068: the tax of the lines it folds, beside their trio
     "categoryTaxRate",
     "categoryTaxType",
     "createdAt", // W-3008: the oldest date of the lines it folds, which sizes a plain line
@@ -605,6 +606,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "backorderedPieces",
     "boxes",
     "categoryPriceIncludesTax",
+    "categoryTaxAmount", // W-3068: the tax of the lines it folds, beside their trio
     "categoryTaxRate",
     "categoryTaxType",
     "createdAt", // W-3008: the oldest date of the lines it folds, which sizes a plain line

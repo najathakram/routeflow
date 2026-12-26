@@ -38,6 +38,18 @@ function fakeTx(categories: unknown[] = [RAISED]) {
 }
 
 describe("recomputeLineCategoryTaxes (order side)", () => {
+  it("W-3068: reads today's pack before the pack history, so a change between the two is seen", async () => {
+    const reads: string[] = [];
+    const tx = {
+      ...fakeTx(),
+      product: { findMany: async () => (reads.push("today"), [{ id: "prod-1", unitsPerBox: 24 }]) },
+      auditLog: { findMany: async () => (reads.push("history"), []) },
+    };
+    const dated = line({ createdAt: new Date("2026-12-01T00:00:00Z") });
+    await recomputeLineCategoryTaxes(tx, [dated], { warn: jest.fn() });
+    expect(reads).toEqual(["today", "history"]);
+  });
+
   it("leaves a snapshot line unchanged after the category rate is raised, and never reads the category", async () => {
     const tx = fakeTx();
     const logger = { warn: jest.fn() };

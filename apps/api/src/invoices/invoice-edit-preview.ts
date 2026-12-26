@@ -38,7 +38,7 @@ import {
   planEditedLines,
 } from "./invoice-edit-figures";
 import { assertEditAuthoredPrices, editedIssueDate, loadEditCatalog } from "./invoice-edit-plan";
-import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "./invoice-credit-gate";
+import { assertIssuedRaiseCredit, creditLine, issuedEditCreditCheck } from "./invoice-credit-gate";
 import { issuedEditVerdict } from "./issued-edit-verdict";
 import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
@@ -433,7 +433,9 @@ async function wouldRefuseOf(
   });
   try {
     const enabled = await issuedEditCreditCheck(creditDeps as any, "ISSUED");
-    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, a.change.newTotal, true);
+    const { newTotal, lines } = a.change;
+    const written = lines?.map(creditLine);
+    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, newTotal, true, false, written);
     return null;
   } catch (e) {
     const body = e instanceof ConflictException ? (e.getResponse() as any) : null;

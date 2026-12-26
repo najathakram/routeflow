@@ -119,8 +119,9 @@ export async function recomputeOrderFromInvoices(
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
-    // W-3158: a brought-back line is shaped as a new one. W-3008: an order line keeps the size it was sold in.
-    const ownPack = ownPacks.get(agg.line);
+    // W-3158: a brought-back line is shaped as a new one (agg.line is empty). W-3068: a plain line sold before its pack
+    // changed never gets one: its history gives what was sold and what is on the shelf.
+    const ownPack = ownPacks.has(agg.line) ? 0 : undefined;
     const shape = orderLineShape(back ? undefined : existing, { ...agg, ownPack });
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.

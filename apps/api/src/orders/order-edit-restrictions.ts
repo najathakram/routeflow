@@ -62,6 +62,12 @@ export const EXISTING_LINE_SELECT = {
   pieces: true,
   unitsPerBox: true,
   createdAt: true, // W-3008: what sizes a plain line (products/pack-history.ts)
+  // W-3068: the tax an untouched line keeps (held-piece-tax.ts)
+  trackedCategoryId: true,
+  categoryTaxAmount: true,
+  categoryTaxType: true,
+  categoryTaxRate: true,
+  unitPrice: true,
   status: true,
   // units_v1 (A1): the post-lock unit-resolution recompute needs the line's own snapshot.
   unitLabel: true,
@@ -75,7 +81,6 @@ export const HELD_LINE_SELECT = {
   ...STORED_UNIT_LINE_SELECT, // the stored unit snapshot the diff branch reads (master, units_v1)
   deliveredQty: true,
   invoicedQty: true,
-  unitPrice: true,
   subtotal: true, // SA-1097: the stored money that vouches for a split line's pack when the line can't say
   promoFreeUnits: true,
   overrideReason: true,

@@ -1,3 +1,5 @@
+import { markSoldPack } from "../products/sold-pack";
+
 /**
  * Phase 4 (W4): partition an order's billable lines into invoice groups by regulated category. The "standard" group
  * (uncategorised lines + any category whose invoiceTreatment is NOT SEPARATE_INVOICE — those fold into the main invoice
@@ -28,6 +30,9 @@ export async function groupOrderLinesForInvoicing<T extends { li: any; remaining
   const isSeparate = (id: string | null): boolean =>
     !!id && catMap.get(id)?.invoiceTreatment === "SEPARATE_INVOICE";
 
+  // W-3068: the callers read the lines with today's pack; the copy and the state report take the pack each was sold in
+  const orderLines = remainingItems.map(({ li }) => li);
+  await markSoldPack(db, orderLines);
   const standard: T[] = [];
   const byCat = new Map<string, T[]>();
   let sawFolded = false;

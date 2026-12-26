@@ -94,6 +94,16 @@ const ALLOWLIST: { file: string; count: number; note: string }[] = [
     note: "B297 PR3: the storedAmount member read; the write is data.categoryTaxAmount = (+ Object.assign stamp) — see header",
   },
   {
+    file: "orders/order-merge-fold.ts",
+    count: 4,
+    note: "W-3068: both creates (each a write and its member read) of a merged line copy the folded lines' tax beside their trio; the recompute after the merge holds or prices it",
+  },
+  {
+    file: "orders/merge-line-writes.ts",
+    count: 2,
+    note: "W-3068: a folded or moved line's per-piece tax (held-piece-tax.ts), beside the trio it carries",
+  },
+  {
     file: "orders/unit-line-edit.ts",
     count: 2,
     note: "B297 row 338: updateUnitLine's destructure + its SUBSTITUTE-only data spread (a same-product edit writes no category, levy or trio; the new product's are stamped only on a substitute)",
@@ -184,8 +194,8 @@ describe("category tax trio callsites — every categoryTaxAmount writer enumera
     expect(offenders).toEqual([]);
   });
 
-  it("total categoryTaxAmount writes across apps/api/src is exactly 30", () => {
+  it("total categoryTaxAmount writes across apps/api/src is exactly 36", () => {
     const total = FILES.reduce((n, f) => n + writeCount(fs.readFileSync(f, "utf8")), 0);
-    expect(total).toBe(30);
+    expect(total).toBe(36);
   });
 });
