@@ -22,6 +22,15 @@ import { InvoiceCustomerMove } from "../invoice-customer-move";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { applyPackIntroduction } from "../../products/pack-intro-apply";
 import { recordPackChange } from "../../products/pack-history";
+import { NumberingService } from "../../import/numbering.service";
+import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
+import { IdempotencyService } from "../../common/idempotency.service";
+import { EncryptionService } from "../../common/encryption.service";
+import { SystemConfigService } from "../../system-config/system-config.service";
+import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
+import { InlineReturnsService } from "../../returns/inline-returns.service";
+import * as reviveModule from "../revive-taken-off-line";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
 
@@ -941,4 +950,254 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     ).rejects.toThrow("45 unit(s) already delivered");
     expect(await shelfOf(s)).toBe(60);
   }, 90_000);
+
+  /** R-4737: the inline door after off and on again. Goods booked once are billed once: an extra piece is worth 0.00. */
+  describe("R-4737: inline return of a brought-back line", () => {
+    const inlineDoor = () => {
+      const gateway: any = new Proxy(
+        {},
+        { get: (_t, p) => (p === "then" ? undefined : () => undefined) },
+      );
+      const credits = new CreditNotesService(
+        h.prisma,
+        gateway,
+        h.module.get(RegulatedLedgerService),
+        h.module.get(CommissionEngineService),
+        h.module.get(NumberingService),
+      );
+      const config = new SystemConfigService(
+        h.prisma,
+        new EncryptionService({ get: () => "" } as any),
+      );
+      return Object.assign(Object.create(InlineReturnsService.prototype), {
+        prisma: h.prisma,
+        gateway,
+        ledger: h.module.get(RegulatedLedgerService),
+        creditNotes: credits,
+        numbering: { reserveNext: async () => `W3158-${randomUUID()}` },
+        addonService: { hasAddon: async () => true },
+        quoteService: new InlineReturnsQuoteService(h.prisma, config),
+        idempotency: new IdempotencyService(),
+      }) as any;
+    };
+    const credited = async (s: Seeded) =>
+      (await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } })).reduce(
+        (n, c) => n + Math.round(Number(c.amount) * 100),
+        0,
+      ) / 100;
+    const dtoOf = (s: Seeded, qty: number, pack?: number, product = 0) => ({
+      customerId: s.order.customerId,
+      orderId: s.order.id,
+      items: [
+        {
+          productId: s.products[product],
+          qty,
+          boxes: pack ? Math.floor(qty / pack) : 0,
+          pieces: pack ? qty % pack : qty,
+        },
+      ],
+    });
+    const capture = (s: Seeded, dto: object) => {
+      const inline = inlineDoor();
+      return as(s, () =>
+        inline.capture(
+          { ...dto, returnKey: `w3158-${randomUUID()}`, resolution: "STORE_CREDIT" },
+          s.principal(),
+        ),
+      );
+    };
+    /** `[quoted, credited]` of one inline return, or what refused it. */
+    async function give(s: Seeded, qty: number, pack?: number, product = 0) {
+      const before = await credited(s);
+      const dto = dtoOf(s, qty, pack, product);
+      try {
+        const quote: any = await as(s, () => inlineDoor().quoteService.quote(dto, s.principal()));
+        await capture(s, dto);
+        return [quote.total, Math.round(((await credited(s)) - before) * 100) / 100];
+      } catch (e) {
+        return String((e as Error).message).slice(0, 60);
+      }
+    }
+    const ASKS = expect.stringContaining("already returned or credited");
+    const FOUR: Line = { qty: 4, price: 5, count: 4 };
+    const TWO_BOXES: Line = { qty: 24, price: 12, count: 24, boxes: 2, pack: 12, subtotal: 24 };
+    const again = (first: Line) => ({
+      qty: first.qty,
+      unitPrice: first.price,
+      ...(first.boxes ? { boxes: first.boxes, pieces: 0 } : {}),
+    });
+    async function broughtBack(first: Line = STAMPED) {
+      const s = await sale(first);
+      await takenOff(s);
+      await addAgain(s, again(first));
+      await send(s);
+      return s;
+    }
+    /** As saved before W-3158: the second line, no mark. */
+    async function addOld(s: Seeded, line: Record<string, unknown>, product = 0) {
+      const spy = jest.spyOn(reviveModule, "takenOffLinesToRevive").mockResolvedValue(new Map());
+      try {
+        const dto: any = await body(s, {});
+        dto.items.push({ productId: s.products[product], description: `P${product}`, ...line });
+        await as(s, () => h.invoicesService.update(s.invoice.id, dto, s.principal()));
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    const marks = (s: Seeded) =>
+      h.prisma.auditLog.count({
+        where: { tenantId: s.tenantId, action: "ORDER_LINE_BROUGHT_BACK" },
+      });
+
+    it.each<[string, Line, number, number]>([
+      ["5 of 4 at 5.00", FOUR, 5, 20],
+      ["80 of 40 at 2.00", STAMPED, 80, 80],
+      ["41 of 40 at 2.00", STAMPED, 41, 80],
+      ["25 of 24 in 2 boxes", TWO_BOXES, 25, 24],
+      ["40 of 40", STAMPED, 40, 80],
+    ])(
+      "%s: quote = credit",
+      async (_name, first, qty, money) => {
+        const s = await broughtBack(first);
+        expect(await give(s, qty, first.pack)).toEqual([money, money]);
+      },
+      120_000,
+    );
+
+    it("part, rest, the allowance, then as master asks", async () => {
+      const s = await broughtBack();
+      const got = [await give(s, 15), await give(s, 25), await give(s, 40), await give(s, 40)];
+      expect(got).toEqual([[30, 30], [50, 50], [0, 0], ASKS]);
+    }, 120_000);
+
+    it.each<[string, boolean, number]>([
+      ["6 added back (a1)", false, 6],
+      ["40 back, cut to 6 (a2)", true, 6],
+    ])(
+      "brought back and cut, %s: 12.00 in total",
+      async (_name, cut, qty) => {
+        const s = await sale();
+        await takenOff(s);
+        await addAgain(s, { qty: cut ? 40 : qty });
+        if (cut) await save(s, { 0: { qty }, [-1]: { qty } });
+        await send(s);
+        const got = [await give(s, 34), await give(s, 6)];
+        expect(got.reduce((n: number, g: any) => n + g[1], 0)).toBe(12);
+      },
+      120_000,
+    );
+
+    it("off and on twice counts once", async () => {
+      const s = await sale();
+      await takenOff(s);
+      await addAgain(s, { qty: 40 });
+      await save(s, { 0: null, [-1]: null });
+      await addAgain(s, { qty: 40 });
+      await send(s);
+      const got = [await give(s, 41), await give(s, 39), await give(s, 40)];
+      expect(got).toEqual([[80, 80], [0, 0], ASKS]);
+    }, 120_000);
+
+    it("added back before W-3158 (two lines, no mark): the same figures", async () => {
+      const s = await sale();
+      await takenOff(s);
+      await addOld(s, again(STAMPED));
+      await send(s);
+      expect(await marks(s)).toBe(0);
+      const got = [await give(s, 41), await give(s, 39), await give(s, 40)];
+      expect(got).toEqual([[80, 80], [0, 0], ASKS]);
+    }, 120_000);
+
+    it("one order with one of each kind", async () => {
+      const s = await seed([STAMPED, STAMPED, TAKEN], { on: false });
+      await takenOff(s, { 0: null, 1: null });
+      await addAgain(s, again(STAMPED));
+      await addOld(s, again(STAMPED), 1);
+      await send(s);
+      const got = [await give(s, 41), await give(s, 41, undefined, 1)];
+      expect(got).toEqual([
+        [80, 80],
+        [80, 80],
+      ]);
+    }, 120_000);
+
+    it("two returns at once cannot both use the allowance", async () => {
+      const s = await broughtBack();
+      await give(s, 40);
+      const both = await Promise.allSettled([capture(s, dtoOf(s, 40)), capture(s, dtoOf(s, 40))]);
+      expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(await credited(s)).toBe(80);
+    }, 120_000);
+
+    it("brought back, then the invoice voided: a dead invoice's goods are never billed", async () => {
+      const s = await broughtBack();
+      await as(s, () => h.invoicesService.voidInvoice(s.invoice.id, s.principal()));
+      expect(await give(s, 40)).toEqual([0, 0]);
+    }, 120_000);
+
+    it.each([false, true])(
+      "dead invoice, pack cleared, full return = what the live invoice billed (taken off and added again: %s)",
+      async (retyped) => {
+        const s = await sale({ qty: 48, price: 12, count: 48, boxes: 4, pack: 12, subtotal: 48 });
+        const half = { qty: 24, boxes: 2, subtotal: 24 };
+        await h.prisma.invoiceItem.updateMany({ where: { orderItemId: s.ids[0] }, data: half });
+        const item = await h.prisma.invoiceItem.findFirstOrThrow({
+          where: { orderItemId: s.ids[0] },
+        });
+        const { id: _id, invoiceId: _inv, createdAt: _c, updatedAt: _u, ...row } = item as any;
+        await h.prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.order.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `INV-W3158-VOID-${s.order.id.slice(0, 8)}`,
+            status: "VOID",
+            subtotal: 24,
+            total: 24,
+            items: { create: [row] },
+          },
+        });
+        if (retyped) {
+          await takenOff(s);
+          await addAgain(s, { qty: 24, unitPrice: 12, boxes: 2, pieces: 0 });
+          await send(s);
+        }
+        await h.prisma.product.update({
+          where: { id: s.products[0] },
+          data: { unitsPerBox: null },
+        });
+        expect(await give(s, 48)).toEqual([24, 24]);
+      },
+      120_000,
+    );
+
+    it("an ordinary sale stays as on master: 41 of 40 is 82.00, one more asks", async () => {
+      const s = await sale();
+      await invoiceTo(s, "DRAFT");
+      await send(s);
+      const got = [await give(s, 41), await give(s, 1)];
+      expect(got).toEqual([[82, 82], ASKS]);
+    }, 120_000);
+
+    it("the mark is written with the line: no mark, no save", async () => {
+      const s = await sale();
+      await takenOff(s);
+      const sql = (q: string) => h.prisma.$executeRawUnsafe(q);
+      await sql(
+        `CREATE FUNCTION w3158_no_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'mark refused'; END $$`,
+      );
+      await sql(
+        `CREATE TRIGGER w3158_no_mark BEFORE INSERT ON "AuditLog" FOR EACH ROW WHEN (NEW.action = 'ORDER_LINE_BROUGHT_BACK') EXECUTE FUNCTION w3158_no_mark()`,
+      );
+      try {
+        await expect(addAgain(s, { qty: 40 })).rejects.toThrow();
+        expect(await figures(s)).toEqual(["CANCELLED 0/40"]);
+      } finally {
+        await sql(`DROP TRIGGER w3158_no_mark ON "AuditLog"`);
+        await sql(`DROP FUNCTION w3158_no_mark()`);
+      }
+      await addAgain(s, { qty: 40 });
+      expect(await marks(s)).toBe(1);
+    }, 120_000);
+  });
 });
