@@ -144,8 +144,10 @@ describe("no second box-unaware qty*pack multiplication in apps/api/src (B661)",
   // B776 round-4 prefactor (SA-124h): updateOrderItems' replaceAll per-item build moved verbatim
   // to orders/replace-all-line-build.ts — same multiplication, same B661-sweep tag, only
   // relocated. orders.service.ts's three updateOrderItems() sites -> 2.
+  // W-3129: the buyer replace line moved verbatim to orders/buyer-replace-line.ts, same tag; 2 sites -> 1.
   const ALLOWLIST: { file: string; count: number }[] = [
-    { file: "orders/orders.service.ts", count: 2 }, // updateOrderItems() ×2 (promo threshold, B789)
+    { file: "orders/orders.service.ts", count: 1 }, // updateOrderItems() (promo threshold, B789)
+    { file: "orders/buyer-replace-line.ts", count: 1 }, // the buyer replace line, moved verbatim (W-3129)
     { file: "orders/replace-all-line-build.ts", count: 1 }, // updateOrderItems' replaceAll rebuild
     { file: "invoices/manual-invoice-lines.ts", count: 1 }, // buildManualInvoiceLines()
     { file: "order-templates/order-templates.service.ts", count: 1 }, // createOrderFromTemplate()
