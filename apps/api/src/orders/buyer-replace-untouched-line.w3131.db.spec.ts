@@ -11,6 +11,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Logger } from "@nestjs/common";
 import { describeDb } from "../common/testing/db-spec";
+import { planPromos, priceReplacedLine } from "./buyer-replace-keep";
 import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -344,69 +345,181 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
   });
 
   // one product on two lines: 1 box (free) then 3 boxes under buy 2 get 1
-  const SHARED = () => [boxes(1, { ...PROMO, promoFreeUnits: 1 }), boxes(3, PROMO)];
-  it.each<[string, any[], number, number[], string]>([
+  // one product on TWO lines, stored or sent: outside this rule, priced to the cent as before it
+  const free = { ...PROMO, promoFreeUnits: 1 };
+  const SHARED = () => [boxes(1, free), boxes(3, PROMO)];
+  const D12 = "1 @12 STANDARD =12";
+  const D15 = "1 @15 STANDARD =15";
+  it.each<[string, any[], number, number[], string[]]>([
+    ["live deal, one line reduced", BUY2GET1, 12, [1, 1], [D12, D12]],
+    ["live deal, one line removed", BUY2GET1, 12, [1, 0], [D12]],
     [
-      "live deal, the other line reduced: the free box is no longer earned",
+      "live deal, one line raised",
       BUY2GET1,
       12,
-      [1, 1],
-      "1 @12 STANDARD =12",
+      [1, 5],
+      ["1 @12 free 1 PROMO =0", "5 @12 free 1 PROMO =48"],
     ],
-    ["live deal, the other line removed", BUY2GET1, 12, [1, 0], "1 @12 STANDARD =12"],
-    ["live deal, the other line raised", BUY2GET1, 12, [1, 5], "1 @12 free 1 PROMO =0"],
-    ["ended deal, the other line reduced: stays", [], 12, [1, 1], "1 @12 free 1 PROMO =0"],
+    ["ended deal, one line reduced", [], 12, [1, 1], [D12, D12]],
     [
-      "live deal, price now 15, the other line raised: stays",
+      "price 15, one line raised",
       BUY2GET1,
       15,
       [1, 5],
-      "1 @12 free 1 PROMO =0",
+      ["1 @15 free 1 PROMO =0", "5 @15 free 1 PROMO =60"],
     ],
-    [
-      "live deal, price now 15, the other line reduced: its stored price, not 15",
-      BUY2GET1,
-      15,
-      [1, 1],
-      "1 @12 STANDARD =12",
-    ],
-  ])("shared deal, %s", async (_n, promos, price, qtys, first) => {
+    ["price 15, one line reduced", BUY2GET1, 15, [1, 1], [D15, D15]],
+  ])("two lines, %s", async (_n, promos, price, qtys, want) => {
     const x = await sell(SHARED());
     await product(x, { pricePerUnit: price });
     state.promos = promos;
     await page(x, { qtys });
-    const got = (await read(x))[0];
-    // the money is the point: a lost free box bills the stored price
-    expect(got.split("=")[1]).toBe(first.split("=")[1]);
-    expect(got.startsWith("1 @12") || got.startsWith("1 @15 free 1")).toBe(true);
+    expect(await read(x)).toEqual(want);
   });
 
-  it("a quantity break the customer's own change no longer reaches is lost", async () => {
-    const x = await sell([
-      boxes(1, { ...PROMO, unitPrice: 9, originalPrice: 12 }),
-      boxes(3, { ...PROMO, unitPrice: 9, originalPrice: 12 }),
-    ]);
-    state.promos = FROM4;
-    await page(x, { qtys: [1, 1] });
-    expect(await read(x)).toEqual(["1 @12 STANDARD =12", "1 @12 STANDARD =12"]);
-  });
-
-  // two causes at once: the break their own change lost goes, the price that rose since does not come along
   const BROKE = { ...PROMO, unitPrice: 9, originalPrice: 12 };
   it.each([
-    ["the list price rose to 15", { pricePerUnit: 15 }, 1, 12, "15 STANDARD =15"],
-    ["the customer moved to tier 2 (14)", { priceTier2: 14 }, 2, 12, "14 SPECIAL =14"],
-    ["the list price fell to 10", { pricePerUnit: 10 }, 1, 10, "10 STANDARD =10"],
-  ])("lost quantity break while %s", async (_what, data, tier, kept, changed) => {
+    ["the list price 12", { pricePerUnit: 12 }, 1, D12],
+    ["the list price rose to 15", { pricePerUnit: 15 }, 1, D15],
+    ["the customer moved to tier 2 (14)", { priceTier2: 14 }, 2, "1 @14 SPECIAL =14"],
+    ["the list price fell to 10", { pricePerUnit: 10 }, 1, "1 @10 STANDARD =10"],
+  ])("two lines and a lost quantity break, %s", async (_what, data, tier, line) => {
     const x = await sell([boxes(1, BROKE), boxes(3, BROKE), boxes(1, STAFF)]);
     state.promos = FROM4;
     await product(x, data);
     await customer({ pricingTier: tier });
-    const want = [`1 @${kept} STANDARD =${kept}`, `1 @${changed}`, "1 @8 DISCOUNTED =8"];
     await page(x, { qtys: [1, 1, 1] });
-    expect(await read(x)).toEqual(want);
     await page(x, { other: 2 });
-    expect(await read(x)).toEqual(want);
+    expect(await read(x)).toEqual([line, line, "1 @8 DISCOUNTED =8"]);
+  });
+
+  const money = async (x: Sold) =>
+    (await linesOf(x))
+      .filter((l) => l.productId === x.p)
+      .reduce((n, l) => n + Number(l.subtotal), 0);
+  const TEN = deal("QTY_BREAK", 10, 48);
+  it.each<[string, Line[], any[], number, number[] | undefined, number]>([
+    [
+      "3 + 3 under a running deal, another product changed",
+      [boxes(3, free), boxes(3, free)],
+      BUY2GET1,
+      12,
+      undefined,
+      48,
+    ],
+    [
+      "an ended 25% line, the second line taken off",
+      [boxes(3, BROKE), boxes(2)],
+      TEN,
+      12,
+      [3, 0],
+      36,
+    ],
+    ["price 15, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 15, [3, 0], 30],
+    ["price 20, the second line taken off", [boxes(3, free), boxes(3)], BUY2GET1, 20, [3, 0], 40],
+    [
+      "the boxes that earned the free ones taken off",
+      [boxes(10, { ...PROMO, promoFreeUnits: 10 }), boxes(20, PROMO)],
+      [],
+      12,
+      [10, 0],
+      120,
+    ],
+  ])("two lines, %s", async (_n, lines, promos, price, qtys, want) => {
+    const x = await sell(lines);
+    await product(x, { pricePerUnit: price });
+    state.promos = promos;
+    await page(x, qtys ? { qtys } : { other: 2 });
+    expect(await money(x)).toBe(want);
+  });
+
+  it("a second line added beside the untouched one: two lines in the new save", async () => {
+    const x = await ENDED();
+    const lines = await linesOf(x);
+    const items = [
+      ...lines.map((l) => ({ orderItemId: l.id, productId: l.productId!, qty: Number(l.qty) })),
+      { productId: x.p, qty: 1 },
+    ];
+    await w.inTenant(() =>
+      w.orders.updateOrderItems(x.id, { items, namesLines: true } as any, buyer, {
+        buyerLineIds: true,
+      }),
+    );
+    expect(await money(x)).toBe(48);
+  });
+
+  it("one line per product is counted on live lines: an alias, a cancelled line and an empty entry are none", () => {
+    const line = { productId: "p", status: "PENDING" } as any;
+    const held = new Map([
+      ["a", line],
+      ["alias", line],
+      ["c", { ...line, status: "CANCELLED" }],
+    ]);
+    const items = [
+      { productId: "p", qty: 1 },
+      { productId: "p", qty: 0 },
+    ];
+    expect(planPromos(items, held, [], new Map(), new Set(), true).twoLines.size).toBe(0);
+  });
+
+  it("never both: a price deal of today or the kept free box, whichever costs less", async () => {
+    const x = await ENDED();
+    state.promos = PERCENT;
+    await page(x, { qtys: [6] });
+    expect(await read(x)).toEqual(["6 @9 PROMO =54"]);
+  });
+
+  it("a staff-priced line with a free box under a running deal changes as before; the office keeps the box", async () => {
+    const lines = () => [boxes(3, { ...STAFF, promoFreeUnits: 1 })];
+    const [x, y] = [await sell(lines()), await sell(lines())];
+    state.promos = BUY2GET1;
+    await page(x, { qtys: [4] });
+    const [l] = await linesOf(y);
+    await w.inTenant(() =>
+      w.orders.updateOrderItems(
+        y.id,
+        { items: [{ id: l.id, qty: 4 * BOX, boxes: 4, pieces: 0 }] } as any,
+        w.jwt,
+      ),
+    );
+    expect([await money(x), await money(y)]).toEqual([32, 24]);
+  });
+
+  it("loose pieces only with no stored pack cannot say their pack: as before", async () => {
+    const x = await sell([
+      boxes(0, { ...STAFF, qty: 6, pieces: 6, unitsPerBox: null, subtotal: 4 }),
+    ]);
+    await product(x, { unitsPerBox: 24 });
+    await page(x, { other: 2 });
+    expect(await money(x)).toBe(3);
+  });
+
+  it("a driver's list is not the customer's: no `twoLines`, so priced as before", () => {
+    // a row with no pack snapshot: a driver's save prices it fresh, the customer's keeps it
+    const own = { ...boxes(3, { ...STAFF, unitsPerBox: null }), productId: "p" } as any;
+    const { priced } = priceReplacedLine({
+      product: { id: "p", category: null, pricePerUnit: 12, unitsPerBox: BOX },
+      item: { productId: "p", sourceLineId: "a" },
+      held: new Map([["a", own]]),
+      isBuyerEdit: false,
+      user: { role: "DRIVER" },
+      groups: new Map(),
+      tier: 1,
+      buyerPromos: [],
+      qtyPieces: 36,
+      qtyUnits: 3,
+      stickyPrice: null,
+      denomination: { boxes: 3, pieces: 0, unitsPerBox: BOX },
+    });
+    expect(priced.unitPrice).toBe(12);
+  });
+
+  it("equal amounts keep the line as stored", async () => {
+    const x = await sell([boxes(3)]);
+    await product(x, { pricePerUnit: 16 });
+    state.promos = PERCENT;
+    await page(x, { other: 2 });
+    expect(await read(x)).toEqual(["3 @12 STANDARD =36"]);
   });
 
   // an older box row that does not say its pack: its own split does, whatever the product is packed in today
