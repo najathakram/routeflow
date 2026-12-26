@@ -62,7 +62,12 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { linePrefillFor, scanTarget } from "@/lib/bill-case-prefill";
+import { displayProductName } from "@/lib/product-display";
+import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
+import { placeScan } from "../_components/bill-scan";
+import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
+import type { ProductOption } from "../_components/ProductCombobox";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -637,7 +642,7 @@ function EditLineItems({
   orderId,
 }: {
   items: EditLineItemRow[];
-  onChange: (items: EditLineItemRow[]) => void;
+  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
@@ -659,14 +664,52 @@ function EditLineItems({
     );
   };
 
+  const scanInputRef = React.useRef<HTMLInputElement>(null);
+  const scannedAt = useScrollToScanned(items, "vb-edit-pack");
+
+  // Matched against the rows of the same update, so two lookups answering together both count.
+  const addScanned = (product: ProductOption, into?: number) => {
+    onChange((prev) => {
+      // A locked line is never counted up; an order's or lot's `unitLabel` line is skipped by scanTarget.
+      const seen = prev.map((r) => ({
+        productId: r.locked ? "" : r.productId,
+        packSize: parseInt(r.packSize, 10) || undefined,
+        unitLabel: r.unitLabel ?? undefined,
+      }));
+      const { existing, fresh } = scanTarget(product, seen);
+      const own = into !== undefined && scanTarget(product, [seen[into]]).existing === 0;
+      const line: EditLineItemRow = {
+        productId: product.id,
+        description: displayProductName(product),
+        qty: fresh.qty,
+        unitCost: fresh.unitCost,
+        packSize: fresh.packSize ? String(fresh.packSize) : "",
+        suspectCost: fresh.suspectCost,
+      };
+      // The stored line total is sent back on save, so it follows the new count.
+      const countUp = (row: EditLineItemRow, qty: string) => ({
+        ...row,
+        qty,
+        ...(row.lineTotal != null && row.unitCost !== ""
+          ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
+          : {}),
+      });
+      const placed = placeScan(prev, own ? into : existing, line, countUp, into);
+      scannedAt.current = placed.at;
+      return placed.rows;
+    });
+  };
+
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
   const add = () => onChange([...items, emptyRow()]);
 
   return (
     <div className="space-y-2">
+      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} />
       {items.map((row, i) => (
         <div
           key={i}
+          data-bill-line
           className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_72px_72px_100px_32px]"
         >
           <div>
@@ -675,9 +718,20 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onChange={(id, product) =>
-                product ? update(i, linePrefillFor(product, row)) : update(i, { productId: "" })
-              }
+              // byCode: the picker found the product by its exact code (a scan), not a pick.
+              onChange={(id, product, byCode?: boolean) => {
+                if (byCode && product) {
+                  scheduleScannerRefocus(scanInputRef, 50, {
+                    yieldFrom: [{ current: document.activeElement as HTMLElement }],
+                    preventScroll: true,
+                  });
+                  // Another product in a filled line replaces it, as on New invoice; never a locked one.
+                  if (row.locked || !row.productId || row.productId === product.id)
+                    return addScanned(product as ProductOption, i);
+                }
+                if (product) update(i, linePrefillFor(product, row));
+                else update(i, { productId: "" });
+              }}
             />
             {!row.productId && (
               <>

@@ -138,6 +138,36 @@ describe("W-3266 New supplier bill: the scan box", () => {
     );
   });
 
+  it("Add Item, then a scan: the scan fills the empty row", async () => {
+    const d = await openDialog();
+    await pick(d, "Acme Bag");
+    fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+    await scan(d);
+    expect(within(d).getAllByLabelText("Pcs/case")).toHaveLength(2);
+    expect(sent(d)).toMatchObject([{ productId: "p1" }, { productId: "p5", qty: 1 }]);
+  });
+
+  it("a failed lookup says which code, so it is not lost with the cleared box", async () => {
+    const d = await openDialog();
+    mockGet.mockRejectedValue({ response: { status: 500 } });
+    await scan(d);
+    expect(screen.getByText(/CASE-1/)).toBeInTheDocument();
+  });
+
+  it("PIN: an unknown code in a line's Product field keeps the cursor there for the choice", async () => {
+    const d = await openDialog();
+    mockGet.mockImplementation((url: string) =>
+      url.startsWith("/products/barcode/")
+        ? Promise.reject({ response: { status: 404 } })
+        : Promise.resolve({ data: { data: [] } }),
+    );
+    const field = within(d).getByPlaceholderText(/Search product/);
+    field.focus();
+    fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
+    await settle();
+    expect(field).toHaveFocus();
+  });
+
   it("PIN: counting up keeps a typed cost and case size, and the cursor stays in the box", async () => {
     const d = await openDialog();
     await scan(d);

@@ -57,12 +57,21 @@ export function ProductCombobox({
   value,
   onChange,
   onCreateNew,
+  onScan,
   escapeCloseRef,
   errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
+  /**
+   * A code scanned into this field is done with it (no product: archived, or the lookup failed).
+   * True: the page placed the product itself. Not called while near matches are left to choose.
+   */
+  onScan?: (
+    product: ProductOption | undefined,
+    field: React.RefObject<HTMLInputElement | null>,
+  ) => boolean;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
@@ -138,11 +147,19 @@ export function ProductCombobox({
   const handleBarcodeScanned = async (code: string) => {
     const { product, matches, miss } = await resolveBillScan(code);
     if (product) {
-      handleSelect(product);
+      if (!onScan?.(product, barcodeInputRef)) return handleSelect(product);
+      // Placed by the page: the field drops the code and shows its own line again.
+      setSearch(value.productId ? value.description : "");
+      setOpen(false);
       return;
     }
     toast({ title: miss, variant: "error" });
-    if (!matches) return; // archived, or the lookup failed: nothing to choose or create
+    if (!matches) {
+      // archived, or the lookup failed: nothing to choose or create
+      if (value.productId) setSearch(value.description);
+      onScan?.(undefined, barcodeInputRef);
+      return;
+    }
     // Unknown code: list the near ones, never pick one (W-2561)
     setSearch(code);
     setOpen(true);
@@ -170,7 +187,11 @@ export function ProductCombobox({
           leave.inputProps.onKeyDown(e); // Tab closes
           if (e.key === "ArrowDown") setOpen(true);
           // Enter in an empty box submits the form: shut the list so the refusal's words show. A scan types first.
-          if (!nav.onKeyDown(e) && e.key === "Enter" && !search) setOpen(false);
+          // Typed or short-code text + Enter must not create the bill.
+          if (!nav.onKeyDown(e) && e.key === "Enter") {
+            if (search) e.preventDefault();
+            else setOpen(false);
+          }
         }}
         {...nav.inputProps}
         className={cn(

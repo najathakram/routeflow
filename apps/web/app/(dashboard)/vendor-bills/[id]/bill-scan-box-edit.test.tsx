@@ -183,6 +183,23 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     expect(qty).toHaveFocus();
   });
 
+  it("Add item, then a scan: the scan fills the empty row", async () => {
+    levels = ["UNIT"];
+    await edit(CASE);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    await scan("PC-1");
+    expect(screen.getAllByTitle("Remove line")).toHaveLength(2);
+    expect(await sent()).toMatchObject([{ id: "i1" }, { productId: "p5", qty: 1 }]);
+  });
+
+  it("a counted-up line with no saved total still sends none", async () => {
+    await edit({ ...LINE, packSize: 5 });
+    await scan();
+    const [item] = await sent();
+    expect(item.qty).toBe(3);
+    expect(item.lineTotal).toBeUndefined();
+  });
+
   it("on a long bill the new line comes into view", async () => {
     await edit({ ...LINE, productId: null, description: "Acme freight" });
     await scan();

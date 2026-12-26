@@ -60,7 +60,8 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { resolveBillScan } from "./_components/bill-scan";
+import { placeScan } from "./_components/bill-scan";
+import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
   CasePackHint,
@@ -111,7 +112,6 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
-import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -249,57 +249,32 @@ function CreateBillModal({
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
-  const [scanInput, setScanInput] = React.useState("");
   const scanInputRef = React.useRef<HTMLInputElement>(null);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
   }, [lineItems]);
+  const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
-  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
-  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
-
-  const handleBillScan = React.useCallback(
-    async (code: string, picked?: ProductOption) => {
-      if (!code.trim() && !picked) return;
-      setScanMatches([]);
-      let product = picked;
-      let miss = "";
-      if (!product) {
-        const found = await resolveBillScan(code);
-        ({ product, miss } = found);
-        setScanMatches(found.matches ?? []);
-      }
-      if (!product) {
-        toast({ title: miss, variant: "error" });
-        setScanInput("");
-        scheduleScannerRefocus(scanInputRef, 50);
-        return;
-      }
-      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
-      if (existing >= 0) {
-        setLineItems((prev) =>
-          prev.map((li, i) =>
-            i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
-          ),
-        );
-      } else {
-        const newItem: LineItemRow = {
-          productId: product.id,
-          description: displayProductName(product),
-          ...fresh,
-        };
-        setLineItems((prev) => {
-          // Replace a single empty item if present
-          if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
-          return [...prev, newItem];
-        });
-      }
-      setScanInput("");
-      scheduleScannerRefocus(scanInputRef, 50);
-    },
-    [toast],
-  );
+  // Matched against the rows of the same update, so two lookups answering together never both add.
+  const addScanned = (product: ProductOption, into?: number) => {
+    setLineItems((prev) => {
+      // Scanned into an empty line's own field, its text is the code, not a name.
+      const rows = prev.map((r, i) => (i === into && !r.productId ? { ...r, description: "" } : r));
+      const { existing, fresh } = scanTarget(product, rows);
+      const own = into !== undefined && scanTarget(product, [rows[into]]).existing === 0;
+      const line = { productId: product.id, description: displayProductName(product), ...fresh };
+      const placed = placeScan<LineItemRow>(
+        rows,
+        own ? into : existing,
+        line,
+        (row, qty) => ({ ...row, qty }),
+        into,
+      );
+      scannedAt.current = placed.at;
+      return placed.rows;
+    });
+  };
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
@@ -320,7 +295,6 @@ function CreateBillModal({
       setNotes("");
       setSupplierInvoiceNumber("");
       setLineItems([emptyLineItem()]);
-      setScanMatches([]);
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
@@ -613,40 +587,6 @@ function CreateBillModal({
               <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
             </div>
           )}
-          {/* ── Barcode scan strip ── */}
-          <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
-            <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
-            <input
-              ref={scanInputRef}
-              type="text"
-              placeholder="Scan barcode or enter SKU then Enter…"
-              value={scanInput}
-              onChange={(e) => setScanInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleBillScan(scanInput);
-                }
-              }}
-              className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
-            />
-          </div>
-          {scanMatches.length > 0 && (
-            <DidYouMeanPicker
-              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
-              onConfirm={(m) =>
-                handleBillScan(
-                  "",
-                  scanMatches.find((p) => p.id === m.id),
-                )
-              }
-              onCancel={() => {
-                setScanMatches([]);
-                scheduleScannerRefocus(scanInputRef, 50);
-              }}
-            />
-          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
@@ -787,11 +727,15 @@ function CreateBillModal({
                 <Plus className="h-3.5 w-3.5" /> Add Item
               </button>
             </div>
+            <div className="mb-3">
+              <BillScanBox inputRef={scanInputRef} onProduct={addScanned} />
+            </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
             <div className="space-y-3">
               {lineItems.map((row, i) => (
                 <div
                   key={i}
+                  data-bill-line
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -804,6 +748,17 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
+                      onScan={(product, field) => {
+                        scheduleScannerRefocus(scanInputRef, 50, {
+                          yieldFrom: [field],
+                          preventScroll: true,
+                        });
+                        // Another product in a filled line replaces it, as on New invoice.
+                        if (!product || (row.productId && row.productId !== product.id))
+                          return false;
+                        addScanned(product, i);
+                        return true;
+                      }}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

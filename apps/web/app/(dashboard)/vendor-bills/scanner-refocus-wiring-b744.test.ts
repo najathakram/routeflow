@@ -10,23 +10,28 @@ import path from "path";
  * this pins the WIRING: the helper is used, and no bare unconditional re-arm survives.
  */
 const src = fs.readFileSync(path.join(__dirname, "page.tsx"), "utf8");
+// W-3266: the scan handler lives in the shared scan box.
+const box = fs.readFileSync(path.join(__dirname, "_components", "BillScanBox.tsx"), "utf8");
 
 const BARE_REARM = /setTimeout\(\s*\(\)\s*=>\s*\w+\.current\?\.(focus|select)\(\)/g;
 
 describe("B744 — vendor-bills scanner re-arm wiring (REG-B744)", () => {
   it("imports the shared guarded re-arm", () => {
-    expect(src).toMatch(
+    expect(box).toMatch(
       /import\s*\{[^}]*\bscheduleScannerRefocus\b[^}]*\}\s*from\s*"@\/lib\/refocus-scanner"/,
     );
   });
 
   it("leaves no bare, unconditional setTimeout re-arm of a ref", () => {
     expect(src.match(BARE_REARM) ?? []).toEqual([]);
+    expect(box.match(BARE_REARM) ?? []).toEqual([]);
   });
 
   it("routes every scan re-arm (not-found, after-add, picker cancel) through the helper at 50 ms", () => {
-    expect(src.match(/scheduleScannerRefocus\(\s*scanInputRef\s*,\s*50\s*\)/g) ?? []).toHaveLength(
-      3,
-    );
+    expect(
+      box.match(
+        /scheduleScannerRefocus\(\s*scanInputRef\s*,\s*50\s*(,\s*\{\s*preventScroll:\s*true\s*\}\s*)?\)/g,
+      ) ?? [],
+    ).toHaveLength(3);
   });
 });
