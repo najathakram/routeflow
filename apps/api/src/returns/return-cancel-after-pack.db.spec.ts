@@ -1267,30 +1267,40 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           };
           const credit = (rows: any[][]) => rows.reduce((n, [, , paid]) => n + paid, 0);
 
+          // As on master: with the pack gone, the dead bill's goods credit nothing. Was 30.00 in all.
           describe.each([
-            ["the older void", ["VOID", null]],
-            ["the older written off", ["WRITTEN_OFF", null]],
-            ["the newer void", [null, "VOID"]],
-            ["the newer written off", [null, "WRITTEN_OFF"]],
-          ] as Array<[string, Array<"VOID" | "WRITTEN_OFF" | null>]>)("%s", (_, dead) => {
-            it.each([
-              [false, [96, 2]], // the last step asked for a reason, a driver's was held
-              [false, [24, 24, 50]],
-              [false, [2, 96]],
-              [true, [96, 2]],
-              [true, [24, 24, 50]],
-              [true, [2, 96]],
-            ])("by a driver %s, %j back: no reason asked, 30.00 in all", async (by, parts) => {
-              const w = await emptied(dead);
-              let all = 0;
-              for (const n of parts) all += credit(await recordAsShown(w, n, by));
-              expect(roundMoney(all)).toBe(30);
-              const held = { orderId: w.orderId, holdReason: { not: null } };
-              expect(await prisma.return.count({ where: held })).toBe(0);
-              expect(await shelf(w)).toBe(98);
-              await expect(recordAsShown(w, 2)).rejects.toMatchObject(asked); // all of it is back
-            });
-          });
+            ["the older void", ["VOID", null], 10],
+            ["the older written off", ["WRITTEN_OFF", null], 10],
+            ["the newer void", [null, "VOID"], 20],
+            ["the newer written off", [null, "WRITTEN_OFF"], 20],
+          ] as Array<[string, Array<"VOID" | "WRITTEN_OFF" | null>, number]>)(
+            "%s",
+            (_, dead, live) => {
+              it.each([
+                [false, [96, 2]], // the last step asked for a reason, a driver's was held
+                [false, [24, 24, 50]],
+                [false, [2, 96]],
+                [true, [96, 2]],
+                [true, [24, 24, 50]],
+                [true, [2, 96]],
+              ])(
+                "by a driver %s, %j back: no reason asked, the live bill's money in all",
+                async (by, parts) => {
+                  const w = await emptied(dead);
+                  let all = 0;
+                  for (const n of parts) all += credit(await recordAsShown(w, n, by));
+                  expect(roundMoney(all)).toBe(live);
+                  const held = { orderId: w.orderId, holdReason: { not: null } };
+                  expect(await prisma.return.count({ where: held })).toBe(0);
+                  expect(await shelf(w)).toBe(98);
+                  // all of it is back; two more, as on master: at 0.00 beside the live 4 packs [asked], else asked
+                  const more = recordAsShown(w, 2);
+                  if (live === 20) expect(await more).toEqual([[null, 2, 0]]);
+                  else await expect(more).rejects.toMatchObject(asked);
+                },
+              );
+            },
+          );
 
           it.each(["VOID", "WRITTEN_OFF"] as const)(
             "the older %s, 24 back, then rows of 74 and 2: asked, 2 are too many",
@@ -1338,25 +1348,26 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           };
           const newer = ["new", 2, 10];
 
+          // The pack gone: as on master, nothing for the older bill's goods. Were 4.58, 19.58 and 20.00.
           it.each([
-            [24, false, [newer, [null, 22, 4.58]]],
-            [96, false, [newer, [null, 94, 19.58]]],
-            [98, false, [newer, [null, 96, 20]]], // 30.00, what the two bills charged
-            [24, true, [newer, [null, 22, 4.58]]],
-            [98, true, [newer, [null, 96, 20]]],
+            [24, false, [newer, [null, 22, 4.58]], [newer, [null, 22, 0]]],
+            [96, false, [newer, [null, 94, 19.58]], [newer, [null, 94, 0]]],
+            [98, false, [newer, [null, 96, 20]], [newer, [null, 96, 0]]],
+            [24, true, [newer, [null, 22, 4.58]], [[null, 24, 0]]], // a driver's come off the unbilled first
+            [98, true, [newer, [null, 96, 20]], [newer, [null, 96, 0]]],
           ])(
-            "Record return of %i, by a driver %s: the pack or none, the same",
-            async (n, by, rows) => {
-              for (const pack of [24, null])
-                expect(await recordAsShown(await dead(pack), n, by)).toEqual(rows);
+            "Record return of %i, by a driver %s, the pack kept or gone",
+            async (n, by, kept, gone) => {
+              expect(await recordAsShown(await dead(24), n, by)).toEqual(kept);
+              expect(await recordAsShown(await dead(null), n, by)).toEqual(gone);
             },
           );
 
-          it("the pack gone, a single now 9.00: still the price the older bill charged", async () => {
+          it("the pack gone, a single now 9.00: no credit for the older bill's goods", async () => {
             const w = await dead(null);
             const data = { pricePerUnit: 9 };
             await prisma.product.update({ where: { id: w.productId }, data });
-            expect(await recordAsShown(w, 98)).toEqual([newer, [null, 96, 20]]);
+            expect(await recordAsShown(w, 98)).toEqual([newer, [null, 96, 0]]); // was 20.00
           });
 
           it("96 back, then 2 more: with the pack kept it asks for the reason, as before", async () => {
@@ -1467,15 +1478,16 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         );
 
         it.each([
-          ["on two bills", () => onTwoBills()], // was 145.00 and 540.00
-          ["on one bill", () => billedAfterClear(2)],
-        ])(
-          "more back than sold after the pack is gone, %s: at the order's price per piece",
-          async (_, make) => {
-            // 98 pieces for 30.00: 23 and 102 more at 0.3061 each, never 5.00
+          // the rows store the pack: 92 more come at 0.00, as on master; were 37.04 and 61.22
+          ["on two bills", () => onTwoBills(), 30, 33.06],
+          // the row stores none: 98 pieces for 30.00, the rest at 0.3061 each, never 5.00
+          ["on one bill", () => billedAfterClear(2), 37.04, 61.22],
+        ] as Array<[string, () => Promise<unknown>, number, number]>)(
+          "more back than sold after the pack is gone, %s",
+          async (_, make, a, b) => {
             for (const [pieces, credit] of [
-              [121, 37.04],
-              [200, 61.22],
+              [121, a],
+              [200, b],
             ]) {
               const rows = await recordAsShown((await make()) as Bills, pieces);
               expect(rows.reduce((sum, row) => sum + Number(row[2]), 0)).toBeCloseTo(credit, 5);
@@ -1496,7 +1508,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
           const rows = await recordAsShown(w as unknown as Bills, 96);
           const all = rows.reduce((sum, row) => sum + Number(row[2]), 0);
-          expect(all).toBeCloseTo(39.17, 5); // 20.00 and 92 at 0.2083, not 480.00
+          expect(all).toBeCloseTo(20, 5); // 92 past the sale at 0.00, were 19.17; not 480.00
           expect(await recordAsShown(await onTwoBills(1), 7)).toContainEqual([null, 1, 5]);
         });
 
@@ -1592,13 +1604,18 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
 
         it("more back than sold after the pack is gone: another product's discount stays on its own invoice", async () => {
           const w = await withAnotherProduct(await onTwoBills());
-          expect(await unsold(w, 121)).toEqual([[null, 23, 4.69]]); // 10.00 + 10.00 for 98; was 3.79
+          expect(await unsold(w, 190)).toEqual([[null, 92, 0]]); // 23 were 4.69
+          expect(await unsold(await withAnotherProduct(await onTwoBills()), 200)).toContainEqual([
+            null,
+            10,
+            2.04,
+          ]); // 10.00 + 10.00 for 98
         });
 
         it.each([
           ["12 since", 12, 30], // was 10.00
           ["the same", 24, 30],
-          ["gone since", null, 30], // was 10.00
+          ["gone since", null, 10], // as on master; was 30.00
         ])("the older invoice written off, the pack %s: all of it back", async (_, to, credit) => {
           const w = await billedAs4And2(24, to);
           const status = { status: "WRITTEN_OFF" as const };

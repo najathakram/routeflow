@@ -170,6 +170,14 @@ export const packCleared = (bases: ReadonlyMap<string, ProductPackBasis>, produc
   return b != null && "factor" in b && b.factor === 1 && own.some(([, o]) => "unknown" in o);
 };
 
+/** W-3068: goods sold by a real pack, and the product has none today. */
+export const packEmptied = (bases: ReadonlyMap<string, ProductPackBasis>, productId: string) => {
+  const b = bases.get(productId);
+  if (!b || !("factor" in b ? b.factor === 1 : b.cleared)) return false;
+  const own = [...bases].filter(([k]) => k.startsWith(lineBasisKey(productId, "")));
+  return own.some(([, o]) => "unknown" in o && (o.size ?? 0) > 1);
+};
+
 const soldAt = (size: number): ProductPackBasis => ({
   unknown: true,
   reason: "sold before its product's pack changed",
