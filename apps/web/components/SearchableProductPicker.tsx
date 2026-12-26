@@ -7,7 +7,12 @@ import { useListboxNav } from "@/lib/use-listbox-nav";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { AnchoredList, isInsideAnchoredList } from "./AnchoredList";
-import { sellableFlat } from "@/lib/product-search-groups";
+import { isFamilyProduct, sellableFlat } from "@/lib/product-search-groups";
+import {
+  archivedMessage,
+  resolveProductByCode,
+  SCAN_LOOKUP_TIMEOUT_MS,
+} from "@/lib/barcode-resolve";
 
 interface PickerProduct {
   id: string;
@@ -41,7 +46,8 @@ interface PickerProduct {
 
 interface SearchableProductPickerProps {
   value: string;
-  onChange: (productId: string, product?: PickerProduct) => void;
+  /** `swappedFrom`: an exact code took over from the row an Enter had picked by name. */
+  onChange: (productId: string, product?: PickerProduct, swappedFrom?: PickerProduct) => void;
   /** Static mode source list. Optional so pure-async call sites can omit it. */
   products?: PickerProduct[];
   /** Product IDs to hide (e.g., the products being moved into this picker's parent) */
@@ -89,6 +95,8 @@ interface SearchableProductPickerProps {
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
 // (with the flattened async list now a new array too) loop the preview-position effect.
 const NO_PRODUCTS: PickerProduct[] = [];
+let pickersGone = 0; // lists keyed by position unmount the LAST picker, whichever line was removed
+const LOOKUP_FAILED = "Couldn't look up that code. Check your connection and try again.";
 
 /**
  * A real searchable combobox that replaces the native `<select>` for product
@@ -127,16 +135,20 @@ export function SearchableProductPicker({
 
   const excludeSet = React.useMemo(() => new Set(excludeIds ?? []), [excludeIds]);
 
+  const typing = React.useRef(false); // true until the debounce fires, even when the same code is typed again
   // Debounce the typed search so async mode doesn't fire a request per keystroke.
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    const t = setTimeout(() => {
+      typing.current = false;
+      setDebouncedSearch(search);
+    }, 300);
     return () => clearTimeout(t);
   }, [search]);
 
   // Async mode: search the whole catalog server-side, only while this picker
   // is open (the `enabled` gate matters — a scan table can render ~50 of
   // these, only the OPEN one may fetch).
-  const { data: asyncData } = useProducts(
+  const { data: asyncData, isLoading } = useProducts(
     {
       search: debouncedSearch || undefined,
       isActive: true,
@@ -235,10 +247,45 @@ export function SearchableProductPicker({
     setPreviewPos({ left, top });
   }, [open, preview, highlight, visibleProducts]);
 
-  const handleSelect = (p: PickerProduct) => {
-    onChange(p.id, p);
+  const arrowedRows = React.useRef<PickerProduct[] | null>(null);
+  const lookup = React.useRef(0);
+  const [lookupNote, setLookupNote] = React.useState("");
+  const held = React.useRef(value);
+  held.current = value;
+
+  const handleSelect = (p: PickerProduct, from?: PickerProduct) => {
+    lookup.current++; // any pick ends a pending lookup
+    setLookupNote("");
+    if (from) onChange(p.id, p, from);
+    else onChange(p.id, p);
     setSearch("");
     setOpen(false);
+  };
+
+  // W-3265: a scan beats the debounce, and a failed lookup answers nothing: Enter looks up then.
+  const unsettled = () =>
+    !!asyncMode &&
+    (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
+  React.useEffect(() => () => void (pickersGone++, lookup.current++), []);
+  const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
+  selectRef.current = handleSelect;
+  // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
+  const pickByCode = async (code: string, named?: PickerProduct) => {
+    const asked = ++lookup.current;
+    const expected = named ? named.id : value;
+    setLookupNote("");
+    const gone = pickersGone;
+    const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
+    const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
+    if (asked !== lookup.current) return;
+    const one = hit?.notFound || hit?.ambiguous ? undefined : hit?.product;
+    const usable = one && !isFamilyProduct(one) && !excludeSet.has(one.id) && one.id !== named?.id;
+    if (!hit) setLookupNote(LOOKUP_FAILED);
+    else if (hit.archived) setLookupNote(archivedMessage(hit.product));
+    else if (held.current !== expected)
+      return; // the line moved on: never write over it
+    else if (usable && gone === pickersGone) selectRef.current(one, named);
+    else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -246,6 +293,7 @@ export function SearchableProductPicker({
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
+    if (e.key === "Escape") lookup.current++;
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open
@@ -254,6 +302,20 @@ export function SearchableProductPicker({
     if (!open && (e.key === "ArrowDown" || e.key === "Enter")) {
       e.preventDefault();
       setOpen(true);
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
+    const arrowed = arrowedRows.current === sourceProducts;
+    if (open && e.key === "Enter" && unsettled() && !arrowed && search.trim()) {
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.select(); // the next scan replaces this code instead of adding to it
+      const row = visibleProducts[highlight];
+      const text = search.trim().toLowerCase();
+      const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
+      if (named) handleSelect(named);
+      void pickByCode(search, named);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
@@ -266,6 +328,10 @@ export function SearchableProductPicker({
       value={open ? search : closedLabel}
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
+        arrowedRows.current = null;
+        typing.current = e.target.value !== search;
+        lookup.current++;
+        setLookupNote("");
         setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
@@ -336,7 +402,20 @@ export function SearchableProductPicker({
         )}
       </div>
 
-      <AnchoredList anchorRef={containerRef} open={open} id={listId} maxHeight={288}>
+      {lookupNote && (
+        <p role="alert" className="px-3 py-1 text-xs text-danger">
+          {lookupNote}
+        </p>
+      )}
+
+      {/* keyed by the note: it moves the field's lower edge, so the open list is placed again */}
+      <AnchoredList
+        key={lookupNote}
+        anchorRef={containerRef}
+        open={open}
+        id={listId}
+        maxHeight={288}
+      >
         {visibleProducts.length === 0 ? (
           <p className="px-3 py-2 text-xs text-navy/70">
             {search.trim() ? "No matches." : (emptyHint ?? "No products yet.")}

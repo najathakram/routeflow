@@ -69,7 +69,7 @@ import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { ProductCreateModal } from "./ProductCreateModal";
 import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
-import { displayProductName } from "@/lib/product-display";
+import { scanPickPatch } from "@/lib/bill-case-prefill";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
 import { RAISED_PO_NOTE, poIntentRefusal, raisePoBlocker } from "@/lib/raise-po";
@@ -152,6 +152,8 @@ export interface ReviewItem {
    * operator explicitly switches this line to Boxes.
    */
   ppbDraft?: number | null;
+  /** W-3265: the last pick filled `ppbDraft` itself, so an exact-code swap may fill it again. */
+  ppbArmed?: boolean;
   /** W-2149: set once the user taps Pieces on a boxed product's line. */
   packChoice?: PackChoice;
   /** A case size under 2 was typed or a Boxes tap had no pack to use. */
@@ -941,6 +943,7 @@ export function ScanInvoiceModal({
     const result = toBillLine(snap, unit, ppb, item.catalogUnitsPerBox ?? undefined);
     updateItem(i, {
       packChoice: unit === "pieces" ? "pieces" : undefined,
+      ppbArmed: false,
       preConvert: snap,
       qty: String(result.qty),
       unitCost: String(result.unitCost),
@@ -971,6 +974,7 @@ export function ScanInvoiceModal({
    */
   const setLinePpb = (i: number, ppb: number | null) => {
     const item = reviewItems[i];
+    updateItem(i, { ppbArmed: false });
     if (unitOfItem(item) !== "boxes") {
       // Just arming the draft — no conversion attempted yet, so any warning
       // from a PRIOR attempt no longer describes this (unattempted) value.
@@ -1011,34 +1015,16 @@ export function ScanInvoiceModal({
       /** Arms `ppbDraft` for the Boxes toggle — never silently sets packSize. */
       unitsPerBox?: number | null;
     },
+    swapped?: boolean,
   ) => {
     const item = reviewItems[i];
     const product = productId ? pickedProduct : undefined;
     if (product) {
-      const catalogUnitsPerBox =
-        product.unitsPerBox && product.unitsPerBox > 1 ? product.unitsPerBox : null;
-      // Only update the product link + description.
-      // Keep the invoice-extracted price — that is what the supplier is actually charging.
-      // The product's averageCost is our historical average, not the current invoice price.
-      updateItem(i, {
-        productId,
-        // Compose "<Parent> - <Variant>" so the bill line reads
-        // meaningfully on its own (variants store just the variant
-        // name in `product.name` per PR #44).
-        description: displayProductName(product),
-        // unitCost intentionally NOT overwritten — preserve the extracted invoice price
-        // Changing the matched product invalidates any in-progress split.
-        splits: undefined,
-        // A manual pick is no longer a "remembered" match.
-        matchSource: null,
-        packChoice: undefined,
-        ppbError: undefined,
-        catalogUnitsPerBox,
-        // Arm the Boxes draft from the catalog when the line doesn't already
-        // have one of its own — but NEVER touch `packSize` here: linking a
-        // product must not silently change the bill's actual unit.
-        ppbDraft: item.ppbDraft ?? item.packSize ?? catalogUnitsPerBox,
-      });
+      // W-3265: the rules of a pick (price and unit stay the invoice's) are scanPickPatch's.
+      const patch = scanPickPatch(item, productId, product, swapped);
+      updateItem(i, patch);
+      // Boxes tapped between the two picks: its new case size is canonicalized too.
+      if (patch.packSize !== undefined) updateLineValue(i, {});
     } else {
       updateItem(i, {
         productId: "",
@@ -2358,8 +2344,8 @@ export function ScanInvoiceModal({
                                                   item.matchedProductName ||
                                                   undefined
                                                 }
-                                                onChange={(id, product) =>
-                                                  handleProductSelect(i, id, product)
+                                                onChange={(id, product, from) =>
+                                                  handleProductSelect(i, id, product, !!from)
                                                 }
                                                 placeholder="Search products…"
                                                 className="flex-1"

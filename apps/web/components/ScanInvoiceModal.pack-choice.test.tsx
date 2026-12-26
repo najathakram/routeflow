@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 let mockProducts: { data: any[]; isLoading: boolean; isError: boolean };
 const mockScan = jest.fn();
@@ -51,7 +51,13 @@ jest.mock("@/lib/api-client", () => ({
 }));
 jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
 jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
-jest.mock("./SearchableProductPicker", () => ({ SearchableProductPicker: () => null }));
+let mockPick: (...a: unknown[]) => void;
+jest.mock("./SearchableProductPicker", () => ({
+  SearchableProductPicker: (p: { onChange: typeof mockPick }) => {
+    mockPick = p.onChange;
+    return null;
+  },
+}));
 jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
 jest.mock("@/components/PdfPreview", () => ({
   PDF_PREVIEW_UNAVAILABLE: "x",
@@ -65,7 +71,7 @@ const boxed = [
   { id: "p2", unitsPerBox: 24 },
 ];
 
-async function openReview() {
+async function openReview(line: object = {}) {
   mockScan.mockResolvedValue({
     supplier: null,
     invoiceNumber: "A-1",
@@ -85,6 +91,7 @@ async function openReview() {
         matchedProductId: "p1",
         matchedProductName: "Acme Cola",
         confidence: "high",
+        ...line,
       },
     ],
   });
@@ -340,5 +347,61 @@ describe("ScanInvoiceModal same items as an earlier bill (W-3070)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Both/ }));
     expect(banner()).not.toBeNull();
     expect(createButton()).toHaveTextContent("Create bill and expense");
+  });
+});
+
+describe("ScanInvoiceModal swap to the scanned product (W-3265)", () => {
+  const tubes = { id: "a", name: "Acme Tubes", unitsPerBox: 12 };
+  const carton = { id: "b", name: "Acme Carton", unitsPerBox: 24 };
+  const pickByName = async (line?: object) => {
+    mockProducts = { data: [tubes, carton], isLoading: false, isError: false };
+    await openReview(line);
+    act(() => mockPick("a", tubes));
+  };
+
+  it("Boxes offers the swapped product's case size, not the first pick's", async () => {
+    await pickByName();
+    act(() => mockPick("b", carton, tubes));
+    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
+    expect(screen.getByDisplayValue("24")).toBeTruthy();
+    expect(screen.queryByDisplayValue("12")).toBeNull();
+  });
+
+  it("a case size typed before the swap stays", async () => {
+    await pickByName();
+    fireEvent.change(screen.getByDisplayValue("12"), { target: { value: "6" } });
+    act(() => mockPick("b", carton, tubes));
+    expect(screen.getByDisplayValue("6")).toBeTruthy();
+  });
+
+  it("a case size typed to the first product's own figure stays", async () => {
+    await pickByName();
+    const box = screen.getByDisplayValue("12");
+    fireEvent.change(box, { target: { value: "1" } });
+    fireEvent.change(box, { target: { value: "12" } });
+    act(() => mockPick("b", carton, tubes));
+    expect(screen.getByDisplayValue("12")).toBeTruthy();
+  });
+
+  it("a case size read from the invoice stays", async () => {
+    await pickByName({ packSize: 12 });
+    act(() => mockPick("b", carton, tubes));
+    expect(screen.getByDisplayValue("12")).toBeTruthy();
+  });
+
+  it("Boxes tapped before the swap takes the second size and keeps qty and cost", async () => {
+    await pickByName();
+    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
+    act(() => mockPick("b", carton, tubes));
+    expect(screen.getByDisplayValue("24")).toBeTruthy();
+    expect(screen.getByDisplayValue("5")).toBeTruthy();
+    expect(screen.getByDisplayValue("3.1")).toBeTruthy();
+    expect(screen.getByText(/per case of 24/)).toBeTruthy();
+  });
+
+  it("a second product with no case size leaves the box blank", async () => {
+    await pickByName();
+    act(() => mockPick("b", { id: "b", name: "Acme Loose" }, tubes));
+    expect(screen.queryByDisplayValue("12")).toBeNull();
   });
 });

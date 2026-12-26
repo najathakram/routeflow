@@ -62,7 +62,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useProductsByIds } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { linePrefillFor, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import { CasePackHint, tappedPackLeaves } from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -596,6 +596,8 @@ interface EditLineItemRow {
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
+  /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
+  filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -666,9 +668,11 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onChange={(id, product) =>
-                product ? update(i, linePrefillFor(product, row)) : update(i, { productId: "" })
-              }
+              onChange={(id, product, from) => {
+                if (!product) return update(i, { productId: "" });
+                if (from) return update(i, swapPrefill(product, from, row));
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
+              }}
             />
             {!row.productId && (
               <>
