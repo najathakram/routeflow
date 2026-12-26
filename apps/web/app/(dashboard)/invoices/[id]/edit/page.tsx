@@ -552,13 +552,13 @@ function changedNotice(
     "This invoice changed while you were editing. You see the newest version, with what you typed."
   );
 }
-/** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 /** W-3148: the dates this save moves, old to new. */
 const movedDates = (dates: [string, string | null | undefined, string][]) =>
   dates
     .filter(([, was, is]) => (was?.slice(0, 10) ?? "") !== is)
     .map(([label, was, is]) => [label, `${fmtCalendarDate(was)} → ${fmtCalendarDate(is)}`]);
 
+/** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 // ─── Page ─────────────────────────────────────────────────────────────────────

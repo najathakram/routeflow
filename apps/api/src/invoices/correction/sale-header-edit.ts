@@ -107,7 +107,7 @@ export function saleHeaderOf(
 }
 
 /**
- * W-3148: the date of a sale with regulated goods moves within its own month, or into a month the ledger has them in (filed
+ * W-3148: the date of a sale with regulated goods moves within its own month, or into the one month the ledger has them in (filed
  * or not: no row moves). `null`: the save may go on. Ordinary goods have no ledger row and move anywhere.
  */
 export async function regulatedMonthWords(
@@ -123,15 +123,16 @@ export async function regulatedMonthWords(
     select: { periodBucket: true },
   });
   const months = [...new Set(rows.map((r) => r.periodBucket))].sort();
-  if (months.length === 0 || months.includes(periodBucketOf(to))) return null;
-  const named = months.map((m) =>
+  // Two months: the monthly tobacco report counts by invoice date, so the sale stays in the invoice's own month.
+  if (months.length === 0 || (months.length === 1 && months[0] === periodBucketOf(to))) return null;
+  const name = (m: string) =>
     monthRange(m).from.toLocaleDateString("en-US", {
       month: "long",
       year: "numeric",
       timeZone: "UTC",
-    }),
-  );
-  return `This sale has regulated goods already counted in ${new Intl.ListFormat("en").format(named)}. The invoice date can move within ${months.length > 1 ? "those months" : "that month"}.`;
+    });
+  const within = months.length > 1 ? name(periodBucketOf(inv.issueDate)) : "that month";
+  return `This sale has regulated goods already counted in ${new Intl.ListFormat("en").format(months.map(name))}. The invoice date can move within ${within}.`;
 }
 
 /** An invoice's own figures as a preview answers them; the details move no stock. */

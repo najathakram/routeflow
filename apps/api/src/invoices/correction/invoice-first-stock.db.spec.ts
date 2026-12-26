@@ -2880,9 +2880,9 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-12-05" });
     }, 90_000);
 
-    it("regulated rows in two months: both are named and both save", async () => {
+    it("regulated rows in two months: a re-priced sale stays in its invoice's month", async () => {
       const s = await seed({ shipped: false, filedA: "late" });
-      await dated(s, "2026-08-10", "2099-12-25");
+      await dated(s, "2026-09-10", "2099-12-25");
       const [row] = await h.prisma.regulatedSalesLedger.findMany({
         where: { invoiceId: s.invoice.id },
       });
@@ -2890,15 +2890,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       await h.prisma.regulatedSalesLedger.create({
         data: { ...copy, periodBucket: "2026-12", soldAt: new Date("2026-12-02T00:00:00Z") } as any,
       });
-      await expect(save(s, { issueDate: "2026-10-05" })).rejects.toMatchObject({
+      // 10 pieces dated Sep 10, re-priced in December: the monthly tobacco report counts by invoice date.
+      await expect(save(s, { issueDate: "2026-12-05" })).rejects.toMatchObject({
         response: {
           message:
-            "This sale has regulated goods already counted in September 2026 and December 2026. The invoice date can move within those months.",
+            "This sale has regulated goods already counted in September 2026 and December 2026. The invoice date can move within September 2026.",
         },
       });
       await save(s, { issueDate: "2026-09-05" });
-      await save(s, { issueDate: "2026-12-05" });
-      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-09-05" });
     }, 90_000);
 
     it("a regulated row on the sale's other invoice does not hold this one", async () => {
