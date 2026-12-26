@@ -120,7 +120,7 @@ import { startsScanRun } from "@/lib/scan-run";
 import { CartMovableList } from "@/components/CartMovableList";
 import { useCartLineOrder } from "@/lib/use-cart-line-order";
 import { unlockScanCue } from "@/lib/scan-cue";
-import { isTouchFirst } from "@/lib/touch-first";
+import { keyboardWouldCover } from "@/lib/touch-first";
 import { cameraFrameBlocked, counterDialogOpen, scanPauseHeld } from "./counter-scan-guard";
 import { fitCameraRoom, isMdUp } from "./counter-camera-room";
 import { CounterCameraStrip, useCameraScanEngine } from "./CounterCameraStrip";
@@ -282,9 +282,6 @@ export function CounterSaleScreen() {
   const [lines, setLines] = React.useState<SaleLine[]>([]);
   const [lastSale, setLastSale] = useLastSaleNote(lines.length); // CQ-17: the order "Complete & next" just finished
   const [scanText, setScanText] = React.useState("");
-  // SA-1059: on a phone or tablet the clerk scans with the camera and the cursor stays out of the scan field (no keyboard over
-  // the picture). Read once per mount; a desktop till (and jsdom) answers false and nothing below shows or changes.
-  const [touchFirst] = React.useState(() => isTouchFirst());
   // The strip's OPEN state is the clerk's choice and survives every pause (receipt, locked cart, a picker or a retry waiting).
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const cameraEngine = useCameraScanEngine(); // the screen's, so it outlives the strip that a receipt unmounts
@@ -357,6 +354,7 @@ export function CounterSaleScreen() {
       scanRef,
       customerFindRef,
       awaitingCustomerRef,
+      cameraOpen,
     },
   );
   // CQ-18: a refusal shown in the checkout bar belongs to the cart that was refused. Any edit to the cart's lines (a scan, a
@@ -1069,13 +1067,14 @@ export function CounterSaleScreen() {
   // field, so a keyboard that is already up goes down. The strip is open or closed by the clerk only.
   // SA-1071 K4: closing the camera says what happened; the line clears at the next scan or when the camera opens.
   const [cameraOffNote, setCameraOffNote] = React.useState(false);
-  const toggleCamera = () => {
+  const toggleCamera = (e: React.MouseEvent) => {
     if (!cameraOpen) {
       unlockScanCue();
       scanRef.current?.blur();
     }
     setCameraOffNote(cameraOpen);
     setCameraOpen((o) => !o);
+    refocusAfterPointer(e); // a mouse press hands the cursor back, so an empty Enter pays, not reopens
   };
   // MUST 10: below md the floating checkout bar covers the bottom of the scroller (`#main-content`, under the shell's header), and
   // the strip opens in normal flow wherever the scan bar happens to be, so it could open behind that bar with the field, the
@@ -1095,7 +1094,7 @@ export function CounterSaleScreen() {
     };
   }, []);
   React.useLayoutEffect(() => {
-    if (!cameraOpen || !touchFirst || receipt || isMdUp()) return;
+    if (!cameraOpen || receipt || isMdUp()) return;
     const main = document.getElementById("main-content");
     const bar = scanBarRef.current;
     const room = cameraRoomRef.current;
@@ -1108,14 +1107,14 @@ export function CounterSaleScreen() {
       if (room) room.style.height = "0px";
       if (!leavingRef.current) main.scrollTo?.({ top: scrollTopBefore, behavior: "auto" });
     };
-  }, [cameraOpen, touchFirst, receipt]);
+  }, [cameraOpen, receipt]);
   const lineCount = lines.length;
   React.useLayoutEffect(() => {
-    if (!cameraOpen || !touchFirst || receipt || isMdUp()) return;
+    if (!cameraOpen || receipt || isMdUp()) return;
     const main = document.getElementById("main-content");
     const bar = scanBarRef.current;
     if (main && bar) fitCameraRoom(main, bar, cameraRoomRef.current);
-  }, [cameraOpen, touchFirst, receipt, lineCount]);
+  }, [cameraOpen, receipt, lineCount]);
   // MUST 3: the camera runs only while a scan could land. The strip stays mounted through a pause so its engine state survives.
   const cameraEnabled = cameraOpen && !receipt && !lineLocked && !scan.picker && !scan.failed;
   // A receipt unmounts the strip, so nothing there can stop the engine's clock: the screen does. The first accepted frame of the
@@ -1889,7 +1888,7 @@ export function CounterSaleScreen() {
             data-testid="counter-scan-bar"
           >
             {/* SA-1059: inline above the field, inside the sticky bar, so the strip never covers the cart */}
-            {touchFirst && cameraOpen ? (
+            {cameraOpen ? (
               <CounterCameraStrip
                 engine={cameraEngine}
                 enabled={cameraEnabled}
@@ -1956,22 +1955,20 @@ export function CounterSaleScreen() {
                   // only when focus is LOST (a click on blank space); Tab/click to another control keeps it there
                   if (!receipt && !locked && !e.relatedTarget) refocus();
                 }}
-                autoFocus={!touchFirst}
+                autoFocus={!keyboardWouldCover(cameraOpen)}
               />
-              {touchFirst ? (
-                <button
-                  type="button"
-                  aria-label="Scan with camera"
-                  aria-pressed={cameraOpen}
-                  onClick={toggleCamera}
-                  className={cn(
-                    "flex h-11 w-11 shrink-0 items-center justify-center rounded border",
-                    cameraOpen ? "border-brand-500 bg-brand-500 text-white" : "bg-white text-navy",
-                  )}
-                >
-                  <Camera className="h-5 w-5" aria-hidden />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                aria-label="Scan with camera"
+                aria-pressed={cameraOpen}
+                onClick={toggleCamera}
+                className={cn(
+                  "flex h-11 min-h-11 w-11 shrink-0 items-center justify-center rounded border",
+                  cameraOpen ? "border-brand-500 bg-brand-500 text-white" : "bg-white text-navy",
+                )}
+              >
+                <Camera className="h-5 w-5" aria-hidden />
+              </button>
               {scan.pendingQty > 1 ? (
                 <span
                   className="rounded bg-amber-100 px-2 py-1 text-sm font-semibold"
@@ -2436,7 +2433,7 @@ export function CounterSaleScreen() {
           {/* SA-733r6: read-only keeps the cart; Charge is disabled and says why - above the bar, so the bar's box never moves. */}
           <ReadOnlyHint className="text-sm text-slate-700" />
           {/* SA-1059: room to scroll the scan bar to the top while the camera strip is open (set by the layout effect above) */}
-          {touchFirst && cameraOpen ? (
+          {cameraOpen ? (
             <div
               ref={cameraRoomRef}
               aria-hidden
