@@ -145,13 +145,14 @@ import {
 import { CreditLimitGuardDialog } from "@/components/CreditLimitGuardDialog";
 import { parseCreditLimitError, type CreditLimitInfo } from "@/lib/api/credit-limit";
 import { customerTierFor, roundMoney } from "@routeflow/pricing";
+import { formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
 import { PriceLayerNotice, pricesUnconfirmed } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { MoneyInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { boxesIfUnclear, formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
+import { countAsSold } from "@/lib/line-own-pack";
 import { isEditDirty, useOrderEditLeaveGuard } from "./edit-leave-guard";
 import { AppliedCreditsPanel, appliedOnOrderRows } from "./AppliedCreditsPanel";
 import { SplitInvoiceModal } from "../_components/SplitInvoiceModal";
@@ -964,7 +965,7 @@ export default function OrderDetailPage() {
       ? order.lineItems
       : order.lineItems.filter((li) => li.status !== "CANCELLED");
   // W-1185: the shared line/unit counts (boxes and pieces are never added together). W-2776: a bare boxed line is boxes.
-  const counts = summarizeLineCounts(summaryLineItems.map(boxesIfUnclear));
+  const counts = summarizeLineCounts(summaryLineItems.map(countAsSold));
 
   const shipFirst = order.fulfillPath === "SHIP";
   const shipmentSection = (

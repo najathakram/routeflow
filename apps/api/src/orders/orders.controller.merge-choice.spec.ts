@@ -47,7 +47,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
     mergeAllPendingForCustomer: jest.Mock;
     findOne: jest.Mock;
     create: jest.Mock;
-    prisma: { user: { findFirst: jest.Mock } };
+    prisma: { user: { findFirst: jest.Mock }; forTenant: () => unknown };
   };
 
   const activeOrder = {
@@ -78,6 +78,7 @@ describe("OrdersController — merge choice vs orderDate", () => {
             .fn()
             .mockResolvedValue({ deniedPermissionGroups: [], permissionsVersion: 1 }),
         },
+        forTenant: () => ({ auditLog: { findMany: async () => [] } }), // W-3008: no pack change
       },
     };
 

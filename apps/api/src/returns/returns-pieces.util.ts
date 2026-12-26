@@ -28,6 +28,7 @@
  * `reverseReturnEntries`'s `returnedUnit` above, not here.
  */
 
+import { regulatedUnitBasis } from "@routeflow/pricing";
 import { ConflictException } from "@nestjs/common";
 import {
   needsPackResolution,
@@ -38,8 +39,12 @@ import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { orderStockReference } from "../orders/order-stock";
 import {
+  addLineBases,
+  basisKeyOf,
+  lineBasisKey,
   liveInvoiceItemsByLine,
   orderPackBasis,
+  packCleared,
   packLinesOf,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
@@ -56,6 +61,7 @@ export const PACK_LINE_SELECT = {
   pieces: true,
   unitsPerBox: true,
   unitLabel: true,
+  createdAt: true, // W-3008: sizes a plain line sold before its product's pack changed
   product: { select: { unitsPerBox: true } },
 } as const;
 
@@ -148,6 +154,7 @@ export async function standardPackBases(
     if (!out.has(li.productId as string))
       out.set(li.productId as string, orderPackBasis(scoped, packs, li.productId as string));
   }
+  await addLineBases(tx, scoped, packs, out);
   return out;
 }
 
@@ -225,9 +232,10 @@ export function requirePackFactor(bases: Map<string, ProductPackBasis>, productI
 export function capBasis(
   bases: Map<string, ProductPackBasis>,
   productId: string,
-): { mode: "pieces"; factor: number } | { mode: "lineUnit" } {
+): { mode: "pieces"; factor: number } | { mode: "lineUnit"; size?: number } {
   const basis = bases.get(productId);
-  if (basis && "unknown" in basis && basis.singleUnit) return { mode: "lineUnit" };
+  if (basis && "unknown" in basis && basis.singleUnit)
+    return { mode: "lineUnit", size: basis.size };
   return { mode: "pieces", factor: requirePackFactor(bases, productId) };
 }
 
@@ -279,13 +287,24 @@ export function shelfGapByProduct(
     if (mine.length === 0) continue;
     const live = mine.filter((l) => l.status !== "CANCELLED");
     const pack = packFactorOrReason(bases, productId);
-    if ("unknown" in pack) {
-      out.set(productId, { unresolved: true, reason: pack.reason });
-      continue;
-    }
+    // W-3008: a line that counts by itself, in its own size
+    const sizes = live.map((l) => {
+      const b = bases.get(basisKeyOf(bases, productId, l.id));
+      return b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
+    });
+    const own = live.some((l) => bases.has(lineBasisKey(productId, l.id ?? "")));
     // IF-1S PR 2: what left on each line (`shippedQtyOf`), the figure the caps and `lineNeverBilled` add this gap to, so
     // a line that keeps its delivered qty leaves no gap and nothing is counted twice.
-    const onLines = live.reduce((n, l) => n + shippedQtyOf(l) * pack.factor, 0);
+    const onLines = live.reduce((n, l, i) => n + shippedQtyOf(l) * (sizes[i] ?? NaN), 0);
+    if (own && booked - onLines < 0.001) {
+      out.set(productId, { pieces: 0, factor: 1 });
+      continue;
+    }
+    if ("unknown" in pack || own) {
+      const reason = "unknown" in pack ? pack.reason : "its lines were sold at different sizes";
+      out.set(productId, { unresolved: true, reason });
+      continue;
+    }
     out.set(productId, {
       pieces: Math.round(Math.max(0, booked - onLines) * 1000) / 1000,
       factor: pack.factor,
@@ -345,9 +364,13 @@ export function returnPricingAxis(
     // The legacy line-unit price needs a billed side that is ALSO in the line's unit. A billed item carrying a boxes/pieces
     // split counts PIECES (provably not the line's boxes), and items with different pieces-per-qty cannot be summed: both
     // are ambiguous (a line billed across several items parks, it is never read from the split), so refused, never priced raw.
-    if (opts.pooled) return { unresolved: true };
     const live = billedItems.filter((it) => Number(it.qty) > 0);
-    const hasSplit = live.some((it) => it.boxes != null || it.pieces != null);
+    const splits = live.filter((it) => it.boxes != null || it.pieces != null).length;
+    const hasSplit = splits > 0;
+    // W-3008: with the line's size known, billed splits are its pieces and plain items its own unit, on any number of invoices
+    if (basis.size != null && (!hasSplit || splits === live.length))
+      return { pieces: hasSplit, returned: hasSplit ? qty * basis.size : qty };
+    if (opts.pooled) return { unresolved: true };
     if (hasSplit || new Set(live.map(piecesPerQtyOf)).size > 1) return { unresolved: true };
     return { pieces: false, returned: qty };
   }
@@ -370,6 +393,53 @@ export type PriorReturned =
       inlinePieces: number;
     };
 
+/** W-3008: one live returned count as stored: a STANDARD one in its line's own unit, an INLINE one in its bill row's pieces. */
+export interface ReturnedCount {
+  productId: string;
+  lineId: string | null;
+  inline: boolean;
+  qty: number;
+  /** The pieces that came through the door: a STANDARD one by the order's pack basis, null when that is unknown. */
+  pieces: number | null;
+}
+
+/**
+ * W-3008: an earlier return in the pieces of the bill rows it came off. A Create Return counts units of the order line, and a
+ * plain row bills those same units at its own pack, which can differ from the line's when the pack changed in between.
+ */
+export function billedPiecesReturned(
+  count: ReturnedCount,
+  rows: ReadonlyArray<{ qty: number; boxes: number | null; piecesQty: number }>,
+): number {
+  if (count.inline) return count.qty;
+  const packs = new Set(rows.map((l) => (l.boxes == null && l.qty ? l.piecesQty / l.qty : null)));
+  const [pack] = packs;
+  return packs.size === 1 && pack != null
+    ? regulatedUnitBasis({ qty: count.qty }, pack).unitBasisQty
+    : (count.pieces ?? 0);
+}
+
+/**
+ * W-3008: how many pieces may still come back on a line (`lineId` null: on all of the product's lines), counted at the door,
+ * on a product whose pack was cleared and that a Record return already took from. Such a count is typed in pieces, while the
+ * bill may read one unit of the line as one piece, or put pieces of one line on another's row. So here it uses up what left
+ * (`bookedOut`), not a line. 0 = nothing to add to the line's own count. What is credited has its own check at the refund.
+ */
+export function leftAtTheDoor(
+  counts: readonly ReturnedCount[],
+  bases: ReadonlyMap<string, ProductPackBasis>,
+  bookedOut: ReadonlyMap<string, number>,
+  productId: string,
+  lineId: string | null,
+  sold: number,
+): number {
+  const mine = counts.filter((c) => c.productId === productId);
+  if (!packCleared(bases, productId) || !mine.some((c) => c.inline)) return 0;
+  const sum = (of: ReturnedCount[]) => of.reduce((n, c) => n + (c.pieces ?? Infinity), 0);
+  const onLine = mine.filter((c) => !c.inline && (lineId == null || c.lineId === lineId));
+  return Math.max(0, Math.min(sold - sum(onLine), (bookedOut.get(productId) ?? 0) - sum(mine)));
+}
+
 /** Minimal shape `returnedPiecesByProduct` needs from a transaction/prisma client. */
 export interface ReturnsPiecesTx {
   orderItem?: {
@@ -379,6 +449,9 @@ export interface ReturnsPiecesTx {
     findMany: (args: any) => Promise<any[]>;
   };
   returnItem: {
+    findMany: (args: any) => Promise<any[]>;
+  };
+  invoiceItem?: {
     findMany: (args: any) => Promise<any[]>;
   };
 }
@@ -393,23 +466,26 @@ export interface ReturnsPiecesTx {
  *    revisited when INLINE capture ships).
  * Excludes REJECTED/CANCELLED on both sides, matching `create()`'s existing
  * STANDARD-only exclusion.
+ * W-3008: what named an order line is also kept under that line's own key (`lineBasisKey`). `counts` receives every count
+ * as stored, for a caller that takes them off the bill.
  */
 export async function returnedPiecesByProduct(
   tx: ReturnsPiecesTx,
   orderId: string,
   bases?: Map<string, ProductPackBasis>,
+  counts?: ReturnedCount[],
 ): Promise<Record<string, PriorReturned>> {
   const [standardReturns, inlineItems] = await Promise.all([
     tx.return.findMany({
       where: { orderId, kind: "STANDARD", status: { notIn: DEAD_RETURN_STATUSES } },
-      include: { items: { select: { productId: true, qty: true } } },
+      include: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
     }),
     tx.returnItem.findMany({
       where: {
         sourceOrderId: orderId,
         return: { kind: "INLINE", status: { notIn: DEAD_RETURN_STATUSES } },
       },
-      select: { productId: true, qty: true },
+      select: { productId: true, qty: true, sourceOrderItemId: true, sourceInvoiceItemId: true },
     }),
   ]);
 
@@ -438,15 +514,72 @@ export async function returnedPiecesByProduct(
     basisMap = await standardPackBases(tx, orderId, lines);
   }
   for (const item of standardItems) {
-    const f = packFactorOrReason(basisMap!, item.productId);
-    if ("unknown" in f) addUnknown(item.productId, f.reason, Number(item.qty));
-    else add(item.productId, Number(item.qty) * f.factor);
+    const qty = Number(item.qty);
+    const key = lineBasisKey(item.productId, item.sourceOrderItemId ?? "");
+    const own = basisMap!.get(key);
+    // W-3008: in pieces where the size is known, on the product and on the line it named
+    const sizeOf = (b?: ProductPackBasis) =>
+      b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
+    const take = (k: string, b?: ProductPackBasis) => {
+      const size = sizeOf(b);
+      if (size != null) add(k, qty * size);
+      else addUnknown(k, (packFactorOrReason(basisMap!, k) as { reason: string }).reason, qty);
+    };
+    const line = own ?? basisMap!.get(item.productId);
+    take(item.productId, line);
+    const size = sizeOf(line);
+    counts?.push({
+      productId: item.productId,
+      lineId: item.sourceOrderItemId ?? null,
+      inline: false,
+      qty,
+      pieces: size == null ? null : qty * size,
+    });
+    if (item.sourceOrderItemId) take(key, line);
+    // a count that named no line was taken when every line was plain: it counts against each plain line, never too much back
+    else
+      for (const [k, b] of basisMap!)
+        if (k.startsWith(lineBasisKey(item.productId, "")) && "unknown" in b) take(k, b);
   }
+  const perPiece = await piecesPerBilledPiece(tx, inlineItems, bases);
   for (const item of inlineItems) {
     if (!item.productId) continue;
-    add(item.productId, Number(item.qty));
+    const qty = Number(item.qty);
+    const pieces = qty * (perPiece.get(item.sourceInvoiceItemId) ?? 1);
+    add(item.productId, pieces);
+    const lineId = item.sourceOrderItemId ?? null;
+    counts?.push({ productId: item.productId, lineId, inline: true, qty, pieces: qty });
+    if (lineId) add(lineBasisKey(item.productId, lineId), pieces);
   }
   return result;
+}
+
+/**
+ * W-3008: an INLINE count is in the pieces of the bill row it came off. A row written after the pack was cleared (or changed)
+ * reads each unit of the line at another size, so one of its pieces is `size / row size` of the line's. Only for lines that
+ * carry a size of their own.
+ */
+async function piecesPerBilledPiece(
+  tx: ReturnsPiecesTx,
+  inlineItems: readonly any[],
+  bases: ReadonlyMap<string, ProductPackBasis> | undefined,
+): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  for (const it of inlineItems) {
+    const b = bases?.get(lineBasisKey(it.productId, it.sourceOrderItemId ?? ""));
+    if (it.sourceInvoiceItemId && b && "unknown" in b && b.size)
+      sizes.set(it.sourceInvoiceItemId, b.size);
+  }
+  if (sizes.size === 0) return sizes;
+  const rows = await tx.invoiceItem!.findMany({
+    where: { id: { in: [...sizes.keys()] } },
+    select: { id: true, qty: true, boxes: true, pieces: true, unitsPerBox: true },
+  });
+  return new Map(
+    rows
+      .filter((r) => r.boxes == null)
+      .map((r) => [r.id as string, sizes.get(r.id)! / piecesPerQtyOf(r)]),
+  );
 }
 
 /**
@@ -479,7 +612,7 @@ export async function returnedPiecesByLine(
     if (!row.sourceOrderItemId) continue;
     let pieces = Number(row.qty);
     if (row.return?.kind !== "INLINE") {
-      const f = packFactorOrReason(bases, row.productId);
+      const f = packFactorOrReason(bases, basisKeyOf(bases, row.productId, row.sourceOrderItemId));
       if ("unknown" in f) continue;
       pieces = Number(row.qty) * f.factor;
     }

@@ -208,10 +208,11 @@ export function buildReplaceAllLineData(
   // round-trip, not an override decision) is not a repricing decision —
   // land where a qty edit of the same line lands (:3529-3675 is the
   // semantic oracle), never a bare re-create at full price.
+  // W-3008: an entry that names its stored line takes that line's own snapshot.
   const sourceLineId = (item as { sourceLineId?: string }).sourceLineId;
   const bogoCounterpart = soldPack
     ? ctx.existingLineById.get(sourceLineId ?? "")?.bogo
-    : ctx.bogoCounterparts.get(productId);
+    : ctx.bogoCounterparts.get(sourceLineId ?? productId);
   const bogoPriceUnchanged =
     bogoCounterpart != null &&
     (overridePrice === null ||
@@ -409,7 +410,7 @@ export function buildReplaceAllLineData(
  */
 export function buildReplaceAllPairing(
   order: { lineItems?: any[] | null },
-  dto: { items?: Array<{ productId?: string | null }> | null },
+  dto: { items?: Array<{ productId?: string | null; sourceLineId?: string }> | null },
 ): {
   preEditLinesByProduct: Map<string, number>;
   incomingLinesByProduct: Map<string, number>;
@@ -450,18 +451,24 @@ export function buildReplaceAllPairing(
     if (!it.productId) continue;
     incomingLinesByProduct.set(it.productId, (incomingLinesByProduct.get(it.productId) ?? 0) + 1);
   }
+  // W-3008: an entry that NAMES its stored line is never ambiguous, however many lines the product has: a scan beside a
+  // line of another size sends two, and only the older one earned its free goods.
+  const namedFor = new Map((dto.items ?? []).map((it) => [it.sourceLineId, it.productId]));
   const bogoCounterparts = new Map<string, any>();
   for (const li of order.lineItems ?? []) {
     if (
-      li.productId &&
-      li.status !== "CANCELLED" &&
-      Number((li as any).promoFreeUnits ?? 0) > 0 &&
+      !li.productId ||
+      li.status === "CANCELLED" ||
+      !(Number((li as any).promoFreeUnits ?? 0) > 0)
+    )
+      continue;
+    if (li.id && namedFor.get(li.id) === li.productId)
+      bogoCounterparts.set(li.id, buildBogoCounterpart(li));
+    else if (
       preEditLinesByProduct.get(li.productId) === 1 &&
-      incomingLinesByProduct.get(li.productId) === 1 &&
-      !bogoCounterparts.has(li.productId)
-    ) {
+      incomingLinesByProduct.get(li.productId) === 1
+    )
       bogoCounterparts.set(li.productId, buildBogoCounterpart(li));
-    }
   }
   return { preEditLinesByProduct, incomingLinesByProduct, bogoCounterparts };
 }

@@ -71,6 +71,8 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { IdempotencyService } from "../common/idempotency.service";
 import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
+import { PACK_LINE_SELECT, standardPackBases } from "./returns-pieces.util";
+import { basisKeyOf, type ProductPackBasis } from "./returns-restock-pieces";
 import { restockReturnItems } from "./returns-restock.util";
 import { billedPart } from "./never-billed-split";
 
@@ -236,11 +238,20 @@ export class InlineReturnsService {
     // from MULTIPLE source orders, unlike a STANDARD return.
     const bySource = new Map<string, Map<string, number>>();
     // F8 (L-427): only the billed part reverses; never-billed pieces were never charged (the STANDARD receive's rule)
+    const basesOf = new Map<string, Map<string, ProductPackBasis>>();
     for (const item of (ret.items as any[]).map(billedPart)) {
-      if (!item.sourceOrderId || !(Number(item.qty) > 0)) continue;
-      const m = bySource.get(item.sourceOrderId) ?? new Map<string, number>();
-      m.set(item.productId, (m.get(item.productId) ?? 0) + Number(item.qty));
-      bySource.set(item.sourceOrderId, m);
+      const orderId = item.sourceOrderId;
+      if (!orderId || !(Number(item.qty) > 0)) continue;
+      if (item.sourceOrderItemId && !basesOf.has(orderId)) {
+        const lines = await tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT });
+        basesOf.set(orderId, await standardPackBases(tx, orderId, lines));
+      }
+      // W-3008: on a sale in two sizes, the line the credit came off gives back its own tax, never the first row's
+      const bases = basesOf.get(orderId) ?? new Map();
+      const key = basisKeyOf(bases, item.productId, item.sourceOrderItemId);
+      const m = bySource.get(orderId) ?? new Map<string, number>();
+      m.set(key, (m.get(key) ?? 0) + Number(item.qty));
+      bySource.set(orderId, m);
     }
     for (const [sourceOrderId, returnedByProduct] of bySource) {
       await this.ledger.reverseReturnEntries({

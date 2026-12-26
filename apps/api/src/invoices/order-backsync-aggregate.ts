@@ -57,15 +57,21 @@ export function aggregateInvoiceLines(
     const k = `${li.productId}|${snapshotKeyOf(li)}`;
     bySnapshot.set(k, bySnapshot.has(k) ? null : li);
   }
+  // W-3008 (`markOwnPack`): a bill line with no link is an item ADDED to the bill when a linked one already bills the
+  // product's order line and that line was sold in another size. It gets its own order line; an unbilled one still matches.
+  const billed = new Set(
+    invoices.flatMap((inv) => (inv.items as any[]).map((it) => it.orderItemId)),
+  );
+  const open = (li: any) => (li?.ownPack != null && billed.has(li.id) ? null : li);
   const byTarget = new Map<string, OrderBacksyncAgg>();
   const freeformSkipped: string[] = []; // SA-093a rd6: no orderItemId, no productId -- warn, never silent
   for (const inv of invoices) {
     for (const it of inv.items as any[]) {
       const line =
         (it.orderItemId && existingById.get(it.orderItemId)) ||
-        (it.productId && existingByProduct.get(it.productId)) ||
+        (it.productId && open(existingByProduct.get(it.productId))) ||
         // row 373: a product on several order lines (different snapshots) matches by (product, snapshot).
-        (it.productId && bySnapshot.get(`${it.productId}|${snapshotKeyOf(it)}`)) ||
+        (it.productId && open(bySnapshot.get(`${it.productId}|${snapshotKeyOf(it)}`))) ||
         null;
       if (!line && !it.productId) {
         freeformSkipped.push(it.id);

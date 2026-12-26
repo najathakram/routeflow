@@ -37,6 +37,8 @@ export interface CandidateInvoiceLine {
   sourceInvoiceItemId: string;
   sourceOrderItemId: string | null;
   productId: string;
+  /** W-3008: when the order line was written (the invoice line's own date when it has none), to tell the older size. */
+  soldAt?: Date;
   /** InvoiceItem.qty — the line's own axis (pieces for a box-split line, selling units
    * otherwise). Used ONLY as the proration axis inside `priceMatchedChunk` — never for
    * pooling/capping (a selling-unit line's `qty` is boxes, not pieces). */
@@ -69,6 +71,8 @@ export interface CandidateInvoiceLine {
    * line). The chunk is priced as credit(prior + now) - credit(prior), so the slices of a line sum to its billed amount
    * exactly. Absent / 0 = a first slice. STANDARD returns carry no line link, so they never count here. */
   priorPieces?: number;
+  /** W-3008: the pieces live returns of BOTH doors took off this line's order line (a Create Return names it, too). */
+  returnedPieces?: number;
   /** SA-1091 A-1: the WHOLE invoice as stored (every line in row order, the NSF fee line flagged), so a slice is priced as what
    * the invoice CHARGED (`refundableLineShare`), never re-derived from this one line. The quote reads and sets it. */
   invoice?: RefundableInvoice;
@@ -241,6 +245,61 @@ export function resolveReturnPackFactor(
   return { factor: distinct[0] ?? productUnitsPerBox ?? null, conflictingPacks: null };
 }
 
+/** What earlier returns left less of on a line. */
+const takenOff = (l: CandidateInvoiceLine) =>
+  Math.max(0, l.priorPieces ?? 0, l.returnedPieces ?? 0);
+
+/**
+ * W-3008: a sale can hold a product in two sizes (the pack changed between its lines). A return that names no line takes the
+ * oldest line whose pieces still cover it, each at its own size and price; if none does, the oldest first, then the next.
+ * A box is a box of the line it comes off (`pieces` = the whole ask), and never comes off a line sold loose.
+ * Such a sale counts at its oldest line's size against the customer's other sales, so those still conflict as before.
+ */
+export function returnLinesBySize(
+  lines: CandidateInvoiceLine[],
+  remainingByKey: RemainingSupply[],
+  productId: string,
+  request: Omit<Parameters<typeof returnRequestPieces>[0], "unitsPerBox">,
+  livePack: number | null,
+): ReturnPackFactorResult & { lines: CandidateInvoiceLine[]; pieces: number } {
+  const own = lines.filter((l) => l.productId === productId);
+  const packsOf = (ls: CandidateInvoiceLine[]) => ls.map((l) => l.unitsPerBox);
+  const sales = [...new Set(own.map((l) => l.sourceOrderId))].map((id) =>
+    own.filter((l) => l.sourceOrderId === id),
+  );
+  const two = sales.filter((s) => resolveReturnPackFactor(packsOf(s), null).conflictingPacks);
+  const ask = (unitsPerBox: number | null) => returnRequestPieces({ ...request, unitsPerBox });
+  if (!two.length) {
+    const pack = resolveReturnPackFactor(packsOf(own), livePack);
+    return { ...pack, lines: own, pieces: ask(pack.factor) };
+  }
+
+  const supply = remainingByKey.filter((r) => r.productId === productId);
+  const left = (l: CandidateInvoiceLine) =>
+    Math.min(
+      supply.find((r) => r.sourceOrderId === l.sourceOrderId)?.remainingPieces ?? 0,
+      l.piecesQty - takenOff(l),
+    );
+  const split = request.boxes != null || request.pieces != null;
+  let boxes = Math.trunc(Number((split ? request.boxes : request.qty) ?? 0));
+  const loose = (l: CandidateInvoiceLine) => (l.unitsPerBox ?? 0) <= 1;
+  const rank = (l: CandidateInvoiceLine) =>
+    boxes > 0 && loose(l) ? 0 : left(l) >= ask(l.unitsPerBox) ? 2 : 1;
+  for (const sale of two) sale.sort((a, b) => Number(a.soldAt) - Number(b.soldAt));
+  const packs = sales.flatMap((s) => packsOf(two.includes(s) ? s.slice(0, 1) : s));
+  for (const sale of two) sale.sort((a, b) => rank(b) - rank(a));
+  const pack = resolveReturnPackFactor(packs, livePack);
+  const ordered = sales.flat();
+  let pieces = split ? Math.trunc(Number(request.pieces ?? 0)) : 0;
+  for (const l of ordered) {
+    if (loose(l)) continue;
+    const taken = Math.min(boxes, Math.floor(left(l) / l.unitsPerBox!));
+    boxes -= taken;
+    pieces += taken * l.unitsPerBox!;
+  }
+  return { ...pack, lines: ordered, pieces: pieces + boxes * (pack.factor ?? 1) };
+}
+
 // ─── §3.1 matching / allocation ────────────────────────────────────────────────
 
 /** Converts a return-request DTO qty (raw qty, or an explicit boxes/pieces split) into
@@ -300,7 +359,7 @@ export function allocateReturnedPieces(
     if (cap <= 0) continue;
     // B905: a line offers only what earlier inline returns of ITS OWN left (the supply cap is per order and product, so
     // without this a fully returned line would take the chunk and price it at $0 while a sibling line still has the goods)
-    const take = Math.min(left, cap, line.piecesQty - Math.max(0, Number(line.priorPieces ?? 0)));
+    const take = Math.min(left, cap, line.piecesQty - takenOff(line));
     if (take <= 0) continue;
     chunks.push({ line, pieces: take });
     remaining.set(line.sourceOrderId, cap - take);

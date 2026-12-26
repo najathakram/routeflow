@@ -65,6 +65,8 @@ export const AUDIT_ACTIONS = {
   PRODUCT_PRICES_UNDONE: "product.prices-undone",
   /** SA-946 / W-867: a product's first pack; meta {from, to, reading, stockBefore, stockAfter, costBefore, costAfter}. */
   PRODUCT_PACK_INTRODUCED: "product.pack_introduced",
+  /** W-3008: any other change of an existing product's pack (products/pack-history.ts); meta {from, to, linesUntil}. A plain order line's size is read from these rows: never delete one. */
+  PRODUCT_PACK_CHANGED: "product.pack_changed",
   /**
    * Row 510: a staff member sold a restricted product with a reason. ONE row per newly stamped line, written in the
    * write's own tx (selling-restrictions/restriction-override-audit.ts); entityType OrderItem | InvoiceItem, entityId the
