@@ -24,11 +24,12 @@ const CODE = "012345678905";
 let byBarcode: () => Promise<unknown>;
 let listRows: unknown[];
 let scanRows: unknown[];
+let searchRows: unknown[];
 const notFound = () => Promise.reject({ response: { status: 404 } });
 const mockGet = jest.fn((url: string, opts?: { params?: Record<string, unknown> }) => {
   if (url.startsWith("/products/barcode/")) return byBarcode();
   if (opts?.params?.scanCode) return Promise.resolve({ data: { data: scanRows } });
-  return Promise.resolve({ data: { data: opts?.params?.search ? [] : listRows } });
+  return Promise.resolve({ data: { data: opts?.params?.search ? searchRows : listRows } });
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (u: string, o?: { params?: Record<string, unknown> }) => mockGet(u, o) },
@@ -41,6 +42,7 @@ beforeEach(() => {
   byBarcode = () => Promise.resolve({ data: SCANNED });
   listRows = [OTHER];
   scanRows = [];
+  searchRows = [];
 });
 
 async function setup(props: { excludeIds?: string[] } = {}) {
@@ -204,4 +206,66 @@ it("static mode filters at once and never looks up", () => {
   fireEvent.keyDown(input, { key: "Enter" });
   expect(onChange).toHaveBeenCalledWith("p-other", OTHER);
   expect(mockGet).not.toHaveBeenCalled();
+});
+
+/** The same code again, over the selected text: a scanner types it key by key, so the field does change. */
+async function rescan(input: HTMLInputElement) {
+  fireEvent.change(input, { target: { value: CODE[0] } });
+  await scan(input);
+}
+/** First scan, then long enough for the list of that very code to load: it holds a near hit by SKU. */
+async function scanThenSettle() {
+  searchRows = [{ ...OTHER, sku: `${CODE}-12` }];
+  const view = await setup();
+  await scan(view.input);
+  await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 });
+  await wait(400);
+  return view;
+}
+
+it.each([
+  ["an unknown code", notFound],
+  ["a family code", () => Promise.resolve({ data: { ...SCANNED, kind: "FAMILY" } })],
+])("%s scanned twice picks nothing", async (_label, answer) => {
+  byBarcode = answer;
+  const { input } = await scanThenSettle();
+  await rescan(input);
+  await wait(20);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it("a slow lookup scanned twice picks the exact product", async () => {
+  const releases = held();
+  const { input } = await scanThenSettle();
+  await rescan(input);
+  await act(async () => releases[1](SCANNED));
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-cola"]);
+});
+
+it("a rescan after a failed lookup picks the exact product", async () => {
+  byBarcode = () => Promise.reject(new Error("offline"));
+  const { input } = await scanThenSettle();
+  byBarcode = () => Promise.resolve({ data: SCANNED });
+  await rescan(input);
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it("a quick typist's Enter picks the highlighted row when its name still holds the text", async () => {
+  searchRows = [{ ...OTHER, id: "p-crate", name: "Acme Crate" }];
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: "acme cr" } });
+  await screen.findByRole("option", { name: /Acme Crate/ }, { timeout: 2000 });
+  fireEvent.change(input, { target: { value: "acme cra" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange).toHaveBeenCalledWith("p-crate", expect.objectContaining({ id: "p-crate" }));
+  expect(mockGet.mock.calls.some(([u]) => u.startsWith("/products/barcode/"))).toBe(false);
+});
+
+it("a scanned code that is part of another product's SKU is looked up, not taken", async () => {
+  listRows = [{ ...OTHER, sku: `${CODE}-12`, barcode: CODE }];
+  const { input } = await setup();
+  await scan(input);
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
+  expect(onChange).toHaveBeenCalledTimes(1);
 });

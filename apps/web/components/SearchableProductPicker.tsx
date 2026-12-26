@@ -132,9 +132,13 @@ export function SearchableProductPicker({
 
   const excludeSet = React.useMemo(() => new Set(excludeIds ?? []), [excludeIds]);
 
+  const typing = React.useRef(false); // true until the debounce fires, even when the same code is typed again
   // Debounce the typed search so async mode doesn't fire a request per keystroke.
   React.useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    const t = setTimeout(() => {
+      typing.current = false;
+      setDebouncedSearch(search);
+    }, 300);
     return () => clearTimeout(t);
   }, [search]);
 
@@ -247,7 +251,11 @@ export function SearchableProductPicker({
   };
 
   // W-3265: a scan sends Enter inside the debounce, while the list still answers older text.
-  const unsettled = !!asyncMode && (search !== debouncedSearch || isLoading);
+  const unsettled = () =>
+    !!asyncMode && (typing.current || search !== debouncedSearch || isLoading);
+  // A name holding the text answers it even from the older list; codes (SKU, barcode) never count.
+  const nameAnswers = (p?: PickerProduct) =>
+    !!p && displayProductName(p).toLowerCase().includes(search.trim().toLowerCase());
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
   const [lookupNote, setLookupNote] = React.useState("");
@@ -286,7 +294,8 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    if (open && e.key === "Enter" && unsettled && !arrowed && search.trim()) {
+    const stale = unsettled() && !nameAnswers(visibleProducts[highlight]);
+    if (open && e.key === "Enter" && stale && !arrowed && search.trim()) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
@@ -305,6 +314,7 @@ export function SearchableProductPicker({
       placeholder={hasSelection || showHint ? "" : placeholder}
       onChange={(e) => {
         arrowedRows.current = null;
+        typing.current = true;
         setSearch(e.target.value);
         if (!open) setOpen(true);
       }}
