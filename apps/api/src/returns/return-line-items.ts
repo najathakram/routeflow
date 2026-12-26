@@ -160,7 +160,8 @@ export function resolveLineItems(
 
 /**
  * W-3008: a count that names no line, of a product whose lines each count by themselves: it goes to the oldest line that can
- * still take all of it (`leftOn`, in the line's own unit), else over the lines in whole units, oldest first. The rest stays on
+ * still take all of it (`leftOn`, in the line's own unit), else over the lines in whole units, oldest first. The lines on a live
+ * invoice (`billed`) come before the others: a voided, written-off or missing one has nothing to refund. The rest stays on
  * the last one, whose cap refuses it. Every other item is untouched, and so is a product with a line of unknown size
  * (SA-158: it is refused until a line is named).
  */
@@ -169,13 +170,15 @@ export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
   lines: ReadonlyArray<OrderLineForPieces & { createdAt?: Date }>,
   packBases: Map<string, ProductPackBasis>,
   leftOn: (line: OrderLineForPieces) => number,
+  billed: ReadonlySet<unknown> = new Set(),
 ): T[] {
   const used = new Map<string, number>();
   return items.flatMap((item) => {
     const mine = lines
       .filter((l) => l.productId === item.productId && isLive(l))
       .filter((l) => packBases.has(lineBasisKey(item.productId, l.id!)))
-      .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
+      .sort((a, b) => Number(a.createdAt) - Number(b.createdAt))
+      .sort((a, b) => +billed.has(b.id) - +billed.has(a.id));
     const named = items.some((i) => i.productId === item.productId && isLineItem(i));
     let rest = Number(item.qty);
     const sizeless = mine.some((l) => {

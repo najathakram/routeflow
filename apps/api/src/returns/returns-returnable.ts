@@ -22,6 +22,7 @@ import type { ReturnableProduct, ReturnableUnresolvedReason } from "@routeflow/t
 
 /** The invoice-item columns `piecesPerQtyOf` reads, for every reader of the charged figure. */
 export const CHARGE_ITEM_SELECT = {
+  orderItemId: true,
   productId: true,
   qty: true,
   boxes: true,
