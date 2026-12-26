@@ -1,6 +1,7 @@
 // W-1508 PR-H: `rf triage pull`. Tester reports waiting in the Ops service's inbox become triage
 // drafts in the specs store, written by the PC under the specs lock; the service never writes git.
 // No real network: the Ops service is a fake fetch, or a local http server on a loopback port.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
