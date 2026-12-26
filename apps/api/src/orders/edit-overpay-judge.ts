@@ -82,7 +82,9 @@ const OVERPAY_MESSAGE =
   "record a return instead of cutting the order.";
 
 /** B1595: `lines` = the rows the re-sync would write; absent for a DRAFT partial. */
-type Projected = { invoiceId: string; projectedTotal: number; lines?: OrderLine[] };
+/** `given`: how far the total falls only by more of the order's discount (W-3086). */
+type Plan = { invoiceId: string; projectedTotal: number };
+type Projected = Plan & { lines?: OrderLine[]; given?: number };
 
 export async function assertEditCannotOverpay(
   deps: {
@@ -675,7 +677,8 @@ async function judgeCreditFloor(
       (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find(
         (p) => p.invoiceId === inv.id,
       ) ?? projection;
-    const newTotal = figured && roundMoney(figured.projectedTotal);
+    // W-3086: the order's discount coming to a draft is no cut into its credit memo
+    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0));
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

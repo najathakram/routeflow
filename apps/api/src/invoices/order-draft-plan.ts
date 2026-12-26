@@ -50,7 +50,7 @@ export async function planOrderDraft(
   deps: SplitReconcileDeps & { findOpenOrderDraft(orderId: string, tx: any): Promise<any> },
   orderId: string,
   db: any,
-): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
+): Promise<Array<{ invoiceId: string; projectedTotal: number; given?: number }>> {
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
   if (!plan) {
@@ -77,5 +77,5 @@ export async function planOrderDraft(
     db,
     { preserveStatus: true, planOnly: true },
   );
-  return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total }));
+  return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total, given: p.given }));
 }

@@ -1371,7 +1371,7 @@ export class InvoicesService {
     tx: any,
     orderId: string,
     scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[]; given?: number }>> {
     if (scope.draft)
       return planOrderDraft(
         {
@@ -1381,7 +1381,7 @@ export class InvoicesService {
         orderId,
         tx,
       );
-    const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
+    const out: Awaited<ReturnType<typeof this.projectEditedInvoiceTotals>> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
       const loaded = await loadResyncInputs(tx, orderId);
@@ -1391,7 +1391,7 @@ export class InvoicesService {
           preserveStatus: true,
           planOnly: true,
         }))
-          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }); // B1595: the floor's lines
+          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines, given: p.given }); // B1595: the floor's lines
       }
     }
     if (scope.partials && !rebuilt)
@@ -1958,6 +1958,8 @@ export class InvoicesService {
         }) ?? taxes[i];
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
+      const more = pd.discount - Number(pd.draft.discount ?? 0);
+      if (more > 0) pd.given = more + Math.max(0, Number(pd.draft.taxAmount ?? 0) - pd.taxAmount);
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).

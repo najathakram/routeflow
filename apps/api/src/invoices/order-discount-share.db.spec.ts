@@ -200,10 +200,10 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return { ...user, sub: userId, role: "DRIVER" };
       },
       /** The same edit by someone else, or a request the driver approves at the door. */
-      by: async (who: "driver" | "customer" | "request", item: any) => {
+      by: async (who: "driver" | "customer" | "request" | "office list", item: any) => {
         const items = [{ id: ids[0], ...item }];
-        if (who === "customer") {
-          const them = { ...user, sub: buyer, role: "CUSTOMER" };
+        if (who === "customer" || who === "office list") {
+          const them = who === "customer" ? { ...user, sub: buyer, role: "CUSTOMER" } : user;
           const rows = await p.orderItem.findMany({ where: { orderId: order.id } });
           const list = rows
             .filter((li: any) => li.id !== ids[0] || item.qty)
@@ -422,6 +422,13 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return [one.revisedAt, row.revisedAt, one.revisionCount];
       },
       order: () => p.order.findUnique({ where: { id: order.id } }),
+      /** A credit memo that cites no line of this invoice. */
+      memo: async (i: number, amount: number) => {
+        const { id: invoiceId } = await at(i);
+        const creditNoteNumber = `CN-${slug}-${invoiceId}`;
+        const data = { tenantId, creditNoteNumber, customerId: customer.id, invoiceId, amount };
+        return p.creditNote.create({ data });
+      },
     };
     return s;
   }
@@ -1317,6 +1324,28 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       },
       60_000,
     );
+
+    it.each<["customer" | "office list", object, number, string]>([
+      ["customer", OFF, 12, "11.69 (15.20)"],
+      ["customer", OFF, 22.5, "11.69 (15.20)"],
+      ["customer", { qty: 1 }, 22.5, "17.10 (15.20)"],
+      ["office list", OFF, 22.5, "11.69 (15.20)"],
+    ])(
+      "by the %s, %j, beside a credit memo of %d: the discount alone is no cut into it",
+      async (who, item, amount, bill) => {
+        const s = await world({ delivered: true });
+        await each(s, [BC, (w) => w.memo(0, amount), (w) => w.undeliver()]);
+        expect(await codeOf(s.by(who, item))).toBe("saved");
+        expect(await billed(s)).toEqual([[bill], 0]);
+      },
+      60_000,
+    );
+
+    it("goods the customer takes off may still not go below a credit memo, as on master", async () => {
+      const s = await world({ delivered: true });
+      await each(s, [(w) => w.rest(), (w) => w.memo(0, 60), (w) => w.undeliver()]);
+      expect(await codeOf(s.by("customer", OFF))).toBe("ORDER_EDIT_BELOW_CREDIT");
+    }, 60_000);
 
     it("a sent bill never changes: C's draft takes what fits, and none is left when both are sent", async () => {
       const s = await world({ exempt: true, delivered: true });
