@@ -787,7 +787,9 @@ export class InlineReturnsQuoteService {
         remainingByKey,
         item.productId,
         { qty: item.qty ?? 0, boxes: item.boxes ?? null, pieces: item.pieces ?? null },
-        product?.unitsPerBox ?? null,
+        // W-3068: singles billed as a pack that is gone now: a box from a form opened before is one of them
+        product?.unitsPerBox ??
+          (matchingSet.some((l) => l.productId === item.productId && l.billedSingly) ? 1 : null),
       );
       const productName = product?.name ?? "This product";
       // SA-159: a prior STANDARD return of THIS product whose basis cannot be classified refuses only
@@ -1391,6 +1393,7 @@ export class InlineReturnsQuoteService {
           pieces: item.pieces,
           unitsPerBox: upb,
           ...(packUnknown ? { packUnknown: true } : {}),
+          billedSingly: item.unitsPerBox === 1,
           promoFreeUnits: item.promoFreeUnits,
           taxRate: Number(item.taxRate),
           // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this

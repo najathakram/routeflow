@@ -711,6 +711,82 @@ describeDb("W-3068: the invoice doors", () => {
     },
   );
 
+  // two standing orders merged: one line of singles, one of packs, both a bare quantity
+  it.each(
+    [false, true].flatMap((taxed) =>
+      (["before", "after", "before, saved again"] as const).flatMap((billed) =>
+        ([undefined, "driver"] as const).flatMap((door) =>
+          [[98], [4, 40, 54]].map((parts) => [taxed, billed, door, parts] as const),
+        ),
+      ),
+    ),
+  )(
+    "4 singles and 2 packs of 24 merged (taxed %s), billed %s the pack was cleared (%s), %j back: the bill, no question",
+    async (taxed, billed, door, parts) => {
+      const w = await worlds.world({ ...A, reading: "piece" });
+      const where = { tenantId: w.tenantId };
+      if (!taxed) await w.p.product.updateMany({ where, data: { trackedCategoryId: null } });
+      const standing = async (qty: number) => {
+        await w.generate(qty);
+        await w.p.order.updateMany({ where, data: { status: "PENDING" } });
+      };
+      await standing(4);
+      await w.repack();
+      await standing(2);
+      await w.merge();
+      if (billed === "after") await w.setPack(null, "piece");
+      await w.deliver();
+      if (billed !== "after") await w.setPack(null, "piece");
+      if (billed === "before, saved again")
+        await w.p.invoiceItem.updateMany({ where, data: { productCategoryLabel: "Acme" } });
+      const pcs = (pieces: number) => ({ boxes: 0, pieces });
+      const total = Number((await w.invoice()).total);
+      expect(total).toBe(taxed ? 35.2 : 30);
+      let back = 0;
+      for (const n of parts) back += (await w.takeBack(pcs(n), door)).credit; // 46 more than were sold
+      expect(back).toBeCloseTo(total, 2);
+      expect(await w.takeBack(pcs(24), door)).toEqual({ credit: 0, shelf: 24 });
+    },
+  );
+
+  describe("4 singles, a pack of 24, the pack cleared: '1 box' from a form opened before", () => {
+    const box = { boxes: 1, pieces: 0 };
+    const sale = async (billed: "end" | "late" | "between") => {
+      const w = await worlds.world({ ...A, reading: "piece" });
+      const where = { tenantId: w.tenantId };
+      await w.p.product.updateMany({ where, data: { trackedCategoryId: null } });
+      await w.generate(4);
+      if (billed === "between") await w.deliver();
+      await w.repack();
+      if (billed === "late") await w.bill();
+      await w.deliver();
+      await w.setPack(null, "piece");
+      return w;
+    };
+
+    it.each([
+      ["end", undefined],
+      ["late", undefined],
+      ["end", "driver"],
+      ["end", "credit-memo"],
+    ] as const)("billed %s (%s): one single, then 3, no fifth", async (billed, door) => {
+      const w = await sale(billed);
+      expect(await w.takeBack(box, door)).toEqual({ credit: 5, shelf: 1 }); // was refused: pack size unknown
+      for (let i = 0; i < 3; i++) await w.goodsBack();
+      const back = await w.p.return.findMany({ where: { tenantId: w.tenantId } });
+      expect(back.reduce((sum, r) => sum + Number(r.refundAmount), 0)).toBe(20);
+      expect(await w.p.product.findUnique({ where: { id: w.product.id } })).toMatchObject({
+        currentStock: w.product.currentStock,
+      });
+      await expect(w.goodsBack()).rejects.toThrow("Already returned: 4 of 4");
+    });
+
+    it("its bill row stores no pack: refused, as on master", async () => {
+      const w = await sale("between");
+      await expect(w.takeBack(box)).rejects.toThrow("pack size is unknown");
+    });
+  });
+
   describe("4 packs of 24 on two invoices, all back, then one more", () => {
     const pcs = (pieces: number) => ({ boxes: 0, pieces });
     type State = "VOID" | "WRITTEN_OFF" | null;

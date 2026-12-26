@@ -241,13 +241,21 @@ export async function readNeverBilledGap(
     tx,
     resized.map((it) => it.productId),
   );
+  // two sizes on one order, the pack gone: master kept them as one line of the pack, so each unit is a whole pack there
+  const foldedPack = (id: string) => {
+    const own = [...packBases].filter(([k]) => k.startsWith(lineBasisKey(id, "")));
+    const sizes = own.map(([, o]) => ("size" in o && o.size) || ("factor" in o && o.factor) || 1);
+    return packGone(packBases, id) && new Set(sizes).size > 1 ? Math.max(...sizes) : null;
+  };
   const packThen = (it: any) => {
     const changes = resized.includes(it) ? (history.get(it.productId) ?? []) : [];
     const last = changes.filter((c) => c.at <= it.updatedAt).pop();
-    return Math.max(it.unitsPerBox, last?.to ?? 1);
+    return Math.max(it.unitsPerBox ?? 1, last?.to ?? 1, foldedPack(it.productId) ?? 1);
   };
   const stored = live.map((it) =>
-    it.unitsPerBox == null ? null : piecesOfRow({ ...it, unitsPerBox: packThen(it) }),
+    it.unitsPerBox == null && !foldedPack(it.productId)
+      ? null
+      : piecesOfRow({ ...it, unitsPerBox: packThen(it) }),
   );
   await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {

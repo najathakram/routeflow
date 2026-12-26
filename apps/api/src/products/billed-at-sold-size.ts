@@ -45,6 +45,7 @@ export async function billedAtSoldSize<R extends BilledRow>(
     where: { id: { in: packed.map((r) => r.orderItemId) }, unitsPerBox: null, boxes: null },
     select: {
       id: true,
+      orderId: true,
       productId: true,
       createdAt: true,
       boxes: true,
@@ -58,11 +59,31 @@ export async function billedAtSoldSize<R extends BilledRow>(
     if (!first) continue;
     const packNow = changes[changes.length - 1].to > 1;
     const emptied = changes.some((c) => c.to === 1);
-    for (const r of packed.filter((row) => row.orderItemId === li.id)) {
+    const mine = packed.filter((row) => row.orderItemId === li.id);
+    const own = ownPackAt(changes, li.createdAt)!;
+    // billed with the pack empty, after a line of the order sold in another size: a pack is no single then
+    const { orderId, productId } = li;
+    const beside: any[] =
+      own > 1 && !packNow && mine.some((r) => r.unitsPerBox == null)
+        ? await db.orderItem.findMany({
+            where: {
+              orderId,
+              productId,
+              unitsPerBox: null,
+              boxes: null,
+              createdAt: { lt: li.createdAt },
+            },
+            select: { createdAt: true },
+          })
+        : [];
+    const twoSizes = beside.some((l) => (ownPackAt(changes, l.createdAt) ?? 1) !== own);
+    for (const r of mine) {
       const stored = r.unitsPerBox;
       const follows =
-        stored == null ? packNow : stored > 1 || first.from === 1 || (packNow && emptied);
-      if (follows) r.unitsPerBox = ownPackAt(changes, li.createdAt);
+        stored == null
+          ? packNow || twoSizes
+          : stored > 1 || first.from === 1 || (packNow && emptied);
+      if (follows) r.unitsPerBox = own;
     }
   }
 }
