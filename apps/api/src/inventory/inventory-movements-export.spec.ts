@@ -299,6 +299,14 @@ describe("movements export.csv", () => {
     expect(audit.log.mock.calls[0][0].meta).toMatchObject({ rowCount: 2, truncated: true });
   });
 
+  it("W-3064: a time zone that cannot be read ends the file the same way and is audited", async () => {
+    const { exporter, prisma, audit } = build({ movements: [] });
+    prisma.tenantConfig.findUnique.mockRejectedValue(new Error("down"));
+    const { out } = await run(exporter);
+    expect(rows(out).at(-1)).toBe("# export failed: the file is incomplete");
+    expect(audit.log.mock.calls[0][0].meta).toMatchObject({ failed: true });
+  });
+
   it("a mid-stream failure ends the file with '# export failed' and audits failed:true", async () => {
     const movements = [1, 2, 3].map((i) =>
       mv({ id: `m${i}`, effectiveAt: t(`2026-09-0${i}T00:00:00Z`) }),

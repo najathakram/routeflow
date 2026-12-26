@@ -74,7 +74,6 @@ export class InventoryMovementsExportService {
     actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): AsyncGenerator<string> {
     const tenantId = this.prisma.getTenantId();
-    const base = buildMovementsWhere(query, await tenantTimeZone(this.prisma));
     let written = 0;
     let truncated = false;
     let failed = false;
@@ -82,6 +81,7 @@ export class InventoryMovementsExportService {
 
     yield CSV_BOM + csvRow(MOVEMENTS_EXPORT_HEADER);
     try {
+      const base = buildMovementsWhere(query, await tenantTimeZone(this.prisma));
       for (;;) {
         const remaining = this.cap - written;
         const take = Math.min(this.batch, remaining + 1);
