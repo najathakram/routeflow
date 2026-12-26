@@ -14,6 +14,7 @@
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { packSizeOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -201,10 +202,15 @@ export async function readNeverBilledGap(
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
   );
-  await billedAtSoldSize(
-    tx,
-    creditable.flatMap((inv) => inv.items ?? []),
+  // W-3008: a written-off invoice billed its goods too, as long as the product has a pack: they are no never-billed goods
+  const billedRows = invoices.flatMap((inv) =>
+    ((inv.items ?? []) as any[]).filter(
+      (it) =>
+        creditable.includes(inv) ||
+        (inv.status === "WRITTEN_OFF" && packSizeOf(it.product?.unitsPerBox) > 1),
+    ),
   );
+  await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
     lines,
     basis,
@@ -262,8 +268,7 @@ export async function readNeverBilledGap(
   for (const [id, booked] of cleared) {
     const mine = counts.filter((c) => c.productId === id);
     if (mine.some((c) => c.pieces == null)) continue;
-    const rows = creditable
-      .flatMap((inv) => (inv.items ?? []) as any[])
+    const rows = billedRows
       .filter((it) => it.productId === id)
       .map((it) => ({
         lineId: it.orderItemId,
@@ -281,7 +286,7 @@ export async function readNeverBilledGap(
       0,
     );
     const back = mine.reduce((n, c) => n + c.pieces!, 0);
-    const billed = gap.invoiced.chargedByProduct?.get(id) ?? 0;
+    const billed = rows.reduce((n, r) => n + Math.max(0, r.piecesQty), 0);
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
     const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));

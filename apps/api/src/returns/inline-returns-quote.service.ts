@@ -8,6 +8,7 @@
  * nothing here writes a Return/ReturnItem row (that's PR-1c/1d's capture path).
  */
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { ownPacksOf, packSizeOf } from "../products/pack-history";
 import {
   BadRequestException,
   ConflictException,
@@ -18,6 +19,7 @@ import {
 } from "@nestjs/common";
 import {
   InvoiceStatus,
+  type Prisma,
   OrderStatus,
   RouteRunStatus,
   RouteRunStopStatus,
@@ -39,6 +41,7 @@ import {
   isWholeCents,
   packFromOwnSplit,
   refundableInvoiceOf,
+  refundableLineShare,
   roundMoney,
 } from "@routeflow/pricing";
 import {
@@ -65,6 +68,8 @@ import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
   loadLineCredits,
+  loadOrderPool,
+  orderWideCredits,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
@@ -173,6 +178,37 @@ export function creditOverridesOf(
   }
   return out;
 }
+
+/** What the cap on goods past the sale reads of an invoice (`lastPaidCapOf`). */
+const LAST_SALE_BILL = {
+  taxAmount: true,
+  discount: true,
+  items: {
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      productId: true,
+      boxes: true,
+      unitsPerBox: true,
+      systemKind: true,
+      description: true,
+      qty: true,
+      subtotal: true,
+      taxRate: true,
+      categoryTaxAmount: true,
+      orderItem: {
+        select: {
+          productId: true,
+          createdAt: true,
+          boxes: true,
+          pieces: true,
+          unitsPerBox: true,
+          unitLabel: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.InvoiceSelect;
 
 @Injectable()
 export class InlineReturnsQuoteService {
@@ -287,7 +323,8 @@ export class InlineReturnsQuoteService {
       await billedAtSoldSize(db, rows);
       const lines = rows.map(toHeadroomLine);
       linesOf.set(invoiceId, lines);
-      const credited = await loadLineCredits(db, invoiceId, lines);
+      const own = await loadLineCredits(db, invoiceId, lines);
+      const credited = await orderWideCredits(db, invoiceId, own);
       for (const line of lines) {
         // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
         // A line whose money is used up takes nothing, whatever qty it has left (SA 02:12Z, L-425). No price math here.
@@ -574,6 +611,18 @@ export class InlineReturnsQuoteService {
           rows[0].returnedPieces = (rows[0].returnedPieces ?? 0) + pieces;
       }
 
+    // W-3008: with several lines to choose from, what the save counts as credited on each (`creditedPieces`)
+    for (const orderId of distinctOrderIds) {
+      const mine = matchingSet.filter((l) => l.sourceOrderId === orderId);
+      if (mine.length === new Set(mine.map((l) => l.productId)).size) continue;
+      const pool = await loadOrderPool(db, orderId);
+      for (const l of mine) {
+        const per = pool.lines.find((p) => p.id === l.sourceInvoiceItemId)?.piecesPerQty ?? 1;
+        const pieces = (pool.credited.get(l.sourceInvoiceItemId)?.qty ?? 0) * per;
+        l.creditedPieces = per > 1 ? Math.round(pieces) : pieces; // a part of a box is stored to 3 decimals
+      }
+    }
+
     // F8: each source order's never-billed gap, read once per quote (cached). On a capture no gap is read or taken outside its
     // order's row lock: the capture's own sorted lock holds the expected set; one outside it is locked here first.
     const lockedForGap = opts.lockGapOrders ? new Set(opts.lockGapOrders) : null;
@@ -681,18 +730,18 @@ export class InlineReturnsQuoteService {
       if (!dto.customerId || !productId)
         throw new Error("lastSaleOf needs a customer and a product");
       const excluded = excludeInvoiceIds;
+      const live = {
+        ...(excluded.length > 0 ? { id: { notIn: [...excluded] } } : {}),
+        OR: [
+          { status: ACCRUAL_REVENUE_STATUSES },
+          { status: InvoiceStatus.DRAFT, order: { status: { in: DELIVERED_ORDER_STATUSES } } },
+        ],
+      };
       const sale = (await db.invoiceItem.findFirst({
         where: {
           productId,
           qty: { gt: 0 },
-          invoice: {
-            customerId: dto.customerId,
-            ...(excluded.length > 0 ? { id: { notIn: [...excluded] } } : {}),
-            OR: [
-              { status: ACCRUAL_REVENUE_STATUSES },
-              { status: InvoiceStatus.DRAFT, order: { status: { in: DELIVERED_ORDER_STATUSES } } },
-            ],
-          },
+          invoice: { customerId: dto.customerId, ...live },
         },
         // SA-1244 A2: the INVOICE is chosen (date, created, id), then the pool takes every line of the product on it
         orderBy: [
@@ -704,23 +753,8 @@ export class InlineReturnsQuoteService {
           id: true,
           invoice: {
             select: {
-              taxAmount: true,
-              discount: true,
-              items: {
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: {
-                  id: true,
-                  productId: true,
-                  boxes: true,
-                  unitsPerBox: true,
-                  systemKind: true,
-                  description: true,
-                  qty: true,
-                  subtotal: true,
-                  taxRate: true,
-                  categoryTaxAmount: true,
-                },
-              },
+              ...LAST_SALE_BILL,
+              order: { select: { invoices: { where: live, select: LAST_SALE_BILL } } },
             },
           },
         },
@@ -926,7 +960,15 @@ export class InlineReturnsQuoteService {
       // The pack an unreferenced chunk is priced (and so overridden) against.
       const unreferencedUpb = product?.unitsPerBox ?? null;
       // SA-1244 A2: a sold-before chunk never credits more than the product's pooled price on its newest invoice.
-      const capOf = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
+      const lastPaid = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
+      const noPack = packSizeOf(unreferencedUpb) === 1;
+      const bills = (noPack && lastSale?.invoice?.order?.invoices) || [lastSale?.invoice];
+      const sold = lastSale ? await billsAtSoldSize(db, lastSale, bills, item.productId) : null;
+      const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
+      const capOf = (pieces: number) => {
+        const caps = [lastPaid?.(pieces), soldCap?.(pieces)].filter((c) => c != null);
+        return caps.length > 0 ? Math.min(...caps) : null;
+      };
       const chunks: PricedChunk[] = allocated.map((chunk) => {
         const priced = chunk.line
           ? priceMatchedChunk(chunk.line, chunk.pieces, customer.isTaxExempt)
@@ -936,7 +978,7 @@ export class InlineReturnsQuoteService {
               {
                 unitPrice: unreferencedPrice,
                 source: unreferencedSource,
-                capSubtotal: capOf ? capOf(chunk.pieces) : null,
+                capSubtotal: capOf(chunk.pieces),
                 unitsPerBox: unreferencedUpb,
               },
               fallbackTaxRate,
@@ -1406,4 +1448,36 @@ export class InlineReturnsQuoteService {
       };
     }
   }
+}
+
+/**
+ * W-3008: the last sale's bills as one, each row at the size it was sold in and net of its own bill's discount; null when no
+ * row was sold by the pack or none has a size of its own. With a pack today it is the newest invoice alone: 2 boxes of 24 for
+ * 72.00, billed at a pack of 12, are 48 pieces at 1.50, not 24 at 3.00. With none it is the whole order: 4 packs of 24 and 2
+ * singles for 30.00 are 98 pieces, not 6 or the singles' bill alone. A second cap: it only lowers the first.
+ */
+async function billsAtSoldSize(
+  db: any,
+  sale: LastSale,
+  bills: ReadonlyArray<LastSale["invoice"] | undefined>,
+  productId: string,
+): Promise<LastSale | null> {
+  const items = bills.flatMap((bill) =>
+    (bill?.items ?? [])
+      .filter((it) => it.productId === productId)
+      .map((it) => {
+        const whole = { lineId: it.id ?? "", returnedQty: Number(it.qty) };
+        const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
+        const invoice = refundableInvoiceOf(bill!);
+        return { ...it, subtotal: refundableLineShare({ invoice, ...whole, prior }).net };
+      }),
+  );
+  const mine = items.filter((it) => it.boxes == null && it.orderItem);
+  const own = await ownPacksOf(
+    db,
+    mine.map((it) => it.orderItem!),
+  );
+  for (const it of mine) it.unitsPerBox = own.get(it.orderItem!) ?? it.unitsPerBox;
+  if (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)) return null;
+  return { id: sale.id, invoice: { ...sale.invoice, discount: 0, items } };
 }

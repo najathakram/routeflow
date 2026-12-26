@@ -886,7 +886,7 @@ export default function ReturnDetailPage() {
 
       {/* Modals */}
       <ResolveReturnModal
-        isOpen={isRefundOpen}
+        isOpen={isRefundOpen && status !== "REFUNDED" && status !== "CANCELLED"}
         onClose={() => setIsRefundOpen(false)}
         onConfirm={handleResolveReturn}
         isPending={processRefund.isPending}

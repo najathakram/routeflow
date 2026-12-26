@@ -7,7 +7,7 @@ import {
 } from "./credit-note-error-copy";
 import { orderErrorText } from "./order-error-text";
 
-const CAP_REFUSAL = /^Return qty exceeds what is left on this line: /;
+const CAP_REFUSAL = /^Return qty (exceeds what is left on this line: |\(.+\) exceeds remaining )/;
 const RETRY = "Please try again.";
 
 /**
@@ -45,7 +45,8 @@ export function resolveReturnErrorText(err: unknown): string {
   const coded = refundErrorMessage(err);
   if (coded) return coded;
   if (outcomeUnknown(err)) return UNCONFIRMED_COPY;
-  return `${orderErrorText(err)} Nothing was refunded. The return stays received, and goods already back in stock stay there.`;
+  const said = orderErrorText(err);
+  return `${said}${/[.!?]$/.test(said) ? "" : "."} Nothing was refunded. The return stays received, and goods already back in stock stay there.`;
 }
 
 /** A refusal the form explains itself, so the global mutation toast stands down and does not cover the sentence. */
