@@ -9,6 +9,9 @@ import type { LineItemState } from "./edit-body";
  * row. No price math here: the price is the picked option's (tier and customer layer), and a typed price wins.
  */
 
+// A new line's price type comes from the picker alone, never the stored-only "PROMO".
+type UnitItem = LineItemState & InvoiceUnitFields;
+
 /** The unit fields a pick on a NEW line starts from. A scan of a distinct code keeps the level it scanned. */
 export function pickedUnitFields(product: any, scanQty?: number): Partial<LineItemState> {
   return {
@@ -43,13 +46,7 @@ export function withChosenUnit(
   refresh: boolean,
   tier: number,
 ): LineItemState {
-  const [next] = chooseUnit<LineItemState & InvoiceUnitFields>(
-    [item],
-    item.key,
-    option,
-    refresh,
-    () => tier,
-  );
+  const [next] = chooseUnit<UnitItem>([item as UnitItem], item.key, option, refresh, () => tier);
   return { ...next!, offeredPrice: next!.unitPrice, startedFrom: undefined };
 }
 
@@ -67,7 +64,7 @@ export function NewLineUnit({
   const enabled = useUnitsEnabled();
   return (
     <LineUnitControl
-      item={item}
+      item={item as UnitItem}
       enabled={enabled}
       tier={tier}
       layer={layer}
