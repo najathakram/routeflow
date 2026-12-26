@@ -55,6 +55,7 @@ const RETURN_LABEL: Record<TodaysSaleRow["returned"]["state"], string | null> = 
   PARTLY: "Partly returned",
   FULL: "Returned",
   PENDING: "Return pending",
+  NO_CREDIT: "Returned, no credit",
 };
 const TAP = "min-h-11 inline-flex items-center justify-center rounded border px-3 text-sm";
 const BADGE = "rounded bg-navy/10 px-2 py-0.5 text-xs font-semibold";

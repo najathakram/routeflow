@@ -1079,3 +1079,9 @@ describe("CounterTodaysSales: a sale left To collect (SA-1026 A-G8)", () => {
     expect(screen.queryByTestId("to-collect-chip")).toBeNull();
   });
 });
+
+it("W-3157: a return that owes nothing reads 'Returned, no credit'", async () => {
+  serve({ 1: page1([row({ returned: { amount: 0, state: "NO_CREDIT", returns: [] } })]) });
+  await open();
+  expect(await screen.findByText("Returned, no credit")).toBeInTheDocument();
+});

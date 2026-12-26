@@ -346,6 +346,36 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(screen.queryByText(/was returned to the customer/)).not.toBeInTheDocument();
   });
 
+  it("W-3157: a counter sale at 0.00 closes without a 'Refund by'", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "RECEIVED",
+      refundEstimate: 0,
+      order: { counterSale: true },
+      customer: { isWalkIn: true },
+      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: true }],
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
+    expect(await screen.findByText("Nothing to pay back.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Refund by")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Resolve Return" }).pop()).toBeEnabled();
+  });
+
+  it("W-3157: a 0.00 close with no memo reads 'No credit' as its method", () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "REFUNDED",
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: 0,
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(screen.getByText("No credit")).toBeInTheDocument();
+  });
+
   it("W-3157: at 0.00 with nothing restocked the dialog claims no stock", async () => {
     mockReturn = {
       ...baseReturn,
@@ -371,7 +401,7 @@ describe("ReturnDetailPage (#2406)", () => {
     renderWithProviders(<ReturnDetailPage />);
     expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
     expect(screen.queryByText(/paid back|Refunded \(cash/)).not.toBeInTheDocument();
-    expect(screen.getByText("No money moved")).toBeInTheDocument();
+    expect(screen.getByText("No credit")).toBeInTheDocument();
   });
 });
 

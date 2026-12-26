@@ -5,13 +5,16 @@ import { CounterReturnAction } from "./CounterReturnAction";
 /** W-2861: the counter's own line says what the dialog says: what came off invoices, then the rest. */
 jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => true }));
 jest.mock("@/lib/api/orders", () => ({
-  useOrder: () => ({ data: { id: "o1", customerId: "c1", customer: { businessName: "Jo" } } }),
+  useOrder: () => ({
+    data: { id: "o1", customerId: "c1", customer: { businessName: "Jo", isWalkIn: mockWalkIn } },
+  }),
 }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useOptionalAuth: () => ({ user: { role: "OPERATOR" } }),
 }));
 let mockUsed = 20;
+let mockWalkIn = false;
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
   useCreditNote: () => ({
@@ -42,4 +45,11 @@ it("W-3157: a return that credits nothing says so", () => {
   renderWithProviders(<CounterReturnAction orderId="o1" />);
   act(() => recorded({ creditNoteId: null }, { resolution: "STORE_CREDIT", amount: 0 }));
   expect(screen.getByRole("status")).toHaveTextContent("Return recorded. No credit memo is made.");
+});
+
+it("W-3157: a walk-in's 0.00 return says there is nothing to pay back", () => {
+  mockWalkIn = true;
+  renderWithProviders(<CounterReturnAction orderId="o1" />);
+  act(() => recorded({ creditNoteId: null }, { resolution: "STORE_CREDIT", amount: 0 }));
+  expect(screen.getByRole("status")).toHaveTextContent("Return recorded. Nothing to pay back.");
 });

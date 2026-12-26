@@ -162,6 +162,12 @@ export function creditOutcomeLine(
 }
 /** W-712: the confirm button names the action and the amount. */
 export const NO_CREDIT_MEMO = "No credit memo is made.";
+export const NOTHING_TO_PAY_BACK = "Nothing to pay back.";
+export const RECORD_NO_CREDIT = "Record the return, no credit";
+/** W-3157: the server's rule for a return of never-billed pieces only: saved at 0.00, nothing to give or pay back. */
+export const isNothingBilled = (
+  q: { total: number; chunks?: Array<{ neverBilled?: boolean }> } | null | undefined,
+) => !!q && !(q.total > 0.001) && !!q.chunks?.some((c) => c.neverBilled);
 export function takeBackCreditLabel(amount: string): string {
   return `Take back items and give ${amount} store credit`;
 }

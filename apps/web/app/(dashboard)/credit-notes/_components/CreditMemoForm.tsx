@@ -5,6 +5,7 @@
 // Pick the customer, then the products, then Save. Products reuses InlineReturnSection on the memo quote route
 // (POST /credit-memos/quote) and saves with POST /credit-memos; "Just an amount" is today's credit note form
 // (CreditAmountPane, POST /credit-notes). No money is worked out here: every figure shown is the server's, formatted.
+import { isNothingBilled, RECORD_NO_CREDIT } from "../../returns/_components/refund-copy";
 import { invoiceLineLabel } from "@/lib/product-display";
 import * as React from "react";
 import { Search, X } from "lucide-react";
@@ -451,7 +452,11 @@ export function CreditMemoForm({
           Cancel
         </Button>
         <Button disabled={blocked} onClick={give}>
-          {current && quote ? `Give ${fmt(quote.total)} credit` : "Give credit"}
+          {!(current && quote)
+            ? "Give credit"
+            : isNothingBilled(quote)
+              ? RECORD_NO_CREDIT
+              : `Give ${fmt(quote.total)} credit`}
         </Button>
       </>
     ) : undefined;

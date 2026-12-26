@@ -428,7 +428,9 @@ describe("W-3157: pieces that were never billed", () => {
         "These 34 pieces were never billed, so there's nothing to credit. To give money anyway, use Just an amount.",
       ),
     ).toBeTruthy();
-    fireEvent.click(giveButton());
+    expect(screen.getByText("No credit memo is made.")).toBeTruthy();
+    expect(screen.queryByText(/is given as store credit/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Record the return, no credit" }));
     act(() =>
       mockCreateMutate.mock.calls[0][1].onSuccess({
         id: "ret-1",

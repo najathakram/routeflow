@@ -55,7 +55,12 @@ import {
 } from "@routeflow/returns";
 import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
-import { creditOutcomeLine, type CreditContext } from "./refund-copy";
+import {
+  creditOutcomeLine,
+  isNothingBilled,
+  NO_CREDIT_MEMO,
+  type CreditContext,
+} from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 
@@ -683,7 +688,9 @@ export function InlineReturnSection({
                 {current && quoteNote !== null && !refusal && (
                   <p className="mt-2 text-xs text-navy/70">
                     {quoteNote ??
-                      creditOutcomeLine(money(detailQuote.total), creditContext, customerName)}
+                      (isNothingBilled(detailQuote)
+                        ? NO_CREDIT_MEMO
+                        : creditOutcomeLine(money(detailQuote.total), creditContext, customerName))}
                   </p>
                 )}
               </>

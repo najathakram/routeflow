@@ -50,14 +50,18 @@ export function RefundSlipView({
         ))}
       </ul>
       <dl className="space-y-1">
-        <div
-          className="flex justify-between text-base font-semibold"
-          data-testid="refund-slip-total"
-        >
-          <dt>Total refunded</dt>
-          <dd className="tabular-nums">{money(m.total)}</dd>
-        </div>
-        {m.payout.kind !== "NONE" ? (
+        {m.payout.kind !== "NOTHING" && (
+          <div
+            className="flex justify-between text-base font-semibold"
+            data-testid="refund-slip-total"
+          >
+            <dt>Total refunded</dt>
+            <dd className="tabular-nums">{money(m.total)}</dd>
+          </div>
+        )}
+        {m.payout.kind === "NOTHING" ? (
+          <p data-testid="refund-slip-payout">{m.payout.label}</p>
+        ) : m.payout.kind !== "NONE" ? (
           <div className="flex justify-between" data-testid="refund-slip-payout">
             <dt>{m.payout.label}</dt>
             <dd className="tabular-nums">{money(m.payout.amount)}</dd>

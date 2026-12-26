@@ -21,6 +21,8 @@ import { useAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
 import type { InlineRefundTender } from "@routeflow/types";
 import { undoAmendedPeriodNote } from "@routeflow/types";
+import { isNothingOwedReturn } from "@routeflow/pricing";
+import { NOTHING_TO_PAY_BACK } from "../_components/refund-copy";
 import { refundSuccessToast } from "@/lib/refund-toast";
 import { TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
@@ -171,7 +173,7 @@ function ResolveReturnModal({
               onConfirm(method, method === "EXTERNAL_REFUND" && tender ? tender : undefined)
             }
             loading={isPending}
-            disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender}
+            disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender && !noCredit}
           >
             Resolve Return
           </Button>
@@ -218,12 +220,12 @@ function ResolveReturnModal({
             </span>
             <span className="block text-xs text-navy/70">
               {noCredit
-                ? "No money moves."
+                ? NOTHING_TO_PAY_BACK
                 : `Records that ${amountLabel} was returned to the customer. Nothing is minted.`}
             </span>
           </span>
         </label>
-        {method === "EXTERNAL_REFUND" && (
+        {method === "EXTERNAL_REFUND" && !noCredit && (
           <Select
             label="Refund by"
             value={tender}
@@ -852,8 +854,8 @@ export default function ReturnDetailPage() {
                 <div className="flex justify-between">
                   <dt className="text-navy/70">Method</dt>
                   <dd className="font-medium text-navy">
-                    {noMoneyRefund
-                      ? "No money moved"
+                    {isNothingOwedReturn(ret)
+                      ? "No credit"
                       : ret.refundMethod
                         ? REFUND_METHOD_LABELS[ret.refundMethod]
                         : "—"}

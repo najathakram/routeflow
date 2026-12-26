@@ -67,6 +67,9 @@ import {
   takeBackCreditLabel,
   takeBackRefundLabel,
   NO_CREDIT_MEMO,
+  NOTHING_TO_PAY_BACK,
+  RECORD_NO_CREDIT,
+  isNothingBilled,
   tenderFromPaidMethods,
   TERMINAL_REFUND_ERRORS,
   type CreditContext,
@@ -270,15 +273,14 @@ export function RecordInlineReturnDialog({
   // F4: a sale paid with store credit goes back as store credit: show the refund as unavailable, not hidden.
   const paidWithCredit =
     allowRefund && !quoted?.canRefund && !!quoted?.paidWithStoreCredit && !quoted?.customerIsWalkIn;
-  const showChoice = allowRefund && (!!quoted?.canRefund || paidWithCredit);
-  const walkIn = showChoice && !!quoted?.canRefund && !!quoted?.customerIsWalkIn;
+  // a saved pending refund is still owed, whatever the quote said before the press
+  const showChoice = allowRefund && (!!saved || !!quoted?.canRefund || paidWithCredit);
+  const walkIn = showChoice && (!!saved || !!quoted?.canRefund) && !!quoted?.customerIsWalkIn;
   const effResolution: InlineReturnResolution =
     !showChoice || paidWithCredit ? "STORE_CREDIT" : walkIn ? "REFUND" : resolution;
   // SA-959: a walk-in return is never a credit note (the shared walk-in row cannot hold one). A walk-in that cannot be
   // refunded here (not fully paid, a role, a host with no refund) is told so and offered no take-back.
-  // W-3157: the server's rule for a return of never-billed pieces only: saved at 0.00, nothing to give or pay back.
-  const nothingBilled =
-    !!quoted && !(quoted.total > 0.001) && !!quoted.chunks?.some((c) => c.neverBilled);
+  const nothingBilled = !saved && isNothingBilled(quoted);
   const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn && !nothingBilled;
   // Which order the credit lands on decides how far the note can go: only the settled counter sale is "the next order".
   const creditContext: CreditContext = sourceOrderId ? "nextOrder" : "account";
@@ -452,7 +454,7 @@ export function RecordInlineReturnDialog({
       },
       {
         onSuccess: (data) => {
-          if (showChoice && !nothingBilled && effResolution === "REFUND") {
+          if (data.refundPending ?? (showChoice && !nothingBilled && effResolution === "REFUND")) {
             setSaved(data);
             doRefund(data);
             return;
@@ -549,7 +551,9 @@ export function RecordInlineReturnDialog({
         // offered); with the Store credit / Refund choice it sits with the radio and follows it (mm-ux 93.8%).
         quoteNote={
           nothingBilled
-            ? NO_CREDIT_MEMO
+            ? quoted?.customerIsWalkIn
+              ? NOTHING_TO_PAY_BACK
+              : NO_CREDIT_MEMO
             : walkInNoRefund
               ? null
               : walkIn
@@ -657,7 +661,7 @@ export function RecordInlineReturnDialog({
                 {refunding
                   ? "Refunding…"
                   : nothingBilled
-                    ? "Record the return, no credit"
+                    ? RECORD_NO_CREDIT
                     : showChoice && effResolution === "REFUND"
                       ? takeBackRefundLabel(money(shownAmount))
                       : takeBackCreditLabel(money(shownAmount))}
@@ -725,7 +729,9 @@ export function RecordInlineReturnDialog({
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
                 : !outcome.amount
-                  ? NO_CREDIT_MEMO
+                  ? quoted?.customerIsWalkIn
+                    ? NOTHING_TO_PAY_BACK
+                    : NO_CREDIT_MEMO
                   : memoLoading
                     ? null
                     : creditResultLine(money(outcome.amount ?? 0), savedMemo)}

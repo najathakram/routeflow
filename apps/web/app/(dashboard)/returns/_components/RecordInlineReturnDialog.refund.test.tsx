@@ -1400,19 +1400,29 @@ describe("W-3157: a return of never-billed pieces only", () => {
     });
 
   it.each([
-    ["a customer", false, undefined],
-    ["a walk-in", true, "REFUND"],
-  ])("%s: records it with no credit and hands back no money", async (_who, walkIn, sent) => {
+    ["a customer", false, undefined, "No credit memo is made."],
+    ["a walk-in", true, "REFUND", "Nothing to pay back."],
+  ])("%s: records it with no credit and hands back no money", async (_who, walkIn, sent, line) => {
     await openAndAsk();
     act(() => lastCall(quoteMutate)[1].onSuccess(nothing(walkIn)));
     const button = await screen.findByRole("button", { name: "Record the return, no credit" });
-    expect(screen.getByText("No credit memo is made.")).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     fireEvent.click(button);
     expect(lastCall(captureMutate)[0].resolution).toBe(sent);
     captureOk({ ...RECORD, status: "RECEIVED", refundAmount: 0 });
     expect(refundReturn).not.toHaveBeenCalled();
-    expect(screen.getByText("No credit memo is made.")).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
     expect(screen.queryByText(/\$0\.00 store credit/)).not.toBeInTheDocument();
+  });
+
+  it("billed between the quote and the press: the saved pending refund is still paid", async () => {
+    refundReturn.mockReturnValue(new Promise(() => {}));
+    await openAndAsk();
+    act(() => lastCall(quoteMutate)[1].onSuccess(nothing(true)));
+    fireEvent.click(await screen.findByRole("button", { name: "Record the return, no credit" }));
+    captureOk({ ...RECORD, status: "RECEIVED", refundAmount: null, refundPending: true });
+    expect(refundReturn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Nothing to pay back.")).not.toBeInTheDocument();
   });
 });
