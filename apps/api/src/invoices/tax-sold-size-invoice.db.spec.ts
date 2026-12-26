@@ -674,6 +674,43 @@ describeDb("W-3068: the invoice doors", () => {
     },
   );
 
+  it.each([undefined, "credit-memo", "driver"] as const)(
+    "4 taxed packs of 12, now 24, billed after: all back, one more is 0.00, no question (%s)",
+    async (door) => {
+      const w = await worlds.world({ from: 12, to: 24, price: 36, reading: "piece" });
+      await w.generate(4);
+      await w.repack();
+      await w.deliver();
+      await w.send();
+      const pcs = (pieces: number) => ({ boxes: 0, pieces });
+      expect(await w.takeBack(pcs(48), door)).toEqual({ credit: 148.8, shelf: 48 });
+      expect(await w.takeBack(pcs(1), door)).toEqual({ credit: 0, shelf: 1 }); // asked for a reason
+    },
+  );
+
+  // the added packs are a line of boxes; the singles' row stores no pack, as one billed before the change does
+  it.each([[[98]], [[1, 97]]])(
+    "4 singles, then 2 packs of 24 added at the door, the pack cleared, %j back: the bill, no question",
+    async (parts) => {
+      const w = await worlds.world({ ...A, reading: "piece" });
+      const where = { tenantId: w.tenantId };
+      await w.p.product.updateMany({ where, data: { trackedCategoryId: null } });
+      await w.generate(4);
+      await w.repack();
+      await w.atDoor("ADD_ITEM", 2);
+      await w.p.routeRunStop.updateMany({ where, data: { status: "COMPLETED" } });
+      await w.deliver();
+      await w.setPack(null, "piece");
+      await w.p.invoiceItem.updateMany({
+        where: { ...where, boxes: null },
+        data: { unitsPerBox: null },
+      });
+      let back = 0;
+      for (const pieces of parts) back += (await w.takeBack({ boxes: 0, pieces })).credit;
+      expect(back).toBeCloseTo(Number((await w.invoice()).total), 2);
+    },
+  );
+
   describe("4 packs of 24 on two invoices, all back, then one more", () => {
     const pcs = (pieces: number) => ({ boxes: 0, pieces });
     type State = "VOID" | "WRITTEN_OFF" | null;
@@ -711,6 +748,31 @@ describeDb("W-3068: the invoice doors", () => {
         for (const door of [undefined, "credit-memo", "driver"] as const) {
           const w = await allBack(...sale, null);
           expect(await w.takeBack(pcs(24), door)).toEqual({ credit: 0, shelf: 24 }); // asked for a reason
+        }
+      },
+    );
+
+    it.each([
+      ["VOID", [2, 2]],
+      ["WRITTEN_OFF", [2, 2]],
+      ["VOID", [2, 1, 1]],
+    ] as const)(
+      "Create Return, the older bill %s, billed %j: packs 3 and 4 back at 0.00, on the shelf",
+      async (status, parts) => {
+        for (const role of ["TENANT_ADMIN", "DRIVER"]) {
+          const w = await worlds.world(B);
+          await w.generate(4);
+          for (const qty of parts) await w.billPart(qty);
+          await w.deliver();
+          await w.setPack(null, "piece");
+          const where = { tenantId: w.tenantId };
+          await w.p.invoice.updateMany({ where, data: { status: "SENT" } });
+          await w.p.invoice.update({ where: { id: (await w.invoice()).id }, data: { status } });
+          for (let i = 0; i < 4; i++) await w.goodsBack(role);
+          expect(await w.refunds()).toEqual([38.4, 38.4, 0, 0]); // the last two were refused
+          expect(await w.p.product.findUnique({ where: { id: w.product.id } })).toMatchObject({
+            currentStock: w.product.currentStock,
+          });
         }
       },
     );

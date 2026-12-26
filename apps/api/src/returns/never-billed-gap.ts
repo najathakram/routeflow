@@ -15,6 +15,7 @@
  */
 import { ReturnStatus } from "@prisma/client";
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
+import { packHistoryOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -36,6 +37,7 @@ import {
   noLiveLineProducts,
   packCleared,
   packEmptied,
+  packGone,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
 import {
@@ -189,6 +191,8 @@ const GAP_ORDER_SELECT = {
           boxes: true,
           unitsPerBox: true,
           pieces: true,
+          updatedAt: true,
+          categoryTaxType: true,
           product: { select: { unitsPerBox: true } },
         },
       },
@@ -273,11 +277,23 @@ export async function readNeverBilledGap(
     if (own && "size" in own) it.unitsPerBox = own.size;
   }
   const billedRows = [...live, ...dead];
-  // a stored 1 is a taxed line's own size, written after the change: master wrote today's pack there
+  // a taxed row stores its line's own size: master wrote the pack of that day there
+  const resized = live.filter((it) => {
+    const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
+    const taxed = it.unitsPerBox === 1 || (it.unitsPerBox != null && it.categoryTaxType != null);
+    return taxed && own != null && "size" in own;
+  });
+  const history = await packHistoryOf(
+    tx,
+    resized.map((it) => it.productId),
+  );
+  const packThen = (it: any) => {
+    const changes = resized.includes(it) ? (history.get(it.productId) ?? []) : [];
+    const last = changes.filter((c) => c.at <= it.updatedAt).pop();
+    return Math.max(it.unitsPerBox, last?.to ?? 1);
+  };
   const stored = live.map((it) =>
-    it.unitsPerBox == null
-      ? null
-      : piecesOfRow(it.unitsPerBox === 1 ? { ...it, unitsPerBox: null } : it),
+    it.unitsPerBox == null ? null : piecesOfRow({ ...it, unitsPerBox: packThen(it) }),
   );
   await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
@@ -366,6 +382,7 @@ export async function readNeverBilledGap(
         boxes: it.boxes,
         qty: Number(it.qty),
         piecesQty: Number(it.qty) * piecesPerQtyOf(it),
+        units: it.boxes == null ? Number(it.qty) : it.boxes + Number(it.pieces ?? 0),
       }));
     const billedBack = mine.reduce(
       (n, c) =>
@@ -381,7 +398,9 @@ export async function readNeverBilledGap(
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
     const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
-    if (emptied(id)) past(id, booked - rows.reduce((n, r) => n + r.qty, 0));
+    // singles beside a line of boxes too
+    if (packGone(packBases, id) && live.some((it) => it.productId === id))
+      past(id, booked - rows.reduce((n, r) => n + r.units, 0));
   }
   return gap;
 }
