@@ -25,7 +25,8 @@ import { LockedPage } from "@/app/(dashboard)/_components/gates/PlanGates";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { DecimalInput } from "@/components/MoneyInput";
-import { fmt, fmtCalendarDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { useTodayField } from "@/lib/tenant-timezone";
 import { useCustomers, type Customer } from "@/lib/api/customers";
 import {
   useSalesAgent,
@@ -35,7 +36,6 @@ import {
   useAddAgentRate,
   useRemoveAgentRate,
   useAddCustomerRate,
-  useCloseAssignment,
   useAgentAccruals,
   useRecomputeAgent,
   pctLabel,
@@ -45,6 +45,7 @@ import {
   type CommissionAccrualStatus,
 } from "@/lib/api/sales-agents";
 import { AssignCustomersModal } from "../_components/AssignCustomersModal";
+import { useEndAssignment } from "../_components/useEndAssignment";
 
 // ─── Status display ─────────────────────────────────────────────────────────
 
@@ -491,9 +492,8 @@ function RatesCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperator:
   const removeRate = useRemoveAgentRate();
   const [showAdd, setShowAdd] = React.useState(false);
   const [ratePct, setRatePct] = React.useState<number | null>(null);
-  const [effectiveFrom, setEffectiveFrom] = React.useState(todayIso());
+  const [effectiveFrom, setEffectiveFrom, todayStr] = useTodayField();
 
-  const todayStr = todayIso();
   // rates[] arrives newest-first; the first row at or before today is "current"
   // even though future-dated rows may sort above it.
   const currentId = agent.rates.find((r) => r.effectiveFrom.slice(0, 10) <= todayStr)?.id;
@@ -512,7 +512,7 @@ function RatesCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperator:
           });
           setShowAdd(false);
           setRatePct(null);
-          setEffectiveFrom(todayIso());
+          setEffectiveFrom(todayStr);
         },
       },
     );
@@ -660,7 +660,7 @@ function AddCustomerRateForm({
   const [customerId, setCustomerId] = React.useState("");
   const [customerName, setCustomerName] = React.useState("");
   const [ratePct, setRatePct] = React.useState<number | null>(null);
-  const [effectiveFrom, setEffectiveFrom] = React.useState(todayIso());
+  const [effectiveFrom, setEffectiveFrom] = useTodayField();
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 300);
@@ -779,27 +779,8 @@ function AddCustomerRateForm({
 // ─── Customers card ──────────────────────────────────────────────────────────
 
 function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperator: boolean }) {
-  const { toast } = useToast();
-  const closeAssignment = useCloseAssignment();
   const [assignOpen, setAssignOpen] = React.useState(false);
-
-  const handleEnd = (customerId: string, businessName: string) => {
-    if (!confirm(`End ${businessName}'s assignment to this agent?`)) return;
-    closeAssignment.mutate(
-      { customerId },
-      {
-        onSuccess: (data) => {
-          toast({
-            title: "Assignment ended",
-            description: data.recompute
-              ? `Recomputed ${data.recompute.invoicesSynced} ${data.recompute.invoicesSynced === 1 ? "invoice" : "invoices"}`
-              : undefined,
-            variant: "success",
-          });
-        },
-      },
-    );
-  };
+  const endAssignment = useEndAssignment("Assignment ended");
 
   return (
     <Card title="Customers">
@@ -823,8 +804,15 @@ function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOpera
                   <Button
                     size="sm"
                     variant="ghost"
-                    loading={closeAssignment.isPending}
-                    onClick={() => handleEnd(a.customer!.id, a.customer!.businessName)}
+                    loading={endAssignment.isPending}
+                    onClick={() =>
+                      endAssignment.ask({
+                        customerId: a.customer!.id,
+                        agentName: agent.name,
+                        row: a,
+                        question: `End ${a.customer!.businessName}'s assignment to this agent?`,
+                      })
+                    }
                   >
                     End
                   </Button>
@@ -841,6 +829,7 @@ function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOpera
         )}
       </div>
 
+      {endAssignment.dialog}
       <AssignCustomersModal
         agentId={agent.id}
         isOpen={assignOpen}

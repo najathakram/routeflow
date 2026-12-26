@@ -24,18 +24,20 @@ function getPresets(): DatePreset[] {
   const y = now.getFullYear();
   const m = now.getMonth();
 
-  const fmt = (d: Date) => d.toISOString().split("T")[0];
+  // a calendar day has no zone: built in UTC, so no computer east of it reads the day before (W-3064)
+  const day = (year: number, month: number, d: number) =>
+    new Date(Date.UTC(year, month, d)).toISOString().split("T")[0];
 
   return [
-    { label: "This Month", from: fmt(new Date(y, m, 1)), to: fmt(new Date(y, m + 1, 0)) },
-    { label: "Last Month", from: fmt(new Date(y, m - 1, 1)), to: fmt(new Date(y, m, 0)) },
+    { label: "This Month", from: day(y, m, 1), to: day(y, m + 1, 0) },
+    { label: "Last Month", from: day(y, m - 1, 1), to: day(y, m, 0) },
     {
       label: "This quarter",
-      from: fmt(new Date(y, Math.floor(m / 3) * 3, 1)),
-      to: fmt(new Date(y, Math.floor(m / 3) * 3 + 3, 0)),
+      from: day(y, Math.floor(m / 3) * 3, 1),
+      to: day(y, Math.floor(m / 3) * 3 + 3, 0),
     },
-    { label: "This Year", from: fmt(new Date(y, 0, 1)), to: fmt(new Date(y, 11, 31)) },
-    { label: "Last Year", from: fmt(new Date(y - 1, 0, 1)), to: fmt(new Date(y - 1, 11, 31)) },
+    { label: "This Year", from: day(y, 0, 1), to: day(y, 11, 31) },
+    { label: "Last Year", from: day(y - 1, 0, 1), to: day(y - 1, 11, 31) },
   ];
 }
 

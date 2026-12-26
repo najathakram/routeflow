@@ -30,6 +30,7 @@ import {
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { CreateEstimateModal } from "../EstimateFormModal";
 import { SendEstimateDialog } from "./_components/SendEstimateDialog";
+import { useIsoDate } from "@/lib/day-label";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -156,6 +157,7 @@ export default function EstimateDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
+  const isoDate = useIsoDate();
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
@@ -499,7 +501,7 @@ export default function EstimateDetailPage() {
                 </p>
                 <p className="text-sm text-navy/70">
                   <span className="font-medium text-navy">Issue date:</span>{" "}
-                  {fmtCalendarDate(estimate.issueDate ?? estimate.createdAt)}
+                  {isoDate(estimate.issueDate ?? estimate.createdAt)}
                 </p>
                 <p className="text-sm text-navy/70">
                   <span className="font-medium text-navy">Valid until:</span>{" "}
@@ -614,9 +616,7 @@ export default function EstimateDetailPage() {
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <dt className="text-navy/70">Issue date</dt>
-                <dd className="text-navy">
-                  {fmtCalendarDate(estimate.issueDate ?? estimate.createdAt)}
-                </dd>
+                <dd className="text-navy">{isoDate(estimate.issueDate ?? estimate.createdAt)}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-navy/70">Valid until</dt>
