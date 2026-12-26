@@ -536,6 +536,8 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await tap(user, "Make the other 2 $1,199.50");
     expect(screen.getByText("You set 2 Cola flavors to $1,199.50.")).toBeInTheDocument();
     const undo = screen.getByRole("button", { name: "Undo: back to $1,250.00" });
+    // the first press's own cursor move (30 ms) is over
+    await waitFor(() => expect(scanBox()).toHaveFocus());
     clock += 700;
     act(() => undo.focus());
     await user.keyboard("{Enter}");
