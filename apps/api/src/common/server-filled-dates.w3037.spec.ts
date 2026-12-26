@@ -89,11 +89,11 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
       return { run, stored, vendorBills };
     }
 
-    it("a row with no date gets the business's today; its supplier bill keeps the moment", async () => {
+    it("a row with no date gets the business's today; so does its supplier bill (W-3087)", async () => {
       const { run, stored, vendorBills } = await setup();
       await run("Expense Category,Total\nInventory Purchase,10.00\n");
       expect(stored[0].date).toEqual(stamp(day));
-      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(now);
+      expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stamp(day).toISOString());
     });
 
     it("a date in the file stays", async () => {
