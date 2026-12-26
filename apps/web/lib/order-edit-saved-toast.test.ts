@@ -204,3 +204,26 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     });
   });
 });
+
+const INVOICE_NOT_UPDATED = "Saved. The invoice was not updated. Open the invoice.";
+it("W-2938: a moved draft is named beside one that was not updated", () => {
+  const toast = orderEditSavedToast(
+    "Saved",
+    {
+      invoiceOutOfStep: { invoiceId: "inv-9", reason: "RESYNC_BAILED" },
+      invoicesRestated: [
+        {
+          invoiceId: "inv-1",
+          invoiceNumber: "INV-1",
+          fromStatus: "DRAFT",
+          toStatus: "DRAFT",
+          totalBefore: 125,
+          totalAfter: 136,
+        },
+      ],
+    },
+    { push: () => {} },
+  );
+  expect(toast.title).toBe(INVOICE_NOT_UPDATED);
+  expect(toast.description).toBe("INV-1 changed from $125.00 to $136.00.");
+});

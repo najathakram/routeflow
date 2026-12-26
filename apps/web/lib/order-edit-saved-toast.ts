@@ -28,6 +28,8 @@ export function orderEditSavedToast(
   const out = saved?.invoiceOutOfStep;
   const moved = creditMovedWords(saved?.invoicesRestated ?? []);
   const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
+  const line = (r: NonNullable<typeof restated>[number]) =>
+    `${r.invoiceNumber ?? "The invoice"} changed from ${formatMoney(r.totalBefore)} to ${formatMoney(r.totalAfter)}.`;
   if (!out && restated && restated.length > 0) {
     const sent = restated.filter((r) => r.fromStatus !== "DRAFT");
     const first = sent[0] ?? restated[0];
@@ -36,10 +38,7 @@ export function orderEditSavedToast(
       title: sent.length ? INVOICE_RESTATED_TITLE : DRAFT_FOLLOWS_TITLE,
       description: [
         ...(sent.length > 1 ? [`${sent.length} sent invoices changed.`] : []),
-        ...named.map(
-          (r) =>
-            `${r.invoiceNumber ?? "The invoice"} changed from ${formatMoney(r.totalBefore)} to ${formatMoney(r.totalAfter)}.`,
-        ),
+        ...named.map(line),
         ...(moved ? [moved] : []),
       ].join(" "),
       variant: "warning" as const,
@@ -56,6 +55,8 @@ export function orderEditSavedToast(
   const href = isDraft ? invoiceUpdateFromOrderHref(out.invoiceId) : `/invoices/${out.invoiceId}`;
   return {
     title: INVOICE_NOT_UPDATED_TITLE,
+    // W-2938: one draft can move while another stays; the moved ones are still named
+    ...(restated?.length ? { description: restated.map(line).join(" ") } : {}),
     variant: "warning" as const,
     duration: 15000, // it asks for a next step, so it stays longer than a success
     action: { label: "Open invoice", onClick: () => router.push(href) },

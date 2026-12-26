@@ -2207,39 +2207,49 @@ describeDb(
         },
         120_000,
       );
-      t("T13 Update invoice and save on invoice 2 after the cut on invoice 1", async () => {
-        const s = await three();
-        await cutA(s);
-        const invoiceId = (await ids(s))[1];
-        const ask = async (more: object) => {
-          const dto = {
-            replaceAll: false,
-            ackSentRevert: true,
-            items: [{ id: s.rows[1].id, qty: 6, correctDelivered: true }],
-            invoiceUpdate: { invoiceId, choices: {}, ...more },
+      // refused on master too, in the same words: W-3255
+      t(
+        "T13 Update invoice and save on invoice 2 after the cut on invoice 1 is refused (W-3255)",
+        async () => {
+          const s = await three();
+          await cutA(s);
+          const invoiceId = (await ids(s))[1];
+          const ask = async (more: object) => {
+            const dto = {
+              replaceAll: false,
+              ackSentRevert: true,
+              items: [{ id: s.rows[1].id, qty: 6, correctDelivered: true }],
+              invoiceUpdate: { invoiceId, choices: {}, ...more },
+            };
+            return h.tenantCtx
+              .run(s.tenantId, () =>
+                h.orders.updateOrderItems(
+                  s.orderId,
+                  dto as any,
+                  s.principal("TENANT_ADMIN") as any,
+                ),
+              )
+              .catch((e: any) => e.result ?? Promise.reject(e)) as Promise<any>;
           };
-          return h.tenantCtx
-            .run(s.tenantId, () =>
-              h.orders.updateOrderItems(s.orderId, dto as any, s.principal("TENANT_ADMIN") as any),
-            )
-            .catch((e: any) => e.result ?? Promise.reject(e)) as Promise<any>;
-        };
-        const first = await ask({ dryRun: true }).catch((e: any) => e.getResponse());
-        // master refuses this too (same words); the cut stays either way
-        if (!first.invoicePreview) return expect(first.code).toBe("ORDER_INVOICES_NEED_REVIEW");
-        const { rows } = first.invoicePreview;
-        const choices = Object.fromEntries(
-          rows.filter((r: any) => r.allowed.length).map((r: any) => [r.key, r.allowed[0]]),
-        );
-        const box = (await ask({ dryRun: true, choices })).invoicePreview;
-        await ask({
-          choices,
-          expectedUpdatedAt: box.updatedAt,
-          expectedNewTotal: box.newInvoiceTotal,
-          expectedOrderTotal: box.orderTotalAfter,
-        });
-        expect((await after("T13", s))[0]).toBe(40);
-      });
+          const update = async () => {
+            const { rows } = (await ask({ dryRun: true })).invoicePreview;
+            const choices = Object.fromEntries(
+              rows.filter((r: any) => r.allowed.length).map((r: any) => [r.key, r.allowed[0]]),
+            );
+            const box = (await ask({ dryRun: true, choices })).invoicePreview;
+            await ask({
+              choices,
+              expectedUpdatedAt: box.updatedAt,
+              expectedNewTotal: box.newInvoiceTotal,
+              expectedOrderTotal: box.orderTotalAfter,
+            });
+          };
+          await expect(update()).rejects.toMatchObject({
+            response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+          });
+          expect((await after("T13", s))[0]).toBe(40);
+        },
+      );
       t("G1 switch off", async () => {
         const s = await three({ on: false });
         expect(await after("G1", s, cutA, note)).toEqual([40, 26]);
