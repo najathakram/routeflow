@@ -307,7 +307,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let unbilled = 0; // W-3086: read under the Order lock, before the line writes
-  let behind: any[] = []; // the same: a draft that then follows the order again is named
+  let behind: any[] = []; // the same: a draft of these that the edit changes is named
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)

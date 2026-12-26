@@ -1614,7 +1614,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       [true, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 60.4],
       [false, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 57.77], // the price follows, not the pieces
     ])(
-      "switch on %s, %j kept: the save that moves the draft says so, an ordinary draft edit does not",
+      "switch on %s, %j kept: the save that moves the draft says so, the edit of a draft in step does not",
       async (led, item: any, totalBefore, totalAfter) => {
         const whole = await world({ delivered: true, led });
         await whole.rest();

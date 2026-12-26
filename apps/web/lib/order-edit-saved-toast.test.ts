@@ -119,9 +119,9 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
 
   const draft = { ...one, invoiceId: "inv-5", invoiceNumber: "INV-5", fromStatus: "DRAFT" };
 
-  it("W-3086: a kept draft that follows the order again: its own words, and Open invoice", () => {
+  it("W-3086: a draft that changed too: its own words, and Open invoice", () => {
     const t = orderEditSavedToast("Order updated", { invoicesRestated: [draft] }, { push }) as any;
-    expect(t.title).toBe("Saved. The draft invoice follows the order again.");
+    expect(t.title).toBe("Saved. The draft invoice changed too.");
     expect(t.description).toBe("INV-5 changed from $41.50 to $44.50.");
     expect(t.action?.label).toBe("Open invoice");
     t.action?.onClick();
