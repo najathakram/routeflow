@@ -8,10 +8,13 @@ import { useVendorBills } from "@/lib/api/vendor-bills";
 import {
   useRecordSupplierPayment,
   allocationTotals,
+  paymentFailureToast,
   type SupplierPaymentMethod,
   type RecordSupplierPaymentDto,
 } from "@/lib/api/supplier-payments";
 import { clampAllocationInput } from "@/lib/payment-allocation";
+import { isSpentPaymentKey } from "@/lib/create-key";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
@@ -155,8 +158,10 @@ export function RecordSupplierPaymentModal({
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      toast({ title: msg ?? "Failed to record payment", variant: "error" });
+      if (isSpentPaymentKey(err)) onClose(); // the first try is saved: look first
+      ownedErrorToast(toast, err, () =>
+        paymentFailureToast(err, "Check the supplier's statement before you pay again."),
+      );
     }
   };
 

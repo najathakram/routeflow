@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { isSavedTry, postWithKey, type CreateKeys } from "../create-key";
+import { isSavedTry, paymentKeys, postWithKey, type CreateKeys } from "../create-key";
 import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -532,8 +532,10 @@ export function useRecordVendorBillPayment() {
   const qc = useQueryClient();
   return useMutation<VendorBill, Error, RecordVendorBillPaymentDto>({
     mutationFn: ({ id, ...data }) =>
-      apiClient.post(`/vendor-bills/${id}/payments`, data).then((r) => r.data),
-    onSuccess: (_, { id }) => {
+      postWithKey<VendorBill>(`/vendor-bills/${id}/payments`, data, paymentKeys(`bill:${id}`)),
+    meta: { localErrorToast: true }, // the bill page toasts it
+    // W-3005: also after a failure, so a lost answer re-reads what was saved.
+    onSettled: (_, __, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write

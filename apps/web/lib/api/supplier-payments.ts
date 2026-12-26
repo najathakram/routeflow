@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { paymentKeys, postWithKey } from "../create-key";
+import { outcomeUnknown } from "../credit-note-error-copy";
+import { genericToastCopy } from "../generic-toast-copy";
 import { roundMoney } from "@routeflow/pricing";
 import type { SelectablePaymentMethod } from "../payment-methods";
 import type { VendorBillStatus } from "./vendor-bills";
@@ -63,8 +66,15 @@ export function useRecordSupplierPayment() {
     // X1: bind TMethod to web's enterable subset at the use site.
     RecordSupplierPaymentDto<SelectablePaymentMethod>
   >({
-    mutationFn: (dto) => apiClient.post("/vendor-bills/payments/record", dto).then((r) => r.data),
-    onSuccess: () => {
+    mutationFn: (dto) =>
+      postWithKey<RecordSupplierPaymentResult>(
+        "/vendor-bills/payments/record",
+        dto,
+        paymentKeys(`supplier:${dto.supplierId}`),
+      ),
+    meta: { localErrorToast: true }, // the window toasts it
+    // W-3005: also after a failure, so a lost answer re-reads what was saved.
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["suppliers"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["expenses"] });
@@ -72,6 +82,14 @@ export function useRecordSupplierPayment() {
     },
   });
 }
+
+/** W-3005: a lost answer may have saved the payment; only an answered refusal says it failed. */
+export const paymentFailureToast = (err: unknown, check: string) => ({
+  ...(outcomeUnknown(err)
+    ? { title: "We don't know if this payment was saved", description: check }
+    : { title: "Failed to record payment", description: genericToastCopy(err) }),
+  variant: "error" as const,
+});
 
 // ─── Supplier statement (running balance) ──────────────────────────────────────
 // Matches VendorBillsService.getSupplierStatement's actual return shape

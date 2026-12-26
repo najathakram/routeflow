@@ -312,10 +312,6 @@
     "count": 1,
     "why": "B986-8 the rest: renders the plan-gate payload's server message (gate.message); pending"
   },
-  "components/RecordSupplierPaymentModal.tsx": {
-    "count": 1,
-    "why": "B991 (codes + structured fields first): reverted to today's behaviour so the surface is not made less actionable; pending"
-  },
   "components/StatementReviewGrid.tsx": {
     "count": 3,
     "why": "B991 (codes + structured fields first): reverted to today's behaviour so the surface is not made less actionable; pending"
