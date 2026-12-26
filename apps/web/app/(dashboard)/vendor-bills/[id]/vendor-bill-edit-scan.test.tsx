@@ -33,16 +33,33 @@ const SCANNED = {
   pricePerUnit: "20",
 };
 
+const MINTS = { ...SCANNED, id: "p-mints", name: "Acme Mints 100s", unitsPerBox: 6 };
+const TAPE = { ...SCANNED, id: "p-tape", name: "Acme Tape", sku: "100" };
+
 const mockPatch = jest.fn();
-const mockGet = jest.fn((url: string) => {
+let listRows: unknown[];
+let delay = 0;
+const later = (data: unknown) =>
+  new Promise<{ data: unknown }>((r) => setTimeout(() => r({ data }), delay));
+const notFound = () =>
+  new Promise<never>((_r, no) => setTimeout(() => no({ response: { status: 404 } }), delay));
+const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }) => {
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
-  if (url === "/products/barcode/012345678905") return Promise.resolve({ data: SCANNED });
-  if (url === "/products") return Promise.resolve({ data: { data: [OTHER] } });
+  if (url === "/products/barcode/012345678905") return later(SCANNED);
+  if (url === "/products/barcode/100") return later(TAPE);
+  if (url.startsWith("/products/barcode/")) return notFound();
+  if (url === "/products" && opts?.params?.scanCode) return later({ data: [] });
+  if (url === "/products") return later({ data: listRows });
   return Promise.resolve({ data: [] });
+});
+beforeEach(() => {
+  mockPatch.mockReset().mockResolvedValue({ data: bill });
+  listRows = [OTHER];
+  delay = 0;
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: (url: string) => mockGet(url),
+    get: (url: string, o?: { params?: Record<string, string> }) => mockGet(url, o),
     post: jest.fn(),
     patch: (...a: unknown[]) => mockPatch(...a),
     put: (...a: unknown[]) => mockPatch(...a),
@@ -51,7 +68,6 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 it("scan + Enter on an added line saves the scanned product with its case size and cost", async () => {
-  mockPatch.mockResolvedValue({ data: bill });
   renderWithProviders(<VendorBillDetailPage />);
   fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
   fireEvent.click(screen.getByRole("button", { name: /add item/i }));
@@ -71,3 +87,83 @@ it("scan + Enter on an added line saves the scanned product with its case size a
     unitCost: 12,
   });
 });
+
+const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+async function editing() {
+  renderWithProviders(<VendorBillDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+}
+async function newLine() {
+  await editing();
+  fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+  return screen.getAllByPlaceholderText(/Search products/)[0] as HTMLInputElement;
+}
+const enter = (input: HTMLInputElement, value: string) => {
+  fireEvent.change(input, { target: { value } });
+  fireEvent.keyDown(input, { key: "Enter" });
+};
+/** Qty 5 on the added line (the second one), and cost 15 when asked. */
+function type(cost?: string) {
+  const boxes = screen.getAllByRole("spinbutton"); // qty, pack, cost per line
+  fireEvent.change(boxes[3], { target: { value: "5" } });
+  if (cost) fireEvent.change(boxes[5], { target: { value: cost } });
+}
+async function save() {
+  fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+  return mockPatch.mock.calls[0][1].items;
+}
+
+it("Save 100 ms after Enter keeps the product picked by name, not the old line's", async () => {
+  delay = 150;
+  listRows = [{ ...SCANNED, id: "p-crate" }];
+  await editing();
+  const input = screen.getByDisplayValue("Acme Cola") as HTMLInputElement;
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "crat" } });
+  await screen.findByRole("option", { name: /Acme Crate/ }, { timeout: 2000 });
+  enter(input, "crate");
+  await wait(100);
+  expect((await save())[0]).toMatchObject({ productId: "p-crate" });
+});
+
+it("a cost typed during the lookup keeps the case size of the name pick", async () => {
+  delay = 300;
+  listRows = [{ ...SCANNED, id: "p-crate" }];
+  const input = await newLine();
+  fireEvent.focus(input);
+  await screen.findByRole("option", { name: /Acme Crate/ }, { timeout: 2000 });
+  enter(input, "crate");
+  type("15");
+  await wait(800);
+  expect((await save())[1]).toMatchObject({
+    productId: "p-crate",
+    qty: 5,
+    unitCost: 15,
+    packSize: 24,
+  });
+});
+
+it.each([
+  ["the cost untouched", undefined, 12],
+  ["a typed cost", "15", 15],
+])(
+  "100 takes the mints by name, then the product with code 100 takes the line: %s",
+  async (_label, cost, saved) => {
+    delay = 150;
+    listRows = [MINTS];
+    const input = await newLine();
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: /Mints/ }, { timeout: 2000 });
+    enter(input, "100");
+    expect(input.value).toBe("Acme Mints 100s");
+    type(cost);
+    await waitFor(() => expect(input.value).toBe("Acme Tape"));
+    expect((await save())[1]).toMatchObject({
+      productId: "p-tape",
+      qty: 5,
+      unitCost: saved,
+      packSize: 24,
+    });
+  },
+);

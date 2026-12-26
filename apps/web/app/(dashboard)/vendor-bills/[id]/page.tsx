@@ -666,9 +666,15 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onChange={(id, product) =>
-                product ? update(i, linePrefillFor(product, row)) : update(i, { productId: "" })
-              }
+              onChange={(id, product, from) => {
+                if (!product) return update(i, { productId: "" });
+                // W-3265 swap: what the first pick filled is judged anew; what was typed since stays.
+                const was = from && linePrefillFor(from, {});
+                const fill = linePrefillFor(product, was ? {} : row);
+                if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
+                if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
+                update(i, fill);
+              }}
             />
             {!row.productId && (
               <>

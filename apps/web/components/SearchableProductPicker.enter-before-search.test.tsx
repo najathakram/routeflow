@@ -267,24 +267,11 @@ it("a quick typist's Enter picks the row whose name holds the text, once no code
   expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
 });
 
-it("offline, a name is not enough: the text could be a code", async () => {
+it("offline, the pick by name stays and the line says the code was not checked", async () => {
   byBarcode = () => Promise.reject(new Error("offline"));
   await quickTypist();
-  expect(onChange).not.toHaveBeenCalled();
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
   expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't look up that code/);
-});
-
-it("an exact code wins over a row whose name holds it", async () => {
-  listRows = [{ ...OTHER, id: "p-mints", name: "Acme Mints 100s" }];
-  byBarcode = notFound;
-  scanRows = [{ ...SCANNED, id: "p-tape", name: "Acme Tape", sku: "100" }];
-  const { input } = await setup();
-  fireEvent.change(input, { target: { value: "100" } });
-  await act(async () => {
-    fireEvent.keyDown(input, { key: "Enter" });
-  });
-  await waitFor(() => expect(onChange).toHaveBeenCalled());
-  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-tape"]);
 });
 
 it("Enter after a failed lookup, with an empty list, looks up again", async () => {
@@ -443,4 +430,65 @@ it("the edit cancelled meanwhile: nothing comes back, and the cursor stays where
   await act(async () => releases[0](SCANNED));
   expect(picked).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(screen.getByLabelText("note"));
+});
+
+/** "100" takes the mints by name at once; the exact answer (the tape) is held. */
+async function mintsPicked() {
+  const releases = held();
+  listRows = [{ ...OTHER, id: "p-mints", name: "Acme Mints 100s" }, OTHER];
+  renderWithProviders(<Lines start={[EMPTY]} />);
+  act(() => lines()[0].focus());
+  await screen.findByRole("option", { name: /Mints/ });
+  await scan(lines()[0], "100");
+  expect(shown()).toEqual(["Acme Mints 100s"]);
+  return () => act(async () => releases[0]({ ...SCANNED, id: "p-tape", name: "Tape" }));
+}
+
+it("the exact code then swaps the line", async () => {
+  const answer = await mintsPicked();
+  await answer();
+  expect(shown()).toEqual(["Tape"]);
+});
+
+it.each([
+  ["cleared", async () => void fireEvent.click(screen.getByTitle("Clear selection")), ""],
+  [
+    "replaced by hand",
+    async () => {
+      act(() => lines()[0].blur());
+      act(() => lines()[0].focus());
+      fireEvent.mouseDown(
+        await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 }),
+      );
+    },
+    "Acme Apple",
+  ],
+])("a name pick that was %s is not swapped", async (_label, change, left) => {
+  const answer = await mintsPicked();
+  await change();
+  await answer();
+  expect(shown()).toEqual([left]);
+});
+
+it("nothing found after a name pick leaves it, with no note", async () => {
+  byBarcode = notFound;
+  await quickTypist();
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("the open list is placed again when the line under the field appears", async () => {
+  const rect = jest
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const bottom = this.querySelector('[role="alert"]') ? 160 : 130;
+      return { top: 100, bottom, left: 0, right: 200, width: 200, height: bottom - 100 } as DOMRect;
+    });
+  byBarcode = () => Promise.reject(new Error("offline"));
+  const { input } = await setup();
+  await scan(input);
+  await screen.findByRole("alert");
+  const list = document.querySelector<HTMLElement>("[data-anchored-list]")!;
+  expect(list.style.top).toBe("162px");
+  rect.mockRestore();
 });
