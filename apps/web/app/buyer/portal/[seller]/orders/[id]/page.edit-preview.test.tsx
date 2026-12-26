@@ -193,6 +193,18 @@ describe("W-3129: the edit page shows what the server says the save will store",
     },
   );
 
+  it("no figures (a credit or return on the order): the estimate wording, no error, Save works", async () => {
+    mockPost.mockResolvedValue({ data: { estimate: true } });
+    edit();
+    await waitFor(() => expect(summary()).toHaveTextContent("priced when you save"));
+    expect(summary()).toHaveTextContent("Line amounts are estimates");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled();
+    save();
+    await waitFor(() => expect(mockUpdateItems).toHaveBeenCalledTimes(1));
+  });
+
   it("an answer for an older list, arriving last, is never shown", async () => {
     let old!: (v: unknown) => void;
     mockPost.mockImplementationOnce(() => new Promise((r) => (old = r)));

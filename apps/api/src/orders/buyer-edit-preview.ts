@@ -1,6 +1,6 @@
 // W-3129: what a buyer's full-list save would store, without storing it: its own checks, in a READ ONLY transaction.
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { InvoiceStatus, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { assertBuyerLines, portalGateArgs } from "../buyer/buyer-product-visibility";
@@ -32,7 +32,10 @@ import { resolveOversellAllowed } from "./oversell-policy";
 import type { OrdersService } from "./orders.service";
 import { editGuards } from "./replace-after-delivery";
 import * as rGate from "./order-restriction-gate";
-import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { creditByLineOf } from "../invoices/invoice-edit-policy";
+import { captureLineCarry } from "./line-rebuild-carry";
+import { markOwnPackToday } from "./live-pack-map";
 import * as unitAware from "./unit-aware-guard";
 import * as unitEdit from "./unit-line-edit";
 import { customerPricing } from "./units-prices-v2";
@@ -70,6 +73,7 @@ export async function previewBuyerEdit(
   await unitAware.assertOrderEditAllowed(order, dto, user, findOwner);
   await assertBuyerDiffShape(order, dto, user, isDiffPayload, findOwner);
   const asBuyer = { buyerLineIds: true };
+  if (!isDiffPayload && !dto.namesLines) await markOwnPackToday(db, order.lineItems); // W-3008, as Save
   guardBuyerEditLineIds(order, dto, user, asBuyer, isDiffPayload);
   if (buyerEditClosed(order, order.lineItems))
     throw new ForbiddenException(await carrierGuard.buyerEditClosedMessage(self, order));
@@ -147,6 +151,9 @@ export async function previewBuyerEdit(
       const denom = denominationGate(packLines, true, !!dto.namesLines);
       pairEditLines(list, order, productMap, buyerCategoryMap, user, asBuyer);
       const held = keep.heldByName(heldById, order.lineItems, list.items);
+      // Save's own carry: it marks each stored line's pack (before the promotion groups) and gives a
+      // re-created line its date and composition. It only reads here; restore() writes onto the line in memory.
+      const carry = await captureLineCarry(db, order.lineItems, list.items);
       const splitPromos = keep.planPromos(
         list.items,
         held,
@@ -181,11 +188,13 @@ export async function previewBuyerEdit(
           after.set(id, { ...after.get(id), ...unitEdit.unitLineData(uctx, id, ...args) });
       }
       const made: any[] = [];
+      const now = new Date();
       for (const item of list.items) {
         if (!item.productId || !item.qty) continue;
         const product = productMap.get(item.productId);
         if (!product) return { estimate: true as const }; // Save refuses, in its own words
-        made.push({
+        const line: any = {
+          createdAt: now, // a new row; a carried line keeps its own date below
           ...replacedLineData(item as typeof item & { productId: string; qty: number }, product, {
             held,
             denom,
@@ -202,12 +211,27 @@ export async function previewBuyerEdit(
           }),
           ...carriedLineFor(order.lineItems, item, item.productId),
           orderItemId: (item as any).sentId ?? null,
-        });
+        };
+        const set = async ({ data }: { data: object }) => Object.assign(line, data);
+        await carry.restore(
+          {
+            orderItem: {
+              update: set,
+              // restore() re-dates a plain line only (its `where`)
+              updateMany: async (a: { data: object }) =>
+                line.boxes == null && line.pieces == null && line.unitsPerBox == null && set(a),
+            },
+            orderItemComponent: { createMany: async () => ({}) },
+          } as never,
+          "",
+          item,
+        );
+        made.push(line);
       }
       const lines = [...after.values(), ...made];
       const subtotal = roundMoney(lines.reduce((s, l) => s + Number(l.subtotal), 0));
       const isTaxExempt = await customerIsTaxExempt(db, order.customerId);
-      await recomputeLineCategoryTaxes(db, lines, undefined, isTaxExempt, true); // look: memory only
+      await recomputeLineCategoryTaxes(db, lines, undefined, isTaxExempt, true, heldItems); // memory only
       const shipping = roundMoney(Number((order as any).shippingFee ?? 0));
       const totals = editedOrderTotals(lines, order, { taxRate, isTaxExempt, shipping, subtotal });
       if (order.status !== "DRAFT") {
@@ -224,6 +248,7 @@ export async function previewBuyerEdit(
             excludeOrderId: orderId,
             projectedTotal: totals.total,
             storedTotal: Number(order.total),
+            raisedTotal: () => creditTotalOf(db, lines, totals.total), // W-3068
             refusalTotal: () =>
               unitEdit.totalWithoutKeptPieces(db, lines, heldItems, order, {
                 taxRate,
@@ -234,6 +259,18 @@ export async function previewBuyerEdit(
             preview: true, // nothing logged or recorded
           },
         );
+      }
+      // The credit floor (judgeTail) judges the rows a save wrote, so it can't be asked here: a bill with anything
+      // credited or returned is Save's to answer, never shown as fine.
+      const bills = await db.invoice.findMany({
+        where: { orderId, status: { not: InvoiceStatus.VOID } },
+        select: { id: true, items: { select: { id: true } } },
+      });
+      for (const bill of bills) {
+        const lineIds = bill.items.map((i: { id: string }) => i.id);
+        const credit = await creditByLineOf(db, bill.id, lineIds);
+        if (credit.uncitedCredit || Object.keys(credit.creditByLine ?? {}).length)
+          return { estimate: true as const };
       }
       // named keys only: never a cost, a price layer, a reason or another customer's deal
       return {
