@@ -263,6 +263,12 @@ test("doctor warns and exits 1 when its ops code is behind; offline is not red",
     encoding: "utf8",
   });
   assert.match(brief, /1 commit\(s\) behind/);
+  const shallow = join(old, ".git", "shallow");
+  writeFileSync(shallow, git(old, "rev-parse", "HEAD"));
+  r = await run(["doctor"], {}, script(old));
+  assert.match(r.stdout, /code.*couldn't check/m);
+  assert.equal(r.code, 0, r.stdout);
+  rmSync(shallow);
   git(old, "remote", "set-url", "origin", join(tmp, "gone.git"));
   r = await run(["doctor"], {}, script(old));
   assert.match(r.stdout, /code.*couldn't check/m);
