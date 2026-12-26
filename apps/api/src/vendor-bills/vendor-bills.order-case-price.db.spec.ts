@@ -596,6 +596,25 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       expect(await prisma.stockLot.count({ where: { tenantId } })).toBe(1);
     }, 30_000);
 
+    it("a bill paid before its stock was in: posting the row again books the stock", async () => {
+      const { tenantId } = await postUndated(false, async (batchId, w) => {
+        const down = jest.spyOn(bills, "receive").mockRejectedValueOnce(new Error("db down"));
+        await expect(w.run(() => batches.postBatch(batchId, w.userId))).rejects.toThrow("db down");
+        const own = await prisma.vendorBill.findFirstOrThrow({
+          where: { tenantId: tenantIds.at(-1)! },
+        });
+        await w.run(() => bills.recordPayment(own.id, { amount: 50, method: "CASH" }, w.userId));
+        await w.run(() => batches.postBatch(batchId, w.userId));
+        down.mockRestore();
+      });
+      const all = await prisma.vendorBill.findMany({ where: { tenantId } });
+      expect(all).toHaveLength(1);
+      expect(all[0].receivedDate).not.toBeNull();
+      expect(await prisma.stockLot.count({ where: { tenantId } })).toBe(1);
+      const row = await prisma.importQueueItem.findFirstOrThrow({ where: { tenantId } });
+      expect(row).toMatchObject({ status: "POSTED", errorMessage: null, vendorBillId: all[0].id });
+    }, 30_000);
+
     it("a number read from an old bill's notes asks: pressed = saved, posted twice = one new bill", async () => {
       const w = await world();
       const tenantId = tenantIds.at(-1)!;
@@ -611,9 +630,21 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
         total: 50,
       });
       expect(item.status).toBe("DUPLICATE");
+      // The line has no product, so the press sends the row to Review, where a person keeps it as custom and marks it resolved.
+      const pressed = await w.run(() => batches.resolveItem(item.id));
+      expect(pressed.status).toBe("NEEDS_REVIEW");
+      const lines = [{ index: 0, keepCustom: true }];
+      await w.run(() => batches.updateItemLines(item.id, { lines }));
       await w.run(() => batches.resolveItem(item.id));
-      await prisma.importQueueItem.update({ where: { id: item.id }, data: { status: "CLEAN" } });
-      await w.run(() => batches.postBatch(batchId, w.userId));
+      const answer = await w.run(() => batches.postBatch(batchId, w.userId));
+      const row = await prisma.importQueueItem.findUniqueOrThrow({ where: { id: item.id } });
+      expect({ ...answer, status: row.status, message: row.errorMessage }).toMatchObject({
+        posted: 1,
+        duplicates: 0,
+        backToReview: 0,
+        status: "POSTED",
+        message: null,
+      });
       await w.run(() => batches.postBatch(batchId, w.userId));
       expect(await prisma.vendorBill.count({ where: { tenantId } })).toBe(2);
     }, 30_000);

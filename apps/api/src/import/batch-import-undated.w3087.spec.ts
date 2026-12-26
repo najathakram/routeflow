@@ -258,6 +258,29 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
     expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
   });
 
+  it("held with a line nobody looked at: Review first, a row forced to Clean goes back there", async () => {
+    const { prisma, vendorBills, service, bills, queue } = await setup("UTC");
+    bills.push(notesBill());
+    const items = [{ extractedName: "Acme other", qty: 1, unitCost: 10 }];
+    let row: any = queue({ items }, held);
+    prisma.importQueueItem.findFirst.mockImplementation(async () => row);
+    row = { ...row, ...(await service.resolveItem("i1")) };
+    expect(row.status).toBe("NEEDS_REVIEW");
+
+    prisma.importQueueItem.findMany.mockResolvedValue([{ ...row, status: "CLEAN" }]);
+    prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
+    expect(await service.postBatch("b1", "u1")).toMatchObject({ posted: 0, backToReview: 1 });
+    expect(vendorBills.create).not.toHaveBeenCalled();
+
+    const lines = [{ index: 0, keepCustom: true }];
+    row = { ...row, ...(await service.updateItemLines("i1", { lines })) };
+    row = { ...row, ...(await service.resolveItem("i1")) };
+    expect(row.status).toBe("CLEAN");
+    prisma.importQueueItem.findMany.mockResolvedValue([row]);
+    expect(await service.postBatch("b1", "u1")).toMatchObject({ posted: 1, backToReview: 0 });
+    expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
+  });
+
   it("met first at posting: handed back with the button, not adopted", async () => {
     const { prisma, vendorBills, service, bills, queue } = await setup("UTC");
     const { ConflictException } = jest.requireActual("@nestjs/common");
