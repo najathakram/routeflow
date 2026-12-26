@@ -1,4 +1,5 @@
 import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { displayProductName } from "@/lib/product-display";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -67,6 +68,37 @@ export function swapPrefill(
   if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
   if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
   return fill;
+}
+
+/**
+ * A picked product on a scan-review line. The price and the unit stay the invoice's: `packSize` is set
+ * only when an exact-code swap (W-3265) replaces the case size the name pick filled and Boxes was
+ * tapped in between. A case size typed or read from the invoice stays.
+ */
+export function scanPickPatch(
+  item: { ppbDraft?: number | null; packSize?: number | null; ppbArmed?: boolean },
+  productId: string,
+  product: Parameters<typeof displayProductName>[0] & { unitsPerBox?: number | null },
+  swapped?: boolean,
+) {
+  const catalogUnitsPerBox =
+    product.unitsPerBox && product.unitsPerBox > 1 ? product.unitsPerBox : null;
+  const refill = !!swapped && !!item.ppbArmed;
+  return {
+    productId,
+    // "<Parent> - <Variant>", so the bill line reads on its own (PR #44).
+    description: displayProductName(product),
+    // A changed product invalidates a split in progress and is no longer "remembered".
+    splits: undefined,
+    matchSource: null,
+    packChoice: undefined,
+    ppbError: undefined,
+    catalogUnitsPerBox,
+    // The Boxes draft comes from the catalog only when the line has none of its own.
+    ppbDraft: (refill ? null : (item.ppbDraft ?? item.packSize)) ?? catalogUnitsPerBox,
+    ppbArmed: refill || (!swapped && item.ppbDraft == null && !item.packSize),
+    ...(refill && item.packSize ? { packSize: catalogUnitsPerBox } : {}),
+  };
 }
 
 /** Per-piece average (standard cost when there is none), 4 places, or "". */
