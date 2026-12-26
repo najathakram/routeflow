@@ -107,6 +107,7 @@ const CONF_SCORE: Record<ScanConfidence, number> = { high: 1, medium: 0.66, low:
 interface DuplicateVendorBill {
   billId: string;
   billNumber?: string;
+  billDate?: Date | null;
   resumable: boolean;
   matchedBy?: "number" | "fuzzy" | "own";
 }
@@ -361,11 +362,7 @@ export class BatchImportService {
    * replacing the old blind "flip to CLEAN" resolve.
    */
   async updateItemLines(itemId: string, dto: UpdateBatchItemDto) {
-    const tenantId = requireTenantContext(this.prisma);
-    const item = await this.getItemOrThrow(itemId, tenantId);
-    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
-
-    const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
+    const { tenantId, item, payload } = await this.openItem(itemId);
     const lines: ScanLine[] = (payload.items ?? []).map((l) => ({ ...l }));
 
     if (dto.lines?.length) {
@@ -454,10 +451,7 @@ export class BatchImportService {
    * silently skipping stock/cost updates).
    */
   async resolveItem(itemId: string) {
-    const tenantId = requireTenantContext(this.prisma);
-    const item = await this.getItemOrThrow(itemId, tenantId);
-    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
-    const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
+    const { item, payload } = await this.openItem(itemId);
     const lines = payload.items ?? [];
     const unmatchedLines = lines.filter((l) => !l.matchedProductId).length;
     if (item.status === "DUPLICATE") {
@@ -607,12 +601,15 @@ export class BatchImportService {
         // Adopt ONLY on an identity-grade match. A weaker match is a guess, and
         // acting on a guess either posts this item's reviewed lines onto a
         // stranger's bill or drops them silently — so hand it back instead.
-        // A number read from the bill's notes is asked about, not adopted (W-3087).
-        const asks = async (billId: string) =>
+        // Number from the bill's notes, on a bill only the business's day reaches, not a day around
+        // now: ask, for without that day this row made its own bill (W-3087).
+        const asks = async ({ billId, billDate }: DuplicateVendorBill) =>
+          !extractedDate &&
+          Math.abs(Number(billDate) - Number(now)) > 86_400_000 &&
           canDismiss(item.invoiceNumber, (await heldBills(this.prisma, [billId])).get(billId));
         if (
           existing.matchedBy !== "own" &&
-          (existing.matchedBy !== "number" || (await asks(existing.billId)))
+          (existing.matchedBy !== "number" || (await asks(existing)))
         ) {
           const document = existing.billNumber ?? existing.billId;
           // Only while it waits: another post may just have posted the row with this very bill (W-3087).
@@ -721,6 +718,14 @@ export class BatchImportService {
     const batch = await this.prisma.forTenant().importBatch.findFirst({ where: { id, tenantId } });
     if (!batch) throw new NotFoundException("Import batch not found");
     return batch;
+  }
+
+  /** A row a person may still change: not posted yet. */
+  private async openItem(itemId: string) {
+    const tenantId = requireTenantContext(this.prisma);
+    const item = await this.getItemOrThrow(itemId, tenantId);
+    if (item.status === "POSTED") throw new BadRequestException("Item already posted.");
+    return { tenantId, item, payload: (item.extractedPayload ?? {}) as ExtractedInvoice };
   }
 
   private async getItemOrThrow(itemId: string, tenantId: string) {

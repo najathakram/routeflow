@@ -49,7 +49,10 @@ async function setup(zone: string) {
   const bills: Array<Record<string, any>> = [];
   prisma.vendorBill.findMany.mockImplementation(async ({ where }: any) => {
     if (where.id?.in) return bills.filter((b) => where.id.in.includes(b.id));
-    if (!where.billDate) return []; // the number-column lookup: these bills keep it in notes
+    if (!where.billDate) {
+      const number = where.supplierInvoiceNumber;
+      return bills.filter((b) => number && b.supplierInvoiceNumber === number);
+    }
     return bills.filter(
       (b) => b.billDate >= where.billDate.gte && b.billDate <= where.billDate.lte,
     );
@@ -92,7 +95,9 @@ async function setup(zone: string) {
     });
     return ((await service.scanAndRecord("b1", [], "a.pdf")) as { status: string }).status;
   };
-  return { prisma, vendorBills, service, bills, queue, post, scan };
+  const matcher = moduleRef.get(DuplicateMatchService);
+  const search = matcher.findVendorBillDuplicate.bind(matcher);
+  return { prisma, vendorBills, service, bills, queue, post, scan, search };
 }
 
 const billRow = (billDate: Date) => ({
@@ -281,20 +286,73 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
     expect(vendorBills.create.mock.calls[0][3]).toEqual(["vb1"]);
   });
 
-  it("met first at posting: handed back with the button, not adopted", async () => {
+  /**
+   * The border, with the real duplicate search run twice: around now, as master did, and as we do. Master
+   * linked = linked; master made a new bill and only the business's day finds an old one = asked; else new.
+   */
+  describe.each([
+    ["2 PM UTC", "UTC", "2026-12-25T14:00:00.000Z", 1],
+    ["8 PM Central", "America/Chicago", "2026-12-25T02:00:00.000Z", 2], // the 23rd and the 24th
+    ["9 AM Sydney", "Australia/Sydney", "2026-12-24T22:00:00.000Z", 1],
+  ] as const)("met first at posting, %s", (_name, zone, now, asked) => {
+    it.each([
+      ["number in the notes, undated", null, null],
+      ["number in the notes, dated", null, "2026-12-25"],
+      ["number saved on the bill, undated", "A-1", null],
+      ["number saved on the bill, dated", "A-1", "2026-12-25"],
+    ])("%s: as master, or asked", async (_kind, stored, invoiceDate) => {
+      setClock(now);
+      const { ConflictException } = jest.requireActual("@nestjs/common");
+      const seen: Record<string, number> = { linked: 0, asked: 0, new: 0 };
+      for (const day of ["22", "23", "24", "25", "26", "27", "28"]) {
+        const { prisma, vendorBills, service, bills, queue, search } = await setup(zone);
+        bills.push({
+          ...notesBill(),
+          billDate: stamp(`2026-12-${day}`),
+          supplierInvoiceNumber: stored,
+        });
+        const look = (issueDate: Date) =>
+          search({ supplierId: "s1", number: "A-1", total: 10, issueDate });
+        vendorBills.create.mockImplementation(async (dto: any) => {
+          const match = await look(dto.billDate);
+          if (!match) return { id: "new" };
+          const duplicate = { ...match, billId: match.id, resumable: true };
+          throw new ConflictException({ code: "DUPLICATE_VENDOR_BILL", duplicate });
+        });
+        prisma.importQueueItem.findMany.mockResolvedValue([
+          queue({ invoiceDate }, { invoiceNumber: "A-1" }),
+        ]);
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
+
+        const master = await look(invoiceDate ? new Date(invoiceDate) : new Date());
+        const answer = await service.postBatch("b1", "u1");
+        const got = answer.adopted ? "linked" : answer.duplicates ? "asked" : "new";
+        const found = await look(vendorBills.create.mock.calls[0][0].billDate);
+        expect({ day, got }).toEqual({ day, got: found ? (master ? "linked" : "asked") : "new" });
+        expect(vendorBills.receive).toHaveBeenCalledTimes(got === "asked" ? 0 : 1);
+        seen[got]++;
+      }
+      expect(seen).toEqual(
+        stored
+          ? { linked: 7, asked: 0, new: 0 }
+          : { linked: invoiceDate ? 3 : 3 - asked, asked: invoiceDate ? 0 : asked, new: 4 },
+      );
+    });
+  });
+
+  it("met first at posting by the same lines: held, as on master", async () => {
     const { prisma, vendorBills, service, bills, queue } = await setup("UTC");
     const { ConflictException } = jest.requireActual("@nestjs/common");
     bills.push(notesBill());
     vendorBills.create.mockRejectedValue(
       new ConflictException({
         code: "DUPLICATE_VENDOR_BILL",
-        duplicate: { billId: "vb1", matchedBy: "number", resumable: true },
+        duplicate: { billId: "vb1", matchedBy: "lines", resumable: true },
       }),
     );
     prisma.importQueueItem.findMany.mockResolvedValue([queue({}, { invoiceNumber: "A-1" })]);
     prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
     expect(await service.postBatch("b1", "u1")).toMatchObject({ adopted: 0, duplicates: 1 });
-    expect(vendorBills.receive).not.toHaveBeenCalled();
   });
 
   it("a stored number stays closed", async () => {
