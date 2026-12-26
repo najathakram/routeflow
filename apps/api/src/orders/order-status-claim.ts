@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { FulfillPath, OrderStatus, type Order } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
+import { statusChangedLine } from "./order-status-lines";
 
 /**
  * `OrdersService.changeStatus`'s status write, lifted out of the method (size-ratchet slice for B1095;
@@ -29,11 +30,7 @@ export function buildStatusUpdateData(
     // The reason joins the order's notes, its status history. B1624: only the LINE is built here; each writer
     // appends it to the notes it reads after its compare-and-set, in the same tx (`appendStatusNoteInTx`), so a
     // notes edit committed after the unlocked pre-read is kept. Never a Prisma field: writers strip it (`claimData`).
-    ...(opts.reason
-      ? {
-          statusNote: `\n[${new Date().toLocaleDateString()} – status changed to ${status}: ${opts.reason}]`,
-        }
-      : {}),
+    ...(opts.reason ? { statusNote: statusChangedLine(status, opts.reason) } : {}),
   };
 }
 

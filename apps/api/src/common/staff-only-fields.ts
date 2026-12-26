@@ -20,6 +20,7 @@ import { safeParentName } from "../invoices/invoice-line-name";
 import { invoiceTaxSplit, type BilledChargeItem } from "@routeflow/pricing";
 import { redactUpsellForCustomer } from "./upsell-redaction";
 import { derivedBackordered, type BackorderVisibility } from "../orders/backorder-visibility";
+import { notesWithoutStatusLines } from "../orders/order-status-lines";
 
 /** Order scalars + relations a buyer screen reads. `customer`, `routeRun`, `editWindow` are projected below. */
 export const CUSTOMER_ORDER_FIELDS = [
@@ -370,6 +371,7 @@ export function invoiceDetailFor<T>(user: Caller, detail: T): T {
 export function pickCustomerOrderFields<T>(order: T, opts: CustomerOrderOptions = {}): T {
   if (!isRow(order)) return order;
   const out = pick(order, CUSTOMER_ORDER_FIELDS);
+  if ("notes" in out) out.notes = notesWithoutStatusLines(out.notes); // W-3206
   if ("customer" in order) {
     out.customer = shape(order.customer, (c) => pick(c, ["id", "businessName"]));
   }
