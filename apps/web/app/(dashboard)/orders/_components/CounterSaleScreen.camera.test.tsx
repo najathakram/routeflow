@@ -816,7 +816,7 @@ describe("C11: on a touch-first device the keyboard is never raised for the cler
   });
 });
 
-describe("MUST 9/10 and C12: the camera button is for touch-first devices only", () => {
+describe("MUST 9/10 and C12: the camera button, and the cursor rule that stays with touch-first", () => {
   it("shows a 44 px 'Scan with camera' button inside the sticky bar, with the strip above the field", () => {
     renderTill(<CounterSaleScreen />);
     const bar = screen.getByTestId("counter-scan-bar");
@@ -834,10 +834,11 @@ describe("MUST 9/10 and C12: the camera button is for touch-first devices only",
     expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
   });
 
-  it("C12: not touch-first, there is no camera button, the scan field autofocuses, and a lowercase letter is routed like a capital (SA-1138 T4)", () => {
+  it("C12: not touch-first, the camera button is closed by default, the scan field autofocuses, and a lowercase letter is routed like a capital (SA-1138 T4)", () => {
     setTouchFirst(false);
     renderTill(<CounterSaleScreen />);
-    expect(screen.queryByRole("button", { name: "Scan with camera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toBeInTheDocument();
+    expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
     expect(document.activeElement).toBe(scanField());
     scanField().blur();
     fireEvent.keyDown(document.body, { key: "a" });
@@ -850,8 +851,38 @@ describe("MUST 9/10 and C12: the camera button is for touch-first devices only",
   it("C12: with no matchMedia at all (jsdom, an old browser) it is a desktop till", () => {
     delete (window as unknown as Record<string, unknown>).matchMedia;
     renderTill(<CounterSaleScreen />);
-    expect(screen.queryByRole("button", { name: "Scan with camera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Scan with camera" })).toBeInTheDocument();
     expect(document.activeElement).toBe(scanField());
+  });
+
+  // W-3137: a Samsung phone answers `hover: hover`, so it is not touch-first; its touch screen is what says a keyboard can rise.
+  describe("W-3137: a phone that reports hover", () => {
+    const touchPoints = (n: number) =>
+      Object.defineProperty(navigator, "maxTouchPoints", { value: n, configurable: true });
+    afterEach(() => {
+      delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+    });
+    const openAndSettle = async () => {
+      openCamera();
+      await act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    };
+
+    it("opens the strip and keeps the cursor out of the scan field", async () => {
+      setTouchFirst(false);
+      touchPoints(5);
+      renderTill(<CounterSaleScreen />);
+      await openAndSettle();
+      expect(screen.getByTestId("counter-camera-strip")).toBeInTheDocument();
+      expect(document.activeElement).not.toBe(scanField());
+    });
+
+    it("a desktop mouse with the camera open keeps the cursor in the scan field", async () => {
+      setTouchFirst(false);
+      touchPoints(0);
+      renderTill(<CounterSaleScreen />);
+      await openAndSettle();
+      expect(document.activeElement).toBe(scanField());
+    });
   });
 });
 
@@ -1405,4 +1436,89 @@ describe("SA-1071 K2: Payment shows once", () => {
     renderPhoneTill();
     expect(tenderRow()).toHaveLength(1);
   });
+});
+
+describe("W-3137: the cursor rule, case by case", () => {
+  const tp = (n: number) =>
+    Object.defineProperty(navigator, "maxTouchPoints", { value: n, configurable: true });
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+  beforeEach(() => {
+    setTouchFirst(false);
+    tp(5);
+  });
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).maxTouchPoints;
+  });
+
+  it("a touch-screen till, camera closed: cursor starts and returns to the scan field", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    renderTill(<CounterSaleScreen />);
+    expect(document.activeElement).toBe(scanField());
+    await wedge("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    scanField().blur();
+    await settle();
+    expect(document.activeElement).toBe(scanField());
+  });
+  it("a hover phone: New sale with the camera open leaves the cursor out", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    renderPhoneTill();
+    hold("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "$20" }));
+    fireEvent.click(screen.getByRole("button", { name: "Complete & show receipt" }));
+    await screen.findByTestId("counter-sale-receipt");
+    fireEvent.click(screen.getByRole("button", { name: "New sale" }));
+    await screen.findByTestId("counter-camera-strip");
+    expect(document.activeElement).not.toBe(scanField());
+    await settle();
+    expect(document.activeElement).not.toBe(scanField());
+  });
+  it("a hover phone: opening scrolls the scan bar up", () => {
+    const main = document.createElement("main");
+    main.id = "main-content";
+    const scrollTo = jest.fn();
+    main.scrollTo = scrollTo as any;
+    document.body.appendChild(main);
+    renderPhoneTill();
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    main.remove();
+  });
+  it("a hover phone, camera open: Enter in a quantity lets go of it and the camera counts again", async () => {
+    barcodeFor["200000000001"] = () => COLA;
+    barcodeFor["200000000002"] = () => CHIPS;
+    renderPhoneTill();
+    hold("200000000001");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    const qty = screen.getByLabelText("Set quantity of Sample Cola") as HTMLInputElement;
+    qty.focus();
+    fireEvent.change(qty, { target: { value: "3" } });
+    fireEvent.keyDown(qty, { key: "Enter" });
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+    hold("200000000002");
+    await waitFor(() => expect(lines()).toHaveLength(2));
+  });
+  // jsdom reports no relatedTarget; a browser reports the button, so the field's own onBlur re-arm stands down.
+  const press = (b: HTMLElement) => {
+    const stop = (e: Event) => e.stopImmediatePropagation();
+    window.addEventListener("focusout", stop, true);
+    b.focus();
+    window.removeEventListener("focusout", stop, true);
+    fireEvent.click(b, { detail: 1 });
+  };
+  it.each(["Scan with camera", "Close camera"])(
+    "a mouse till: opened, then closed with '%s', the cursor is back in the scan field",
+    async (closer) => {
+      tp(0);
+      renderTill(<CounterSaleScreen />);
+      press(screen.getByRole("button", { name: "Scan with camera" }));
+      await settle();
+      expect(document.activeElement).toBe(scanField());
+      press(screen.getByRole("button", { name: closer }));
+      await settle();
+      expect(screen.queryByTestId("counter-camera-strip")).toBeNull();
+      expect(document.activeElement).toBe(scanField());
+    },
+  );
 });

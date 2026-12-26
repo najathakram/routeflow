@@ -417,7 +417,7 @@ export class RegulatedLedgerService {
     db: any;
     /**
      * W-965 (SA-1137), REQUIRED so the compiler finds every caller. "BOOK_CURRENT": `soldAt` was inherited (an invoice
-     * made from a backdated order), so a row in a LOCKED month books into the current one with `originalSoldAt`.
+     * made from a backdated order) or filled in (a converted estimate, W-2840), so a row in a LOCKED month books into the current one with `originalSoldAt`.
      * "REFUSE": `soldAt` is now or chosen at this request, so a locked month is refused (LEDGER_PERIOD_LOCKED).
      */
     lockedPeriod: "REFUSE" | "BOOK_CURRENT";

@@ -133,6 +133,33 @@ describe("counter sale: a failure after the sale committed keeps it (row 466)", 
     expect(sendSale.mock.calls[1][0].idempotencyKey).toBe(sendSale.mock.calls[0][0].idempotencyKey);
   });
 
+  it("W-2934: a saved order whose invoice step was cut off is told as saved", async () => {
+    const saved = { orderId: "o1", orderNumber: "ORD-7" };
+    await ringColaAndFail(sendFailure(503, { orderId: "o1", saved, missing: "invoice" }));
+    const alert = await screen.findByTestId("counter-outcome-unknown");
+    expect(alert.textContent).toContain("Order ORD-7 is saved. Its invoice isn't there yet.");
+    expect(alert.textContent).not.toContain("The sale was recorded");
+    expect(within(alert).getByRole("link", { name: "Open it" })).toBeInTheDocument();
+  });
+
+  it("W-2934: an order moved on is named and linked, with no promise that Try again finishes it", async () => {
+    await ringColaAndFail(
+      sendFailure(409, {
+        code: "COUNTER_SALE_ORDER_CHANGED",
+        recorded: { orderId: "o1", orderNumber: "ORD-7" },
+      }),
+    );
+    const alert = await screen.findByTestId("counter-outcome-unknown");
+    expect(alert.textContent).toContain(
+      "The sale was recorded as order ORD-7. Open the order to check it.",
+    );
+    expect(alert.textContent).not.toMatch(/Try again finishes/);
+    expect(within(alert).getByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href",
+      "/orders/o1",
+    );
+  });
+
   it("control: a 400 with NO id is still a definitive refusal (no outcome-unknown, no link)", async () => {
     await ringColaAndFail(sendFailure(400, { statusCode: 400, message: "Customer not found" }));
     await waitFor(() => expect(screen.queryByTestId("counter-outcome-unknown")).toBeNull());
