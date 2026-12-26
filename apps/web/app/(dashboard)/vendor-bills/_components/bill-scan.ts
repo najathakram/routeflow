@@ -36,15 +36,15 @@ export function placeScan<
     packSize?: number | string;
   },
 >(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R, into?: number) {
+  // Scanned into a line's own empty field: that line takes it.
+  if (into !== undefined && rows[into] && !rows[into].productId) {
+    return { rows: rows.map((row, i) => (i === into ? fresh : row)), at: into };
+  }
   if (existing >= 0) {
     const next = rows.map((row, i) =>
       i === existing ? countUp(row, String(round3(parseFloat(row.qty || "1") + 1))) : row,
     );
     return { rows: next, at: existing };
-  }
-  // Scanned into a line's own empty field: that line takes it.
-  if (into !== undefined && rows[into] && !rows[into].productId) {
-    return { rows: rows.map((row, i) => (i === into ? fresh : row)), at: into };
   }
   const last = rows[rows.length - 1];
   const empty = last && !last.productId && !last.description && !last.unitCost && !last.packSize;

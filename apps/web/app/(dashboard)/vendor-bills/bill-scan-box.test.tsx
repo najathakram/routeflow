@@ -168,6 +168,75 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(field).toHaveFocus();
   });
 
+  const field = (d: HTMLElement, line = 0) =>
+    within(d).getAllByPlaceholderText(/Search product/)[line];
+  async function scanIntoField(d: HTMLElement, p: object, line = 0) {
+    answer(p);
+    field(d, line).focus();
+    fireEvent.click(within(d).getAllByRole("button", { name: "scan into product field" })[line]);
+    await settle();
+  }
+
+  it("A1: five scans, one by one and then on top of each other, make one line of 10", async () => {
+    const d = await openDialog();
+    for (let n = 0; n < 5; n++) await scan(d);
+    const lookups = hold();
+    for (let n = 0; n < 5; n++) press(d);
+    await waitFor(() => expect(lookups.held).toHaveLength(5));
+    await lookups.release();
+    await settle();
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 10 }]);
+  });
+
+  it("A2: A, B, A, B, A sends A 3 and B 2", async () => {
+    const d = await openDialog();
+    for (const p of [COLA, BAG, COLA, BAG, COLA]) {
+      answer(p);
+      await scan(d);
+    }
+    expect(sent(d)).toMatchObject([
+      { productId: "p5", qty: 3 },
+      { productId: "p1", qty: 2 },
+    ]);
+  });
+
+  it("A5: the same product scanned in its line's own field adds 1, cursor to the scan box", async () => {
+    const d = await openDialog();
+    await pick(d, "Acme Bag");
+    fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+    await scanIntoField(d, COLA, 1);
+    await scanIntoField(d, COLA, 1);
+    expect(field(d, 1)).toHaveValue("Acme Cola");
+    expect(box(d)).toHaveFocus();
+    expect(sent(d)).toMatchObject([
+      { productId: "p1", qty: 1 },
+      { productId: "p5", qty: 2 },
+    ]);
+  });
+
+  it("A3+A5: a piece code in a case line's own field adds a piece line", async () => {
+    const d = await openDialog();
+    await scan(d);
+    await scanIntoField(d, { ...COLA, scanMatch: { levels: ["UNIT"] } });
+    expect(sent(d)).toMatchObject([
+      { qty: 1, packSize: 5 },
+      { qty: 1, unitCost: 8.25 },
+    ]);
+  });
+
+  it("PIN: another product in a filled line's own field replaces it, as on New invoice", async () => {
+    const d = await openDialog();
+    await scan(d);
+    await scanIntoField(d, BAG);
+    expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
+  });
+
+  it("A5: Enter after a short code in a line's field does not create the bill", async () => {
+    const d = await openDialog();
+    fireEvent.change(field(d), { target: { value: "ab1" } });
+    expect(fireEvent.keyDown(field(d), { key: "Enter" })).toBe(false);
+  });
+
   it("PIN: counting up keeps a typed cost and case size, and the cursor stays in the box", async () => {
     const d = await openDialog();
     await scan(d);

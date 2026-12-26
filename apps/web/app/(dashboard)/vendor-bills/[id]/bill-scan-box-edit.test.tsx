@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
 
@@ -36,6 +36,25 @@ jest.mock("@/lib/api-client", () => ({
   },
 }));
 
+// The line's own picker: `true` is the third value it sends for a scanned exact code.
+let mockScanned: { id: string; name: string; unit: string };
+jest.mock("@/components/SearchableProductPicker", () => ({
+  SearchableProductPicker: ({
+    onChange,
+  }: {
+    onChange: (id: string, product: object, byCode?: boolean) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onChange(mockScanned.id, mockScanned, true)}>
+        field scan
+      </button>
+      <button type="button" onClick={() => onChange(mockScanned.id, mockScanned)}>
+        field pick
+      </button>
+    </>
+  ),
+}));
+
 const scrolled: Element[] = [];
 const LINE = { id: "i1", description: "Acme Cola", productId: "p5", qty: 2, unitCost: 40 };
 const CASE = { ...LINE, packSize: 5, lineTotal: 80 };
@@ -61,6 +80,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   levels = ["BOX"];
   barcode = hit;
+  mockScanned = COLA;
   search = [COLA];
   scrolled.length = 0;
   Element.prototype.scrollIntoView = function (this: Element) {
@@ -198,6 +218,64 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     const [item] = await sent();
     expect(item.qty).toBe(3);
     expect(item.lineTotal).toBeUndefined();
+  });
+
+  const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5" };
+  const inField = async (kind: "scan" | "pick", line = 0) => {
+    fireEvent.click(screen.getAllByRole("button", { name: `field ${kind}` })[line]);
+    await settle();
+  };
+
+  it("A1+A2+A6: scans of two products add up, and a reopened bill sends the same", async () => {
+    await edit(CASE);
+    for (const p of [COLA, BAG, COLA, BAG, COLA]) {
+      barcode = () => Promise.resolve({ data: p });
+      await scan();
+    }
+    const items = await sent();
+    expect(items).toMatchObject([
+      { id: "i1", qty: 5, lineTotal: 200 },
+      { productId: "p1", qty: 2 },
+    ]);
+    cleanup();
+    mockPatch.mockClear();
+    await edit(...items);
+    expect(await sent()).toMatchObject([{ qty: 5 }, { qty: 2 }]);
+  });
+
+  it("A5: the same product scanned in its line's own field adds 1, cursor to the scan box", async () => {
+    await edit(CASE);
+    await inField("scan");
+    expect(box()).toHaveFocus();
+    expect(await sent()).toMatchObject([{ id: "i1", qty: 3, lineTotal: 120 }]);
+  });
+
+  it("A5: a scan into an added line's empty field fills that line", async () => {
+    await edit(CASE);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    mockScanned = BAG;
+    await inField("scan", 1);
+    expect(await sent()).toMatchObject([{ qty: 2 }, { productId: "p1", qty: 1, unitCost: 2.5 }]);
+  });
+
+  it("A5: a locked line is never changed by a scan in its field", async () => {
+    await edit({ ...CASE, familyGroupId: "g1" });
+    mockScanned = BAG;
+    await inField("scan");
+    expect(await sent()).toMatchObject([
+      { id: "i1", productId: "p5", qty: 2 },
+      { productId: "p1", qty: 1 },
+    ]);
+  });
+
+  it.each([
+    ["another product scanned", "scan" as const, BAG, "p1"],
+    ["the same product picked by hand", "pick" as const, COLA, "p5"],
+  ])("PIN: %s keeps one line, qty as it was", async (_name, kind, product, id) => {
+    await edit(CASE);
+    mockScanned = product;
+    await inField(kind);
+    expect(await sent()).toMatchObject([{ id: "i1", productId: id, qty: 2 }]);
   });
 
   it("on a long bill the new line comes into view", async () => {
