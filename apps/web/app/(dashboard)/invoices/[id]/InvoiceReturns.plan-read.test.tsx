@@ -13,11 +13,13 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
     note,
     onCaptured,
     onClose,
+    onRecorded,
   }: {
     open: boolean;
     note: string;
     onCaptured: (ret: unknown) => void;
     onClose: () => void;
+    onRecorded: (ret: unknown, info: unknown) => void;
   }) =>
     open ? (
       <div>
@@ -38,6 +40,25 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
           saved
         </button>
         <button onClick={onClose}>close</button>
+        {/* the dialog hands the record from BEFORE the refund, and what was paid beside it */}
+        <button
+          onClick={() =>
+            onRecorded(
+              {
+                id: "r2",
+                kind: "INLINE",
+                createdAt: "2026-12-26T13:00:00.000Z",
+                status: "RECEIVED",
+                items: [{ qty: 3 }],
+                refundAmount: "30",
+                refundMethod: "EXTERNAL_REFUND",
+              },
+              { resolution: "REFUND", tender: "CASH", amount: 30 },
+            )
+          }
+        >
+          paid cash
+        </button>
         <p data-testid="note">{note}</p>
         <input aria-label="typed line" />
       </div>
@@ -232,4 +253,28 @@ it("once the list has the saved return it is counted once", async () => {
   await reopen();
   await waitFor(() => expect(times("3 pcs on ")).toBe(1));
   expect(times("2 pcs on ")).toBe(1);
+});
+
+const unpaid = {
+  ...row,
+  id: "r2",
+  status: "RECEIVED",
+  items: [{ qty: 3 }],
+  refundAmount: "30",
+  refundMethod: "EXTERNAL_REFUND",
+  creditNoteId: null,
+};
+it.each([
+  ["has not the return yet", [row]],
+  ["still has it from before the refund", [unpaid, row]],
+])("after a cash refund, a late list that %s never says unpaid", async (_what, rows) => {
+  const { queryClient } = await openForm();
+  list = answer({ data: rows });
+  await userEvent.click(screen.getByRole("button", { name: "saved" }));
+  await userEvent.click(screen.getByRole("button", { name: "paid cash" }));
+  await listAgain(queryClient);
+  await reopen();
+  await waitFor(() => expect(note()).toContain("$30.00 refunded"));
+  expect(note()).not.toContain("not recorded");
+  expect(times("3 pcs on ")).toBe(1);
 });

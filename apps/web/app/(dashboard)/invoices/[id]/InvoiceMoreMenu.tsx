@@ -10,6 +10,7 @@ import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { invoiceTakesCredit } from "../../credit-notes/_components/memo-invoice-status";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
 import type { InlineReturnRecord } from "@/lib/api/inline-returns";
+import type { RecordedInfo } from "../../returns/_components/RecordInlineReturnDialog";
 import type { Return } from "@/lib/api/returns";
 import { alreadyReturned, useSaleReturns } from "./InvoiceReturns";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
@@ -34,12 +35,17 @@ export function InvoiceMoreMenu({
   // what this page saved, from the save's own answer: counted until the list has it, not on its own saved screen
   const [saved, setSaved] = React.useState<Return[]>([]);
   const [now, setNow] = React.useState<string[]>([]); // saved since the form was opened
-  const keep = (ret: InlineReturnRecord) => {
-    setSaved((was) => [...was.filter((r) => r.id !== ret.id), ret as unknown as Return]);
+  const keep = (ret: InlineReturnRecord, info?: RecordedInfo) => {
+    // the record is from before a refund: `info` says whether it was paid
+    const done = info?.resolution === "REFUND" && !info.pending;
+    const next = { ...ret, ...(done && { refundedAt: new Date().toISOString() }) };
+    setSaved((was) => [...was.filter((r) => r.id !== ret.id), next as unknown as Return]);
     setNow((was) => [...was, ret.id]);
   };
-  const unseen = saved.filter((r) => !list?.some((l) => l.id === r.id));
-  const earlier = [...unseen, ...(list ?? [])].filter((r) => !now.includes(r.id));
+  const known = new Map(saved.map((r) => [r.id, r]));
+  // a list row from before the refund does not replace the paid answer
+  for (const l of list ?? []) if (l.refundedAt || !known.get(l.id)?.refundedAt) known.set(l.id, l);
+  const earlier = [...known.values()].filter((r) => !now.includes(r.id));
   const past = alreadyReturned(earlier) + (failed ? " Couldn't check earlier returns." : "");
   const box = React.useRef<HTMLSpanElement>(null);
   const qc = useQueryClient();
@@ -83,8 +89,8 @@ export function InvoiceMoreMenu({
           note={`This form shows the whole sale, not only this invoice.${past}`}
           onCaptured={keep}
           // a refund or store credit chosen after the save changes money again
-          onRecorded={(ret) => {
-            keep(ret);
+          onRecorded={(ret, info) => {
+            keep(ret, info);
             invalidateInvoiceMoney(qc);
             qc.invalidateQueries({ queryKey: ["returns"] }); // the card: a refund is its own call
           }}

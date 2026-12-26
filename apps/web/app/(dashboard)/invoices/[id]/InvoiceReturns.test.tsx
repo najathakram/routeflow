@@ -190,13 +190,13 @@ it("two products in one return are each named", () => {
     ret({
       kind: "INLINE",
       items: [
-        { qty: 3, product: { name: "Widget" } },
+        { qty: 3, product: { name: "Large", parent: { name: "Widget" } } },
         { qty: 1, product: { name: "Gadget" } },
       ],
     }),
   ];
   card();
-  const words = "Widget 3 pcs, Gadget 1 pcs";
+  const words = "Widget - Large 3 pcs, Gadget 1 pcs";
   expect(rows()).toEqual([`${fmtDate(day)} · #RET-1 · ${words} · $20.00 refunded in cash`]);
   expect(alreadyReturned(mockReturns as Return[])).toContain(`${words} on `);
 });

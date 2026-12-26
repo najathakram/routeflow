@@ -11,7 +11,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useOrder } from "@/lib/api/orders";
 import type { InlineReturnRecord } from "@/lib/api/inline-returns";
-import { RecordInlineReturnDialog } from "./RecordInlineReturnDialog";
+import { RecordInlineReturnDialog, type RecordedInfo } from "./RecordInlineReturnDialog";
 
 export interface RecordReturnActionProps {
   customerId: string;
@@ -29,7 +29,7 @@ export interface RecordReturnActionProps {
   /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
   note?: string;
   onCaptured?: (ret: InlineReturnRecord) => void;
-  onRecorded?: (ret: InlineReturnRecord) => void;
+  onRecorded?: (ret: InlineReturnRecord, info?: RecordedInfo) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
 
