@@ -13,6 +13,7 @@
  *
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
+import { ReturnStatus } from "@prisma/client";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -398,7 +399,7 @@ export function freezeFromGap(
 }
 
 /** A truck return has taken nothing until its goods arrived; its split is frozen then. */
-const ARRIVED = ["RECEIVED", "REFUNDED", "PROCESSED"];
+const ARRIVED: string[] = [ReturnStatus.RECEIVED, ReturnStatus.REFUNDED, ReturnStatus.PROCESSED];
 
 /**
  * W-3157: the items of an office truck return that take unbilled pieces first (`unbilledFirst`), judged on the item's own order
