@@ -16,6 +16,7 @@ import {
   type Sold,
   type SoldPackWorld,
 } from "../orders/testing/sold-pack-world.db.spec";
+import { creditByLineOf } from "./invoice-edit-policy";
 
 type World = SoldPackWorld;
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -708,6 +709,8 @@ describeDb("W-3068: the invoice doors", () => {
                 );
           const credited = { qty: 1, amount: 5, items: 0 };
           const refused = { response: { code: "ORDER_EDIT_BELOW_CREDIT", credited } };
+          const { creditByLine } = await creditByLineOf(w.p, (await w.invoice()).id, [id]);
+          expect(creditByLine).toEqual({ [id]: credited }); // what an edit of the invoice reads
           await expect(list(0.5)).rejects.toMatchObject(refused);
           await list(3);
           const offRun = { routeRunId: null, routeRunStopId: null };
