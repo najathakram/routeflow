@@ -464,8 +464,9 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
   /** W-2697: undo a Void sale (restore-sale.ts). */
   restoreSale(id: string, dto: UnvoidInvoiceDto, user: JwtPayload) {
     const { prisma, featureConfig, orders, invoices, customers } = this;
+    const commission = (invoices as any).commissionEngine;
     return restoreSale(
-      { prisma, featureConfig, orders, invoices, customers: customers! },
+      { prisma, featureConfig, orders, invoices, customers: customers!, commission },
       id,
       dto,
       user,

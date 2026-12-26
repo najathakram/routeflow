@@ -5,6 +5,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import type { CustomersService } from "../../customers/customers.service";
+import type { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { hasDeliveryEvidence, markSaleDelivered } from "../../orders/delivered-stamp";
 import { restateLineEvidence } from "../../orders/delivered-line-correction";
 import { readInvoiceLed } from "../../orders/delivered-line-facts";
@@ -38,19 +39,63 @@ const newestMeta = async (db: any, action: string, entityId: string) =>
     })
   )?.meta as any;
 
-/** A voided sale: its order was cancelled with it, or an earlier Unvoid stopped after opening it again. */
+/** Everything one restore follows; kept on its start row, so a resume reads the same figures. */
+interface Plan {
+  invoiceId: string;
+  voidRowId: string | null;
+  /** Credit memo money the void took off; it is not put back, the screen says the amount. */
+  memo?: number;
+  fromStatus?: string;
+  invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
+  lines: Array<{ id: string; deliveredQty: number; qty?: number }>;
+  payments: Array<{ creditId: string; amount: number }>;
+  /** false: voided before the void kept a record, so these are today's sources, not what was. */
+  exact: boolean;
+}
+
+/** This invoice's void record: the newest cancel row that carries one for it (never just the newest cancel). */
+async function voidRowOf(db: any, orderId: string, invoiceId: string) {
+  const rows: Array<{ id: string; meta: any }> = await db.auditLog.findMany({
+    where: { action: AUDIT_ACTIONS.ORDER_CANCELLED, entityId: orderId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, meta: true },
+  });
+  return rows.find((r) => r.meta?.voidSale?.invoice?.id === invoiceId);
+}
+
+/** A restore that began and has no closing row, unless a newer void replaced it. */
+async function openRestore(db: any, orderId: string, invoiceId: string): Promise<Plan | null> {
+  const rows: Array<{ action: string; meta: any }> = await db.auditLog.findMany({
+    where: {
+      action: { in: [AUDIT_ACTIONS.SALE_RESTORE_STARTED, AUDIT_ACTIONS.SALE_RESTORED] },
+      entityId: orderId,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { action: true, meta: true },
+  });
+  const mine = rows.find((r) => r.meta?.invoiceId === invoiceId);
+  if (mine?.action !== AUDIT_ACTIONS.SALE_RESTORE_STARTED) return null;
+  const voided = await voidRowOf(db, orderId, invoiceId);
+  return voided && voided.id !== mine.meta.voidRowId ? null : (mine.meta as Plan);
+}
+
 export async function restoreOffered(
   featureConfig: InvoiceLedConfig | undefined,
   db: any,
   tenantId: string,
-  orderId: string,
+  inv: { id: string; orderId: string; status: string },
 ): Promise<boolean> {
-  const order = await db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+  if (await openRestore(db, inv.orderId, inv.id)) return true;
+  if (inv.status !== InvoiceStatus.VOID) return false;
+  if (await voidRowOf(db, inv.orderId, inv.id)) return true;
+  const order = await db.order.findUnique({
+    where: { id: inv.orderId },
+    select: { status: true },
+  });
   const open = order?.status === OrderStatus.PENDING || order?.status === OrderStatus.DRAFT;
   if (order?.status !== OrderStatus.CANCELLED && !open) return false;
-  const cancelled = await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId);
-  if (open && !cancelled) return false;
-  return !!cancelled?.voidSale || readInvoiceLed({ featureConfig }, db, tenantId);
+  if (open && !(await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, inv.orderId))) return false;
+  return readInvoiceLed({ featureConfig }, db, tenantId);
 }
 
 /** The credit the void's take-back made from this invoice's payments (each payment was lowered to 0.00). */
@@ -74,14 +119,62 @@ const balanceOf = (credits: ReadonlyArray<{ balance: unknown }>) =>
 
 /** What the Unvoid box says first, where the invoice will come back as a draft; undefined = it comes back issued. */
 export async function restoreAsDraft(db: any, orderId: string, invoiceId: string) {
-  const order = await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId);
-  const before = (await newestMeta(db, "invoice.voided", invoiceId))?.before;
-  const undelivered = order?.fromStatus !== OrderStatus.DELIVERED;
-  if (!undelivered && before && before.status !== InvoiceStatus.DRAFT) return undefined;
+  const row = await voidRowOf(db, orderId, invoiceId);
+  const fromStatus =
+    row?.meta.fromStatus ??
+    (await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId))?.fromStatus;
+  const status = row
+    ? row.meta.voidSale.invoice.status
+    : (await newestMeta(db, "invoice.voided", invoiceId))?.before?.status;
+  const undelivered = fromStatus !== OrderStatus.DELIVERED;
+  // with a record, a sale sent before delivery gets its status and payments back
+  if (status && status !== InvoiceStatus.DRAFT && (row || !undelivered)) return undefined;
   return { undelivered, credit: balanceOf(await takenBackCredits(db, invoiceId)) };
 }
 
+async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<Plan> {
+  const row = await voidRowOf(db, orderId, invoiceId);
+  if (row) {
+    const { invoice, lines, payments } = row.meta.voidSale;
+    let memo = 0;
+    for (const p of payments) if (p.creditNoteId) memo = roundMoney(memo + p.amount);
+    return {
+      invoiceId,
+      memo,
+      voidRowId: row.id,
+      fromStatus: row.meta.fromStatus,
+      invoice,
+      lines,
+      // only what the take-back turned into credit; other credit used stays the customer's
+      payments: payments
+        .filter((p: any) => p.creditId)
+        .map((p: any) => ({ creditId: p.creditId, amount: p.amount })),
+      exact: true,
+    };
+  }
+  const billed: Array<{ orderItemId: string; qty: unknown }> = await db.invoiceItem.findMany({
+    where: { invoiceId, orderItemId: { not: null } },
+    select: { orderItemId: true, qty: true },
+  });
+  const sums = new Map<string, number>();
+  for (const i of billed) sums.set(i.orderItemId, (sums.get(i.orderItemId) ?? 0) + Number(i.qty));
+  const before = (await newestMeta(db, "invoice.voided", invoiceId))?.before;
+  return {
+    invoiceId,
+    voidRowId: null,
+    fromStatus: (await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId))?.fromStatus,
+    invoice: { status: before?.status },
+    lines: [...sums].map(([id, deliveredQty]) => ({ id, deliveredQty })),
+    payments: (await takenBackCredits(db, invoiceId)).map((c) => ({
+      creditId: c.id,
+      amount: Number(c.amount),
+    })),
+    exact: false,
+  };
+}
+
 export interface RestoreSaleDeps {
+  commission?: Pick<CommissionEngineService, "syncInvoiceCommissionSafe">;
   prisma: PrismaService;
   featureConfig?: InvoiceLedConfig;
   orders: OrdersService;
@@ -109,73 +202,212 @@ async function restore(deps: RestoreSaleDeps, id: string, dto: UnvoidInvoiceDto,
   const tenantId = prisma.getTenantId() as string;
   await counterPay.voidScope(prisma, id, user); // a till sale asks the void-sale right, as Void sale does
   const inv = (await invoices.findOne(id, user)) as Record<string, any>;
-  if (inv.status !== InvoiceStatus.VOID)
-    return inv.status === InvoiceStatus.DRAFT && inv.orderId ? { ...inv, leftAsDraft: true } : inv;
   const orderId: string | null = inv.orderId;
-  if (!orderId || !(await restoreOffered(featureConfig, db, tenantId, orderId)))
-    return invoices.unvoidInvoice(id, user, dto);
+  const isVoid = inv.status === InvoiceStatus.VOID;
+  let plan = orderId ? await openRestore(db, orderId, id) : null;
+  if (!plan) {
+    if (!isVoid) return inv;
+    if (
+      !orderId ||
+      !(await restoreOffered(featureConfig, db, tenantId, {
+        id,
+        orderId,
+        status: inv.status,
+      }))
+    )
+      return invoices.unvoidInvoice(id, user, dto);
+  }
   const order = await db.order.findUnique({
-    where: { id: orderId },
-    select: { status: true, deliveredAt: true },
+    where: { id: orderId! },
+    select: { status: true },
   });
   // W-2697: every question and every refusal comes BEFORE the first write.
-  await uGate.assertUnvoidCustomerParity(
-    db,
-    { customerId: inv.customerId, orderId },
-    inv.customerId,
-  );
-  const ack = await assertRestorable(deps, { id, ...inv } as VoidedInvoice, dto, user);
+  let ack: iGate.Ack;
+  if (isVoid) {
+    await uGate.assertUnvoidCustomerParity(
+      db,
+      { customerId: inv.customerId, orderId },
+      inv.customerId,
+    );
+    ack = await assertRestorable(deps, { ...inv, id, orderId } as VoidedInvoice, dto, user);
+  }
+  if (!plan) {
+    plan = await buildPlan(db, orderId!, id);
+    await mark(db, AUDIT_ACTIONS.SALE_RESTORE_STARTED, orderId!, user, plan);
+  }
 
-  const wasOrder = (await newestMeta(db, AUDIT_ACTIONS.ORDER_CANCELLED, orderId))?.fromStatus;
-  const wasInvoice = (await newestMeta(db, "invoice.voided", id))?.before;
+  if (order?.status === OrderStatus.CANCELLED) await orders.reopenOrder(orderId!, user, dto, true);
+  let amendedPeriod: unknown;
+  if (isVoid)
+    ({ amendedPeriod } = (await invoices.unvoidInvoice(id, user, { ...dto, ...ack })) as {
+      amendedPeriod?: unknown;
+    });
 
-  if (order?.status === OrderStatus.CANCELLED) await orders.reopenOrder(orderId, user, dto, true);
-  const { amendedPeriod } = (await invoices.unvoidInvoice(id, user, { ...dto, ...ack })) as {
-    amendedPeriod?: unknown;
-  };
-
-  // Read before the send: an automatic apply there is not "already used".
-  const credits = await takenBackCredits(db, id);
-  const creditUsed = roundMoney(
-    credits.reduce((s, c) => s + Number(c.amount) - Number(c.balance), 0),
-  );
-
-  let leftAsDraft = true;
+  // The sale is open from here: a stop answers with what is left, and the same press finishes it.
+  let done: Awaited<ReturnType<typeof finish>> | undefined;
   try {
-    if (wasOrder === OrderStatus.DELIVERED) {
-      await raiseCameBackRecords(prisma, orderId, id);
-      await markSaleDelivered(
-        prisma,
-        orderId,
-        order?.deliveredAt ?? new Date(),
-        OrderStatus.PENDING,
-      );
-      if (wasInvoice && wasInvoice.status !== InvoiceStatus.DRAFT) {
-        await invoices.send(id, { suppressNotify: true }); // the customer already has this invoice
-        leftAsDraft = false;
-        await applyCredits(deps, id, inv.customerId, credits, user);
-      }
-    }
+    done = await finish(deps, orderId!, plan, inv.customerId, user);
+    await mark(db, AUDIT_ACTIONS.SALE_RESTORED, orderId!, user, { invoiceId: id });
   } catch (e) {
-    // The invoice is restored already: answer with what is open, never "it failed".
     logger.warn(`restore of invoice ${id} stopped: ${(e as Error).message}`);
   }
 
   const after = (await invoices.findOne(id, user)) as Record<string, any>;
+  const draft = after.status === InvoiceStatus.DRAFT;
+  const held = draft || !done ? await creditsLeft(db, plan) : 0;
   return {
     ...after,
     amendedPeriod,
-    ...(leftAsDraft
+    ...(plan.exact ? {} : { noRecord: true }),
+    ...(plan.memo ? { creditMemoNotApplied: plan.memo } : {}),
+    ...(done ? {} : { unfinished: { creditNotApplied: held } }),
+    ...(done && draft
       ? {
-          leftAsDraft,
+          leftAsDraft: true,
           undelivered: after.order?.status !== OrderStatus.DELIVERED,
-          creditHeld: balanceOf(credits),
+          creditHeld: held,
         }
       : {}),
-    ...(!leftAsDraft && creditUsed > 0
-      ? { creditUsed, creditShort: confirmedBalance(after.total, after.payments) }
+    ...(done?.used || done?.bounced
+      ? {
+          creditUsed: done.used,
+          creditBounced: done.bounced,
+          creditShort: confirmedBalance(after.total, after.payments),
+        }
       : {}),
   };
+}
+
+const mark = (
+  db: any,
+  action: string,
+  orderId: string,
+  user: JwtPayload,
+  meta: Plan | { invoiceId: string },
+) =>
+  db.auditLog.create({
+    data: {
+      userId: user.sub,
+      impersonatedBy: user.impersonatedBy ?? null,
+      action,
+      entityType: "Order",
+      entityId: orderId,
+      meta,
+    },
+  });
+
+/** How much of the planned payments is not on the invoice. */
+async function creditsLeft(db: any, plan: Plan): Promise<number> {
+  let left = 0;
+  for (const p of plan.payments) left += Math.max(0, p.amount - (await appliedFrom(db, plan, p)));
+  return roundMoney(left);
+}
+
+async function appliedFrom(db: any, plan: Plan, p: { creditId: string }): Promise<number> {
+  const rows: Array<{ amount: unknown }> = await db.invoicePayment.findMany({
+    where: { invoiceId: plan.invoiceId, advancePaymentId: p.creditId, status: { not: "VOID" } },
+    select: { amount: true },
+  });
+  return roundMoney(rows.reduce((s, r) => s + Number(r.amount), 0));
+}
+
+/** Delivery, invoice status, payments: each reads what is there now and does only what is missing. */
+async function finish(
+  deps: RestoreSaleDeps,
+  orderId: string,
+  plan: Plan,
+  customerId: string,
+  user: JwtPayload,
+) {
+  const { prisma } = deps;
+  const db = prisma.forTenant();
+  const id = plan.invoiceId;
+  const readOrder = async () =>
+    (await db.order.findUnique({
+      where: { id: orderId },
+      select: { status: true, deliveredAt: true },
+    }))!;
+  const none = { used: 0, bounced: 0 };
+  // lines added, removed or raised by hand since the void: nothing is delivered or issued for the person
+  const changed = plan.exact && (await linesChanged(db, orderId, plan));
+  let order = await readOrder();
+  const wasDelivered = plan.fromStatus === OrderStatus.DELIVERED;
+  if (wasDelivered && !changed && order.status === OrderStatus.PENDING) {
+    await raiseAndDeliver(prisma, orderId, plan, order.deliveredAt ?? new Date());
+    order = await readOrder();
+  }
+  if (changed || (wasDelivered && order.status !== OrderStatus.DELIVERED)) return none;
+  if (!plan.exact && !wasDelivered) return none; // no record: the credit stays the customer's
+  const { status } = plan.invoice;
+  if (!status || status === InvoiceStatus.DRAFT) return none;
+
+  // Its own write, not Send: no email, and a sale sent before delivery gets back what it had.
+  await prisma.tenantTransaction(async (tx) => {
+    const paid = status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL;
+    const moved = await tx.invoice.updateMany({
+      where: { id, status: InvoiceStatus.DRAFT },
+      data: {
+        status: paid ? InvoiceStatus.SENT : (status as InvoiceStatus),
+        ...(plan.invoice.sentAt ? { sentAt: new Date(plan.invoice.sentAt) } : {}),
+      },
+    });
+    if (moved.count) await deps.commission?.syncInvoiceCommissionSafe(id, tx);
+  });
+
+  let used = 0;
+  let bounced = 0;
+  for (const p of plan.payments) {
+    const want = roundMoney(p.amount - (await appliedFrom(db, plan, p)));
+    if (want <= 0) continue;
+    const credit = await db.advancePayment.findUnique({
+      where: { id: p.creditId },
+      select: { balance: true, sourcePaymentId: true },
+    });
+    const inv = await db.invoice.findUnique({ where: { id }, include: { payments: true } });
+    const due = confirmedBalance(inv!.total, inv!.payments);
+    const amount = Math.min(want, Number(credit?.balance ?? 0), due);
+    const apply = () =>
+      deps.customers.applyAdvancePaymentToInvoice(
+        p.creditId,
+        { invoiceId: id, amount },
+        customerId,
+        recorderOf(user, "STAFF"),
+      );
+    // a busy lock is tried once more before it counts as a stop
+    if (amount > 0)
+      await apply().catch((e) => {
+        if (e instanceof HttpException && [409, 503].includes(e.getStatus())) return apply();
+        throw e;
+      });
+    const short = roundMoney(Math.min(want, due) - amount);
+    if (short <= 0) continue;
+    const source = await db.invoicePayment.findUnique({
+      where: { id: credit?.sourcePaymentId ?? "" },
+      select: { status: true },
+    });
+    if (source?.status === "VOID") bounced = roundMoney(bounced + short);
+    else used = roundMoney(used + short);
+  }
+  if (plan.invoice.paidAt)
+    await db.invoice.updateMany({
+      where: { id, status: InvoiceStatus.PAID },
+      data: { paidAt: new Date(plan.invoice.paidAt) },
+    });
+  return { used, bounced };
+}
+
+async function linesChanged(db: any, orderId: string, plan: Plan): Promise<boolean> {
+  const lines: Array<{ id: string; qty: unknown }> = await db.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" }, qty: { gt: 0 } },
+    select: { id: true, qty: true },
+  });
+  const was = new Map(plan.lines.map((l) => [l.id, l]));
+  return (
+    lines.some((l) => {
+      const w = was.get(l.id);
+      return !w || (w.qty != null && w.qty !== Number(l.qty));
+    }) || plan.lines.some((w) => w.qty && !lines.some((l) => l.id === w.id))
+  );
 }
 
 type VoidedInvoice = {
@@ -270,58 +502,38 @@ async function assertRestorable(
   }
 }
 
-async function raiseCameBackRecords(prisma: PrismaService, orderId: string, invoiceId: string) {
+/**
+ * The delivered figures go back AFTER the reopen took the stock (written first, a cut line would take none), in one
+ * transaction with the Delivered status: an order that moved on has nothing raised.
+ */
+async function raiseAndDeliver(prisma: PrismaService, orderId: string, plan: Plan, at: Date) {
   await prisma.tenantTransaction(async (tx) => {
-    const items = await tx.invoiceItem.findMany({
-      where: { invoiceId, orderItemId: { not: null } },
-      select: { orderItemId: true, qty: true },
-    });
-    const billed = new Map<string, number>();
-    for (const i of items)
-      billed.set(i.orderItemId!, (billed.get(i.orderItemId!) ?? 0) + Number(i.qty));
-    const zeroed = await tx.orderItem.findMany({
-      where: { orderId, id: { in: [...billed.keys()] }, deliveredQty: 0, productId: { not: null } },
-      select: { id: true, productId: true, tenantId: true },
-    });
-    const basis = await deliveredBasisByLine(tx, orderId);
-    for (const li of zeroed) {
-      if (!hasDeliveryEvidence(basis, li.id)) continue; // never recorded: the delivered stamp fills it
-      const qty = billed.get(li.id)! - (basis.byLineId.get(li.id) ?? 0);
-      if (qty <= 0) continue;
-      await restateLineEvidence(
-        tx,
-        { orderId, tenantId: li.tenantId, evidence: [] },
-        li,
-        qty, // no office sum is passed, so this writes ONE office row of the missing quantity
-        "OFFICE",
-      );
-      await tx.orderItem.update({
-        where: { id: li.id },
-        data: { deliveredQty: billed.get(li.id)! },
+    const lines: Array<{ id: string; productId: string; tenantId: string; deliveredQty: unknown }> =
+      await tx.orderItem.findMany({
+        where: { orderId, productId: { not: null } },
+        select: { id: true, productId: true, tenantId: true, deliveredQty: true },
       });
+    const basis = await deliveredBasisByLine(tx, orderId);
+    for (const li of lines) {
+      const was = plan.lines.find((l) => l.id === li.id)?.deliveredQty ?? 0;
+      if (Number(li.deliveredQty) >= was) continue;
+      if (!hasDeliveryEvidence(basis, li.id)) continue; // never recorded: the delivered stamp fills it
+      const qty = was - (basis.byLineId.get(li.id) ?? 0);
+      if (qty > 0)
+        await restateLineEvidence(
+          tx,
+          { orderId, tenantId: li.tenantId, evidence: [] },
+          li,
+          qty, // no office sum is passed, so this writes ONE office row of the missing quantity
+          "OFFICE",
+        );
+      await tx.orderItem.update({ where: { id: li.id }, data: { deliveredQty: was } });
     }
+    await markSaleDelivered(
+      { tenantTransaction: (fn: any) => fn(tx) },
+      orderId,
+      at,
+      OrderStatus.PENDING,
+    );
   });
-}
-
-/** Each credit's remainder back on the invoice, never more than is due. A refusal leaves it as customer credit. */
-async function applyCredits(
-  deps: RestoreSaleDeps,
-  invoiceId: string,
-  customerId: string,
-  credits: ReadonlyArray<{ id: string }>,
-  user: JwtPayload,
-) {
-  for (const c of credits) {
-    try {
-      await deps.customers.applyAdvancePaymentToInvoice(
-        c.id,
-        { invoiceId },
-        customerId,
-        recorderOf(user, "STAFF"),
-      );
-    } catch (e) {
-      // spent, or nothing left to pay: the rest stays customer credit
-      if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
-    }
-  }
 }

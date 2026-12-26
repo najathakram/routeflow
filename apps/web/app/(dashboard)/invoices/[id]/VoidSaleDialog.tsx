@@ -237,8 +237,7 @@ export function VoidSaleDialog({
       <form id="void-sale-form" className="space-y-3 text-sm" onSubmit={submit} noValidate>
         <p>
           This cancels the {invoiceFirst ? "sale" : "order"} and voids invoice{" "}
-          {invoice.invoiceNumber} in one step. You can undo this from the invoice.
-          {ownMemos.length > 0 ? " Undo doesn't bring the memo back." : null}
+          {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
         {promisesCredit ? (
           <p className="font-medium">What the customer paid becomes customer credit.</p>

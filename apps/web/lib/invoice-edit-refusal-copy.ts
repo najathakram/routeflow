@@ -25,7 +25,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,
-  VOID: "This invoice is void. Unvoid it first, then edit it.",
+  VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't change on a sent invoice.",

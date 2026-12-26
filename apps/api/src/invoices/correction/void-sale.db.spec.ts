@@ -18,6 +18,12 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { recordPackChange } from "../../products/pack-history";
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
@@ -1704,6 +1710,279 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     }, 120_000);
 
   // ── W-2697: restore-sale, the undo of a Void sale ──
+  describe("W-2697 the restore resumes from the void's record", () => {
+    const busy = (status: 409 | 503) =>
+      status === 409 ? new ConflictException("busy") : new ServiceUnavailableException("down");
+    const paidSale = async () => {
+      const s = await delivered({ paid: 50 });
+      await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PAID" } });
+      const before = await picture(s);
+      await voided(s, "CAME_BACK", { takeBack: true, expectedUpdatedAt: await token(s) });
+      return { s, before };
+    };
+    // each step is done and then the run breaks, or the next step refuses
+    const after = (holder: any, name: string, status: 409 | 503) => () => {
+      const real = holder[name].bind(holder);
+      const spy = jest.spyOn(holder, name).mockImplementationOnce(async (...a: any[]) => {
+        await real(...a);
+        throw busy(status);
+      });
+      return spy;
+    };
+    const instead =
+      (holder: any, name: string, status: 409 | 503, times = 1) =>
+      () => {
+        const spy = jest.spyOn(holder, name);
+        for (let i = 0; i < times; i++) spy.mockRejectedValueOnce(busy(status));
+        return spy;
+      };
+    const stops = [
+      "after the reopen",
+      "after the unvoid",
+      "",
+      "at the invoice status write",
+      "at the credit, busy twice",
+      "after the credit",
+    ].map((n) => [n]);
+    const stopAt = (name: string): jest.SpyInstance => {
+      const svc = h.invoicesService as any;
+      if (name === stops[0][0]) return after(h.orders, "reopenOrder", 503)();
+      if (name === stops[1][0]) return after(svc, "unvoidInvoice", 409)();
+      const customers = (voider as any).customers;
+      if (name === stops[4][0]) return instead(customers, "applyAdvancePaymentToInvoice", 409, 2)();
+      const real = customers.applyAdvancePaymentToInvoice.bind(customers);
+      return jest
+        .spyOn(customers, "applyAdvancePaymentToInvoice")
+        .mockImplementation(async (...a: any[]) => {
+          await real(...a);
+          throw new BadRequestException("gone after the write");
+        });
+    };
+
+    for (const [name] of stops.filter((_, i) => i !== 2))
+      it(`a stop ${name}: the same press ends where an unbroken one does, no email`, async () => {
+        const { s, before } = await paidSale();
+        const send = jest.spyOn(h.invoicesService, "send");
+        // the unvoid's own commission sync is let through: only the status write's is refused
+        const svc = h.invoicesService as any;
+        const spy =
+          name === stops[3][0]
+            ? (() => {
+                const real = svc.unvoidInvoice.bind(svc);
+                return jest
+                  .spyOn(svc, "unvoidInvoice")
+                  .mockImplementationOnce(async (...a: any[]) => {
+                    const out = await real(...a);
+                    jest
+                      .spyOn(svc.commissionEngine, "syncInvoiceCommissionSafe")
+                      .mockRejectedValueOnce(busy(503));
+                    return out;
+                  });
+              })()
+            : stopAt(name);
+        await restore(s).catch(() => undefined);
+        spy.mockRestore();
+        await restore(s);
+        expect(await picture(s)).toEqual(before);
+        expect(send).not.toHaveBeenCalled();
+        send.mockRestore();
+      }, 120_000);
+
+    it("a stop with the credit not back says the amount, then finishes", async () => {
+      const { s, before } = await paidSale();
+      const spy = stopAt(stops[4][0]);
+      const out = await restore(s);
+      spy.mockRestore();
+      expect(out.unfinished).toEqual({ creditNotApplied: 50 });
+      const open: any = await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.findOne(s.invoice.id, s.principal),
+      );
+      expect(open.restoreStarted).toBe(true);
+      await restore(s);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    it("a sale sent but not delivered, 20.00 of 50.00 paid: Partial again, 30.00 due, sent date kept", async () => {
+      const s = await delivered({ shipped: false, paid: 20 });
+      const sentAt = new Date("2026-01-02T03:04:05.000Z");
+      await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { sentAt } });
+      const before = await picture(s);
+      await run(s, { takeBack: true, expectedUpdatedAt: await token(s) });
+      await restore(s);
+      expect(await picture(s)).toMatchObject({
+        order: "PENDING",
+        invoice: "PARTIAL",
+        due: 30,
+        credit: 0,
+        stock: before.stock,
+      });
+      const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      expect(inv.sentAt).toEqual(sentAt);
+    }, 120_000);
+
+    it("cut 10 to 8 with 2 kept: delivered reads 10 and the shelf 90, not 98 or 88", async () => {
+      const s = await delivered({ cutTo: 8 });
+      await h.prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { qty: 8, subtotal: 40 },
+      });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 40, total: 40 },
+      });
+      await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { invoicedQty: 8 } });
+      const before = await picture(s);
+      await voided(s);
+      await restore(s);
+      expect(await picture(s)).toEqual(before);
+      expect(before.lines[0]).toMatchObject({ qty: 8, delivered: 10 });
+    }, 120_000);
+
+    it("B's invoice voided earlier, then A voided and restored: B's delivered reads 5", async () => {
+      const s = await delivered({ siblings: true });
+      await h.prisma.invoice.updateMany({
+        where: { tenantId: s.tenantId, id: { not: s.invoice.id } },
+        data: { status: "VOID" },
+      });
+      await h.prisma.orderItem.update({ where: { id: s.lineB.id }, data: { invoicedQty: 0 } });
+      const before = await picture(s);
+      await run(s, {
+        shippedLines: [s.lineA, s.lineB].map((l) => ({ orderItemId: l.id, answer: "CAME_BACK" })),
+      });
+      await restore(s);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    it("void, reopened by hand, cancelled again, Unvoid: the delivered sale is back, 0.00 due", async () => {
+      const { s, before } = await paidSale();
+      await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.orders.changeStatus(s.order.id, { status: "CANCELLED" } as any, s.principal),
+      );
+      await restore(s);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    it("the order moved to Confirmed in between: nothing raised, a draft, the credit kept", async () => {
+      const { s } = await paidSale();
+      await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+      await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+      const out = await restore(s);
+      expect(out).toMatchObject({ leftAsDraft: true, undelivered: true, creditHeld: 50 });
+      expect(await picture(s)).toMatchObject({ invoice: "DRAFT", credit: 50 });
+      expect((await picture(s)).lines[0].delivered).toBe(0);
+    }, 120_000);
+
+    it("a line raised by hand in between: a draft, nothing delivered for the person", async () => {
+      const { s } = await paidSale();
+      await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+      await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { qty: 12 } });
+      const out = await restore(s);
+      expect(out).toMatchObject({ leftAsDraft: true, creditHeld: 50 });
+      expect((await picture(s)).order).toBe("PENDING");
+    }, 120_000);
+
+    it("credit already spent before this void is not called used", async () => {
+      const { s } = await paidSale();
+      const older = await h.prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 10,
+          balance: 0,
+          method: "CASH",
+        } as any,
+      });
+      await h.prisma.invoicePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          amount: "0.00",
+          method: "CASH",
+          status: "PAID",
+        } as any,
+      });
+      const zero = await h.prisma.invoicePayment.findFirstOrThrow({
+        where: { invoiceId: s.invoice.id, amount: 0 },
+        orderBy: { createdAt: "desc" },
+      });
+      await h.prisma.advancePayment.update({
+        where: { id: older.id },
+        data: { sourcePaymentId: zero.id },
+      });
+      const out = await restore(s);
+      expect(out.creditUsed).toBeUndefined();
+      expect(out.status).toBe("PAID");
+    }, 120_000);
+
+    it("case 6: pack 12 then 6 between void and Unvoid: the shelf ends where it was", async () => {
+      const s = await delivered();
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 12 } });
+      const before = await picture(s);
+      await voided(s);
+      await h.prisma.$transaction(async (tx: any) => {
+        await recordPackChange(tx, { tenantId: s.tenantId, productId: s.pA.id, to: 6 });
+        await tx.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 6 } });
+      });
+      await restore(s);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    it("two presses at once in the middle: one result", async () => {
+      const { s, before } = await paidSale();
+      const spy = stopAt("after the unvoid");
+      await restore(s).catch(() => undefined);
+      spy.mockRestore();
+      await Promise.allSettled([restore(s), restore(s)]);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+
+    it("a credit memo the void took off is not put back: its amount is said", async () => {
+      const { s } = await paidSale();
+      const row = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.order.id, action: "order.cancelled" },
+      });
+      const meta = row.meta as any;
+      meta.voidSale.payments.push({
+        id: "m",
+        method: "CREDIT_NOTE",
+        amount: 5,
+        creditNoteId: "cn",
+      });
+      await h.prisma.auditLog.update({ where: { id: row.id }, data: { meta } });
+      expect((await restore(s)).creditMemoNotApplied).toBe(5);
+    }, 120_000);
+
+    it("the old page: reopened by hand, its plain Unvoid gives a draft and moves nothing else", async () => {
+      const { s } = await paidSale();
+      await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+      const open = await picture(s);
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.unvoidInvoice(s.invoice.id, s.principal),
+      );
+      // as master: the invoice is a draft that bills its line again, and that is all
+      expect(await picture(s)).toEqual({
+        ...open,
+        invoice: "DRAFT",
+        lines: [{ ...open.lines[0], billed: 10 }],
+      });
+    }, 120_000);
+
+    it("voided before the record: says so, and Unvoid still brings it back", async () => {
+      const { s, before } = await paidSale();
+      const row = await h.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: s.order.id, action: "order.cancelled" },
+      });
+      await h.prisma.auditLog.update({
+        where: { id: row.id },
+        data: { meta: { fromStatus: "DELIVERED" } },
+      });
+      const out = await restore(s);
+      expect(out.noRecord).toBe(true);
+      expect(await picture(s)).toEqual(before);
+    }, 120_000);
+  });
+
   const DAY = new Date("2026-01-05T15:00:00.000Z");
 
   async function delivered(opts: Parameters<typeof seed>[0] = {}) {
@@ -1855,14 +2134,14 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await onHand(s.pA.id)).toBe(-10);
   }, 120_000);
 
-  it("W-2697 row 14: not delivered yet: order Pending, invoice a draft, goods out again", async () => {
+  it("W-2697 row 14: not delivered yet: order Pending, invoice sent again, goods out again", async () => {
     const s = await delivered({ shipped: false });
     await run(s, {});
     const out = await restore(s);
-    expect(out.leftAsDraft).toBe(true);
+    expect(out.leftAsDraft).toBeUndefined();
     expect(await picture(s)).toMatchObject({
       order: "PENDING",
-      invoice: "DRAFT",
+      invoice: "SENT",
       stock: [90, 100],
     });
   }, 120_000);
@@ -2094,20 +2373,6 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(before).toMatchObject({ total: 48.71, due: 48.71 });
   }, 120_000);
 
-  it("W-2697 row 23: stopped after the unvoid: a draft, and Send finishes it", async () => {
-    const s = await delivered();
-    const before = await picture(s);
-    await voided(s);
-    const spy = jest.spyOn(h.invoicesService, "send").mockRejectedValueOnce(new Error("lost"));
-    await expect(restore(s)).rejects.toThrow("lost");
-    spy.mockRestore();
-    expect(await restore(s)).toMatchObject({ status: "DRAFT", leftAsDraft: true });
-    await h.tenantCtx.run(s.tenantId, () =>
-      h.invoicesService.send(s.invoice.id, { suppressNotify: true }),
-    );
-    expect(await picture(s)).toEqual(before);
-  }, 120_000);
-
   it("W-2697 row 26: two void invoices on one order: the pressed one comes back, the other refuses", async () => {
     const s = await delivered();
     await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "VOID" } });
@@ -2159,7 +2424,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect((await restore(s)).status).not.toBe("VOID");
   }, 120_000);
 
-  it("W-2697 restricted goods: sell anyway on the reopen and on the unvoid, never a dead end", async () => {
+  it("W-2697 restricted goods: sell anyway is asked once, before anything moves", async () => {
     const s = await delivered();
     await voided(s);
     const { tenantId } = s;
@@ -2221,7 +2486,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           };
         }
       }
-      expect({ asks, invoice: out?.status }).toEqual({ asks: 2, invoice: "SENT" });
+      expect({ asks, invoice: out?.status }).toEqual({ asks: 1, invoice: "SENT" }); // one question, one reason
     } finally {
       holders.forEach((x, i) => (x.sellingRestrictions = stubs[i]));
     }
@@ -2261,7 +2526,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         sentAt: sentAt.toISOString(),
         paidAt: paidAt.toISOString(),
       });
-      expect(r.lines).toEqual([{ id: s.lineA.id, deliveredQty: 10 }]);
+      expect(r.lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 10 }]);
       const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
       expect(r.payments).toHaveLength(2);
       for (const p of r.payments) {
@@ -2308,7 +2573,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     it("goods kept, after an earlier cut: the delivered figure is the one before the void (10 of a line of 8)", async () => {
       const s = await seed({ cutTo: 8 });
       await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
-      expect((await record(s)).lines).toEqual([{ id: s.lineA.id, deliveredQty: 10 }]);
+      expect((await record(s)).lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 8 }]);
     });
 
     it("two invoices on the order, B's voided earlier: every line's delivered figure", async () => {
@@ -2322,8 +2587,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       });
       const r = await record(s);
       expect([...r.lines].sort((a: any, b: any) => a.deliveredQty - b.deliveredQty)).toEqual([
-        { id: s.lineB.id, deliveredQty: 5 },
-        { id: s.lineA.id, deliveredQty: 10 },
+        { id: s.lineB.id, deliveredQty: 5, qty: 5 },
+        { id: s.lineA.id, deliveredQty: 10, qty: 10 },
       ]);
     });
 

@@ -2,10 +2,7 @@ import {
   API_ERROR_CODES,
   ORDER_BILLING_CHANGED_REASONS,
   UNVOID_BILLING_COPY,
-  unvoidAmendedPeriodNote,
-  type UnvoidInvoiceResult,
 } from "@routeflow/types";
-import { fmt } from "@/lib/formatting";
 import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 
 type Refusal = { response?: { status?: number; data?: { code?: unknown; reason?: unknown } } };
@@ -71,23 +68,4 @@ export function unvoidFailureCopy(err: unknown): string {
   if (res?.status === 400)
     return "This invoice is no longer void. Reload it to see where it stands.";
   return "Could not unvoid. Try again.";
-}
-
-/** The message after an unvoid. SA-839 §3 adds the filed-month line; W-2697 `sale`: the whole sale came back. */
-export function unvoidedToast(
-  sale: boolean,
-  res?: UnvoidInvoiceResult & { leftAsDraft?: boolean; creditUsed?: number; creditShort?: number },
-) {
-  const lines = [
-    sale && res?.leftAsDraft ? "Its invoice is a draft: check it, then send it." : "",
-    sale && res?.creditUsed
-      ? `${fmt(res.creditUsed)} of the credit was already used, so ${fmt(res.creditShort ?? 0)} is due.`
-      : "",
-    unvoidAmendedPeriodNote(res?.amendedPeriod) ?? "",
-  ].filter(Boolean);
-  return {
-    title: sale ? "The sale is back." : "Invoice unvoided — now a draft",
-    variant: "success" as const,
-    ...(lines.length ? { description: lines.join(" ") } : {}),
-  };
 }

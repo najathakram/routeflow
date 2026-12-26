@@ -125,7 +125,7 @@ import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
-import type { UnvoidInvoiceResult } from "@routeflow/types";
+import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
@@ -164,7 +164,7 @@ import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
-import { VoidedPaymentLine, VoidedSaleHint } from "./VoidedPaymentLine";
+import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
@@ -177,7 +177,7 @@ import {
 } from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
-import { unvoidedToast, unvoidToastFields } from "@/lib/unvoid-refusal-copy";
+import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
@@ -836,9 +836,7 @@ export default function InvoiceDetailPage() {
     (!invoiceFirst || isPendingMirror) &&
     (!saleUi.issuable || saleUi.deliver) &&
     !!(invoice as any).orderId;
-  const canUnvoid =
-    status === "VOID" && (invoice.order?.status !== "CANCELLED" || !!invoice.restoreOffered);
-  const saleBack = canUnvoid && invoice.order?.status === "CANCELLED"; // W-2697: Unvoid brings the sale back
+  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
@@ -1759,7 +1757,6 @@ export default function InvoiceDetailPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
         <div className="lg:col-span-2">
-          {saleBack && isStaff && <VoidedSaleHint />}
           <div className="relative overflow-hidden rounded-lg border border-surface-border bg-white p-4 shadow-card sm:p-8">
             {/* Status ribbon */}
             <StatusRibbon status={status} staff={isStaff} twoFact={twoFact} />
@@ -1814,7 +1811,7 @@ export default function InvoiceDetailPage() {
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={
-                      canUnvoid && !saleBack
+                      canUnvoid
                         ? (v) =>
                             unvoid.mutateAsync({
                               ...(typeof v === "string" ? { id: v } : v),
@@ -2567,13 +2564,18 @@ export default function InvoiceDetailPage() {
         onClose={() => setIsUnvoidOpen(false)}
         invoiceNumber={invoice.invoiceNumber}
         isPending={unvoid.isPending}
-        sale={saleBack}
         onConfirm={(reason) => {
           const run = () =>
-            unvoid.mutate(rw.attach({ id: invoice.id, reason, sale: saleBack || undefined }), {
+            unvoid.mutate(rw.attach({ id: invoice.id, ...(reason ? { reason } : {}) }), {
               onSuccess: (res: UnvoidInvoiceResult | undefined) => {
                 setIsUnvoidOpen(false);
-                toast(unvoidedToast(saleBack, res));
+                // SA-839 §3: one more line when the void sat in an already-filed month.
+                const note = unvoidAmendedPeriodNote(res?.amendedPeriod);
+                toast({
+                  title: "Invoice unvoided — now a draft",
+                  variant: "success",
+                  ...(note ? { description: note } : {}),
+                });
               },
               onError: (e: any) => {
                 if (rw.handle(e, run)) {

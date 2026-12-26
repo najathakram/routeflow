@@ -1,7 +1,7 @@
 /** W-2697: what one Void sale undid, on that void's `order.cancelled` row. Ids, figures and dates only. */
 export interface VoidSaleRecord {
   invoice: { id: string; status: string; sentAt: Date | null; paidAt: Date | null };
-  lines: Array<{ id: string; deliveredQty: number }>;
+  lines: Array<{ id: string; deliveredQty: number; qty?: number }>;
   /** The invoice's live payment rows, applied credits included (method, status, creditNoteId, advancePaymentId). */
   payments: Array<
     Record<"id" | "method" | "status", string> & {
@@ -17,7 +17,7 @@ export interface VoidSaleRecord {
 export async function readVoidSaleRecord(
   tx: any,
   invoiceId: string,
-  lines: ReadonlyArray<{ id: string; deliveredQty: unknown }>,
+  lines: ReadonlyArray<{ id: string; deliveredQty: unknown; qty: unknown }>,
 ): Promise<VoidSaleRecord> {
   const invoice = await tx.invoice.findUnique({
     where: { id: invoiceId },
@@ -36,7 +36,11 @@ export async function readVoidSaleRecord(
   });
   return {
     invoice,
-    lines: lines.map((l) => ({ id: l.id, deliveredQty: Number(l.deliveredQty) })),
+    lines: lines.map((l) => ({
+      id: l.id,
+      deliveredQty: Number(l.deliveredQty),
+      qty: Number(l.qty),
+    })),
     payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
   };
 }

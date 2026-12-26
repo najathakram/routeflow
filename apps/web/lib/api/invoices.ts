@@ -264,7 +264,6 @@ export interface Invoice extends Pick<
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
-  restoreOffered?: boolean;
   /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
   linesEditableBeforeDelivery?: boolean;
   /** W-2592: the order's edit revision, sent back with a line edit before delivery. */
@@ -1353,21 +1352,21 @@ export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean })
 
 export function useUnvoidInvoice() {
   const qc = useQueryClient();
-  type Target = Exclude<IdWithAck, string> & { reason?: string; sale?: boolean };
-  return useMutation<any, Error, IdWithAck | Target>({
+  return useMutation<any, Error, IdWithAck | (Exclude<IdWithAck, string> & { reason?: string })>({
     // SA-814: the invoice page toasts every unvoid refusal itself (copy from the body's `reason`): no second, global one.
     meta: { localErrorToast: true },
     mutationFn: (v) => {
       // W-1504 PR-8a: `reason` is the staff member's words for the audit row; it is not part of the ack.
-      // W-2697: `sale` brings back a voided sale (its order was cancelled with it), not just the invoice.
-      const { reason, sale, ...target } = (typeof v === "string" ? { id: v } : v) as Target;
-      const path = sale ? "restore-sale" : "unvoid";
+      const { reason, ...target } = (typeof v === "string" ? { id: v } : v) as Exclude<
+        IdWithAck,
+        string
+      > & { reason?: string };
       const { id, ack } = splitIdAck(target); // row 460: an unvoid re-sells the whole invoice, so it can carry an ack
       const body = ack || reason ? { ...ack, ...(reason ? { reason } : {}) } : undefined;
       return (
         body
-          ? apiClient.post(`/invoices/${id}/${path}`, body)
-          : apiClient.post(`/invoices/${id}/${path}`)
+          ? apiClient.post(`/invoices/${id}/unvoid`, body)
+          : apiClient.post(`/invoices/${id}/unvoid`)
       ).then((r) => r.data);
     },
     onSuccess: (_, v) => {

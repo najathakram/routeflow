@@ -19,6 +19,9 @@ export const AUDIT_ACTIONS = {
   ORDER_CANCELLED: "order.cancelled",
   /** SA-1136 W-2: a cancelled order reopened, written by claimReopenInTx in its own transaction; meta {toStatus}. Makes the newest cancelled-or-reopened row describe the current cancel episode. */
   ORDER_REOPENED: "order.reopened",
+  /** W-2697: an Unvoid of a voided sale began; meta = the plan it follows. Open until SALE_RESTORED names the same invoice. */
+  SALE_RESTORE_STARTED: "sale.restore-started",
+  SALE_RESTORED: "sale.restored",
   /** W-1188: an order whose business date differs from the day it was entered; meta {orderNumber, orderDay, enteredDay, direction, days, surface, registerKey}. One row per dated order, in create()'s own transaction. */
   ORDER_DATED: "order.dated",
   /** IF-1S.7 7b: an order that begins as an invoice-first DRAFT (the draft wrapper's createSale); no meta. One row per draft, in create()'s own transaction; the finalize door reads it as the order's origin. */

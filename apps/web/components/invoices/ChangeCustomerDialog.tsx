@@ -186,7 +186,6 @@ export function ChangeCustomerDialog({
     | "payments"
     | "sentAt"
     | "voidSaleOffered"
-    | "order"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
@@ -659,8 +658,7 @@ export function ChangeCustomerDialog({
               )}
             </div>
           )}
-          {/* A voided sale cannot move, so nothing here may promise the move and its Unvoid. */}
-          {picked && isVoid && invoice.order?.status !== "CANCELLED" && (
+          {picked && isVoid && (
             <p role="note" className="rounded-lg bg-surface-raised px-3 py-2 text-navy/80">
               {invoiceCustomerMoveVoidNotice(picked.businessName)}
             </p>

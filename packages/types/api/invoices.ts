@@ -143,6 +143,8 @@ export interface InvoiceEditFields {
   voidSaleOffered?: boolean;
   /** W-2697: a voided sale can be brought back whole (staff only). Never derived here. */
   restoreOffered?: boolean;
+  /** W-2697: an Unvoid stopped part way; the same press finishes it, whatever the invoice's status. */
+  restoreStarted?: boolean;
   /** W-2697: set where that Unvoid brings the invoice back as a DRAFT; `credit` stays the customer's. */
   restoreAsDraft?: { undelivered: boolean; credit: number };
   /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */
