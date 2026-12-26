@@ -68,6 +68,8 @@ const SENT_WRITERS: Record<string, string> = {
     "resolveImportStatus names the status an imported invoice is written with (SENT for an open one); the writes stay in import.service.ts: (a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
   "invoices/nsf-fee-invoice.ts":
     "W-1903: a returned-check fee on a written-off invoice is issued raw as its own SENT invoice in the bounce transaction (a bank fact, like the deposit flip): no send(), no notice, no email, no credit sweep",
+  "invoices/correction/restore-sale.ts":
+    "W-2697: a voided sale brought back gets the status it had, by its own write and with no email; it gives back an issue that already happened, so it does not ask the in-step judge (a sale with a voided sibling invoice reads out of step)",
   "invoices/delivery-payment-writer.ts":
     "driver cash at delivery (path 4): money in hand is never refused, so it RECORDS an out-of-step issue (F-5, `recordIssuedOutOfStep`)",
 };

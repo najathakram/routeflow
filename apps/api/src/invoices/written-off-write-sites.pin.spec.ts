@@ -55,6 +55,11 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 4,
     tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
   },
+  "invoices/correction/restore-sale.ts": {
+    pay: 0,
+    invStatus: 2,
+    tag: "exempt:both writes are status-guarded (where DRAFT, where PAID), so a WRITTEN_OFF row never matches",
+  },
   "invoices/correction/mirror-door.ts": {
     pay: 0,
     invStatus: 1,

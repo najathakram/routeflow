@@ -1260,7 +1260,7 @@ const REVISIONS: Record<string, RevisionRow> = {
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
   ),
-  "invoices/correction/restore-sale.ts::raiseCameBackRecords": statusOnly(
+  "invoices/correction/restore-sale.ts::raiseAndDeliver": statusOnly(
     "W-2697: deliveredQty only, on a sale being brought back",
   ),
   "orders/delivered-line-correction.ts::applyLineCorrections": statusOnly(
@@ -1595,6 +1595,10 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
     inv1Exempt:
       "W12 OPEN-2: counter synced after commit by recomputeOrderFromInvoices; R-1649 P5 owns this writer's INV-1 row with its fix",
     provedBy: ["invoices/invoices.update-in-place.db.spec.ts"],
+  },
+  // W-2697: plans the unvoid's claim to ask its refusal before anything moves
+  "invoices/correction/restore-sale.ts::assertRestorable": {
+    inv1Exempt: "asks only: the plan is never applied here, unvoidInvoice (W17) does the write",
   },
   // W26 / W29: both sides wiped
   "orders/orders.service.ts::OrdersService.deleteOrder": BOTH_WIPED,

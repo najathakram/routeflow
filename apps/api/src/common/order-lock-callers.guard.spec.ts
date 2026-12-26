@@ -356,6 +356,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
       [
         `${IS}#adjustInvoicedQtyForInvoice`,
         "invoices/invoiced-qty-derive.ts#setInvoicedQty",
+        "invoices/correction/restore-sale.ts#assertRestorable", // W-2697: asks only, writes nothing
         "invoices/unvoid-billing-claim.ts#planInvoicedQtyAdjustment", // its own definition line is read as a call,
       ].sort(),
     );

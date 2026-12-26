@@ -111,10 +111,9 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "SA-1506: an admin CORRECT lowers deliveredQty (or zeroes a taken-off line) and restates the office rows, in the guarded edit's transaction",
   },
-  "invoices/correction/restore-sale.ts::raiseCameBackRecords": {
+  "invoices/correction/restore-sale.ts::raiseAndDeliver": {
     kind: "not-a-lock-column",
-    reason:
-      "W-2697: the void undone raises deliveredQty of came-back lines back to what the invoice bills",
+    reason: "W-2697: the void undone raises deliveredQty back to the figure the void recorded",
   },
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "not-a-lock-column",

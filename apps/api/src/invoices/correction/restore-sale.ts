@@ -3,6 +3,7 @@ import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
+import { auditActorOf } from "../../audit/request-actor";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import type { CustomersService } from "../../customers/customers.service";
 import type { CommissionEngineService } from "../../sales-agents/commission-engine.service";
@@ -19,6 +20,7 @@ import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import type { UnvoidInvoiceDto } from "../dto/unvoid-invoice.dto";
 import { confirmedBalance } from "../invoice-balance-classify";
 import type { InvoiceLedConfig } from "../invoice-led";
+import { auditInvoiceMarkedSent } from "../invoice-audit";
 import * as iGate from "../invoice-restriction-gate";
 import * as uGate from "../invoice-unvoid-gate";
 import type { InvoicesService } from "../invoices.service";
@@ -365,6 +367,7 @@ async function finish(
 
   // Its own write, not Send: no email, and a sale sent before delivery gets back what it had.
   await prisma.tenantTransaction(async (tx) => {
+    const tenantId = prisma.getTenantId() as string;
     const paid = status === InvoiceStatus.PAID || status === InvoiceStatus.PARTIAL;
     const moved = await tx.invoice.updateMany({
       where: { id, status: InvoiceStatus.DRAFT },
@@ -373,7 +376,10 @@ async function finish(
         ...(plan.invoice.sentAt ? { sentAt: new Date(plan.invoice.sentAt) } : {}),
       },
     });
-    if (moved.count) await deps.commission?.syncInvoiceCommissionSafe(id, tx);
+    if (moved.count) {
+      await auditInvoiceMarkedSent(tx, { id, tenantId }, auditActorOf(user));
+      await deps.commission?.syncInvoiceCommissionSafe(id, tx);
+    }
   });
 
   let used = 0;
