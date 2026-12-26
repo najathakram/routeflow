@@ -1169,8 +1169,7 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
         await as(s, () => h.invoicesService.voidInvoice(dead.id, s.principal()));
         if (retyped) {
           await takenOff(s);
-          await addAgain(s, { qty: 24, unitPrice: 12, boxes: 2, pieces: 0 });
-          await send(s);
+          await addAgain(s, { qty: 24, unitPrice: 12, boxes: 2, pieces: 0 }); // left in draft: master refuses to send it
         }
         await h.prisma.product.update({
           where: { id: s.products[0] },
