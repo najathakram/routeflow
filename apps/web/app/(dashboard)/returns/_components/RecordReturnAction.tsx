@@ -25,6 +25,9 @@ export interface RecordReturnActionProps {
    *  and there is no button of its own. Omit both for the usual button + dialog. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Passed to the dialog: a line under the customer's name, and told of a saved return, refund or credit. */
+  note?: string;
+  onRecorded?: () => void;
 }
 
 /** Renders nothing when the tenant lacks the orders_inline_returns add-on. */
@@ -36,6 +39,8 @@ export function RecordReturnAction({
   allowRefund = false,
   open: controlledOpen,
   onOpenChange,
+  note,
+  onRecorded,
 }: RecordReturnActionProps) {
   const [ownOpen, setOwnOpen] = React.useState(false);
   const controlled = onOpenChange !== undefined;
@@ -69,6 +74,8 @@ export function RecordReturnAction({
         orderId={orderId}
         sourceOrderId={sourceOrderId}
         allowRefund={allowRefund}
+        note={note}
+        onRecorded={onRecorded}
       />
     </>
   );

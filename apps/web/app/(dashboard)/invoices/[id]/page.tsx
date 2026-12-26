@@ -90,7 +90,7 @@ import {
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { copyMenuItems } from "./_components/sell-again";
-import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
+import { InvoiceMoreMenu } from "./InvoiceMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -183,7 +183,7 @@ import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { InvoiceCreditActions } from "./InvoiceCreditActions";
+import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
   PAYMENT_PHOTO_LATER_COPY,
@@ -1571,9 +1571,9 @@ export default function InvoiceDetailPage() {
               </Button>
             )}
 
-            {/* B1660 PR-3c, W-3140: credit memo or return against this invoice */}
+            {/* B1660 PR-3c: credit against this invoice */}
             <OtherAction folded open={showOther}>
-              <InvoiceCreditActions invoice={invoice} readOnly={readOnlyGate.readOnly} />
+              <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
             </OtherAction>
 
             {/* Adjust prices — operator-only. Match backend gate exactly:
@@ -1594,7 +1594,8 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* More actions (...) */}
-            <OrdersMoreMenu
+            <InvoiceMoreMenu
+              invoice={invoice}
               onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
                 ...(folded

@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
@@ -120,12 +121,13 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     });
   });
 
-  it("offers Record return beside it, disabled while read-only (W-3140)", async () => {
+  it("offers Record return in the first menu, off while read-only (W-3140)", async () => {
     mockReadOnly = true;
     seedSession("TENANT_ADMIN"); // no permissions read; the plan read is what it waits for
     renderWithProviders(<InvoiceDetailPage />);
-    const button = await screen.findByRole("button", { name: "Record return", hidden: true });
-    expect(button).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const item = await screen.findByRole("menuitem", { name: /Record return/ });
+    expect(item).toHaveAttribute("data-disabled");
   });
 
   it("is disabled while the workspace is read-only", () => {

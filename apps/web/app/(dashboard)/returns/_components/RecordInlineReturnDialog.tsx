@@ -83,6 +83,8 @@ export interface RecordInlineReturnDialogProps {
   onClose: () => void;
   customerId: string;
   customerName?: string;
+  /** W-3140: one line after the customer's name (the invoice door says the form shows the whole sale). */
+  note?: string;
   /** The order this dialog was opened FROM — pre-filters Step 1 to its line items and is
    *  used as the carrying order (capture's `orderId`) with no extra picker. Omit when
    *  opening from customer detail (the order picker below is then required). */
@@ -157,6 +159,7 @@ export function RecordInlineReturnDialog({
   onClose,
   customerId,
   customerName,
+  note,
   orderId,
   sourceOrderId,
   allowRefund = false,
@@ -498,7 +501,7 @@ export function RecordInlineReturnDialog({
       }
       onCloseAutoFocus={onCloseAutoFocus}
       title="Record a return"
-      description={customerName ? `For ${customerName}` : undefined}
+      description={customerName ? `For ${customerName}${note ? `. ${note}` : ""}` : note}
       className="max-w-2xl"
       closeClassName="max-lg:min-h-11 max-lg:min-w-11 max-lg:inline-flex max-lg:items-center max-lg:justify-center"
     >

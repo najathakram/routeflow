@@ -538,4 +538,48 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     });
     expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
   }, 60_000);
+
+  // W-3140: the invoice page's door names the sale, not the invoice. One sale, two open invoices, goods only on the newer.
+  it("W-3140. goods billed only on the newer invoice: priced from it, the credit lands on the older one", async () => {
+    const s = await named("two-invoices", { paidB: false });
+    const older = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderB } });
+    const other = await prisma.product.create({
+      data: {
+        tenantId: s.tenantId,
+        name: `Gadget ${s.tenantId}`,
+        unit: "each",
+        pricePerUnit: 9,
+      } as any,
+    });
+    const line = { tenantId: s.tenantId, productId: other.id, qty: 10, unitPrice: 9, subtotal: 90 };
+    await prisma.orderItem.create({
+      data: { ...line, orderId: s.orderB, name: other.name } as any,
+    });
+    const newer = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: s.orderB,
+        invoiceNumber: `INV-W3140-${RUN}`,
+        status: "SENT",
+        subtotal: 90,
+        taxAmount: 0,
+        total: 90,
+        issueDate: new Date(),
+        items: { create: { ...line, description: "Gadget" } },
+      } as any,
+    });
+
+    const r = await capture({ ...s, productId: other.id }, 2, {
+      orderId: s.orderB,
+      preferOrderId: s.orderB,
+      resolution: "STORE_CREDIT",
+    });
+
+    expect(Number(r.creditSubtotal)).toBe(18);
+    const paid = async (invoiceId: string) =>
+      (await prisma.invoicePayment.findMany({ where: { invoiceId } })).map((p) => Number(p.amount));
+    expect(await paid(older.id)).toEqual([18]);
+    expect(await paid(newer.id)).toEqual([]);
+  }, 60_000);
 });

@@ -185,7 +185,11 @@ export function creditResultLine(
   const used = Number(memo?.amountUsed ?? 0);
   if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
   const left = openCreditBalance(memo);
-  const came = `${fmt(used)} came off invoices.`;
+  // W-3140: with two open invoices the credit can land on another than the one on screen, so it is named
+  const on = [...new Set((memo.uses ?? []).map((u) => u.status === "LIVE" && u.invoiceNumber))]
+    .filter(Boolean)
+    .join(", ");
+  const came = `${fmt(used)} came off ${on || "invoices"}.`;
   return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
 }
 /** The hand-over instruction that follows `refundedLine` (the amount is already stated there). */
