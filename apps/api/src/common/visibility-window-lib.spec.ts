@@ -72,7 +72,7 @@ describe("visibility-window lib", () => {
     expect(lib.MARKER_PATH).toBe("ops/visibility-window.json");
     expect(lib.STALE_MS).toBe(6 * 3600_000);
     expect(lib.GRACE_MS).toBe(2 * 60_000);
-    expect(lib.MAX_WINDOW_MS).toBe(4 * 3600_000);
+    expect(lib.MAX_WINDOW_MS).toBe(13 * 3600_000);
   });
 
   it("buildMarker round-trips through parseMarker", () => {
@@ -96,14 +96,14 @@ describe("visibility-window lib", () => {
       ["bad openedAt", text({ openedAt: "yesterday" })],
       ["bad deadline", text({ deadline: 12 })],
       ["deadline before openedAt", text({ deadline: "2026-10-25T09:00:00.000Z" })],
-      ["window over 4h", text({ deadline: "2026-10-25T14:00:01.000Z" })],
+      ["window over 13h", text({ deadline: "2026-10-25T23:00:01.000Z" })],
     ])("rejects %s", (_n, body) => {
       const r = lib.parseMarker(body);
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.reason.length).toBeGreaterThan(0);
     });
-    it("accepts exactly 4h", () => {
-      expect(lib.parseMarker(text({ deadline: "2026-10-25T14:00:00.000Z" })).ok).toBe(true);
+    it("accepts exactly 13h", () => {
+      expect(lib.parseMarker(text({ deadline: "2026-10-25T23:00:00.000Z" })).ok).toBe(true);
     });
   });
 
