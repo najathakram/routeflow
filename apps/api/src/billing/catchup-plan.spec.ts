@@ -721,6 +721,17 @@ describe("MF2 -> SA-733r9: paid coverage is ONE walk over every paid source, sna
       expect(r.ok && r.firstStart!.toISOString()).toBe("2026-08-02T10:00:00.000Z");
     });
 
+    it("W-3061: a second payment recorded within ten minutes is its own window", () => {
+      const r = activationClusters([
+        ...activation("2026-08-02T10:00:00Z", "2026-09-01T10:00:00Z"),
+        ...activation("2026-08-02T10:05:00Z", "2026-10-01T10:00:00Z"),
+      ]);
+      expect(r.ok && r.clusters.map((c) => c.end.toISOString())).toEqual([
+        "2026-09-01T10:00:00.000Z",
+        "2026-10-01T10:00:00.000Z",
+      ]);
+    });
+
     it("a cluster with an end but no start uses its earliest `at` as the start", () => {
       const at = d("2026-10-15T12:00:00Z");
       const r = activationClusters([
