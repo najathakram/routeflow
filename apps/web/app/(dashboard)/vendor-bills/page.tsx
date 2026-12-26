@@ -62,7 +62,13 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { CasePackHint, tappedPackLeaves } from "./_components/CasePackHint";
+import {
+  CasePackHint,
+  ofOrder,
+  orderItemsOf,
+  tappedPackLeaves,
+  type CaseRow,
+} from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
@@ -163,20 +169,13 @@ function getDaysForBillTerms(terms: string): number | null {
 
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
-interface LineItemRow {
-  /** The operator typed the cost or Pcs/case: a re-pick keeps both. */
-  touched?: boolean;
-  productId: string;
+interface LineItemRow extends CaseRow {
+  touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   description: string;
   unit: string;
-  qty: string;
-  unitCost: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
   packSize?: number;
   unitLabel?: string;
-  suspectCost?: boolean;
-  /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
-  packTapped?: boolean;
 }
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
@@ -345,7 +344,7 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(fill.rows.length > 0 ? fill.rows : [emptyLineItem()]);
+    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -882,7 +881,11 @@ function CreateBillModal({
                         value={row.unitCost}
                         {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
                         onChange={(e) =>
-                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                          updateLineItem(i, {
+                            unitCost: e.target.value,
+                            touched: true,
+                            costTyped: true,
+                          })
                         }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
@@ -902,9 +905,11 @@ function CreateBillModal({
                   </div>
                   <CasePackHint
                     row={row}
+                    rows={lineItems}
+                    orderItems={orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo])}
                     products={lineProducts}
                     inputId={`vb-pack-${i}`}
-                    onUse={(packSize) => updateLineItem(i, { packSize, packTapped: true })}
+                    onUse={(patch) => updateLineItem(i, patch)}
                   />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&

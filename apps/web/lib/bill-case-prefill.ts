@@ -54,7 +54,7 @@ export function linePrefillFor(
 }
 
 /** Per-piece average (standard cost when there is none), 4 places, or "". */
-const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
+export const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
   const n = Number(p.averageCost ?? p.standardCost ?? 0);
   return n > 0 ? n.toFixed(4) : "";
 };

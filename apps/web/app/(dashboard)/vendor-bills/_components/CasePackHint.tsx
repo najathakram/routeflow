@@ -1,81 +1,196 @@
 import { flushSync } from "react-dom";
+import { billLineUnit } from "@routeflow/pricing";
+import { pieceCost } from "@/lib/bill-case-prefill";
+
+/** What the case line reads and writes on a bill line. */
+export interface CaseRow {
+  productId: string;
+  qty: string;
+  unitCost: string;
+  packSize?: number | string;
+  unitLabel?: string | null;
+  locked?: boolean;
+  suspectCost?: boolean;
+  /** Pcs/case came from a tap, not from typing: it leaves with its product (W-2347). */
+  packTapped?: boolean;
+  /** Typed in the cost box, or saved on the bill: a tap never changes it (W-3180). */
+  costTyped?: boolean;
+  /** The purchase order's agreed price: never replaced by the product's last cost. */
+  orderCost?: boolean;
+  /** The case line as it stood before "n pieces", for the way back. */
+  casesWas?: { packSize: number; unitCost: string; packTapped?: boolean; suspectCost?: boolean };
+}
+
+type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
+  packSize: number;
+  unitCost?: string;
+};
+
+type OrderItems = ReadonlyArray<{ productId: string; qtyOrdered: number | string }>;
+
+/** Rows filled from a purchase order carry its price. */
+export const ofOrder = <T,>(rows: T[]) => rows.map((r) => ({ ...r, orderCost: true }));
+
+/** The linked order's lines: undefined with no order, null while the page cannot see them. */
+export const orderItemsOf = (
+  id: string,
+  orders: ReadonlyArray<object | null>,
+): OrderItems | null | undefined => {
+  if (!id) return undefined;
+  const found = orders.find((o) => (o as { id?: string } | null)?.id === id);
+  return (found as { items?: OrderItems } | undefined)?.items ?? null;
+};
 
 /**
- * A pack put there by the tap leaves with its product, so the new one is judged fresh (W-2347). Spread over the
- * old row, before the patch: the new product's own prefill still wins. A typed pack stays.
+ * A pack put there by a tap leaves with its product, so the new one is judged fresh (W-2347). Spread over the
+ * old row, before the patch: the new product's own prefill still wins. A typed pack stays. A cost the patch
+ * fills is RouteFlow's; one carried over to another product is left alone.
  */
 export const tappedPackLeaves = <Blank,>(
   row: { productId: string; packTapped?: boolean },
-  patch: { productId?: string },
+  patch: { productId?: string; unitCost?: string },
   blank: Blank,
-) =>
-  row.packTapped && patch.productId !== undefined && patch.productId !== row.productId
-    ? { packSize: blank, packTapped: false }
-    : {};
+) => {
+  if (patch.productId === undefined) return {};
+  const swapped = patch.productId !== row.productId;
+  return {
+    ...("unitCost" in patch
+      ? { costTyped: false, orderCost: false }
+      : swapped
+        ? { costTyped: true, orderCost: false }
+        : {}),
+    ...(swapped ? { casesWas: undefined } : {}),
+    ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
+  };
+};
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const times = (qty: number, pack: number) => Number((qty * pack).toFixed(3));
 
 /**
- * W-2347: a case-sold product on a bill line with no Pcs/case books its qty as PIECES. Ask, and fill the box on
- * one tap. Never blocks Save. Quiet only for a cost at or below what one piece SELLS for (a piece price); the
- * average cost is not read, because an earlier booking like this one has already skewed it.
+ * The line under a case-sold product. With a Pcs/case it says what it books and offers "n pieces" (W-3180), then
+ * the way back. With none it books its qty as PIECES, so it asks and fills the box on one tap (W-2347), unless a
+ * linked order allows fewer pieces than that (W-3181). Never blocks Save. The ask is quiet for a cost at or below
+ * what one piece SELLS for (a piece price); the average cost is not read, because an earlier booking like this
+ * one has already skewed it.
  */
 export function CasePackHint({
   row,
+  rows,
+  orderItems,
   products,
   inputId,
   onUse,
   className = "",
 }: {
-  row: {
-    productId: string;
-    packSize?: number | string;
-    qty: string;
-    unitCost: string;
-    unitLabel?: string | null;
-    locked?: boolean;
-  };
+  row: CaseRow;
+  /** Every line of the bill: lines of one product share what the order allows. */
+  rows: ReadonlyArray<CaseRow>;
+  orderItems?: OrderItems | null;
   /** The lines' products, from the form's one `useProductsByIds` read. */
   products: ReadonlyArray<{
     id: string;
     unitsPerBox?: number | null;
     pricePerUnit?: number | string | null;
+    averageCost?: number | string | null;
+    standardCost?: number | string | null;
   }>;
-  /** The Pcs/case box: after the tap it has the focus and its number is selected. */
+  /** The Pcs/case box: after the ask's tap it has the focus and its number is selected. */
   inputId: string;
-  onUse: (packSize: number) => void;
+  onUse: (patch: CasePatch) => void;
   className?: string;
 }) {
-  const { packSize, qty, unitCost } = row;
+  const { packSize, qty, unitCost, casesWas, packTapped } = row;
   // A lot or locked line states its own unit: its pack is not the person's to change.
   if (row.unitLabel || row.locked) return null;
   const product = products.find((p) => p.id === row.productId);
   const upb = Math.trunc(Number(product?.unitsPerBox ?? 0));
-  // A typed 1 is an answer too: sold by the piece.
-  if (Number(packSize) >= 1 || !(upb > 1)) return null;
-  // Compared only, never stored or sent: unrounded, so a cheap piece price is not rounded away.
-  const pieceSells = Number(product?.pricePerUnit ?? 0) / upb;
-  if (unitCost !== "" && pieceSells > 0 && Number(unitCost) <= pieceSells) return null;
-  const cases = Number(qty);
+  if (!product || !(upb > 1)) return null;
+  const pack = Number(packSize);
+  const n = Number(qty);
+  let said: string;
+  let detail = "";
+  let button = "";
+  let tap: () => void;
+
+  if (pack > 1) {
+    said = "Booking by the case.";
+    if (n > 0) {
+      detail = `${count(n, "case")} = ${count(times(n, pack), "piece")}`;
+      // The order's own case price has no piece price here: no button until the person prices the line.
+      if (!row.orderCost || row.costTyped || packTapped) button = count(n, "piece");
+    }
+    const keep = row.costTyped || row.orderCost || unitCost === "";
+    tap = () =>
+      onUse({
+        packSize: 1,
+        packTapped: true,
+        unitCost: keep ? unitCost : pieceCost(product),
+        suspectCost: false,
+        casesWas: { packSize: pack, unitCost, packTapped, suspectCost: row.suspectCost },
+      });
+  } else if (pack === 1 && packTapped && casesWas) {
+    said = "Booking by the piece.";
+    if (n > 0) {
+      detail = count(n, "piece");
+      button = count(n, "case");
+    }
+    tap = () =>
+      onUse({
+        ...casesWas,
+        unitCost: row.costTyped ? unitCost : casesWas.unitCost,
+        casesWas: undefined,
+      });
+  } else {
+    // A typed 1 is an answer too: sold by the piece.
+    if (pack >= 1) return null;
+    // Compared only, never stored or sent: unrounded, so a cheap piece price is not rounded away.
+    const pieceSells = Number(product.pricePerUnit ?? 0) / upb;
+    if (unitCost !== "" && pieceSells > 0 && Number(unitCost) <= pieceSells) return null;
+    if (orderItems !== undefined) {
+      if (orderItems === null) return null;
+      // As the server's gate counts (assertBillWithinPo): pieces per product, over every line of both.
+      const allowed = orderItems
+        .filter((i) => i.productId === row.productId)
+        .reduce((sum, i) => sum + Number(i.qtyOrdered), 0);
+      const others = rows
+        .filter((r) => r !== row && r.productId === row.productId)
+        .reduce((sum, r) => {
+          const unit = billLineUnit({ packSize: Number(r.packSize), unitLabel: r.unitLabel });
+          return sum + (Number(r.qty) || 1) * unit.factor;
+        }, 0);
+      // A quantity the page cannot read makes this false: no ask.
+      if (!((Number(qty) || 1) * upb + others - allowed < 1e-6)) return null;
+    }
+    said = `This product comes ${upb} to a case.`;
+    if (Number.isInteger(n) && n > 0)
+      detail = `Did you mean ${count(n, "case")} (${n * upb} pieces)?`;
+    button = `Use cases of ${upb}`;
+    tap = () => {
+      flushSync(() => onUse({ packSize: upb, packTapped: true, casesWas: undefined }));
+      const box = document.getElementById(inputId) as HTMLInputElement | null;
+      box?.focus();
+      box?.select(); // typing replaces the number instead of adding to it
+    };
+  }
+
+  // One shape for all three, so the button keeps the focus when its words change.
   return (
-    <div className={`flex flex-wrap items-center gap-2 text-xs text-navy ${className}`}>
+    <div className={`flex min-h-9 flex-wrap items-center gap-2 text-xs text-navy ${className}`}>
       <p className="min-w-0 break-words">
         {/* Only the fixed sentence is live: it is read when it appears, not on every quantity key. */}
-        <span role="status">This product comes {upb} to a case.</span>
-        {Number.isInteger(cases) &&
-          cases > 0 &&
-          ` Did you mean ${cases} ${cases === 1 ? "case" : "cases"} (${cases * upb} pieces)?`}
+        <span role="status">{said}</span>
+        {detail && ` ${detail}`}
       </p>
-      <button
-        type="button"
-        onClick={() => {
-          flushSync(() => onUse(upb));
-          const box = document.getElementById(inputId) as HTMLInputElement | null;
-          box?.focus();
-          box?.select(); // typing replaces the number instead of adding to it
-        }}
-        className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
-      >
-        Use cases of {upb}
-      </button>
+      {button && (
+        <button
+          type="button"
+          onClick={() => tap()}
+          className="min-h-9 rounded border border-brand-500 bg-white px-3 py-1.5 font-medium text-brand-600 hover:bg-brand-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        >
+          {button}
+        </button>
+      )}
     </div>
   );
 }
