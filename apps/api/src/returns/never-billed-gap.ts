@@ -83,6 +83,7 @@ export interface NeverBilledGap {
   priorOnLine: Map<string, number>;
   /** W-3157, in PIECES: of `offLine`, what a line taken off and added again booked out twice (one delivery). */
   twice?: Map<string, number>;
+  lent?: Map<string, number>; // W-3157: what a truck return froze first and master left in the pool
   /** The other live returns' items on this order, both kinds, named line or not. */
   earlier: any[];
   /** The creditable invoices' rows, as `billedPiecesReturned` reads them; empty on an order with no live invoice. */
@@ -307,6 +308,13 @@ export async function readNeverBilledGap(
       gap.shelfFactor.set(productId, g.factor);
     }
   gap.twice = bookedTwice(gap);
+  gap.lent = new Map();
+  for (const o of gap.earlier.filter((r) => r.return?.kind === "STANDARD")) {
+    const once = gap.offLine.get(o.productId)! - (gap.twice.get(o.productId) ?? Infinity);
+    const n =
+      (gap.lent.get(o.productId) ?? 0) + frozenPiecesOf(o, gapFactorOf(gap, o.productId) ?? 1);
+    if (once > 0) gap.lent.set(o.productId, Math.min(once, n));
+  }
   for (const o of gap.earlier) {
     if (!o.sourceOrderItemId) continue;
     const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
@@ -416,7 +424,9 @@ export function takeNeverBilledPieces(
     );
   if (handedOverOnly)
     avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f, gap.invoiced.byLine));
-  if (beforeBilled) avail = r3(avail - (gap.twice?.get(productId) ?? 0));
+  avail = r3(
+    avail + (beforeBilled ? -(gap.twice?.get(productId) ?? 0) : (gap.lent?.get(productId) ?? 0)),
+  );
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;

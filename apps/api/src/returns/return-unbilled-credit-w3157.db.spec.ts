@@ -389,6 +389,18 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     expect(await inParts(make, "Record return", [41])).toEqual([80]);
   });
 
+  it.each([
+    [40, 2, 1, 30, 40, 60],
+    [24, 12, 12, 12, 24, 12],
+  ])(
+    "%i sold at %i (pack %i), added again as %i: Record return %i, then Create Return the rest is refused at the refund, as on master",
+    async (qty, price, pack, again, back, first) => {
+      const s = await sale({ offAndAgain: offAndAgain({ qty, price, pack, again, sent: true }) });
+      expect(await s.record(back)).toBe(first);
+      await expect(s.back(again)).rejects.toThrow("credit more than the invoice line is worth");
+    },
+  );
+
   describe.each(["Create Return", "Record return"])(
     "a line taken off the draft and added again is one delivery (%s)",
     (door) => {
@@ -417,6 +429,18 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       });
 
       // an unsent bill: Record return saves as above; Create Return is refused here as on master, so it is not asked
+      // past everything handed over, and saved with no question on master: still saved, at 0.00
+      (door === "Create Return" ? it.each : it.skip.each)([
+        [40, 2, 1, 30, 40, 60],
+        [24, 12, 12, 12, 24, 12],
+      ])(
+        "%i sold at %i (pack %i), added again as %i: %i back twice asks nothing",
+        async (qty, price, pack, again, back, first) => {
+          const make = { qty, price, pack, again, sent: true };
+          expect(await inParts(make, door, [back, back])).toEqual([first, 0]);
+        },
+      );
+
       it("added again larger or smaller: only what is beyond the larger one is unbilled", async () => {
         expect(await inParts({ again: 50, sent: true }, door, [51])).toEqual([100]);
         // 40 handed over, 30 billed: the other 10 were on no bill, so they still come first at 0.00
