@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { billLineUnit } from "@routeflow/pricing";
+import { usePurchaseOrder } from "@/lib/api/inventory";
 import { pieceCost } from "@/lib/bill-case-prefill";
 
 /** What the case line reads and writes on a bill line. */
@@ -40,6 +41,12 @@ export const orderItemsOf = (
   const found = orders.find((o) => (o as { id?: string } | null)?.id === id);
   return (found as { items?: OrderItems } | undefined)?.items ?? null;
 };
+
+/** A saved bill's order, read by id. Loading, failed or not allowed to read it: null, and nothing is said. */
+export function useOrderItems(id?: string): OrderItems | null | undefined {
+  const { data } = usePurchaseOrder(id ?? null);
+  return id ? ((data as { items?: OrderItems } | undefined)?.items ?? null) : undefined;
+}
 
 /**
  * A pack put there by a tap leaves with its product, so the new one is judged fresh (W-2347). Spread over the

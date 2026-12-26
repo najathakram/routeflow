@@ -52,7 +52,7 @@ import {
 } from "@/lib/api/vendor-bills";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { usePurchaseOrder, useSuppliers } from "@/lib/api/inventory";
+import { useSuppliers } from "@/lib/api/inventory";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -64,7 +64,12 @@ import { useProduct, useProductsByIds } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
-import { CasePackHint, tappedPackLeaves, type CaseRow } from "../_components/CasePackHint";
+import {
+  CasePackHint,
+  tappedPackLeaves,
+  useOrderItems,
+  type CaseRow,
+} from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -640,9 +645,7 @@ function EditLineItems({
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
 }) {
-  // Loading, failed or not allowed to read it: null, and no cases are asked. Nothing is said.
-  const { data: order } = usePurchaseOrder(orderId ?? null);
-  const orderItems = orderId ? (order?.items ?? null) : undefined;
+  const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
   // One read for every line: the case hint needs each product's pieces per box.
