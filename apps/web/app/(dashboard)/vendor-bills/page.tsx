@@ -62,7 +62,7 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { CasePackHint } from "./_components/CasePackHint";
+import { CasePackHint, tappedPackLeaves } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
@@ -398,7 +398,7 @@ function CreateBillModal({
         return {
           ...row,
           ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
-          ...(swapped && row.packTapped ? { packSize: undefined, packTapped: false } : {}),
+          ...tappedPackLeaves(row, updates, undefined),
           ...updates,
         };
       }),
@@ -900,16 +900,12 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                  {!row.unitLabel && (
-                    <CasePackHint
-                      product={lineProducts.find((p) => p.id === row.productId)}
-                      packSize={row.packSize}
-                      qty={row.qty}
-                      unitCost={row.unitCost}
-                      inputId={`vb-pack-${i}`}
-                      onUse={(packSize) => updateLineItem(i, { packSize, packTapped: true })}
-                    />
-                  )}
+                  <CasePackHint
+                    row={row}
+                    products={lineProducts}
+                    inputId={`vb-pack-${i}`}
+                    onUse={(packSize) => updateLineItem(i, { packSize, packTapped: true })}
+                  />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&

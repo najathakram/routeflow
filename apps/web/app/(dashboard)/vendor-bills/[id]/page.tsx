@@ -64,7 +64,7 @@ import { useProduct, useProductsByIds } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
-import { CasePackHint } from "../_components/CasePackHint";
+import { CasePackHint, tappedPackLeaves } from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -644,15 +644,9 @@ function EditLineItems({
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
     onChange(
-      items.map((row, idx) => {
-        if (idx !== i) return row;
-        const swapped = patch.productId !== undefined && patch.productId !== row.productId;
-        return {
-          ...row,
-          ...(swapped && row.packTapped ? { packSize: "", packTapped: false } : {}),
-          ...patch,
-        };
-      }),
+      items.map((row, idx) =>
+        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
+      ),
     );
   };
 
@@ -763,17 +757,13 @@ function EditLineItems({
           >
             <Trash2 className="h-4 w-4" />
           </button>
-          {!row.unitLabel && !row.locked && (
-            <CasePackHint
-              product={lineProducts.find((p) => p.id === row.productId)}
-              packSize={row.packSize}
-              qty={row.qty}
-              unitCost={row.unitCost}
-              inputId={`vb-edit-pack-${i}`}
-              onUse={(n) => update(i, { packSize: String(n), packTapped: true })}
-              className="sm:col-span-5"
-            />
-          )}
+          <CasePackHint
+            row={row}
+            products={lineProducts}
+            inputId={`vb-edit-pack-${i}`}
+            onUse={(n) => update(i, { packSize: String(n), packTapped: true })}
+            className="sm:col-span-5"
+          />
         </div>
       ))}
       <button
