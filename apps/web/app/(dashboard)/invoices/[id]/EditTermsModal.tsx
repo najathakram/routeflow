@@ -132,8 +132,7 @@ export function EditTermsModal({
             otherwise describe behavior the user cannot get. */}
         {termsHeld ? (
           <p className="text-xs text-navy/60">
-            You can&apos;t change the due date or payment terms. Ask an admin to switch it on for
-            you.
+            You can&apos;t change sent invoices. Ask an admin for help.
           </p>
         ) : invoice.issueDate ? (
           <p className="text-xs text-navy/50">
@@ -173,6 +172,6 @@ export function EditTermsModal({
 export function editTermsErrorCopy(err: unknown): string {
   const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
   if (code === API_ERROR_CODES.INVOICE_TERMS_ADMIN_ONLY)
-    return "Only an admin can change the payment terms of an issued invoice.";
+    return "You can't change sent invoices. Ask an admin for help.";
   return genericToastCopy(err, "Couldn't save the terms. Refresh and try again.");
 }

@@ -1395,3 +1395,26 @@ describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => 
     expect(say(status)).toBe(say(500));
   });
 });
+
+describe("genericToastCopy: W-2915 the switched-off person's refusals are read as the server wrote them", () => {
+  const plain = "You can't change sent invoices. Ask an admin for help.";
+  it.each([
+    ["the order page save", plain],
+    [
+      "the at-stop approval",
+      "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.",
+    ],
+    [
+      "a bulk price change",
+      "Nothing was changed: some of these invoices were already sent. " + plain,
+    ],
+  ])("%s", (_name, message) => {
+    const refused = {
+      response: {
+        status: 409,
+        data: { code: API_ERROR_CODES.INVOICE_EDIT_REFUSED, reason: "NOT_ADMIN", message },
+      },
+    };
+    expect(genericToastCopy(refused)).toBe(message);
+  });
+});

@@ -305,7 +305,7 @@ export interface InvoiceCustomerMoveRefusalBody {
 /** W-2616: what an invoice-led sale says instead of a draft step. */
 export type InvoiceCustomerMoveSaleStep = "ASK_ADMIN" | "VOID_PAYMENT" | "VOID_INVOICE";
 export const INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE =
-  "You can't change sent invoices. Ask an admin to switch it on for you.";
+  "You can't change sent invoices. Ask an admin for help.";
 export const INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE =
   "Void the payment first, then change the customer.";
 

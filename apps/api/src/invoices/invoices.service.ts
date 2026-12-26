@@ -305,7 +305,7 @@ import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
 import { readCorrectIssued } from "./invoice-edit-policy";
 import { issuedEditSwitchedOff, mayEditIssuedInvoice } from "./issued-edit-permission";
-import { assertRepriceAllowed } from "../orders/switched-off-edit";
+import { assertBulkRepriceAllowed, assertRepriceAllowed } from "../orders/switched-off-edit";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -3478,6 +3478,7 @@ export class InvoicesService {
   private draftReturnDeps(user?: JwtPayload): InvoiceDraftReturnDeps {
     return {
       actor: auditActorOf(user), // W-1504 PR-2: the revert / reopen row
+      switchedOff: () => issuedEditSwitchedOff(this.prisma, user, this.prisma.getTenantId()),
       prisma: this.prisma,
       commissionEngine: this.commissionEngine,
       findOneOrThrow: (id) => this.findOneOrThrow(id),
@@ -4151,9 +4152,6 @@ export class InvoicesService {
       });
 
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
-      // W-2915: switched off, the sent ones are judged first, so a refusal comes before any write
-      if (off)
-        targetInvoices.sort((a, b) => Number(a.status === "DRAFT") - Number(b.status === "DRAFT"));
       for (const inv of targetInvoices) {
         // Build itemId → newUnitPrice for items whose productId matches
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
@@ -4192,6 +4190,7 @@ export class InvoicesService {
         leaveOut,
       );
       const toKeep = plans.filter((p) => toWrite.has(p.inv.id));
+      assertBulkRepriceAllowed(off, toKeep); // W-2915: before the first write
       const kept = await bulkWriteOrder(this.prisma.forTenant(), toKeep, toWrite, creditOn);
       sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.

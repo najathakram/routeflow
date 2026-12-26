@@ -187,6 +187,28 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
     expect(await customerIdOf(s)).toBe(s.customerId);
   });
 
+  it("W-2915: staff move a PAID invoice as an admin does", async () => {
+    const { s } = await paid("w2915a");
+    const b = await customerOf(s);
+    const before = await rowCounts(s);
+    await move(s, b.id, {}, "OPERATOR");
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } });
+    expect([inv.status, inv.customerId]).toEqual(["PAID", b.id]);
+    expect([await open(s.tenantId, s.customerId), await open(s.tenantId, b.id)]).toEqual([0, 0]);
+    expect(await rowCounts(s)).toEqual(before);
+  });
+
+  it("W-2915: staff moving a PAID invoice get the admin's refusals", async () => {
+    const { s } = await paid("w2915b");
+    const b = await customerOf(s);
+    for (const paidBy of ["OLD_CUSTOMER", "NOT_SURE"])
+      for (const role of ["TENANT_ADMIN", "OPERATOR"])
+        await expect(move(s, b.id, { paidBy }, role)).rejects.toMatchObject({
+          response: { reason: "WHO_PAID", nextStep: "CREDIT_MEMO" },
+        });
+    expect(await customerIdOf(s)).toBe(s.customerId);
+  });
+
   it("TA3 a pay request on the invoice or on its group refuses; a null recordedVia does not", async () => {
     const onInvoice = await paid("ta3a");
     const bA = await customerOf(onInvoice.s);

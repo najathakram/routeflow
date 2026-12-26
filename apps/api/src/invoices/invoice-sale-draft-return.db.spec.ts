@@ -367,7 +367,7 @@ describeDb("W-2616: a sale invoice never goes back to draft, real Postgres", () 
       reason: "NOT_DRAFT",
       nextStep: null,
       saleStep: "ASK_ADMIN",
-      message: "You can't change sent invoices. Ask an admin to switch it on for you.",
+      message: "You can't change sent invoices. Ask an admin for help.",
     };
     expect(await bodyOf(s.move(s.staff))).toMatchObject(ask);
     await s.pay(5);

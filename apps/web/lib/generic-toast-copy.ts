@@ -585,6 +585,13 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
     "None of these items are available to you right now.",
   "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.":
     "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit memo instead.",
+  // W-2915: "Change sent invoices" switched off for this person.
+  "You can't change sent invoices. Ask an admin for help.":
+    "You can't change sent invoices. Ask an admin for help.",
+  "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.":
+    "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.",
+  "Nothing was changed: some of these invoices were already sent. You can't change sent invoices. Ask an admin for help.":
+    "Nothing was changed: some of these invoices were already sent. You can't change sent invoices. Ask an admin for help.",
 };
 
 /** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */

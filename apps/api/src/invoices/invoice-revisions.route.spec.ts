@@ -51,6 +51,18 @@ describe("GET /invoices/:id/revisions: the guard", () => {
   });
 });
 
+describe("PATCH /invoices/:id/terms: the guard", () => {
+  it("W-2915: staff holding Orders only pass", async () => {
+    const hasAny = jest.fn(async (_user: unknown, groups: string[]) => groups.includes("ORDERS"));
+    const guard = new RolesGuard(new Reflector(), { mode: () => "live", hasAny } as never);
+    const context = {
+      ...contextFor(UserRole.OPERATOR),
+      getHandler: () => InvoicesController.prototype.updateTerms,
+    } as ExecutionContext;
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+  });
+});
+
 describe("readInvoiceRevisions", () => {
   const dbWith = (rows: any[] | null) => ({
     invoice: { findFirst: jest.fn().mockResolvedValue(rows ? { id: "inv-1" } : null) },

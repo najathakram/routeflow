@@ -433,56 +433,64 @@ describeDb(
       restocked(before, after, 1);
     }, 120_000);
 
-    it("W-2915: switched off: refused at the stop, still pending, a colleague approves it", async () => {
-      const s = await seed({ qty: 10, boxes: 0, pieces: 0, subtotal: 100 });
-      const operator = await raw.user.create({
-        data: {
-          email: `off-${run}@example.invalid`,
-          username: `off-${run}`,
-          role: "OPERATOR",
-          tenantId,
-          deniedPermissionGroups: ["ISSUED_EDIT"],
-        } as any,
-      });
-      const invoice = await raw.invoice.create({
-        data: {
-          tenantId,
-          customerId,
-          orderId: s.orderId,
-          invoiceNumber: `INV-OFF-${run}`,
-          status: "SENT",
-          subtotal: 100,
-          total: 100,
-          dueDate: new Date("2026-10-30T00:00:00.000Z"),
-        } as any,
-      });
-      const cr = await fileChangeQty(s, 9);
-      const as = { ...driver(), sub: operator.id, role: "OPERATOR" } as JwtPayload;
-      await expect(
-        tenantCtx.run(tenantId, () => orders.approveChangeRequestAtStop(cr.id, as)),
-      ).rejects.toMatchObject({
-        message:
-          "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.",
-      });
-      const after = await raw.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
-      expect([after.status, Number(after.total)]).toEqual(["SENT", 100]);
-      const still = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
-      expect([still.status, still.resolvedAt]).toEqual(["PENDING", null]);
-      const colleague = await raw.user.create({
-        data: {
-          email: `on-${run}@example.invalid`,
-          username: `on-${run}`,
-          role: "OPERATOR",
-          tenantId,
-        } as any,
-      });
-      await tenantCtx.run(tenantId, () =>
-        orders.approveChangeRequestAtStop(cr.id, { ...as, sub: colleague.id }),
-      );
-      const approved = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
-      expect(approved.status).toBe("APPROVED");
-      await raw.invoice.delete({ where: { id: invoice.id } });
-    }, 120_000);
+    it.each([
+      ["sent", undefined],
+      ["sent deposit", 50],
+    ])(
+      "W-2915: switched off, %s invoice: refused at the stop, still pending, a colleague approves it",
+      async (kind, depositPercent) => {
+        const s = await seed({ qty: 10, boxes: 0, pieces: 0, subtotal: 100 });
+        const operator = await raw.user.create({
+          data: {
+            email: `off-${kind.length}-${run}@example.invalid`,
+            username: `off-${kind.length}-${run}`,
+            role: "OPERATOR",
+            tenantId,
+            deniedPermissionGroups: ["ISSUED_EDIT"],
+          } as any,
+        });
+        const invoice = await raw.invoice.create({
+          data: {
+            tenantId,
+            customerId,
+            orderId: s.orderId,
+            invoiceNumber: `INV-OFF-${kind.length}-${run}`,
+            depositPercent,
+            status: "SENT",
+            subtotal: 100,
+            total: 100,
+            dueDate: new Date("2026-10-30T00:00:00.000Z"),
+          } as any,
+        });
+        const cr = await fileChangeQty(s, 9);
+        const as = { ...driver(), sub: operator.id, role: "OPERATOR" } as JwtPayload;
+        await expect(
+          tenantCtx.run(tenantId, () => orders.approveChangeRequestAtStop(cr.id, as)),
+        ).rejects.toMatchObject({
+          message:
+            "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.",
+        });
+        const after = await raw.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
+        expect([after.status, Number(after.total)]).toEqual(["SENT", 100]);
+        const still = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
+        expect([still.status, still.resolvedAt]).toEqual(["PENDING", null]);
+        const colleague = await raw.user.create({
+          data: {
+            email: `on-${kind.length}-${run}@example.invalid`,
+            username: `on-${kind.length}-${run}`,
+            role: "OPERATOR",
+            tenantId,
+          } as any,
+        });
+        await tenantCtx.run(tenantId, () =>
+          orders.approveChangeRequestAtStop(cr.id, { ...as, sub: colleague.id }),
+        );
+        const approved = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
+        expect(approved.status).toBe("APPROVED");
+        await raw.invoice.delete({ where: { id: invoice.id } });
+      },
+      120_000,
+    );
 
     it("B-8 (guard): a refused request (B-3) stays PENDING and can still be rejected", async () => {
       const s = await seed({ qty: 6, boxes: 0, pieces: 6, subtotal: 7 });

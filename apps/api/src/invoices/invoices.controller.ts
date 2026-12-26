@@ -271,6 +271,7 @@ export class InvoicesController {
    * referenceNumber/subject only, never money. Allowed on any status except
    * VOID/WRITTEN_OFF (see `InvoicesService.updateTerms`).
    */
+  @RequirePermission("FINANCE", "ORDERS") // W-2915: staff change terms on a sent invoice
   @Patch(":id/terms")
   updateTerms(
     @Param("id") id: string,

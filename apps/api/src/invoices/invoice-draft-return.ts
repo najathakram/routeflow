@@ -6,6 +6,7 @@ import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { auditInvoiceBackToDraft, invoiceAuditSnapshot } from "./invoice-audit";
 import * as du from "./invoice-display-unit"; // SA-827 display units
+import { invoiceEditRefusal } from "./invoice-edit-policy";
 import { loadReopenableInvoice } from "./invoice-reopen-guard";
 import { lockInvoiceRow, REVERTABLE_STATUSES, revertRefusal } from "./invoice-send-guard";
 
@@ -25,6 +26,8 @@ export interface InvoiceDraftReturnDeps {
   findOneOrThrow: (id: string) => Promise<any>;
   /** W-1504 PR-2 (R4): who moved the invoice back to DRAFT, for its audit row. */
   actor: AuditActor;
+  /** W-2915: is "Change sent invoices" switched off for the person asking. Both routes: a draft would be editable. */
+  switchedOff: () => Promise<boolean>;
 }
 
 /**
@@ -76,6 +79,7 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
   );
   if (refused) throw new BadRequestException(refused);
   await refuseSaleInvoice(deps.prisma, inv.orderId);
+  if (await deps.switchedOff()) throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
   // Sales agents & commissions: revert + resync are one atomic unit — a
   // DRAFT invoice targets zero commission.
   return deps.prisma.tenantTransaction(async (tx: any) => {
@@ -103,6 +107,7 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
 export async function reopenInvoiceFlow(deps: InvoiceDraftReturnDeps, id: string) {
   const inv = await loadReopenableInvoice(deps.prisma.forTenant(), id); // PAID only; W-861: never a paid walk-in sale
   await refuseSaleInvoice(deps.prisma, inv.orderId);
+  if (await deps.switchedOff()) throw invoiceEditRefusal({ reason: "NOT_ADMIN" }); // W-2915
 
   // Sales agents & commissions: PAID→DRAFT is the nastiest clawback path —
   // if commission was already claimed, sync emits the negative adjustment

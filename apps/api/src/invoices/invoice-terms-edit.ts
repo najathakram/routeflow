@@ -109,8 +109,7 @@ export async function updateInvoiceTerms(
     if (issued && next.changed && !mayEdit) {
       throw new ForbiddenException({
         code: API_ERROR_CODES.INVOICE_TERMS_ADMIN_ONLY,
-        message:
-          "You can't change the payment terms of a sent invoice. Ask an admin to change them.",
+        message: "You can't change sent invoices. Ask an admin for help.",
       });
     }
 

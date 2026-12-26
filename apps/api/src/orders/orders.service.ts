@@ -3423,7 +3423,9 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, () =>
+          switchedOff.keepsPart(tx, heldItems),
+        ); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         await switchedOff.assertSentUnchanged(
           tx,
           heldItems,

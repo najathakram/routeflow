@@ -139,25 +139,28 @@ export function entryChangesQuantity(entry: DeliveredLockEntry, held: DeliveredL
   return false;
 }
 
-/**
- * W-2915: a staff member's quantity change that does not say it corrects the delivery (`correctDelivered`) stays the plain
- * edit it was while staff could not correct, so that save is judged as before and not refused for the missing mark.
- */
+/** W-2915: with a return, an unmarked quantity or another unit or product, staff save plain, as before they could correct. */
 export function plainForUnmarkedStaff(
   modes: Map<string, LineEditDecision>,
   held: readonly DeliveredLockLine[],
-  items: readonly DeliveredLockEntry[] | undefined,
+  dto: { items?: readonly DeliveredLockEntry[]; inlineReturn?: unknown },
   role: string | undefined,
 ): Map<string, LineEditDecision> {
   if (role !== "OPERATOR") return modes;
   // in place: the decider keeps its facts keyed on this very map (`factsOfModes`)
   const out = modes;
-  for (const entry of items ?? []) {
+  for (const entry of dto.items ?? []) {
     const id = entry.id ?? entry.orderItemId;
     const line = held.find((l) => l.id === id);
-    const marked = entry.correctDelivered === true || entry.billOnly === true;
-    if (!line || marked || isStampedAnswer(entry) || entryRemovesLine(entry)) continue;
-    if (entryChangesQuantity(entry, line)) out.delete(line.id);
+    if (!line || isStampedAnswer(entry)) continue;
+    const unmarked =
+      entry.correctDelivered !== true && entry.billOnly !== true && !entryRemovesLine(entry);
+    const otherItem =
+      entry.substituteProductId != null ||
+      (entry.unitLabel ? entry.unitLabel !== (line.unitLabel ?? null) : false) ||
+      (entry.productId != null && entry.productId !== (line.productId ?? null));
+    if (dto.inlineReturn != null || otherItem || (unmarked && entryChangesQuantity(entry, line)))
+      out.delete(line.id);
   }
   return out;
 }

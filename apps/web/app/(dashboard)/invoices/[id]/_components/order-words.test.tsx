@@ -220,7 +220,7 @@ describe("invoice page: order words for an invoice-first business", () => {
       payments: [{ id: "p1", amount: "107.00", method: "CASH", status: "PAID" }],
       orderId,
       voidSaleOffered: invoiceLed && !!orderId,
-      editBlocked: { reason: "NOT_ADMIN" }, // W-2915: staff with "Change sent invoices" switched off
+      editBlocked: { reason: "NOT_ADMIN" }, // W-2915: staff who may not change sent invoices
       ...(orderId ? {} : { orderNumber: undefined, order: null }),
     });
     await settled(await show());
@@ -272,9 +272,9 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(screen.getByText("Linked Order")).toBeInTheDocument();
   });
 
-  it("Change customer can still return an open invoice to draft with the switch off", async () => {
+  it("Change customer can still return an open invoice to draft, admins-only business", async () => {
     answer({ invoiceLed: false, invoiceStartMode: "sale" });
-    // W-2915: staff with "Change sent invoices" off; anyone who has it gets the admin's one-step picker instead
+    // W-2915: NOT_ADMIN without the person's switch (a business that chose admins); switched off hides this step
     mockInvoice = invoice({ editBlocked: { reason: "NOT_ADMIN" } });
     await settled(await show());
     fireEvent.click(screen.getByRole("button", { name: "Change" }));

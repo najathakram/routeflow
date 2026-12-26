@@ -21,7 +21,7 @@ import { UsersService } from "./users.service";
 /** W-1496 T0: GET/PUT /users/:id/permissions. Account admin only, tenant scoped, compare-and-set, one audit row. */
 const ALL = [
   "ORDERS", "DISPATCH", "CUSTOMERS", "CATALOG", "PRICING", "REGULATED", "FINANCE",
-  "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER",
+  "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER", "ISSUED_EDIT",
 ]; // prettier-ignore
 const EDITABLE = ALL_PERMISSION_GROUPS.filter((g) => !["PAYMENT_SPLIT"].includes(g));
 const VIEW_EXTRA = { editable: EDITABLE, locked: [], enforcedNow: ENFORCED_NOW };

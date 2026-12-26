@@ -42,9 +42,7 @@ describe("W-1487 item 22: Edit terms on an issued invoice", () => {
     expect(dueDate()).toBeDisabled();
     expect(terms()).toBeDisabled();
     expect(
-      screen.getByText(
-        "You can't change the due date or payment terms. Ask an admin to switch it on for you.",
-      ),
+      screen.getByText("You can't change sent invoices. Ask an admin for help."),
     ).toBeInTheDocument();
   });
 
@@ -88,9 +86,7 @@ it("the 403 for a non-admin reads as fixed copy, never the server's sentence", (
       data: { code: "INVOICE_TERMS_ADMIN_ONLY", message: "raw server text" },
     },
   };
-  expect(editTermsErrorCopy(err)).toBe(
-    "Only an admin can change the payment terms of an issued invoice.",
-  );
+  expect(editTermsErrorCopy(err)).toBe("You can't change sent invoices. Ask an admin for help.");
 });
 
 it("B986: any other failed save never shows the server's raw sentence", () => {

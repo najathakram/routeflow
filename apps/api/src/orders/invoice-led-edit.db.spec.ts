@@ -55,6 +55,9 @@ import { OrdersService } from "./orders.service";
 import { PickupCompleteService } from "./counter-sale/pickup-complete.service";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+import { InlineReturnsService } from "../returns/inline-returns.service";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
+import { IdempotencyService } from "../common/idempotency.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -213,6 +216,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await prisma.return.deleteMany(w);
     await prisma.deliveryMutation.deleteMany(w);
     await prisma.invoicePayment.deleteMany(w);
+    await prisma.creditNoteItem.deleteMany(w);
+    await prisma.creditNote.deleteMany(w);
     await prisma.invoiceItem.deleteMany(w);
     await prisma.invoice.deleteMany(w);
     await prisma.orderRevision.deleteMany(w);
@@ -651,6 +656,30 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   // --- W-2915: staff correct a sale by default (Orders or Invoices), an admin switches one person off -------------------
 
+  /** The one return writer, real, for a save that carries `inlineReturn`. */
+  const returnWriter = () => {
+    const numbering = new NumberingService(prisma);
+    const ledger = new RegulatedLedgerService(prisma);
+    const gateway = { emitCreditNoteCreated: jest.fn(), emitCreditNoteVoided: jest.fn() };
+    const systemConfig: any = { get: async () => null, getAll: async () => ({}) };
+    return Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      creditNotes: Object.assign(Object.create(CreditNotesService.prototype), {
+        prisma,
+        gateway,
+        ledger,
+        numbering,
+        commissionEngine: { syncInvoiceCommissionSafe: async () => undefined },
+        logger: new Logger("w2915-cn"),
+      }),
+      numbering,
+      addonService: { hasAddon: async () => true },
+      quoteService: new InlineReturnsQuoteService(prisma, systemConfig),
+      idempotency: new IdempotencyService(),
+    });
+  };
   const deny = (s: Seeded, denied: string[]) =>
     prisma.user.update({
       where: { id: s.users.OPERATOR },
@@ -690,7 +719,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
   }, 90_000);
 
   // Switched off counts on the order page too (owner 12-26): nothing there may change the sent invoice.
-  const SWITCHED_OFF = "You can't change sent invoices. Ask an admin to switch it on for you.";
+  const SWITCHED_OFF = "You can't change sent invoices. Ask an admin for help.";
   const invoiceNow = async (s: Seeded) => {
     const i = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
     return [Number(i.total), i.status];
@@ -776,6 +805,99 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await raisePending(s);
     expect((await invoiceNow(s))[0]).toBe(60);
   }, 90_000);
+
+  it("W-2915: switched off: a sent deposit invoice on an undelivered order is not rewritten", async () => {
+    const s = await sentPending(["ISSUED_EDIT"]);
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: { depositPercent: 50 } });
+    await expect(raisePending(s)).rejects.toMatchObject({ message: SWITCHED_OFF });
+    expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+  }, 90_000);
+
+  /** A DELIVERED invoice-led sale whose sent invoice bills 6 of line A's 10. */
+  const partlyBilled = async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await prisma.orderItem.update({ where: { id: s.lineA.id }, data: { invoicedQty: 6 } });
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice!.id, orderItemId: s.lineA.id },
+      data: { qty: 6, subtotal: 30 },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { subtotal: 50, total: 50 },
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    return s;
+  };
+  const billedRows = async (s: Seeded) =>
+    (await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice!.id } }))
+      .map((l) => [l.orderItemId, Number(l.qty), Number(l.unitPrice)].join())
+      .sort();
+
+  it("W-2915: switched off, partly invoiced sale: an added line saves and the sent invoice is as it was", async () => {
+    const s = await partlyBilled();
+    const before = [await invoiceNow(s), await billedRows(s)];
+    await edit(s, [{ productId: s.pC.id, qty: 3, unitPrice: 5 }], "OPERATOR");
+    expect([await invoiceNow(s), await billedRows(s)]).toEqual(before);
+    expect(await moved(s)).toEqual([-3]);
+  }, 90_000);
+
+  it("W-2915: switched off, partly invoiced, not delivered yet: a note saves and the sent invoice is as it was", async () => {
+    const s = await partlyBilled();
+    await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+    await prisma.orderItem.updateMany({
+      where: { orderId: s.order.id },
+      data: { deliveredQty: 0, status: "PENDING" },
+    });
+    const before = [await invoiceNow(s), await billedRows(s)];
+    await edit(s, [{ id: s.lineB.id, qty: 5 }], "OPERATOR");
+    expect([await invoiceNow(s), await billedRows(s)]).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off, partly invoiced sale: a raise of a billed line is not saved", async () => {
+    const s = await partlyBilled();
+    const before = [await invoiceNow(s), await billedRows(s)];
+    await expect(edit(s, [{ id: s.lineA.id, qty: 12 }], "OPERATOR")).rejects.toMatchObject({
+      message: SWITCHED_OFF,
+    });
+    expect([await invoiceNow(s), await billedRows(s)]).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off: renaming a line of a sent invoice's order is a change to it", async () => {
+    const s = await seed();
+    await prisma.orderItem.update({
+      where: { id: s.lineA.id },
+      data: { productId: null, name: "Delivery fee" },
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    await expect(
+      edit(s, [{ id: s.lineA.id, name: "Other fee" }], "OPERATOR"),
+    ).rejects.toMatchObject({ message: SWITCHED_OFF });
+  }, 90_000);
+
+  it.each([
+    ["a new price", { unitPrice: 4.5 }],
+    ["a marked quantity", { qty: 12, correctDelivered: true }],
+  ])(
+    "W-2915: staff: %s on a delivered line with a return in the same save saves, as before",
+    async (_n, change) => {
+      const s = await seed();
+      const real = orders.inlineReturns;
+      orders.inlineReturns = returnWriter();
+      try {
+        await editWith(s, {
+          items: [{ id: s.lineA.id, ...change }],
+          inlineReturn: {
+            returnKey: `rk-${randomUUID()}`,
+            items: [{ productId: s.pA.id, qty: 1, restock: true }],
+          },
+        });
+      } finally {
+        orders.inlineReturns = real;
+      }
+      expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(1);
+    },
+    90_000,
+  );
 
   it("guard: switched off: saving the order again without a change saves", async () => {
     const s = await seed();

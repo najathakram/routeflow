@@ -21,7 +21,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
     "This invoice covers only part of its order. Void it and make a new one, or add a credit memo.",
   ORDER_REOPENED_AFTER_PAYMENT:
     "This order was reopened after it was paid. Deliver it again, or give credit.",
-  NOT_ADMIN: "You can't change sent invoices. Ask an admin to switch it on for you.",
+  NOT_ADMIN: "You can't change sent invoices. Ask an admin for help.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,

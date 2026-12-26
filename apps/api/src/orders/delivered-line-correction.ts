@@ -181,6 +181,8 @@ export interface DeliveredLineEdit {
     corrected: Map<string, number> | undefined,
     /** The after-save resync will run: it rebuilds an emptied draft to 0.00 (W-2646). */
     resyncFollows?: boolean,
+    /** W-2915: asked only where the invoice leads; true leaves a switched-off person's sent invoice alone. */
+    keepsSent?: () => Promise<boolean>,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -243,7 +245,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       mayEditIssued,
       readLed: ledRead,
     });
-    return plainForUnmarkedStaff(modes, held, i.dto.items, i.user?.role);
+    return plainForUnmarkedStaff(modes, held, i.dto, i.user?.role);
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;
@@ -329,7 +331,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
-    async restateInvoices(tx, corrected, resyncFollows) {
+    async restateInvoices(tx, corrected, resyncFollows, keepsSent) {
       // IF-1S.4 PR 4a: a preview stops here, whatever the restatement did: it reads the figures and throws, so the tx rolls back
       const dryRunStop = async (db: any): Promise<void> => {
         if (!i.sale?.dryRun) return;
@@ -371,6 +373,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
         return ended(tx);
       }
+      if (led && (await keepsSent?.())) return ended(tx); // W-2915: a switched-off person, billed lines untouched
       const live: Array<{
         id: string;
         invoiceNumber: string | null;

@@ -225,8 +225,7 @@ const externalMoneyMessage = (
 export const MOVE_UNCLEARED_MESSAGE =
   "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.";
 /** W-2616: pinned equal to the shared `INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE` / `_VOID_PAYMENT_FIRST_MESSAGE`. */
-export const MOVE_ASK_ADMIN_MESSAGE =
-  "You can't change sent invoices. Ask an admin to switch it on for you.";
+export const MOVE_ASK_ADMIN_MESSAGE = "You can't change sent invoices. Ask an admin for help.";
 export const MOVE_VOID_PAYMENT_FIRST_MESSAGE = "Void the payment first, then change the customer.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
   "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";

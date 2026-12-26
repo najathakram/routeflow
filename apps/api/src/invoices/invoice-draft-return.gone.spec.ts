@@ -17,6 +17,7 @@ describe("revertInvoiceToDraftFlow: the row is gone under the lock", () => {
         tenantTransaction: (fn: any) => fn(tx),
       },
       commissionEngine: { syncInvoiceCommissionSafe: jest.fn() },
+      switchedOff: async () => false,
       findOneOrThrow: jest.fn().mockResolvedValue({ id: "inv-1", orderId: null, status: "SENT" }),
     };
     await expect(revertInvoiceToDraftFlow(deps, "inv-1")).rejects.toBeInstanceOf(NotFoundException);

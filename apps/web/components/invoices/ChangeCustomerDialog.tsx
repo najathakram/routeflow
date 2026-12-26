@@ -206,6 +206,7 @@ export function ChangeCustomerDialog({
   /** The page's Reopen invoice flow, offered on a PAID invoice that holds cash, check or card money. */
   onReopen?: () => void;
 }) {
+  const issuedEditOff = useDeniedGroups().includes("ISSUED_EDIT"); // W-2915: no revert to draft
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
   const qc = React.useContext(QueryClientContext); // optional: a bare render has no provider
@@ -537,7 +538,11 @@ export function ChangeCustomerDialog({
             if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
               return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
             // W-2616: on a sale, anyone who can't move it here is sent to an admin at once, never to a step first.
-            if (sale && !canMoveSent && invoice.status !== "WRITTEN_OFF")
+            if (
+              (sale || (sent && issuedEditOff)) &&
+              !canMoveSent &&
+              invoice.status !== "WRITTEN_OFF"
+            )
               return <p>{INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE}</p>;
             if (sent && (held === "none" || held === "unknown"))
               return (

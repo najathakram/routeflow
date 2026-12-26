@@ -33,7 +33,8 @@ jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
 }));
-jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
 let mockLed = false;
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceLedSwitch: () => mockLed,
@@ -1716,7 +1717,7 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     mockLed = true;
     show(sale({}));
     expect(
-      screen.getByText("You can't change sent invoices. Ask an admin to switch it on for you."),
+      screen.getByText("You can't change sent invoices. Ask an admin for help."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
   });
@@ -1735,7 +1736,7 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     mockLed = true;
     show(sale({ status, payments: [{ ...paid("CASH"), status: payStatus }] }), false, jest.fn());
     expect(
-      screen.getByText("You can't change sent invoices. Ask an admin to switch it on for you."),
+      screen.getByText("You can't change sent invoices. Ask an admin for help."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/payment first/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Reopen|Revert|Void/ })).toBeNull();
@@ -1765,7 +1766,7 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "You can't change sent invoices. Ask an admin to switch it on for you.",
+      "You can't change sent invoices. Ask an admin for help.",
     );
     expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
   });
@@ -1782,6 +1783,36 @@ describe("W-2915: the invoice page's Change follows who may edit the sent invoic
     );
     await userEvent.click(screen.getByRole("button", { name: "Change" }));
     expect(screen.queryByText("An admin can move it in one step.")).toBeNull();
+    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+  });
+
+  it("Orders only staff get Change and the picker on a sent invoice", async () => {
+    mockRole = "OPERATOR";
+    mockDenied = ["FINANCE"];
+    renderWithProviders(
+      <ChangeCustomerAction invoice={routedSent({})} onRevert={jest.fn()} readOnly={false} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+    mockDenied = [];
+  });
+
+  it("switched off: a sent invoice is sent to an admin, with no Revert to draft", async () => {
+    mockRole = "OPERATOR";
+    mockDenied = ["ISSUED_EDIT"];
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routedSent({ routed: false, editBlocked: { reason: "NOT_ADMIN" } })}
+        onRevert={jest.fn()}
+        readOnly={false}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(
+      screen.getByText("You can't change sent invoices. Ask an admin for help."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
+    mockDenied = [];
   });
 
   it("guard: switched off, a sent route invoice shows no Change", () => {

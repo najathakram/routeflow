@@ -575,6 +575,7 @@ export default function InvoiceDetailPage() {
   // IF-2.13: the history read needs FINANCE or ORDERS; with both off the row is not offered.
   const deniedGroups = useDeniedGroups();
   const revisionRowAllowed = !(deniedGroups.includes("FINANCE") && deniedGroups.includes("ORDERS"));
+  const switchedOff = deniedGroups.includes("ISSUED_EDIT"); // W-2915: never NOT_ADMIN for these two doors
   const savedIssued = useSearchParams()?.get("saved") === "issued"; // IF-2.13: just saved an issued edit
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
@@ -1365,11 +1366,12 @@ export default function InvoiceDetailPage() {
               href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
             }
           : null;
+  const noReopen = hideReopen || switchedOff; // W-2915
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
-    !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
-  const showAdjust =
-    status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
+    !(invoiceFirst || noReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
+  const adjustOpen = status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID";
+  const showAdjust = adjustOpen && !isPendingMirror && !(switchedOff && status !== "DRAFT");
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
@@ -1576,12 +1578,8 @@ export default function InvoiceDetailPage() {
               <GiveCreditAction invoice={invoice} readOnly={readOnlyGate.readOnly} />
             </OtherAction>
 
-            {/* Adjust prices — operator-only. Match backend gate exactly:
-              PAID/VOID/WRITTEN_OFF reject with "Cannot adjust prices on a
-              ${status} invoice. Issue a credit note instead." Hiding the
-              button avoids the dead-click + invisible-toast UX where the
-              panel opens, the user clicks Apply, and the success/error
-              toast gets covered by the install prompt or other corner UI. */}
+            {/* Adjust prices: operator-only, hidden wherever the server refuses (PAID, VOID, WRITTEN_OFF, a sent
+              invoice for a switched-off person), so there is no dead click behind a covered toast. */}
             {!folded && showAdjust && (
               <Button
                 size="sm"
@@ -1653,7 +1651,7 @@ export default function InvoiceDetailPage() {
                   onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
                 },
-                ...(hideReopen
+                ...(noReopen
                   ? []
                   : [
                       {
@@ -1808,7 +1806,7 @@ export default function InvoiceDetailPage() {
                       setIsRevertToDraftOpen(true);
                     }}
                     onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
-                    onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
+                    onReopen={noReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={
                       canUnvoid

@@ -116,11 +116,121 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
     await saveAs(off, colleague);
     expect(await total(off)).toBe(120);
     await setDenied([]);
-    const again = await world("on-again", null);
-    // the same person's session, their row read live: no new sign-in
-    const back = await staff(again, "OPERATOR");
-    await saveAs(again, back);
-    expect(await total(again)).toBe(120);
+    // the same person, the same business, the same session: their row is read live
+    const dto = { expectedUpdatedAt: await token(off.inv.id), items: screen(off, { qty: 14 }) };
+    await run(off.tenantId, () => invoicesService.update(off.inv.id, dto as never, actor));
+    expect(await total(off)).toBe(140);
+  });
+
+  it("W-2915: switched off: no revert to draft of a sent invoice, so no edit through a draft", async () => {
+    const s = await world("revert-off", null);
+    const actor = await staff(s, "OPERATOR", ["ISSUED_EDIT"]);
+    const before = await snapshot(s.inv.id);
+    await expect(
+      run(s.tenantId, () => invoicesService.revertInvoiceToDraft(s.inv.id, actor)),
+    ).rejects.toMatchObject({ status: 409, response: notAdmin });
+    await refusedUntouched(s, actor);
+    expect(await snapshot(s.inv.id)).toBe(before);
+    const colleague = await staff(s, "OPERATOR");
+    await run(s.tenantId, () => invoicesService.revertInvoiceToDraft(s.inv.id, colleague));
+    // a draft is not a sent invoice: the switch says nothing about it
+    await saveAs(s, actor);
+    expect(await total(s)).toBe(120);
+  });
+
+  it("W-2915: switched off: no reopen of a paid invoice, so no edit through a draft", async () => {
+    const s = await seed("reopen-off", { status: "PAID", lines: [TEN] });
+    const before = await snapshot(s.inv.id);
+    const actor = await staff(s, "OPERATOR", ["ISSUED_EDIT"]);
+    await expect(
+      run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, actor)),
+    ).rejects.toMatchObject({ status: 409, response: notAdmin });
+    expect(await snapshot(s.inv.id)).toBe(before);
+    const colleague = await staff(s, "OPERATOR");
+    await run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, colleague));
+    expect((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.status).toBe("DRAFT");
+  });
+
+  it("W-2915: switched off: no reopen of a paid invoice, so no edit through a draft", async () => {
+    const s = await seed("reopen-off", { status: "PAID", lines: [TEN] });
+    const before = await snapshot(s.inv.id);
+    const actor = await staff(s, "OPERATOR", ["ISSUED_EDIT"]);
+    await expect(
+      run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, actor)),
+    ).rejects.toMatchObject({ status: 409, response: notAdmin });
+    expect(await snapshot(s.inv.id)).toBe(before);
+    const colleague = await staff(s, "OPERATOR");
+    await run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, colleague));
+    expect((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.status).toBe("DRAFT");
+  });
+
+  it("guard: switched off: removing a payment still opens the invoice again", async () => {
+    const s = await seed("unpay-off", { status: "PAID", lines: [TEN] });
+    const payment = await prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.inv.id,
+        amount: "100.00",
+        method: "CASH",
+        status: "PAID",
+      },
+    });
+    const actor = await staff(s, "OPERATOR", ["ISSUED_EDIT"]);
+    await run(s.tenantId, () => invoicesService.deletePayment(s.inv.id, payment.id, actor));
+    const after = await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } });
+    expect(after.status).not.toBe("PAID");
+  });
+
+  /** The seeded SENT invoice (the one opened) plus a DRAFT of the same customer with the same product. */
+  const bulkWorld = async (label: string) => {
+    const s = await world(label, null);
+    const draft = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceNumber: `${s.inv.invoiceNumber}-D`,
+        status: "DRAFT",
+        subtotal: 100,
+        total: 100,
+        items: {
+          create: { tenantId: s.tenantId, productId: s.product.id, description: "widget", ...TEN },
+        },
+      },
+    });
+    const reprice = (actor: any) =>
+      run(s.tenantId, () =>
+        invoicesService.applyPriceAdjustment(
+          s.inv.id,
+          {
+            items: [{ itemId: s.rows[0].id, newUnitPrice: 8 }],
+            scope: "ALL_CUSTOMER_SINCE",
+            sinceDate: "2000-01-01",
+          } as never,
+          actor,
+        ),
+      );
+    return { s, draft, reprice };
+  };
+
+  it("W-2915: switched off: a bulk price change that reaches a sent invoice saves nothing and says so", async () => {
+    const { s, draft, reprice } = await bulkWorld("bulk-off");
+    const before = [await snapshot(s.inv.id), await snapshot(draft.id)];
+    await expect(reprice(await staff(s, "OPERATOR", ["ISSUED_EDIT"]))).rejects.toMatchObject({
+      status: 409,
+      response: {
+        ...notAdmin,
+        message:
+          "Nothing was changed: some of these invoices were already sent. You can't change sent invoices. Ask an admin for help.",
+      },
+    });
+    expect([await snapshot(s.inv.id), await snapshot(draft.id)]).toEqual(before);
+  });
+
+  it("guard: the same bulk change by a person who is not switched off saves every invoice", async () => {
+    const { s, draft, reprice } = await bulkWorld("bulk-on");
+    await reprice(await staff(s, "OPERATOR"));
+    expect(await total(s)).toBe(80);
+    expect(Number((await prisma.invoice.findUnique({ where: { id: draft.id } }))!.total)).toBe(80);
   });
 
   it("setting `admins-and-finance`, operator holding Finance: 200, the edit is written", async () => {
