@@ -274,6 +274,8 @@ describe("invoice page: order words for an invoice-first business", () => {
 
   it("Change customer can still return an open invoice to draft with the switch off", async () => {
     answer({ invoiceLed: false, invoiceStartMode: "sale" });
+    // W-2915: staff with "Change sent invoices" off; anyone who has it gets the admin's one-step picker instead
+    mockInvoice = invoice({ editBlocked: { reason: "NOT_ADMIN" } });
     await settled(await show());
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     const sheet = await screen.findByRole("dialog", { name: "Change customer" });

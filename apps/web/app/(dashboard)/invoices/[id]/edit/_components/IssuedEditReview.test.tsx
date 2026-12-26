@@ -345,7 +345,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     });
     saleShow(salePreview(twoCuts()));
     await userEvent.setup().click(radio(0, NOT_BACK));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Only an admin can change");
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can't change sent invoices");
     expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute(
       "href",
       "/invoices/inv-1",

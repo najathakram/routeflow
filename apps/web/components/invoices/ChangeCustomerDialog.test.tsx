@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import { fmtDate } from "@/lib/formatting";

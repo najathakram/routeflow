@@ -27,6 +27,7 @@ import {
   assertBillOnlyShape,
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
+  plainForUnmarkedStaff,
   assertDeliveredToShape,
   entryChangesQuantity,
   entryTouchesLine,
@@ -230,7 +231,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let projectedNow: DeliveredModeInput["held"] | null = null;
   const modesOn = async (db: any, held: DeliveredModeInput["held"], status: string) => {
     projectedNow = await projectedHeldForCut(db, i.order.id, held, i.dto, i.isDiffPayload);
-    return deliveredLineModes({
+    const modes = await deliveredLineModes({
       deps: i.deps,
       db,
       order: i.order,
@@ -242,6 +243,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       mayEditIssued,
       readLed: ledRead,
     });
+    return plainForUnmarkedStaff(modes, held, i.dto.items, i.user?.role);
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;

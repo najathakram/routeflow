@@ -88,8 +88,8 @@ describe("OperatorPermissionsDialog", () => {
     );
     expect(sw("Change sent invoices").getAttribute("aria-checked")).toBe("true");
     expect(
-      screen.getByText("Correct an invoice after it was sent, on the invoice or on its order."),
-    ).toBeTruthy();
+      screen.getAllByText("Correct an invoice after it was sent, on the invoice or on its order."),
+    ).not.toHaveLength(0);
     mockPut.mockResolvedValue({ data: view() });
     await userEvent.click(sw("Change sent invoices"));
     await userEvent.click(save());

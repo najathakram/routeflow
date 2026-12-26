@@ -140,6 +140,29 @@ export function entryChangesQuantity(entry: DeliveredLockEntry, held: DeliveredL
 }
 
 /**
+ * W-2915: a staff member's quantity change that does not say it corrects the delivery (`correctDelivered`) stays the plain
+ * edit it was while staff could not correct, so that save is judged as before and not refused for the missing mark.
+ */
+export function plainForUnmarkedStaff(
+  modes: DeliveredModes,
+  held: readonly DeliveredLockLine[],
+  items: readonly DeliveredLockEntry[] | undefined,
+  role: string | undefined,
+): DeliveredModes {
+  if (role !== "OPERATOR") return modes;
+  // in place: the decider keeps its facts keyed on this very map (`factsOfModes`)
+  const out = modes as Map<string, LineEditDecision>;
+  for (const entry of items ?? []) {
+    const id = entry.id ?? entry.orderItemId;
+    const line = held.find((l) => l.id === id);
+    const marked = entry.correctDelivered === true || entry.billOnly === true;
+    if (!line || marked || isStampedAnswer(entry) || entryRemovesLine(entry)) continue;
+    if (entryChangesQuantity(entry, line)) out.delete(line.id);
+  }
+  return out;
+}
+
+/**
  * The B1234 guard. Throws 409 LINE_ALREADY_DELIVERED, before any write, when `order.status` is
  * PARTIALLY_DELIVERED and the edit would touch a delivered line in `held`:
  *  - a per-line (merge) payload naming a delivered line with a quantity / price / unit change, a

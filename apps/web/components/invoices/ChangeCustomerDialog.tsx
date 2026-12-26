@@ -810,6 +810,7 @@ export function ChangeCustomerAction({
     | "sentAt"
     | "invoiceNumber"
     | "routed"
+    | "editBlocked"
   >;
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */

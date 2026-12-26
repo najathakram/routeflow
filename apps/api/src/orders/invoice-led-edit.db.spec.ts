@@ -1025,6 +1025,24 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 90_000);
 
+  it("W-2915: Orders only staff cut a paid sale 50 to 40, the same result as an admin", async () => {
+    const s = await seed({ paid: 50 });
+    await deny(s, ["FINANCE"]);
+    await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR");
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    expect([Number(inv.total), inv.status]).toEqual([40, "PAID"]);
+    await expectParity(s);
+  }, 90_000);
+
+  it("W-2915: an unmarked quantity raise by staff still saves, twice, as it did before", async () => {
+    const s = await seed();
+    const items = [{ id: s.lineA.id, qty: 12 }];
+    await edit(s, items, "OPERATOR");
+    await edit(s, items, "OPERATOR");
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(12);
+    await expectParity(s);
+  }, 90_000);
+
   // --- W-2172 (R-3401 SHOULD 2): a stamped-line answer on an invoice-led DELIVERED sale moves no money -------------------------
 
   it("W-2172: customer has them, never left and its undo on an invoice-led DELIVERED sale: invoice, lines, payment and credit rows byte-identical", async () => {
