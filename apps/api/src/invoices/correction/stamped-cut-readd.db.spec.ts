@@ -1135,7 +1135,7 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
 
     /** A dead invoice did bill its goods: credited as on master. TO FILL from the first run on master. */
     const MASTER_DEAD: Record<string, unknown> = {
-      false: "fill from master",
+      false: [48, 48], // master 048346dee1
       true: "fill from master",
     };
 
