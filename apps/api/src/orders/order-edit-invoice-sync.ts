@@ -134,6 +134,7 @@ export async function syncInvoicesAfterEdit(
   const follows = !rebuilt && (staffEdit || routing.unbilled);
   const followed = follows ? await invoices.followPartialPrices(orderId, ...gives) : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
+  invoicesRestated.push(...restatedOf(followed?.rows, routing.behind));
   // after the price follow, so a price it just wrote doesn't read as missed
   // W-2667: a hand-split draft left behind is named, whichever path left it
   // advisory and after the commit: a failed read never fails a saved order

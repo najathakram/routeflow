@@ -69,6 +69,7 @@ export type FollowLedgerResync = (
 export const noFollow = () => ({
   issuedPartialsUnchanged: [] as FollowPlan["issuedPartialsUnchanged"],
   followed: [] as string[],
+  rows: [] as any[], // W-3086: the followed drafts as stored now
 });
 
 /** Most edits touch an order with no live invoice at all: the caller opens no transaction for that. */
@@ -262,7 +263,7 @@ export async function applyPartialPriceFollow(
   db: any,
   orderId: string,
   resyncLedger: FollowLedgerResync,
-): Promise<{ issuedPartialsUnchanged: FollowPlan["issuedPartialsUnchanged"]; followed: string[] }> {
+): Promise<ReturnType<typeof noFollow>> {
   const plan = await planPartialPriceFollow(deps, db, orderId);
   for (const d of plan.drafts) {
     if (deps.drop)
@@ -307,5 +308,6 @@ export async function applyPartialPriceFollow(
   const left = await unbilledDiscount(db, orderId, deps.unbilled ?? 0);
   const cut = plan.drafts.reduce((t, d) => t + Number(d.was.discount ?? 0) - d.discount, left);
   await shiftDiscount(db, orderId, [], { cut: roundMoney(cut) });
-  return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
+  const rows = await db.invoice.findMany({ where: { id: { in: followed } } }); // discount-source: exempt (reads totals)
+  return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed, rows };
 }
