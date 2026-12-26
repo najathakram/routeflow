@@ -53,7 +53,7 @@ import {
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
-import { ALREADY_SAVED_COPY, paymentFailureToast } from "@/lib/api/supplier-payments";
+import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
 import { isSpentPaymentKey } from "@/lib/create-key";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
@@ -121,6 +121,7 @@ function RecordPaymentModal({
   });
   const [amountError, setAmountError] = React.useState("");
 
+  // Filled when the form opens and never again while it is open: a re-read keeps what was typed.
   React.useEffect(() => {
     if (isOpen) {
       setForm({
@@ -131,7 +132,8 @@ function RecordPaymentModal({
       });
       setAmountError("");
     }
-  }, [isOpen, balance, defaultMethod]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -822,7 +824,7 @@ export default function VendorBillDetailPage() {
   const { toast } = useToast();
 
   const tenantToday = useTenantToday(); // SA-964 §4
-  const { data: bill, isLoading } = useVendorBill(id);
+  const { data: bill, isLoading, error: readError } = useVendorBill(id);
   const receiveBill = useReceiveVendorBill();
   const voidBill = useVoidVendorBill();
   const recordPayment = useRecordVendorBillPayment();
@@ -913,8 +915,8 @@ export default function VendorBillDetailPage() {
     );
   }
 
-  // A failed re-read keeps the bill already on screen.
-  if (!bill) {
+  // A failed re-read keeps the bill on screen, except when the server says it is gone.
+  if (!bill || (readError as { response?: { status?: number } } | null)?.response?.status === 404) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Supplier bill not found.</p>
@@ -1185,37 +1187,35 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleRecordPayment = (data: PaymentFormState) => {
-    recordPayment.mutate(
-      {
+  // mutateAsync, not per-call callbacks: those never run once the page is left.
+  const handleRecordPayment = async (data: PaymentFormState) => {
+    const amount = parseFloat(data.amount);
+    try {
+      const saved = await recordPayment.mutateAsync({
         id: bill.id,
         method: data.method,
-        amount: parseFloat(data.amount),
+        amount,
         reference: data.reference.trim() || undefined,
         notes: data.notes.trim() || undefined,
-      },
-      {
-        onSuccess: (saved) => {
-          setIsPaymentOpen(false);
-          savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
-          toast({
-            ...(saved.sentBefore
-              ? ALREADY_SAVED_COPY
-              : {
-                  title: "Payment recorded",
-                  description: `Payment of ${fmt(parseFloat(data.amount))} recorded.`,
-                }),
-            variant: "success",
-          });
-        },
-        onError: (err) => {
-          if (isSpentPaymentKey(err)) setIsPaymentOpen(false); // the first try is saved: look first
-          ownedErrorToast(toast, err, () =>
-            paymentFailureToast(err, "Check the payments on this bill before you pay again."),
-          );
-        },
-      },
-    );
+      });
+      setIsPaymentOpen(false);
+      savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
+      toast({
+        ...(saved.replayed
+          ? alreadySaved(fmt(amount))
+          : { title: "Payment recorded", description: `Payment of ${fmt(amount)} recorded.` }),
+        variant: "success",
+      });
+    } catch (err) {
+      if (isSpentPaymentKey(err)) setIsPaymentOpen(false); // the first try is saved: look first
+      ownedErrorToast(toast, err, () =>
+        paymentFailureToast(
+          err,
+          `Check the payments on bill ${bill.billNumber} before you pay again.`,
+          bill.billNumber,
+        ),
+      );
+    }
   };
 
   // ── Computed edit total ───────────────────────────────────────────────────────

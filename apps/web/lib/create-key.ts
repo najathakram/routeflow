@@ -77,20 +77,12 @@ export const savedTry = (err: unknown): SavedTry | null => {
 /** For `meta.localErrorToast`: the page says this one itself. */
 export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 
-/** `sentBefore`: the success came on a key kept from an earlier try, so both tries are one saved thing. */
-export type Keyed<T> = T & { sentBefore?: true };
-
-export async function postWithKey<T>(
-  url: string,
-  body: unknown,
-  keys: CreateKeys,
-): Promise<Keyed<T>> {
-  const sentBefore = keys.peek() !== null;
+export async function postWithKey<T>(url: string, body: unknown, keys: CreateKeys): Promise<T> {
   const key = keys.keyFor(JSON.stringify(body));
   try {
     const res = await apiClient.post(url, body, { headers: { "Idempotency-Key": key } });
     keys.settle(key, { ok: true });
-    return (sentBefore ? { ...res.data, sentBefore } : res.data) as Keyed<T>;
+    return res.data as T;
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
     const spent = ROW_GONE.has(data?.code) || isSpentPaymentKey(error);

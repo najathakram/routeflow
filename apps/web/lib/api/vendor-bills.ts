@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { isSavedTry, paymentKeys, postWithKey, type CreateKeys, type Keyed } from "../create-key";
+import { isSavedTry, paymentKeys, postWithKey, type CreateKeys } from "../create-key";
 import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -530,9 +530,13 @@ export interface RecordVendorBillPaymentDto {
 
 export function useRecordVendorBillPayment() {
   const qc = useQueryClient();
-  return useMutation<Keyed<VendorBill>, Error, RecordVendorBillPaymentDto>({
+  return useMutation<VendorBill & { replayed?: true }, Error, RecordVendorBillPaymentDto>({
     mutationFn: ({ id, ...data }) =>
-      postWithKey<VendorBill>(`/vendor-bills/${id}/payments`, data, paymentKeys(`bill:${id}`)),
+      postWithKey<VendorBill & { replayed?: true }>(
+        `/vendor-bills/${id}/payments`,
+        data,
+        paymentKeys(`bill:${id}`),
+      ),
     meta: { localErrorToast: true }, // the bill page toasts it
     // W-3005: also after a failure, so a lost answer re-reads what was saved.
     onSettled: (_, __, { id }) => {

@@ -9,7 +9,7 @@ import {
   useRecordSupplierPayment,
   allocationTotals,
   paymentFailureToast,
-  ALREADY_SAVED_COPY,
+  alreadySaved,
   type SupplierPaymentMethod,
   type RecordSupplierPaymentDto,
 } from "@/lib/api/supplier-payments";
@@ -82,14 +82,31 @@ export function RecordSupplierPaymentModal({
     return sortForAllocation(rows).map((r) => r.bill);
   }, [billsData]);
 
-  // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays
-  // editable below. Re-runs (overwriting manual edits) whenever the total or
-  // the eligible-bill set changes, mirroring the AR modal's own behavior.
+  // Oldest-first is the DEFAULT pre-fill, not a cage — every row stays editable below. Only a total the
+  // person changes replans it: bills re-read under the same total keep the split, with new amounts due.
+  const plannedTotal = React.useRef<string | null>(null);
+  // eligibleBills is a new array on every new answer: the effect goes by what is open and owed.
+  const openKey = eligibleBills.map((b) => `${b.id}:${roundOwed(b)}`).join();
   React.useEffect(() => {
-    if (!eligibleBills.length) {
-      setAllocations([]);
+    const row = (b: (typeof eligibleBills)[number], amount: string) => ({
+      vendorBillId: b.id,
+      billNumber: b.billNumber,
+      billDate: b.billDate,
+      amountDue: roundOwed(b),
+      amount,
+    });
+    if (plannedTotal.current === totalAmount) {
+      const due = new Map(eligibleBills.map((b) => [b.id, roundOwed(b)]));
+      setAllocations((prev) => [
+        ...prev.map((a) => ({ ...a, amountDue: due.get(a.vendorBillId) ?? 0 })),
+        ...eligibleBills
+          .filter((b) => !prev.some((a) => a.vendorBillId === b.id))
+          .map((b) => row(b, "")),
+      ]);
       return;
     }
+    // Nothing to plan over yet: plan when the bills arrive.
+    plannedTotal.current = eligibleBills.length ? totalAmount : null;
     // W-1503 A5b: the shared planner, never a local waterfall. A negative or half-typed total plans nothing.
     const plan = planAllocation({
       total: Math.max(0, parseFloat(totalAmount) || 0),
@@ -97,19 +114,9 @@ export function RecordSupplierPaymentModal({
       fillRest: true,
     });
     const byId = new Map(plan.ok ? plan.rows.map((r) => [r.id, r.amount]) : []);
-    setAllocations(
-      eligibleBills.map((b) => ({
-        vendorBillId: b.id,
-        billNumber: b.billNumber,
-        billDate: b.billDate,
-        amountDue: roundOwed(b),
-        amount: byId.has(b.id) ? String(byId.get(b.id)) : "",
-      })),
-    );
-    // eligibleBills is derived from billsData every render; length is the
-    // stable dep (matches finance/payments/page.tsx's own RecordPaymentModal).
+    setAllocations(eligibleBills.map((b) => row(b, byId.has(b.id) ? String(byId.get(b.id)) : "")));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [eligibleBills.length, totalAmount]);
+  }, [openKey, totalAmount]);
 
   const total = parseFloat(totalAmount) || 0;
   const totals = allocationTotals(
@@ -153,10 +160,10 @@ export function RecordSupplierPaymentModal({
       const credit =
         totals.excess > 0.001 ? `${fmt(totals.excess)} left as account credit.` : undefined;
       toast({
-        ...(saved.sentBefore
+        ...(saved.replayed
           ? {
-              title: ALREADY_SAVED_COPY.title,
-              description: [ALREADY_SAVED_COPY.description, credit].filter(Boolean).join(" "),
+              title: alreadySaved(fmt(total)).title,
+              description: [alreadySaved(fmt(total)).description, credit].filter(Boolean).join(" "),
             }
           : { title: "Payment recorded", description: credit }),
         variant: "success",
@@ -166,7 +173,7 @@ export function RecordSupplierPaymentModal({
     } catch (err: unknown) {
       if (isSpentPaymentKey(err)) onClose(); // the first try is saved: look first
       ownedErrorToast(toast, err, () =>
-        paymentFailureToast(err, "Check the supplier's statement before you pay again."),
+        paymentFailureToast(err, "Check this supplier's account activity before you pay again."),
       );
     }
   };
@@ -262,7 +269,7 @@ export function RecordSupplierPaymentModal({
                 Clear
               </button>
             </div>
-            {eligibleBills.length === 0 ? (
+            {allocations.length === 0 ? (
               <p className="text-sm text-navy/70 italic">No outstanding bills for this supplier.</p>
             ) : (
               <div className="overflow-x-auto rounded-lg border border-surface-border">

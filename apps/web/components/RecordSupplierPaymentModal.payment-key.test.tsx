@@ -1,5 +1,7 @@
 import * as React from "react";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { createTestQueryClient, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { handleMutationError } from "@/lib/mutation-error-toast";
 import userEvent from "@testing-library/user-event";
 import { RecordSupplierPaymentModal } from "./RecordSupplierPaymentModal";
 
@@ -20,23 +22,22 @@ const mockPost = jest.fn((_url: string, _body?: unknown, _config?: Config) =>
   Promise.resolve({ data: {} as unknown }),
 );
 const reads = jest.fn();
+let openBills: [string, string][] = [];
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: () => {
       reads();
       return Promise.resolve({
         data: {
-          data: [
-            {
-              id: "b-1",
-              billNumber: "BILL-A",
-              billDate: "2026-11-01",
-              createdAt: "2026-11-01T09:00:00.000Z",
-              totalOwed: "100.00",
-              totalPaid: "0.00",
-              status: "OPEN",
-            },
-          ],
+          data: openBills.map(([letter, totalPaid], i) => ({
+            id: `b-${i + 1}`,
+            billNumber: `BILL-${letter}`,
+            billDate: `2026-11-0${i + 1}`,
+            createdAt: `2026-11-0${i + 1}T09:00:00.000Z`,
+            totalOwed: "100.00",
+            totalPaid,
+            status: "OPEN",
+          })),
         },
       });
     },
@@ -49,21 +50,25 @@ const conflict = () =>
   Promise.reject({
     response: { status: 409, data: { code: "SUPPLIER_PAYMENT_KEY_CONFLICT" } },
   });
+const replayed = () => Promise.resolve({ data: { replayed: true } as unknown });
 const keys = () => mockPost.mock.calls.map(([, , config]) => config?.headers?.["Idempotency-Key"]);
 
 let n = 0;
 beforeEach(() => {
   n++;
+  openBills = [["A", "0.00"]];
   jest.clearAllMocks();
   mockPost.mockImplementation(() => Promise.resolve({ data: {} }));
 });
 
-async function openWindow() {
+async function openWindow(queryClient: QueryClient = createTestQueryClient()) {
   const user = userEvent.setup();
   const onClose = jest.fn();
   const supplierId = `sup-${n}`;
   const mount = () =>
-    renderWithProviders(<RecordSupplierPaymentModal supplierId={supplierId} onClose={onClose} />);
+    renderWithProviders(<RecordSupplierPaymentModal supplierId={supplierId} onClose={onClose} />, {
+      queryClient,
+    });
   let view = mount();
   const fill = async (value: string) => {
     await screen.findByText("BILL-A");
@@ -81,7 +86,7 @@ async function openWindow() {
     view.unmount(); // the supplier page mounts the window per open
     view = mount();
   };
-  return { user, onClose, fill, button, press, sent, reopen };
+  return { user, onClose, fill, button, press, sent, reopen, leave: () => view.unmount() };
 }
 
 describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3005)", () => {
@@ -94,7 +99,7 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     await w.sent(1);
     expect(mockToast).toHaveBeenCalledWith({
       title: "We don't know if this payment was saved",
-      description: "Check the supplier's statement before you pay again.",
+      description: "Check this supplier's account activity before you pay again.",
       variant: "error",
     });
     await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
@@ -106,17 +111,19 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     expect(keys()[1]).toBe(keys()[0]);
   });
 
-  it("success on a kept key says it is already saved; the next payment has a new key, never a third", async () => {
+  it("a replayed answer says it is already saved, with the amount; the next payment has a new key, never a third", async () => {
     mockPost.mockImplementationOnce(lost);
     const w = await openWindow();
     await w.fill("140");
     await w.press();
     await w.sent(1);
+    mockPost.mockImplementationOnce(replayed);
     await w.press();
     await w.sent(2);
+    expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
       title: "This payment is already saved",
-      description: "Record it again only if you paid twice. $40.00 left as account credit.",
+      description: "Your tries count as one payment of $140.00. $40.00 left as account credit.",
       variant: "success",
     });
     // The second payment's answer is lost too: its key is kept, so there is no third.
@@ -181,4 +188,97 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     await w.user.dblClick(w.button());
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["a lost answer", lost, "We don't know if this payment was saved"],
+    ["a refusal", conflict, "Failed to record payment"],
+  ])("%s after the window is left is still told once", async (_, answer, title) => {
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (finish = () => void answer().then(resolve, reject))),
+    );
+    const w = await openWindow(appClient());
+    await w.fill("40");
+    await w.press();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    w.leave();
+    finish();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast.mock.calls).toEqual([[expect.objectContaining({ title })]]);
+  });
+
+  it("a read-only refusal is the app-wide toast alone", async () => {
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject({ response: { status: 403, data: { code: "READ_ONLY" } } }),
+    );
+    const w = await openWindow(appClient());
+    await w.fill("40");
+    await w.press();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a refusal the split stays as typed; only what is still due is new", async () => {
+    openBills = [
+      ["A", "0.00"],
+      ["B", "0.00"],
+      ["C", "0.00"],
+    ];
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject({
+        response: { status: 400, data: { code: "SUPPLIER_PAYMENT_OVER_BALANCE" } },
+      }),
+    );
+    const w = await openWindow();
+    await w.fill("100");
+    const boxes = () => screen.getAllByRole("spinbutton").slice(1) as HTMLInputElement[];
+    await w.user.clear(boxes()[0]);
+    await w.user.type(boxes()[1], "50");
+    await w.user.type(boxes()[2], "50");
+    await w.user.type(screen.getByPlaceholderText("Check #, transaction ID…"), "CHK-1234");
+    openBills = [
+      ["A", "0.00"],
+      ["B", "0.00"],
+      ["C", "100.00"],
+    ]; // someone else paid C
+    const before = reads.mock.calls.length;
+    await w.press();
+    await w.sent(1);
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(boxes().map((b) => b.value)).toEqual(["", "50", "50"]);
+    expect(screen.getByText("BILL-C")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Check #, transaction ID…")).toHaveValue("CHK-1234");
+    // A total the person changes still replans, over what is open now.
+    await w.fill("150");
+    await waitFor(() => expect(boxes().map((b) => b.value)).toEqual(["100", "50"]));
+  });
+
+  it("another supplier has its own key while the first is unknown", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const w = await openWindow();
+    await w.fill("40");
+    await w.press();
+    await w.sent(1);
+    w.leave();
+    n++;
+    const other = await openWindow();
+    await other.fill("40");
+    await other.press();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    expect(keys()[1]).not.toBe(keys()[0]);
+  });
 });
+
+/** The app's own wiring: the app-wide error toast, unless the mutation says it owns it. */
+function appClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    mutationCache: new MutationCache({
+      onError: (error, _v, _c, mutation) =>
+        handleMutationError(error, mutation, mockToast, { push: jest.fn() }),
+    }),
+  });
+}
