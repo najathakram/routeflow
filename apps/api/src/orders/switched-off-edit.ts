@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { invoiceEditRefusal } from "../invoices/invoice-edit-policy";
 import { issuedEditSwitchedOff } from "../invoices/issued-edit-permission";
@@ -32,8 +33,12 @@ export function switchedOffOrderEdit(
     },
     /** For a door that always adds or removes (the at-stop approval): call before its revert. */
     async assertNothingToRevert(tx: any): Promise<void> {
-      if ((await selectEditRevertedInvoices(tx, orderId)).length > 0 && (await isOff()))
-        throw refusal();
+      if ((await selectEditRevertedInvoices(tx, orderId)).length === 0 || !(await isOff())) return;
+      // Its own sentence: here the way out is that someone else approves; the request stays open.
+      throw new ConflictException({
+        ...(refusal().getResponse() as object),
+        message: AT_STOP_REFUSAL,
+      });
     },
     /** Call after the edit's line and total writes. */
     async assertSentUnchanged(
@@ -64,6 +69,9 @@ export function switchedOffOrderEdit(
     },
   };
 }
+
+const AT_STOP_REFUSAL =
+  "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.";
 
 /** W-2915: a bulk price change by a switched-off person leaves a sent invoice alone. */
 export function assertRepriceAllowed(off: boolean, status: string, changedLines: number): void {

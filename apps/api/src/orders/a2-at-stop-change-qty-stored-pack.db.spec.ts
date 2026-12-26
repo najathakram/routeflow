@@ -433,7 +433,7 @@ describeDb(
       restocked(before, after, 1);
     }, 120_000);
 
-    it("W-2915: switched off: an at-stop approval that would turn a sent invoice back is refused", async () => {
+    it("W-2915: switched off: refused at the stop, still pending, a colleague approves it", async () => {
       const s = await seed({ qty: 10, boxes: 0, pieces: 0, subtotal: 100 });
       const operator = await raw.user.create({
         data: {
@@ -461,10 +461,26 @@ describeDb(
       await expect(
         tenantCtx.run(tenantId, () => orders.approveChangeRequestAtStop(cr.id, as)),
       ).rejects.toMatchObject({
-        message: "You can't change sent invoices. Ask an admin to switch it on for you.",
+        message:
+          "Approving this changes a sent invoice, and you can't change sent invoices. Ask an admin or a colleague who can to approve it.",
       });
       const after = await raw.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
       expect([after.status, Number(after.total)]).toEqual(["SENT", 100]);
+      const still = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
+      expect([still.status, still.resolvedAt]).toEqual(["PENDING", null]);
+      const colleague = await raw.user.create({
+        data: {
+          email: `on-${run}@example.invalid`,
+          username: `on-${run}`,
+          role: "OPERATOR",
+          tenantId,
+        } as any,
+      });
+      await tenantCtx.run(tenantId, () =>
+        orders.approveChangeRequestAtStop(cr.id, { ...as, sub: colleague.id }),
+      );
+      const approved = await raw.changeRequest.findUniqueOrThrow({ where: { id: cr.id } });
+      expect(approved.status).toBe("APPROVED");
       await raw.invoice.delete({ where: { id: invoice.id } });
     }, 120_000);
 
