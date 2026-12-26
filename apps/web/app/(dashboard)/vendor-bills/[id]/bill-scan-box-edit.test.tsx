@@ -1,0 +1,195 @@
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { renderWithProviders, screen } from "@/test-utils/render";
+import VendorBillDetailPage from "./page";
+
+/** W-3266: the same scan box on a saved draft bill in Edit, by what is sent on Save. */
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "bill-1" }),
+  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+}));
+
+const COLA = { id: "p5", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 };
+const bill = {
+  id: "bill-1",
+  billNumber: "BILL-000001",
+  supplierId: "sup-1",
+  supplier: { id: "sup-1", name: "Acme Supply" },
+  status: "DRAFT",
+  billDate: "2026-12-01",
+  dueDate: "2026-12-31",
+  totalOwed: 80,
+  totalPaid: 0,
+  payments: [],
+  createdAt: "2026-12-01T10:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+};
+const mockPatch = jest.fn();
+const mockGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => mockGet(url),
+    post: jest.fn(),
+    patch: (...a: unknown[]) => mockPatch(...a),
+    put: (...a: unknown[]) => mockPatch(...a),
+    delete: jest.fn(),
+  },
+}));
+
+const scrolled: Element[] = [];
+const LINE = { id: "i1", description: "Acme Cola", productId: "p5", qty: 2, unitCost: 40 };
+const CASE = { ...LINE, packSize: 5, lineTotal: 80 };
+/** `levels` is what the scanned code says it is: a case code (BOX) or a piece code (UNIT). */
+let levels = ["BOX"];
+let barcode: () => Promise<unknown>;
+let search: unknown[] = [COLA];
+
+async function edit(...items: object[]) {
+  const saved = { ...bill, items };
+  mockGet.mockImplementation((url: string) => {
+    if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: saved });
+    if (url.startsWith("/products/barcode/")) return barcode();
+    if (url === "/products") return Promise.resolve({ data: { data: search } });
+    return Promise.resolve({ data: [] });
+  });
+  mockPatch.mockResolvedValue({ data: saved });
+  renderWithProviders(<VendorBillDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+}
+const hit = () => Promise.resolve({ data: { ...COLA, scanMatch: { levels } } });
+beforeEach(() => {
+  jest.clearAllMocks();
+  levels = ["BOX"];
+  barcode = hit;
+  search = [COLA];
+  scrolled.length = 0;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
+});
+
+const box = () => screen.getByPlaceholderText(/Scan barcode/);
+function press(code = "CASE-1") {
+  box().focus();
+  fireEvent.change(box(), { target: { value: code } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+}
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 120)));
+async function scan(code?: string) {
+  press(code);
+  await settle();
+}
+async function sent() {
+  fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+  return mockPatch.mock.calls[0][1].items;
+}
+
+describe("W-3266 saved draft bill in Edit: the scan box", () => {
+  it("a scan adds a line without Add item, and the cursor is back in the box", async () => {
+    await edit({ ...LINE, productId: null, description: "Acme freight", qty: 1 });
+    await scan();
+    expect(box()).toHaveValue("");
+    expect(box()).toHaveFocus();
+    const items = await sent();
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: "p5", qty: 1, unitCost: 41.25, packSize: 5 });
+  });
+
+  it("a case scan adds 1 to the case line; typed cost and case size stay, the total follows", async () => {
+    await edit(CASE);
+    await scan();
+    const items = await sent();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: "i1",
+      qty: 3,
+      unitCost: 40,
+      packSize: 5,
+      lineTotal: 120,
+    });
+  });
+
+  it("a piece scan is another unit: a new line, the case line as saved", async () => {
+    levels = ["UNIT"];
+    await edit(CASE);
+    await scan("PC-1");
+    const items = await sent();
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ qty: 2, packSize: 5, lineTotal: 80 });
+    expect(items[1]).toMatchObject({ productId: "p5", qty: 1, unitCost: 8.25 });
+    expect(items[1].packSize).toBeUndefined();
+  });
+
+  it("a piece scan counts up a saved 'by the piece' line", async () => {
+    levels = ["UNIT"];
+    await edit({ ...LINE, unitCost: 8, packSize: 1, lineTotal: 16 });
+    await scan("PC-1");
+    const items = await sent();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ qty: 3, unitCost: 8, packSize: 1, lineTotal: 24 });
+  });
+
+  it.each([
+    ["a PO lot line", { unitLabel: "5 Pieces" }, ["BOX"]],
+    ["a split child", { familyGroupId: "g1" }, ["BOX"]],
+    ["an order's piece line", { unitLabel: "Piece", packSize: null }, ["UNIT"]],
+  ])("%s is never counted up", async (_name, extra, code) => {
+    levels = code;
+    await edit({ ...CASE, ...extra });
+    await scan();
+    const items = await sent();
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ id: "i1", qty: 2, lineTotal: 80 });
+    expect(items[1]).toMatchObject({ productId: "p5", qty: 1 });
+  });
+
+  it("an unknown code offers close matches and adds nothing until one is picked", async () => {
+    barcode = () => Promise.reject({ response: { status: 404 } });
+    search = [{ ...COLA, sku: "COLA-1" }];
+    await edit(CASE);
+    await scan("COL");
+    expect(screen.getByText("Did you mean Acme Cola?")).toBeInTheDocument();
+    expect(screen.getAllByTitle("Remove line")).toHaveLength(1);
+    expect(box()).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await settle();
+    expect(await sent()).toMatchObject([{ qty: 3, lineTotal: 120 }]);
+  });
+
+  it("two scans while the first lookup still runs: the box empties at once and 2 are added", async () => {
+    const held: Array<() => void> = [];
+    barcode = () => new Promise((r) => held.push(() => r(hit())));
+    await edit(CASE);
+    press();
+    expect(box()).toHaveValue("");
+    press();
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held.forEach((f) => f()));
+    await settle();
+    expect(await sent()).toMatchObject([{ qty: 4, lineTotal: 160 }]);
+  });
+
+  it("the cursor is not taken from someone typing while the lookup runs", async () => {
+    const held: Array<() => void> = [];
+    barcode = () => new Promise((r) => held.push(() => r(hit())));
+    await edit(CASE);
+    press();
+    await waitFor(() => expect(held).toHaveLength(1));
+    const qty = screen.getByDisplayValue("2");
+    qty.focus();
+    await act(async () => held.forEach((f) => f()));
+    await settle();
+    expect(qty).toHaveFocus();
+  });
+
+  it("on a long bill the new line comes into view", async () => {
+    await edit({ ...LINE, productId: null, description: "Acme freight" });
+    await scan();
+    expect(
+      scrolled.some(
+        (el) => el.querySelector("#vb-edit-pack-1") && !el.querySelector("#vb-edit-pack-0"),
+      ),
+    ).toBe(true);
+  });
+});

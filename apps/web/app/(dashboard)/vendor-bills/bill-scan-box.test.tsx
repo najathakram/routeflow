@@ -1,0 +1,170 @@
+import * as React from "react";
+import { act, screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import ExpensesPage from "./page";
+
+/** W-3266: one scan box above the lines on New supplier bill. "PIN" tests pass before the change. */
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/vendor-bills",
+  useSearchParams: () => new URLSearchParams("tab=inventory"),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+const mockGet = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: (...a: unknown[]) => mockGet(...a), post: jest.fn() },
+}));
+jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
+// The line's own Product field: a scanner typing into it (or its camera) reports the code here.
+jest.mock("@/components/BarcodeScannerButton", () => ({
+  BarcodeScannerButton: ({ onScan }: { onScan: (code: string, source: "field") => void }) => (
+    <button type="button" onClick={() => onScan("CASE-1", "field")}>
+      scan into product field
+    </button>
+  ),
+}));
+
+const COLA = { id: "p5", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 };
+const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({ data: { data: [COLA, BAG] } }),
+}));
+
+const mockCreateBill = jest.fn();
+jest.mock("@/lib/api/vendor-bills", () => ({
+  ...jest.requireActual("@/lib/api/vendor-bills"),
+  useVendorBills: () => ({
+    data: { data: [], meta: { total: 0, page: 1, limit: 20, totalPages: 1, needsMappingCount: 0 } },
+    isLoading: false,
+    isError: false,
+  }),
+  useCreateVendorBill: () => ({ mutate: mockCreateBill, isPending: false }),
+  useBulkDeleteVendorBills: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/inventory", () => ({
+  ...jest.requireActual("@/lib/api/inventory"),
+  useSuppliers: () => ({ data: [{ id: "s1", name: "Acme Supply" }] }),
+  usePurchaseOrders: () => ({ data: { data: [] } }),
+  usePurchaseOrder: () => ({ data: undefined }),
+}));
+
+const scrolled: Element[] = [];
+beforeEach(() => {
+  jest.clearAllMocks();
+  scrolled.length = 0;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
+  answer(COLA);
+});
+const answer = (p: object) => mockGet.mockResolvedValue({ data: p });
+
+async function openDialog() {
+  renderWithProviders(<ExpensesPage />);
+  fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+  const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
+  const [supplier] = within(dialog).getAllByRole("combobox");
+  fireEvent.change(supplier, { target: { value: "s1" } });
+  const [, due] = Array.from(dialog.querySelectorAll('input[type="date"]'));
+  fireEvent.change(due, { target: { value: "2026-12-30" } });
+  return dialog;
+}
+const box = (d: HTMLElement) => within(d).getByPlaceholderText(/Scan barcode/);
+function press(d: HTMLElement, code = "CASE-1") {
+  box(d).focus();
+  fireEvent.change(box(d), { target: { value: code } });
+  fireEvent.keyDown(box(d), { key: "Enter" });
+}
+async function scan(d: HTMLElement) {
+  press(d);
+  await waitFor(() => expect(box(d)).toHaveValue(""));
+}
+async function pick(d: HTMLElement, name: string) {
+  fireEvent.focus(within(d).getByPlaceholderText(/Search product/));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(name) }));
+}
+const sent = (d: HTMLElement) => {
+  fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
+  return mockCreateBill.mock.calls[0][0].items;
+};
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 120)));
+/** Lookups that answer only when released. */
+function hold() {
+  const held: Array<() => void> = [];
+  mockGet.mockImplementation(() => new Promise((r) => held.push(() => r({ data: COLA }))));
+  return { held, release: () => act(async () => held.forEach((f) => f())) };
+}
+
+describe("W-3266 New supplier bill: the scan box", () => {
+  it("after a scan into a line's own Product field the cursor is back in the scan box", async () => {
+    const d = await openDialog();
+    within(d)
+      .getByPlaceholderText(/Search product/)
+      .focus();
+    fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
+    await waitFor(() => expect(within(d).getByLabelText("Pcs/case")).toHaveValue(5));
+    await waitFor(() => expect(box(d)).toHaveFocus());
+  });
+
+  it("the box is empty at once, so a second scan cannot join the first code", async () => {
+    const d = await openDialog();
+    const lookups = hold();
+    press(d);
+    expect(box(d)).toHaveValue("");
+    await lookups.release();
+  });
+
+  it("two scans while the first lookup still runs send one line of 2", async () => {
+    const d = await openDialog();
+    const lookups = hold();
+    press(d);
+    press(d);
+    await waitFor(() => expect(lookups.held).toHaveLength(2));
+    await lookups.release();
+    await settle();
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 2, packSize: 5 }]);
+  });
+
+  it("on a long bill the new line comes into view", async () => {
+    const d = await openDialog();
+    await pick(d, "Acme Bag");
+    scrolled.length = 0;
+    await scan(d);
+    await waitFor(() =>
+      expect(
+        scrolled.some((el) => el.querySelector("#vb-pack-1") && !el.querySelector("#vb-pack-0")),
+      ).toBe(true),
+    );
+  });
+
+  it("PIN: counting up keeps a typed cost and case size, and the cursor stays in the box", async () => {
+    const d = await openDialog();
+    await scan(d);
+    fireEvent.change(within(d).getByLabelText("Case Cost ($)"), { target: { value: "40" } });
+    fireEvent.change(within(d).getByLabelText("Pcs/case"), { target: { value: "5" } });
+    await scan(d);
+    await waitFor(() => expect(box(d)).toHaveFocus());
+    expect(sent(d)).toMatchObject([{ qty: 2, unitCost: 40, packSize: 5 }]);
+  });
+
+  it("PIN: the cursor is not taken from someone typing while the lookup runs", async () => {
+    const d = await openDialog();
+    const lookups = hold();
+    press(d);
+    const notes = within(d).getByPlaceholderText(/Internal notes/);
+    notes.focus();
+    await lookups.release();
+    await settle();
+    expect(notes).toHaveFocus();
+  });
+
+  it("PIN: an archived product adds no line", async () => {
+    const d = await openDialog();
+    answer({ ...COLA, isActive: false });
+    await scan(d);
+    expect(screen.getByText(/is archived/)).toBeInTheDocument();
+    expect(within(d).getByPlaceholderText(/Search product/)).toHaveValue("");
+    expect(within(d).getByRole("button", { name: /Add Item/ })).toBeEnabled();
+  });
+});
