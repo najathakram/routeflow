@@ -976,7 +976,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           expect(page.uses.map((u: { amount: number }) => Number(u.amount)).sort()).toEqual([
             10, 20,
           ]);
-          const window = { gte: new Date(Date.now() - 864e5), lt: new Date(Date.now() + 864e5) };
+          const window = { gte: new Date(Date.now() - 864e5), lte: new Date(Date.now() + 864e5) };
           const sales = await inTenant(w, () =>
             fetchAccrualNetSales(prisma as any, w.tenantId, window),
           );
