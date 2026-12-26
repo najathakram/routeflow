@@ -1769,6 +1769,7 @@ export default function EditInvoicePage() {
                       />
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
+                          key={item.productId}
                           item={item}
                           tier={tierOfProduct(item.productId)}
                           layer={priceLayer.layerOf(item.productId)}
@@ -1851,7 +1852,14 @@ export default function EditInvoicePage() {
                           )}
                           {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
                         </MobileField>
-                        <MobileField label="Unit price" className="col-span-2 md:col-span-1">
+                        <MobileField
+                          label="Unit price"
+                          className="col-span-2 md:col-span-1"
+                          onFocus={() =>
+                            item.startOnDefaultUnit &&
+                            updateItem(item.key, { startOnDefaultUnit: false })
+                          }
+                        >
                           <MoneyInput
                             aria-label="Unit price"
                             disabled={orderLines && isNsfLine(item)}

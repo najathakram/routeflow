@@ -112,6 +112,16 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   }) =>
     isOpen ? <button onClick={() => onCreated(createdProduct)}>Save new product</button> : null,
 }));
+jest.mock("../../_components/InvoiceLineAids", () => ({
+  InvoiceLineAids: ({
+    item,
+    onUsePrice,
+  }: {
+    item: { key: string };
+    onUsePrice: (key: string, price: number) => void;
+  }) => <button onClick={() => onUsePrice(item.key, 2.5)}>Use this price</button>,
+  InvoiceLineCost: () => null,
+}));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
 jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
   useCreditMemoModes: () => ({ products: true, amount: true }),
@@ -231,7 +241,7 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     mockDefaultSelling = true;
     mockLadder = "slow";
     await addMint();
-    expect(screen.getByRole("status")).toHaveTextContent("Billed by the unit. Loading");
+    expect(screen.getByRole("status")).toHaveTextContent("Sold by: unit. Loading");
     const [added] = await savedTwice();
     expect(added).toMatchObject({ qty: 1, unitPrice: 3 });
     expect(added).not.toHaveProperty("unitLabel");
@@ -407,6 +417,56 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect(picker()).toHaveValue("");
     const [line] = await savedTwice();
     expect(line).toMatchObject(want);
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
+  it("Unit price entered before the list arrives keeps each, as Qty does", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    const user = await addMint();
+    const price = screen.getAllByLabelText("Unit price").at(-1)!;
+    await user.click(price);
+    await answerLadder();
+    await user.clear(price);
+    await user.type(price, "2.50");
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ qty: 1, unitPrice: 2.5 });
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
+  it("a price typed and left before the list arrives stays a price for each", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    const user = await addMint();
+    const price = screen.getAllByLabelText("Unit price").at(-1)!;
+    await user.clear(price);
+    await user.type(price, "2.50");
+    await user.tab();
+    await answerLadder();
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ qty: 1, unitPrice: 2.5 });
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
+  it("changing to a product whose list is already loaded starts on its default too", async () => {
+    mockDefaultSelling = true;
+    const user = await addMint();
+    const search = screen.getAllByPlaceholderText(/search for a product/i).at(-1)!;
+    await user.clear(search);
+    await user.type(search, "Cola");
+    await user.click(await screen.findByRole("button", { name: /^Cola box/ }));
+    expect((await savedTwice())[0]).toMatchObject({ qty: 1, unitLabel: "Case", unitPrice: 30 });
+  });
+
+  it("a price put on by a button before the list arrives stays a price for each", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    await addMint();
+    // a tap that moves no focus (Safari): only the typed-value rule holds the unit here
+    fireEvent.click(screen.getAllByRole("button", { name: "Use this price" }).at(-1)!);
+    await answerLadder();
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ qty: 1, unitPrice: 2.5 });
     expect(line).not.toHaveProperty("unitLabel");
   });
 

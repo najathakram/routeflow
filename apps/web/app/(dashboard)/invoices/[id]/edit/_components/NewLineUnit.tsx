@@ -85,7 +85,7 @@ export function NewLineUnit({
       legacy={
         loading || failed ? (
           <p role="status" className="mt-1 text-xs text-navy/70">
-            Billed by the {billedBy}.{" "}
+            Sold by: {billedBy}.{" "}
             {failed ? "Other units couldn\u2019t be loaded." : "Loading other units\u2026"}
           </p>
         ) : null
