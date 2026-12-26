@@ -51,7 +51,7 @@ describe("B1660 PR-3a: the un-gated engine doors", () => {
 
   it("the gated POST /returns/inline/quote and /inline/capture pass no door: ReturnsController names none", () => {
     const src = readFileSync(join(__dirname, "../returns/returns.controller.ts"), "utf8");
-    expect(src).toMatch(/quoteInline\([^{]*\{\s*return this\.inlineQuote\.quote\(dto, user\);/);
+    expect(src).toMatch(/quoteInline\([^{]*\{\s*return this\.inlineReturns\.quote\(dto, user\);/);
     expect(src).toMatch(/return this\.inlineReturns\.capture\(dto, user\);/);
     for (const door of UNGATED_INLINE_RETURN_DOORS) expect(src).not.toContain(`"${door}"`);
   });

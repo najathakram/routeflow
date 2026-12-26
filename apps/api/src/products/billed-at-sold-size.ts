@@ -1,11 +1,30 @@
-import { firstChangeAfter, historyOfPlain, ownPackAt } from "./pack-history";
+import { firstChangeAfter, historyOfPlain, ownPackAt, ownPacksOf } from "./pack-history";
 
 type BilledRow = {
+  id?: string;
   orderItemId?: string | null;
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
 };
+
+/**
+ * A full-list save writes its order lines again: until it is saved the bill rows name none, so their sizes are read before.
+ * W-3068: `billedAtSoldSize` itself says them, for every row, so the two can't differ.
+ */
+const replaced = new WeakMap<object, Map<string, number>>();
+export async function keepSoldSizes(tx: any, lines: any[]): Promise<void> {
+  const changed = await ownPacksOf(tx, lines);
+  if (changed.size === 0) return;
+  const rows: any[] = await tx.invoiceItem.findMany({
+    where: { orderItemId: { in: [...changed.keys()].map((li) => li.id) }, boxes: null },
+    select: { id: true, orderItemId: true, unitsPerBox: true },
+  });
+  const stored = new Map(rows.map((r) => [r.id, r.unitsPerBox]));
+  await billedAtSoldSize(tx, rows);
+  const sized = rows.filter((r) => r.unitsPerBox !== stored.get(r.id));
+  replaced.set(tx, new Map(sized.map((r) => [r.id, r.unitsPerBox])));
+}
 
 /**
  * W-3008: an invoice row stores the pack its product had when it was BILLED. 4 singles, billed after the product became a pack
@@ -18,6 +37,8 @@ export async function billedAtSoldSize<R extends BilledRow>(
   db: any,
   rows: readonly R[],
 ): Promise<void> {
+  const kept = replaced.get(db);
+  for (const r of rows) r.unitsPerBox = kept?.get(r.id!) ?? r.unitsPerBox;
   const packed = rows.filter((r) => r.orderItemId && r.boxes == null);
   if (packed.length === 0) return;
   const lines: any[] = await db.orderItem.findMany({

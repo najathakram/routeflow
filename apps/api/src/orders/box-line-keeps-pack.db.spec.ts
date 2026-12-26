@@ -16,6 +16,7 @@ import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { recordPackChange } from "../products/pack-history";
 import { OrdersController } from "./orders.controller";
 
 /**
@@ -366,6 +367,28 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
     await w.cancel(x);
     expect(await w.stockOf(x.p)).toBe(OPENING);
   }
+
+  it.each([
+    ["newOrder", "4 @5 STANDARD =20"],
+    ["cart", "4 @60 STANDARD =240"], // a customer's save prices a plain line at today's list price (SA-507b)
+  ] as const)(
+    "W-3008, %s through its controller: 4 singles from before the pack of 24 stay 4 (%s), the add is its own line",
+    async (door, old) => {
+      const x = await w.sell([{ qty: 4, unitPrice: 5 }]);
+      await w.repack(x, null, 5);
+      await w.inTenant(() =>
+        w.prisma.tenantTransaction((tx: any) =>
+          recordPackChange(tx, { tenantId: w.tenantId, productId: x.p, to: 24 }),
+        ),
+      );
+      await w.repack(x, 24, 60);
+      await w[door](x, [{ productId: x.p, qty: 24, boxes: 1, pieces: 0 }]);
+      expect((await w.read(x)).sort()).toEqual(["1+0/24 @60 STANDARD =60", old]);
+      expect(await w.stockOf(x.p)).toBe(OPENING - 28);
+      await w.cancel(x);
+      expect(await w.stockOf(x.p)).toBe(OPENING);
+    },
+  );
 
   describe("the customer's order page, nothing changed", () => {
     it.each([

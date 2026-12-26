@@ -658,7 +658,7 @@ export function CreditMemoForm({
                       >
                         {lineName(il.invoiceItemId, il.invoiceNumber)}
                         {" · "}
-                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Already credited"}
+                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Credited before"}
                       </li>
                     ))}
                   </ul>
@@ -775,7 +775,7 @@ export function CreditMemoForm({
                         )}
                         {askAgain(l.productId) && (
                           <>
-                            <p className="font-medium">Already credited</p>
+                            <p className="font-medium">Credited before</p>
                             <Input
                               label={`Why credit ${l.productName} again (required)`}
                               value={again[l.productId] ?? ""}
