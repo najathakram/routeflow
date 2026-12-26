@@ -66,7 +66,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -972,11 +972,7 @@ export default function VendorBillDetailPage() {
         qty: String(item.qty),
         unitCost: String(item.unitCost),
         // A saved 1 is the "by the piece" answer: keep it, or the reopened line asks again and saves none.
-        packSize: billLineUnit(item).boxed
-          ? String(billLineUnit(item).factor)
-          : Number(item.packSize) === 1
-            ? "1"
-            : "",
+        packSize: savedPackBox(item),
         sku: item.sku ?? null,
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),
@@ -1249,7 +1245,7 @@ export default function VendorBillDetailPage() {
           // Preserve the scan-captured fields — the server recreates lines on
           // every edit, so anything not resent is lost.
           // A stated 1 is "by the piece": send it, or the answer is gone on reopening.
-          ...(pack > 1 || Number(row.packSize) === 1 ? { packSize: pack } : {}),
+          ...packToSend(pack, row),
           ...(row.sku ? { sku: row.sku } : {}),
           ...(row.lineTotal != null ? { lineTotal: row.lineTotal } : {}),
         };

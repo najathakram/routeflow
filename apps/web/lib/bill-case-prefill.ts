@@ -1,4 +1,4 @@
-import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { billLineUnit, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -58,6 +58,16 @@ export const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
   const n = Number(p.averageCost ?? p.standardCost ?? 0);
   return n > 0 ? n.toFixed(4) : "";
 };
+
+/** A saved line's Pcs/case box: its case size, "1" for a stated "by the piece", else blank. */
+export const savedPackBox = (item: Parameters<typeof billLineUnit>[0]) => {
+  const unit = billLineUnit(item);
+  return unit.boxed ? String(unit.factor) : Number(item.packSize) === 1 ? "1" : "";
+};
+
+/** What Save sends of the case size: one above 1, or a stated 1 so the answer stays. */
+export const packToSend = (pack: number, row: { packSize: string }) =>
+  pack > 1 || Number(row.packSize) === 1 ? { packSize: pack } : {};
 
 /**
  * The New-bill line update for a picked or just-created product, through `linePrefillFor`. A line that
