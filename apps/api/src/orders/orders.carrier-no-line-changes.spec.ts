@@ -241,6 +241,7 @@ describe("SA-696: no line-set change on an order with the carrier", () => {
     await edit([{ ...A, qty: 4, notes: "leave at the dock" }]);
     expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith(
       "ord-1",
+      0,
       undefined,
       undefined,
       "user-op",
@@ -304,6 +305,7 @@ describe("SA-696: no line-set change on an order with the carrier", () => {
       await edit([keepA, { ...U, qty: 2, unitPrice: 6, notes: "dock fee" }]);
       expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith(
         "ord-1",
+        0,
         undefined,
         undefined,
         "user-op",

@@ -305,8 +305,7 @@ export async function applyPartialPriceFollow(
   }
   const followed = plan.drafts.map((d) => d.invoiceId);
   const left = await unbilledDiscount(db, orderId, deps.unbilled ?? 0);
-  const less = (d: FollowDraftPlan) => Number(d.was.discount ?? 0) - d.discount;
-  const cut = roundMoney(plan.drafts.reduce((t, d) => t + less(d), left));
-  await shiftDiscount(db, orderId, [], { cut });
+  const cut = plan.drafts.reduce((t, d) => t + Number(d.was.discount ?? 0) - d.discount, left);
+  await shiftDiscount(db, orderId, [], { cut: roundMoney(cut) });
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
 }

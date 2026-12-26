@@ -135,6 +135,7 @@ describe("#3207 D1/D2/D6: carrier order write paths", () => {
     expect(invoices.revertLinkedInvoicesForOrderEdit).not.toHaveBeenCalled();
     expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith(
       "ord-1",
+      0,
       undefined,
       undefined,
       "user-op",
@@ -175,7 +176,7 @@ describe("#3207 D1/D2/D6: carrier order write paths", () => {
     seed(order({ status: "PENDING" }));
     reopened();
     await h.service.replayMergeReconcile("ord-1", "cust-1", undefined);
-    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1");
+    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1", undefined);
     expect(invoices.reconcileOrderDraftInvoice).not.toHaveBeenCalled();
   });
 

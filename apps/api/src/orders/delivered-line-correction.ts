@@ -176,7 +176,7 @@ export interface DeliveredLineEdit {
   ): Promise<Map<string, number> | undefined>;
   /**
    * SA-1536 (ab), §8.4 item 3: an edit whose correction map is not empty restates every live invoice of the order IN the
-   * edit transaction (`resyncOrderInvoicesForEdit(orderId, tx, after, actor)`), under the billing lock the edit already
+   * edit transaction (`resyncOrderInvoicesForEdit(orderId, unbilled, tx, after, actor)`), under the billing lock the edit already
    * holds (no second lock, no new lock order). A null answer while a live invoice exists is the typed 409
    * ORDER_INVOICES_NEED_REVIEW; EVERY throw propagates untouched (SA-1544 (aq)), so a lock or timeout error
    * (40P01, 40001, P2034, P2028) reaches `retryStockTx`. Sets `restatedInTx()` when it restated.
@@ -441,11 +441,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           })
         : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
             i.order.id,
+            unbilled,
             tx,
             after,
             i.user?.sub ?? null,
             sale,
-            unbilled,
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {

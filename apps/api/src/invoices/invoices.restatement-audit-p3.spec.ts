@@ -199,7 +199,13 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
     it("prior PAID, the edit overpays: SENT (not PAID), revised + overpaid rows with the actor", async () => {
       seed("PAID", { payments: [PAYMENT(ORDER_TOTAL)] }, "DELIVERED");
       cutLineInHalf();
-      const out = await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+      const out = await service.resyncOrderInvoicesForEdit(
+        "ord-1",
+        0,
+        undefined,
+        undefined,
+        "user-9",
+      );
 
       expect(out).toHaveLength(1);
       expect(db.invoices[0].status).toBe("SENT"); // master: PAID
@@ -231,7 +237,7 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
       seed("PAID", { payments: [PAYMENT(ORDER_TOTAL)] }, "DELIVERED");
       Object.assign(db.line("oi-1"), { qty: 132, boxes: 11, subtotal: 310.2 });
       Object.assign(db.orders.get("ord-1")!, { subtotal: 310.2, tax: 25.59, total: 335.79 });
-      await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, undefined, undefined, "user-9");
       expect(db.invoices[0].status).toBe("PARTIAL");
       expect(actions()).toEqual([AUDIT_ACTIONS.INVOICE_REVISED]);
     });
@@ -250,14 +256,14 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
     it("site 2 (post-delivery re-sync): same", async () => {
       seed("PAID", { payments: [credit(ORDER_TOTAL)] }, "DELIVERED");
       cutLineInHalf();
-      await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, undefined, undefined, "user-9");
       expect(actions()).toEqual([AUDIT_ACTIONS.INVOICE_REVISED]);
     });
 
     it("cash plus credit: only the cash beyond the new total is reported (overpaidBy = cash - total)", async () => {
       seed("PAID", { payments: [PAYMENT(100), credit(205.27)] }, "DELIVERED");
       cutLineInHalf(); // new total 152.63; cash 100 < 152.63: not overpaid by cash
-      await service.resyncOrderInvoicesForEdit("ord-1", undefined, undefined, "user-9");
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, undefined, undefined, "user-9");
       expect(actions()).toEqual([AUDIT_ACTIONS.INVOICE_REVISED]);
     });
   });

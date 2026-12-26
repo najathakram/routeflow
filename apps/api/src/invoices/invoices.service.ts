@@ -2046,8 +2046,7 @@ export class InvoicesService {
       }
     }
     for (const [i, inv] of updated.entries()) await auditDiscount(db, share.stored[i], inv);
-    const own = parts.map((p) => p.id);
-    await shiftDiscount(db, order.id, own, { cut: share.over });
+    await shiftDiscount(db, order.id, ids, { cut: share.over });
     return updated;
   }
 
@@ -2082,11 +2081,11 @@ export class InvoicesService {
    */
   async resyncOrderInvoicesForEdit(
     orderId: string,
+    unbilled: number | undefined, // W-3086: `unbilledDiscount` before the edit; no caller may leave it out
     tx?: any,
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
-    unbilled?: number, // W-3086: `unbilledDiscount` before the edit
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here

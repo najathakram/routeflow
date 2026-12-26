@@ -225,7 +225,7 @@ describe("SA-760 R-1: one lock order for every billing-state writer", () => {
   describe("resyncOrderInvoicesForEdit", () => {
     it("with no tx: its own transaction, Order then Invoices locked before any invoice read", async () => {
       seedMirrorDraft();
-      await service.resyncOrderInvoicesForEdit("ord-1");
+      await service.resyncOrderInvoicesForEdit("ord-1", 0);
       expect(log[0]).toBe("BEGIN");
       expectLockOrderFirst(0);
     });
@@ -233,7 +233,7 @@ describe("SA-760 R-1: one lock order for every billing-state writer", () => {
     it("with a caller tx: locks on that tx before the first read", async () => {
       seedMirrorDraft();
       const tx = { ...(prisma as any).forTenant(), $executeRaw: (prisma as any).$executeRaw };
-      await service.resyncOrderInvoicesForEdit("ord-1", tx, new AfterCommit());
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, tx, new AfterCommit());
       expect((prisma as any).tenantTransaction).not.toHaveBeenCalled();
       expectLockOrderFirst(0);
     });

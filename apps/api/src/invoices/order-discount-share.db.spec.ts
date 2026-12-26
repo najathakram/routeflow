@@ -38,6 +38,8 @@ interface Opt {
   levy?: "piece" | "in price";
   pickup?: boolean;
   delivered?: boolean;
+  /** The business is invoice-first: an order edit restates the invoices inside its own save. */
+  led?: boolean;
 }
 
 describeDb("W-3086: an order's discount is shared over its invoices", () => {
@@ -62,6 +64,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     const p = h.prisma;
     const slug = assertTestTenant(`qa-w3086-${RUN}-${seq}`, "order-discount-share.db.spec.ts");
     const tenantId = (await p.tenant.create({ data: { slug, name: slug } })).id;
+    if (o.led) h.switchOn.add(tenantId);
     await p.systemConfig.create({ data: { tenantId, key: "settings.taxRate", value: "8.25" } });
     const userOf = async (role: string) => {
       const name = `${role.toLowerCase()}-${slug}`;
@@ -426,6 +429,32 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       correct: async (i: number, qty: number, status = "PARTIALLY_DELIVERED") => {
         await p.order.update({ where: { id: order.id }, data: { status } });
         return s.edit({ id: ids[i], qty, correctDelivered: true });
+      },
+      /** An order edit that updates this invoice in the same save: the office confirms the figures it was shown. */
+      withInvoice: async (i: number, item: object) => {
+        h.orders.fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
+        const invoiceId = (await at(i)).id;
+        const items = [{ id: ids[0], ...item }];
+        const ask = (more: object) => {
+          const dto = { replaceAll: false, ackSentRevert: true, items };
+          const invoiceUpdate = { invoiceId, choices: {}, ...more };
+          return run<any>(() =>
+            h.orders.updateOrderItems(order.id, { ...dto, invoiceUpdate }, user),
+          ).catch((e: any) => e.result ?? Promise.reject(e));
+        };
+        const { rows } = (await ask({ dryRun: true })).invoicePreview;
+        const choices = Object.fromEntries(
+          rows
+            .filter((r: any) => r.allowed.length)
+            .map((r: any) => [r.key, r.allowed.includes("REMOVE") ? "REMOVE" : r.allowed[0]]),
+        );
+        const seen = (await ask({ dryRun: true, choices })).invoicePreview;
+        return ask({
+          choices,
+          expectedUpdatedAt: seen.updatedAt,
+          expectedNewTotal: seen.newInvoiceTotal,
+          expectedOrderTotal: seen.orderTotalAfter,
+        });
       },
       /** A credit memo that cites no line of this invoice. */
       memo: async (i: number, amount: number) => {
@@ -1346,6 +1375,68 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       60_000,
     );
 
+    describe("with the invoice-first switch on", () => {
+      const ONE = { qty: 1 };
+      type Who = "office" | Parameters<World["by"]>[0];
+      const change = (s: World, who: Who, item: object) =>
+        who === "office" ? s.edit({ id: s.ids[0], ...item }) : s.by(who, item);
+
+      it.each<[Who, object, string]>([
+        ["office", OFF, "11.69 (15.20)"],
+        ["office", ONE, "17.10 (15.20)"],
+        ["office list", OFF, "11.69 (15.20)"],
+        ["office list", ONE, "17.10 (15.20)"],
+        ["driver", OFF, "11.69 (15.20)"],
+        ["driver", ONE, "17.10 (15.20)"],
+        ["customer", OFF, "11.69 (15.20)"],
+        ["customer", ONE, "17.10 (15.20)"],
+        ["request", {}, "11.69 (15.20)"],
+        ["request", ONE, "17.10 (10.20)"],
+      ])(
+        "by the %s: %j",
+        async (who, item, bill) => {
+          const s = await world({ delivered: true, led: true });
+          await each(s, [BC, (w) => w.undeliver(), (w) => change(w, who, item)]);
+          expect(await billed(s)).toEqual([[bill], 0]);
+          const { orderItemId } = (await s.at(0)).items.find((it: any) => Number(it.qty) === 2);
+          for (const notes of ["n", "m"]) {
+            await s.edit({ id: orderItemId, qty: 2, notes }); // it may bill A's last piece, with its share: the same total
+            expect(await billed(s)).toEqual([[expect.stringContaining(bill.slice(0, 5))], 0]);
+          }
+        },
+        60_000,
+      );
+
+      it.each<[Who]>([["office"], ["office list"], ["driver"], ["customer"]])(
+        "by the %s, B and C on two drafts",
+        async (who) => {
+          const s = await world({ delivered: true, led: true });
+          await each(s, [(w) => w.part(B), (w) => w.part(C), (w) => w.undeliver()]);
+          await change(s, who, OFF);
+          expect(await billed(s)).toEqual([["6.49 (14.00)", "5.20 (1.20)"], 0]);
+        },
+        60_000,
+      );
+
+      it("a pickup afterwards sends 11.69", async () => {
+        const s = await world({ pickup: true, led: true });
+        await each(s, [BC, off, (w) => w.pickup()]);
+        expect(await billed(s)).toEqual([["11.69 (15.20)"], 0]);
+        expect((await s.at(0)).status).toBe("SENT");
+      }, 60_000);
+    });
+
+    it.each([[false], [true]])(
+      "the driver brings 4 of A, then the office corrects it to 1 (switch on: %s)",
+      async (led) => {
+        const s = await world({ delivered: true, led });
+        await each(s, [BC, (w) => w.undeliver(), (w) => w.deliver(4, 5, 2)]);
+        await s.correct(0, 1);
+        expect(await billed(s)).toEqual([["17.10 (15.20)"], 0]);
+      },
+      60_000,
+    );
+
     const A4: Step = (s) => s.part([0, 4]);
     it.each<[string, Step[], [number, number, string?], string[]]>([
       ["10 to 4", [A4, BC], [0, 4], ["17.32 (4.00)", "16.02 (11.20)"]],
@@ -1403,6 +1494,33 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       expect(Number((await s.at(0)).discount)).toBe(10);
       await s.sent(0);
       expect(await s.revised(0)).toEqual([expect.any(Date), expect.any(Date), expect.any(Number)]);
+    }, 60_000);
+
+    // A is worth 5.00 now, so 5.00 of its 10.00 is free. With the switch on the draft bills A too.
+    it.each([
+      [false, "17.10 (10.20)"],
+      [true, "17.10 (15.20)"],
+    ])(
+      "A's price cut to 0.50 on a delivered order (switch on: %s)",
+      async (led, bill) => {
+        const s = await world({ delivered: true, led });
+        await each(s, [BC, (w) => w.edit({ id: w.ids[0], qty: 10, unitPrice: 0.5 })]);
+        expect(await billed(s)).toEqual([[bill], 0]);
+        await s.edit({ id: s.ids[2], qty: 2, notes: "n" });
+        expect(await billed(s)).toEqual([[bill], 0]);
+      },
+      60_000,
+    );
+
+    // The save writes the figures the office confirmed, so the leaving goods hand nothing on. Before: 28.15, then 26.89.
+    it("A off with the invoice updated in the same save: the draft keeps its own share", async () => {
+      const s = await world({ delivered: true });
+      await each(s, [BC, (w) => w.undeliver(), (w) => w.withInvoice(0, OFF)]);
+      expect(await s.bills()).toEqual(["22.52 (5.20)"]);
+      for (const notes of ["n", "m"]) {
+        await s.edit({ id: s.ids[2], qty: 2, notes });
+        expect(await s.bills()).toEqual(["22.51 (5.20)"]);
+      }
     }, 60_000);
 
     it("goods the customer takes off may still not go below a credit memo, as on master", async () => {

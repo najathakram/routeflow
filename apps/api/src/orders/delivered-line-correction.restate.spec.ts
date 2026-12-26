@@ -63,7 +63,7 @@ describe("SA-1536 (ab) / SA-1544 (aq) (ar) restateInvoices", () => {
     await dl.restateInvoices(tx, MAP);
     expect(dl.restatedInTx()).toBe(true); // wrong value: false (the tail would resync and follow prices again)
     expect(resync).toHaveBeenCalledTimes(1);
-    const [orderId, passedTx, after, actor] = resync.mock.calls[0];
+    const [orderId, , passedTx, after, actor] = resync.mock.calls[0];
     expect(orderId).toBe("order-1");
     expect(passedTx).toBe(tx);
     expect(after).toBeDefined();

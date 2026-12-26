@@ -419,7 +419,7 @@ describeDb("B1607: a post-delivery edit never restates a WRITTEN_OFF invoice", (
       },
     });
     const rebuilt = await tenantCtx.run(tenantId, () =>
-      invoicesSvc.resyncOrderInvoicesForEdit(o.id),
+      invoicesSvc.resyncOrderInvoicesForEdit(o.id, 0),
     );
     // Wrong value without the writer's guard: rebuilt; WRITTEN_OFF, total 50.00, ledger 40.00, owes 50.00.
     expect({ rebuilt, invoice: await invoiceState(inv.id) }).toEqual({

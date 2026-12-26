@@ -84,6 +84,7 @@ export async function syncInvoicesAfterEdit(
   report?: InvoiceSyncReport,
 ): Promise<InvoiceSyncResult> {
   if (routing.skipInvoiceSync) return { issuedPartialsUnchanged: [] };
+  const { unbilled } = routing;
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
   let invoiceOutOfStep: InvoiceOutOfStep | undefined;
   let invoicesRestated: InvoiceRestated[] = [];
@@ -104,8 +105,8 @@ export async function syncInvoicesAfterEdit(
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor
-        ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor)
-        : invoices.resyncOrderInvoicesForEdit(orderId));
+        ? invoices.resyncOrderInvoicesForEdit(orderId, unbilled, undefined, undefined, actor)
+        : invoices.resyncOrderInvoicesForEdit(orderId, unbilled));
       rebuilt = resynced !== null; // null: nothing linked, or an unclean partition (bailed)
       invoicesRestated = restatedOf(resynced);
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
@@ -117,7 +118,7 @@ export async function syncInvoicesAfterEdit(
       basis: "order",
       ...(actor ? { actor } : {}),
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
-      unbilled: routing.unbilled,
+      unbilled,
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     partDrafts = res === RECONCILE_PARTIALS;

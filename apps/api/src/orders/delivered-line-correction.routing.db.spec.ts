@@ -521,8 +521,8 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
         items: [{ id: fx.li.id, action: "CANCEL", deliveredTo: 0 }],
       });
       expect(resync).toHaveBeenCalledTimes(1); // wrong value: 2 (one in the tx, one after commit), or 1 post-commit
-      expect(resync.mock.calls[0][1]).toBeDefined(); // the edit's own transaction
-      expect(resync.mock.calls[0][2]).toBeDefined(); // with its after-commit queue
+      expect(resync.mock.calls[0][2]).toBeDefined(); // the edit's own transaction
+      expect(resync.mock.calls[0][3]).toBeDefined(); // with its after-commit queue
     } finally {
       resync.mockRestore();
     }
@@ -540,7 +540,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
         items: [{ id: fx.li.id, qty: 8, correctDelivered: true }],
       });
       expect(resync).toHaveBeenCalledTimes(1);
-      expect(resync.mock.calls[0][1]).toBeDefined();
+      expect(resync.mock.calls[0][2]).toBeDefined();
     } finally {
       resync.mockRestore();
     }
@@ -840,7 +840,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
         items: [{ id: fx.li.id, qty: 8, correctDelivered: true }],
       });
       // the post-commit tail still asks the writer once (no tx, nothing to restate); none runs inside the edit
-      expect(resync.mock.calls.filter((c) => c[1] !== undefined)).toHaveLength(0);
+      expect(resync.mock.calls.filter((c) => c[2] !== undefined)).toHaveLength(0);
     } finally {
       resync.mockRestore();
     }
@@ -862,7 +862,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
       });
       expect(follow).toHaveBeenCalledTimes(0); // wrong value: 1
       expect(resync).toHaveBeenCalledTimes(1);
-      expect(resync.mock.calls[0][1]).toBeDefined(); // the one call is the in-tx one: wrong value: a second, after commit
+      expect(resync.mock.calls[0][2]).toBeDefined(); // the one call is the in-tx one: wrong value: a second, after commit
     } finally {
       resync.mockRestore();
       follow.mockRestore();

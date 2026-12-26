@@ -1055,7 +1055,7 @@ describe("OrdersService.replayMergeReconcile — post-delivery replay reconciles
     // Round 1 skipped this unconditionally, leaving the dispatched order's finalized invoice
     // permanently out of step with the merged lines.
     expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledTimes(1);
-    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1");
+    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1", undefined);
     expect(invoices.reconcileOrderDraftInvoice).not.toHaveBeenCalled();
   });
 

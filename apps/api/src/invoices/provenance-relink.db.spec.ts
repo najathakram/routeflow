@@ -232,7 +232,7 @@ describeDb("Invoice-line provenance (B1659 PR-B)", () => {
     await unlinkAll(s);
     const added = await addLine(s, "p3", 9);
     await prisma.order.update({ where: { id: s.orderId }, data: { subtotal: 21, total: 21 } });
-    const out = await in_(s, () => svc.resyncOrderInvoicesForEdit(s.orderId));
+    const out = await in_(s, () => svc.resyncOrderInvoicesForEdit(s.orderId, 0));
     expect(out).not.toBeNull(); // before B1659 the unlinked lines made the partition bail
     const rows = await items(s);
     expect(rows.map((r) => r.orderItemId).sort()).toEqual([...s.lines, added].sort());

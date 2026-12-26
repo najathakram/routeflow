@@ -606,7 +606,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       .spyOn(invoices, "resyncOrderInvoicesForEdit")
       .mockImplementation(async (...args: any[]) => {
         const rebuilt = await original(...args);
-        await args[1].invoicePayment.update({
+        await args[2].invoicePayment.update({
           where: { id: w.rows[0].id },
           data: { amount: "90.00" },
         }); // the money moved under the edit

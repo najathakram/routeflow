@@ -334,7 +334,7 @@ describeDb(
     }
 
     const resync = (s: { tenantId: string; orderId: string }) =>
-      tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+      tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId, 0));
     const figures = async (id: string) => {
       const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
       return [inv.subtotal, inv.taxAmount, inv.total].map((v) => Number(v).toFixed(2));
