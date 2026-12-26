@@ -1,4 +1,4 @@
-import { isPaidAtSale, perBaseUnitPrice } from "@routeflow/pricing";
+import { invoiceTaxSplit, isPaidAtSale, perBaseUnitPrice } from "@routeflow/pricing";
 import { formatDate } from "../messaging/messaging.helpers";
 import { computeDepositFields } from "./deposit-fields";
 import { confirmedBalance } from "./invoice-balance-classify";
@@ -37,6 +37,21 @@ export function emailPaidBasis(inv: { total: unknown; payments?: any[] | null })
     ),
   );
   return { totalPaid, creditApplied, advanceApplied, creditNoteNumbers, balanceDue };
+}
+
+/**
+ * W-3270: the lines between the products and the balance, from the stored figures and in the words of the PDF's totals
+ * box. A zero line is left out, and with none the payload carries no key.
+ */
+function emailChargeRows(inv: any) {
+  const split = invoiceTaxSplit(inv.taxAmount, inv.items ?? []);
+  const chargeRows = [
+    { label: "Tax", amount: split.tax },
+    ...split.charges.map(({ label, amount }) => ({ label, amount })),
+    { label: "Discount", amount: -Number(inv.discount ?? 0) },
+    { label: "Shipping", amount: Number(inv.shippingFee ?? 0) },
+  ].filter((r) => r.amount); // drops 0 and -0
+  return chargeRows.length > 0 ? { chargeRows } : {};
 }
 
 /** SA-1029: the per-piece price beside a pack line (display only); the unit word is the frozen label, else the live product's. */
@@ -112,6 +127,7 @@ export function buildInvoiceEmailPayload(
       productCategoryLabel: it.productCategoryLabel ?? null,
     })),
     ...emailGroupingFields(inv),
+    ...emailChargeRows(inv),
     pdfUrl: ctx.pdfUrl,
     attachment: ctx.attachment,
     isReminder: false,
@@ -187,6 +203,7 @@ export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
       productCategoryLabel: it.productCategoryLabel ?? null,
     })),
     ...emailGroupingFields(inv),
+    ...emailChargeRows(inv),
     pdfUrl,
     attachment,
     isReminder: true,
