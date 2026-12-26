@@ -23,12 +23,13 @@ export function InvoiceCreditActions({
   readOnly: boolean;
 }) {
   return (
-    <>
+    // 44 px on a phone for both; their forms are portaled, so only the two buttons are direct children.
+    <div className="contents max-md:[&>button]:min-h-11">
       <GiveCreditAction invoice={invoice} readOnly={readOnly} />
       {invoice.orderId && invoice.customer && invoiceTakesCredit(invoice.status) && (
         <InvoiceReturn orderId={invoice.orderId} customer={invoice.customer} readOnly={readOnly} />
       )}
-    </>
+    </div>
   );
 }
 
