@@ -2600,6 +2600,8 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(all).toHaveLength(1);
       return (all[0].meta as any).voidSale;
     };
+    const figures = (lines: any[]) =>
+      lines.map(({ id, deliveredQty, qty }) => ({ id, deliveredQty, qty }));
     const back = (s: Seeded) => [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }];
     const takingBack = async (s: Seeded, shippedLines: unknown) => ({
       takeBack: true,
@@ -2732,7 +2734,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         sentAt: sentAt.toISOString(),
         paidAt: paidAt.toISOString(),
       });
-      expect(r.lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 10 }]);
+      expect(figures(r.lines)).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 10 }]);
       const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
       expect(r.payments).toHaveLength(2);
       for (const p of r.payments) {
@@ -2776,10 +2778,28 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(Number(after.balance)).toBe(15);
     });
 
+    it("the order's total and what each line was sold as, as before the void", async () => {
+      const s = await seed({});
+      const before = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      await run(s, { shippedLines: back(s) });
+      const r = await record(s);
+      const sold = {
+        unitPrice: 5,
+        productId: s.pA.id,
+        unitLabel: null,
+        unitsPerBox: null,
+        boxes: null,
+      };
+      expect([r.total, r.lines]).toEqual([Number(before.total), [expect.objectContaining(sold)]]);
+      expect(r.total).toBeGreaterThan(0);
+    });
+
     it("goods kept, after an earlier cut: the delivered figure is the one before the void (10 of a line of 8)", async () => {
       const s = await seed({ cutTo: 8 });
       await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
-      expect((await record(s)).lines).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 8 }]);
+      expect(figures((await record(s)).lines)).toEqual([
+        { id: s.lineA.id, deliveredQty: 10, qty: 8 },
+      ]);
     });
 
     it("two invoices on the order, B's voided earlier: every line's delivered figure", async () => {
@@ -2792,7 +2812,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         shippedLines: [...back(s), { orderItemId: s.lineB.id, answer: "CAME_BACK" }],
       });
       const r = await record(s);
-      expect([...r.lines].sort((a: any, b: any) => a.deliveredQty - b.deliveredQty)).toEqual([
+      expect(figures(r.lines).sort((a: any, b: any) => a.deliveredQty - b.deliveredQty)).toEqual([
         { id: s.lineB.id, deliveredQty: 5, qty: 5 },
         { id: s.lineA.id, deliveredQty: 10, qty: 10 },
       ]);

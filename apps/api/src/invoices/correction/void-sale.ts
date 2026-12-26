@@ -78,6 +78,10 @@ type SaleLine = {
   id: string;
   qty: unknown;
   deliveredQty: unknown;
+  unitPrice?: unknown;
+  unitLabel?: string | null;
+  unitsPerBox?: number | null;
+  boxes?: number | null;
   productId?: string | null;
   countFromInvoice?: true;
 };
@@ -135,7 +139,16 @@ const readSale = async (reader: any, orderId: string) => {
   const order = await reader.order.findUnique({ where: { id: orderId } });
   const stored: SaleLine[] = await reader.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, deliveredQty: true, productId: true },
+    select: {
+      id: true,
+      qty: true,
+      deliveredQty: true,
+      productId: true,
+      unitPrice: true,
+      unitLabel: true,
+      unitsPerBox: true,
+      boxes: true,
+    },
   });
   const basis = await deliveredBasisByLine(reader, orderId);
   return { live, order, lines: withDeliveredCounts(stored, basis, order?.status) };
