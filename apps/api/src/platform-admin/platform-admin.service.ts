@@ -1680,7 +1680,7 @@ export class PlatformAdminService {
         }
         const activationWindow = old ?? placePayment(paid, { now, days, trialEnd, replaces });
         if (replaces)
-          await undoPayment(tx, { tenantId: id, payment: replaces, days, actorId: adminId });
+          await undoPayment(tx, paid, { tenantId: id, payment: replaces, days, actorId: adminId });
         periodEnd = activationWindow.windowEnd;
         // the payment's own length, also behind invoices paid since: 360 days and more would read as a yearly plan
         periodStart = new Date(periodEnd.getTime() - dto.billingPeriodDays * 24 * 60 * 60 * 1000);

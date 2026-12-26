@@ -9,6 +9,8 @@
 //                                                                            not before go-live
 //
 // It changes what the NEXT catch-up computes. Nothing is charged, Stripe is never called, no invoice is touched.
+// W-3061: it moves no other payment. When a later one was placed by the days of the one to void, it stops before any
+// change and prints both, with the two steps to take instead.
 //
 // DRY-RUN IS THE DEFAULT. It reads, prints, and writes nothing: the tenant id (never a name), the activation markers
 // and their windows, and floor / paid-through / S / A / the catch-up line BEFORE vs AFTER, plus the OPEN RfInvoices the
@@ -184,9 +186,19 @@ function buildReport(planner, data, args, now) {
       meta: r.meta,
     }));
   const afterRows = [...data.markerRows, ...fake];
-  const voidedBefore = planner.markers.voidedMarkerIds(
-    data.markerRows.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
-  );
+  const rows = data.markerRows.map((r) => ({ ...r, createdAt: new Date(r.createdAt) }));
+  const voidedBefore = planner.markers.voidedMarkerIds(rows);
+  const stop = core.laterPaymentsStop({
+    rows,
+    read: planner.markers.readCatchupMarkers(rows, true).markers,
+    ids: args.voidCoverage,
+    paidEnd: (at) =>
+      planner.plan.paidEndFrom(
+        at,
+        data.invoices.filter((i) => i.status === "PAID" && i.periodStart && i.periodEnd),
+      ),
+  });
+  if (stop) throw refuse(stop);
   const voidedAfter = planner.markers.voidedMarkerIds(
     afterRows.map((r) => ({ ...r, createdAt: new Date(r.createdAt) })),
   );
@@ -307,6 +319,8 @@ async function apply(args) {
       ])
     ).rows[0]?.catchupState;
     if (held) throw refuse(`a catch-up claim is held (${held}): nothing written`);
+    // ...or a payment recorded since then, placed behind the one to void
+    buildReport(planner, await readTenant(client, args.tenant), args, new Date());
     const ids = [];
     for (const r of rows) {
       const id = randomUUID();

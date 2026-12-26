@@ -210,6 +210,41 @@ function formatDryRun(r) {
   return lines;
 }
 
+/**
+ * W-3061: a payment recorded on the Billing tab starts where the paid time ends, so voiding one that a later payment was
+ * placed behind (or around) would leave days that nobody bills. The text that stops the run then, else null.
+ * `rows`: the tenant's rows, oldest first; `read`: the markers as the next payment by hand reads them. `paidEnd(date)`: the
+ * end of the paid invoices that follow it.
+ */
+function laterPaymentsStop({ rows, read, ids, paidEnd }) {
+  const counts = new Set(read.filter((m) => m.state !== "voided" && m.periodEnd).map((m) => m.id));
+  const counting = rows.filter((r) => counts.has(r.id));
+  const time = (v) => new Date(v).getTime();
+  const name = (r) =>
+    `${r.id} (recorded ${day(new Date(r.createdAt).toISOString())}, ${r.meta.billingPeriodDays ?? "?"} days, ${day(r.meta.periodStart)} to ${day(r.meta.periodEnd)})`;
+  for (const [i, gone] of counting.entries()) {
+    if (!ids.includes(gone.id)) continue;
+    const later = counting.slice(i + 1);
+    const kept = later.filter((r) => !ids.includes(r.id));
+    const placedByIt = (r) => {
+      const [click, start] = [time(r.createdAt), time(r.meta.periodStart)];
+      const end =
+        start < click ? time(paidEnd(new Date(gone.meta.periodEnd))) : time(gone.meta.periodEnd);
+      return time(gone.meta.periodStart) < time(r.meta.periodEnd) && end >= Math.min(click, start);
+    };
+    if (!kept.some((r) => r.meta.replaces !== undefined && placedByIt(r))) continue;
+    return [
+      "a later payment was placed by the days of the one to void, so nothing was changed.",
+      `  to void       ${name(gone)}`,
+      ...later.map((r) => `  later         ${name(r)}`),
+      `  1. Run this tool with ${later.map((r) => `--void-coverage ${r.id}`).join(" ")} only.`,
+      `  2. On the Billing tab tick "This replaces the payment recorded ..." (the one of ${day(new Date(gone.createdAt).toISOString())}) and record again ${kept.map((r) => r.id).join(", then without the tick ")}.`,
+      "  Do both steps today.",
+    ].join("\n");
+  }
+  return null;
+}
+
 /** The AuditLog rows --apply appends (no row is edited or deleted). */
 function buildMarkerRows({ args, actor, ownerApprovedAt }) {
   const reason = args.reason ?? "operator correction (billing-correct-activation)";
@@ -321,6 +356,7 @@ module.exports = {
   parseArgs,
   validateBillingStart,
   formatDryRun,
+  laterPaymentsStop,
   buildMarkerRows,
   loadProtectedGuard,
   checkProtectedTenant,

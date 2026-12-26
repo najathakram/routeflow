@@ -28,8 +28,9 @@ interface PaymentPlace {
 /**
  * W-3061: the days a recorded payment covers. It starts at the oldest open invoice from which it reaches today without
  * running over time that is paid already (an invoice or another payment); if there is none, today. A start that is paid
- * already moves to the end of that time. Nothing is refused: an older invoice it doesn't reach stays open (`staysOpen`).
- * A payment that replaces another starts where that one did. Days that fall on paid time go behind it.
+ * already moves to the end of that time. Nothing is refused: an older invoice it doesn't reach stays open.
+ * A payment that replaces another starts where that one did. Days that fall on paid time go behind it. `openAfter`: what is
+ * open once it is recorded, by the test of `voidCoveredRfInvoices`; the invoices `undoPayment` opens are open again.
  */
 export function placePayment(paid: PaidTime, i: PaymentPlace) {
   const open = paid.invoices.filter((w) => w.status === "OPEN");
@@ -51,15 +52,24 @@ export function placePayment(paid: PaidTime, i: PaymentPlace) {
     [at, windowEnd] = [w.periodEnd, later(w.periodEnd, left)];
   }
   const paidFrom = startOfRun(windowStart, covered);
-  const staysOpen = open.filter((w) => w.periodStart < paidFrom);
-  return { windowStart, windowEnd, paidFrom, staysOpen };
+  const closed = i.replaces ? closedSince(paid, i.replaces) : [];
+  const openAfter = paid.invoices
+    .filter((w) => w.status === "OPEN" || (w.status === "VOID" && closed.includes(w.id!)))
+    .filter((w) => w.periodStart < paidFrom || w.periodEnd > windowEnd);
+  return { windowStart, windowEnd, paidFrom, openAfter };
 }
 
-/** The recorded payment a new one may replace: the last one, while it counts. */
+/** The recorded payment a new one may replace: the last one that counts. */
 export function replaceablePayment(paid: PaidTime): RecordedPayment | null {
-  const last = paid.payments.at(-1);
-  return last && last.state !== "voided" && last.periodStart && last.periodEnd ? last : null;
+  const last = paid.payments.filter((p) => p.state !== "voided").at(-1);
+  return last?.periodStart && last.periodEnd ? last : null;
 }
+
+/** The invoices this payment closed, and the later ones: none of those counts, so none pays for an invoice. */
+const closedSince = (paid: PaidTime, payment: RecordedPayment) =>
+  paid.payments
+    .slice(paid.payments.indexOf(payment))
+    .flatMap((p) => (p.meta.voidedInvoiceIds as string[] | undefined) ?? []);
 
 /** A recorded payment as a person knows it: when it was recorded, and for how many days. */
 export function describePayment(p: RecordedPayment | null | undefined) {
@@ -88,8 +98,8 @@ export function previewPayments(paid: PaidTime, now: Date, trialEnd: Date | null
 }
 
 /**
- * The payments recorded after the one the page saw, for the repeat guard. Undefined for a page that sends no id. A tick
- * is a repeat only of the same replacement, recorded last.
+ * The payments that count, recorded after the one the page saw, for the repeat guard. Undefined for a page that sends no
+ * id. A tick is a repeat only of the same replacement, recorded last.
  */
 export function paymentsSince(
   paid: PaidTime,
@@ -97,10 +107,10 @@ export function paymentsSince(
 ): RecordedPayment[] | undefined {
   const seen = dto.lastPaymentId;
   if (seen === undefined) return undefined;
-  const newer = paid.payments.slice(paid.payments.findIndex((p) => p.id === seen) + 1);
-  return dto.replaceLast
-    ? newer.slice(-1).filter((p) => p.meta.replaces === seen)
-    : newer.filter((p) => p.state !== "voided");
+  const newer = paid.payments
+    .slice(paid.payments.findIndex((p) => p.id === seen) + 1)
+    .filter((p) => p.state !== "voided");
+  return dto.replaceLast ? newer.slice(-1).filter((p) => p.meta.replaces === seen) : newer;
 }
 
 /** The payment the tick names, or a 409 when it is no longer the last one. Nothing has been written then. */
@@ -117,14 +127,16 @@ export function assertReplaceable(paid: PaidTime, seen: string | null | undefine
 }
 
 /**
- * The tick box: the old payment no longer counts, and the invoices it closed are open again (their period key was kept).
- * Its own row stays as written; a new row says who replaced it and when.
+ * The tick box: the old payment no longer counts, and the invoices it closed are open again (their period key was kept),
+ * with those of the later payments the correction script voided. Its own row stays as written; a new row says who replaced
+ * it and when.
  */
 export async function undoPayment(
   tx: any,
+  paid: PaidTime,
   i: { tenantId: string; payment: RecordedPayment; days: number; actorId: string | null },
 ): Promise<void> {
-  const reopened = (i.payment.meta.voidedInvoiceIds as string[] | undefined) ?? [];
+  const reopened = closedSince(paid, i.payment);
   await tx.rfInvoice.updateMany({
     where: { id: { in: reopened }, tenantId: i.tenantId, status: "VOID" },
     data: { status: "OPEN", voidedAt: null, voidReason: null },

@@ -673,7 +673,7 @@ function BillingTab({
   const [ticked, setTicked] = React.useState<HandPayment | null>(null);
   const replaceable = ticked ?? hand?.last;
   const covers = hand?.covers[manualForm.billingPeriodDays];
-  const covered = !ticked ? covers?.add : ticked.id === hand?.lastPaymentId && covers?.replace;
+  const covered = !ticked ? covers?.add : ticked.id === hand?.last?.id && covers?.replace;
   const [again, setAgain] = React.useState<string | null>();
   const afterPlan = manualForm.plan ?? currentPlan;
   const kept = afterPlan === currentPlan;

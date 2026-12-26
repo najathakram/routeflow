@@ -11,6 +11,8 @@ import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "./audit-actions.constant";
 import { PlatformAdminService } from "./platform-admin.service";
 import { RfInvoiceIssuerService } from "../billing/rf-invoice/rf-invoice-issuer.service";
 import { nextBillingWindow, snapToBoundary } from "../billing/rf-invoice/calendar-windows";
+import { previewPayments } from "../billing/rf-invoice/rf-invoice-activation-void";
+import { coveredFromNow } from "../billing/catchup-markers";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -604,6 +606,48 @@ describeDb("manual activation auto-void (DB)", () => {
       });
       expect(replaced.createdAt.getTime()).toBeGreaterThanOrEqual(pressedAt - 1000);
       expect(replaced.createdAt.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+    });
+
+    it("the page names the invoices that are open after Record, with the box and without it", async () => {
+      const covers = async () =>
+        previewPayments(await coveredFromNow(prisma, tenantId, new Date(0), true), new Date(), null)
+          .covers[30];
+      const openIds = async () =>
+        (await invoiceRows()).filter((i) => i.status === "OPEN").map((i) => i.id);
+      // older than the payment reaches, and one voided by hand: the first stays open, the second closed
+      const older = await monthlyInvoice(new Date(Date.now() - 80 * DAY), "OPEN");
+      const byHand = await monthlyInvoice(new Date(Date.now() - 120 * DAY), "OPEN");
+      await prisma.rfInvoice.update({ where: { id: byHand.id }, data: { status: "VOID" } });
+      const start = new Date(Date.now() - 2 * DAY);
+      const first = await monthlyInvoice(start, "OPEN");
+      const second = await monthlyInvoice(new Date(start.getTime() + 30 * DAY), "OPEN");
+
+      const { add } = await covers();
+      expect(add.openAfter.map((i) => i.id)).toEqual([older.id, second.id]);
+      await pay({ lastPaymentId: null, paymentRef: "ONE" });
+      expect(await openIds()).toEqual([older.id, second.id]);
+
+      await pay({ lastPaymentId: (await markers())[0].id, paymentRef: "TWO" });
+      expect(await openIds()).toEqual([older.id]);
+      const { replace: box } = await covers();
+      expect(box!.openAfter.map((i) => i.id)).toEqual([older.id]);
+
+      // the second payment never happened: the box offers the first, and opens what the second had closed
+      const [one, two] = await markers();
+      await prisma.auditLog.create({
+        data: {
+          tenantId,
+          action: AdminAuditAction.TENANT_MANUAL_ACTIVATION_COVERAGE_VOID,
+          entityType: ADMIN_AUDIT_ENTITY,
+          entityId: tenantId,
+          meta: { voidsMarkerId: two.id, reason: "bounced" },
+        },
+      });
+      const { replace: offered } = await covers();
+      expect(offered!.openAfter.map((i) => i.id)).toEqual([older.id, second.id]);
+      await pay({ lastPaymentId: one.id, replaceLast: true, paymentRef: "TWO" });
+      expect(await openIds()).toEqual([older.id, second.id]);
+      expect((await invoiceRows()).find((i) => i.id === first.id)!.status).toBe("VOID");
     });
 
     it("the tick, then a failure on the last write: nothing has changed", async () => {

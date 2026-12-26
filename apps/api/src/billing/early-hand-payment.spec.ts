@@ -12,6 +12,11 @@ jest.mock("../common/db-locks", () => ({
 
 import { handPayments } from "../testing/hand-payments";
 import * as inclusion from "./addon-inclusion";
+import { readCatchupMarkers } from "./catchup-markers";
+import { paidEndFrom } from "./catchup-plan";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { laterPaymentsStop } = require("../../scripts/lib/billing-correct-activation-core.cjs");
 
 afterEach(() => jest.useRealTimers());
 
@@ -27,8 +32,9 @@ async function paidThroughJan20() {
   await b.pay("2026-12-21T15:00:00Z", 30);
   return b;
 }
+const starts = (xs: { periodStart: Date }[]) => xs.map((x) => x.periodStart.toISOString()).sort();
 const open = (b: ReturnType<typeof handPayments>) =>
-  b.invoices.filter((i) => i.status === "OPEN").map((i) => i.periodStart.toISOString());
+  starts(b.invoices.filter((i) => i.status === "OPEN") as any);
 
 /** What the Billing tab reads. */
 const preview = async (b: ReturnType<typeof handPayments>) => {
@@ -183,7 +189,7 @@ describe("a payment recorded before the paid time ends", () => {
     b.at("2027-02-10T12:00:00Z");
     expect((await preview(b)).covers[90].add).toMatchObject({
       windowStart: new Date("2027-01-31T12:00:00Z"),
-      staysOpen: [],
+      openAfter: [],
     });
     await b.pay("2027-02-10T12:00:00Z", 90);
     expect(b.period()).toEqual(["2027-01-31T12:00:00.000Z", "2027-05-01T12:00:00.000Z"]);
@@ -423,7 +429,7 @@ describe("round 2: an older month left open", () => {
     expect((await preview(b)).covers[30].add).toMatchObject({
       windowStart: new Date("2027-06-01T12:00:00Z"),
       windowEnd: new Date("2027-07-01T12:00:00Z"),
-      staysOpen: [{ periodStart: new Date("2027-05-01T12:00:00Z") }],
+      openAfter: [{ periodStart: new Date("2027-05-01T12:00:00Z") }],
     });
   });
 
@@ -435,7 +441,7 @@ describe("round 2: an older month left open", () => {
     await b.pay("2027-03-10T10:00:00Z", 30);
     expect(b.period()).toEqual(["2027-03-10T10:00:00.000Z", "2027-04-09T10:00:00.000Z"]);
     expect([add.windowStart, add.windowEnd].map((d) => d.toISOString())).toEqual(b.period());
-    expect([january.status, add.staysOpen.length]).toEqual(["OPEN", 1]);
+    expect([january.status, add.openAfter.length]).toEqual(["OPEN", 1]);
   });
 
   it("a later payment covers April: 365 days don't run over it, March stays open", async () => {
@@ -499,10 +505,10 @@ describe("round 2: an older month left open", () => {
     await b.pay(at, days, { paymentRef: "real" });
     expect(add.windowStart.toISOString()).toBe("2027-09-01T12:00:00.000Z");
     expect(b.markers().at(-1)!.meta.periodStart).toBe("2027-09-01T12:00:00.000Z");
-    expect(add.staysOpen.map((o: any) => o.periodStart.toISOString().slice(0, 7))).toEqual([
-      "2027-06",
-      "2027-07",
-    ]);
+    expect(starts(add.openAfter)).toEqual(open(b));
+    expect(open(b).map((d) => d.slice(0, 7))).toEqual(
+      expect.arrayContaining(["2027-06", "2027-07"]),
+    );
   });
 });
 
@@ -578,95 +584,335 @@ describe("round 2: a request without an id starts as it always did", () => {
   });
 });
 
-describe("round 2: the correction script voids a payment that has a later one behind it", () => {
-  const ninetyThenThirty = async () => {
+it("90 and 30 days: paid through April 22, the card is first charged on May 1", async () => {
+  const b = handPayments();
+  await b.pay("2026-12-23T08:00:00Z", 90);
+  await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "2" });
+  expect(b.period()[1]).toBe("2027-04-22T08:00:00.000Z");
+  expect(await b.link()).toBe("2027-05-01T12:00:00.000Z");
+});
+
+/** What the correction script answers for these payments: the text that stops it, or null. */
+const stop = (b: ReturnType<typeof handPayments>, ...ids: string[]) =>
+  laterPaymentsStop({
+    rows: b.audits,
+    read: readCatchupMarkers(b.audits as any, true).markers,
+    ids,
+    paidEnd: (at: Date) => paidEndFrom(at, b.invoices.filter((i) => i.status === "PAID") as any),
+  });
+
+type B = ReturnType<typeof handPayments>;
+const FEB = ["2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z"] as const;
+const paidFor = (b: B) => {
+  const m = b.markers().filter((x) => !b.audits.some((a) => a.meta?.voidsMarkerId === x.id));
+  return m.map((x) => [x.meta.periodStart, x.meta.periodEnd].map((d) => d.slice(0, 10)).join(" "));
+};
+
+describe("round 3: the correction script and a payment that has a later one behind it", () => {
+  /** The payments, then the later one's days, what both steps leave as paid, and the two invoices after it. */
+  const rows: [string, (b: B) => Promise<unknown>, string, number, string, string[]][] = [
+    [
+      "90 and 30 days",
+      async (b) => {
+        await b.pay("2026-12-23T08:00:00Z", 90);
+        await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "later" });
+      },
+      "2026-12-24T08:10:00Z",
+      30,
+      "2026-12-23 2027-01-22",
+      ["2027-01-22 2027-02-01", "2027-02-01 2027-03-01"],
+    ],
+    [
+      "February open, 30 and 30 days",
+      async (b) => {
+        b.invoice(...FEB);
+        await b.pay("2027-01-26T12:00:00Z", 30);
+        await b.pay("2027-01-26T13:00:00Z", 30, { paymentRef: "later" });
+      },
+      "2027-01-26T13:10:00Z",
+      30,
+      "2027-02-01 2027-03-03",
+      ["2027-03-03 2027-04-01", "2027-04-01 2027-05-01"],
+    ],
+    [
+      "February open, 90 and 30 days",
+      async (b) => {
+        b.invoice(...FEB);
+        await b.pay("2027-01-26T12:00:00Z", 90);
+        await b.pay("2027-01-26T13:00:00Z", 30, { paymentRef: "later" });
+      },
+      "2027-01-26T13:10:00Z",
+      30,
+      "2027-02-01 2027-03-03",
+      ["2027-03-03 2027-04-01", "2027-04-01 2027-05-01"],
+    ],
+    [
+      "February paid, 30 made 90 with the box, then 90 more", // January 2 to 31 and March 1 to April 29
+      async (b) => {
+        b.invoice(...FEB, "PAID");
+        await b.pay("2027-01-02T12:00:00Z", 30);
+        await b.pay("2027-02-10T12:00:00Z", 90, { ...replace, paymentRef: "box" });
+        await b.pay("2027-02-11T12:00:00Z", 90, { paymentRef: "later" });
+      },
+      "2027-02-11T12:10:00Z",
+      90,
+      "2027-01-02 2027-04-30",
+      ["2027-05-01 2027-06-01", "2027-06-01 2027-07-01"],
+    ],
+  ];
+
+  describe.each(rows)("%s", (_name, setup, today, days, paid, invoices) => {
+    it.each([0, 20])("both steps %i days later: every day is billed once", async (wait) => {
+      const b = handPayments();
+      await setup(b);
+      const at = Date.parse(today) + wait * 86_400_000;
+      await b.nightsUntil(new Date(at).toISOString());
+      const [wrong, later] = b.markers().slice(-2);
+      const before = b.invoices.length;
+      expect(stop(b, wrong.id)).toContain(`--void-coverage ${later.id} only.`);
+      expect(stop(b, later.id)).toBeNull();
+
+      voided(b, later.id);
+      expect((await preview(b)).last.id).toBe(wrong.id);
+      const tick = { ...replace, lastPaymentId: wrong.id, paymentRef: "later" };
+      await b.pay(new Date(at + 60_000).toISOString(), days, tick);
+      expect(paidFor(b)).toEqual([paid]);
+      expect(b.period()[1].slice(0, 10)).toBe(paid.slice(11));
+
+      await b.nightsUntil(`${invoices[1].slice(0, 10)}T13:00:00Z`);
+      expect(
+        b.invoices
+          .slice(before)
+          .map((x) =>
+            [x.periodStart, x.periodEnd].map((d) => d.toISOString().slice(0, 10)).join(" "),
+          ),
+      ).toEqual(expect.arrayContaining(invoices));
+      expect(b.invoices.slice(before).filter((x) => x.status === "OPEN")).toHaveLength(2);
+    });
+  });
+
+  it("names every later payment, and records them again in their order", async () => {
     const b = handPayments();
     await b.pay("2026-12-23T08:00:00Z", 90);
     await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "2" });
+    await b.pay("2026-12-25T08:00:00Z", 30, { paymentRef: "3" });
+    const [a, two, three] = b.markers().map((m) => m.id);
+    expect(stop(b, a)!.split("\n").slice(1)).toEqual([
+      `  to void       ${a} (recorded 2026-12-23, 90 days, 2026-12-23 to 2027-03-23)`,
+      `  later         ${two} (recorded 2026-12-24, 30 days, 2027-03-23 to 2027-04-22)`,
+      `  later         ${three} (recorded 2026-12-25, 30 days, 2027-04-22 to 2027-05-22)`,
+      `  1. Run this tool with --void-coverage ${two} --void-coverage ${three} only.`,
+      `  2. On the Billing tab tick "This replaces the payment recorded ..." (the one of 2026-12-23) and record again ${two}, then without the tick ${three}.`,
+      "  Do both steps today.",
+    ]);
+    expect(stop(b, a, two)).toContain(`and record again ${three}.`);
+    expect(stop(b, a, two, three)).toBeNull();
+    expect(stop(b, two, three)).toBeNull();
+  });
+
+  it.each<[string, (b: B) => Promise<unknown>]>([
+    [
+      "recorded after the first one ran out",
+      (b) => b.pay("2027-06-10T08:00:00Z", 30, { paymentRef: "2" }),
+    ],
+    [
+      "from a page without an id",
+      (b) => b.pay("2027-01-10T08:00:00Z", 90, { ...old, paymentRef: "2" }),
+    ],
+  ])("a later payment %s doesn't stop the void", async (_name, second) => {
+    const b = handPayments();
+    await b.pay("2026-12-23T08:00:00Z", 90);
+    await second(b);
+    expect(stop(b, b.markers()[0].id)).toBeNull();
+  });
+
+  it("one placed wholly before it, or by the paid months after it, does not stop the void", async () => {
+    const b = handPayments();
+    b.invoice("2027-03-01T12:00:00Z", "2027-03-31T12:00:00Z");
+    await b.pay("2027-01-02T12:00:00Z", 30);
+    await b.pay("2027-01-03T12:00:00Z", 30, { paymentRef: "2" });
+    expect(paidFor(b)).toEqual(["2027-03-01 2027-03-31", "2027-01-03 2027-02-02"]);
+    expect(stop(b, b.markers()[0].id)).toBeNull();
+
+    const c = handPayments();
+    await c.pay("2027-01-20T12:00:00Z", 30);
+    c.invoice("2027-02-19T12:00:00Z", "2027-06-01T12:00:00Z", "PAID");
+    await c.pay("2027-05-10T12:00:00Z", 30, { paymentRef: "2" });
+    expect(paidFor(c)[1]).toBe("2027-06-01 2027-07-01");
+    expect(stop(c, c.markers()[0].id)).toBeNull();
+  });
+
+  it("a year typed before the box, 30 days after it: the year can be voided with a new payment behind the 30", async () => {
+    const b = handPayments();
+    await b.pay("2027-01-10T11:00:00Z", 365, old);
+    await b.pay("2027-01-10T11:05:00Z", 30, { ...old, paymentRef: "2" });
+    await b.pay("2027-01-12T11:00:00Z", 30, { paymentRef: "3" });
+    const [year, thirty] = b.markers().map((m) => m.id);
+    expect(stop(b, year)).toBeNull();
+    expect(stop(b, thirty)).toContain("Do both steps today.");
+  });
+
+  it("an old record without dates neither stops the void nor breaks it", async () => {
+    const b = handPayments();
+    await b.pay("2026-12-23T08:00:00Z", 90);
+    await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "2" });
+    b.audits.unshift({ ...b.markers()[0], id: "legacy", meta: null });
+    expect(stop(b, "legacy")).toBeNull();
+  });
+
+  it("a later payment behind a paid February stops the void of the one before it", async () => {
+    const b = handPayments();
+    b.invoice(...FEB, "PAID");
+    await b.pay("2027-01-02T12:00:00Z", 30);
+    await b.pay("2027-01-03T12:00:00Z", 30, { paymentRef: "2" });
+    expect(paidFor(b)[1]).toBe("2027-03-01 2027-03-31");
+    expect(stop(b, b.markers()[0].id)).toContain("Do both steps today.");
+  });
+
+  it("an anchor behind a paid month: the later payment stops the void of the one before that month", async () => {
+    const b = handPayments();
+    await b.pay("2027-01-20T12:00:00Z", 30); // to February 19
+    b.invoice("2027-02-10T12:00:00Z", "2027-03-01T12:00:00Z");
+    b.invoice("2027-02-19T12:00:00Z", "2027-04-01T12:00:00Z", "PAID");
+    await b.pay("2027-04-10T12:00:00Z", 30, { paymentRef: "2" });
+    expect(paidFor(b)[1]).toBe("2027-04-01 2027-05-01");
+    expect(stop(b, b.markers()[0].id)).toContain("Do both steps today.");
+  });
+
+  /** January to April open on March 28: 90 days close January to March, 30 more close April. */
+  const april = async () => {
+    const b = handPayments();
+    for (const m of [1, 2, 3, 4])
+      b.invoice(`2027-0${m}-01T12:00:00Z`, `2027-0${m + 1}-01T12:00:00Z`);
+    await b.pay("2027-03-28T12:00:00Z", 90);
+    await b.pay("2027-03-28T13:00:00Z", 30, { paymentRef: "later" });
+    expect([paidFor(b), open(b)]).toEqual([["2027-01-01 2027-04-01", "2027-04-01 2027-05-01"], []]);
+    voided(b, b.markers()[1].id);
+    b.at("2027-03-28T13:10:00Z");
     return b;
   };
 
-  it("90 and 30 days: paid through April 22, the card is first charged on May 1", async () => {
-    const b = await ninetyThenThirty();
-    expect(b.period()[1]).toBe("2027-04-22T08:00:00.000Z");
-    expect(await b.link()).toBe("2027-05-01T12:00:00.000Z");
+  it("stopped after step 1: the page says until when it is paid and what is open", async () => {
+    const b = await april();
+    const { add, replace: box } = (await preview(b)).covers[30];
+    expect(add.windowStart).toEqual(new Date("2027-04-01T12:00:00Z")); // paid until then
+    expect(add.openAfter).toEqual([]);
+    expect(open(b)).toEqual([]);
+    expect(starts(box.openAfter).map((d) => d.slice(5, 7))).toEqual(["01", "02", "03", "04"]);
   });
 
-  it("the 90 is voided: the 30 days count from December 23, no charge before they run out", async () => {
-    const b = await ninetyThenThirty();
-    voided(b, b.markers()[0].id);
-    expect(b.card()).toMatchObject({
-      paidThrough: "2027-01-22T08:00:00.000Z",
-      firstCharge: "2027-02-01T12:00:00.000Z",
+  it("step 2 also opens the invoice the later payment had closed", async () => {
+    const b = await april();
+    const { replace: box } = (await preview(b)).covers[30];
+    const tick = { ...replace, lastPaymentId: b.markers()[0].id, paymentRef: "later" };
+    await b.pay("2027-03-28T13:15:00Z", 30, tick);
+    expect(paidFor(b)).toEqual(["2027-01-01 2027-01-31"]);
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["01", "02", "03", "04"]);
+    expect(starts(box.openAfter)).toEqual(open(b));
+    await b.nightsUntil("2027-05-03T12:00:00Z");
+    expect(b.invoices.slice(4).map((x) => x.periodStart.toISOString().slice(0, 10))).toEqual([
+      "2027-05-01",
+    ]);
+  });
+});
+
+describe("round 3: the box offers the last payment that still counts", () => {
+  const three = async () => {
+    const b = handPayments();
+    await b.pay("2026-12-23T08:00:00Z", 90, { paymentRef: "1" });
+    await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "2" });
+    await b.pay("2026-12-25T08:00:00Z", 30, { paymentRef: "3" });
+    b.at("2026-12-26T08:00:00Z");
+    return { b, ids: b.markers().map((m) => m.id) };
+  };
+  const refusedFor = (last: unknown) => ({
+    response: { code: "ACTIVATION_LAST_PAYMENT_CHANGED", last },
+  });
+
+  it.each([
+    ["none", 0, 2],
+    ["the last one", 1, 1],
+    ["the last two", 2, 0],
+  ])("voided: %s", async (_name, gone, offered) => {
+    const { b, ids } = await three();
+    for (const id of ids.slice(3 - gone)) voided(b, id);
+    const hand = await preview(b);
+    expect([hand.last.id, hand.lastPaymentId]).toEqual([ids[offered], ids[2]]);
+    await b.pay("2026-12-26T08:00:00Z", 30, { ...replace, lastPaymentId: ids[offered] });
+    expect(b.markers().at(-1)!.meta).toMatchObject({
+      replaces: ids[offered],
+      periodStart: hand.covers[30].replace.windowStart.toISOString(),
     });
-    expect(await b.link()).toBe("2027-02-01T12:00:00.000Z");
+    // whatever counts was recorded before it and ends where it starts
+    expect(paidFor(b)).toHaveLength(offered + 1);
   });
 
-  it("three in a row, the first voided: the others close up one after the other", async () => {
-    const b = await ninetyThenThirty();
-    await b.pay("2026-12-25T08:00:00Z", 30, { paymentRef: "3" });
-    voided(b, b.markers()[0].id);
-    expect(b.card()).toMatchObject({ paidThrough: "2027-02-21T08:00:00.000Z" });
+  it("none left: no box, and a page that still has one is refused", async () => {
+    const { b, ids } = await three();
+    for (const id of ids) voided(b, id);
+    const hand = await preview(b);
+    expect([hand.last, hand.covers[30].replace]).toEqual([null, null]);
+    await expect(
+      b.pay("2026-12-26T08:00:00Z", 30, { ...replace, lastPaymentId: ids[2] }),
+    ).rejects.toMatchObject(refusedFor(null));
+    await b.pay("2026-12-26T08:00:00Z", 30, { paymentRef: "4" });
+    expect(paidFor(b)).toEqual(["2026-12-26 2027-01-25"]);
   });
 
-  it("the first two voided: the third starts where the first one did", async () => {
-    const b = await ninetyThenThirty();
-    await b.pay("2026-12-25T08:00:00Z", 30, { paymentRef: "3" });
-    voided(b, b.markers()[0].id);
-    voided(b, b.markers()[1].id);
-    expect(b.card()).toMatchObject({ paidThrough: "2027-01-22T08:00:00.000Z" });
+  it("a payment with one that counts behind it can't be replaced, before or after a void", async () => {
+    const { b, ids } = await three();
+    const tick = (id: string) =>
+      b.pay("2026-12-26T08:00:00Z", 30, { ...replace, lastPaymentId: id });
+    for (const id of [ids[0], ids[1]])
+      await expect(tick(id)).rejects.toMatchObject(refusedFor({ id: ids[2] }));
+    voided(b, ids[2]);
+    await expect(tick(ids[0])).rejects.toMatchObject(refusedFor({ id: ids[1] }));
+    await expect(tick(ids[2])).rejects.toMatchObject(refusedFor({ id: ids[1] })); // a stale page
+    expect(b.markers()).toHaveLength(3);
   });
 
-  it("a payment that did not wait for the voided one stays where it is", async () => {
-    const b = await ninetyThenThirty();
-    await b.pay("2027-06-10T08:00:00Z", 30, { paymentRef: "3" });
-    voided(b, b.markers()[0].id);
-    expect((await preview(b)).covers[30].replace.windowStart).toEqual(
-      new Date("2027-06-10T08:00:00Z"),
-    );
-  });
-
-  it("nor one recorded after the voided one ran out, less than a day before the 1st", async () => {
+  it("the box opens nothing that a payment before it closed", async () => {
     const b = handPayments();
-    await b.pay("2027-01-01T12:00:00Z", 30); // ends January 31, counts as February 1
-    await b.pay("2027-02-01T09:00:00Z", 30, { paymentRef: "2" });
-    voided(b, b.markers()[0].id);
-    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
+    const january = b.invoice("2027-01-01T12:00:00Z", "2027-01-31T12:00:00Z");
+    await b.pay("2027-01-10T12:00:00Z", 30, { paymentRef: "1" });
+    await b.pay("2027-05-10T12:00:00Z", 90, { paymentRef: "2" });
+    b.at("2027-05-10T12:05:00Z");
+    expect((await preview(b)).covers[30].replace.openAfter).toEqual([]);
+    await b.pay("2027-05-10T12:05:00Z", 30, { ...replace, paymentRef: "3" });
+    expect(january.status).toBe("VOID");
   });
 
-  it("nor one behind a paid invoice", async () => {
-    const b = handPayments();
-    b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z", "PAID");
-    await b.pay("2027-01-02T12:00:00Z", 30);
-    await b.pay("2027-01-03T12:00:00Z", 30, { paymentRef: "2" }); // March 1 to March 31
-    voided(b, b.markers()[0].id);
-    b.at("2027-02-10T12:00:00Z");
-    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
+  it("two staff at once on the older one: one is recorded, the other is told; a double click counts once", async () => {
+    const { b, ids } = await three();
+    voided(b, ids[2]);
+    const tick = { ...replace, lastPaymentId: ids[1] };
+    await b.pay("2026-12-26T08:00:00Z", 60, { ...tick, paymentRef: "A" });
+    const [now] = b.markers().slice(-1);
+    await expect(
+      b.pay("2026-12-26T08:00:00Z", 30, { ...tick, paymentRef: "B", by: "sa-2" }),
+    ).rejects.toMatchObject(refusedFor({ id: now.id }));
+    const again = await b.pay("2026-12-26T08:09:00Z", 60, { ...tick, paymentRef: "A" });
+    expect(again).toMatchObject({ repeated: true, lastPaymentId: now.id });
+    expect(b.markers()).toHaveLength(4);
   });
 
-  it("nor one from a page without an id, on the open February", async () => {
-    const b = handPayments();
-    await b.pay("2027-01-02T12:00:00Z", 30, old);
-    b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z");
-    await b.pay("2027-01-26T12:00:00Z", 30, { ...old, paymentRef: "2" });
-    voided(b, b.markers()[0].id);
-    b.at("2027-02-10T12:00:00Z");
-    expect(await b.link()).toBe("2027-04-01T12:00:00.000Z");
-  });
-
-  it("the voided one had a payment behind it that the box replaced: only the new one closes up", async () => {
-    const b = await ninetyThenThirty();
-    await b.pay("2026-12-24T08:05:00Z", 30, { ...replace, paymentRef: "3" });
-    voided(b, b.markers()[0].id);
-    expect(b.card()).toMatchObject({ paidThrough: "2027-01-22T08:00:00.000Z" });
-  });
-
-  it("the box is not a void: what follows the new payment stays behind it", async () => {
+  it("a replacement the script voided, the old payment restored: the same replacement is recorded, not called a repeat", async () => {
     const b = handPayments();
     await b.pay("2026-12-23T08:00:00Z", 90);
-    await b.pay("2026-12-23T08:05:00Z", 90, { ...replace, paymentRef: "2" });
-    await b.pay("2026-12-24T08:00:00Z", 30, { paymentRef: "3" });
-    expect(b.card()).toMatchObject({ paidThrough: "2027-04-22T08:00:00.000Z" });
+    const [old90] = b.markers();
+    const tick = { ...replace, lastPaymentId: old90.id, paymentRef: "2" };
+    await b.pay("2026-12-23T08:05:00Z", 30, tick);
+    b.at("2026-12-24T08:00:00Z");
+    voided(b, b.markers()[1].id);
+    b.audits.push({
+      ...b.audits.at(-1)!,
+      id: "restore",
+      action: "TENANT_MANUAL_ACTIVATION_COVERAGE_RESTORE",
+      meta: { restoresMarkerId: old90.id },
+    });
+    const again = await b.pay("2026-12-24T08:05:00Z", 30, tick);
+    expect(again.repeated).toBeFalsy();
+    expect(b.markers()).toHaveLength(3);
   });
 });
 
@@ -790,8 +1036,46 @@ describe("what the Billing tab shows before Record", () => {
     expect(p.covers[90].add).toMatchObject({
       windowStart: new Date(start),
       windowEnd: new Date(end),
-      staysOpen: [],
+      openAfter: [],
     });
+  });
+
+  const month = (b: ReturnType<typeof handPayments>, m: number, status?: string) =>
+    b.invoice(`2027-0${m}-01T12:00:00Z`, `2027-0${m + 1}-01T12:00:00Z`, status);
+
+  it("March to June open, 90 days typed June 10, made 30 with the box: March, May and June are open after it", async () => {
+    const b = handPayments();
+    for (const m of [3, 4, 5, 6]) month(b, m);
+    await b.pay("2027-06-10T10:00:00Z", 90); // April 1 to June 30: April and May closed
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["03", "06"]);
+    b.at("2027-06-10T10:05:00Z");
+    const { replace: box } = (await preview(b)).covers[30];
+    await b.pay("2027-06-10T10:05:00Z", 30, replace);
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["03", "05", "06"]);
+    expect(starts(box.openAfter)).toEqual(open(b));
+  });
+
+  it("June and July open, 30 days on July 10: July ends a day after them and stays open too", async () => {
+    const b = handPayments();
+    for (const m of [6, 7]) month(b, m);
+    b.at("2027-07-10T10:00:00Z");
+    const { add } = (await preview(b)).covers[30];
+    await b.pay("2027-07-10T10:00:00Z", 30);
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["06", "07"]);
+    expect(starts(add.openAfter)).toEqual(open(b));
+  });
+
+  it("an invoice the old payment closed and someone paid since is not open after the box, nor one voided by hand", async () => {
+    const b = handPayments();
+    const [, may] = [4, 5, 6].map((m) => month(b, m));
+    await b.pay("2027-06-10T10:00:00Z", 90);
+    may.status = "PAID";
+    month(b, 2, "VOID");
+    b.at("2027-06-10T10:05:00Z");
+    const { replace: box } = (await preview(b)).covers[30];
+    await b.pay("2027-06-10T10:05:00Z", 30, replace);
+    expect(open(b).map((d) => d.slice(5, 7))).toEqual(["06"]);
+    expect(starts(box.openAfter)).toEqual(open(b));
   });
 
   it("a payment whose time is over: the days in its place, also when all of them are past", async () => {
@@ -813,6 +1097,20 @@ describe("what the Billing tab shows before Record", () => {
       covers: { 30: { replace: null } },
     });
   });
+});
+
+it("a voided invoice covers nothing, and reading the payments changes no row", async () => {
+  const b = handPayments();
+  await b.pay("2027-01-02T12:00:00Z", 365, old);
+  await b.pay("2027-01-02T12:05:00Z", 30, { ...old, paymentRef: "2" });
+  const rows = JSON.stringify(b.audits);
+  readCatchupMarkers(b.audits as any, true);
+  expect(JSON.stringify(b.audits)).toBe(rows);
+
+  const c = handPayments();
+  await c.pay("2027-01-02T12:00:00Z", 30);
+  c.invoice(...FEB, "VOID");
+  expect(await c.link()).toBe("2027-02-01T12:00:00.000Z");
 });
 
 describe("the business around the payment", () => {
@@ -884,13 +1182,16 @@ describe("300 histories", () => {
         late ||= replaceLast && !soon;
         const length = [30, 30, 90, 180, 365][Math.floor(r() * 5)];
         b.at(date());
-        const covers = (await preview(b)).covers[length][replaceLast ? "replace" : "add"];
+        const hand = await preview(b);
+        expect(hand.last?.id ?? null).toBe(hand.lastPaymentId); // nothing voided by the script: the last one
+        const covers = hand.covers[length][replaceLast ? "replace" : "add"];
         // no payment is refused, and the page said before what was recorded
         await b.pay(date(), length, { paymentRef: String(i), replaceLast });
         const { periodStart, periodEnd } = b.markers().at(-1)!.meta;
         expect([covers.windowStart, covers.windowEnd]).toEqual(
           [periodStart, periodEnd].map((d) => new Date(d)),
         );
+        expect(starts(covers.openAfter)).toEqual(open(b));
         if (replaceLast) counts.pop();
         counts.push(b.markers().length - 1);
       }

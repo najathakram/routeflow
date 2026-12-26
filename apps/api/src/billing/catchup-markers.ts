@@ -6,7 +6,6 @@ import {
   type ActivationRecord,
   type CoverageWindow,
 } from "./catchup-plan";
-import { snapToBoundary } from "./rf-invoice/calendar-windows";
 
 /**
  * SA-733r11 + r12 (row 385): the AuditLog markers the catch-up reads. ONE query loads all of them
@@ -164,33 +163,12 @@ const isMarker = (r: MarkerAuditRow) =>
 const endOf = (r: MarkerAuditRow) => asDate(r.meta?.periodEnd)?.getTime();
 const startOf = (r: MarkerAuditRow) => (asDate(r.meta?.periodStart) ?? r.createdAt).getTime();
 
-/**
- * A payment the correction script voided leaves its days free: the payments that were placed ahead, behind it, count
- * from where it started, one after the other. Not for one the tick box replaced: the new payment has its place.
- */
-function closeUp(raw: readonly MarkerAuditRow[], voided: Set<string>, replaced: Set<unknown>) {
-  const rows = raw.map((r) => ({ ...r })).sort(byTime);
-  const ahead = rows.filter((r) => r.meta?.replaces !== undefined && startOf(r) > +r.createdAt);
-  for (const gone of rows.filter((r) => voided.has(String(r.id)) && !replaced.has(r.id))) {
-    let [at, end] = [startOf(gone), endOf(gone) ?? 0];
-    for (const r of ahead.filter((r) => startOf(r) >= (endOf(gone) ?? 0))) {
-      if (snapToBoundary(new Date(startOf(r))) > snapToBoundary(new Date(end))) break;
-      end = endOf(r)!;
-      if (voided.has(String(r.id))) continue;
-      const periodStart = new Date(at).toISOString();
-      at += Number(r.meta!.billingPeriodDays) * 86_400_000;
-      r.meta = { ...r.meta, periodStart, periodEnd: new Date(at).toISOString() };
-    }
-  }
-  return rows;
-}
-
 /** Turn the rows ONE query returned into the planner's inputs. */
 export function readCatchupMarkers(raw: readonly MarkerAuditRow[], byHand = false): CatchupMarkers {
   const voided = voidedMarkerIds(raw);
   const states = correctionStates(raw);
   const replaced = new Set(raw.map((r) => r.meta?.replaces));
-  const rows = closeUp(raw, voided, replaced);
+  const rows = raw.map((r) => ({ ...r })); // the loop below shortens some
   const markerEnds = new Set(raw.filter(isMarker).map(endOf));
   // a trail row speaks only for a payment whose marker did not record that end
   const recorded = rows.filter(
@@ -263,15 +241,15 @@ export async function coveredFromNow(
     orderBy: { createdAt: "asc" },
     select: CATCHUP_MARKER_SELECT,
   });
+  /** Voided ones too: the tick box opens those its payment closed. */
   const invoices: PaidWindow[] = await db.rfInvoice.findMany({
     where: {
       tenantId,
-      status: { in: ["OPEN", "PAID"] },
       periodStart: { not: null },
       periodEnd: { gt: from },
     },
     orderBy: { periodStart: "asc" },
-    select: { status: true, periodStart: true, periodEnd: true },
+    select: { id: true, status: true, periodStart: true, periodEnd: true },
   });
   const { markers, activations } = readCatchupMarkers(rows, byHand);
   const paid = activations.flatMap((a) =>
@@ -283,7 +261,11 @@ export async function coveredFromNow(
     const periodEnd = asDate(r.meta?.trialEndsAt);
     return periodEnd ? [{ status: "PAID", periodStart: r.createdAt, periodEnd }] : [];
   });
-  const windows: PaidWindow[] = [...paid, ...trials, ...invoices];
+  const windows: PaidWindow[] = [
+    ...paid,
+    ...trials,
+    ...invoices.filter((w) => w.status !== "VOID"),
+  ];
   const { paidThrough, reached } = walkCoverage(new Date(), windows);
   const payments: RecordedPayment[] = rows.flatMap((r) => {
     const marker = markers.find((m) => m.id === r.id);

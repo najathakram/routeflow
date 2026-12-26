@@ -21,6 +21,8 @@ import { AddonService } from "./addon.service";
 import { BillingCronService } from "./billing-cron.service";
 import { BillingEventService } from "./billing-event.service";
 import { CatchupCheckoutService } from "./catchup-checkout.service";
+import { coveredFromNow } from "./catchup-markers";
+import { paidEndFrom } from "./catchup-plan";
 import {
   CARD_BILLING_END_ENTITY,
   CARD_BILLING_ENDED_ACTION,
@@ -34,10 +36,14 @@ import { MrrService } from "./mrr.service";
 import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { ProrationService } from "./proration.service";
+import { previewPayments } from "./rf-invoice/rf-invoice-activation-void";
+import { isStale, RfInvoiceIssuerService } from "./rf-invoice/rf-invoice-issuer.service";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { laterPaymentsStop } = require("../../scripts/lib/billing-correct-activation-core.cjs");
 
 const SPEC = "end-card-billing.w2917.db.spec.ts";
 const DAY = 86_400_000;
@@ -1390,7 +1396,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         });
       });
 
-      it("W-3061: the 30-day check names the 90-day one: both count, first charge May 1; the 90 voided: February 1", async () => {
+      it("W-3061: the 30-day check names the 90-day one: both count, first charge May 1", async () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
           const long = await paid(b.id, 90, "CHK-LONG", { lastPaymentId: null });
@@ -1398,10 +1404,139 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           await paid(b.id, 30, "CHK-SHORT", { lastPaymentId: long });
           expect((await row(b.id)).periodEnd!.toISOString()).toBe("2027-04-22T08:00:00.000Z");
           expectNothingBefore(await pressCreateLink(b.id), "2027-05-01T12:00:00.000Z");
-
-          await voidPayment(b.id, long);
-          expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
         });
+      });
+
+      describe("W-3061: the correction script and a payment that has a later one behind it", () => {
+        const at = (iso: string) => jest.setSystemTime(new Date(iso));
+        const iso = (d: Date) => d.toISOString().slice(0, 10);
+        const invoicesOf = (tenantId: string) =>
+          prisma.rfInvoice.findMany({ where: { tenantId }, orderBy: { periodStart: "asc" } });
+        const pageOf = async (id: string) =>
+          previewPayments(await coveredFromNow(prisma, id, new Date(0), true), new Date(), null);
+        const issuer = () =>
+          new (RfInvoiceIssuerService as any)(prisma, {
+            build: async () => ({
+              ok: true,
+              lines: [],
+              total: 249,
+              currency: "USD",
+              needsReview: false,
+            }),
+          }) as RfInvoiceIssuerService;
+        const nightsUntil = async (id: string, end: string) => {
+          for (let t = Date.now() + DAY; t <= Date.parse(end); t += DAY) {
+            jest.setSystemTime(t);
+            await roll();
+            const sub = (await row(id)) as any;
+            if (isStale(sub, new Date())) continue;
+            for (const w of await issuer().windowsFor(sub, new Date()))
+              await issuer().issuePeriod(sub, w, new Date());
+          }
+        };
+        /** Both payments; the later one is for `days`. What both steps leave as paid, and the two invoices after it. */
+        type Both = {
+          name: string;
+          pay: (id: string) => Promise<[wrong: string, later: string]>;
+          days: number;
+          paidFor: [string, string];
+          next: [string, string][];
+        };
+        const two = async (id: string, first: number, second: string) => {
+          const wrong = await paid(id, first, "CHK-1", { lastPaymentId: null });
+          at(second);
+          return [wrong, await paid(id, 30, "CHK-2", { lastPaymentId: wrong })] as [string, string];
+        };
+        const FROM_MARCH_3 = {
+          days: 30,
+          paidFor: ["2027-02-01", "2027-03-03"] as [string, string],
+          next: [
+            ["2027-03-03", "2027-04-01"],
+            ["2027-04-01", "2027-05-01"],
+          ] as [string, string][],
+        };
+        const both: Both[] = [
+          {
+            name: "90 and 30 days",
+            pay: (id) => two(id, 90, "2026-12-24T08:00:00.000Z"),
+            days: 30,
+            paidFor: ["2026-12-23", "2027-01-22"],
+            next: [
+              ["2027-01-22", "2027-02-01"],
+              ["2027-02-01", "2027-03-01"],
+            ],
+          },
+          ...[30, 90].map((first) => ({
+            name: `February open, ${first} and 30 days`,
+            pay: async (id: string) => {
+              await february(id);
+              at("2027-01-26T12:00:00.000Z");
+              return two(id, first, "2027-01-26T13:00:00.000Z");
+            },
+            ...FROM_MARCH_3,
+          })),
+          {
+            name: "February paid, 30 made 90 with the box, then 90 more",
+            pay: async (id) => {
+              await february(id, "PAID");
+              at("2027-01-02T12:00:00.000Z");
+              const short = await paid(id, 30, "CHK-1", { lastPaymentId: null });
+              at("2027-02-10T12:00:00.000Z");
+              const wrong = await paid(id, 90, "CHK-BOX", {
+                lastPaymentId: short,
+                replaceLast: true,
+              });
+              at("2027-02-11T12:00:00.000Z");
+              return [wrong, await paid(id, 90, "CHK-2", { lastPaymentId: wrong })];
+            },
+            days: 90,
+            paidFor: ["2027-01-02", "2027-04-30"],
+            next: [
+              ["2027-05-01", "2027-06-01"],
+              ["2027-06-01", "2027-07-01"],
+            ],
+          },
+        ];
+
+        it.each(both.flatMap((b) => [0, 20].map((wait) => ({ ...b, wait }))))(
+          "$name, both steps $wait days later: every day is billed once",
+          async ({ pay, days, paidFor, next, wait }) => {
+            await onDate("2026-12-23T08:00:00.000Z", async () => {
+              const { id } = await business({ status: "ACTIVE" });
+              const [wrong, later] = await pay(id);
+              jest.setSystemTime(Date.now() + 600_000);
+              await nightsUntil(id, new Date(Date.now() + wait * DAY).toISOString());
+              const seen = await invoicesOf(id);
+
+              const { payments } = await coveredFromNow(prisma, id, new Date(0), true);
+              const stop = laterPaymentsStop({
+                rows: payments.map((p) => ({ ...p, createdAt: p.at })),
+                read: payments,
+                ids: [wrong],
+                paidEnd: (end: Date) =>
+                  paidEndFrom(end, seen.filter((i) => i.status === "PAID") as any),
+              });
+              expect(stop).toContain(`--void-coverage ${later} only.`);
+
+              await voidPayment(id, later);
+              const page = await pageOf(id);
+              expect([page.last?.id, page.lastPaymentId]).toEqual([wrong, later]);
+              const box = page.covers[days].replace!;
+              await paid(id, days, "CHK-2", { lastPaymentId: wrong, replaceLast: true });
+              expect([iso(box.windowStart), iso((await row(id)).periodEnd!)]).toEqual(paidFor);
+              expect(iso(box.windowEnd)).toBe(paidFor[1]);
+              expect(box.openAfter.map((i) => i.id)).toEqual(
+                (await invoicesOf(id)).filter((i) => i.status === "OPEN").map((i) => i.id),
+              );
+
+              await nightsUntil(id, `${next[1][0]}T13:00:00.000Z`);
+              const fresh = (await invoicesOf(id)).filter((i) => !seen.some((o) => o.id === i.id));
+              expect(fresh.map((i) => [iso(i.periodStart!), iso(i.periodEnd!)])).toEqual(next);
+              expect(fresh.every((i) => i.status === "OPEN")).toBe(true);
+            });
+          },
+          120_000,
+        );
       });
 
       it("a 90-day check, the link finished, then a 30-day check: the second link keeps April 1", async () => {

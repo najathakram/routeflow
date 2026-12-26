@@ -74,11 +74,11 @@ export function monthDay(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year });
 }
 
-/** The days a payment would cover, and the open invoices it leaves behind (W-3061). */
+/** The days a payment would cover, and the invoices that are open after it (W-3061). */
 export interface CoveredDays {
   windowStart: string;
   windowEnd: string;
-  staysOpen: { periodStart: string; periodEnd: string }[];
+  openAfter: { periodStart: string; periodEnd: string }[];
 }
 
 /** "January 20 to February 19"; an end on the 1st is the day before. */
@@ -88,13 +88,12 @@ function dayRange(from: string, to: string): string {
   return `${monthDay(from)} to ${monthDay(last.toISOString())}`;
 }
 
-/** "Covers June 1 to June 30. May stays open. " */
+/** "Covers April 1 to April 30. Open after this: March, May and June. " */
 export function coversLine(c: CoveredDays): string {
-  const open = c.staysOpen.map(({ periodStart, periodEnd }) =>
+  const open = c.openAfter.map(({ periodStart, periodEnd }) =>
     dayRange(periodStart, periodEnd).replace(/^(\w+) 1 to \1 (28|29|30|31)$/, "$1"),
   );
-  const left = new Intl.ListFormat("en").format(open);
-  return `Covers ${dayRange(c.windowStart, c.windowEnd)}. ${left && `${left} ${open[1] ? "stay" : "stays"} open. `}`;
+  return `Covers ${dayRange(c.windowStart, c.windowEnd)}. ${open[0] ? `Open after this: ${new Intl.ListFormat("en-GB").format(open)}. ` : ""}`;
 }
 
 /** "the payment recorded January 10 (365 days)" */
