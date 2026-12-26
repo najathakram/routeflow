@@ -3,7 +3,7 @@ import { takenOffLinesToRevive } from "./revive-taken-off-line";
 /** W-3158: the line comes back only when every condition holds; each case breaks exactly one. */
 describe("takenOffLinesToRevive", () => {
   const LINE = { id: "l1", productId: "p", status: "CANCELLED", qty: 0, deliveredQty: 40 };
-  const AGG = { line: null, productId: "p", qty: 10, n: 1, packs: new Set([0]), sample: {} };
+  const AGG = { line: null, productId: "p", qty: 40, n: 1, packs: new Set([0]), sample: {} };
   async function run(
     opts: {
       lines?: object[];
@@ -44,6 +44,10 @@ describe("takenOffLinesToRevive", () => {
     expect(await run()).toBe(1);
   });
 
+  it("brings it back when more are added than were delivered", async () => {
+    expect(await run({ agg: { qty: 50 } })).toBe(1);
+  });
+
   it("sizes a line stored without a split by the product's live pack", async () => {
     expect(await run({ line: { deliveredQty: 3 }, booked: 36, pack: 12 })).toBe(1);
   });
@@ -62,6 +66,8 @@ describe("takenOffLinesToRevive", () => {
     ["two cancelled lines", { lines: [LINE, { ...LINE, id: "l2" }] }],
     ["two new targets", { targets: 2 }],
     ["the cancelled line still has a quantity", { line: { qty: 40 } }],
+    ["fewer are added than were delivered", { agg: { qty: 10 } }],
+    ["a fraction fewer are added", { agg: { qty: 39.999 } }],
     ["nothing was delivered", { line: { deliveredQty: 0 }, booked: 0 }],
     ["another unit label", { line: { unitLabel: "Case" } }],
     ["another pack", { line: { unitsPerBox: 12 } }],

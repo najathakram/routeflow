@@ -53,6 +53,7 @@ export async function takenOffLinesToRevive(
     const line = mine[0];
     const delivered = Number(line.deliveredQty ?? 0);
     if (Number(line.qty) !== 0 || !(delivered > 0)) continue;
+    if (round3(agg.qty) < delivered) continue; // fewer back than were delivered: a new line, as without this rule
     if ((line.unitLabel ?? null) !== (agg.sample.unitLabel ?? null)) continue;
     if ([...agg.packs].some((pack) => pack !== Number(line.unitsPerBox ?? 0))) continue;
     if (snapshotKeyOf(line) !== snapshotKeyOf(agg.sample)) continue;

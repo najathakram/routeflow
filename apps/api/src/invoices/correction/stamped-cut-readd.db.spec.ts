@@ -17,7 +17,6 @@ jest.mock("../../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
-import { attachLineEditModes } from "../../orders/delivered-line-facts";
 import { ReturnsService } from "../../returns/returns.service";
 import { InvoiceCustomerMove } from "../invoice-customer-move";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
@@ -295,23 +294,6 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
   const reopen = (s: Seeded) =>
     h.prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
 
-  /** What the order page is told: the line's figures and the mode `StampedLineAnswers` reads. */
-  async function asked(s: Seeded, i = 0) {
-    const order: any = await h.prisma.order.findUniqueOrThrow({
-      where: { id: s.order.id },
-      include: { lineItems: true },
-    });
-    await as(s, () => attachLineEditModes(h.orders, order, s.principal()));
-    const l = order.lineItems.find((x: any) => x.id === s.ids[i]);
-    return {
-      status: l.status,
-      qty: Number(l.qty),
-      delivered: Number(l.deliveredQty),
-      mode: l.lineEditMode,
-      why: l.lockedReason,
-      basis: l.correctionBasis,
-    };
-  }
   const orderEdit = (s: Seeded, item: Record<string, unknown>) =>
     as(s, () =>
       h.orders.updateOrderItems(
@@ -396,23 +378,49 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     90_000,
   );
 
-  it("P1-2/P1-3: 10 added again is one line 10/40; the question asks, never left ends at 90", async () => {
-    const s = await sale();
-    await takenOff(s);
-    await addAgain(s, { qty: 10 });
-    expect(await shelfOf(s)).toBe(60);
-    expect(await figures(s)).toEqual(["PENDING 10/40"]);
-    await send(s);
-    await reopen(s);
-    expect(await asked(s)).toMatchObject({ qty: 10, delivered: 40, mode: "CORRECT" });
-    await orderEdit(s, {
-      id: s.ids[0],
-      deliveredTo: 10,
-      correctDelivered: true,
-      deliveredReason: "Counted at the counter",
-    });
-    expect(await shelfOf(s)).toBe(90);
-  }, 90_000);
+  /** Fewer than were delivered: master's new line. R-4736 F1: a later raise and cut save as on master. */
+  describe.each([false, true])("fewer added back than were delivered (setting on %s)", (on) => {
+    it.each<[number]>([[10], [39.999]])(
+      "%s of 40 is a new line",
+      async (qty) => {
+        const s = await sale();
+        if (on) h.switchOn.add(s.tenantId);
+        await takenOff(s);
+        await addAgain(s, { qty });
+        expect(await figures(s)).toEqual(["CANCELLED 0/40", `PENDING ${qty}/${qty}`]);
+      },
+      90_000,
+    );
+
+    it.each<[string, number, number]>([
+      ["CONFIRMED", 15, 45],
+      ["CONFIRMED", 10, 50],
+      ["OUT_FOR_DELIVERY", 15, 45],
+      ["OUT_FOR_DELIVERY", 10, 50],
+    ])(
+      "%s: raised to 20, then cut to %s",
+      async (status, cut, shelf) => {
+        const s = await sale();
+        if (on) h.switchOn.add(s.tenantId);
+        await takenOff(s);
+        await addAgain(s, { qty: 10 });
+        await h.prisma.order.update({ where: { id: s.order.id }, data: { status: status as any } });
+        const line = (await linesOf(s)).find((l) => l.status !== "CANCELLED")!;
+        for (const qty of [20, cut]) {
+          await as(s, () =>
+            h.orders.updateOrderItems(
+              s.order.id,
+              { replaceAll: false, items: [{ id: line.id, qty }] } as any,
+              s.principal("OPERATOR"),
+            ),
+          );
+        }
+        expect(await figures(s)).toEqual(["CANCELLED 0/40", `PENDING ${cut}/10`]);
+        expect(await shelfOf(s)).toBe(shelf);
+      },
+      90_000,
+    );
+  });
 
   it("P1-4: three boxes of 12 added again stay at shelf 64", async () => {
     const s = await sale({ qty: 36, price: 2, count: 36, boxes: 3, pack: 12 });
@@ -468,7 +476,7 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
     const rows: unknown[] = [];
     for (const s of [back, made]) {
       await takenOff(s);
-      await addAgain(s, { qty: 10 });
+      await addAgain(s, { qty: 40 });
       const live = (await linesOf(s)).filter((l) => l.status !== "CANCELLED");
       expect(live).toHaveLength(1);
       const {
