@@ -77,6 +77,8 @@ export function scheduleScannerRefocus(
   delaysMs: number | readonly number[],
   opts: {
     select?: boolean;
+    /** Leave the page where it is. */
+    preventScroll?: boolean;
     /**
      * Text-entry fields this re-arm may take focus FROM: the screen's own scan field when the target is another of its
      * fields (the register hands the cursor to the customer search), or the field whose Enter just finished its job
@@ -93,7 +95,8 @@ export function scheduleScannerRefocus(
       const active = target.ownerDocument.activeElement;
       const yields = (opts.yieldFrom ?? []).some((r) => r.current !== null && r.current === active);
       if (active !== target && isTextEntryElement(active) && !yields) return;
-      target.focus();
+      if (opts.preventScroll) target.focus({ preventScroll: true });
+      else target.focus();
       if (opts.select) target.select();
     }, ms),
   );

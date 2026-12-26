@@ -137,13 +137,17 @@ export class StripeService implements OnModuleInit {
   /**
    * SA-736r M3: the coupon sync's subscription read - discounts expanded, capped by the per-request options
    * (a timeout throws, so the webhook ledger records an error and Stripe redelivers). Never the payload.
+   * W-3090: the price mail's read asks for the products too, and waits less.
    */
-  async retrieveSubscriptionWithDiscounts(subId: string): Promise<any> {
+  async retrieveSubscriptionWithDiscounts(
+    subId: string,
+    o: { expand?: string[]; timeoutMs?: number } = {},
+  ): Promise<any> {
     return this.client.subscriptions.retrieve(
       subId,
-      { expand: [...COUPON_SYNC_EXPAND] },
+      { expand: [...COUPON_SYNC_EXPAND, ...(o.expand ?? [])] },
       {
-        timeout: COUPON_SYNC_REQUEST.timeoutMs,
+        timeout: o.timeoutMs ?? COUPON_SYNC_REQUEST.timeoutMs,
         maxNetworkRetries: COUPON_SYNC_REQUEST.maxNetworkRetries,
       },
     );
@@ -153,10 +157,13 @@ export class StripeService implements OnModuleInit {
    * SA-736r: the subscription's UPCOMING invoice (`invoices.createPreview`), or null when Stripe says it has
    * none (`invoice_upcoming_none`: ending or canceled) - a null result is that case. Any other error throws.
    */
-  async previewNextInvoice(subId: string): Promise<any> {
+  async previewNextInvoice(subId: string, items?: any[]): Promise<any> {
     try {
       return await this.client.invoices.createPreview(
-        { subscription: subId },
+        {
+          subscription: subId,
+          ...(items ? { subscription_details: { items, proration_behavior: "none" } } : {}),
+        },
         {
           timeout: COUPON_SYNC_REQUEST.timeoutMs,
           maxNetworkRetries: COUPON_SYNC_REQUEST.maxNetworkRetries,

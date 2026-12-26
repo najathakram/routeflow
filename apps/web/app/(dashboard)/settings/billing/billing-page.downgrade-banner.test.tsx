@@ -17,6 +17,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 let mockUsage: Array<Record<string, unknown>> = [];
+let mockCouponFull = false;
 jest.mock("@/lib/api/billing", () => ({
   useFinishCheckout: () => ({ mutate: jest.fn() }),
   useBillingStatus: () => ({ data: undefined }),
@@ -29,6 +30,7 @@ jest.mock("@/lib/api/billing", () => ({
       monthlyPrice: 300,
       annualPrice: null,
       isCustom: false,
+      couponCoversAll: mockCouponFull,
       renewalAt: "2026-12-01T00:00:00Z",
       cancelAtPeriodEnd: false,
       downgradeToPlanKey: "GROWTH",
@@ -79,6 +81,7 @@ const bannerText = () => screen.getByText(/Changes to/).textContent ?? "";
 describe("B1371 scheduled downgrade banner", () => {
   afterEach(() => {
     mockUsage = [];
+    mockCouponFull = false;
   });
 
   it("says the team, customers and data stay, and keeps Keep current plan", async () => {
@@ -86,10 +89,17 @@ describe("B1371 scheduled downgrade banner", () => {
     renderWithProviders(<BillingSettingsPage />);
     expect(await screen.findByText(/Changes to/)).toBeInTheDocument();
     expect(bannerText()).toMatch(
-      /^Changes to Growth on .+\. Your team, customers and data stay as they are\.$/,
+      /^Changes to Growth on .+\. Your team, customers and data stay as they are\. If you keep Scale, from .+ it is \$300\.00 a month\.$/,
     );
     expect(bannerText()).not.toMatch(/read-only/i);
     expect(screen.getByRole("button", { name: "Keep current plan" })).toBeInTheDocument();
+  });
+
+  it("W-3058: a coupon covers everything: no price for keeping the plan", async () => {
+    mockCouponFull = true;
+    renderWithProviders(<BillingSettingsPage />);
+    await screen.findByText(/Changes to/);
+    expect(bannerText()).toMatch(/data stay as they are\.$/);
   });
 
   it("adds the customer sentence when over the target plan's allowance", async () => {

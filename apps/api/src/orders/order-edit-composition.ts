@@ -73,12 +73,55 @@ export async function restoreCarriedComposition(
 const stampKey = (l: PreEditLine) =>
   l.compositionMode === "FIXED" ? `${l.recipeId}:${l.recipeVersion}` : "plain";
 
-/** Read the pre-edit composition. Issues no query at all while no pre-edit line is FIXED. */
+interface NotedEntry {
+  id?: string;
+  productId?: string | null;
+  sourceLineId?: string;
+  notes?: string | null;
+  itemNote?: string | null;
+}
+
+const filledHere = new WeakSet<object>();
+
+/**
+ * W-3193: a rewritten line keeps its note when the save SENT none for it ("" or null sent = cleared). The stored line is
+ * the one the entry names (`sourceLineId`; a line without a product: `id`), of the same product. Read again on every
+ * transaction run: a retry must not take its own earlier fill for a sent note.
+ */
+async function keepStoredNotes(
+  tx: Prisma.TransactionClient,
+  lines: PreEditLine[],
+  incoming: NotedEntry[],
+): Promise<void> {
+  const ofOrder = new Set(lines.map((l) => l.id));
+  const wanted = incoming.flatMap((item) => {
+    const id = item.sourceLineId ?? (item.productId ? undefined : item.id);
+    const unsent =
+      filledHere.has(item) || (item.notes === undefined && item.itemNote === undefined);
+    return id && ofOrder.has(id) && unsent ? [{ id, item }] : [];
+  });
+  if (wanted.length === 0) return;
+  const stored = await tx.orderItem.findMany({
+    where: { id: { in: wanted.map((w) => w.id) } },
+    select: { id: true, productId: true, notes: true },
+  });
+  for (const { id, item } of wanted) {
+    const line = stored?.find((l) => l.id === id);
+    const note = (line?.productId ?? null) === (item.productId ?? null) ? line?.notes : undefined;
+    if (note != null) {
+      item.notes = note;
+      filledHere.add(item);
+    } else if (filledHere.has(item)) item.notes = undefined;
+  }
+}
+
+/** Read the pre-edit composition. Issues no composition query while no pre-edit line is FIXED. */
 export async function captureCompositionCarry(
   tx: Prisma.TransactionClient,
   lines: PreEditLine[],
-  incoming: Array<{ productId?: string | null; sourceLineId?: string }>,
+  incoming: NotedEntry[],
 ): Promise<CompositionCarry> {
+  await keepStoredNotes(tx, lines, incoming);
   const live = lines.filter((l) => l.productId && l.status !== "CANCELLED");
   const fixed = live.filter((l) => l.compositionMode === "FIXED");
   if (fixed.length === 0) return NOTHING_TO_CARRY;

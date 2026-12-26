@@ -38,6 +38,9 @@ export interface ManualActivationResult {
   paymentRef: string | null;
   /** True when the same payment was already recorded: nothing was written by this call. */
   repeated?: boolean;
+  /** On a repeat: when the payment was recorded, and the id "Record another one" sends (W-3061). */
+  recordedAt?: string;
+  lastPaymentId?: string | null;
   /**
    * W-2917: what became of the card subscription this business had. true = ended, its card won't be charged;
    * "pending" = Stripe did not confirm yet, the hourly job goes on; "payment_started" = a payment made before this one

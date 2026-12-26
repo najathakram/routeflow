@@ -463,6 +463,12 @@ describe("repriceLine: the unit is matched by unitNameKey, the key the picker op
     expect(r.line).not.toBeNull();
   });
 
+  it("W-3138: the unit's factor, which a draft does not store, is set again", () => {
+    const bare = { ...stored("Café"), unitFactor: undefined };
+    const r = repriceLine(bare, product, { customerTier: 1, lineTier: 1, ladder });
+    expect(r.line).toMatchObject({ unitFactor: 6 });
+  });
+
   it("a unit the ladder no longer offers still drops (guard)", () => {
     const r = repriceLine(stored("Crate"), product, { customerTier: 1, lineTier: 1, ladder });
     expect(r).toMatchObject({ line: null, unitDropped: true });

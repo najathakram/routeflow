@@ -1,5 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
-import { fromCents } from "@routeflow/pricing";
+import { fromCents, toCents } from "@routeflow/pricing";
 import {
   deriveBillingState,
   outstandingCents,
@@ -15,6 +15,10 @@ import { DUNNING_PAUSE_HOURS, DUNNING_FALLBACK_ZONE, HOUR_MS } from "./dunning-c
 import { dunningZone } from "./dunning-zone";
 import { StripeService } from "./stripe.service";
 import { EntitlementAuthority } from "./entitlement-authority.service";
+import { PlatformPricingService } from "./platform-pricing.service";
+import { CHECKOUT_ADDON_EXPAND, stripeAddonItemIds } from "./stripe-addon-items";
+import { stripeBaseItem } from "./stripe-period";
+import { stripeProductId } from "./stripe-product";
 
 /**
  * SA-733r6 (B4): the facts the subscription view adds so the web banner and the Billing card render from ONE read.
@@ -82,6 +86,7 @@ export interface BillingExtrasSubscription {
   /** The real column (platform.prisma `stripeSubId`). */
   stripeSubId?: string | null;
   periodEnd?: Date | null;
+  downgradeToPlanKey?: string | null;
 }
 
 export const EMPTY_BILLING_VIEW_EXTRAS: BillingViewExtras = {
@@ -103,7 +108,7 @@ export function seesBillingMoney(role: string | null | undefined): boolean {
 
 /** The role trim (S3): only a role that `seesBillingMoney` sees the card, the next charge and the amount. */
 export function trimBillingViewForRole<T extends Partial<BillingViewExtras>>(
-  view: T,
+  view: T & { couponCoversAll?: boolean },
   role: string | null | undefined,
 ): T {
   if (seesBillingMoney(role)) return view;
@@ -114,6 +119,7 @@ export function trimBillingViewForRole<T extends Partial<BillingViewExtras>>(
     payNowAmount: _payAmount,
     openInvoiceCount: _count,
     settlingCount: _settling,
+    couponCoversAll: _coupon,
     ...rest
   } = view;
   return { ...rest, paymentMethodSummary: null, nextCharge: null, openInvoiceAmount: null } as T;
@@ -173,6 +179,7 @@ export class SubscriptionBillingExtras {
     private readonly prisma: PrismaService,
     private readonly stripe: StripeService,
     @Optional() private readonly authority?: EntitlementAuthority,
+    @Optional() private readonly pricing?: PlatformPricingService,
   ) {}
 
   async read(
@@ -208,9 +215,9 @@ export class SubscriptionBillingExtras {
    */
   forget(tenantId: string): void {
     this.generation.set(tenantId, (this.generation.get(tenantId) ?? 0) + 1);
-    this.cache.delete(`card:${tenantId}`);
     for (const key of this.cache.keys()) {
-      if (key.startsWith(`open:${tenantId}:`)) this.cache.delete(key);
+      if (key.startsWith(`card:${tenantId}:`) || key.startsWith(`open:${tenantId}:`))
+        this.cache.delete(key);
     }
     this.authority?.invalidate(tenantId); // the trial end and status too (30 s answer)
   }
@@ -417,7 +424,16 @@ export class SubscriptionBillingExtras {
     const customerId = sub.stripeCustomerId;
     const subId = sub.stripeSubId ?? null;
     const periodEnd = sub.periodEnd ?? null;
-    return this.cached(`card:${tenantId}`, CARD_TTL_MS, tenantId, async () => {
+    // W-3058: a move due by that day is charged at its own price, on the card only in the last 48 hours
+    const waiting =
+      subId && periodEnd && sub.downgradeToPlanKey
+        ? this.pricing?.scheduledPrice(tenantId, periodEnd)
+        : null;
+    const figure = await Promise.resolve(waiting).then(
+      (move) => move?.monthly ?? "",
+      () => "unread",
+    );
+    return this.cached(`card:${tenantId}:${figure}`, CARD_TTL_MS, tenantId, async () => {
       let paymentMethodSummary: PaymentMethodSummary | null = null;
       let nextCharge: { amount: number; date: string } | null = null;
       try {
@@ -430,8 +446,9 @@ export class SubscriptionBillingExtras {
       }
       if (subId && periodEnd) {
         try {
+          const move = await waiting; // unread: the amount is left out, never the page
           const preview = await withTimeout(
-            this.stripe.previewNextInvoice(subId),
+            move ? this.previewWith(tenantId, subId, move) : this.stripe.previewNextInvoice(subId),
             INTERACTIVE_STRIPE_REQUEST.timeoutMs,
           );
           const due = preview?.amount_due;
@@ -444,6 +461,30 @@ export class SubscriptionBillingExtras {
       }
       return { paymentMethodSummary, nextCharge };
     });
+  }
+
+  /** Stripe's own sum of the next bill (add-ons, coupon, tax) with the move's price on the card. A yearly item keeps its own. */
+  private async previewWith(
+    tenantId: string,
+    subId: string,
+    move: { planKey: string; monthly: number },
+  ) {
+    const stripeSub = await this.stripe.getSubscription(subId, { expand: CHECKOUT_ADDON_EXPAND });
+    const addonIds = await stripeAddonItemIds(this.prisma, tenantId, stripeSub);
+    const base = stripeBaseItem(stripeSub, addonIds);
+    if (!base || addonIds.has(base.id) || base.price?.recurring?.interval !== "month")
+      return this.stripe.previewNextInvoice(subId);
+    return this.stripe.previewNextInvoice(subId, [
+      {
+        id: base.id,
+        price_data: {
+          currency: base.price.currency ?? "usd",
+          product: stripeProductId("plan", move.planKey),
+          recurring: { interval: "month" },
+          unit_amount: toCents(move.monthly),
+        },
+      },
+    ]);
   }
 
   private async cached<T>(

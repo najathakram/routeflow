@@ -153,6 +153,8 @@ describe("SA-2 Plan and start", () => {
       trialLengthDays: 21,
       startMode: "trial", // #3334
     });
+    // W-3061: no payment is recorded while a trial this form started is running
+    expect(urls()).not.toContain("/platform-admin/tenants/t1/activate-subscription");
   });
 
   it("shows the plan price line and the trial billing line", async () => {

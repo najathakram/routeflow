@@ -22,6 +22,7 @@ import { CANCELLABLE_FROM } from "./order-status-transitions";
 import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
+import type { VoidSaleRecord } from "../invoices/correction/void-sale-record";
 
 /** The collaborators the cancel unwind needs, bound by the caller (OrdersService passes its own). */
 export interface CancelOrderTxDeps {
@@ -69,6 +70,8 @@ export interface CancelOrderTxOptions {
   cameBackLines?: ReadonlyMap<string, number>;
   /** IF-1S.5: lines the customer KEPT, id -> the records' figure (W-2598: or the billed quantity when there is none); the column is set to it. */
   keptLines?: ReadonlyMap<string, number>;
+  /** W-2697 (void sale only): what that void undid, stored on this cancel's own row in this transaction. */
+  voidSale?: VoidSaleRecord;
 }
 
 /**
@@ -173,6 +176,7 @@ export async function cancelOrderInTx(
     keepDeliveredUnits,
     cameBackLines,
     keptLines,
+    voidSale,
   } = opts;
   const id = order.id;
   await lockOrderForCancel(tx, id);
@@ -223,7 +227,7 @@ export async function cancelOrderInTx(
       action: AUDIT_ACTIONS.ORDER_CANCELLED,
       entityType: "Order",
       entityId: id,
-      meta: { fromStatus: lockedStatus },
+      meta: { fromStatus: lockedStatus, ...(voidSale ? { voidSale: { ...voidSale } } : {}) },
     },
   });
   if (cancelReturnsStock) {

@@ -4,6 +4,7 @@ import * as React from "react";
 import { AdminCard } from "../../../../_components/AdminCard";
 import { AdminModal } from "../../../../_components/AdminModal";
 import { planLabel } from "../../../../_components/AdminBadge";
+import { keptPrice, keptPriceNotUsed } from "./set-aside";
 import {
   fetchTenantPricing,
   updateTenantPriceOverride,
@@ -282,11 +283,20 @@ function OpenLinkPanel({
   );
 }
 
+/** W-3058: the price that counts from the day of a waiting move. */
+const movesLine = (m: TenantPricingResponse["moves"]) =>
+  m ? `Moves to ${m.planName} on ${m.day} at ${usd(m.monthly)} a month.` : null;
+
 /** What the admin is told after a save: the chosen mode, and what Stripe actually did with it. */
-function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): string {
+function savedMessage(
+  sync: PriceSyncResult,
+  asked: PriceOverrideEffective,
+  moves: boolean,
+): string {
   if (!sync.synced) return `Saved (${sync.reason ?? "no live subscription to sync"}).`;
   if (sync.unchanged)
     return "Saved - Stripe already billed this amount, so nothing was sent to it.";
+  if (moves && sync.proration !== "create_prorations") return "Saved.";
   if (asked === "now_prorated" && sync.proration === "none") {
     return "Saved - this subscription isn't active (trial, past due or unpaid), so the change was not prorated: it applies from the next invoice.";
   }
@@ -307,6 +317,7 @@ export function TenantPricingCard({
   readAgainOn,
   onPricing,
   askInstead = false,
+  plans = [],
 }: {
   tenantId: string;
   /** Each pricing read, or null while the price is not known (just saved, or a failed read). Pass a stable function. */
@@ -315,6 +326,8 @@ export function TenantPricingCard({
   readAgainOn?: unknown;
   /** W-2917: Ask to Pay works for this business, so no new link is offered; one already open can still be canceled. */
   askInstead?: boolean;
+  /** W-3058: the plans a special price may be saved for. None: only the plan the business is on. */
+  plans?: readonly string[];
 }) {
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -322,11 +335,16 @@ export function TenantPricingCard({
 
   const [monthlyInput, setMonthlyInput] = React.useState("");
   const [annualInput, setAnnualInput] = React.useState("");
+  // W-3058: a special price is for one plan; null = the plan the business is on
+  const [otherPlan, setOtherPlan] = React.useState<string | null>(null);
   const [effective, setEffective] = React.useState<PriceOverrideEffective>("next_cycle");
   // AUTOPAY-1 PR-A4: email the business's admins about a fee change (on by default; sent only when unticked).
   const [notify, setNotify] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [confirmAction, setConfirmAction] = React.useState<"set" | "clear" | null>(null);
+  // W-3058: the business is on another plan than this form showed when the button was pressed
+  const [movedMeanwhile, setMovedMeanwhile] = React.useState(false);
+  const asking = React.useRef(false);
   const [msg, setMsg] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const [confirmingLink, setConfirmingLink] = React.useState(false);
@@ -411,8 +429,9 @@ export function TenantPricingCard({
     return () => clearTimeout(id);
   }, [openLink, clockTick, loadPayReport]);
 
-  // True once pricing was read: only then may a read-again leave the fee boxes and a failure alone.
-  const loaded = React.useRef(false);
+  // The plan the fee boxes were filled for, undefined until pricing was read: only a read-again of the same plan leaves
+  // the boxes (and any failure) alone.
+  const filledFor = React.useRef<string | null | undefined>(undefined);
   const load = React.useCallback(
     (again = false) => {
       if (!again) {
@@ -425,9 +444,10 @@ export function TenantPricingCard({
           setPricing(data);
           onPricing?.(data);
           setLoadError(null);
-          const keepTyped = again && loaded.current;
-          loaded.current = true;
+          const keepTyped = again && filledFor.current === data.planKey;
+          filledFor.current = data.planKey;
           if (keepTyped) return;
+          setOtherPlan(null);
           // Prefill from the RAW override columns the endpoint returns — never from the
           // resolved figures. Blanking the annual input here would make the next save
           // send `annual: null` and silently destroy a negotiated annual price (the
@@ -437,7 +457,7 @@ export function TenantPricingCard({
         })
         .catch((err) => {
           onPricing?.(null);
-          if (again && loaded.current) return; // keep what is shown
+          if (again && filledFor.current !== undefined) return; // keep what is shown
           setLoadError(platformPricingErrorMessage(err, "Failed to load pricing"));
         })
         .finally(() => setLoading(false));
@@ -449,6 +469,37 @@ export function TenantPricingCard({
     load(true); // the first read starts from the loading state above
   }, [load, readAgainOn]);
 
+  const setAside = pricing?.setAside;
+  const thisPlan = pricing?.planKey ?? null;
+  // An older server doesn't answer `setAside` and refuses a price for a named plan
+  const namesPlans = setAside !== undefined;
+  const forOther = namesPlans && otherPlan !== null && otherPlan !== thisPlan;
+  // W-3058: the price that counts from the day of a waiting move, unless the price typed here is for that very plan
+  const move = forOther && otherPlan === pricing?.moves?.planKey ? null : pricing?.moves;
+  const movesOn = movesLine(move);
+  const forThisPlan = thisPlan ? ` for ${planLabel(thisPlan)}` : "";
+  const typedPrice = (plan = "") =>
+    `${monthlyInput.trim() === "" ? "the catalog price" : usd(Number(monthlyInput))}/mo${plan}${
+      annualInput.trim() !== ""
+        ? ` and ${usd(Number(annualInput))}/yr`
+        : derivedYearlyClause(monthlyInput)
+    }`;
+
+  /** W-3058: the confirm speaks from a fresh read (another tab may have moved the business); what is typed stays. */
+  const askToConfirm = async (action: "set" | "clear") => {
+    if (asking.current) return;
+    asking.current = true;
+    const now = await fetchTenantPricing(tenantId, 5000).catch(() => null); // a failed or stuck read never stops the save
+    asking.current = false;
+    if (now) {
+      filledFor.current = now.planKey;
+      setPricing(now);
+      onPricing?.(now);
+    }
+    setMovedMeanwhile(!!now && now.planKey !== thisPlan);
+    setConfirmAction(action);
+  };
+
   const applyOverride = async (clear: boolean) => {
     setSaving(true);
     setMsg(null);
@@ -457,16 +508,36 @@ export function TenantPricingCard({
       const asked: PriceOverrideEffective = hasLiveSubscription ? effective : "next_cycle";
       // A missing notify means yes on the API: send it only to opt out.
       const optOut = hasLiveSubscription && !notify ? { notify: false } : {};
+      // W-3058: a plan is named only when the person picked it; else the server gets the plan this form shows, and
+      // finds the right one if the business moved meanwhile
+      const planKey = clear ? setAside?.planKey : forOther ? otherPlan : null;
+      const forPlan = planKey ? { planKey } : namesPlans && thisPlan ? { shownOn: thisPlan } : {};
       const body = clear
-        ? { monthly: null, annual: null, effective: asked, ...optOut }
+        ? { monthly: null, annual: null, effective: asked, ...forPlan, ...optOut }
         : {
             monthly: monthlyInput.trim() === "" ? null : Number(monthlyInput),
             annual: annualInput.trim() === "" ? null : Number(annualInput),
             effective: asked,
+            ...forPlan,
             ...optOut,
           };
       const result = await updateTenantPriceOverride(tenantId, body);
-      setMsg({ type: "success", text: savedMessage(result.sync, asked) });
+      // W-3058: what the server answered, never the figure typed: the business may have moved meanwhile
+      const pays =
+        pricing?.subscription.billingInterval === "year"
+          ? `${usd(result.annual)} a year`
+          : `${usd(result.monthly)} a month`;
+      const done =
+        !clear && result.setAside
+          ? `Saved: ${keptPrice(result.setAside)}.`
+          : clear && setAside
+            ? "Removed."
+            : savedMessage(result.sync, asked, !!result.moves);
+      const moving = movesLine(result.moves);
+      setMsg({
+        type: "success",
+        text: `${done} On ${planLabel(result.planKey)} the price is ${pays}.${moving ? ` ${moving}` : ""}`,
+      });
       load();
       // the card link's amounts follow the price just saved, and a fee save closes the open link (SA-1267 rule 3)
       loadOpenLink();
@@ -526,6 +597,8 @@ export function TenantPricingCard({
   const hasLiveSubscription = pricing != null && pricing.subscription.status !== "none";
   const hasOverride =
     pricing != null && (pricing.override.monthly != null || pricing.override.annual != null);
+  // W-3058: a save or a removal for a plan the business is not on, with no special price on this one
+  const paysTheSame = confirmAction === "clear" ? !!setAside : forOther && !hasOverride;
   // A plan the catalog can't price (ENTERPRISE / isCustom, no custom fee yet) has no
   // resolved figures — the custom-fee editor below still renders, because those are
   // exactly the tenants that need it.
@@ -578,6 +651,12 @@ export function TenantPricingCard({
             </div>
           )}
 
+          {pricing && setAside && (
+            <p className="text-sm text-amber-300">
+              {keptPriceNotUsed(setAside, planLabel(thisPlan ?? ""))}.
+            </p>
+          )}
+
           {/* Live subscription state */}
           {pricing && (
             <div className="rounded-lg bg-slate-700/30 px-3 py-2 text-xs text-slate-400">
@@ -613,6 +692,30 @@ export function TenantPricingCard({
             <p className="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">
               Custom fee override
             </p>
+            {namesPlans && thisPlan && plans.length > 1 && (
+              <div className="mb-3">
+                <label
+                  htmlFor="tenant-price-plan"
+                  className="mb-1 block text-xs font-medium text-slate-400"
+                >
+                  Plan this price is for
+                </label>
+                <select
+                  id="tenant-price-plan"
+                  value={otherPlan ?? thisPlan}
+                  onChange={(e) =>
+                    setOtherPlan(e.target.value === thisPlan ? null : e.target.value)
+                  }
+                  className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none sm:w-auto"
+                >
+                  {plans.map((p) => (
+                    <option key={p} value={p}>
+                      {planLabel(p)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-400">
@@ -688,19 +791,21 @@ export function TenantPricingCard({
               <button
                 type="button"
                 disabled={saving || monthlyInput.trim() === ""}
-                onClick={() => setConfirmAction("set")}
+                onClick={() => void askToConfirm("set")}
                 className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:opacity-50"
               >
                 Save custom fee
               </button>
-              {hasOverride && (
+              {(hasOverride || setAside) && (
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setConfirmAction("clear")}
+                  onClick={() => void askToConfirm("clear")}
                   className="rounded-lg bg-slate-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-500 disabled:opacity-50"
                 >
-                  Clear (revert to catalog)
+                  {setAside
+                    ? `Remove the ${planLabel(setAside.planKey)} price`
+                    : "Clear (revert to catalog)"}
                 </button>
               )}
             </div>
@@ -853,25 +958,33 @@ export function TenantPricingCard({
         }
       >
         <p className="text-sm text-slate-300">
+          {movedMeanwhile && thisPlan && `This business is on ${planLabel(thisPlan)} now. `}
           {confirmAction === "clear"
-            ? "This tenant will revert to the catalog price for its plan — both the monthly and the annual custom fee are cleared."
-            : `This tenant will be billed ${monthlyInput.trim() === "" ? "the catalog price" : usd(Number(monthlyInput))}/mo` +
-              `${
-                annualInput.trim() !== ""
-                  ? ` and ${usd(Number(annualInput))}/yr`
-                  : derivedYearlyClause(monthlyInput)
-              }.`}{" "}
-          {hasLiveSubscription && effective === "now_prorated" ? (
+            ? setAside
+              ? `The ${keptPrice(setAside)} is removed.`
+              : `This tenant will revert to the catalog price${forThisPlan} — both the monthly and the annual custom fee are cleared.`
+            : forOther || movesOn
+              ? `This price counts only on ${planLabel(forOther ? otherPlan : (thisPlan ?? ""))}: ${typedPrice()}.`
+              : `This tenant will be billed ${typedPrice(forThisPlan)}.`}{" "}
+          {confirmAction === "set" && setAside && `It replaces the ${keptPrice(setAside)}. `}
+          {confirmAction === "set" &&
+            forOther &&
+            hasOverride &&
+            `The price on ${planLabel(thisPlan ?? "")} goes back to the catalog price. `}
+          {paysTheSame ? (
+            `What this business pays on ${planLabel(thisPlan ?? "")} does not change.`
+          ) : hasLiveSubscription && effective === "now_prorated" ? (
             <>
               It applies <strong className="text-white">now</strong>, prorated for the rest of the
               current period (the adjustment lands on the next invoice).
             </>
-          ) : (
+          ) : movesOn ? null : (
             <>
               It applies from the <strong className="text-white">next billing date</strong> - the
               current period is never prorated.
             </>
-          )}
+          )}{" "}
+          {movesOn}
         </p>
       </AdminModal>
     </AdminCard>

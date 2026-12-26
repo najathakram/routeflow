@@ -248,6 +248,8 @@ export interface PlanChangeCtx {
   noLiveSubscription?: boolean;
   /** The proration behaviour actually SENT (`none` on a trialing / past_due / unpaid subscription). */
   proration?: PlanChangeProration;
+  /** The plan's own new price, in cents, when the update carried one (absent: only add-ons were in it). */
+  priceCents?: number;
 }
 
 /**

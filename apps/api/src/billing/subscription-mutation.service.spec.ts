@@ -418,6 +418,7 @@ function make(opts: Opts = {}) {
     ({
       notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
       notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+      freeMoveMails: jest.fn(),
     } as any);
   const planTransition = {
     prepare: jest.fn().mockResolvedValue({ planAllows: null }),
@@ -1210,10 +1211,10 @@ describe("SubscriptionMutationService.subscribe — A2b plan-transition hook", (
   });
 });
 
-// #2223 / SA-444c: a negotiated fee survives EVERY snapshot write — subscribe() (cycle change or
-// re-subscribe) and the downgrade preview, not only upgrade(). A paying override row books Δ0; one
+// #2223 / SA-444c: a negotiated fee survives every subscribe() on its own plan (cycle change or
+// re-subscribe); W-3058: the business's own move to another plan leaves it behind. A paying override row books Δ0; one
 // entering the paying set books the fee; catalog rows are unchanged.
-describe("#2223 SA-444c — subscribe() and the downgrade preview keep the override fee", () => {
+describe("#2223 SA-444c — subscribe() on its own plan keeps the override fee; a downgrade leaves it behind", () => {
   it("subscribe() cycle change on a paying override row: both upsert branches write the fee, Δ0", async () => {
     const { svc, tx, events, prisma } = make({
       tenantStatus: "ACTIVE",
@@ -1295,7 +1296,7 @@ describe("#2223 SA-444c — subscribe() and the downgrade preview keep the overr
     });
   });
 
-  it("the DOWNGRADE preview of an override row carries the custom-fee note", async () => {
+  it("W-3058: the DOWNGRADE preview of an override row says nothing of the fee: the lower plan is at its list price", async () => {
     const { svc } = make({
       tenantStatus: "ACTIVE",
       sub: {
@@ -1307,8 +1308,8 @@ describe("#2223 SA-444c — subscribe() and the downgrade preview keep the overr
       },
     });
     const preview: any = await svc.planChangePreview("t1", "STARTER", "MONTHLY");
-    expect(preview.action).toBe("DOWNGRADE");
-    expect(preview.warning).toContain("custom fee unchanged — adjust it in Pricing");
+    expect(preview).toMatchObject({ action: "DOWNGRADE", ownPrice: null, proratedNow: null });
+    expect(preview.warning).toBeUndefined();
   });
 });
 
@@ -1387,8 +1388,9 @@ describe("SubscriptionMutationService.upgrade", () => {
     });
   });
 
-  it("#2470: a free (override 0) row's upgrade keeps snapshot 0, quotes 0 with the note, books Δ0", async () => {
+  it("W-3058: a free (override 0) row's own upgrade pays the new plan's list price and books all of it", async () => {
     const { svc, tx, events } = make({
+      tenantStatus: "ACTIVE",
       sub: {
         planKey: "STARTER",
         cycle: "MONTHLY",
@@ -1399,15 +1401,14 @@ describe("SubscriptionMutationService.upgrade", () => {
       },
     });
     const res: any = await svc.upgrade("t1", "BUSINESS", "admin");
-    expect(res).toMatchObject({
-      proratedNow: 0,
-      note: "custom fee unchanged — adjust it in Pricing",
-    });
+    expect(res.proratedNow).toBeGreaterThan(0);
+    expect(res.note).toBeUndefined();
     expect(tx.tenantSubscription.updateMany.mock.calls[0][0].data).toMatchObject({
       planKey: "BUSINESS",
-      basePriceSnapshot: 0,
+      basePriceSnapshot: 349,
+      priceOverridePlanKey: "STARTER",
     });
-    expect(deltaOf(events, BILLING_EVENTS.PLAN_CHANGED)).toBe(0);
+    expect(deltaOf(events, BILLING_EVENTS.PLAN_CHANGED)).toBe(349);
   });
 
   // #2460 / SA-464 (2): the ledger nets against what the MRR snapshot actually counted — the stored
@@ -1446,8 +1447,9 @@ describe("SubscriptionMutationService.upgrade", () => {
     expect(deltaOf(events, BILLING_EVENTS.PLAN_CHANGED)).toBe(290);
   });
 
-  it("#2223 / SA-444a: an override row upgrades the PLAN but not the price — quote 0 with the note, snapshot = the fee, delta 0", async () => {
+  it("W-3058: a paying override row's own upgrade pays the new plan's list price; the fee is kept for the plan it left", async () => {
     const { svc, tx, events } = make({
+      tenantStatus: "ACTIVE",
       sub: {
         planKey: "STARTER",
         cycle: "MONTHLY",
@@ -1458,17 +1460,19 @@ describe("SubscriptionMutationService.upgrade", () => {
       },
     });
     const res: any = await svc.upgrade("t1", "BUSINESS", "admin");
-    expect(res).toMatchObject({
-      proratedNow: 0,
-      note: "custom fee unchanged — adjust it in Pricing",
-    });
+    expect(res.proratedNow).toBeGreaterThan(0);
+    expect(res.note).toBeUndefined();
     const data = tx.tenantSubscription.updateMany.mock.calls[0][0].data;
-    expect(data).toMatchObject({ planKey: "BUSINESS", basePriceSnapshot: 80 });
+    expect(data).toMatchObject({
+      planKey: "BUSINESS",
+      basePriceSnapshot: 349,
+      priceOverridePlanKey: "STARTER",
+    });
     expect(data).not.toHaveProperty("priceOverrideMonthly");
-    expect(deltaOf(events, BILLING_EVENTS.PLAN_CHANGED)).toBe(0);
+    expect(deltaOf(events, BILLING_EVENTS.PLAN_CHANGED)).toBe(269); // 349 − 80
   });
 
-  it("#2223 / SA-444a: the preview quotes an override row 0 and says why", async () => {
+  it("W-3058: the preview quotes an override row the step from its fee to the list price", async () => {
     const { svc } = make({
       tenantStatus: "ACTIVE",
       sub: {
@@ -1480,8 +1484,10 @@ describe("SubscriptionMutationService.upgrade", () => {
       },
     });
     const preview: any = await svc.planChangePreview("t1", "BUSINESS", "MONTHLY");
-    expect(preview).toMatchObject({ action: "UPGRADE", proratedNow: 0 });
-    expect(preview.warning).toContain("custom fee unchanged — adjust it in Pricing");
+    // 349 − 80 = 269 a month, for the 25 of 30 days left
+    expect(preview).toMatchObject({ action: "UPGRADE", ownPrice: null });
+    expect(preview.proratedNow).toBeCloseTo(224.17, 1);
+    expect(preview.warning).toBeUndefined();
   });
 
   it("applies instantly (optimistic guard) with MRR delta = new − old", async () => {
@@ -1664,6 +1670,7 @@ describe("SubscriptionMutationService.upgrade", () => {
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn().mockRejectedValue(new Error("email down")),
       notifyDowngradeScheduled: jest.fn(),
+      freeMoveMails: jest.fn(),
     };
     const { svc } = make({
       sub: { planKey: "STARTER", cycle: "MONTHLY", periodStart: null, periodEnd: null },
@@ -1794,6 +1801,7 @@ describe("SubscriptionMutationService downgrade / add-ons", () => {
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn(),
       notifyDowngradeScheduled: jest.fn().mockRejectedValue(new Error("email down")),
+      freeMoveMails: jest.fn(),
     };
     const { svc, tx } = make({
       sub: { planKey: "BUSINESS", cycle: "MONTHLY", periodEnd },
@@ -2059,6 +2067,7 @@ describe("SubscriptionMutationService.enableAddon — F1 tenant-path concurrency
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
       notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+      freeMoveMails: jest.fn(),
     } as any;
     const svc = new SubscriptionMutationService(
       prisma,
