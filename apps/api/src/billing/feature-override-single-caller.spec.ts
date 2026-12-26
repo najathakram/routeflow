@@ -47,7 +47,7 @@ const CONTROLLER_FILE = path.resolve(
  * write, and every write goes through this service with the transaction client. Adding a path here needs a reason.
  */
 const REVIEWED_SECOND_WRITERS: Readonly<Record<string, string>> = {
-  "src/platform-admin/feature-change.service.ts":
+  "src/platform-admin/feature-change.override.ts":
     "WP11 change set: validated whole first, one transaction, writes through FeatureOverrideService with tx",
 };
 
@@ -112,7 +112,7 @@ describe("B524 — FeatureOverrideService.create has exactly one call site", () 
       expect(callsCreateOnAnInjectedInstance(fs.readFileSync(full, "utf8"))).toBe(true);
     }
     expect(Object.keys(REVIEWED_SECOND_WRITERS)).toEqual([
-      "src/platform-admin/feature-change.service.ts",
+      "src/platform-admin/feature-change.override.ts",
     ]);
   });
 

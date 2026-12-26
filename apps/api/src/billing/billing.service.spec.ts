@@ -2725,7 +2725,7 @@ describe("BillingService.syncStripeSubscriptionPrice", () => {
 
     it("a proposed override prices the push (checkoutPriceData gets it); no proposal leaves the call as before", async () => {
       arrange();
-      const proposed = { monthly: 150, annual: null };
+      const proposed = { monthly: 150, annual: null, planKey: null };
       await service.syncStripeSubscriptionPrice("t1", { proposed });
       expect(pricing.checkoutPriceData).toHaveBeenLastCalledWith("t1", "month", proposed);
       await service.syncStripeSubscriptionPrice("t1");

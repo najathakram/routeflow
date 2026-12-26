@@ -164,6 +164,32 @@ beforeEach(() => {
 });
 
 describe("I-214 RF-INV-01: last prices on the New sale form", () => {
+  it("W-3138: Use this price asks for the other flavor too", async () => {
+    const flavor = (id: string, name: string) => ({
+      id,
+      name,
+      parentProductId: "fam",
+      parent: { id: "fam", name: "Soda" },
+      unit: "Box",
+      unitsPerBox: 12,
+      pricePerUnit: "20",
+    });
+    mockSearchProducts = [flavor("prod-1", "Lime"), flavor("prod-2", "Mango")];
+    mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
+    mockHistoryRows = [historyRow(18.75)];
+    const user = await openForm(NEW_SALE, "Beta Co");
+    for (const [i, name] of ["Lime", "Mango"].entries()) {
+      if (i) await user.click(screen.getByRole("button", { name: /add line item/i }));
+      const input = screen.getAllByPlaceholderText("Description / product…")[i];
+      await user.click(input);
+      await user.type(input, name);
+      await user.click(await screen.findByRole("button", { name: new RegExp(`Soda - ${name}`) }));
+    }
+    await user.click(await screen.findByRole("button", { name: chipRe("18.75") }));
+    await user.click(await screen.findByRole("button", { name: /^Use/ }));
+    expect(await screen.findByRole("button", { name: "Make it $18.75 too" })).toBeInTheDocument();
+  });
+
   it("T1: a New sale line with a customer and a product shows ONE price chip beside Rate, once history is known", async () => {
     mockSummary.mockImplementation(async () => ({ data: sale("prod-1", 18.75) }));
     const user = await openForm(NEW_SALE);
