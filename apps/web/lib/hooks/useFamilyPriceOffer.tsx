@@ -28,6 +28,8 @@ export type FamilyLine<T> = FamilyPriceLine & {
 };
 /** `of` = the product and size a price was typed on; another one means nobody typed this price. */
 type Anchor = { key: string; before: number | null; of?: string };
+/** The last tap, for its Undo. */
+type Done<T> = { anchor: Anchor; target: number; byLine: boolean; lines: FamilyLine<T>[] };
 /** A second tap of a double tap is neither an Undo nor a new offer. */
 const TAP_GUARD_MS = 600;
 
@@ -133,12 +135,7 @@ export function useFamilyPriceOffer<T>({
 }) {
   const [anchor, setAnchor] = React.useState<Anchor | null>(null);
   const [editing, setEditing] = React.useState(false);
-  const [done, setDone] = React.useState<{
-    anchor: Anchor;
-    target: number;
-    byLine: boolean;
-    lines: FamilyLine<T>[];
-  } | null>(null);
+  const [done, setDone] = React.useState<Done<T> | null>(null);
   const [changed, setChanged] = React.useState(false);
   // Keys the offer (seq + 1) and its Undo (seq), so a tap and an Undo keep the element with the cursor.
   const [seq, setSeq] = React.useState(0);
@@ -284,7 +281,7 @@ export function useFamilyPriceOffer<T>({
     );
   }
 
-  function undoAt({ target, byLine, lines: moved }: NonNullable<typeof done>) {
+  function undoAt({ target, byLine, lines: moved }: Done<T>) {
     const family = moved[0].familyName;
     const was = [...back.values()].map((l) => l.price);
     const same = was.every((p) => p === was[0]);
