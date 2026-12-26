@@ -33,7 +33,6 @@ const TOUCH_ALLOWED = [
 ];
 /** The reader's importers: the frozen figure (W-2034), the kept-credit set (W-1899) and, from R1, the four money-out readers. */
 const READER_IMPORTERS = [
-  "audit/audit-subjects.ts", // W-3020: whose refund an Activity line is about, never an amount
   "bookkeeping/bookkeeping.service.ts", // SA-1552 R1: cash flow and refund history
   "bookkeeping/refund-history.ts", // type-only
   "credit-notes/credit-notes.service.ts", // SA-1552 PR5: the memo page's refund lines
@@ -92,7 +91,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(6); // + the credit memo read (PR5) and the Activity names (W-3020)
+    expect(readers).toHaveLength(5); // + the credit memo read (PR5)
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);

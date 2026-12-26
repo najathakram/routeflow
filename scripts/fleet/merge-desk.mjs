@@ -722,7 +722,9 @@ export async function run(argv, deps = {}) {
     try {
       opsNote(text.slice(0, 900));
     } catch (e) {
-      log.log(`desk: ops note failed: ${opsNoteReason(e)}`);
+      // rf exit 3: saved here and not sent yet
+      if (e?.status === 3) log.log("desk: ops note saved on this machine, not sent yet");
+      else log.log(`desk: ops note failed: ${opsNoteReason(e)}`);
     }
   };
   const alert = (n, sha, text) => {
