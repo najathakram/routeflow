@@ -64,6 +64,8 @@ model TenantSubscription {
   // Per-tenant custom fee overrides; null = fall back to the catalog (PlanDefinition).
   priceOverrideMonthly  Decimal?     @db.Decimal(10, 2)
   priceOverrideAnnual   Decimal?     @db.Decimal(10, 2)
+  // W-3058: the only plan the custom fee counts on; null = whatever plan the business is on.
+  priceOverridePlanKey  String?
   billingInterval       String? // "month" | "year", stamped at checkout completion
   // Dunning + catch-up + coupon seams (sitting 3, SA-741r2). Schema only: nothing reads or writes them yet.
   pastDueSince          DateTime?

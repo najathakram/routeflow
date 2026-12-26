@@ -23,6 +23,11 @@ jest.mock("../../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { Test } from "@nestjs/testing";
+import { AuditService } from "../../audit/audit.service";
+import { EntitlementsService } from "../../billing/entitlements.service";
+import { PrismaService } from "../../prisma/prisma.service";
+import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { randomUUID } from "crypto";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -33,7 +38,7 @@ import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
 import { creditByLineOf } from "../invoice-edit-policy";
 import { readInvoiceRevisions } from "../invoice-revisions";
-import { SYSTEM_RECORDER } from "../payment-row-writer";
+import { recorderOf, SYSTEM_RECORDER } from "../payment-row-writer";
 import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { Logger } from "@nestjs/common";
@@ -1493,7 +1498,6 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   it.each([
     ["discount", { discount: 5 }],
     ["shipping", { shippingFee: 5 }],
-    ["invoice date", { issueDate: "2026-02-02" }],
     ["tracking number", { shippingTrackingNumber: "1Z-ACME" }],
   ])(
     "guard: a changed %s is still a 400, alone and with a line, notes included",
@@ -1890,8 +1894,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ],
     [
       "three",
-      { discount: 5, shippingFee: 5, issueDate: "2026-02-02" },
-      "The discount, shipping, and invoice date can't change on a sent sale. Put them back, then save your other changes.",
+      { discount: 5, shippingFee: 5, depositPercent: 50 },
+      "The discount, shipping, and deposit can't change on a sent sale. Put them back, then save your other changes.",
     ],
     [
       "the tracking",
@@ -2637,4 +2641,334 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     },
     90_000,
   );
+
+  // --- W-3148: the invoice date of a sent sale --------------------------------------------------------------------------
+
+  describe("W-3148: the invoice date changes on a sent sale", () => {
+    const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
+    const dated = async (
+      s: Seeded,
+      issue: string,
+      due: string | null,
+      paymentTermsLabel: string | null = null,
+    ) => {
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: {
+          issueDate: new Date(issue.length > 10 ? issue : `${issue}T00:00:00Z`),
+          dueDate: due ? new Date(`${due}T00:00:00Z`) : null,
+          paymentTermsLabel,
+        },
+      });
+    };
+    const read = async (id: string) => {
+      const i = await invoiceOf(id);
+      return { issue: day(i.issueDate), due: day(i.dueDate), status: i.status };
+    };
+    const save = async (s: Seeded, dto: Record<string, unknown>) =>
+      patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+
+    it("the due date follows the term, the status follows the due date, and back again; the preview agrees; no money or stock moves", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-20", "2099-12-27", "Net 7");
+      const money = await moneyOf(s.invoice.id);
+      const seen = await preview(s, { items: await linesOf(s), issueDate: "2020-12-10" });
+      expect(seen).toMatchObject({
+        statusAfter: "OVERDUE",
+        totalAfter: 50,
+      });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-20" });
+      await save(s, { issueDate: "2020-12-10" });
+      expect(await read(s.invoice.id)).toEqual({
+        issue: "2020-12-10",
+        due: "2020-12-17",
+        status: "OVERDUE",
+      });
+      await save(s, { issueDate: "2099-12-20" });
+      expect(await read(s.invoice.id)).toEqual({
+        issue: "2099-12-20",
+        due: "2099-12-27",
+        status: "SENT",
+      });
+      expect(await moneyOf(s.invoice.id)).toEqual({ ...money, status: "SENT" });
+      expect(await newRows(s)).toEqual([]);
+      expect(await revisedRows(s)).toHaveLength(2);
+    }, 90_000);
+
+    it("a due date typed by hand stays; one sent in the same save wins; no terms and no due date: the date alone", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-31", "Net 15");
+      await save(s, { issueDate: "2099-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-05", due: "2099-12-31" });
+      await save(s, { issueDate: "2099-12-06", dueDate: "2099-12-09" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-06", due: "2099-12-09" });
+      await dated(s, "2099-12-10", null);
+      await save(s, { issueDate: "2099-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-05", due: null });
+    }, 90_000);
+
+    it("part paid and paid: payments, balance and paid date untouched", async () => {
+      for (const paid of [30, 50]) {
+        const s = await seed({ shipped: false, paid });
+        await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+        if (paid === 50)
+          await h.prisma.invoice.update({
+            where: { id: s.invoice.id },
+            data: { status: "PAID", paidAt: new Date("2026-01-02T00:00:00Z") },
+          });
+        const before = await invoiceOf(s.invoice.id);
+        await save(s, { issueDate: "2099-12-05" });
+        const after = await invoiceOf(s.invoice.id);
+        expect(day(after.dueDate)).toBe("2099-12-20");
+        expect([after.status, after.paidAt, Number(after.total)]).toEqual([
+          before.status,
+          before.paidAt,
+          Number(before.total),
+        ]);
+        expect(await h.prisma.invoicePayment.count({ where: { invoiceId: s.invoice.id } })).toBe(1);
+      }
+    }, 90_000);
+
+    it("with a line cut in one save: one revised row, the date on it, the preview's status is the saved one", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      const dto = {
+        items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+        issueDate: "2020-12-05",
+      };
+      expect(await preview(s, dto)).toMatchObject({ statusAfter: "OVERDUE", totalAfter: 40 });
+      await save(s, dto);
+      expect(await read(s.invoice.id)).toEqual({
+        issue: "2020-12-05",
+        due: "2020-12-20",
+        status: "OVERDUE",
+      });
+      const rows = await revisedRows(s);
+      expect(rows).toHaveLength(1);
+      expect(JSON.stringify(rows[0].meta)).toContain("2020-12-05");
+    }, 90_000);
+
+    it("the same day again writes nothing, also where the row stores a time of day", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2026-12-10T22:41:07Z", "2099-12-25");
+      const token = await tokenOf(s.invoice.id);
+      await patch(s, { issueDate: "2026-12-10", expectedUpdatedAt: token });
+      expect(await tokenOf(s.invoice.id)).toBe(token);
+      expect(await revisedRows(s)).toEqual([]);
+    }, 90_000);
+
+    it("two invoices of one sale: only the open one moves; an operator who may not edit is refused as before", async () => {
+      const s = await seed({ siblings: true });
+      const other = await read(s.sibling!.id);
+      await save(s, { issueDate: "2020-12-05" });
+      expect(await read(s.sibling!.id)).toEqual(other);
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2020-12-05" });
+      await expect(
+        patch(
+          s,
+          { issueDate: "2020-12-04", expectedUpdatedAt: await tokenOf(s.invoice.id) },
+          "OPERATOR",
+        ),
+      ).rejects.toMatchObject({ status: expect.any(Number) });
+    }, 90_000);
+
+    it("regulated goods move within their month only, also when it is filed; then notes and a payment go through", async () => {
+      const s = await seed({ shipped: false, filedA: "late" });
+      await dated(s, "2026-09-10", "2099-12-25");
+      await s.lockFiling();
+      const ledger = () =>
+        h.prisma.regulatedSalesLedger.findMany({
+          where: { tenantId: s.tenantId },
+          orderBy: { id: "asc" },
+        });
+      const rows = await ledger();
+      await expect(save(s, { issueDate: "2026-08-28" })).rejects.toMatchObject({
+        response: {
+          code: "INVOICE_SALE_DETAIL_REFUSED",
+          message:
+            "This sale has regulated goods already counted in September 2026. The invoice date can move within that month.",
+        },
+      });
+      await expect(
+        preview(s, { items: await linesOf(s), issueDate: "2026-08-28" }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-09-10" });
+      expect(await revisedRows(s)).toEqual([]);
+      await save(s, { issueDate: "2026-09-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-09-05" });
+      expect(await ledger()).toEqual(rows);
+      await save(s, { notes: "second plain save" });
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.recordPayment(s.invoice.id, { amount: 10, method: "CASH" } as any, {
+          by: recorderOf(s.principal("TENANT_ADMIN"), "STAFF"),
+        }),
+      );
+    }, 90_000);
+
+    it("after a moved date: a second save, a line change, a return, a payment and a void go through", async () => {
+      const s = await seed();
+      await save(s, { issueDate: "2020-03-05" });
+      await save(s, { notes: "second plain save" });
+      await save(s, { items: await linesOf(s, { [s.pA.id]: { unitPrice: 6 } }) });
+      await memoWithGoodsBack(s, s.pA.id, 1);
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.recordPayment(s.invoice.id, { amount: 10, method: "CASH" } as any, {
+          by: recorderOf(s.principal("TENANT_ADMIN"), "STAFF"),
+        }),
+      );
+      const t = await seed({ shipped: false });
+      await save(t, { issueDate: "2020-03-05" });
+      await h.tenantCtx.run(t.tenantId, () =>
+        h.invoicesService.voidInvoice(t.invoice.id, t.principal("TENANT_ADMIN") as any),
+      );
+      expect((await invoiceOf(t.invoice.id)).status).toBe("VOID");
+    }, 90_000);
+
+    it("a sent due date wins over the follow; a new term counts from the new date", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      await save(s, { issueDate: "2099-12-05", dueDate: "2099-12-09" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-05", due: "2099-12-09" });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      await save(s, { issueDate: "2099-12-01", paymentTermsLabel: "Net 30" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-01", due: "2099-12-31" });
+    }, 90_000);
+
+    it("the deposit due day follows when it is the invoice date, and stays when typed", async () => {
+      const s = await seed({ shipped: false });
+      const deposit = async (on: string) => {
+        await dated(s, "2099-12-10", null);
+        await h.prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { depositPercent: 50, depositDueDate: new Date(`${on}T00:00:00Z`) },
+        });
+        await save(s, { issueDate: "2099-12-05" });
+        return day((await invoiceOf(s.invoice.id)).depositDueDate);
+      };
+      expect(await deposit("2099-12-10")).toBe("2099-12-05");
+      expect(await deposit("2099-12-12")).toBe("2099-12-12");
+    }, 90_000);
+
+    it("history: a followed due date is no terms change, also when the page sends it", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      const termRows = () =>
+        h.prisma.auditLog.count({
+          where: { tenantId: s.tenantId, action: "invoice.terms-changed" },
+        });
+      await save(s, { issueDate: "2099-12-05", dueDate: "2099-12-20" });
+      await save(s, { issueDate: "2099-12-04" });
+      expect(await termRows()).toBe(0);
+      await save(s, { dueDate: "2099-12-30" });
+      expect(await termRows()).toBe(1);
+    }, 90_000);
+
+    it("regulated goods booked in a later month than the invoice: that month saves and is the one named", async () => {
+      const s = await seed({ shipped: false, filedA: "late" });
+      await dated(s, "2026-09-10", "2099-12-25");
+      await h.prisma.regulatedSalesLedger.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { periodBucket: "2026-12", soldAt: new Date("2026-12-02T00:00:00Z") },
+      });
+      await expect(save(s, { issueDate: "2026-10-05" })).rejects.toMatchObject({
+        response: {
+          message:
+            "This sale has regulated goods already counted in December 2026. The invoice date can move within that month.",
+        },
+      });
+      await save(s, { issueDate: "2026-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-12-05" });
+    }, 90_000);
+
+    it("regulated rows in two months: a re-priced sale stays in its invoice's month", async () => {
+      const s = await seed({ shipped: false, filedA: "late" });
+      await dated(s, "2026-09-10", "2099-12-25");
+      const [row] = await h.prisma.regulatedSalesLedger.findMany({
+        where: { invoiceId: s.invoice.id },
+      });
+      const { id: _id, ...copy } = row;
+      await h.prisma.regulatedSalesLedger.create({
+        data: { ...copy, periodBucket: "2026-12", soldAt: new Date("2026-12-02T00:00:00Z") } as any,
+      });
+      // 10 pieces dated Sep 10, re-priced in December: the monthly tobacco report counts by invoice date.
+      await expect(save(s, { issueDate: "2026-12-05" })).rejects.toMatchObject({
+        response: {
+          message:
+            "This sale has regulated goods already counted in September 2026 and December 2026. The invoice date can move within September 2026.",
+        },
+      });
+      await save(s, { issueDate: "2026-09-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-09-05" });
+    }, 90_000);
+
+    it("a regulated row on the sale's other invoice does not hold this one", async () => {
+      const s = await seed({ siblings: true, filedA: "late" });
+      await h.prisma.regulatedSalesLedger.updateMany({
+        where: { tenantId: s.tenantId },
+        data: { invoiceId: s.sibling!.id },
+      });
+      await save(s, { issueDate: "2020-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2020-12-05" });
+    }, 90_000);
+
+    it("commission follows the new day of the sale right after the save", async () => {
+      const engine = (
+        await Test.createTestingModule({
+          providers: [
+            CommissionEngineService,
+            { provide: PrismaService, useValue: h.prisma },
+            { provide: EntitlementsService, useValue: { hasFlag: async () => true } },
+            { provide: AuditService, useValue: { log: async () => undefined } },
+          ],
+        }).compile()
+      ).get(CommissionEngineService);
+      const s = await seed({ shipped: false, paid: 50 });
+      const { tenantId } = s;
+      await dated(s, "2026-12-10", null);
+      const agent = async (name: string, ratePct: number, from: string, to: string | null) => {
+        const a = await h.prisma.salesAgent.create({ data: { name, status: "ACTIVE", tenantId } });
+        await h.prisma.salesAgentRate.create({
+          data: { tenantId, agentId: a.id, ratePct, effectiveFrom: new Date("2020-01-01") },
+        });
+        await h.prisma.agentAssignment.create({
+          data: {
+            tenantId,
+            customerId: (await invoiceOf(s.invoice.id)).customerId,
+            agentId: a.id,
+            effectiveFrom: new Date(from),
+            effectiveTo: to ? new Date(to) : null,
+          },
+        });
+        return a.id;
+      };
+      const before = await agent("Old agent", 10, "2020-01-01", "2026-12-01");
+      const after = await agent("New agent", 4, "2026-12-01", null);
+      const owed = async () =>
+        (await h.prisma.commissionAccrual.findMany({ where: { invoiceId: s.invoice.id } })).map(
+          (r) => [r.agentId, Number(r.payableAmount)],
+        );
+      const mocked = h.orders.commissionEngine;
+      h.orders.commissionEngine = engine;
+      try {
+        await h.tenantCtx.run(tenantId, () => engine.syncInvoiceCommission(s.invoice.id));
+        expect(await owed()).toEqual([[after, 2]]);
+        await save(s, { issueDate: "2026-11-28" });
+        expect(await owed()).toEqual([[before, 5]]);
+      } finally {
+        h.orders.commissionEngine = mocked;
+        for (const model of [
+          "commissionAdjustment",
+          "commissionAccrual",
+          "agentAssignment",
+          "salesAgentRate",
+          "salesAgent",
+        ] as const)
+          await (h.prisma as any)[model].deleteMany(
+            model === "commissionAdjustment"
+              ? { where: { accrual: { tenantId } } }
+              : { where: { tenantId } },
+          );
+      }
+    }, 90_000);
+  });
 });

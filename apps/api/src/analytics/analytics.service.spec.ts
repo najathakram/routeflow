@@ -450,9 +450,31 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       // Display fields stay "most recent activity ever", not range-clipped.
       expect(res[0].lastMovement).toEqual(new Date("2026-06-20"));
       // The movement query is bounded to the same window.
-      const { effectiveAt } = prisma.stockMovement.findMany.mock.calls[0][0].where;
-      expect(effectiveAt.gte).toEqual(new Date("2026-05-01"));
-      expect(effectiveAt.lte.toISOString()).toContain("2026-05-31T23:59:59");
+      const { OR } = prisma.stockMovement.findMany.mock.calls[0][0].where;
+      expect(OR[0].effectiveAt).toMatchObject({
+        gte: new Date("2026-05-01"),
+        lt: new Date("2026-06-01"),
+      });
+    });
+
+    it("W-3064: a picked range is the business's days, a typed day stays that day", async () => {
+      prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: "America/Chicago" });
+      prisma.product.findMany.mockResolvedValue([{ id: "p1", name: "P1", currentStock: D(3) }]);
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.stockMovement.findMany.mockResolvedValue([]);
+
+      await service.getDeadStock(30, "2026-05-01", "2026-05-31");
+
+      expect(prisma.stockMovement.findMany.mock.calls[0][0].where.OR).toEqual([
+        {
+          effectiveAt: {
+            gte: new Date("2026-05-01T05:00:00Z"),
+            lt: new Date("2026-06-01T05:00:00Z"),
+            not: new Date("2026-06-01T00:00:00Z"), // typed June 1
+          },
+        },
+        { effectiveAt: { equals: new Date("2026-05-01"), lt: new Date("2026-06-01") } }, // typed May 1
+      ]);
     });
   });
 

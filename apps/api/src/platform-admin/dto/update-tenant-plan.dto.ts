@@ -1,6 +1,6 @@
-import { IsIn, IsString, MaxLength, MinLength } from "class-validator";
+import { IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
 import { Transform } from "class-transformer";
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { TenantPlan } from "@prisma/client";
 import { SELECTABLE_TENANT_PLANS } from "../../billing/plan-catalog.constants";
 
@@ -26,4 +26,10 @@ export class UpdateTenantPlanDto {
   @MinLength(PLAN_MOVE_REASON_MIN)
   @MaxLength(PLAN_MOVE_REASON_MAX)
   reason: string;
+
+  /** W-3090: a bulk move sets it once a save answered `cardUnread`, so the rest does not wait for Stripe too. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  skipCardRead?: boolean;
 }

@@ -13,7 +13,8 @@
 // index.lock (lib/store-lock.mjs) and notes it in <opsHome>/store-lock.txt for ops-health.
 //
 // "Ours" = the pid recorded in <opsHome>/writer-pid.json whose command line is still our
-// server.mjs --views (pid reuse is never killed). One line out; exit 0 = ok, 1 = red.
+// server.mjs --views, or the live writer holding <opsHome>/views-writer.json whose command line is
+// this tree's server.mjs --views (pid reuse is never killed). One line out; exit 0 = ok, 1 = red.
 // usage: ops-writer.mjs --machine <ops machine id> [--url http://127.0.0.1:4317] [--max-age-sec 180]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync } from "node:fs";
@@ -35,6 +36,19 @@ export function healthProblem(health, now, maxAgeMs) {
     .filter(([, ok]) => ok !== true)
     .map(([k]) => k);
   return down.length ? `source down: ${down.join(", ")}` : null;
+}
+
+/** A writer started on a non-default --port is another instance, never ours to kill when :port fails. */
+function onPort(cmd, port) {
+  const own = /--port[= ](\d+)/.exec(cmd);
+  return !own || own[1] === String(port);
+}
+
+/** Is `cmd` a `--views` writer of exactly this server.mjs file (any slash style or letter case)? */
+function runsServer(cmd, server, port) {
+  if (!onPort(cmd, port)) return false;
+  const plain = (s) => String(s).replace(/\\/g, "/").toLowerCase();
+  return Boolean(server) && plain(cmd).includes(plain(server)) && /--views/.test(cmd);
 }
 
 /** Pure: { action: "none" | "start" | "restart", ok, line }. */
@@ -65,9 +79,17 @@ export async function superviseOnce({ writerMachine, maxAgeMs, retryMs = 15_000 
       line: `not the writer machine (${deps.machine}; writer is ${writerMachine})`,
     };
   const now = deps.now();
-  const record = deps.readRecord();
+  let record = deps.readRecord();
   const cmd = record?.pid ? deps.commandLine(record.pid) : null;
-  const ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
+  let ours = Boolean(cmd && /ops-monitor[\\/]server\.mjs/.test(cmd) && /--views/.test(cmd));
+  // Started by hand (or the record is stale): the writer holding the seat is ours too when it runs
+  // this very server.mjs, so new code reaches it. The commit it serves stands for the recorded one.
+  const seat = ours ? null : deps.readSeat?.();
+  const seated = seat?.pid ? deps.commandLine(seat.pid) : null;
+  if (seated && runsServer(seated, deps.server, deps.port ?? 4317)) {
+    record = { pid: seat.pid, sha: await deps.servingSha() };
+    ours = true;
+  }
   const changed = ours && record.sha ? deps.codeChanged(record.sha, deps.head) : null;
   const lockLine = deps.clearStoreLock ? deps.clearStoreLock() : null;
   const tell = (r) => {
@@ -204,17 +226,13 @@ function listWriters(port) {
   return r.status === 0 ? parseWriters(r.stdout || "", port, process.pid) : [];
 }
 
-/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid. A writer started on a
- * non-default --port is another instance, never ours to kill when :port fails. */
+/** Pure: the `--views` writers in a process listing (pid|args or pid args per line), minus selfPid and any on another port. */
 export function parseWriters(stdout, port, selfPid) {
   return stdout
     .split(String.fromCharCode(10))
     .map((l) => /^\s*(\d+)[|\s]\s*(.*)$/.exec(l))
     .filter((m) => m && /ops-monitor[\\/]server\.mjs/.test(m[2]) && /--views/.test(m[2]))
-    .filter((m) => {
-      const own = /--port[= ](\d+)/.exec(m[2]);
-      return !own || own[1] === String(port);
-    })
+    .filter((m) => onPort(m[2], port))
     .map((m) => ({ pid: Number(m[1]), cmd: m[2].trim() }))
     .filter((w) => w.pid !== selfPid);
 }
@@ -240,23 +258,37 @@ export async function main(argv = process.argv.slice(2)) {
   const url = o.url ?? "http://127.0.0.1:4317";
   const home = opsHome();
   const recordFile = join(home, "writer-pid.json");
+  const server = join(REPO_ROOT, "tools", "ops-monitor", "server.mjs");
+  const readJson = (file) => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const port = new URL(url).port || "4317";
   const deps = {
+    server,
+    port,
+    readSeat: () => readJson(join(home, "views-writer.json")),
+    servingSha: async () => {
+      try {
+        const r = await fetch(`${url}/api/snapshot`, { signal: AbortSignal.timeout(8000) });
+        return r.ok ? ((await r.json()).serving?.commit ?? null) : null;
+      } catch {
+        return null;
+      }
+    },
     now: () => Date.now(),
     machine: machineId(loadConfig()),
     head: gitOut(["rev-parse", "HEAD"]),
     health: () => fetchHealth(url),
     snapshot: () => fetchOk(`${url}/api/snapshot`, 8000),
-    findWriters: () => listWriters(new URL(url).port || "4317"),
+    findWriters: () => listWriters(port),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     clearStoreLock: () =>
       clearStaleStoreLock({ dir: specsDir(), note: join(home, "store-lock.txt") }),
-    readRecord: () => {
-      try {
-        return JSON.parse(readFileSync(recordFile, "utf8"));
-      } catch {
-        return null;
-      }
-    },
+    readRecord: () => readJson(recordFile),
     writeRecord: (r) => {
       mkdirSync(home, { recursive: true });
       writeFileSync(`${recordFile}.tmp`, `${JSON.stringify({ ...r, tree: REPO_ROOT }, null, 2)}\n`);
@@ -292,7 +324,7 @@ export async function main(argv = process.argv.slice(2)) {
     },
     start: () =>
       startServer({
-        server: join(REPO_ROOT, "tools", "ops-monitor", "server.mjs"),
+        server,
         cwd: REPO_ROOT,
         log: join(home, "writer.log"),
       }),

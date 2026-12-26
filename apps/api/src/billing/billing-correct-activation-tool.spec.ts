@@ -141,6 +141,17 @@ describe("the files exist and the script is safe by construction", () => {
     expect(insert).toBeGreaterThan(refusal);
     expect(src.slice(0, refusal)).toMatch(/FOR UPDATE/); // the lock is taken before the claim is read
   });
+
+  it("W-3061: a later payment stops the dry run and the apply, and is looked for again under the lock before any INSERT", () => {
+    const src = read(SCRIPT);
+    expect(src).toMatch(
+      /const stop = core\.laterPaymentsStop\(\{[^]*?\n {2}if \(stop\) throw refuse\(stop\);/,
+    );
+    expect(src).toContain("read: planner.markers.readCatchupMarkers(rows, true).markers,"); // as the page reads them
+    expect(src.match(/buildReport\(planner, data, args, new Date\(\)\)/g)).toHaveLength(2);
+    const locked = src.slice(src.indexOf("FOR UPDATE"), src.search(/INSERT\s+INTO/));
+    expect(locked).toContain("buildReport(planner, await readTenant(client, args.tenant), args,");
+  });
 });
 
 describe("RED: billing start validation - an anchor 1st at 12:00Z and not before go-live", () => {

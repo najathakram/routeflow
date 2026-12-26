@@ -1030,6 +1030,11 @@ export const API_ERROR_CODES = {
    */
   ACTIVATION_OVERLAPS_PAID_PERIOD: "ACTIVATION_OVERLAPS_PAID_PERIOD",
   /**
+   * 409 from the same endpoint: the payment the tick box replaces is no longer the last one. Body: `seen` and `last`,
+   * each `{ recordedAt, days }` or null. Nothing was written; reload and record again.
+   */
+  ACTIVATION_LAST_PAYMENT_CHANGED: "ACTIVATION_LAST_PAYMENT_CHANGED",
+  /**
    * 403 body `code` when an operator lacks every feature group the endpoint needs; `groups` lists the groups
    * that would have opened it. Nothing was written.
    */

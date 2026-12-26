@@ -1,3 +1,4 @@
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";

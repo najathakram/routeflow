@@ -257,6 +257,12 @@ async function main() {
   deps.machine = config.machineId(config.loadConfig(config.specsDir()), process.env);
   const { text, refresh } = briefFor(payload, process.env, Date.now(), deps);
   if (text) process.stdout.write(`${text}\n`);
+  if (payload.hook_event_name === "SessionStart") {
+    // Short: a blocking git call also holds up the watchdog below.
+    const { behindLine, codeBehind } = await import(lib("code-age.mjs"));
+    const behind = codeBehind(ROOT, { timeoutMs: 500 });
+    if (behind > 0) process.stdout.write(`[ops monitor] ${behindLine(ROOT, behind)}\n`);
+  }
   if (refresh && existsSync(join(config.specsDir(), ".git")))
     startRefresh(config.opsHome(), process.env);
 }

@@ -539,6 +539,7 @@ describe("runStripeFirstPlanChange as a plain caller would use it", () => {
     planKey: "SCALE",
     priceOverrideMonthly: null,
     priceOverrideAnnual: null,
+    priceOverridePlanKey: null,
   };
   const version = { id: "v8", addonSkus: [] };
   const GROWTH = { planKey: "GROWTH", name: "Growth", monthlyPrice: 249, annualPrice: null };
@@ -693,7 +694,13 @@ describe("needsReconcile — SA-733r3 N4 (armed BEFORE the Stripe write, cleared
     const flowArgs = () =>
       planChangeArgs({
         tenantId: "t1",
-        sub: { stripeSubId: "sub_1", planKey: "SCALE", priceOverrideMonthly: null },
+        sub: {
+          stripeSubId: "sub_1",
+          planKey: "SCALE",
+          priceOverrideMonthly: null,
+          priceOverrideAnnual: null,
+          priceOverridePlanKey: null,
+        },
         version: { id: "v8", addonSkus: [] },
         def: { planKey: "GROWTH", name: "Growth", monthlyPrice: 249, annualPrice: 2490 },
         proration: "none",
@@ -789,7 +796,12 @@ describe("a non-finite price is refused with its own code, not 'set a custom fee
   const flowArgs = (def: Record<string, unknown>, override: unknown = null) =>
     planChangeArgs({
       tenantId: "t1",
-      sub: { stripeSubId: "sub_1", priceOverrideMonthly: override },
+      sub: {
+        stripeSubId: "sub_1",
+        priceOverrideMonthly: override,
+        priceOverrideAnnual: null,
+        priceOverridePlanKey: null,
+      },
       version: { id: "v8", addonSkus: [] },
       def: { planKey: "GROWTH", name: "Growth", ...def },
       proration: "none",

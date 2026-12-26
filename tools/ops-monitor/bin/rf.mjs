@@ -31,7 +31,8 @@ import {
   ROLES,
   needsBusinessStory,
 } from "../lib/schema.mjs";
-import { bugFilingTree } from "../lib/bug-tree.mjs";
+import { bugFilingTree, sameTree } from "../lib/bug-tree.mjs";
+import { behindLine, codeBehind } from "../lib/code-age.mjs";
 import { newEventId } from "../lib/ids.mjs";
 import {
   actorFor as identityActor,
@@ -73,10 +74,12 @@ import {
   appendEvents,
   ensureClone,
   exec,
+  fetchSpecs,
   loadBugIds,
   readAllEvents,
   RegistryUnavailable,
   syncSpecs,
+  trackedEventFiles,
   tryWithSpecsLock,
   withSpecsLock,
 } from "../lib/store.mjs";
@@ -183,24 +186,37 @@ const NULLABLE = [
 ];
 const CLEAR_WORDS = new Set(["none", "null", "-", ""]);
 
+// Below the 120 s a caller's tool allows, so a write that gives up is heard, not killed.
+const GIVE_UP_MS = 100_000;
+
 function ctxFor(env) {
-  return { env, dir: specsDir(env), remote: specsRemote(env), home: opsHome(env) };
+  const deadline = Date.now() + Number(env.RF_GIVE_UP_MS || GIVE_UP_MS);
+  return { env, dir: specsDir(env), remote: specsRemote(env), home: opsHome(env), deadline };
 }
 
-async function prepare(ctx, flags, { sync }) {
-  await withSpecsLock(
-    async () => {
-      await ensureClone({ dir: ctx.dir, remote: ctx.remote });
-      if (sync && !flags["no-sync"] && !ctx.env.RF_NO_SYNC) {
-        const generated = registerModeOf(loadConfig(ctx.dir)) === "generated";
-        const r = await syncSpecs(ctx.dir, generated ? { afterCommit: registerHook() } : {});
-        if (!r.ok) process.stderr.write(`warning: sync failed (using local clone): ${r.error}\n`);
-      }
-    },
-    { home: ctx.home },
-  );
+/** `read`: a command that writes nothing; it never queues behind a writer. */
+async function prepare(ctx, flags, { sync, read = false }) {
+  const wanted = sync && !flags["no-sync"] && !ctx.env.RF_NO_SYNC;
+  const cloned = existsSync(join(ctx.dir, ".git"));
+  const work = async () => {
+    await ensureClone({ dir: ctx.dir, remote: ctx.remote });
+    if (!wanted) return;
+    const generated = registerModeOf(loadConfig(ctx.dir)) === "generated";
+    const r = await syncSpecs(ctx.dir, {
+      ...(generated ? { afterCommit: registerHook() } : {}),
+      deadline: read ? undefined : ctx.deadline,
+    });
+    if (!r.ok) process.stderr.write(`warning: sync failed (using local clone): ${r.error}\n`);
+  };
+  if (read && cloned) {
+    if (wanted && !(await tryWithSpecsLock(work, { home: ctx.home })).ran)
+      process.stderr.write("another rf is writing; showing this computer's copy as it is\n");
+  } else if (wanted || !cloned) {
+    await withSpecsLock(work, { home: ctx.home, waitMs: Math.max(0, ctx.deadline - Date.now()) });
+  }
   const config = loadConfig(ctx.dir);
-  return { ...ctx, config, machine: machineId(config, ctx.env) };
+  const expect = read ? await trackedEventFiles(ctx.dir) : undefined;
+  return { ...ctx, config, machine: machineId(config, ctx.env), expect };
 }
 
 function resolveLane(raw, c, { required = false } = {}) {
@@ -267,7 +283,7 @@ function makeEvent(c, kind, item, data, lane) {
 }
 
 function stateOf(c) {
-  return fold(readAllEvents(c.dir));
+  return fold(readAllEvents(c.dir, { expect: c.expect }));
 }
 
 const list = (v) =>
@@ -352,6 +368,7 @@ async function submit(c, flags, events) {
       home: c.home,
       push,
       bugIds,
+      deadline: c.deadline,
       // Generated register mode: the register follows every event batch in a views-only commit.
       afterCommit: registerModeOf(c.config) === "generated" ? registerHook() : undefined,
     });
@@ -362,8 +379,10 @@ async function submit(c, flags, events) {
       else process.stderr.write(`refused: ${e.errors.join("\n         ")}\n`);
       return { code: 1 };
     }
+    if (e.code === "SPECS_BUSY" && flags.savedSome) e.partial = true;
     throw e;
   }
+  flags.savedSome = true;
   if (!flags.quiet) for (const w of res.warnings) process.stderr.write(`warning: ${w}\n`);
   if (res.refused?.length) {
     // Another lane won the claim while our push was rejected; the line never pushed.
@@ -376,10 +395,7 @@ async function submit(c, flags, events) {
     return { code: 1 };
   }
   const code = push && !res.pushed ? 3 : 0;
-  if (code === 3)
-    process.stderr.write(
-      "committed locally but not pushed (offline?); the next rf call will push it\n",
-    );
+  if (code === 3) process.stderr.write("Saved on this machine, not sent yet. Don't repeat it.\n");
   return { code, res };
 }
 
@@ -564,7 +580,7 @@ function fmtItem(it, config) {
 async function cmdNext(flags, env) {
   if (flags.role !== undefined && !ROLES.includes(flags.role))
     throw new UsageError(`--role must be one of ${ROLES.join(", ")}`);
-  const c = await prepare(ctxFor(env), flags, { sync: true });
+  const c = await prepare(ctxFor(env), flags, { sync: true, read: !flags.claim });
   const lane = resolveLane(flags.lane, c, { required: true });
   // A member gets work for their role unless --role says otherwise; a lane session sees every role.
   const role = flags.role ?? currentMember(c.config, c.env)?.role;
@@ -670,7 +686,7 @@ async function cmdItem(positional, flags, env) {
   if (sub === "show") {
     const id = positional[1];
     if (!id) throw new UsageError("rf item show <id>");
-    const c = await prepare(ctxFor(env), flags, { sync: true });
+    const c = await prepare(ctxFor(env), flags, { sync: true, read: true });
     const state = stateOf(c);
     const it = state.items.get(id);
     if (!it) {
@@ -889,7 +905,7 @@ async function cmdInbox(flags, env) {
 
 /** One inbox read. Returns the exit code, or null when empty and quietWhenEmpty (keep waiting). */
 async function inboxOnce(flags, env, { quietWhenEmpty }) {
-  const c = await prepare(ctxFor(env), flags, { sync: true });
+  const c = await prepare(ctxFor(env), flags, { sync: true, read: true });
   const lane = resolveLane(flags.lane, c);
   const me = meFor(c, lane);
   const state = stateOf(c);
@@ -935,7 +951,7 @@ async function inboxOnce(flags, env, { quietWhenEmpty }) {
 }
 
 async function cmdLs(flags, env) {
-  const c = await prepare(ctxFor(env), flags, { sync: true });
+  const c = await prepare(ctxFor(env), flags, { sync: true, read: true });
   const state = stateOf(c);
   const lane = flags.lane !== undefined ? resolveLane(flags.lane, c) : null;
   const trainItem = flags.train ? state.items.get(flags.train) : null;
@@ -1323,7 +1339,7 @@ async function cmdAudit(flags, env) {
   let audit;
   if (snap) audit = auditFromSnapshot(snap);
   else {
-    const c = await prepare(ctx, flags, { sync: true });
+    const c = await prepare(ctx, flags, { sync: true, read: true });
     audit = auditFromState(stateOf(c));
   }
   process.stdout.write(
@@ -1338,10 +1354,11 @@ async function cmdBrief(flags, env) {
   if (flags.refresh) {
     // Pull the clone for next time; skipped when a lane is writing (the lock is busy).
     try {
+      const fetched = await fetchSpecs(ctx.dir);
       await tryWithSpecsLock(
         async () => {
           await ensureClone({ dir: ctx.dir, remote: ctx.remote });
-          await syncSpecs(ctx.dir);
+          await syncSpecs(ctx.dir, { fetched });
         },
         { home: ctx.home },
       );
@@ -1596,7 +1613,7 @@ async function cmdTriagePull(flags, env) {
 async function cmdTriage(positional, flags, env) {
   const sub = positional[0];
   if (sub === undefined) {
-    const c = await prepare(ctxFor(env), flags, { sync: true });
+    const c = await prepare(ctxFor(env), flags, { sync: true, read: true });
     const state = stateOf(c);
     const drafts = draftsOf(state);
     const { names: clientNames, error } = loadClientNames({ env, home: c.home });
@@ -1736,6 +1753,7 @@ async function cmdTriage(positional, flags, env) {
     );
     return 1;
   }
+  flags.savedSome = true; // the registry file above is written whatever happens next
   return writeCmd(
     c,
     flags,
@@ -1820,11 +1838,27 @@ async function cmdDoctor(flags, env) {
     });
     row(true, "last push", last.stdout.trim() || "no events yet");
   }
+  const code = await codeRow();
+  row(code.ok, "code", code.msg);
   if (flags.json) process.stdout.write(JSON.stringify(rows, null, 2) + "\n");
   else
     for (const r of rows)
       process.stdout.write(`${r.ok ? "ok  " : "WARN"} ${r.name.padEnd(10)} ${r.msg}\n`);
-  return rows[0].ok ? 0 : 1;
+  return rows[0].ok && code.ok ? 0 : 1;
+}
+
+/** Is the copy of this program that is running behind origin/master? Not red when it cannot tell. */
+async function codeRow() {
+  const fetched = await exec("git", ["fetch", "--quiet", "origin", "master"], {
+    cwd: REPO_ROOT,
+    timeoutMs: 30_000,
+  });
+  const behind = fetched.code === 0 ? codeBehind(REPO_ROOT) : null;
+  if (behind === null)
+    return { ok: true, msg: `couldn't check ${REPO_ROOT} against origin/master` };
+  return behind > 0
+    ? { ok: false, msg: behindLine(REPO_ROOT, behind) }
+    : { ok: true, msg: `current (${REPO_ROOT})` };
 }
 
 export async function main(argv, env = process.env) {
@@ -1930,6 +1964,13 @@ export async function main(argv, env = process.env) {
         throw new UsageError(`unknown command "${cmd}"`);
     }
   } catch (e) {
+    if (e?.code === "SPECS_BUSY") {
+      const what = e.partial ? "The rest was not saved" : "Nothing was saved";
+      process.stderr.write(
+        `${what}: another RouteFlow Ops write kept the lock too long; run the same command again.\n`,
+      );
+      return 1;
+    }
     if (e instanceof UsageError) {
       process.stderr.write(`usage error: ${e.message}\n${USAGE}\n`);
       return 2;
@@ -1945,6 +1986,34 @@ export async function main(argv, env = process.env) {
   return code;
 }
 
+/**
+ * `rf` typed in an old checkout runs the current tree's program, the one the hooks already run
+ * (.claude/hooks/ops-run.mjs chooses it; RF_OPS_TREE=local keeps this copy).
+ */
+async function runCurrent(argv, env = process.env) {
+  let current = null;
+  try {
+    const ops = await import("../../../.claude/hooks/ops-run.mjs");
+    let chosen = ops.chooseTree({ env });
+    // A person's command can wait for a slow git; a hook cannot.
+    if (chosen.unknown)
+      chosen = ops.chooseTree({
+        env,
+        check: (t) => ops.treeProblem(t, { timeoutMs: ops.SCHEDULER_GIT_TIMEOUT_MS }),
+      });
+    if (chosen.problem)
+      process.stderr.write(`rf: ${chosen.problem}; running this checkout's copy\n`);
+    const file = chosen.tree && join(chosen.tree, "tools", "ops-monitor", "bin", "rf.mjs");
+    if (file && !sameTree(chosen.tree, REPO_ROOT) && existsSync(file)) {
+      current = await import(pathToFileURL(file).href);
+      env.RF_BOARD_DIR ??= boardDir(env); // board files stay with the checkout rf was typed in
+    }
+  } catch {
+    current = null; // fail open: this copy
+  }
+  return (current?.main ?? main)(argv, env);
+}
+
 void STATUSES;
 void TYPES;
 void PRIORITIES;
@@ -1954,7 +2023,7 @@ if (
   process.argv[1] &&
   fileURLToPath(import.meta.url) === fileURLToPath(pathToFileURL(process.argv[1]))
 ) {
-  main(process.argv.slice(2)).then((code) => {
+  runCurrent(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });
 }
