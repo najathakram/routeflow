@@ -211,7 +211,10 @@ export function useFamilyPrice({
    * writes no price: to the status line at once, then to the scan field where there is one.
    */
   function offButton(e: React.MouseEvent<HTMLElement>) {
-    e.currentTarget.parentElement?.querySelector<HTMLElement>("[role=status]")?.focus();
+    const line = e.currentTarget.parentElement;
+    line?.querySelector<HTMLElement>("[role=status]")?.focus();
+    // once the lines have grown: back into view, clear of the bar (the page's scroll padding)
+    setTimeout(() => line?.isConnected && line.scrollIntoView?.({ block: "nearest" }), 60);
     // a phone's keyboard would rise over the page, so no field takes the cursor there
     if (!isTouchFirst()) toScan();
   }

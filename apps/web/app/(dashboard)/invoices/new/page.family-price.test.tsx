@@ -385,6 +385,24 @@ describe("W-3138 New sale: one price for all flavors", () => {
     }
   });
 
+  it("after a press the sentence is brought into view, clear of the bar, without moving focus", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    const shown = jest.mocked(Element.prototype.scrollIntoView);
+    for (const name of [/^Make /, /^Undo/]) {
+      shown.mockClear();
+      clock += 700;
+      await tap(user, name);
+      const sentence = () => screen.getByRole("button", { name: /^(Make|Undo)/ }).parentElement;
+      await waitFor(() => expect(shown.mock.contexts).toContain(sentence()));
+      expect(shown.mock.calls[shown.mock.contexts.indexOf(sentence()!)]).toEqual([
+        { block: "nearest" },
+      ]);
+      expect(scanBox()).toHaveFocus();
+    }
+  });
+
   it("after a keyboard accept, Tab reaches Undo and a held Enter there is stopped", async () => {
     const user = await open();
     await add(user, "Lime", "Mango");
