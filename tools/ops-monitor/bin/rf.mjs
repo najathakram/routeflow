@@ -79,6 +79,7 @@ import {
   readAllEvents,
   RegistryUnavailable,
   syncSpecs,
+  trackedEventFiles,
   tryWithSpecsLock,
   withSpecsLock,
 } from "../lib/store.mjs";
@@ -214,7 +215,8 @@ async function prepare(ctx, flags, { sync, read = false }) {
     await withSpecsLock(work, { home: ctx.home, waitMs: Math.max(0, ctx.deadline - Date.now()) });
   }
   const config = loadConfig(ctx.dir);
-  return { ...ctx, config, machine: machineId(config, ctx.env) };
+  const expect = read ? await trackedEventFiles(ctx.dir) : undefined;
+  return { ...ctx, config, machine: machineId(config, ctx.env), expect };
 }
 
 function resolveLane(raw, c, { required = false } = {}) {
@@ -281,7 +283,7 @@ function makeEvent(c, kind, item, data, lane) {
 }
 
 function stateOf(c) {
-  return fold(readAllEvents(c.dir));
+  return fold(readAllEvents(c.dir, { expect: c.expect }));
 }
 
 const list = (v) =>
@@ -393,10 +395,7 @@ async function submit(c, flags, events) {
     return { code: 1 };
   }
   const code = push && !res.pushed ? 3 : 0;
-  if (code === 3)
-    process.stderr.write(
-      "committed locally but not pushed (offline?); the next rf call will push it\n",
-    );
+  if (code === 3) process.stderr.write("Saved on this machine, not sent yet. Don't repeat it.\n");
   return { code, res };
 }
 
