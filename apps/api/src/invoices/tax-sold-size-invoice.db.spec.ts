@@ -7,6 +7,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({ NotificationsService: jest.fn() }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 import {
   A,
   A_BOXES,
@@ -305,6 +306,61 @@ describeDb("W-3068: the invoice doors", () => {
       await expect(w.editInvoice({ unitPrice: 40 })).rejects.toMatchObject({
         response: { code: "CREDIT_LIMIT_REFUSED" },
       });
+    });
+  });
+
+  // The refusal names what the customer would owe after the save, not the lower figure it is judged on.
+  const office = (fn: () => Promise<unknown>) =>
+    runWithImpersonation(null, fn, null, "TENANT_ADMIN");
+  const refusedAt = (exposure: number, limit: number) => ({
+    response: { code: "CREDIT_LIMIT_EXCEEDED", limit, exposure },
+  });
+
+  it.each([
+    ["24 to a single", null],
+    ["the pack never changed", 24],
+  ])("limit 40, price 41.00 on the invoice, %s: refused at 43.40 [41.10]", async (_n, to) => {
+    const w = await worlds.world({ ...B, to });
+    await w.invoiceAlone();
+    await w.send();
+    if (to == null) await w.repack();
+    await w.limit(40);
+    const price = () => w.editInvoice({ unitPrice: 41 });
+    await expect(office(price)).rejects.toMatchObject(refusedAt(43.4, 40));
+  });
+
+  it("limit 160, a bulk price + 5.00 over three invoices: refused at 173.60 [164.40], none written", async () => {
+    const w = await worlds.world(B);
+    for (const qty of [1, 1, 2]) await w.invoiceAlone(qty);
+    const { tenantId } = w;
+    await w.p.invoice.updateMany({ where: { tenantId }, data: { status: "SENT" } });
+    await w.repack();
+    await w.limit(160);
+    await expect(office(() => w.bulkPrice(41))).rejects.toMatchObject(refusedAt(173.6, 160));
+    expect((await w.invoices()).map((i) => Number(i.total))).toEqual([38.4, 38.4, 76.8]);
+  });
+
+  // 24 "pieces", saved, cleared, then 24 "boxes": the 2 singles are 48 pieces on the shelf, still sold as 2.
+  describe.each<[string, (w: World) => Promise<unknown>, boolean]>([
+    ["Update from order", (w) => w.updateFromOrder(), false],
+    ["a bulk price", (w) => w.bulkPrice(6), true],
+  ])("the answer put right, then %s", (_n, act, sent) => {
+    it("no later save moves the stock [on the commit before: 23,906]", async () => {
+      const w = await worlds.world(A);
+      const stock = async () =>
+        Number((await w.p.product.findUniqueOrThrow({ where: { id: w.product.id } })).currentStock);
+      await w.createSale(2);
+      await w.deliver();
+      if (sent) await w.send();
+      await w.setPack(24, "piece");
+      await w.plainSave();
+      await w.setPack(null, "piece");
+      await w.setPack(24, "box");
+      expect(await stock()).toBe(23_952);
+      await act(w);
+      await w.edit({ unitPrice: 7, overrideReason: "x" });
+      await settled(w, { tax: 0.2, total: 14.2, invTotal: 14.2, pieces: 2 });
+      expect(await stock()).toBe(23_952);
     });
   });
 

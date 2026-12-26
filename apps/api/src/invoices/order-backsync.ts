@@ -119,7 +119,8 @@ export async function recomputeOrderFromInvoices(
     categoryTaxSum += lineCategoryTax;
     const shape = orderLineShape(existing, {
       ...agg,
-      ownPack: existing?.soldPack ?? ownPacks.get(existing),
+      // W-3068: sold in one pack and counted on the shelf in another: the order line stores neither, its history gives both
+      ownPack: existing?.soldPack !== existing?.shelfPack ? 0 : ownPacks.get(existing),
     });
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
