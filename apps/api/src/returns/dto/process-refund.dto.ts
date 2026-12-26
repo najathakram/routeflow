@@ -1,4 +1,5 @@
 import { IsBoolean, IsIn, IsNumber, IsOptional, Min } from "class-validator";
+import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 import { REFUND_TENDERS, type RefundTender } from "../inline-return-refund";
 
 export const REFUND_METHODS = ["CREDIT_NOTE", "EXTERNAL_REFUND"] as const;
@@ -23,10 +24,7 @@ export class ProcessRefundDto {
   tender?: RefundTender;
 
   /** W-3198: the amount the person confirmed after a 409 REFUND_AMOUNT_CHANGED. A different figure is answered with that 409. */
-  @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
-  @Min(0)
-  expectedAmount?: number;
+  @IsOptionalNotNull() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) expectedAmount?: number;
 
   /**
    * Deprecated and ignored. The endpoint never read a body, so the deployed web bundle sends
