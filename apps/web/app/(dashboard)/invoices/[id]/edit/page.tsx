@@ -563,13 +563,15 @@ function MobileField({
   label,
   children,
   className,
+  onFocus,
 }: {
+  onFocus?: () => void;
   label: string;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-0.5", className)}>
+    <div onFocus={onFocus} className={cn("flex min-w-0 flex-col gap-0.5", className)}>
       <span aria-hidden="true" className="text-[11px] font-medium text-navy/60 md:hidden">
         {label}
       </span>
@@ -1684,7 +1686,7 @@ export default function EditInvoicePage() {
                         keepWording={orderLines || !!item.productId}
                         charge={item.charge}
                         fixedText={
-                          !!item.unitLabel ||
+                          (!!item.unitLabel && !!item.id) ||
                           (orderLines && isNsfLine(item)) ||
                           (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
                         }
@@ -1729,7 +1731,7 @@ export default function EditInvoicePage() {
                               : null;
                           updateItem(item.key, {
                             startedFrom: begin?.startedFrom,
-                            ...(swapped ? pickedUnitFields(picked, scanQty) : {}),
+                            ...(swapped ? pickedUnitFields(picked, scanQty, item.qty) : {}),
                             // W-3149: a line already on the invoice keeps its count when its product
                             // changes; only a person's own choice sells it by another unit.
                             ...(swapped && invoice.items?.some((l) => l.id === item.key)
@@ -1814,7 +1816,15 @@ export default function EditInvoicePage() {
                       </div>
                     ) : (
                       <>
-                        <MobileField label="Qty" className="col-span-2 md:col-span-1">
+                        <MobileField
+                          label="Qty"
+                          className="col-span-2 md:col-span-1"
+                          // W-3149: a unit list that arrives now must not redraw the field under the cursor.
+                          onFocus={() =>
+                            item.startOnDefaultUnit &&
+                            updateItem(item.key, { startOnDefaultUnit: false })
+                          }
+                        >
                           {Number(item.unitsPerBox ?? 0) > 1 && item.sellBy !== "unit" ? (
                             // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
                             <SoldUnitQty
@@ -2184,7 +2194,7 @@ export default function EditInvoicePage() {
                 i === createProductTargetIdx
                   ? {
                       ...item,
-                      ...pickedUnitFields(product),
+                      ...pickedUnitFields(product, undefined, item.qty),
                       description: displayProductName(product),
                       productId: product.id,
                       unitPrice: tierPriceFor(product),

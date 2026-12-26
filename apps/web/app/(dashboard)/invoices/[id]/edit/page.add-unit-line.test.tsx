@@ -346,6 +346,54 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect((await savedTwice())[0]).toMatchObject({ qty: 12, boxes: 1, pieces: 0, unitPrice: 24 });
   });
 
+  it.each(["5", "2.5"])("%s typed before the product stays that many each", async (count) => {
+    mockDefaultSelling = true;
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.clear(screen.getAllByLabelText("Qty").at(-1)!);
+    await user.type(screen.getAllByLabelText("Qty").at(-1)!, count);
+    await user.type(screen.getAllByPlaceholderText(/search for a product/i).at(-1)!, "Mint");
+    await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+    expect(picker()).toHaveValue("");
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ qty: Number(count), unitPrice: 3 });
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
+  it("a line that started on the default Case can still change product; a changed count stays", async () => {
+    mockDefaultSelling = true;
+    const user = await addMint();
+    expect(picker()).toHaveValue("Case");
+    await user.clear(screen.getAllByLabelText("Qty").at(-1)!);
+    await user.type(screen.getAllByLabelText("Qty").at(-1)!, "5");
+    const search = () => screen.getAllByPlaceholderText(/search for a product/i).at(-1)!;
+    await user.clear(search());
+    await user.type(search(), "Cola");
+    await user.click(await screen.findByRole("button", { name: /^Cola box/ }));
+    await user.clear(search());
+    await user.type(search(), "Mint");
+    await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+    expect(picker()).toHaveValue("");
+    expect((await savedTwice())[0]).not.toHaveProperty("unitLabel");
+  });
+
+  it("the list arrives with the cursor in Qty: the same field keeps the focus and the count", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    const user = await addMint();
+    const qty = screen.getAllByLabelText("Qty").at(-1)!;
+    await user.click(qty);
+    await answerLadder();
+    expect(screen.getAllByLabelText("Qty").at(-1)).toBe(qty);
+    expect(qty).toHaveFocus();
+    await user.clear(qty);
+    await user.type(qty, "5");
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ qty: 5, unitPrice: 3 });
+    expect(line).not.toHaveProperty("unitLabel");
+  });
+
   it("units off: today's row and today's body", async () => {
     mockUnitsOn = false;
     await addMint();

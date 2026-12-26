@@ -306,6 +306,32 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     120_000,
   );
 
+  it("a typed 0.00 is stored and billed as 0.00, and reads back as 0.00", async () => {
+    const s = await sell();
+    await s.save(await s.bodyOf([s.CASES(1, { unitPrice: 0 })]));
+    const stored = {
+      qty: 12,
+      boxes: 1,
+      unitLabel: "Case",
+      unitPrice: 0,
+      subtotal: 0,
+      priceType: "DISCOUNTED",
+    };
+    expect(await s.casedRows()).toEqual([expect.objectContaining(stored)]);
+    expect(await s.money()).toMatchObject({ total: 100 });
+    expect(await s.stock()).toBe(88);
+    const line = (await s.order()).lineItems.find((l: any) => l.productId === s.cased.id);
+    expect(Number(line?.unitPrice)).toBe(0);
+    const read: any = await s.inTenant(() => h.invoicesService.findOne(s.first.id, s.principal));
+    const row = read.items.find((r: any) => r.productId === s.cased.id);
+    expect([Number(row.unitPrice), Number(row.subtotal), Number(row.boxes)]).toEqual([0, 0, 1]);
+    // a second plain save of what was read back changes nothing
+    await s.save(await s.bodyOf());
+    expect(await s.casedRows()).toEqual([expect.objectContaining(stored)]);
+    expect(await s.money()).toMatchObject({ total: 100 });
+    expect(await s.stock()).toBe(88);
+  }, 120_000);
+
   it("5 pieces (no unit name): 10.00 on, 5 pieces leave", async () => {
     const s = await sell();
     await s.save(

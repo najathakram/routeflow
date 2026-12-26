@@ -12,8 +12,15 @@ import type { LineItemState } from "./edit-body";
 // A new line's price type comes from the picker alone, never the stored-only "PROMO".
 type UnitItem = LineItemState & InvoiceUnitFields;
 
-/** The unit fields a pick on a NEW line starts from. A scan of a distinct code keeps the level it scanned. */
-export function pickedUnitFields(product: any, scanQty?: number): Partial<LineItemState> {
+/**
+ * The unit fields a pick on a NEW line starts from. A scan of a distinct code keeps the level it scanned, and a count
+ * already changed stays in the unit it was typed in: only an untouched line (count 1) starts on the default unit.
+ */
+export function pickedUnitFields(
+  product: any,
+  scanQty?: number,
+  count = 1,
+): Partial<LineItemState> {
   return {
     unitLabel: undefined,
     unit: product?.unit ?? undefined,
@@ -35,7 +42,7 @@ export function pickedUnitFields(product: any, scanQty?: number): Partial<LineIt
     pieceUnitPrice: undefined,
     priceType: undefined,
     priceEdited: false,
-    startOnDefaultUnit: !!product && scanQty === undefined,
+    startOnDefaultUnit: !!product && scanQty === undefined && count === 1,
   };
 }
 
