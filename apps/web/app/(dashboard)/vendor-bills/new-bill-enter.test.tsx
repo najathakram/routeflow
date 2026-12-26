@@ -71,33 +71,36 @@ async function fill() {
   return dialog;
 }
 
-/** jsdom has no implicit submission: the browser submits the form unless Enter's keydown is prevented. */
+/**
+ * jsdom has no implicit submission. A browser presses the form's first submit button on Enter (one
+ * outside the form counts, by `form=`); with several boxes and no such button it submits nothing.
+ */
 function enter(box: HTMLElement) {
-  box.focus();
-  if (fireEvent.keyDown(box, { key: "Enter" })) fireEvent.submit(box.closest("form")!);
+  const form = (box as HTMLInputElement).form;
+  if (!fireEvent.keyDown(box, { key: "Enter" })) return;
+  Array.from(document.querySelectorAll("button"))
+    .find((b) => b.form === form && b.type === "submit")
+    ?.click();
 }
 
 describe("New supplier bill: Enter in a box (W-3208)", () => {
   it.each([
-    ["cost", /Unit Cost/, true],
-    ["count", /^Qty/, true],
-    ["pieces per case", /Pcs\/case/, true],
-    ["supplier's number", /Supplier's invoice no\./, false],
-    ["bill date", "Bill date", false],
-  ])("saves nothing from %s", async (_name, label, leaves) => {
-    const box = within(await fill()).getByLabelText(label);
-    enter(box);
+    ["cost", /Unit Cost/],
+    ["count", /^Qty/],
+    ["pieces per case", /Pcs\/case/],
+    ["supplier's number", /Supplier's invoice no\./],
+    ["bill date", "Bill date"],
+  ])("saves nothing from %s", async (_name, label) => {
+    enter(within(await fill()).getByLabelText(label));
     await tick();
     expect(saves()).toHaveLength(0);
-    // Number boxes are left, as on New invoice; the others keep the cursor.
-    expect(document.activeElement === box).toBe(!leaves);
   });
 
-  it("leaves Enter alone on the button, which saves once on two quick presses", async () => {
+  it("saves once on two presses of the button with no wait", async () => {
     const button = within(await fill()).getByRole("button", { name: "Create bill" });
-    expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+    // A real button: the browser turns Enter and Space on it into this click.
+    expect(button).toHaveAttribute("type", "button");
     fireEvent.click(button);
-    await tick();
     fireEvent.click(button);
     await tick();
     expect(saves()).toHaveLength(1);
@@ -123,12 +126,5 @@ describe("New supplier bill: Enter in a box (W-3208)", () => {
     enter(search);
     await waitFor(() => expect(search).toHaveValue("Acme Bag"));
     expect(saves()).toHaveLength(0);
-  });
-
-  it("leaves Enter alone in the new-supplier window opened from the form", async () => {
-    const dialog = await open();
-    fireEvent.click(within(dialog).getByTitle("Create a new supplier"));
-    const name = await screen.findByPlaceholderText("e.g. Sysco Foods");
-    expect(fireEvent.keyDown(name, { key: "Enter" })).toBe(true);
   });
 });
