@@ -77,7 +77,7 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
   const total = async (s: S) =>
     Number((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.total);
 
-  it("W-2915: a business that chose `admins` keeps it: staff are refused", async () => {
+  it("guard: a business that chose `admins` keeps it: staff are refused", async () => {
     const s = await world("admins", "admins");
     await refusedUntouched(s, await staff(s, "OPERATOR"));
   });
@@ -97,7 +97,7 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
     expect(row).not.toBeNull();
   });
 
-  it("W-2915: staff with neither Orders nor Invoices: 409 NOT_ADMIN", async () => {
+  it("guard: staff with neither Orders nor Invoices: 409 NOT_ADMIN", async () => {
     const s = await world("neither", null);
     await refusedUntouched(s, await staff(s, "OPERATOR", ["ORDERS", "FINANCE"]));
   });

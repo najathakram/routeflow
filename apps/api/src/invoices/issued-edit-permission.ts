@@ -35,7 +35,7 @@ export async function mayEditIssuedInvoice(
   requestTenantId: string | null | undefined,
 ): Promise<boolean> {
   if (isAdminInTenant(actor, requestTenantId)) return true;
-  if (!actor || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
+  if (!actor?.sub || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
   const policies = new PolicyService(prisma as unknown as PrismaService);
   const raw: unknown = await policies.resolve(requestTenantId, "invoicing.issuedEditBy");
   // Fail closed: anything but an exact widening value reads as admins only.
@@ -71,10 +71,10 @@ export async function issuedEditSwitchedOff(
   requestTenantId: string | null | undefined,
 ): Promise<boolean> {
   if (!actor?.sub || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
-  const denied = await operatorDeniedGroups(prisma as unknown as PrismaService, {
-    sub: actor.sub,
-    role: UserRole.OPERATOR,
-    tenantId: requestTenantId,
+  // The stored switch itself, not the deny list: that one counts a missing row as everything off.
+  const row = await (prisma as unknown as PrismaService).user.findFirst({
+    where: { id: actor.sub, tenantId: requestTenantId, deletedAt: null },
+    select: { deniedPermissionGroups: true },
   });
-  return denied.includes("ISSUED_EDIT");
+  return row?.deniedPermissionGroups?.includes("ISSUED_EDIT") ?? false;
 }

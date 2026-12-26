@@ -106,7 +106,7 @@ const SETTLE_CALLERS: Record<string, string> = {
   // W-2591: the settle the edit ran only after its commit now also runs inside it, before the cut's excess is judged.
   "invoices/restated-money.ts#settleRestatedMoneyInTx":
     "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): the order edit's restate, after its rebuild",
-  "orders/order-credit-settle.ts#syncAndSettleOrderCredits":
+  "orders/orders.service.ts#syncAndSettleOrderCredits":
     "lockOrderRow, first statement (SA-706a); create() and reconcileOrderAfterEdit both go through it",
   "orders/orders.service.ts#changeStatus":
     "settle is the tx's first statement: its own lockOrderCreditSettle takes the Order first",

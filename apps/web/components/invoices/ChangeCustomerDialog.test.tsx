@@ -1784,7 +1784,7 @@ describe("W-2915: the invoice page's Change follows who may edit the sent invoic
     expect(screen.queryByText("An admin can move it in one step.")).toBeNull();
   });
 
-  it("switched off, a sent route invoice shows no Change", () => {
+  it("guard: switched off, a sent route invoice shows no Change", () => {
     mockRole = "OPERATOR";
     renderWithProviders(
       <ChangeCustomerAction

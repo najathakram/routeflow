@@ -15,6 +15,27 @@ const needsReconcile = (orderId: string) =>
   });
 
 /**
+ * B215: re-run the convergent tail above for a merge that was REPLAYED rather than folded.
+ *
+ * The replay key now commits inside the fold's own transaction, so a retry that arrives after
+ * the fold committed but before (or during) the tail is answered by the replay lookup and
+ * returns immediately — leaving the order's linked invoice and applied credits permanently
+ * unreconciled unless the replay re-runs this. Invariant: the fold runs AT MOST ONCE per key;
+ * this reconcile is idempotent and may run on every replay. Called by the controller's merge
+ * branch on its `replayed: true` path, still inside the customer advisory lock.
+ *
+ * Tenant guard mirrors `findOrderIdByIdempotencyKey`: `forTenant()` hands back the UNSCOPED
+ * client for a session with no tenant, so refuse before any read.
+ *
+ * B215/R2 (round 2): a POST-DELIVERY replay either reconciles or REFUSES LOUDLY — it never
+ * silently skips the invoice work (the previous unconditional `skipInPlaceResync: true` left a
+ * dispatched order's finalized invoice permanently out of step with the merged lines). The
+ * partial-billing rule is re-evaluated over the CURRENT lines with the fold's own predicate
+ * (`shouldSkipInPlaceResync`); only the case where those rows genuinely cannot carry the answer
+ * throws 409 `IDEMPOTENCY_REPLAY_NEEDS_RECONCILE`.
+ */
+
+/**
  * `OrdersService.replayMergeReconcile`'s body, lifted VERBATIM (the service sits at its size ratchet and S19 must grow it).
  * `deps` carries the four things it reached through `this`; the service keeps a same-signature delegator.
  */

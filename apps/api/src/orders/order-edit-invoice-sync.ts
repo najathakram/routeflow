@@ -54,6 +54,27 @@ export interface InvoiceSyncReport {
 }
 
 /**
+ * OrdersService.reconcileOrderAfterEdit, as documented where its invoice half lives:
+ *
+ * B215: the CONVERGENT post-fold tail of an item edit. Exactly what `updateOrderItems` ran
+ * after its fold transaction, in the same order: the invoice resync / draft-invoice reconcile
+ * choice, then the Serializable credit-note sync + settle. Every step here is idempotent, so
+ * this may run N times for ONE fold — which is the point: a replayed merge re-runs it (see
+ * `replayMergeReconcile`) instead of leaving the order's invoice and applied credits out of
+ * sync forever. The status event is NOT convergent — it deliberately stays in `updateOrderItems`
+ * (the revision snapshot rides the fold tx).
+ *
+ * `appliedCreditNotes === undefined` means "DO NOT call syncOrderCreditSelections at all — leave
+ * the stored selection exactly as it is": a non-staff caller, a request that sent no selection,
+ * or (B215/R1, round 2) an UNVERIFIED replay, whose body is not provably the cart the fold
+ * applied and therefore must not re-point this order's credits. The settle still runs in every
+ * case, since credits are payment-level and settling is convergent. The skip is explicit here
+ * (the `!== undefined` guard below) rather than delegated to `syncOrderCreditSelections`'s own
+ * `undefined` early-return, so the contract is readable at the call site that depends on it.
+ * `routing` is passed in, not derived here: see order-edit-invoice-sync.ts.
+ */
+
+/**
  * The invoice half of OrdersService.reconcileOrderAfterEdit (verbatim move, SA-065: its file sat at its ceiling).
  *
  * `routing` is passed in rather than derived here: `skipInPlaceResync` depends on which line rows the caller can see

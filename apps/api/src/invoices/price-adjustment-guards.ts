@@ -17,7 +17,7 @@ export function assertRepriceableStatus(status: InvoiceStatus): void {
 }
 
 export function assertNoNsfReprice(
-  items: ReadonlyArray<{ id: string }>,
+  items: ReadonlyArray<{ id: string } & Parameters<typeof isNsfLine>[0]>,
   changes: ReadonlyArray<{ itemId: string }>,
 ): void {
   // #2392 (d) / SA-478: the NSF bounce-fee line is a system charge, never re-priced by hand.

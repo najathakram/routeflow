@@ -680,7 +680,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 90_000);
 
-  it("W-2915: switched off: the delivered line is locked", async () => {
+  it("guard: switched off: the delivered line is locked", async () => {
     const s = await seed();
     await deny(s, ["ISSUED_EDIT"]);
     await expect(
@@ -1206,7 +1206,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 90_000);
 
-  it("W-2915: an unmarked quantity raise by staff still saves, twice, as it did before", async () => {
+  it("guard: an unmarked quantity raise by staff still saves, twice, as it did before", async () => {
     const s = await seed();
     const items = [{ id: s.lineA.id, qty: 12 }];
     await edit(s, items, "OPERATOR");

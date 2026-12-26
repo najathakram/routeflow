@@ -12,28 +12,22 @@ import { heldLinesOf } from "./order-edit-restrictions";
  * saves unless it would change a sent invoice; asked in the edit's own transaction, so a refusal rolls all of it back.
  */
 export function switchedOffOrderEdit(
-  deps: {
-    prisma: Parameters<typeof issuedEditSwitchedOff>[0];
-    invoicesService?: {
-      revertLinkedInvoicesForOrderEdit(id: string, tx: any, opts: any): Promise<unknown>;
-    };
-  },
+  prisma: Parameters<typeof issuedEditSwitchedOff>[0],
   user: Parameters<typeof issuedEditSwitchedOff>[1],
   orderId: string,
 ) {
-  const { prisma } = deps;
   let off: Promise<boolean> | undefined;
   const isOff = () => (off ??= issuedEditSwitchedOff(prisma, user, prisma.getTenantId()));
   const refusal = () => invoiceEditRefusal({ reason: "NOT_ADMIN", orderId, orderNumber: null });
   return {
     /** The revert of a sent invoice to draft is itself a change of it: not run for a switched-off person. */
-    async revert(tx: any, opts: unknown): Promise<void> {
-      if ((await selectEditRevertedInvoices(tx, orderId)).length > 0 && (await isOff())) return;
-      await deps.invoicesService!.revertLinkedInvoicesForOrderEdit(orderId, tx, opts);
+    async revert(tx: any, run: () => Promise<unknown>): Promise<void> {
+      if ((await isOff()) && (await selectEditRevertedInvoices(tx, orderId)).length > 0) return;
+      await run();
     },
     /** For a door that always adds or removes (the at-stop approval): call before its revert. */
     async assertNothingToRevert(tx: any): Promise<void> {
-      if ((await selectEditRevertedInvoices(tx, orderId)).length === 0 || !(await isOff())) return;
+      if (!(await isOff()) || (await selectEditRevertedInvoices(tx, orderId)).length === 0) return;
       // Its own sentence: here the way out is that someone else approves; the request stays open.
       throw new ConflictException({
         ...(refusal().getResponse() as object),
@@ -51,13 +45,14 @@ export function switchedOffOrderEdit(
       // Partly invoiced: only the billed lines are on the invoice, and the order's total is not its total.
       const part = shouldSkipInPlaceResync(heldItems);
       if (postDeliveryEdit && part) return; // the invoices are left as they are
+      if (!(await isOff())) return;
       const reached = postDeliveryEdit
         ? await tx.invoice.findFirst({
             where: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
             select: { id: true },
           })
         : (await selectEditRevertedInvoices(tx, orderId))[0];
-      if (!reached || !(await isOff())) return;
+      if (!reached) return;
       const after = await tx.orderItem.findMany(heldLinesOf(orderId));
       const on = new Set(heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
       const bills = (rows: readonly any[]) =>

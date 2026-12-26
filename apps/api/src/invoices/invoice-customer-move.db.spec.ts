@@ -2003,7 +2003,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(await auditRows(s)).toBe(1);
     });
 
-    it("W-2915: staff get the admin's answer on a part-paid invoice", async () => {
+    it("guard: a part-paid invoice gives staff the admin's answer", async () => {
       const s = await sentOf("w2915-part", "PARTIAL");
       const b = await customerOf(s);
       await prisma.invoicePayment.create({
@@ -2024,7 +2024,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     it.each([
       ["switched off", ["ISSUED_EDIT"]],
       ["with neither Orders nor Invoices", ["ORDERS", "FINANCE"]],
-    ])("W-2915: staff %s are refused, nothing written", async (name, denied) => {
+    ])("guard: staff %s are refused, nothing written", async (name, denied) => {
       const s = await sentOf(`w2915-no-${denied.length}`);
       const b = await customerOf(s);
       await setDenied(s, denied);

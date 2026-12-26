@@ -210,6 +210,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
   },
+  "orders/switched-off-edit.ts": { v: "N/A", why: "one order's own invoice, id only (W-2915)" },
   "returns/inline-return-refund.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",

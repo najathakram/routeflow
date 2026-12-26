@@ -47,14 +47,15 @@ import {
 } from "@routeflow/pricing";
 import { type CustomerPriceHistory } from "./customer-price-history-query";
 import { lockRowsNoWait, type LockMode } from "../common/db-locks";
+import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
+import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
 import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { switchedOffOrderEdit } from "./switched-off-edit";
-import { syncAndSettleOrderCredits, type SettleArgs } from "./order-credit-settle";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -2086,7 +2087,7 @@ export class OrdersService implements OnApplicationBootstrap {
       sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
       correction: opts?.correction, // W-1726 PR1b
     });
-    const switchedOff = switchedOffOrderEdit(this, user, orderId); // W-2915
+    const switchedOff = switchedOffOrderEdit(this.prisma, user, orderId); // W-2915
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
@@ -2289,7 +2290,9 @@ export class OrdersService implements OnApplicationBootstrap {
           () =>
             opts?.sale // IF-1S PR 3: a sale correction restates its invoice in place in this tx, never the draft revert
               ? Promise.resolve()
-              : switchedOff.revert(tx, revertOpts),
+              : switchedOff.revert(tx, () =>
+                  this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
+                ),
         );
 
         // Customer/Driver path: replace items by productId. A4: a DRIVER diff payload skips this branch
@@ -3514,24 +3517,7 @@ export class OrdersService implements OnApplicationBootstrap {
     return withEditNotices(edited, synced);
   }
 
-  /**
-   * B215: the CONVERGENT post-fold tail of an item edit. Exactly what `updateOrderItems` ran
-   * after its fold transaction, in the same order: the invoice resync / draft-invoice reconcile
-   * choice, then the Serializable credit-note sync + settle. Every step here is idempotent, so
-   * this may run N times for ONE fold — which is the point: a replayed merge re-runs it (see
-   * `replayMergeReconcile`) instead of leaving the order's invoice and applied credits out of
-   * sync forever. The status event is NOT convergent — it deliberately stays in `updateOrderItems`
-   * (the revision snapshot rides the fold tx).
-   *
-   * `appliedCreditNotes === undefined` means "DO NOT call syncOrderCreditSelections at all — leave
-   * the stored selection exactly as it is": a non-staff caller, a request that sent no selection,
-   * or (B215/R1, round 2) an UNVERIFIED replay, whose body is not provably the cart the fold
-   * applied and therefore must not re-point this order's credits. The settle still runs in every
-   * case, since credits are payment-level and settling is convergent. The skip is explicit here
-   * (the `!== undefined` guard below) rather than delegated to `syncOrderCreditSelections`'s own
-   * `undefined` early-return, so the contract is readable at the call site that depends on it.
-   * `routing` is passed in, not derived here: see order-edit-invoice-sync.ts.
-   */
+  /** The CONVERGENT post-fold tail of an item edit: see order-edit-invoice-sync.ts. */
   private async reconcileOrderAfterEdit(
     orderId: string,
     customerId: string,
@@ -3561,31 +3547,39 @@ export class OrdersService implements OnApplicationBootstrap {
     await savedCreditsPending(id, () => this.syncAndSettleOrderCredits(id, cId, n));
   }
 
-  /** Body in order-credit-settle.ts (size-ratchet move, W-2915). */
-  private syncAndSettleOrderCredits(...args: SettleArgs): Promise<void> {
-    return syncAndSettleOrderCredits(this, ...args);
+  /**
+   * The credit tx shared by create() and reconcileOrderAfterEdit (SA-706 MUST 2): the Order row
+   * FIRST (SA-218 house order; tenant-less sessions lock by id), so the sync's OrderCreditNote insert
+   * (FK KEY SHARE on the Order and the note) never upgrades against a second create applying the same
+   * note. SA-269: the WHOLE tx re-runs on a 40001/40P01 conflict (bounded); every step is idempotent.
+   * `undefined` skips the sync (an unverified replay must not re-point credits); settle still runs.
+   */
+  private async syncAndSettleOrderCredits(
+    orderId: string,
+    customerId: string,
+    appliedCreditNotes: AppliedCreditNoteDto[] | undefined,
+  ): Promise<void> {
+    const tenantId = this.prisma.getTenantId();
+    await retryCreditTx(`credit sync order=${orderId}`, () =>
+      this.prisma.tenantTransaction(
+        async (tx) => {
+          await lockOrderRow(tx, tenantId, orderId);
+          if (appliedCreditNotes !== undefined) {
+            await this.creditNotes.syncOrderCreditSelections(
+              tx,
+              orderId,
+              customerId,
+              appliedCreditNotes,
+            );
+          }
+          await this.creditNotes.settleOrderCreditsInTx(tx, orderId, SYSTEM_RECORDER);
+        },
+        { isolationLevel: "Serializable" },
+      ),
+    );
   }
 
-  /**
-   * B215: re-run the convergent tail above for a merge that was REPLAYED rather than folded.
-   *
-   * The replay key now commits inside the fold's own transaction, so a retry that arrives after
-   * the fold committed but before (or during) the tail is answered by the replay lookup and
-   * returns immediately — leaving the order's linked invoice and applied credits permanently
-   * unreconciled unless the replay re-runs this. Invariant: the fold runs AT MOST ONCE per key;
-   * this reconcile is idempotent and may run on every replay. Called by the controller's merge
-   * branch on its `replayed: true` path, still inside the customer advisory lock.
-   *
-   * Tenant guard mirrors `findOrderIdByIdempotencyKey`: `forTenant()` hands back the UNSCOPED
-   * client for a session with no tenant, so refuse before any read.
-   *
-   * B215/R2 (round 2): a POST-DELIVERY replay either reconciles or REFUSES LOUDLY — it never
-   * silently skips the invoice work (the previous unconditional `skipInPlaceResync: true` left a
-   * dispatched order's finalized invoice permanently out of step with the merged lines). The
-   * partial-billing rule is re-evaluated over the CURRENT lines with the fold's own predicate
-   * (`shouldSkipInPlaceResync`); only the case where those rows genuinely cannot carry the answer
-   * throws 409 `IDEMPOTENCY_REPLAY_NEEDS_RECONCILE`.
-   */
+  /** B215: the tail again for a REPLAYED merge: see replay-merge-reconcile.ts. */
   async replayMergeReconcile(
     orderId: string,
     customerId: string,
@@ -3883,7 +3877,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
         await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
-        await switchedOffOrderEdit(this, resolver, order.id).assertNothingToRevert(tx); // W-2915
+        await switchedOffOrderEdit(this.prisma, resolver, order.id).assertNothingToRevert(tx); // W-2915
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
