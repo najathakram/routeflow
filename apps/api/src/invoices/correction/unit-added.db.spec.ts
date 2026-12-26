@@ -23,7 +23,6 @@ import { describeDb } from "../../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
 
 const RUN = randomUUID().slice(0, 8);
@@ -56,7 +55,6 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       "product",
       "user",
     ])
-      // eslint-disable-next-line no-await-in-loop
       await p[model].deleteMany({ where: { tenantId } });
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -73,7 +71,6 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
   });
   afterAll(async () => {
     for (const tenantId of createdTenantIds) {
-      // eslint-disable-next-line no-await-in-loop
       await cleanupTenant(tenantId).catch(() => undefined);
     }
     await h?.prisma.$disconnect();
