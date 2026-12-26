@@ -63,3 +63,18 @@ export function issuedEditAllowed(
   if (setting === "staff") return money || !deniedGroups.includes("ORDERS");
   return setting === "admins-and-finance" && money;
 }
+
+/** W-2915: an admin switched "Change sent invoices" off for this person. It counts on every page (owner 12-26). */
+export async function issuedEditSwitchedOff(
+  prisma: Parameters<typeof mayEditIssuedInvoice>[0],
+  actor: { sub?: string; role?: string } | null | undefined,
+  requestTenantId: string | null | undefined,
+): Promise<boolean> {
+  if (!actor?.sub || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
+  const denied = await operatorDeniedGroups(prisma as unknown as PrismaService, {
+    sub: actor.sub,
+    role: UserRole.OPERATOR,
+    tenantId: requestTenantId,
+  });
+  return denied.includes("ISSUED_EDIT");
+}

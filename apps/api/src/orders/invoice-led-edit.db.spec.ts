@@ -680,15 +680,187 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 90_000);
 
-  it("W-2915: switched off: the delivered line is locked, the rest of the order still edits", async () => {
+  it("W-2915: switched off: the delivered line is locked", async () => {
     const s = await seed();
     await deny(s, ["ISSUED_EDIT"]);
     await expect(
       edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }], "OPERATOR"),
     ).rejects.toMatchObject({ status: 409 });
     expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  // Switched off counts on the order page too (owner 12-26): nothing there may change the sent invoice.
+  const SWITCHED_OFF = "You can't change sent invoices. Ask an admin to switch it on for you.";
+  const invoiceNow = async (s: Seeded) => {
+    const i = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    return [Number(i.total), i.status];
+  };
+  const editWith = (s: Seeded, dto: Record<string, unknown>) =>
+    tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(s.order.id, { replaceAll: false, ...dto }, s.principal("OPERATOR")),
+    );
+  const RAISES = [
+    ["a raise of a billed line", (s: Seeded) => [{ id: s.lineA.id, qty: 12 }]],
+    ["an added line", (s: Seeded) => [{ productId: s.pC.id, qty: 3, unitPrice: 5 }]],
+  ] as const;
+
+  it.each(RAISES)(
+    "W-2915: switched off: %s on a sent sale is not saved",
+    async (_n, items) => {
+      const s = await seed();
+      await deny(s, ["ISSUED_EDIT"]);
+      const before = await invoiceNow(s);
+      await expect(edit(s, items(s), "OPERATOR")).rejects.toMatchObject({ message: SWITCHED_OFF });
+      expect(await invoiceNow(s)).toEqual(before);
+      expect(await newRows(s)).toEqual([]);
+    },
+    90_000,
+  );
+
+  it.each(RAISES)(
+    "guard: switch on: %s saves and the sent invoice follows",
+    async (_n, items) => {
+      const s = await seed();
+      const [before] = await invoiceNow(s);
+      await edit(s, items(s), "OPERATOR");
+      expect(Number((await invoiceNow(s))[0])).toBeGreaterThan(Number(before));
+    },
+    90_000,
+  );
+
+  it("guard: an admin's raise on a sent sale saves", async () => {
+    const s = await seed();
+    await edit(s, [{ productId: s.pC.id, qty: 3, unitPrice: 5 }]);
+    expect((await invoiceNow(s))[0]).toBe(65);
+  }, 90_000);
+
+  it("guard: switched off: a note on the order saves and the sent invoice is as it was", async () => {
+    const s = await seed();
+    await deny(s, ["ISSUED_EDIT"]);
+    const before = await invoiceNow(s);
+    await editWith(s, { items: [], orderNotes: "back door" });
+    expect(await invoiceNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("guard: switched off: an order whose invoice is a draft edits as before", async () => {
+    const s = await seed();
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: { status: "DRAFT" } });
+    await deny(s, ["ISSUED_EDIT"]);
     await edit(s, [{ productId: s.pC.id, qty: 3, unitPrice: 5 }], "OPERATOR");
     expect(await moved(s)).toEqual([-3]);
+  }, 90_000);
+
+  /** A CONFIRMED pickup order whose invoice was sent before the goods left: an edit turns that invoice back to draft. */
+  const sentPending = async (denied: string[]) => {
+    const s = await seed({ pickup: true });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { status: "SENT", sentAt: new Date() },
+    });
+    await deny(s, denied);
+    return s;
+  };
+  const raisePending = (s: Seeded) =>
+    editWith(s, { items: [{ id: s.lineA.id, qty: 12 }], ackSentRevert: true });
+
+  it("W-2915: switched off: an order not yet delivered keeps its sent invoice as sent", async () => {
+    const s = await sentPending(["ISSUED_EDIT"]);
+    await expect(raisePending(s)).rejects.toMatchObject({ message: SWITCHED_OFF });
+    expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+    await editWith(s, { items: [], orderNotes: "back door" });
+    expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+  }, 90_000);
+
+  it("guard: switch on: the same raise on an order not yet delivered saves", async () => {
+    const s = await sentPending([]);
+    await raisePending(s);
+    expect((await invoiceNow(s))[0]).toBe(60);
+  }, 90_000);
+
+  it("guard: switched off: saving the order again without a change saves", async () => {
+    const s = await seed();
+    await deny(s, ["ISSUED_EDIT"]);
+    const before = await invoiceNow(s);
+    await edit(s, [{ id: s.lineA.id, qty: 10 }], "OPERATOR");
+    await edit(s, [{ id: s.lineA.id, qty: 10 }], "OPERATOR");
+    expect(await invoiceNow(s)).toEqual(before);
+    const pending = await sentPending(["ISSUED_EDIT"]);
+    await editWith(pending, {
+      items: [{ id: pending.lineA.id, qty: 10 }],
+      ackSentRevert: true,
+    });
+    expect(await invoiceNow(pending)).toEqual([50, "SENT"]);
+  }, 120_000);
+
+  /** The second line (B) is on the order but not on the sent invoice. */
+  it.each([
+    ["delivered", {}, "DELIVERED"],
+    ["not yet delivered", { pickup: true }, "CONFIRMED"],
+  ] as const)(
+    "guard: switched off: a quantity change on a line that is not on the sent invoice saves (%s)",
+    async (_n, shape) => {
+      const s = await seed({ ...shape, on: false, withB: { d: 0 } });
+      const inv = s.invoice!.id;
+      await prisma.invoiceItem.deleteMany({ where: { invoiceId: inv, productId: s.pB.id } });
+      await prisma.invoice.update({
+        where: { id: inv },
+        data: { status: "SENT", subtotal: 50, total: 50 },
+      });
+      const lineB = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: s.order.id, productId: s.pB.id },
+      });
+      await prisma.orderItem.update({ where: { id: lineB.id }, data: { invoicedQty: 0 } });
+      await deny(s, ["ISSUED_EDIT"]);
+      await editWith(s, { items: [{ id: lineB.id, qty: 6 }], ackSentRevert: true });
+      expect(Number((await lineOf(lineB.id)).qty)).toBe(6);
+      expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+    },
+    90_000,
+  );
+
+  it("guard: the pending-order sweep leaves a sent invoice as it is", async () => {
+    const s = await seed({ pickup: true });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: { status: "SENT" } });
+    await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+    const other = await prisma.order.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderNumber: `${s.order.orderNumber}-B`,
+        status: "PENDING",
+        fulfillPath: "PICKUP",
+        subtotal: 15,
+        total: 15,
+      } as any,
+    });
+    await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: other.id,
+        productId: s.pC.id,
+        qty: 3,
+        unitPrice: 5,
+        subtotal: 15,
+      } as any,
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    await tenantCtx.run(s.tenantId, () =>
+      orders.mergeAllPendingForCustomer(s.order.customerId, {}, { actor: s.principal("OPERATOR") }),
+    );
+    expect(await invoiceNow(s)).toEqual([50, "SENT"]);
+  }, 90_000);
+
+  it("W-2915: switched off: a price change on a sent invoice is not saved", async () => {
+    const s = await seed();
+    await deny(s, ["ISSUED_EDIT"]);
+    const line = await prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: s.invoice!.id } });
+    const dto = { scope: "SINGLE", items: [{ itemId: line.id, newUnitPrice: 6 }] };
+    await expect(
+      tenantCtx.run(s.tenantId, () =>
+        invoicesService.applyPriceAdjustment(s.invoice!.id, dto, s.principal("OPERATOR")),
+      ),
+    ).rejects.toMatchObject({ message: SWITCHED_OFF });
+    expect((await invoiceNow(s))[0]).toBe(50);
   }, 90_000);
 
   it("guard: kept and came back on one entry is a 400, nothing written", async () => {

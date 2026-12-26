@@ -144,14 +144,14 @@ export function entryChangesQuantity(entry: DeliveredLockEntry, held: DeliveredL
  * edit it was while staff could not correct, so that save is judged as before and not refused for the missing mark.
  */
 export function plainForUnmarkedStaff(
-  modes: DeliveredModes,
+  modes: Map<string, LineEditDecision>,
   held: readonly DeliveredLockLine[],
   items: readonly DeliveredLockEntry[] | undefined,
   role: string | undefined,
-): DeliveredModes {
+): Map<string, LineEditDecision> {
   if (role !== "OPERATOR") return modes;
   // in place: the decider keeps its facts keyed on this very map (`factsOfModes`)
-  const out = modes as Map<string, LineEditDecision>;
+  const out = modes;
   for (const entry of items ?? []) {
     const id = entry.id ?? entry.orderItemId;
     const line = held.find((l) => l.id === id);

@@ -302,8 +302,8 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
-import { readCorrectIssued } from "./invoice-edit-policy";
-import { mayEditIssuedInvoice } from "./issued-edit-permission";
+import { invoiceEditRefusal, readCorrectIssued } from "./invoice-edit-policy";
+import { issuedEditSwitchedOff, mayEditIssuedInvoice } from "./issued-edit-permission";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -4012,8 +4012,10 @@ export class InvoicesService {
 
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
-  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
+  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput, actor?: JwtPayload) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
+    const tenantId = this.prisma.getTenantId();
+    const off = await issuedEditSwitchedOff(this.prisma, actor, tenantId); // W-2915
     const invoice = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
       // F03/R4: CONFIRMED (PAID) payments only — feeds the status recompute below.
@@ -4101,6 +4103,8 @@ export class InvoicesService {
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
+        if (off && live.status !== InvoiceStatus.DRAFT && itemUpdates.length > 0)
+          throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
@@ -4161,6 +4165,9 @@ export class InvoicesService {
       });
 
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
+      // W-2915: switched off, the sent ones are judged first, so a refusal comes before any write
+      if (off)
+        targetInvoices.sort((a, b) => Number(a.status === "DRAFT") - Number(b.status === "DRAFT"));
       for (const inv of targetInvoices) {
         // Build itemId → newUnitPrice for items whose productId matches
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);

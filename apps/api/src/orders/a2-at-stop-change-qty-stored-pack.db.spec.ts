@@ -433,6 +433,41 @@ describeDb(
       restocked(before, after, 1);
     }, 120_000);
 
+    it("W-2915: switched off: an at-stop approval that would turn a sent invoice back is refused", async () => {
+      const s = await seed({ qty: 10, boxes: 0, pieces: 0, subtotal: 100 });
+      const operator = await raw.user.create({
+        data: {
+          email: `off-${run}@example.invalid`,
+          username: `off-${run}`,
+          role: "OPERATOR",
+          tenantId,
+          deniedPermissionGroups: ["ISSUED_EDIT"],
+        } as any,
+      });
+      const invoice = await raw.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-OFF-${run}`,
+          status: "SENT",
+          subtotal: 100,
+          total: 100,
+          dueDate: new Date("2026-10-30T00:00:00.000Z"),
+        } as any,
+      });
+      const cr = await fileChangeQty(s, 9);
+      const as = { ...driver(), sub: operator.id, role: "OPERATOR" } as JwtPayload;
+      await expect(
+        tenantCtx.run(tenantId, () => orders.approveChangeRequestAtStop(cr.id, as)),
+      ).rejects.toMatchObject({
+        message: "You can't change sent invoices. Ask an admin to switch it on for you.",
+      });
+      const after = await raw.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
+      expect([after.status, Number(after.total)]).toEqual(["SENT", 100]);
+      await raw.invoice.delete({ where: { id: invoice.id } });
+    }, 120_000);
+
     it("B-8 (guard): a refused request (B-3) stays PENDING and can still be rejected", async () => {
       const s = await seed({ qty: 6, boxes: 0, pieces: 6, subtotal: 7 });
       const cr = await fileChangeQty(s, 5);

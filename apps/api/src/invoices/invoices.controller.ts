@@ -459,8 +459,12 @@ export class InvoicesController {
 
   @Post(":id/price-adjustment")
   @Roles(UserRole.OPERATOR)
-  applyPriceAdjustment(@Param("id") id: string, @Body() dto: PriceAdjustmentDto) {
-    return this.invoicesService.applyPriceAdjustment(id, dto);
+  applyPriceAdjustment(
+    @Param("id") id: string,
+    @Body() dto: PriceAdjustmentDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.invoicesService.applyPriceAdjustment(id, dto, user);
   }
 
   @Delete(":id")

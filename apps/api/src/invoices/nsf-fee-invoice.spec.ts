@@ -180,7 +180,7 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
     expectedUpdatedAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     status: "DRAFT",
-    actorIsAdmin: false,
+    actorMayEditIssued: false,
     anyPaymentRows: false,
     nsfFeeLine: false,
     orderId: null,
@@ -222,7 +222,7 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
     // the real fee line: it loses its stamp, nsfFeeLine reads false and the first two cases below go red
     const nsfFeeLine = isNsfLine(nsfFeeLineData({ paymentNumber: "PAY-1" }, 25));
     expect(nsfFeeLine).toBe(true);
-    const admin = { actorIsAdmin: true, feeForPaymentId: "pay-1" };
+    const admin = { actorMayEditIssued: true, feeForPaymentId: "pay-1" };
     expect(customerMoveRefusal(facts({ ...admin, status: "SENT", nsfFeeLine }))).toBe("NOT_DRAFT");
     const paid = {
       ...admin,
