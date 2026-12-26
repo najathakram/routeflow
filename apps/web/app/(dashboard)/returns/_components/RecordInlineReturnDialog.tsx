@@ -72,7 +72,11 @@ import {
   type RefundErrorKind,
 } from "./refund-copy";
 import { confirmRefusal, walkInStoreCreditRefused } from "./quote-guards";
-import { InlineReturnSection, type InlineReturnSectionState } from "./InlineReturnSection";
+import {
+  AlreadyCredited,
+  InlineReturnSection,
+  type InlineReturnSectionState,
+} from "./InlineReturnSection";
 
 function money(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -705,6 +709,7 @@ export function RecordInlineReturnDialog({
               </dd>
             </div>
           </dl>
+          <AlreadyCredited amount={result.alreadyCredited} />
           {refundDone ? (
             <p role="status" className="text-sm text-navy">
               {refundedLine(refundDone.tender, money(refundDone.amount))}{" "}

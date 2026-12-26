@@ -14,12 +14,16 @@
  */
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import type { ownPacksOf } from "../products/pack-history";
 import {
+  allocateCentsLargestRemainder,
   computeLineSubtotal,
   normalizeBoxesPieces,
   refundableInvoiceOf,
   refundableLineShare,
   roundMoney,
+  scaleFrozenSplit,
+  toCents,
   type RefundableInvoice,
   type StoredInvoice,
   type RefundableInvoiceLine,
@@ -73,6 +77,8 @@ export interface CandidateInvoiceLine {
   priorPieces?: number;
   /** W-3008: the pieces live returns of BOTH doors took off this line's order line (a Create Return names it, too). */
   returnedPieces?: number;
+  /** W-3008: the pieces the order-wide count (`loadOrderPool`, the save's own) has credited on this line, memos included. */
+  creditedPieces?: number;
   /** SA-1091 A-1: the WHOLE invoice as stored (every line in row order, the NSF fee line flagged), so a slice is priced as what
    * the invoice CHARGED (`refundableLineShare`), never re-derived from this one line. The quote reads and sets it. */
   invoice?: RefundableInvoice;
@@ -195,6 +201,7 @@ export interface PricedChunk {
 }
 
 export interface QuoteBreakdown {
+  alreadyCredited?: number;
   chunks: PricedChunk[];
   subtotal: number;
   taxAmount: number;
@@ -245,9 +252,10 @@ export function resolveReturnPackFactor(
   return { factor: distinct[0] ?? productUnitsPerBox ?? null, conflictingPacks: null };
 }
 
-/** What earlier returns left less of on a line. */
-const takenOff = (l: CandidateInvoiceLine) =>
-  Math.max(0, l.priorPieces ?? 0, l.returnedPieces ?? 0);
+/** What earlier returns, and (`credits`) memos and refunds counted order-wide, left on a line. */
+const leftOnLine = (l: CandidateInvoiceLine, credits: boolean) =>
+  l.piecesQty -
+  Math.max(0, l.priorPieces ?? 0, l.returnedPieces ?? 0, (credits && l.creditedPieces) || 0);
 
 /**
  * W-3008: a sale can hold a product in two sizes (the pack changed between its lines). A return that names no line takes the
@@ -285,7 +293,7 @@ export function returnLinesBySize(
   const left = (l: CandidateInvoiceLine) =>
     Math.min(
       supply.find((r) => r.sourceOrderId === l.sourceOrderId)?.remainingPieces ?? 0,
-      l.piecesQty - takenOff(l),
+      leftOnLine(l, true),
     );
   const rank = (l: CandidateInvoiceLine) =>
     boxes > 0 && loose(l) ? 0 : left(l) >= ask(l.unitsPerBox) ? 2 : 1;
@@ -341,6 +349,7 @@ export interface AllocatedChunk {
  * its order — multiple lines from the SAME order share that one remaining figure, drained
  * in the caller's given (newest-line-first) order. Any pieces left over after every
  * candidate line is exhausted become one unallocated chunk (`line: null`) — the over-return.
+ * W-3008: pieces already credited are passed over first; past all room they fall on the lines, for the save to refuse.
  */
 export function allocateReturnedPieces(
   candidateLines: CandidateInvoiceLine[],
@@ -356,19 +365,22 @@ export function allocateReturnedPieces(
   const chunks: AllocatedChunk[] = [];
   let left = Math.max(0, requestedPieces);
 
-  for (const line of candidateLines) {
-    if (left <= 0) break;
-    if (line.productId !== productId) continue;
-    const cap = remaining.get(line.sourceOrderId) ?? 0;
-    if (cap <= 0) continue;
-    // B905: a line offers only what earlier inline returns of ITS OWN left (the supply cap is per order and product, so
-    // without this a fully returned line would take the chunk and price it at $0 while a sibling line still has the goods)
-    const take = Math.min(left, cap, line.piecesQty - takenOff(line));
-    if (take <= 0) continue;
-    chunks.push({ line, pieces: take });
-    remaining.set(line.sourceOrderId, cap - take);
-    left -= take;
-  }
+  for (const credits of [true, false])
+    for (const line of candidateLines) {
+      if (left <= 0) break;
+      if (line.productId !== productId) continue;
+      const cap = remaining.get(line.sourceOrderId) ?? 0;
+      if (cap <= 0) continue;
+      const had = chunks.find((c) => c.line === line);
+      // B905: a line offers only what earlier inline returns of ITS OWN left (the supply cap is per order and product, so
+      // without this a fully returned line would take the chunk and price it at $0 while a sibling line still has the goods)
+      const take = Math.min(left, cap, leftOnLine(line, credits) - (had?.pieces ?? 0));
+      if (take <= 0) continue;
+      if (had) had.pieces += take;
+      else chunks.push({ line, pieces: take });
+      remaining.set(line.sourceOrderId, cap - take);
+      left -= take;
+    }
 
   if (left > 0) chunks.push({ line: null, pieces: left });
   return chunks;
@@ -462,10 +474,13 @@ export interface LastSaleItem extends StoredInvoiceItem {
   productId?: string | null;
   boxes?: number | null;
   unitsPerBox?: number | null;
+  orderItem?: Parameters<typeof ownPacksOf>[1][number] | null;
 }
+type LastSaleBill = Omit<StoredInvoice, "items"> & { items?: readonly LastSaleItem[] | null };
 export interface LastSale {
   id: string;
-  invoice: Omit<StoredInvoice, "items"> & { items?: readonly LastSaleItem[] | null };
+  /** `order`: every live invoice of the same order. */
+  invoice: LastSaleBill & { order?: { invoices: readonly LastSaleBill[] } | null };
 }
 
 /**
@@ -610,6 +625,26 @@ export function creditOverrideAuditItems(chunks: readonly PricedChunk[]) {
 
 // ─── §3.3 totals ────────────────────────────────────────────────────────────────
 
+/** W-3008: only the money is over and some is left: lowers `chunks` to it, true. `gross`: tax included, in proportion; else net,
+ * and the tax stays (no memo credited it), so all the credits add up to the bill. */
+export function cutChunksTo(
+  chunks: Array<Pick<PricedChunk, "subtotal" | "taxAmount" | "categoryTax" | "unitPrice">>,
+  left: { remainingAmount: number; requestedQty?: number; remainingQty?: number },
+  gross = false,
+): boolean {
+  if ((left.requestedQty ?? 0) > (left.remainingQty ?? 0) + 0.001) return false;
+  if (!(left.remainingAmount > 0)) return false;
+  const worth = chunks.map((c) => toCents(c.subtotal + (gross ? c.taxAmount + c.categoryTax : 0)));
+  allocateCentsLargestRemainder(left.remainingAmount, worth).forEach((to, i) => {
+    const c = chunks[i];
+    const was = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };
+    const now = gross ? scaleFrozenSplit(was, to) : { ...was, net: to };
+    if (c.unitPrice && was.net) c.unitPrice = roundMoney((c.unitPrice * now.net) / was.net);
+    Object.assign(c, { subtotal: now.net, taxAmount: now.tax, categoryTax: now.categoryTax });
+  });
+  return true;
+}
+
 /** `CreditNote.amount = Σ subtotal + Σ taxAmount + Σ categoryTax`, each already rounded
  * per-chunk — this sums and rounds once more so the aggregate never drifts a fraction of
  * a cent off the sum of its own already-rounded parts. */
@@ -624,4 +659,19 @@ export function totalChunks(chunks: PricedChunk[]): QuoteBreakdown {
     categoryTax,
     total: roundMoney(subtotal + taxAmount + categoryTax),
   };
+}
+
+/** W-3008: the totals of `priced` over its `chunks` as `cutChunksTo` left them, and what was credited before. */
+export function refit<T extends QuoteBreakdown & { productBreakdown: object }>(
+  priced: T,
+  chunks: PricedChunk[],
+): T {
+  const now = totalChunks(chunks);
+  const alreadyCredited = roundMoney(priced.total - now.total);
+  if (!(alreadyCredited > 0)) return priced;
+  const breakdown = Object.keys(priced.productBreakdown).map((id) => [
+    id,
+    totalChunks(chunks.filter((c) => c.productId === id)),
+  ]);
+  return { ...priced, ...now, alreadyCredited, productBreakdown: Object.fromEntries(breakdown) };
 }

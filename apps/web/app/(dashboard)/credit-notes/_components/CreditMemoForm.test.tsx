@@ -798,6 +798,22 @@ describe("test 10: the done line", () => {
     act(() => mockCreateMutate.mock.calls[0][1].onSuccess(saved));
   }
 
+  it("goods credited before (W-3008): the form says why it gives less, and the save says its own amount", async () => {
+    nextQuote = () => memoQuote({ total: 100, alreadyCredited: 25.08 });
+    renderForm();
+    await addProduct();
+    expect(
+      screen.getByText(/\$25\.08 was already credited, so it isn't given again\./),
+    ).toBeTruthy();
+    fireEvent.click(giveButton());
+    mockSavedMemo = { id: "cn-1", amount: 90, amountUsed: 0 };
+    const answer = { ...saved, alreadyCredited: 35.08 }; // one more memo since the form
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess(answer));
+    expect(screen.getByText(/\$90\.00 credit given\./)).toBeTruthy();
+    expect(screen.getByText(/\$35\.08 was already credited/)).toBeTruthy();
+    expect(screen.queryByText(/\$25\.08/)).toBeNull();
+  });
+
   it("reads the saved memo: credit given, what came off, what is on the account", async () => {
     mockSavedMemo = { id: "cn-1", amount: 125.08, amountUsed: 100 };
     await save();

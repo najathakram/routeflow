@@ -182,6 +182,9 @@ const NON_WRITERS = new Set([
   // SA-1093 A-3: reads the live pack ONLY to compare it with a line's own snapshot, to say the line is already in
   // today's unit. The pack it restocks at still comes from the line (SA-158). It builds no line and writes nothing.
   "returns/returns-restock-pieces.ts",
+  // W-3008: the never-billed count asks ONLY whether the product has a pack today, to count a written-off invoice's goods as
+  // billed. No line factor, no amount, no write.
+  "returns/never-billed-gap.ts",
   // W-1478 MINOR-1: the PO stock line's Reserved figure reads the live pack ONLY as the `toPieces` fallback for a
   // LEGACY boxed order line with no own split (qty stored in boxes). It is a read-only figure: no line, no write.
   "inventory/stock-position.ts",

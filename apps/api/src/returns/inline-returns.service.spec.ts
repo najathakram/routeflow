@@ -304,10 +304,20 @@ describe("InlineReturnsService", () => {
         expect(out.headroomRefusal).toBeNull();
       });
 
-      it("the other door (gated order entry / driver quote) pays for no extra read and gets no field", async () => {
+      it("the other door (order entry / driver quote) shows what the save credits (W-3008), without the field", async () => {
         addonService.hasAddon.mockResolvedValue(true);
+        const taxed = { ...CHUNKS[0], productId: "p-1", taxAmount: 0, categoryTax: 0 };
+        const priced = { total: 100, chunks: [taxed], productBreakdown: { "p-1": {} } };
+        quoteFn.mockResolvedValue(priced);
+        refusalFn.mockImplementation(async (_db: any, chunks: any[]) => {
+          chunks[0].subtotal = 40; // 60.00 of the line was credited before
+          return null;
+        });
         const out: any = await service.quote(CAPTURE_DTO as any, OPERATOR);
-        expect(refusalFn).not.toHaveBeenCalled();
+        expect(refusalFn).toHaveBeenCalledWith(prisma, expect.anything(), { readOnly: true });
+        expect(out).toMatchObject({ total: 40, alreadyCredited: 60 });
+        expect(out.productBreakdown["p-1"]).toMatchObject({ total: 40 });
+        expect(priced.chunks[0].subtotal).toBe(100);
         expect(out).not.toHaveProperty("headroomRefusal");
       });
     });
@@ -315,9 +325,9 @@ describe("InlineReturnsService", () => {
     it("with the door credit-memo, quote and capture skip the add-on check and run", async () => {
       jest.spyOn(service as any, "lineHeadroomRefusal").mockResolvedValue(null);
       (prisma as any).forTenant = jest.fn().mockReturnValue(prisma);
-      quoteFn.mockResolvedValue({ total: 30, chunks: [] });
+      quoteFn.mockResolvedValue({ total: 0, chunks: [] });
       await expect(service.quote(CAPTURE_DTO as any, OPERATOR, "credit-memo")).resolves.toEqual({
-        total: 30,
+        total: 0,
         chunks: [],
         headroomRefusal: null,
       });
