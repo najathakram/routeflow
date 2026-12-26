@@ -23,6 +23,11 @@ jest.mock("../../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { Test } from "@nestjs/testing";
+import { AuditService } from "../../audit/audit.service";
+import { EntitlementsService } from "../../billing/entitlements.service";
+import { PrismaService } from "../../prisma/prisma.service";
+import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { randomUUID } from "crypto";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
@@ -2704,21 +2709,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
 
     it("part paid and paid: payments, balance and paid date untouched", async () => {
       for (const paid of [30, 50]) {
-        // eslint-disable-next-line no-await-in-loop
         const s = await seed({ shipped: false, paid });
-        // eslint-disable-next-line no-await-in-loop
         await dated(s, "2099-12-10", "2099-12-25", "Net 15");
         if (paid === 50)
-          // eslint-disable-next-line no-await-in-loop
           await h.prisma.invoice.update({
             where: { id: s.invoice.id },
             data: { status: "PAID", paidAt: new Date("2026-01-02T00:00:00Z") },
           });
-        // eslint-disable-next-line no-await-in-loop
         const before = await invoiceOf(s.invoice.id);
-        // eslint-disable-next-line no-await-in-loop
         await save(s, { issueDate: "2099-12-05" });
-        // eslint-disable-next-line no-await-in-loop
         const after = await invoiceOf(s.invoice.id);
         expect(day(after.dueDate)).toBe("2099-12-20");
         expect([after.status, after.paidAt, Number(after.total)]).toEqual([
@@ -2726,7 +2725,6 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           before.paidAt,
           Number(before.total),
         ]);
-        // eslint-disable-next-line no-await-in-loop
         expect(await h.prisma.invoicePayment.count({ where: { invoiceId: s.invoice.id } })).toBe(1);
       }
     }, 90_000);
@@ -2774,7 +2772,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       ).rejects.toMatchObject({ status: expect.any(Number) });
     }, 90_000);
 
-    it("regulated goods move within their month only, also when it is filed; then notes, a payment and a void go through", async () => {
+    it("regulated goods move within their month only, also when it is filed; then notes and a payment go through", async () => {
       const s = await seed({ shipped: false, filedA: "late" });
       await dated(s, "2026-09-10", "2099-12-25");
       await s.lockFiling();
@@ -2824,6 +2822,153 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         h.invoicesService.voidInvoice(t.invoice.id, t.principal("TENANT_ADMIN") as any),
       );
       expect((await invoiceOf(t.invoice.id)).status).toBe("VOID");
+    }, 90_000);
+
+    it("a sent due date wins over the follow; a new term counts from the new date", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      await save(s, { issueDate: "2099-12-05", dueDate: "2099-12-09" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-05", due: "2099-12-09" });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      await save(s, { issueDate: "2099-12-01", paymentTermsLabel: "Net 30" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2099-12-01", due: "2099-12-31" });
+    }, 90_000);
+
+    it("the deposit due day follows when it is the invoice date, and stays when typed", async () => {
+      const s = await seed({ shipped: false });
+      const deposit = async (on: string) => {
+        await dated(s, "2099-12-10", null);
+        await h.prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { depositPercent: 50, depositDueDate: new Date(`${on}T00:00:00Z`) },
+        });
+        await save(s, { issueDate: "2099-12-05" });
+        return day((await invoiceOf(s.invoice.id)).depositDueDate);
+      };
+      expect(await deposit("2099-12-10")).toBe("2099-12-05");
+      expect(await deposit("2099-12-12")).toBe("2099-12-12");
+    }, 90_000);
+
+    it("history: a followed due date is no terms change, also when the page sends it", async () => {
+      const s = await seed({ shipped: false });
+      await dated(s, "2099-12-10", "2099-12-25", "Net 15");
+      const termRows = () =>
+        h.prisma.auditLog.count({
+          where: { tenantId: s.tenantId, action: "invoice.terms-changed" },
+        });
+      await save(s, { issueDate: "2099-12-05", dueDate: "2099-12-20" });
+      await save(s, { issueDate: "2099-12-04" });
+      expect(await termRows()).toBe(0);
+      await save(s, { dueDate: "2099-12-30" });
+      expect(await termRows()).toBe(1);
+    }, 90_000);
+
+    it("regulated goods booked in a later month than the invoice: that month saves and is the one named", async () => {
+      const s = await seed({ shipped: false, filedA: "late" });
+      await dated(s, "2026-09-10", "2099-12-25");
+      await h.prisma.regulatedSalesLedger.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { periodBucket: "2026-12", soldAt: new Date("2026-12-02T00:00:00Z") },
+      });
+      await expect(save(s, { issueDate: "2026-10-05" })).rejects.toMatchObject({
+        response: {
+          message:
+            "This sale has regulated goods already counted in December 2026. The invoice date can move within that month.",
+        },
+      });
+      await save(s, { issueDate: "2026-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-12-05" });
+    }, 90_000);
+
+    it("regulated rows in two months: both are named and both save", async () => {
+      const s = await seed({ shipped: false, filedA: "late" });
+      await dated(s, "2026-08-10", "2099-12-25");
+      const [row] = await h.prisma.regulatedSalesLedger.findMany({
+        where: { invoiceId: s.invoice.id },
+      });
+      const { id: _id, ...copy } = row;
+      await h.prisma.regulatedSalesLedger.create({
+        data: { ...copy, periodBucket: "2026-12", soldAt: new Date("2026-12-02T00:00:00Z") } as any,
+      });
+      await expect(save(s, { issueDate: "2026-10-05" })).rejects.toMatchObject({
+        response: {
+          message:
+            "This sale has regulated goods already counted in September 2026 and December 2026. The invoice date can move within those months.",
+        },
+      });
+      await save(s, { issueDate: "2026-09-05" });
+      await save(s, { issueDate: "2026-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2026-12-05" });
+    }, 90_000);
+
+    it("a regulated row on the sale's other invoice does not hold this one", async () => {
+      const s = await seed({ siblings: true, filedA: "late" });
+      await h.prisma.regulatedSalesLedger.updateMany({
+        where: { tenantId: s.tenantId },
+        data: { invoiceId: s.sibling!.id },
+      });
+      await save(s, { issueDate: "2020-12-05" });
+      expect(await read(s.invoice.id)).toMatchObject({ issue: "2020-12-05" });
+    }, 90_000);
+
+    it("commission follows the new day of the sale right after the save", async () => {
+      const engine = (
+        await Test.createTestingModule({
+          providers: [
+            CommissionEngineService,
+            { provide: PrismaService, useValue: h.prisma },
+            { provide: EntitlementsService, useValue: { hasFlag: async () => true } },
+            { provide: AuditService, useValue: { log: async () => undefined } },
+          ],
+        }).compile()
+      ).get(CommissionEngineService);
+      const s = await seed({ shipped: false, paid: 50 });
+      const { tenantId } = s;
+      await dated(s, "2026-12-10", null);
+      const agent = async (name: string, ratePct: number, from: string, to: string | null) => {
+        const a = await h.prisma.salesAgent.create({ data: { name, status: "ACTIVE", tenantId } });
+        await h.prisma.salesAgentRate.create({
+          data: { tenantId, agentId: a.id, ratePct, effectiveFrom: new Date("2020-01-01") },
+        });
+        await h.prisma.agentAssignment.create({
+          data: {
+            tenantId,
+            customerId: (await invoiceOf(s.invoice.id)).customerId,
+            agentId: a.id,
+            effectiveFrom: new Date(from),
+            effectiveTo: to ? new Date(to) : null,
+          },
+        });
+        return a.id;
+      };
+      const before = await agent("Old agent", 10, "2020-01-01", "2026-12-01");
+      const after = await agent("New agent", 4, "2026-12-01", null);
+      const owed = async () =>
+        (await h.prisma.commissionAccrual.findMany({ where: { invoiceId: s.invoice.id } })).map(
+          (r) => [r.agentId, Number(r.payableAmount)],
+        );
+      const mocked = h.orders.commissionEngine;
+      h.orders.commissionEngine = engine;
+      try {
+        await h.tenantCtx.run(tenantId, () => engine.syncInvoiceCommission(s.invoice.id));
+        expect(await owed()).toEqual([[after, 2]]);
+        await save(s, { issueDate: "2026-11-28" });
+        expect(await owed()).toEqual([[before, 5]]);
+      } finally {
+        h.orders.commissionEngine = mocked;
+        for (const model of [
+          "commissionAdjustment",
+          "commissionAccrual",
+          "agentAssignment",
+          "salesAgentRate",
+          "salesAgent",
+        ] as const)
+          await (h.prisma as any)[model].deleteMany(
+            model === "commissionAdjustment"
+              ? { where: { accrual: { tenantId } } }
+              : { where: { tenantId } },
+          );
+      }
     }, 90_000);
   });
 });

@@ -277,7 +277,8 @@ export function countLinesChanged(prior: PriorLine[], next: PriorLine[]): number
  * A NON-DRAFT invoice was restated by an order edit (`rebuildSiblingDrafts` preserveStatus, or the issued
  * deposit mirror): the `invoice.revised` row, plus the `invoice.overpaid-after-restatement` row when the
  * confirmed payments now exceed the new total (the status helper holds it out of PAID; `overpaidBy`
- * shows the excess). Both in the restating transaction. The issue date is never touched by a revision.
+ * shows the excess). Both in the restating transaction. A restatement itself never moves the issue date (W-3148: a
+ * sent sale's edit writes it, and then the row carries both days).
  */
 export async function auditRestatement(
   tx: AuditTx,

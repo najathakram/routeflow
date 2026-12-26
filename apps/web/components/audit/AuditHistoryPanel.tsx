@@ -109,11 +109,26 @@ function factLines(entry: AuditHistoryEntry): string[] | null {
   ];
 }
 
+/** W-3148: an older-shaped revision row shows only the dates it moved. */
+function dateLines({ before, after }: AuditHistoryEntry): string[] {
+  const days = [
+    ["Invoice date", "issueDate"],
+    ["Due date", "dueDate"],
+  ];
+  return days
+    .filter(([, key]) => after && key in after)
+    .map(([label, key]) => {
+      const [was, is] = [before, after].map((v) => fmtCalendarDate(v?.[key] as string | null));
+      return `${label}: ${was} → ${is}`;
+    });
+}
+
 function valueLines(entry: AuditHistoryEntry): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
   if (isPriceLine(entry.action)) return priceLines(entry);
+  if (entry.action === "invoice.revised") return dateLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};

@@ -174,6 +174,25 @@ describe("W-2583 sent sale edit", () => {
     expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-31");
   });
 
+  it("W-3148: a term picked first counts from a date changed after it; both fields are 44 px on a phone", async () => {
+    mockInvoice = invoice({ paymentTermsLabel: "Net 15", dueDate: "2026-10-05T00:00:00.000Z" });
+    renderWithProviders(<EditInvoicePage />);
+    const terms = screen.getByDisplayValue("Net 15");
+    fireEvent.change(terms, { target: { value: "Net 30" } });
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "2026-09-10" } });
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-10-10");
+    expect(terms).toHaveClass("h-11");
+    expect(screen.getByLabelText("Due date")).toHaveClass("h-11");
+  });
+
+  it("W-3148: an emptied invoice date gets focus and says why on Save", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Issue date"), { target: { value: "" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Issue date is required.");
+    expect(screen.getByLabelText("Issue date")).toHaveFocus();
+  });
+
   it("boxed product adds 1 box", async () => {
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();

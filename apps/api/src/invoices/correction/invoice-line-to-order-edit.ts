@@ -381,7 +381,8 @@ const sameLines = (stored: readonly StoredRow[], items: readonly EditItem[]) =>
 export interface SaleEditDeps {
   prisma: Pick<PrismaService, "forTenant"> & SaleHeaderPrisma;
   featureConfig: InvoiceLedConfig;
-  orders: Pick<OrdersService, "updateOrderItems">;
+  orders: Pick<OrdersService, "updateOrderItems"> &
+    Partial<Pick<OrdersService, "commissionEngine">>;
   invoices: Pick<InvoicesService, "findOne" | "update">;
 }
 
@@ -602,7 +603,10 @@ export async function translateInvoiceEdit(
     const { invoices: invoicesService } = deps;
     if (header && mirror)
       await invoicesService.update(inv.id, headerOnlyPart(dto), actor); // W-2537 PR-B1: the draft's own details save
-    else if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
+    else if (header) {
+      const commission = deps.orders.commissionEngine;
+      await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, commission });
+    }
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
   const { orderId, live, lines, stored } = lineEdit;

@@ -10,7 +10,7 @@ import { auditTermsChanged, nextTerms } from "../invoice-terms-edit";
 import { afterIssuedEditInTx } from "../issued-invoice-edit";
 import { assertInvoiceCurrent, assertModeUnderLock } from "../locked-invoice-edit";
 import { termDays } from "../payment-terms";
-import { periodBucketOf } from "../../regulated/period";
+import { monthRange, periodBucketOf } from "../../regulated/period";
 import {
   SaleEditDryRun,
   dryRunMoneyOf,
@@ -78,34 +78,37 @@ export function saleHeaderOf(
     ]),
   );
   const issueDate = editedIssueDate(dto.issueDate, inv.issueDate); // the same day is no change
-  // W-3148: a due date that is the invoice date plus the term's days moves with it; a typed one stays, a sent one wins.
+  // W-3148: a day counted from the invoice date (due: the term's days; deposit: that day itself) moves with it; a typed
+  // one stays, a sent one wins.
+  const after = (from: unknown, n: number) =>
+    day(addCalendarDays(new Date(from as string), n)) as string;
+  const counted = (stored: unknown, n: number | null) =>
+    issueDate && inv.issueDate && n != null && day(stored) === after(inv.issueDate, n)
+      ? after(issueDate, n)
+      : undefined;
   const days = termDays(inv.paymentTermsLabel);
-  const dueAfter = (from: unknown) => day(addCalendarDays(new Date(from as string), days!));
-  const follows =
-    !!issueDate &&
-    dto.dueDate === undefined &&
-    sent.paymentTermsLabel === undefined && // a new term counts from the new date in `nextTerms`
-    days != null &&
-    !!inv.issueDate &&
-    day(inv.dueDate) === dueAfter(inv.issueDate);
+  const dueDay = sent.paymentTermsLabel === undefined ? counted(inv.dueDate, days) : undefined; // a new term: `nextTerms`
   const next = nextTerms(
     { ...inv, issueDate: issueDate ?? inv.issueDate },
     {
-      dueDate: follows ? dueAfter(issueDate) : dto.dueDate,
+      dueDate: dto.dueDate === undefined ? dueDay : dto.dueDate,
       paymentTermsLabel: sent.paymentTermsLabel,
     },
   );
+  const deposit = counted(inv.depositDueDate, 0);
   const data = {
     ...invoiceHeaderData(sent, { dueDate: null, depositDueDate: null }, issueDate),
     ...(next.changed && { dueDate: next.dueDate, paymentTermsLabel: next.label }), // W-2581: an emptied date too
+    ...(deposit && { depositDueDate: new Date(deposit) }),
   };
   if (Object.keys(data).length === 0) return null;
-  return { data, terms: next.changed ? next : null, actor };
+  const followed = dueDay !== undefined && day(next.dueDate) === dueDay; // the term did not change: no terms row
+  return { data, terms: next.changed && !followed ? next : null, actor };
 }
 
 /**
- * W-3148: regulated goods are reported by the month of the invoice date, so that date moves only within its month (filed
- * or not: no money moves). `null`: the save may go on. Ordinary goods have no ledger row and move anywhere.
+ * W-3148: the date of a sale with regulated goods moves within its own month, or into a month the ledger has them in (filed
+ * or not: no row moves). `null`: the save may go on. Ordinary goods have no ledger row and move anywhere.
  */
 export async function regulatedMonthWords(
   db: any,
@@ -114,17 +117,21 @@ export async function regulatedMonthWords(
 ): Promise<string | null> {
   const to: Date | undefined = header?.data.issueDate;
   if (!to || !inv.issueDate || periodBucketOf(inv.issueDate) === periodBucketOf(to)) return null;
-  const counted = await db.regulatedSalesLedger.findFirst({
-    where: { invoiceId: inv.id },
-    select: { id: true },
+  // The months the goods are booked in, which a late sale (W-965) or a later correction can set apart from the invoice's.
+  const rows: { periodBucket: string }[] = await db.regulatedSalesLedger.findMany({
+    where: { invoiceId: inv.id, entryType: "SALE" },
+    select: { periodBucket: true },
   });
-  if (!counted) return null;
-  const month = new Date(inv.issueDate).toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `This sale has regulated goods already counted in ${month}. The invoice date can move within that month.`;
+  const months = [...new Set(rows.map((r) => r.periodBucket))].sort();
+  if (months.length === 0 || months.includes(periodBucketOf(to))) return null;
+  const named = months.map((m) =>
+    monthRange(m).from.toLocaleDateString("en-US", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    }),
+  );
+  return `This sale has regulated goods already counted in ${new Intl.ListFormat("en").format(named)}. The invoice date can move within ${months.length > 1 ? "those months" : "that month"}.`;
 }
 
 /** An invoice's own figures as a preview answers them; the details move no stock. */
@@ -145,7 +152,11 @@ export async function saveSaleHeader(
   id: string,
   dto: UpdateInvoiceDto,
   header: SaleHeader,
-  opts: { expectedUpdatedAt: string | undefined; dryRun?: boolean },
+  opts: {
+    expectedUpdatedAt: string | undefined;
+    dryRun?: boolean;
+    commission?: { syncInvoiceCommissionSafe(id: string, db?: any): Promise<void> };
+  },
 ): Promise<void> {
   const tenantId = prisma.getTenantId() ?? null;
   await prisma.tenantTransaction(async (tx: any) => {
@@ -174,6 +185,8 @@ export async function saveSaleHeader(
       },
     );
     await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+    // W-3148: with no order date of its own, the invoice date is the day of the sale that commission is counted by.
+    if (header.data.issueDate) await opts.commission?.syncInvoiceCommissionSafe(id, tx);
     if (opts.dryRun) throw new SaleEditDryRun(await storedFigures(tx, id));
   });
 }
