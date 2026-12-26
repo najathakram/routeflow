@@ -632,7 +632,19 @@ export class SalesAgentsService {
       orderBy: { effectiveFrom: "desc" },
       select: { ratePct: true, effectiveFrom: true },
     });
+    // W-3123: who holds a sale of today, by the commission engine's own rule. Not always the open row's agent.
+    const today = new Date(tenantTodayDay(await tenantTimeZone(this.prisma), new Date()));
+    const holder = await this.prisma.forTenant().agentAssignment.findFirst({
+      where: {
+        customerId,
+        effectiveFrom: { lte: today },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: today } }],
+      },
+      orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+      select: { id: true, agent: { select: { name: true } } },
+    });
     return {
+      todayAgent: holder && holder.id !== assignment?.id ? holder.agent.name : null,
       assignment: assignment
         ? { id: assignment.id, effectiveFrom: assignment.effectiveFrom, agent: assignment.agent }
         : null,

@@ -45,6 +45,7 @@ import {
 } from "./sale-revision";
 import {
   refusedWords,
+  regulatedMonthWords,
   saleHeaderOf,
   saveSaleHeader,
   storedFigures,
@@ -119,12 +120,14 @@ const isUnclearUnit = (it: EditItem, row: StoredRow | null) =>
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
-  const changed = uncarriedFigures(it, row); // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape)
+  // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape). W-3149: a product NEW to the
+  // sale may be sold by a unit, and the order engine judges its count, split and name.
+  const changed = uncarriedFigures(it, row).filter((f) => row || !it.productId || f !== "unit");
   if (changed.length > 0)
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
-  if (isUnclearUnit(it, row))
+  if (row ? isUnclearUnit(it, row) : requestsUnit(it) && !(num(it.qty) > 0))
     throw lineRefused(
       `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
     );
@@ -148,14 +151,13 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
   (row && reasonChanged(it, row))
     ? { overrideReason: text(it.overrideReason) }
     : {}),
-  ...(requestsUnit(it)
-    ? {
-        unitLabel: it.unitLabel,
-        // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
-        ...(num(it.qty) === 0 && row
-          ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
-          : {}),
-      }
+  ...(requestsUnit(it) ? { unitLabel: it.unitLabel } : {}),
+  // a stored unit line sends no split; a new one sends what came, so the engine can refuse it
+  ...(requestsUnit(it) && row
+    ? // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
+      num(it.qty) === 0
+      ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
+      : {}
     : {
         ...(it.boxes != null ? { boxes: it.boxes } : {}),
         ...(it.pieces != null ? { pieces: it.pieces } : {}),
@@ -380,7 +382,8 @@ const sameLines = (stored: readonly StoredRow[], items: readonly EditItem[]) =>
 export interface SaleEditDeps {
   prisma: Pick<PrismaService, "forTenant"> & SaleHeaderPrisma;
   featureConfig: InvoiceLedConfig;
-  orders: Pick<OrdersService, "updateOrderItems">;
+  orders: Pick<OrdersService, "updateOrderItems"> &
+    Partial<Pick<OrdersService, "commissionEngine">>;
   invoices: Pick<InvoicesService, "findOne" | "update">;
 }
 
@@ -442,6 +445,8 @@ async function readSaleEdit(
   const header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
+  const counted = await regulatedMonthWords(db, inv, header);
+  if (counted) throw lineRefused(counted, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
     : [];
@@ -599,7 +604,10 @@ export async function translateInvoiceEdit(
     const { invoices: invoicesService } = deps;
     if (header && mirror)
       await invoicesService.update(inv.id, headerOnlyPart(dto), actor); // W-2537 PR-B1: the draft's own details save
-    else if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
+    else if (header) {
+      const commission = deps.orders.commissionEngine;
+      await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, commission });
+    }
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
   const { orderId, live, lines, stored } = lineEdit;

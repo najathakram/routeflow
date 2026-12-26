@@ -129,6 +129,7 @@ export function repriceLine(
       ...stored,
       ...common,
       listPrice: unitLine?.listPrice ?? opt.listPrice,
+      unitFactor: opt.factorToBase, // W-3138: the unit's size; a draft does not store it
       // W-2207: the line's cost is read at its level (piece cost x factor), like the price beside it
       ...(common.avgCost != null
         ? { avgCost: costPerSellingUnit(common.avgCost, opt.factorToBase) }

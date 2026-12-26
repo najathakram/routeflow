@@ -169,7 +169,7 @@ export function ProductCombobox({
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
           if (e.key === "ArrowDown") setOpen(true);
-          // Enter in an empty box submits the form: shut the list so the refusal's words show. A scan types first.
+          // Enter in an empty box shuts the list, off any words under the field. A scan types first.
           if (!nav.onKeyDown(e) && e.key === "Enter" && !search) setOpen(false);
         }}
         {...nav.inputProps}

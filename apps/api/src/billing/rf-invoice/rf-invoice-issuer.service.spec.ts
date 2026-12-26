@@ -120,6 +120,7 @@ function make(
       }),
     },
     auditLog: {
+      findMany: jest.fn(async () => []), // no payment recorded by hand
       create: jest.fn(async ({ data }: any) => {
         audits.push(data);
         return data;

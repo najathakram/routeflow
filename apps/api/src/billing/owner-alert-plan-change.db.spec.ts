@@ -66,6 +66,7 @@ describeDb("W1 owner alerts on plan changes (real Postgres)", () => {
       {
         notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
         notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+        freeMoveMails: jest.fn(),
       } as any, // billingNotification
       planTransition,
       undefined, // scheduledPrice
@@ -181,6 +182,7 @@ describeDb("W1 owner alerts on plan changes (real Postgres)", () => {
     });
 
     it("F24c: a downgrade, a cancel (over it) and an undo each send one mail", async () => {
+      getSubscription.mockResolvedValue({ monthlyPrice: null }); // the undo reads the page's price
       const id = await tenantIn("ACTIVE");
       await mutations.downgrade(id, "STARTER", []);
       expect(mails()).toHaveLength(1);
@@ -213,6 +215,7 @@ describeDb("W1 owner alerts on plan changes (real Postgres)", () => {
     });
 
     it("an undo with nothing armed -> no mail; an undo of an armed cancel -> one", async () => {
+      getSubscription.mockResolvedValue({ monthlyPrice: null }); // the undo reads the page's price
       const id = await tenantIn("ACTIVE");
       await mutations.resume(id);
       expect(mails()).toHaveLength(0);

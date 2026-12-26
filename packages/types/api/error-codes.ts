@@ -1307,6 +1307,8 @@ export const API_ERROR_CODES = {
   ACTIVATION_PERIOD_ALREADY_ENDED: "ACTIVATION_PERIOD_ALREADY_ENDED",
   /** Back office: a manual activation's window would run over an already PAID RouteFlow invoice. 409. */
   ACTIVATION_OVERLAPS_PAID_PERIOD: "ACTIVATION_OVERLAPS_PAID_PERIOD",
+  /** Back office: the payment a manual activation should replace is no longer the last one. 409. */
+  ACTIVATION_LAST_PAYMENT_CHANGED: "ACTIVATION_LAST_PAYMENT_CHANGED",
   /** 403 `code` when an operator holds none of the feature groups an endpoint needs; `groups` lists them. */
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */

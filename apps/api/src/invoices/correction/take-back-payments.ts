@@ -175,6 +175,8 @@ export async function takeBackPaymentsInTx(
   tx: any,
   ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
   invoiceId: string,
+  /** W-2697: filled with payment row id -> the credit this run made of it. */
+  made?: Map<string, string>,
 ): Promise<number> {
   const inv = await tx.invoice.findUnique({
     where: { id: invoiceId },
@@ -211,6 +213,7 @@ export async function takeBackPaymentsInTx(
       { wholePayment: true },
     );
     credit = roundMoney(credit + moved.credit);
+    if (moved.creditId) made?.set(r.id, moved.creditId);
   }
   return credit;
 }

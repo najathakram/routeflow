@@ -1,4 +1,5 @@
 import { roundMoney, toCents } from "@routeflow/pricing";
+import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { prorateDaily } from "./billing-math";
 import { boundary, snapToBoundary } from "./rf-invoice/calendar-windows";
 
@@ -91,6 +92,16 @@ export function walkCoverage(floor: Date, windows: readonly CoverageWindow[]) {
     }
   }
   return { paidThrough: new Date(cursor), reached, gap: all.some((x) => x.end > cursor) };
+}
+
+/** The same walk to the UNROUNDED end: where a payment recorded on top of `windows` starts (`at` when none covers it). */
+export function paidEndFrom(at: Date, windows: readonly CoverageWindow[]): Date {
+  let end = at;
+  for (const w of [...windows].sort((a, b) => a.periodStart.getTime() - b.periodStart.getTime())) {
+    const joins = w.periodStart <= end || snapToBoundary(w.periodStart) <= snapToBoundary(end);
+    if (joins && w.periodEnd > end) end = w.periodEnd;
+  }
+  return end;
 }
 
 /** The stretches of [from, to) that no window covers, by the same walk. */
@@ -255,9 +266,14 @@ export function activationClusters(rows: readonly ActivationRecord[]): Activatio
   const sorted = [...rows].sort((x, y) => x.at.getTime() - y.at.getTime());
   const groups: ActivationRecord[][] = [];
   let prev: number | null = null;
+  const isMarker = (r: ActivationRecord) =>
+    r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER;
   for (const r of sorted) {
-    if (prev === null || r.at.getTime() - prev > ACTIVATION_CLUSTER_GAP_MS) groups.push([r]);
-    else groups[groups.length - 1].push(r);
+    const last = groups.at(-1);
+    // one marker per payment: a second one inside the gap is a second payment
+    const second = isMarker(r) && last?.some(isMarker);
+    if (!last || second || r.at.getTime() - prev! > ACTIVATION_CLUSTER_GAP_MS) groups.push([r]);
+    else last.push(r);
     prev = r.at.getTime();
   }
   const clusters: ActivationCluster[] = [];

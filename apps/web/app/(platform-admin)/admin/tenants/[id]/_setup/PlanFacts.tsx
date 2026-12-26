@@ -48,7 +48,7 @@ export function PlanFacts({
       <dl className="su-facts">
         <Fact label="Plan">{facts.planName}</Fact>
         <Fact label="Each month">{facts.eachMonth ?? "No price set yet"}</Fact>
-        <Fact label="Special price">{facts.specialPrice ?? "None"}</Fact>
+        <Fact label="Special price">{facts.specialPrice ?? facts.keptPrice ?? "None"}</Fact>
         <Fact label="Extras">
           {facts.extras.length > 0 ? `${facts.extras.join(", ")}, billed on top` : "None"}
         </Fact>

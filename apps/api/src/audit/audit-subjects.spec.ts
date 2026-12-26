@@ -21,7 +21,6 @@ const DATA: Record<string, Rec[]> = {
   supplier: [{ ...parts, tenantId: "t1" }],
   user: [{ id: "u2", tenantId: "t1", username: "sam" }],
   advancePayment: [{ id: "a1", tenantId: "t1", customer: acme }],
-  customerRefund: [{ id: "r1", tenantId: "t1", customer: acme }],
   return: [{ id: "rt1", tenantId: "t1", customer: acme }],
   supplierCredit: [{ id: "sc1", tenantId: "t1", supplier: parts }],
 };
@@ -91,7 +90,6 @@ describe("Activity subjects", () => {
     ["Supplier", "s1", "supplier-payment.recorded", [SUPP]],
     ["User", "u2", "user.role-changed", [{ type: "User", id: "u2", name: "sam" }]],
     ["advance", "a1", "customer-credit.created", [CUST]],
-    ["CustomerRefund", "r1", "refund.requested", [CUST]],
     ["Return", "rt1", "return.refund-recorded", [CUST]],
     ["SupplierCredit", "sc1", "supplier-credit.refunded", [SUPP]],
   ])("a %s line names its record", async (type, id, action, expected) => {
@@ -104,6 +102,20 @@ describe("Activity subjects", () => {
       { type: "Customer", id: "c1" },
     ];
     expect(await subjectsOf(row("payment", "pay1", "payment.voided", refs))).toEqual([INV, CUST]);
+  });
+
+  it.each([
+    ["its Customer", "c1"],
+    ["the memo it was paid from, once that customer was merged away", "gone"],
+  ])("a refund line names its customer through %s, without reading the refund", async (_by, id) => {
+    const refs = [
+      { type: "CreditNote", id: "cn1" },
+      { type: "Customer", id },
+    ];
+    expect(await subjectsOf(row("CustomerRefund", "r1", "refund.paid", refs))).toEqual([
+      { type: "CreditNote", id: "cn1", name: "CM-1" },
+      CUST,
+    ]);
   });
 
   it("reads each type once for 50 lines, scoped to the reader's tenant", async () => {
