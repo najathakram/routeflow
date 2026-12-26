@@ -186,11 +186,7 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { rebuildOwed } from "../orders/invoice-owed";
-import {
-  reconcileSplitOrderDrafts,
-  type DraftReconcileOpts,
-  type SplitReconcileDeps,
-} from "./split-draft-reconcile";
+import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
@@ -224,6 +220,7 @@ import {
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
+import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -624,7 +621,6 @@ export class InvoicesService {
   ) {
     const db = txClient ?? this.prisma;
 
-    // Fetch order with non-cancelled line items
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -1002,13 +998,16 @@ export class InvoicesService {
     tenantId: string | null;
     extraInvoiceData: Record<string, any>;
     include: any;
+    planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
 
     // F2: billing a DRAFT order SELLS its lines. Refuse a banned one (the standard 409) BEFORE the
     // license guard, the split flag + its audit, the number reservation and the deposit-mirror send.
     const productIds = remainingItems.map(({ li }: any) => li.productId);
-    const judged = await judgeDraftOrderSale(this, tenantId, order, productIds);
+    const judged = params.planOnly
+      ? undefined!
+      : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
     // W6b backstop: re-run the license guard at invoice time. Catches a regulated
     // line added to the order after its create-time guard (buyer merge) or a license
@@ -1016,25 +1015,20 @@ export class InvoicesService {
     // is written (inside the tx), so a block never half-creates. Category resolves
     // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
     // orderId is passed so ORDER-scoped §8 overrides apply.
-    await this.authGuard.assertAuthorizedOrThrow({
-      customerId: order.customerId,
-      lines: remainingItems.map(({ li }) => ({
-        trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
-      })),
-      orderId: order.id,
-    });
+    const lines = remainingItems.map(({ li }) => ({
+      trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
+    }));
+    const { id: orderId, customerId } = order;
+    if (!params.planOnly)
+      await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
 
     // F-05 #2093: flag (never block) + ONE audit row outside any tx; children inherit the flags.
-    const flagged = await flagSplitRestrictedLines(
-      this.sellingRestrictions,
-      this.prisma,
-      this.logger,
-      {
-        ...{ tenantId, order, remainingItems },
-      },
-    );
+    const sold = { tenantId, order, remainingItems };
+    const flagged = params.planOnly
+      ? []
+      : await flagSplitRestrictedLines(this.sellingRestrictions, this.prisma, this.logger, sold);
     const orderSubtotal = Number(order.subtotal) || 1;
 
     const groupData = groups.map((g) => {
@@ -1146,6 +1140,7 @@ export class InvoicesService {
       // and reconcileOrderDraftInvoice totals.
       gd.total = roundMoney(gd.subtotal + gd.taxAmount + gd.shippingFee - gd.discount);
     });
+    if (params.planOnly) return groupData;
 
     const multi = groupData.length > 1;
     const invoiceGroupId = multi ? randomUUID() : null;
@@ -1371,7 +1366,7 @@ export class InvoicesService {
    * invoice keeps this OUT of split/partial territory — never fold every order line
    * onto just one of several sibling/partial invoices.
    */
-  async reconcileOrderDraftInvoice(orderId: string, opts: DraftReconcileOpts) {
+  async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) => {
       const by = { orderId, tenantId: this.prisma.getTenantId(), userId: opts.actor };
@@ -1395,10 +1390,10 @@ export class InvoicesService {
    * are returned for the edit response. Under the R-1 lock order (own tx unless one is passed). B1461: the
    * ledger funnel is bound HERE, under the locks, for the apply only (plan mode never gets a writer).
    */
-  async followPartialPrices(orderId: string, tx?: any) {
+  async followPartialPrices(orderId: string, tx?: any, drop?: string[]) {
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
-      applyPartialPriceFollow(this.followDeps(), db, orderId, (id, items) =>
+      applyPartialPriceFollow({ ...this.followDeps(), drop }, db, orderId, (id, items) =>
         this.resyncInvoiceLedger(id, orderId, items, db),
       ),
     );
@@ -1444,7 +1439,14 @@ export class InvoicesService {
     return out;
   }
 
-  private splitDeps(): SplitReconcileDeps {
+  /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
+  async pickupDue(orderId: string) {
+    return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, (opts) =>
+      this.createInvoiceFromOrderWithTenant(orderId, this.prisma.getTenantId(), undefined, opts),
+    );
+  }
+
+  private splitDeps(): drafts.SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
       rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
@@ -1454,11 +1456,11 @@ export class InvoicesService {
 
   private async reconcileOrderDraftInvoiceLocked(
     orderId: string,
-    opts: DraftReconcileOpts & { tx: any },
+    opts: drafts.DraftReconcileOpts & { tx: any },
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
-    const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
+    const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
     const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
@@ -2189,8 +2191,8 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
-    opts: { handOver?: boolean } = {},
-  ) {
+    opts: { handOver?: boolean; skip?: ReadonlySet<string>; planOnly?: boolean } = {}, // W-2667: skip = line, product ids
+  ): Promise<any[]> {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
       include: {
@@ -2205,9 +2207,11 @@ export class InvoicesService {
         li,
         remainingQty: remainingToBill(li, held.basis, "routeHeld", held.routeLines),
       }))
-      .filter((x: any) => x.remainingQty > 0.001);
+      .filter((x: any) => x.remainingQty > 0.001)
+      .filter(({ li }: any) => !opts.skip?.has(li.id) && !opts.skip?.has(li.productId));
 
     if (remainingItems.length === 0) {
+      if (opts.planOnly) return [];
       // Nothing left to invoice — return the order's existing invoice(s). (W4: array.)
       return this.prisma.invoice.findMany({
         where: { orderId, ...(tenantId ? { tenantId } : {}) },
@@ -2313,6 +2317,7 @@ export class InvoicesService {
       db: this.prisma,
       tenantId,
       extraInvoiceData,
+      planOnly: opts.planOnly,
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -2321,6 +2326,7 @@ export class InvoicesService {
         payments: true,
       },
     });
+    if (opts.planOnly) return created;
 
     // Issuance at order placement for the REGULAR-order path (buyer portal + operator
     // create), gated identically to createInvoiceFromOrder: a deposit actually applies,
@@ -3922,7 +3928,6 @@ export class InvoicesService {
         this.prisma.getTenantId(),
       );
 
-      // Delete line items
       await tx.invoiceItem.deleteMany({ where: { invoiceId: id } });
 
       // Sales agents & commissions: throws ConflictException (409) if any
@@ -4055,7 +4060,6 @@ export class InvoicesService {
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
-    // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
     // Helper: update items on a single invoice and recalculate totals
@@ -4162,7 +4166,6 @@ export class InvoicesService {
 
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
-        // Build itemId → newUnitPrice for items whose productId matches
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
           if (

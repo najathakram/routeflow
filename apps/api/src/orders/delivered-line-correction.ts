@@ -76,6 +76,7 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
+import { editReplacesLines } from "./order-edit-payload";
 import { bookedPieces } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
@@ -90,6 +91,7 @@ import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 
 /**
  * SA-1506 PR-1a (Amendment 1, C1-C2, B2-B5, B8): the edit-side glue of a delivered-line correction, kept out of
@@ -481,7 +483,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             sale,
             heldCounts,
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
-      if (rebuilt === null) {
+      // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
+      if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition
       }
@@ -498,8 +501,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
           throw needReview("an issued invoice would cost more");
       }
+      // W-2667: a full list that left a draft without a row gets the answer it gets with the switch off
+      const emptied = {
+        id: { in: partsBefore?.parts.map((p) => p.id) ?? [] },
+        items: { none: {} },
+      };
+      if (editReplacesLines(i.dto, i.user?.role) && (await tx.invoice.count({ where: emptied })))
+        await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
       restated = true;
-      restatedRows = rebuilt;
+      restatedRows = rebuilt ?? [];
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
       // mirror, a draft that isn't a sent sale yet: its picked credit is settled after the commit, as on the order page, and a
       // cash move the judge collected (invoice-led, W-2628) stays pending, so `ended` refuses the save.
@@ -511,7 +521,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           sale: !!i.sale,
           user: i.user,
           excess,
-          rebuilt,
+          rebuilt: rebuilt ?? [],
         });
       await ended(tx);
     },

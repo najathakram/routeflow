@@ -1,4 +1,10 @@
 import { assertPartKeepsALine, readPartLines } from "./assert-part-keeps-a-line";
+import { handSplitDrafts } from "./split-draft-reconcile";
+
+jest.mock("./split-draft-reconcile", () => ({
+  ...jest.requireActual("./split-draft-reconcile"),
+  handSplitDrafts: jest.fn().mockResolvedValue(false),
+}));
 
 const line = (id: string, more = {}) => ({
   id,
@@ -73,6 +79,14 @@ describe("assertPartKeepsALine (W-2646)", () => {
   ])("passes when %s", async (_n, after) => {
     await expect(
       assertPartKeepsALine(tx(two, after), "o", await before(), "OPERATOR"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("W-2667: drafts split by hand: the emptied one follows, nothing is refused", async () => {
+    const held = await before();
+    jest.mocked(handSplitDrafts).mockResolvedValueOnce(true);
+    await expect(
+      assertPartKeepsALine(tx(two, [line("a"), struck]), "o", held, "OPERATOR"),
     ).resolves.toBeUndefined();
   });
 

@@ -1554,6 +1554,8 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   [`${S}.followDeps`]: inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
+  "orders/edit-overpay-judge.ts::relinkFullList": inv1("staff edit"), // W-2667
+  "invoices/partial-price-follow.ts::applyPartialPriceFollow": inv1("staff edit"), // W-2667: relinkFullList re-derives the counts after it
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
   "orders/held-short-counts.ts::carryBilledCounts": inv1("staff edit"), // W-2846: a full-list save that keeps its invoices
   "orders/edit-overpay-judge.ts::judgeOrKeepInvoices": inv1("staff edit"), // W-2846: relinks before the held look

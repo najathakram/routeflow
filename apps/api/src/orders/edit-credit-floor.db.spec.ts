@@ -25,7 +25,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
-import { followingPlan, readOnlySplitDeps } from "../invoices/split-draft-reconcile";
+import { followingPlan } from "../invoices/split-draft-reconcile";
 import { Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MovementType } from "@prisma/client";
@@ -1886,7 +1886,7 @@ describeDb(
             // W-2667: hand-split drafts that follow are written with what the resync planner reads
             const follows =
               a[1].shortDraftIsPartial === false &&
-              !!(await followingPlan(readOnlySplitDeps, a[0], db));
+              !!(await followingPlan(svc.splitDeps(), a[0], db));
             await ask(db, follows ? { resync: true } : { resync: false, draft: true });
             return draftWriter(...a);
           }) as any),

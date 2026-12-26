@@ -3,7 +3,7 @@ import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
-import { staleDraftOf } from "../invoices/split-draft-reconcile";
+import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 import type { HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
@@ -97,6 +97,7 @@ export async function syncInvoicesAfterEdit(
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
   let invoiceOutOfStep: InvoiceOutOfStep | undefined;
   let invoicesRestated: InvoiceRestated[] = [];
+  let partDrafts = !!(routing.restatedInTx || routing.postDeliveryEdit); // may one be left behind?
   // Keep the order's linked invoice(s) in lockstep with the edit.
   //  - Undelivered edit: re-sync the open pending-mirror draft at order basis
   //    (no-op when there's no open draft) — unchanged.
@@ -135,17 +136,22 @@ export async function syncInvoicesAfterEdit(
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     if (res === RECONCILE_KEPT) invoiceOutOfStep = await reportBail(orderId, report);
-    if (res === RECONCILE_PARTIALS)
-      invoiceOutOfStep =
-        (await reportStale(orderId, !!routing.fullyBilledBefore, report)) ??
-        (routing.owedInvoiceId
-          ? { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" }
-          : undefined);
+    partDrafts = res === RECONCILE_PARTIALS;
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
   const followed = staffEdit && !rebuilt ? await invoices.followPartialPrices(orderId) : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
+  // after the price follow, so a price it just wrote doesn't read as missed
+  // W-2667: a hand-split draft left behind is named, whichever path left it
+  // advisory and after the commit: a failed read never fails a saved order
+  if (partDrafts)
+    invoiceOutOfStep ??= await reportStale(orderId, !!routing.fullyBilledBefore, report).catch(
+      (e) => void report?.logger.error(`W-2667: order ${orderId}: drafts not checked: ${e}`),
+    );
+  // W-2846: this edit asked more of the part drafts than they bill, and they stayed as they are
+  if (partDrafts && !routing.restatedInTx && !routing.postDeliveryEdit && routing.owedInvoiceId)
+    invoiceOutOfStep ??= { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" };
   return {
     issuedPartialsUnchanged,
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
@@ -178,7 +184,7 @@ async function reportStale(
   report: InvoiceSyncReport | undefined,
 ): Promise<InvoiceOutOfStep | undefined> {
   if (!report) return undefined;
-  const invoiceId = await staleDraftOf(report.db, orderId, billedBefore);
+  const [invoiceId] = await staleDraftsOf(report.db, orderId, billedBefore);
   if (!invoiceId) return undefined;
   report.logger.error(
     `W-2667: order ${orderId} was saved but its draft ${invoiceId} was not updated`,

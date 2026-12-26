@@ -80,20 +80,22 @@ export const HELD_LINE_SELECT = {
   promoFreeUnits: true,
   overrideReason: true,
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
-  name: true, // W-2846: what a re-created unlisted line is matched by
+  // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
+  name: true,
+  invoiceItems: { select: { id: true, invoiceId: true, invoice: { select: { status: true } } } },
 } as const;
 
-/** The at-stop door's held read (narrower than `heldLinesOf`). */
+/** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */
 export const doorLinesOf = (orderId: string) =>
   ({
     where: { orderId },
-    // W-2610: `subtotal` so the credit floor sees a money-only cut
     select: {
       ...EXISTING_LINE_SELECT,
       deliveredQty: true,
-      invoicedQty: true, // W-2846
       promoFreeUnits: true,
-      subtotal: true,
+      subtotal: true, // W-2610: so the credit floor sees a money-only cut
+      invoicedQty: true, // W-2667: was the order fully billed before this change?
+      invoiceItems: HELD_LINE_SELECT.invoiceItems,
     },
   }) as const;
 

@@ -16,6 +16,7 @@ const CALLERS = [
   "orders/delivered-line-facts.ts",
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
+  "invoices/assert-part-keeps-a-line.ts", // W-2667: with the switch on, an approval at a stop keeps its refusal (no stock)
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
   "invoices/correction/mirror-door.ts", // W-2592: the config type only; its own mode row, no stock write of its own
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
