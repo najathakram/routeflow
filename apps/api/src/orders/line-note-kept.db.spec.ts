@@ -287,6 +287,40 @@ describeDb("W-3193: a rewritten line keeps its note", () => {
     expect(await read("staff swap", s)).toEqual(both("B4=- D2=-"));
   }, 120_000);
 
+  it("a customer naming a line of another order, or of another business, gets no note from it", async () => {
+    const s = await seed();
+    const other = await seed();
+    const p = h.prisma;
+    const { total, subtotal, customerId } = await p.order.findUniqueOrThrow({
+      where: { id: s.orderId },
+    });
+    const second = await p.order.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId,
+        orderNumber: `ORD2-${s.orderId}`,
+        status: "PENDING",
+        subtotal,
+        total,
+      },
+    });
+    const note = { productId: s.A, qty: 1, unitPrice: 5, subtotal: 5, notes: "theirs" };
+    const mine = await p.orderItem.create({
+      data: { tenantId: s.tenantId, orderId: second.id, position: 0, ...note },
+    });
+    // the same product id on the other business's line, so only the order scope can keep it out
+    await p.orderItem.update({ where: { id: other.ids[0] }, data: note });
+    for (const foreign of [mine.id, other.ids[0]]) {
+      const items = await buyerList(s);
+      items[0].orderItemId = foreign;
+      await buyerSave(s, items).catch((e: Error) =>
+        process.stdout.write(`NOTES | foreign line answer | ${e.message}\n`),
+      );
+      const out = await read("buyer foreign line", s);
+      expect(`${out.order} ${out.invoice}`).not.toContain("theirs");
+    }
+  }, 120_000);
+
   it("cart into the open order keeps it", async () => {
     const s = await seed();
     const controller = Object.assign(Object.create(BuyerController.prototype), {
