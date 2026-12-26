@@ -32,7 +32,7 @@ export async function lookForInvoice(
         orderBy: { createdAt: "asc" },
         select: { id: true, invoiceNumber: true, status: true },
       });
-    const rows = all.filter((i) => i.status !== "VOID" && i.status !== "WRITTEN_OFF");
+    const rows = all.filter((inv) => inv.status !== "VOID" && inv.status !== "WRITTEN_OFF");
     // only dead invoices: the order page draws no Generate button then, so no claim either way
     if (!rows.length) return { saved, missing: all.length ? "unchecked" : "invoice" };
     const lines: any[] = await db.orderItem.findMany({
