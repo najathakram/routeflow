@@ -596,6 +596,8 @@ interface EditLineItemRow {
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
+  /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
+  filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -669,11 +671,11 @@ function EditLineItems({
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 // W-3265 swap: what the first pick filled is judged anew; what was typed since stays.
-                const was = from && linePrefillFor(from, {});
-                const fill = linePrefillFor(product, was ? {} : row);
+                const was = from && row.filled ? linePrefillFor(from, {}) : undefined;
+                const fill = linePrefillFor(product, from ? { touched: !was } : row);
                 if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
                 if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
-                update(i, fill);
+                update(i, from ? fill : { ...fill, filled: !row.touched });
               }}
             />
             {!row.productId && (

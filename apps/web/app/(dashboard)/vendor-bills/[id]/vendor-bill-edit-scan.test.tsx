@@ -167,3 +167,31 @@ it.each([
     });
   },
 );
+
+it("a swap on a saved line with no case size changes only the product", async () => {
+  delay = 150;
+  listRows = [{ ...MINTS, unitsPerBox: null }];
+  await editing();
+  const input = screen.getByDisplayValue("Acme Cola") as HTMLInputElement;
+  fireEvent.focus(input);
+  await screen.findByRole("option", { name: /Mints/ }, { timeout: 2000 });
+  enter(input, "100");
+  await waitFor(() => expect(input.value).toBe("Acme Tape"));
+  const line = (await save())[0];
+  expect(line).toMatchObject({ productId: "p-tape", qty: 1, unitCost: 40 });
+  expect(line.packSize).toBeUndefined();
+});
+
+it("a saved line whose cost happens to equal the first product's cost keeps its blank case size", async () => {
+  delay = 150;
+  listRows = [{ ...MINTS, unitsPerBox: null, averageCost: "40" }];
+  await editing();
+  const input = screen.getByDisplayValue("Acme Cola") as HTMLInputElement;
+  fireEvent.focus(input);
+  await screen.findByRole("option", { name: /Mints/ }, { timeout: 2000 });
+  enter(input, "100");
+  await waitFor(() => expect(input.value).toBe("Acme Tape"));
+  const line = (await save())[0];
+  expect(line).toMatchObject({ productId: "p-tape", unitCost: 40 });
+  expect(line.packSize).toBeUndefined();
+});
