@@ -225,7 +225,7 @@ export function useFamilyPrice({
     return (
       <FamilyPriceOffer
         text={
-          (added ? `You set ${at} here. ` : "") +
+          (added ? `You set ${at} for this family. ` : "") +
           `${who} ${n === 1 ? "is" : "are"} ${still}${range}.` +
           stayWords(offer.stayers) +
           sizeWords(offer.otherSizes)

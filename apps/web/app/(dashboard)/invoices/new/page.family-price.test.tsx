@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act } from "@testing-library/react";
+import { act, fireEvent } from "@testing-library/react";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
@@ -153,7 +153,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await type(user, 0, "12");
     await add(user, "Mango", "Peach");
     expect(
-      screen.getByText("You set $12.00 here. 2 flavors are still $13.00."),
+      screen.getByText("You set $12.00 for this family. 2 flavors are still $13.00."),
     ).toBeInTheDocument();
     await tap(user, "Make the 2 $12.00");
     expect(values()).toEqual(["12.00", "12.00", "12.00"]);
@@ -232,6 +232,20 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await user.pointer({ keys: "[/MouseLeft]", target: next });
     expect(await screen.findByRole("button", { name: "Make it $12.00 too" })).toBeInTheDocument();
     expect(next).toHaveFocus();
+  });
+
+  it("keyboard: focus stays on the button that replaces the offer, and a held Enter never presses Undo", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    const make = await screen.findByRole("button", { name: "Make it $12.00 too" });
+    act(() => make.focus());
+    await user.keyboard("{Enter}");
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toHaveFocus();
+    clock += 700;
+    expect(fireEvent.keyDown(undo, { key: "Enter", repeat: true })).toBe(false); // no click follows
+    expect(values()).toEqual(["12.00", "12.00"]);
   });
 
   it("a customer change keeps the typed prices and says which", async () => {

@@ -18,14 +18,19 @@ export function FamilyPriceOffer({
 }) {
   return (
     <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-navy md:order-last md:justify-end">
-      <span role="status">{text}</span>
+      <span role="status" className="min-w-0 break-words">
+        {text}
+      </span>
+      {/* one button for offer and Undo, so a keyboard keeps its place; a held Enter presses it once */}
       {action && (
         <Button
-          key={action}
           type="button"
           variant="secondary"
           className="min-h-11 max-md:w-full"
           onMouseDown={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.repeat) e.preventDefault();
+          }}
           onClick={onAction}
         >
           {action}
