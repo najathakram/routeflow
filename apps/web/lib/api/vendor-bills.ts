@@ -462,12 +462,10 @@ export const receiveFailureNote = (err: unknown) =>
 /** `quiet`: the caller tells every failure itself, also after it is left. */
 export function useReceiveVendorBill(quiet = false) {
   const qc = useQueryClient();
-  const reread = (id: string) => {
-    qc.invalidateQueries({ queryKey: ["vendor-bills"] });
-    qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
-    qc.invalidateQueries({ queryKey: ["inventory"] });
-    qc.invalidateQueries({ queryKey: ["products"] });
-  };
+  const reread = (id: string) =>
+    [["vendor-bills"], ["vendor-bills", id], ["inventory"], ["products"]].forEach(
+      (queryKey) => void qc.invalidateQueries({ queryKey }),
+    );
   return useMutation<
     VendorBill & { gapsDetected: VendorBillReceiveGap[]; replayed?: true },
     Error,
