@@ -508,6 +508,10 @@ export class InlineReturnsService {
     // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
     await this.assertWithinLineHeadroom(tx, priced.chunks);
 
+    // W-3157: a refund of pieces that were all never billed pays nothing: it is saved as a plain 0.00 return, no intent
+    const nothingBilled = !(priced.total > 0.001) && priced.chunks.some((c) => c.neverBilled);
+    const refundIntent = !!opts.forRefund && !nothingBilled;
+
     // W-913: a walk-in return is a till refund, never store credit: judged before any write (a REFUND keeps assertRefundable)
     if (!opts.forRefund) {
       await assertWalkInCaptureRefused(tx, { customerId: order.customerId, user, priced });
@@ -516,7 +520,7 @@ export class InlineReturnsService {
     // SA-727: a REFUND-resolution capture is refused HERE, before any write, unless the refund could succeed: every returned
     // line on a source invoice paid in full, and worth money. Otherwise the goods would be restocked with no way to resolve
     // them but store credit. (The refund endpoint re-checks all of it under its own locks.)
-    if (opts.forRefund) await this.assertRefundable(tx, priced);
+    if (refundIntent) await this.assertRefundable(tx, priced);
 
     // §4 N-5: Σ (committed credit of non-cancelled inline returns already on this
     // order), read under the carrying-order lock just taken — the driver cap compares
@@ -588,7 +592,7 @@ export class InlineReturnsService {
         // refundAmount null). Every store-credit path - the capture-replay re-issue, issueCredit and its CAS - keys on
         // refundMethod IS NULL, so a replay can never turn the return into store credit. Net sales and sales-facts
         // key on refundedAt, so a pending refund counts nowhere. holdReason is NOT used: cancel() reads it.
-        ...(opts.forRefund
+        ...(refundIntent
           ? { refundMethod: EXTERNAL_REFUND_METHOD, refundedAt: null, refundAmount: null }
           : {}),
         returnKey: dto.returnKey,

@@ -352,7 +352,8 @@ export function takeNeverBilledPieces(
       avail,
       overDeliveryLeft(gap.lines, gap.others, factorOf, gap.basis).get(productId) ?? 0,
     );
-  if (handedOverOnly) avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f));
+  if (handedOverOnly)
+    avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f, gap.invoiced.byLine));
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;

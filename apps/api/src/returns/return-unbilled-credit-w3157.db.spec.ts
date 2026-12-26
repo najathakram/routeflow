@@ -25,6 +25,11 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { ReturnUndoService } from "./return-undo";
 import { ReturnsService } from "./returns.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { EncryptionService } from "../common/encryption.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { InlineReturnsService } from "./inline-returns.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -250,7 +255,52 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         frozen: Number(item.neverBilledQty ?? 0),
       };
     };
-    return { ...s, as, now, receive, refund, back, notes, undo };
+    /** The delivery count of each line, in line order. */
+    const counted = async (...qtys: number[]) => {
+      for (const [i, quantityDelivered] of qtys.entries())
+        await h.prisma.deliveryMutation.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.order.id,
+            orderItemId: s.lines[i].id,
+            productId: s.product.id,
+            type: "DELIVERED",
+            quantityDelivered,
+          },
+        });
+    };
+    const config = new SystemConfigService(
+      h.prisma,
+      new EncryptionService({ get: () => "" } as any),
+    );
+    const inline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma: h.prisma,
+      gateway: new Proxy({}, { get: (_t, p) => (p === "then" ? undefined : () => undefined) }),
+      ledger: h.module.get(RegulatedLedgerService),
+      creditNotes: credits,
+      numbering: { reserveNext: async () => `W3157-${randomUUID()}` },
+      addonService: { hasAddon: async () => true },
+      quoteService: new InlineReturnsQuoteService(h.prisma, config),
+      idempotency: new IdempotencyService(),
+    });
+    /** A Record return of `qty`: what it credited. */
+    const record = async (qty: number) => {
+      const before = await credited();
+      await as(() =>
+        inline.capture(
+          {
+            customerId: s.order.customerId,
+            orderId: s.order.id,
+            items: [{ productId: s.product.id, qty, boxes: 0, pieces: qty }],
+            returnKey: `w3157-${randomUUID()}`,
+            resolution: "STORE_CREDIT",
+          },
+          s.admin,
+        ),
+      );
+      return Math.round(((await credited()) - before) * 100) / 100;
+    };
+    return { ...s, as, now, receive, refund, back, record, counted, notes, undo };
   }
 
   it("a mistyped 0.00 return is undone and recorded again, also after the goods were sold on", async () => {
@@ -362,6 +412,35 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   it("T8: tax 10%, 35 back: 2.20", async () => {
     const s = await sale({ taxRate: 0.1 });
     expect(await s.back(35)).toEqual({ credit: 2.2, frozen: 34 });
+  }, 90_000);
+
+  it.each([4, 0])(
+    "R-4740: first line 40 billed 6, second billed 10 and counted %i: 34 back is 0.00 at both doors",
+    async (short) => {
+      const truck = await sale({ second: 10 });
+      await truck.counted(40, short);
+      expect(await truck.back(34)).toEqual({ credit: 0, frozen: 34 });
+      const office = await sale({ second: 10 });
+      await office.counted(40, short);
+      expect(await office.record(34)).toBe(0);
+    },
+    90_000,
+  );
+
+  it("a line with no delivery stamp: 34 back is 0.00", async () => {
+    const s = await sale();
+    // the line cut to 6 with 40 booked out: only the shelf gap says 34 more left
+    await h.prisma.orderItem.update({
+      where: { id: s.lines[0].id },
+      data: { qty: 6, invoicedQty: 6, deliveredQty: 0, status: "PENDING" },
+    });
+    expect(await s.back(34)).toEqual({ credit: 0, frozen: 34 });
+  }, 90_000);
+
+  it("20 back then 3: the 3 are still billed, 6.00", async () => {
+    const s = await sale();
+    expect(await s.back(20)).toEqual({ credit: 0, frozen: 20 });
+    expect(await s.back(3)).toEqual({ credit: 6, frozen: 0 });
   }, 90_000);
 
   it("two receives at once, 34 and 6: 12.00 in all, 34 frozen once", async () => {

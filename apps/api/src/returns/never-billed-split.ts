@@ -72,18 +72,20 @@ export function unbilledFirst(back: number, billedLeft: number): boolean {
   return back > billedLeft + EPS;
 }
 
-/** The pieces a delivery count says never left (ordered minus counted, counted lines only). */
+/** The pieces a delivery count says never left, billed ones aside (those are not in the unbilled pool). Counted lines only. */
 export function neverLeftPieces(
   lines: readonly FreezeLine[],
   basis: DeliveredBasis,
   productId: string,
   f: number,
+  invoicedByLine: ReadonlyMap<string, number>,
 ): number {
   let out = 0;
   for (const li of lines) {
     const counted = basis.byLineId.get(li.id);
     if (counted !== undefined && li.productId === productId && isLive(li))
-      out += Math.max(0, Number(li.qty ?? 0) - counted) * f;
+      out +=
+        Math.max(0, Number(li.qty ?? 0) - Math.max(counted, invoicedByLine.get(li.id) ?? 0)) * f;
   }
   return r3(out);
 }
@@ -319,7 +321,8 @@ export function freezeNeverBilled(
     const cap = unbilledFirstIds.has(it.id)
       ? Math.max(
           0,
-          (productPool.get(it.productId) ?? 0) - neverLeftPieces(lines, basis, it.productId, f),
+          (productPool.get(it.productId) ?? 0) -
+            neverLeftPieces(lines, basis, it.productId, f, invoiced.byLine),
         )
       : overLeft?.get(it.productId);
     if (cap != null) take = Math.min(take, cap);

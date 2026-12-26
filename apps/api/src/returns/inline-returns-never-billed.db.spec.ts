@@ -421,6 +421,41 @@ describeDb(
       expect(await prisma.return.count({ where: { tenantId: s.tenantId } })).toBe(1);
     }, 60_000);
 
+    it("W-3157 R-4740: a paid sale sent as a cash refund: all never billed saves with nothing to pay; part billed refunds that part", async () => {
+      for (const [back, credit, pending] of [
+        [34, 0, false],
+        [40, 12, true],
+      ] as const) {
+        const s = await seed(`cash${back}`, { cut: { billed: 6, delivered: 40, price: 2 } });
+        await prisma.invoice.updateMany({
+          where: { orderId: s.orderId },
+          data: { status: "PAID" },
+        });
+        const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: s.orderId } });
+        await prisma.invoicePayment.create({
+          data: { tenantId: s.tenantId, invoiceId: invoice.id, amount: 12, method: "CASH" } as any,
+        });
+        const r = await inTenant(s, () =>
+          inline.capture(
+            {
+              customerId: s.customerId,
+              orderId: s.orderId,
+              items: [{ productId: s.productId, qty: back, boxes: 0, pieces: back }],
+              returnKey: `f8-${RUN}-cash${back}`,
+              resolution: "REFUND",
+            },
+            userOf(s, "OPERATOR"),
+          ),
+        );
+        expect([creditOf(r), retOf(r).refundPending, await stockOf(s)]).toEqual([
+          credit,
+          pending,
+          back,
+        ]);
+        expect(await prisma.creditNote.count({ where: { tenantId: s.tenantId } })).toBe(0);
+      }
+    }, 60_000);
+
     it("NB-4 two driver captures of 2 share ONE gap: the first is 0.00, the second credits 20.00", async () => {
       const s = await seed("twice");
       const first = await capture(s, 2, "DRIVER");
