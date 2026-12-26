@@ -48,7 +48,6 @@ const TODAYS_PACK: Record<string, string[]> = {
   "src/buyer/buyer.controller.ts": ["const upbByProduct = new Map("],
   "src/invoices/order-backsync.ts": [], // compares with the pack on the invoice line, not with today's
   "src/orders/delivered-line-correction.ts": ["loadLiveUnitsPerBoxByProduct(tx"],
-  "src/orders/edit-overpay-judge.ts": ["product: { select: { unitsPerBox: true } }"],
   "src/orders/edited-line-qty.ts": ["await packForLineEdit("],
   "src/orders/live-pack-map.ts": ["await loadLiveUnitsPerBoxByProduct("],
   "src/orders/order-find-one.ts": ["const livePacks = new Map("],

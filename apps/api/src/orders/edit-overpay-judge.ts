@@ -9,7 +9,6 @@ import {
 } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { roundQty } from "../common/invoiced-sales";
-import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { sameAxis } from "../invoices/kept-invoice-lines";
 import {
   belowCreditedMessage,
@@ -23,8 +22,6 @@ import { notAllowed } from "../invoices/update-from-order-refusal";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
-import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { atOwnPack, ownPacksOf } from "../products/pack-history";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
@@ -456,6 +453,36 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
 });
 
 /**
+ * W-3008: what the bill row `id` keeps when its product's order lines go from `was` to `now`. The drop is shared by `rows`, each
+ * unit and cent once: it fills what they have above their credits, and only what doesn't fit goes below one. A boxed line
+ * stores its pieces and a plain one its packs, so both count in packs, as on the one line an added pack used to join.
+ */
+function keptOf(id: string, rows: any[], was: any[], now: any[], credits: any) {
+  const row = rows.find((r) => r.id === id);
+  const size = (l: any) =>
+    l.boxes == null ? 1 : Number(l.unitsPerBox ?? row.product?.unitsPerBox) || 1;
+  const keep = (value: (l: any) => number, credited: (r: any) => number) => {
+    const sum = (ls: any[]) => ls.reduce((n, l) => n + value(l), 0);
+    let drop = sum(was) - sum(now);
+    const left = new Map(rows.map((r) => [r, value(r)]));
+    const order = [...rows].sort((a, b) => +!!credited(a) - +!!credited(b)); // a row without a credit first
+    for (const floor of [credited, () => 0])
+      for (const r of order) {
+        const cut = Math.max(0, Math.min(drop, left.get(r)! - floor(r)));
+        left.set(r, left.get(r)! - cut);
+        drop -= cut;
+      }
+    return left.get(row)!;
+  };
+  const packs = (l: any) => Number(l.qty) / size(l);
+  const falls = figure(now).qty < figure(was).qty;
+  const qty = falls ? keep(packs, (r) => (credits[r.id]?.qty ?? 0) / size(r)) : packs(row);
+  const money = (l: any) => Number(l.subtotal ?? 0);
+  const subtotal = keep(money, (r) => credits[r.id]?.amount ?? 0);
+  return { qty: roundQty(qty * size(row)), subtotal: roundMoney(subtotal) };
+}
+
+/**
  * B1595 (B1593 decision R2 + addendum): no order-door edit may cut an invoice line below what a live credit note or
  * return took from it (`creditRefusalOf`; W-2579: a staff edit may not cut it at all); increases pass (`cutsOf`). Judged under the billing lock, before any
  * restatement. A projected invoice is judged on the re-sync's planned rows; an unprojected one only when a writer still
@@ -507,15 +534,28 @@ export async function assertNoCutBelowCredit(
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
-  for (const inv of invoices) {
-    const items = inv.items ?? [];
-    const projection = at.projected.find((p) => p.invoiceId === inv.id);
-    const plan = projection?.lines;
-    const rewritten =
+  const planOf = (id: string) => at.projected.find((p) => p.invoiceId === id);
+  const judged = invoices.filter(
+    (inv) =>
+      planOf(inv.id)?.lines ||
       inv.status === InvoiceStatus.DRAFT ||
       (!at.postDelivery && inv.depositPercent != null) ||
-      !!at.restates;
-    if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
+      at.restates,
+  ); // nothing rewrites another one, so nothing of it can drop
+  const credits: Array<Awaited<ReturnType<typeof creditByLineOf>>> = [];
+  for (const inv of judged) {
+    const ids = (inv.items ?? []).map((s) => s.id);
+    credits.push(await creditByLineOf(tx, inv.id, ids));
+  }
+  const taken = Object.assign({}, ...credits.map((c) => c.creditByLine));
+  // W-3008: the rows this save took off their order lines, on every invoice it rewrites: a product's share one drop
+  const loose = judged.flatMap((inv) => (planOf(inv.id)?.lines ? [] : (inv.items ?? [])));
+  for (const [n, inv] of judged.entries()) {
+    const credit = credits[n];
+    if (!credit.uncitedCredit && Object.keys(credit.creditByLine ?? {}).length === 0) continue;
+    const items = inv.items ?? [];
+    const projection = planOf(inv.id);
+    const plan = projection?.lines;
     const fee = roundMoney(Number(inv.shippingFee ?? 0));
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
@@ -546,36 +586,20 @@ export async function assertNoCutBelowCredit(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
-      let fewer = Math.max(0, was.qty - now.qty);
-      const both: any[] = [...wasRows, ...nowRows].map((l) => ({ ...l }));
-      // W-3008: a boxed line counts pieces, a plain one its packs, so side by side they are compared in pieces as sold
-      if (fewer > 0 && !s.orderItemId && new Set(both.map((l) => l.boxes == null)).size > 1) {
-        const sold: any = { ...s };
-        await billedAtSoldSize(tx, [sold]);
-        const sized: any[] = atOwnPack(both, await ownPacksOf(tx, both));
-        for (const l of sized) l.qty *= piecesPerQtyOf({ ...l, product: sold.product });
-        const gone =
-          figure(sized.slice(0, wasRows.length)).qty - figure(sized.slice(wasRows.length)).qty;
-        fewer = Math.max(0, Math.min(fewer, gone / piecesPerQtyOf(sold)));
-      }
+      const sharing = s.orderItemId ? [] : loose.filter((l) => !l.orderItemId && mine(l));
       freed[s.id] = {
         units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
         price: Number(nowRows[0]?.unitPrice ?? 0),
       };
       changes[s.id] = {
-        qty: roundQty(Math.max(0, Number(s.qty) - fewer)),
+        qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
+        ...(sharing[0] && keptOf(s.id, sharing, wasRows, nowRows, taken)),
         productChanged: !!s.orderItemId && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
     }
     const cuts = cutsOf(items, changes);
-    const credit = await creditByLineOf(
-      tx,
-      inv.id,
-      items.map((s) => s.id),
-    );
-    if (!credit.uncitedCredit && Object.keys(credit.creditByLine ?? {}).length === 0) continue;
     const stored = roundMoney(Number(inv.total ?? 0));
     // the writer's rebuild first: a price-follow figure is what it writes only where it rebuilds nothing
     const figured =
