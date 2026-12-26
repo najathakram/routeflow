@@ -43,7 +43,8 @@ function world(invoiceNumber: string | null) {
   const bills: any[] = [];
   const stock: string[] = [];
   let made = 0;
-  const live = (where: any) => bills.filter((b) => b.id === where.id && b.status !== "VOID");
+  const live = (where: any) =>
+    bills.filter((b) => b.id === where.id && (!where.status || b.status !== where.status.not));
   prisma.tenantTransaction.mockImplementation(async (fn: any) => {
     const tx = Object.assign(Object.create(prisma), { locks: [] as Array<() => void> });
     try {
@@ -136,6 +137,7 @@ describe.each([
   const oneBill = (w: ReturnType<typeof world>) => {
     const live = w.bills.filter((b) => b.status !== "VOID");
     expect(live).toHaveLength(1);
+    expect(live[0].items.createMany.data.map((i: any) => Number(i.qty))).toEqual([1]);
     expect(w.stock).toEqual([live[0].id]);
     expect(w.row).toMatchObject({ status: "POSTED", vendorBillId: live[0].id });
   };
@@ -162,13 +164,36 @@ describe.each([
     expect(w.receive.mock.calls[1]).toHaveLength(3);
   });
 
-  it("the row recorded its bill, which was then deleted: a new one is made", async () => {
+  it.each(["deleted", "voided"] as const)(
+    "the row recorded its bill, which was then %s: a new one is made",
+    async (how) => {
+      const w = world(number);
+      w.receive.mockRejectedValueOnce(new Error("db down"));
+      await expect(w.post()).rejects.toThrow("db down");
+      expect(w.row.vendorBillId).toBe("bill1");
+      w.remove("bill1", how);
+      await w.post();
+      oneBill(w);
+    },
+  );
+
+  it("received but never marked posted: posted again, not received again", async () => {
     const w = world(number);
-    w.receive.mockRejectedValueOnce(new Error("db down"));
-    await expect(w.post()).rejects.toThrow("db down");
-    w.remove("bill1", "deleted");
+    await w.loseTheAnswer();
+    await w.byHand("bill1");
     await w.post();
     oneBill(w);
+    expect(w.receive).toHaveBeenCalledTimes(1);
+  });
+
+  it("the answer was lost and a line then edited: still that bill", async () => {
+    const w = world(number);
+    await w.loseTheAnswer();
+    w.row.extractedPayload.items[0].unitCost = 11;
+    w.row.total = "11.00";
+    await w.post();
+    oneBill(w);
+    expect(w.bills).toHaveLength(1);
   });
 
   it("the answer was lost: posted again, the same bill", async () => {

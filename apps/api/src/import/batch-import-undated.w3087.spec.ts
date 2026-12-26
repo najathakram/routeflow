@@ -277,6 +277,19 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
     await expect(service.resolveItem("i1")).rejects.toThrow(/matches an existing vendor bill/);
   });
 
+  it("a row that is not held offers no button", async () => {
+    const { prisma, service, queue } = await setup("UTC");
+    prisma.importQueueItem.findMany.mockResolvedValue([queue({})]);
+    expect((await service.getBatch("b1")).items[0]).toMatchObject({ canDismiss: false });
+  });
+
+  it("an undated scan east of UTC on the 1st is checked around now, as the bill will be", async () => {
+    setClock("2026-11-30T22:00:00.000Z");
+    const { bills, scan } = await setup("Australia/Brisbane");
+    bills.push(billRow(new Date("2026-11-29T23:00:00.000Z")));
+    expect(await scan()).toBe("DUPLICATE");
+  });
+
   it("a second bill cleared does not forget the first, and review edits keep both", async () => {
     const { prisma, service, queue } = await setup("UTC");
     prisma.importQueueItem.findFirst.mockResolvedValue(

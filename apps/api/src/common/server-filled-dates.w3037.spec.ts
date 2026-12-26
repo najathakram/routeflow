@@ -109,8 +109,8 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
 
     it("a date in the file stays", async () => {
       const { run, stored, vendorBills } = await setup();
-      await run("Expense Category,Expense Date,Total\nInventory Purchase,2026-01-05,10.00\n");
-      expect(stored[0].date).toEqual(stamp("2026-01-05"));
+      await run("Expense Category,Expense Date,Total\nInventory Purchase,2027-01-05,10.00\n");
+      expect(stored[0].date).toEqual(stamp("2027-01-05"));
       expect(vendorBills.create.mock.calls[0][0].billDate).toBe(stored[0].date.toISOString());
     });
   });
