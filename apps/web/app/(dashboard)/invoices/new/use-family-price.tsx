@@ -11,6 +11,7 @@ import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
 import type { Customer, CustomerPrice } from "@/lib/api/customers";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
+import { useAfterPress } from "./use-after-press";
 import type { LineItemState } from "./_components/use-sale-submit";
 import { toUnitLine, withTypedPrice } from "./invoice-line-unit-adapter";
 
@@ -86,6 +87,7 @@ export function useFamilyPrice({
     lines: Array<{ key: string; productId?: string; size?: string; item: Goods }>;
   } | null>(null);
   const [changed, setChanged] = React.useState(false);
+  const afterPress = useAfterPress();
 
   const ownRows = (customerPricesData ?? []) as CustomerPrice[];
   const lines: Line[] = goods.map((g) => ({
@@ -138,6 +140,7 @@ export function useFamilyPrice({
 
   /** The screen's typed price, remembering the price before the first keystroke of this change. */
   function typed(key: string, unitPrice: number) {
+    afterPress.cancel();
     const before = Number(goods.find((g) => g.key === key)?.unitPrice ?? 0);
     forget();
     setEditing(true);
@@ -247,6 +250,7 @@ export function useFamilyPrice({
       setEditing(false);
       setItems((prev) => prev.map((it) => (it.key === key ? { ...it, priceEdited: false } : it)));
     },
-    leave: () => setEditing(false),
+    /** The box was left. The offer pushes rows down, so it never lands under a press. */
+    leave: () => afterPress.run(() => setEditing(false)),
   };
 }

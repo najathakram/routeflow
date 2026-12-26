@@ -1,5 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { act } from "@testing-library/react";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
@@ -217,6 +218,20 @@ describe("W-3138 New sale: one price for all flavors", () => {
     expect(offer()).toBeInTheDocument();
     expect(offer()).not.toHaveFocus();
     expect(values()).toEqual(["12.00", "12.50"]);
+  });
+
+  it("shows nothing between pointer down and pointer up, so the tap lands where it was aimed", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await user.click(rates()[0]);
+    await user.keyboard("12");
+    const next = screen.getAllByPlaceholderText("Description / product…")[1];
+    await user.pointer({ keys: "[MouseLeft>]", target: next });
+    await act(() => new Promise((r) => setTimeout(r, 20))); // a finger held down
+    expect(offer()).not.toBeInTheDocument();
+    await user.pointer({ keys: "[/MouseLeft]", target: next });
+    expect(await screen.findByRole("button", { name: "Make it $12.00 too" })).toBeInTheDocument();
+    expect(next).toHaveFocus();
   });
 
   it("a customer change keeps the typed prices and says which", async () => {
