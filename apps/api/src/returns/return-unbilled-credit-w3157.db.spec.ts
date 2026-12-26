@@ -412,6 +412,19 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     },
   );
 
+  // the never-billed pieces Create Return froze are not lent again to the step before the billed lines
+  it.each([
+    [40, 2, 1, 30, [34, 6], [48, 12]],
+    [40, 2, 1, 30, [31, 9], [42, 18]],
+    [24, 12, 12, 12, [13, 11], [1, 11]],
+  ])(
+    "%i sold at %i (pack %i), added again as %i: Create Return then Record return pay the whole bill (%j)",
+    async (qty, price, pack, again, parts, paid) => {
+      const make = { qty, price, pack, again, sent: true };
+      expect(await inParts(make, "Create Return", parts)).toEqual(paid);
+    },
+  );
+
   describe.each(["Create Return", "Record return"])(
     "a line taken off the draft and added again is one delivery (%s)",
     (door) => {

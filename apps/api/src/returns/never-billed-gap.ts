@@ -450,9 +450,9 @@ export function takeNeverBilledPieces(
     );
   if (handedOverOnly)
     avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f, gap.invoiced.byLine));
-  avail = r3(
-    avail + (beforeBilled ? -(gap.twice?.get(productId) ?? 0) : (gap.lent?.get(productId) ?? 0)),
-  );
+  // nothing is lent to the over-delivery step: it runs before the billed lines
+  const lent = overDeliveryOnly ? 0 : (gap.lent?.get(productId) ?? 0);
+  avail = r3(avail + (beforeBilled ? -(gap.twice?.get(productId) ?? 0) : lent));
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
