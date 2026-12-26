@@ -865,6 +865,18 @@ export default function EditInvoicePage() {
     if (days !== null && issueDate) setDueDate(addDaysIso(issueDate, days));
   }
 
+  // W-3148: on a sent sale a due date counted by its term follows the invoice date, as the server counts it.
+  function handleIssueDateChange(v: string) {
+    setIssueDate(v);
+    const days = getDaysForTerms(paymentTermsLabel);
+    if (!saleEdit || !v || days === null || !invoice?.issueDate) return;
+    const stored = addDaysIso(invoice.issueDate.slice(0, 10), days);
+    const typed =
+      paymentTermsLabel === (invoice.paymentTermsLabel ?? "") &&
+      invoice.dueDate?.slice(0, 10) !== stored;
+    if (!typed) setDueDate(addDaysIso(v, days));
+  }
+
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
@@ -1540,16 +1552,15 @@ export default function EditInvoicePage() {
                 <input
                   type="date"
                   aria-label="Issue date"
-                  disabled={saleEdit || mirror}
+                  disabled={mirror}
                   value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
+                  onChange={(e) => handleIssueDateChange(e.target.value)}
                   className={cn(
-                    "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                    "h-11 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 sm:h-10",
                     errors.issueDate ? "border-danger" : "border-surface-border",
                   )}
                 />
                 {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
-                {saleEdit && <ReadOnlyWhy>The issue date stays as sent.</ReadOnlyWhy>}
                 {mirror && (
                   <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
                 )}

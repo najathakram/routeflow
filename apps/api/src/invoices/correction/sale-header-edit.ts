@@ -1,13 +1,16 @@
 import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; the stored discount is only compared with the one sent back)
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { addCalendarDays } from "../../common/calendar-date";
 import type { PrismaService } from "../../prisma/prisma.service";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
-import { invoiceHeaderData } from "../invoice-edit-plan";
+import { editedIssueDate, invoiceHeaderData } from "../invoice-edit-plan";
 import { lockInvoiceRow } from "../invoice-send-guard";
 import { auditTermsChanged, nextTerms } from "../invoice-terms-edit";
 import { afterIssuedEditInTx } from "../issued-invoice-edit";
 import { assertInvoiceCurrent, assertModeUnderLock } from "../locked-invoice-edit";
+import { termDays } from "../payment-terms";
+import { periodBucketOf } from "../../regulated/period";
 import {
   SaleEditDryRun,
   dryRunMoneyOf,
@@ -17,7 +20,7 @@ import {
 
 /**
  * W-2580: the invoice's own details on an invoice-led sale (notes, terms, payment-terms label, Reference, Subject, due
- * date). With a line change they ride in the order edit and are written by the restatement (`SaleRevision.headerOf`), in
+ * date; W-3148: the invoice date once sent). With a line change they ride in the order edit and are written by the restatement (`SaleRevision.headerOf`), in
  * that one transaction. Alone, `saveSaleHeader` writes them here under the invoice lock and token the terms edit takes.
  */
 const TEXTS = ["notes", "terms", "paymentTermsLabel", "referenceNumber", "subject"] as const;
@@ -37,7 +40,7 @@ function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string
     a === null || roundMoney(num(a)) === roundMoney(num(b));
   ask("discount", "discount", sameMoney);
   ask("shippingFee", "shipping", sameMoney);
-  ask("issueDate", "invoice date", (a, b) => day(a) === day(b));
+  if (inv.status === "DRAFT") ask("issueDate", "invoice date", (a, b) => day(a) === day(b));
   ask("depositPercent", "deposit", (a, b) => num(a) === num(b));
   ask("depositDueDate", "deposit", (a, b) => day(a) === day(b));
   ask("customerId", "customer", (a, b) => a === b);
@@ -74,16 +77,54 @@ export function saleHeaderOf(
       dto[k],
     ]),
   );
-  const next = nextTerms(inv, {
-    dueDate: dto.dueDate,
-    paymentTermsLabel: sent.paymentTermsLabel,
-  });
+  const issueDate = editedIssueDate(dto.issueDate, inv.issueDate); // the same day is no change
+  // W-3148: a due date that is the invoice date plus the term's days moves with it; a typed one stays, a sent one wins.
+  const days = termDays(inv.paymentTermsLabel);
+  const dueAfter = (from: unknown) => day(addCalendarDays(new Date(from as string), days!));
+  const follows =
+    !!issueDate &&
+    dto.dueDate === undefined &&
+    sent.paymentTermsLabel === undefined && // a new term counts from the new date in `nextTerms`
+    days != null &&
+    !!inv.issueDate &&
+    day(inv.dueDate) === dueAfter(inv.issueDate);
+  const next = nextTerms(
+    { ...inv, issueDate: issueDate ?? inv.issueDate },
+    {
+      dueDate: follows ? dueAfter(issueDate) : dto.dueDate,
+      paymentTermsLabel: sent.paymentTermsLabel,
+    },
+  );
   const data = {
-    ...invoiceHeaderData(sent, { dueDate: null, depositDueDate: null }, undefined),
+    ...invoiceHeaderData(sent, { dueDate: null, depositDueDate: null }, issueDate),
     ...(next.changed && { dueDate: next.dueDate, paymentTermsLabel: next.label }), // W-2581: an emptied date too
   };
   if (Object.keys(data).length === 0) return null;
   return { data, terms: next.changed ? next : null, actor };
+}
+
+/**
+ * W-3148: regulated goods are reported by the month of the invoice date, so that date moves only within its month (filed
+ * or not: no money moves). `null`: the save may go on. Ordinary goods have no ledger row and move anywhere.
+ */
+export async function regulatedMonthWords(
+  db: any,
+  inv: Record<string, any>,
+  header: SaleHeader | null,
+): Promise<string | null> {
+  const to: Date | undefined = header?.data.issueDate;
+  if (!to || !inv.issueDate || periodBucketOf(inv.issueDate) === periodBucketOf(to)) return null;
+  const counted = await db.regulatedSalesLedger.findFirst({
+    where: { invoiceId: inv.id },
+    select: { id: true },
+  });
+  if (!counted) return null;
+  const month = new Date(inv.issueDate).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `This sale has regulated goods already counted in ${month}. The invoice date can move within that month.`;
 }
 
 /** An invoice's own figures as a preview answers them; the details move no stock. */

@@ -45,6 +45,7 @@ import {
 } from "./sale-revision";
 import {
   refusedWords,
+  regulatedMonthWords,
   saleHeaderOf,
   saveSaleHeader,
   storedFigures,
@@ -442,6 +443,8 @@ async function readSaleEdit(
   const header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
+  const counted = await regulatedMonthWords(db, inv, header);
+  if (counted) throw lineRefused(counted, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
     : [];
