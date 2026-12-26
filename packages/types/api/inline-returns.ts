@@ -361,8 +361,9 @@ export interface InlineReturnRecord {
    *  response (a STORE_CREDIT capture is unchanged). The order-detail/list reads do not carry it yet. */
   refundPending?: boolean;
   /** W-3184: on a capture or store-credit answer, where the credit went: `used` came off the invoices `on` names (an
-   *  invoice number, or "this order's invoice" / "another invoice" for staff without finance access), `left` stays as
-   *  credit. ABSENT for a driver or when the read failed. */
+   *  invoice number, or "this order's invoice" / "an invoice of this order" without finance access), `left` stays as
+   *  credit. ABSENT for a driver, a voided memo, a failed read, money paid out of the memo, or, without finance access,
+   *  a use on another order's invoice. */
   creditLine?: { used: number; left: number; on: string[] };
   /** B1660 PR-3d (R-1652): on POST /credit-memos only, what the save-time "Automatically apply credits" pass did. */
   autoApplyResult?: MemoAutoApplyResult;

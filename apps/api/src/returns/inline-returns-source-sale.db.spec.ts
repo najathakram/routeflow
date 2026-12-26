@@ -585,7 +585,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
 
   // W-3184: the save's own answer says where the credit went. `staff` is an operator with no finance access here.
   const admin = (s: Seed) => ({ ...staff(s), role: "TENANT_ADMIN" as any });
-  const storeCredit = (s: Seed, orderId: string, returnKey: string, user = admin(s)) =>
+  const storeCredit = (s: Seed, orderId: string, returnKey: string, user = admin(s), more = {}) =>
     inTenant(s, () =>
       inline.capture(
         {
@@ -595,6 +595,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
           items: [{ productId: s.productId, qty: 2, boxes: 0, pieces: 2 }],
           returnKey,
           resolution: "STORE_CREDIT",
+          ...more,
         },
         user,
       ),
@@ -687,5 +688,32 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     const again = await storeCredit(s, s.orderA, key);
     expect(again.id).toBe(first.id);
     expect(again.creditLine).toEqual(first.creditLine);
+  }, 60_000);
+
+  it("W-3184 8. goods sold on another order: what was used there is not told without finance", async () => {
+    const s = await named("line-sold-elsewhere", { paidB: false });
+    const [mine, other] = [await invoiceOf(s.orderB), await invoiceOf(s.orderA)];
+    const pay = { tenantId: s.tenantId, status: "PAID" };
+    await prisma.invoicePayment.create({
+      data: { ...pay, invoiceId: mine.id, amount: 74, method: "CASH" } as any,
+    });
+    const send = () =>
+      storeCredit(s, s.orderB, `w3184-${RUN}-8`, staff(s), { sourceOrderId: s.orderA });
+    const first = await send();
+    expect(first.creditLine).toEqual({ used: 6, left: 14, on: ["this order's invoice"] });
+    await prisma.invoicePayment.create({
+      data: {
+        ...pay,
+        invoiceId: other.id,
+        amount: 4,
+        method: "CREDIT_NOTE",
+        creditNoteId: first.creditNoteId,
+      } as any,
+    });
+    await prisma.creditNote.update({
+      where: { id: first.creditNoteId },
+      data: { amountUsed: 10 },
+    });
+    expect((await send()).creditLine).toBeUndefined();
   }, 60_000);
 });
