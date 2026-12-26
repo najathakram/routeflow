@@ -149,6 +149,10 @@ const HEARTBEAT_MS = 15000;
 export const LEASE_MS = 180000;
 export const LEASE_GRACE_MS = 2000;
 const WAIT_MS = LEASE_MS + LEASE_GRACE_MS + 13000; // a writer outlasts the longest legal hold
+const WAIT_NOTE_MS = 15000;
+
+/** A write that could not be made in time; `code` lets the CLI say that nothing was saved. */
+const specsBusy = (message) => Object.assign(new Error(message), { code: "SPECS_BUSY" });
 
 /** True when the owner's lease (plus grace) has run out. Owners without a lease never expire here. */
 function leaseOver(owner, graceMs) {
@@ -184,11 +188,22 @@ function lockAgeMs(lock) {
  */
 async function acquireLock(
   home,
-  { staleMs, waitMs, pollMs, heartbeatMs, leaseMs, leaseGraceMs, tryOnly, _beforeReclaim },
+  {
+    staleMs,
+    waitMs,
+    pollMs,
+    heartbeatMs,
+    leaseMs,
+    leaseGraceMs,
+    tryOnly,
+    waitNoteMs = WAIT_NOTE_MS,
+    _beforeReclaim,
+  },
 ) {
   mkdirSync(home, { recursive: true });
   const lock = join(home, "specs.lock");
   const start = Date.now();
+  let saidAt = start;
   for (;;) {
     try {
       mkdirSync(lock);
@@ -233,7 +248,11 @@ async function acquireLock(
       }
       if (tryOnly) return null;
       if (Date.now() - start > waitMs)
-        throw new Error(`could not acquire specs lock ${lock} within ${waitMs} ms`);
+        throw specsBusy(`could not acquire specs lock ${lock} within ${waitMs} ms`);
+      if (Date.now() - saidAt >= waitNoteMs) {
+        saidAt = Date.now();
+        process.stderr.write(`waiting for the lock (${Math.round((saidAt - start) / 1000)} s)\n`);
+      }
       await sleep(pollMs);
     }
   }
@@ -289,6 +308,7 @@ export async function withSpecsLock(
     heartbeatMs = HEARTBEAT_MS,
     leaseMs = LEASE_MS,
     leaseGraceMs = LEASE_GRACE_MS,
+    waitNoteMs,
     _beforeReclaim,
   } = {},
 ) {
@@ -300,6 +320,7 @@ export async function withSpecsLock(
     leaseMs,
     leaseGraceMs,
     tryOnly: false,
+    waitNoteMs,
     _beforeReclaim,
   });
   try {
@@ -351,6 +372,21 @@ async function abortRebase(dir) {
   if (existsSync(join(g, "rebase-merge")) || existsSync(join(g, "rebase-apply"))) {
     await git(dir, ["rebase", "--abort"]);
   }
+}
+
+/** git options that stop a network call at a write's deadline (never under `floorMs`). */
+const until = (deadline, floorMs) =>
+  deadline ? { timeoutMs: Math.max(floorMs, deadline - Date.now()) } : {};
+
+/** The network half of a sync, safe outside the lock: `{ ok, error }`, or null with no clone yet. */
+export async function fetchSpecs(dir) {
+  if (!existsSync(join(dir, ".git"))) return null;
+  // --no-write-fetch-head: a writer's `git pull` in the same clone reads FETCH_HEAD.
+  const r = await git(dir, ["fetch", "--quiet", "--no-write-fetch-head"]);
+  return {
+    ok: r.code === 0,
+    error: r.code === 0 ? null : r.stderr.trim() || `git fetch ${r.code}`,
+  };
 }
 
 /** Subject prefix of the disposable commit that holds only regenerated view files. */
@@ -493,12 +529,20 @@ async function viewsHookFor(dir, afterCommit) {
  * read from ops/config.json) it first drops a leftover unpushed views commit and, after the pull,
  * regenerates the views into a fresh views-only commit that rides along with the push.
  */
-export async function syncSpecs(dir, { bugIds = new Set(), afterCommit: given } = {}) {
+export async function syncSpecs(
+  dir,
+  { bugIds = new Set(), afterCommit: given, fetched, deadline } = {},
+) {
   let error = null;
   await ensureAttached(dir);
   let afterCommit = await viewsHookFor(dir, given);
   if (afterCommit) await dropUnpushedViews(dir);
-  const pull = await git(dir, ["pull", "--rebase", "--quiet"]);
+  // `fetched` (fetchSpecs, or a caller that just pulled): only rebase here, no network in the hold.
+  const pull = !fetched
+    ? await git(dir, ["pull", "--rebase", "--quiet"], until(deadline, 1000))
+    : fetched.ok
+      ? await git(dir, ["rebase", "--quiet", "@{u}"])
+      : { code: 1, stderr: fetched.error ?? "fetch failed" };
   if (pull.code !== 0) {
     await abortRebase(dir);
     error = pull.stderr.trim() || `git pull exited ${pull.code}`;
@@ -530,7 +574,7 @@ export async function syncSpecs(dir, { bugIds = new Set(), afterCommit: given } 
     }
   }
   if (canPush && (await aheadCount()) > 0) {
-    const p = await git(dir, ["push", "--quiet"]);
+    const p = await git(dir, ["push", "--quiet"], until(deadline, 5000));
     pushed = p.code === 0;
     if (!pushed && !error) error = p.stderr.trim() || `git push exited ${p.code}`;
     // The views commit above the events is disposable: leave none behind for a later append to
@@ -962,10 +1006,13 @@ function noteReconciled(rec, warnings) {
     warnings.push(`dropped ${r.event.kind} ${r.event.item ?? "-"} (${r.event.id}): ${r.error}`);
 }
 
-async function doAppend(events, { dir, push, retries, bugIds, _beforePush, afterCommit }) {
+async function doAppend(
+  events,
+  { dir, push, retries, bugIds, _beforePush, afterCommit, fetched, deadline },
+) {
   const warnings = [];
   const refused = []; // our events dropped after the rebase: another lane holds the claim
-  const sync = await syncSpecs(dir, { bugIds, afterCommit });
+  const sync = await syncSpecs(dir, { bugIds, afterCommit, fetched, deadline });
   if (!sync.ok) warnings.push(`sync: ${sync.error}`);
   if (sync.reconciled?.rewrote) noteReconciled(sync.reconciled, warnings);
 
@@ -994,6 +1041,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
     files.set(f, (files.get(f) ?? "") + JSON.stringify(ev) + "\n");
   }
   refuseIfNul(dir, [...files.keys()], "append");
+  if (deadline && Date.now() >= deadline) throw specsBusy("the write ran out of time");
   fenceWrites("the events append");
   for (const [f, text] of files) {
     const abs = join(dir, f);
@@ -1022,7 +1070,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
   if (push) {
     if (_beforePush) await _beforePush();
     for (attempts = 1; attempts <= retries; attempts++) {
-      const p = await git(dir, ["push", "--quiet", "origin", "HEAD"]);
+      const p = await git(dir, ["push", "--quiet", "origin", "HEAD"], until(deadline, 5000));
       if (p.code === 0) {
         pushed = true;
         break;
@@ -1031,6 +1079,7 @@ async function doAppend(events, { dir, push, retries, bugIds, _beforePush, after
         warnings.push(`push failed (kept local): ${p.stderr.trim().split("\n").pop()}`);
         break;
       }
+      if (deadline && Date.now() >= deadline) break; // committed: the next rf call pushes it
       await sleep(50 + Math.floor(Math.random() * 250));
       // A rejected push with a views-only commit on top: drop it (disposable, regenerated below)
       // so the events replay on their own. Only an otherwise clean tree is touched.
@@ -1080,7 +1129,8 @@ export async function appendEvents(
     bugIds = new Set(),
     _beforePush,
     afterCommit,
-    lockHeld = false, // the caller already holds the specs lock (runStatusSync plans + appends in one hold)
+    lockHeld = false, // the caller already holds the specs lock and just pulled (runStatusSync)
+    deadline, // ms: give up with nothing written rather than start writing later
   } = {},
 ) {
   if (!events || events.length === 0)
@@ -1093,6 +1143,9 @@ export async function appendEvents(
       bugIds,
       _beforePush,
       afterCommit: await viewsHookFor(dir, afterCommit),
+      fetched: lockHeld ? { ok: true } : undefined,
+      deadline,
     });
-  return lockHeld ? go() : withSpecsLock(go, { home });
+  if (lockHeld) return go();
+  return withSpecsLock(go, { home, waitMs: deadline && Math.max(0, deadline - Date.now()) });
 }
