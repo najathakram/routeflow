@@ -69,7 +69,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       if (code === API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK) {
         const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
         setOpenWork(
-          `This business has ${n(data?.openOrders ?? 0, "open order")} and ${n(data?.repeatingInvoices ?? 0, "repeating invoice")}.`,
+          `This business has ${n(data?.openOrders ?? 0, "open order")} and ${n(data?.repeatingInvoices ?? 0, "repeating invoice")} that ${data?.repeatingInvoices === 1 ? "sells" : "sell"} products. Turn it on?`,
         );
         return;
       }

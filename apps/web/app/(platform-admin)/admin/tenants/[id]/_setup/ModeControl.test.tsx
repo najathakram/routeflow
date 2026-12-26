@@ -140,7 +140,9 @@ describe("the invoice switch with open work (W-2589)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Own delivery" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(
-      await screen.findByText(/This business has 2 open orders and 1 repeating invoice\./),
+      await screen.findByText(
+        /This business has 2 open orders and 1 repeating invoice that sells products\. Turn it on\?/,
+      ),
     ).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
