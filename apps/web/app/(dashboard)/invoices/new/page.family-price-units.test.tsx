@@ -287,7 +287,7 @@ describe("W-3138 unit lines", () => {
     await user.click(screen.getByRole("button", { name: "Make it $45.00 too" }));
     return user;
   };
-  const undo = () => screen.queryByRole("button", { name: "Undo 1 price" });
+  const undo = () => screen.queryByRole("button", { name: /^Undo/ });
   it.each([
     ["preview", /^preview$/i],
     ["save as draft", /save as draft/i],

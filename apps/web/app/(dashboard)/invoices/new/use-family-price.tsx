@@ -9,6 +9,7 @@ import {
 } from "@routeflow/pricing";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
 import type { Customer, CustomerPrice } from "@/lib/api/customers";
+import { fmt as money } from "@/lib/formatting";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
 import { useAfterPress } from "./use-after-press";
@@ -35,7 +36,11 @@ const PRICE_FIELDS = [
 /** A second tap of a double tap is neither an Undo nor a new offer. */
 const TAP_GUARD_MS = 600;
 
-const money = (n: number) => `$${n.toFixed(2)}`;
+/** The price box of the line card this button is in. */
+const priceBox = (e: React.MouseEvent<HTMLElement>) =>
+  e.currentTarget.parentElement?.parentElement?.querySelector<HTMLElement>(
+    "[data-rate-cell] input",
+  );
 const nouns = (n: number, byLine: boolean) => `${byLine ? "line" : "flavor"}${n === 1 ? "" : "s"}`;
 const theOther = (n: number, byLine: boolean) =>
   n === 1 ? `The other ${nouns(n, byLine)}` : `The other ${n} ${nouns(n, byLine)}`;
@@ -92,6 +97,7 @@ export function useFamilyPrice({
     byLine: boolean;
     /** Keys the offer's button, so it becomes this Undo's button in place. */
     seq: number;
+    box?: HTMLElement | null;
     lines: Array<{ key: string; productId?: string; size?: string; item: Goods }>;
   } | null>(null);
   const [changed, setChanged] = React.useState(false);
@@ -155,9 +161,10 @@ export function useFamilyPrice({
     if (customerId) lastCustomer.current = customerId;
     if (!last || last === customerId) return;
     setAnchor(null);
-    setDone(null);
     if (customerId) setChanged(true);
   }, [customerId]);
+  // Any customer change, the first pick too: the old prices are not this customer's.
+  React.useEffect(() => setDone(null), [customerId]);
 
   /** The screen's typed price, remembering the price before the first keystroke of this change. */
   function typed(key: string, unitPrice: number) {
@@ -201,7 +208,7 @@ export function useFamilyPrice({
         ? done.anchor.key
         : [...done.lines].reverse().find((was) => has(was.key))?.key));
 
-  function apply() {
+  function apply(e: React.MouseEvent<HTMLElement>) {
     if (!offer || !anchor || tooSoon()) return;
     tappedAt.current = Date.now();
     const movers = new Set(offer.movers);
@@ -210,6 +217,7 @@ export function useFamilyPrice({
       target: offer.target,
       byLine: offer.byLine,
       seq: (done?.seq ?? 0) + 1,
+      box: priceBox(e),
       lines: lines.filter((l) => movers.has(l.key)),
     });
     // an added line's offer stays one: its own price (maybe special) is never read as typed
@@ -224,9 +232,11 @@ export function useFamilyPrice({
     );
   }
 
-  function undo() {
+  function undo(e: React.MouseEvent<HTMLElement>) {
     if (!done || tooSoon()) return;
     tappedAt.current = Date.now();
+    // by keyboard: back to the price box that started the change, never the body or a Make button
+    if (!e.detail) (done.box?.isConnected ? done.box : priceBox(e))?.focus();
     setItems((prev) =>
       prev.map((it) => {
         const was = back.get(it.key);
@@ -252,14 +262,7 @@ export function useFamilyPrice({
   function under(key: string): React.ReactNode {
     const note = keptNote(key);
     if (note) return <FamilyPriceOffer text={note} />;
-    const undoHere = done && key === doneAt && back.size > 0 && (
-      <FamilyPriceOffer
-        key={done.seq}
-        text={`${theOther(back.size, done.byLine)} ${back.size === 1 ? "is" : "are"} now ${money(done.target)}.`}
-        action={`Undo ${back.size} ${back.size === 1 ? "price" : "prices"}`}
-        onAction={undo}
-      />
-    );
+    const undoHere = done && key === doneAt && back.size > 0 && undoAt(done);
     const offerHere = anchor?.key === key && offer && offerAt(anchor, offer);
     // The new offer first, the Undo under it.
     return (
@@ -267,6 +270,23 @@ export function useFamilyPrice({
         {offerHere}
         {undoHere}
       </>
+    );
+  }
+
+  function undoAt({ seq, target, byLine, lines: moved }: NonNullable<typeof done>) {
+    const family = productFamily(moved[0].item.product)?.name;
+    const was = [...back.values()].map((item) => Number(item.unitPrice));
+    const same = was.every((p) => p === was[0]);
+    return (
+      <FamilyPriceOffer
+        key={seq}
+        text={
+          `Your last change set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.` +
+          (same ? "" : " They go back to their earlier prices.")
+        }
+        action={same ? `Undo: back to ${money(was[0])}` : `Undo ${back.size} prices`}
+        onAction={undo}
+      />
     );
   }
 

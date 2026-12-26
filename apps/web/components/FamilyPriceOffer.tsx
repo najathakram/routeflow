@@ -14,7 +14,7 @@ export function FamilyPriceOffer({
   text: string;
   /** The button's words; none = a note. */
   action?: string;
-  onAction?: () => void;
+  onAction?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <div className="col-span-full flex flex-wrap items-center gap-2 text-sm text-navy md:order-last md:justify-end">

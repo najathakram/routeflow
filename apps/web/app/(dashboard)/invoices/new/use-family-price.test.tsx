@@ -183,7 +183,7 @@ it("Undo stays through an added line that brings no offer", () => {
 
 const bothUnder = (row: number) => {
   const own = document.body.firstElementChild!.children[row] as HTMLElement;
-  expect(own.textContent).toMatch(/Make .*Undo 1 price/);
+  expect(own.textContent).toMatch(/Make .*Undo/);
 };
 
 it("a new offer and the Undo stand together under the new line", () => {
@@ -199,7 +199,7 @@ it("Undo leaves a line typed by hand, even back at the family price", () => {
   type("Mango", 11);
   type("Mango", 12);
   clock += 700;
-  tap(/^Undo 1 price$/);
+  tap(/^Undo/);
   expect(prices()).toEqual([12, 12, 13]);
 });
 
@@ -247,7 +247,7 @@ it("the done words count only the lines Undo still covers", () => {
   type("Lime", 12);
   tap(/^Make /);
   type("Mango", 11);
-  expect(screen.getByText("The other flavor is now $12.00.")).toBeTruthy();
+  expect(screen.getByText("Your last change set 1 Cola flavor to $12.00.")).toBeTruthy();
 });
 
 it("Undo leaves the newer offer in place", () => {
@@ -256,4 +256,38 @@ it("Undo leaves the newer offer in place", () => {
   undo();
   const rows = document.body.firstElementChild!.children;
   expect(rows[2].contains(offer())).toBe(true);
+});
+
+it("earlier prices that differ: Undo says how many, and that they go back", () => {
+  render(<Harness start={[line("Lime"), line("Mango"), line("Peach", 14)]} />);
+  type("Lime", 12);
+  tap(/^Make /);
+  const said =
+    "Your last change set 2 Cola flavors to $12.00. They go back to their earlier prices.";
+  expect(screen.getByText(said)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo 2 prices" })).toBeTruthy();
+});
+
+it("Undo ends at every customer change: first pick, taken away, picked again", () => {
+  const who = (id: string | null) => {
+    props = { customer: id ? { id } : null };
+    act(() => set((prev) => [...prev]));
+  };
+  const gone = () => expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  const round = () => {
+    clock += 700;
+    change("Mango", { unitPrice: 13, priceEdited: false });
+    type("Lime", 13);
+    type("Lime", 12);
+    tap(/^Make /);
+  };
+  tapped();
+  who("c1");
+  gone();
+  round();
+  who(null);
+  gone();
+  round();
+  who("c1");
+  gone();
 });
