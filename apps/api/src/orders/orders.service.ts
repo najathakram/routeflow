@@ -215,7 +215,7 @@ import {
   type StockLine,
   type StockLineUnits,
 } from "./order-stock";
-import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
@@ -3353,6 +3353,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 storedTotal: priorOrderTotal,
+                raisedTotal: () => creditTotalOf(tx, activeItems, total), // W-3068
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
                     taxRate,
@@ -4310,6 +4311,7 @@ export class OrdersService implements OnApplicationBootstrap {
             excludeOrderId: order.id,
             projectedTotal: total,
             storedTotal: Number(live.total),
+            raisedTotal: () => creditTotalOf(tx, activeItems, total), // W-3068
             refusalTotal: () =>
               unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, live, {
                 taxRate,
