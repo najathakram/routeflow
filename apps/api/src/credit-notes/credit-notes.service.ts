@@ -66,6 +66,7 @@ import {
   lockOrderPoolRows,
   orderRoomRefusal,
   pooledRefundRefusal,
+  type RefundGroup,
   pinnedTakeRefusal,
   pooledTakeRefusal,
   toHeadroomLine,
@@ -159,7 +160,7 @@ export class CreditNotesService {
       // returned products it must fit, in the ORDER POOL, re-checked here under the locks (the pre-claim check is stale).
       // SA-1042 A-2: one entry per return GROUP (a product, and its order line when the item names one), re-checked on the
       // same lines the group was priced on.
-      pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
+      pooledRefund?: Array<RefundGroup & { qty: number; net?: number }>;
       // SA-840: a return refund's rows carry NET (the shared headroom invariant); these are the tax the invoice charged on them.
       // The regular tax is a note-level figure, the category tax (levy) is written on each row.
       refundTax?: number;
@@ -276,6 +277,7 @@ export class CreditNotesService {
     // B947: with 2+ creditable invoices on the order, ONE pool per product across ALL of them (see loadOrderPool): the credit
     // note's own line room is still checked below; this is the second check. Locked in a tx (Order, then the invoices).
     let pool: OrderPool | null = null;
+    const atList = !opts.ledgerReversedByReturn; // W-3198: a typed amount is judged as it always was
     if (
       invoice.orderId &&
       ((opts.pooledRefund?.length ?? 0) > 0 || lineItems) &&
@@ -283,11 +285,12 @@ export class CreditNotesService {
     ) {
       pool = await loadOrderPool(db, invoice.orderId, {
         excludeCreditNoteId: opts.excludeCreditNoteId,
+        atList,
       });
     }
     if (pool)
       for (const r of opts.pooledRefund ?? []) {
-        const group = { productId: r.productId, orderItemId: r.orderItemId };
+        const group = { productId: r.productId, orderItemId: r.orderItemId, net: r.net };
         const refusal = pooledRefundRefusal(pool, group, r.qty);
         if (refusal)
           // `pooled`: the refund path maps ONLY this refusal (not the invoice-total cap) to its own 409 wording
@@ -350,7 +353,7 @@ export class CreditNotesService {
       db,
       dto.invoiceId,
       (invoice.items ?? []).map(toHeadroomLine),
-      { ...opts, skipLegacy: pool !== null },
+      { ...opts, atList, skipLegacy: pool !== null },
     );
     const creditedByLine = new Map<string, number>();
     const creditedQtyByLine = new Map<string, number>();
@@ -659,7 +662,7 @@ export class CreditNotesService {
     },
     internal: {
       ledgerReversedByReturn?: boolean;
-      pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
+      pooledRefund?: Array<RefundGroup & { qty: number; net?: number }>;
       /** B947: the Return this lump-sum refund belongs to; linked to the note inside the mint transaction. */
       returnId?: string;
       /** SA-840: the tax a return refund's NET rows leave out (see validateAndBuildCnItems). */

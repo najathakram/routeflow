@@ -51,9 +51,9 @@ import {
   loadLineCredits,
   loadOrderPool,
   loadOrderRefundRoom,
-  orderRoomRefusal,
   piecesPerQtyOf,
   pooledRefundRefusal,
+  type RefundGroup,
   type HeadroomLine,
   type LineCredit,
   type OrderPool,
@@ -74,7 +74,6 @@ import {
   lockRefundOrders,
   refundSourcesRefusal,
   resolveRefundInvoiceIds,
-  type RefundTender,
 } from "./inline-return-refund";
 import { assertCashRefundWithinCap } from "./cash-refund-cap";
 import {
@@ -1274,7 +1273,7 @@ export class ReturnsService {
       await this.priorBilledFor(order, db, ownReturnId),
     );
     const { invoiceId, creditable, refusal, unresolvedProductId } = priced;
-    let { amount, split } = priced;
+    const { amount, split } = priced;
     if (refusal === "NOTHING_CREDITABLE") {
       throw new BadRequestException(NOTHING_CREDITABLE_MESSAGE);
     }
@@ -1364,55 +1363,32 @@ export class ReturnsService {
     // The credit is always minted against ONE invoice — the only creditable one, or
     // the invoice the fill touched last of 2+ (picked by priceReturn, SA-1051) — because a standalone (invoiceId:
     // undefined) credit would skip create()'s per-invoice cap entirely. Both shapes
-    // are gated BEFORE the caller's RECEIVED→REFUNDED claim: 2+ invoices additionally
-    // get an order-wide headroom check (the source invoice alone is not the order's
-    // ceiling), and EVERY shape gets the source invoice's OWN remaining-room check,
-    // which is what create() actually caps against.
+    // are cut to the room create() caps against BEFORE the caller's RECEIVED→REFUNDED claim (`cutToRoom`).
     const source = creditable.find((inv: any) => inv.id === invoiceId);
 
-    if (creditable.length >= 2) {
-      const room = await this.roomOverInvoices(order, creditable, db);
-      if (amount > room + 0.001) {
-        if (room <= 0.001)
-          throw new BadRequestException(
-            "Refund exceeds the remaining headroom on this order's billed invoices",
-          );
-        split = scaleFrozenSplit(split, room);
-        amount = splitTotal(split);
-      }
-    }
-
-    // create() caps against the SOURCE invoice alone (`existing credits on it +
-    // amount <= its total`), so an amount that clears the order-wide headroom can
-    // still be rejected there — after the claim has committed. Refuse here instead.
-    // This runs for a SINGLE creditable invoice too: create()'s cap does not care how
-    // many invoices the order has, so a lone invoice that already carries a credit
-    // note (an earlier partial return, or an operator-issued credit) would otherwise
-    // sail past this method and throw inside create() after the claim had committed.
     // SA-628 (B946): a single-invoice refund is ITEMISED against that invoice's lines under the SAME per-line headroom
     // credit notes use, so a credit note and a return refund can never together exceed a line's value. 2+ creditable
     // invoices keep the lump-sum credit minted against the source invoice (v1: a refund is one credit note, and a credit
     // note's items must belong to its one invoice). B947: the refund is still CHECKED against the older invoices' lines too (pooled).
-    // Done BEFORE the invoice-room check so that check reads the amount that will actually be minted.
     // SA-840: the itemised rows carry the NET slice with its tax shares beside it; what is paid out is their total.
     let refundItems: RefundItem[] | undefined;
-    let effectiveAmount = amount;
     let effectiveSplit = split;
     if (creditable.length === 1 && source) {
       const itemised = await this.itemiseRefund(items, source, packBases, credited);
       if (itemised.length > 0) {
         refundItems = itemised;
         effectiveSplit = splitOfItems(itemised);
-        effectiveAmount = splitTotal(effectiveSplit);
       }
     }
+    const fits = await this.cutToRoom(effectiveSplit, order, creditable, db);
+    // cut: one memo without lines, which counts the goods and gives what is left
+    if (fits !== effectiveSplit) refundItems = undefined;
 
     // B947: 2+ creditable invoices keep the lump sum minted on the source invoice, but the refund is checked against the SAME
     // per-line headroom across ALL the creditable invoices (a line on an older invoice was invisible to it). SA-1042 A-2: per
     // GROUP, on the lines the group was priced on (a line group on its own line's invoice items, a pooled group on the
     // product's). REFUSES (409), never clips, before the claim; create() re-checks it under the locks at the mint (`pooledRefund`).
-    let pooledRefund:
-      Array<{ productId: string; orderItemId: string | null; qty: number }> | undefined;
+    let pooledRefund: Array<RefundGroup & { qty: number; net?: number }> | undefined;
     if (creditable.length >= 2 && pool) {
       pooledRefund = [];
       for (const group of refundGroups(items, creditable, packBases, credited).values()) {
@@ -1436,36 +1412,36 @@ export class ReturnsService {
             remainingQty: refused.remainingQty,
             qtyUnit: refused.qtyUnit,
           });
-        pooledRefund.push({ productId: group.productId, orderItemId: group.orderItemId, qty });
+        const net = priced.nets?.get(group.key);
+        pooledRefund.push({
+          productId: group.productId,
+          orderItemId: group.orderItemId,
+          qty,
+          net,
+        });
       }
     }
 
-    const sourceAgg = await db.creditNote.aggregate({
-      where: { status: { not: "VOID" }, invoiceId },
-      _sum: { amount: true },
-    });
-    const sourceRoom = Number(source?.total ?? 0) - Number((sourceAgg as any)?._sum?.amount ?? 0);
-    // 2+ invoices: one memo for all of them, held by the room over the order above (create() checks it again under the locks)
-    if (creditable.length === 1 && effectiveAmount > sourceRoom + 0.001) {
-      // The operator reads this string verbatim, so it names the invoice the way the
-      // UI does. `invoiceNumber` is selected by every caller that can reach this line
-      // (processRefund's query); the `?? invoiceId` fallback covers only the impossible
-      // case of a row that lost the field, and a UUID there is a bug, not a label.
-      throw new BadRequestException(
-        `Refund ${effectiveAmount} exceeds the remaining room ${roundMoney(sourceRoom)} on invoice ` +
-          `${source?.invoiceNumber ?? invoiceId}; give store credit for what is still billable, or cancel the return`,
-      );
-    }
     return {
-      amount: effectiveAmount,
+      amount: splitTotal(fits),
       invoiceId,
-      split: effectiveSplit,
+      split: fits,
       ...(refundItems ? { items: refundItems } : {}),
       ...(pooledRefund
         ? { pooledRefund, otherInvoiceIds: priced.touched?.filter((id) => id !== invoiceId) }
         : {}),
       ...(unbilledItems ? { unbilledItems } : {}),
     };
+  }
+
+  /**
+   * W-3198: an amount RouteFlow worked out is cut to what the order's invoices can still give back (0.00 when nothing is left),
+   * never refused. The estimate, the store credit and the recorded refund all read it; `split` itself comes back when it fits.
+   */
+  private async cutToRoom(split: RefundSplit, order: any, creditable: any[], db: any) {
+    if (creditable.length === 0) return split;
+    const room = Math.max(0, await this.roomOverInvoices(order, creditable, db));
+    return splitTotal(split) > room + 0.001 ? scaleFrozenSplit(split, room) : split;
   }
 
   /** What 2+ invoices of one order can still give back together: their total less every credit and refund on them. */
@@ -1610,7 +1586,9 @@ export class ReturnsService {
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
     // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
     if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
-    return neverDelivered.length > 0 ? { ...priced, unbilledItems: neverDelivered } : priced;
+    const split = await this.cutToRoom(priced.split, order, priced.creditable, db);
+    const cut = { ...priced, split, amount: splitTotal(split) };
+    return neverDelivered.length > 0 ? { ...cut, unbilledItems: neverDelivered } : cut;
   }
 
   private mixedUnitRefusal(productId: string): ConflictException {
@@ -1705,6 +1683,8 @@ export class ReturnsService {
     creditable: any[];
     /** The invoices whose lines the refund was priced on (2+ creditable invoices only). */
     touched?: string[];
+    /** W-3198: the net each group was priced at (2+ creditable invoices only). */
+    nets?: Map<string, number>;
     refusal?: "NOTHING_CREDITABLE" | "NOTHING_BILLED" | "UNIT_UNRESOLVED" | "ALREADY_REFUNDED";
     /** B969: the first returned product with no single pricing axis (mixed units); set with `UNIT_UNRESOLVED`. */
     unresolvedProductId?: string;
@@ -1773,6 +1753,7 @@ export class ReturnsService {
     // 12 x (120 / 24), not 1 x (120 / 24).
     let split = NO_SPLIT;
     let unresolvedProductId: string | undefined;
+    const nets = new Map<string, number>();
     const touched = new Set<string>(); // SA-1051: the invoices whose lines the priced slices took qty from
     for (const g of groups.values()) {
       const billedItems = groupInvoiceItems<any>(g, billedAll);
@@ -1797,6 +1778,7 @@ export class ReturnsService {
         mode: "count",
       });
       split = addSplit(split, splitOfItems(priced));
+      nets.set(g.key, splitOfItems(priced).net);
       for (const it of priced) {
         const invoiceId = billed.invoiceIdOf(it.invoiceItemId);
         if (it.qty > 0 && invoiceId) touched.add(invoiceId);
@@ -1829,6 +1811,7 @@ export class ReturnsService {
       amount,
       invoiceId: refundSourceInvoice(creditable, touched),
       touched: [...touched],
+      nets,
       creditable,
       split,
       ...why,
@@ -1881,7 +1864,7 @@ export class ReturnsService {
 
     // SA-737: ONE claim transaction for both methods (SA-740r2 / R20-2 for the recorded refund): Return, Order, invoices locked in
     // house order, the basis recomputed under them, then the RECEIVED→REFUNDED claim carrying the amount. The mint below is not in it.
-    const claim = await this.claimRefund(ret, method, dto?.tender, firstBasis, actor);
+    const claim = await this.claimRefund(ret, method, dto, firstBasis, actor);
     if (method === EXTERNAL_REFUND_METHOD) {
       // B1458: the never-delivered lines travel with the recorded refund too (never a silent $0)
       const named = claim.basis.unbilledItems;
@@ -2123,11 +2106,12 @@ export class ReturnsService {
       } | null;
     },
     method: string,
-    tender: RefundTender | undefined,
+    dto: ProcessRefundDto | undefined,
     firstBasis: object,
     actor?: JwtPayload,
   ): Promise<{ row: any; basis: RefundBasis }> {
     const id = ret.id;
+    const { tender, expectedAmount } = dto ?? {};
     const tenantId = this.prisma.getTenantId();
     const external = method === EXTERNAL_REFUND_METHOD;
     // SA-740r2 item 6: the shared counter-close lock is the FIRST statement (a counter order's refund counts in the drawer)
@@ -2169,7 +2153,8 @@ export class ReturnsService {
           });
           if (!locked) throw new NotFoundException("Return not found");
           const basis = await this.basisUnderLock(method, locked, tx, firstBasis);
-          const refundAmount = roundMoney(basis.amount);
+          let refundAmount = roundMoney(basis.amount);
+          let cashLeft: number | undefined;
 
           if (external) {
             const state = await loadInvoiceRefundState(tx, resolved);
@@ -2179,34 +2164,30 @@ export class ReturnsService {
             if (refusal && !(basis.neverBilledOnly && refundAmount <= 0.001)) throw refusal;
             // SA-749r2 item 9: a CASH refund may not exceed the cash applied to the order minus earlier cash refunds on it
             if (orderId) {
-              await assertCashRefundWithinCap(tx, {
+              cashLeft = await assertCashRefundWithinCap(tx, {
                 returnId: id,
                 tender,
                 counterOrder: registerKey != null,
                 perOrder: new Map([[orderId, refundAmount]]),
+                offerLeft: true,
               });
             }
-            // SA-1091 (row 631): the order-wide bound, under the locks above. The line basis clips per line and cannot see a lump
-            // credit note, so the order may not give back more than its creditable invoices billed (refused, never clipped).
-            const orderRoom = await loadOrderRefundRoom(
-              tx,
-              { orderId, invoiceId: resolved.invoiceIds[0] },
-              { excludeReturnId: id },
-            );
-            const roomRefusal = orderRoomRefusal(orderRoom, refundAmount);
-            if (roomRefusal)
-              throw new ConflictException({
-                code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
-                message: roomRefusal.message,
-                orderBound: true,
-                requested: refundAmount,
-                remaining: roomRefusal.left,
-              });
             // A WRITE, not just a lock: a lump credit note's Serializable transaction took its snapshot before it waited on these
             // invoices, and only a new row version makes it re-read (40001, then its bounded retry) and see this refund.
             if (resolved.invoiceIds.length > 0)
               await tx.$executeRaw`UPDATE "Invoice" SET "updatedAt" = now() WHERE id IN (${Prisma.join(resolved.invoiceIds)}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId})`;
           }
+
+          // W-3198: less cash is left than the goods were billed: the person sees that amount before it is handed over
+          refundAmount = cashLeft ?? refundAmount;
+          if ((expectedAmount ?? cashLeft) != null && expectedAmount !== refundAmount)
+            throw new ConflictException({
+              code: API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
+              message: "The refund amount changed. Review the new amount and confirm again.",
+              amount: refundAmount,
+              expectedAmount,
+            });
+          const split = basis.split && scaleFrozenSplit(basis.split, refundAmount);
 
           // SA-758 CR-2: a recorded refund's refundedAt is the DATABASE clock, read after the close lock
           const refundedAt = external ? await dbClockNow(tx) : new Date();
@@ -2223,11 +2204,11 @@ export class ReturnsService {
               refundAmount,
               refundedAt,
               // SA-840: the frozen split of the refund (net / tax / category tax), on both methods
-              ...(basis.split
+              ...(split
                 ? {
-                    creditSubtotal: basis.split.net,
-                    creditTax: basis.split.tax,
-                    creditCategoryTax: basis.split.categoryTax,
+                    creditSubtotal: split.net,
+                    creditTax: split.tax,
+                    creditCategoryTax: split.categoryTax,
                   }
                 : {}),
               ...(external ? refundTenderData(tender) : {}),
@@ -2265,7 +2246,7 @@ export class ReturnsService {
               external && row
                 ? { ...row, refundTender: refundTenderOfColumn(row.refundTender) }
                 : row,
-            basis: { ...basis, amount: refundAmount },
+            basis: { ...basis, amount: refundAmount, split },
           };
         },
         { timeout: REFUND_TX_TIMEOUT_MS },
@@ -2648,14 +2629,10 @@ export class ReturnsService {
         await this.priorBilledFor(ret.order, this.prisma.forTenant(), ret.id),
       );
       ({ amount: refundEstimate, refusal } = priced);
-      if (ret.status !== "REFUNDED" && priced.creditable.length >= 2) {
-        const room = await this.roomOverInvoices(
-          ret.order,
-          priced.creditable,
-          this.prisma.forTenant(),
-        );
-        if (room > 0.001) refundEstimate = Math.min(refundEstimate, room); // what the refund pays
-      }
+      if (ret.status !== "REFUNDED")
+        refundEstimate = splitTotal(
+          await this.cutToRoom(priced.split, ret.order, priced.creditable, this.prisma.forTenant()),
+        ); // what the refund pays
     }
 
     // The invoice graph is fetched only to price the row — strip it back out (this

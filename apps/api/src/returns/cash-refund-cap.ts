@@ -67,7 +67,10 @@ export function refundAmountsBySale(
   return bySale;
 }
 
-/** Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender. */
+/**
+ * Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender.
+ * W-3198: with `offerLeft`, a sale that already gave cash back answers with the cash left instead (the caller shows it first).
+ */
 export async function assertCashRefundWithinCap(
   tx: any,
   input: {
@@ -81,8 +84,9 @@ export async function assertCashRefundWithinCap(
     counterOrder?: boolean;
     /** this refund's amount per sale (source order id -> amount) */
     perOrder: ReadonlyMap<string, number>;
+    offerLeft?: boolean;
   },
-): Promise<void> {
+): Promise<number | undefined> {
   const asCash = input.tender === "CASH" || (!input.tender && input.counterOrder === true);
   if (!asCash) return;
   const orderIds = [...input.perOrder.keys()].sort();
@@ -140,6 +144,7 @@ export async function assertCashRefundWithinCap(
       roundMoney((cashPaid.get(orderId) ?? 0) - (refunded.get(orderId) ?? 0)),
     );
     if (requested > room + 0.001) {
+      if (input.offerLeft && (refunded.get(orderId) ?? 0) > 0) return room;
       throw new ConflictException({
         code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
         message:

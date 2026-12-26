@@ -378,7 +378,7 @@ describeDb(
       await expect(creditNoteItem(s, s.lineB, 100)).resolves.toBeDefined();
     });
 
-    it("10. SA-628a B2: qty is left but the MONEY is short ($100/10pc, $50 credited as 1pc, 9 pcs back = $90) is REFUSED 409 with {requested, remaining}", async () => {
+    it("10. SA-628a B2: qty is left but the MONEY is short ($100/10pc, $50 credited as 1pc, 9 pcs back = $90) gives the $50 that is left", async () => {
       const s = await seed("moneyshort", 0, 10);
       await inTenant(s, () =>
         creditNotes.create({
@@ -388,13 +388,11 @@ describeDb(
           items: [{ invoiceItemId: s.lineA.id, amount: 50, qty: 1 }],
         } as any),
       );
-      const err = await refund(s, (await receivedReturn(s, s.pA.id, 9)).id).catch((e) => e);
-      expect(err?.getResponse?.()).toMatchObject({
-        code: "RETURN_REFUND_OVER_LINE_HEADROOM",
-        requested: 90,
-        remaining: 50,
-      });
-      expect(await creditedOnLine(s, s.lineA, s.pA.id)).toBe(50); // nothing minted
+      const { id } = await receivedReturn(s, s.pA.id, 9);
+      await refund(s, id); // W-3198: a 409 before; an amount RouteFlow works out is cut to what is left
+      const row = await prisma.return.findUniqueOrThrow({ where: { id } });
+      expect([row.status, Number(row.refundAmount)]).toEqual(["REFUNDED", 50]);
+      expect(await creditedOnLine(s, s.lineA, s.pA.id)).toBe(100);
     });
 
     it("11. SA-628a (a): a legacy itemless refund note counts through its return LINK whatever the return status (PROCESSED too)", async () => {

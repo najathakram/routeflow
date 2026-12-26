@@ -35,7 +35,7 @@ const ALLOW: Record<string, number> = {
   "returns/cash-refund-cap.ts": 1,
   "returns/inline-return-refund.ts": 4,
   "returns/inline-returns.service.ts": 2,
-  "returns/returns.service.ts": 5, // one is a log line
+  "returns/returns.service.ts": 4, // one is a log line
   "returns/standard-refund-claim.ts": 1,
 };
 

@@ -67,15 +67,10 @@ describe("planProductRefund (SA-628b: ONE price + itemisation for mint, preview 
       remainingQty: 0.667,
     });
   });
-  it("a prior credit that ate a line's money => refused even though qty is left ($100/10pc, $50 credited as 1pc, 9 pcs = $90)", () => {
+  it("a prior credit that ate a line's money => the $50 that is left, not the $90 (W-3198; $100/10pc, $50 credited as 1pc, 9 pcs)", () => {
     const r = planProductRefund([L("x", 100, 10)], credit({ x: [50, 1, 1] }), "p", 9);
-    expect(r.items).toEqual([]);
-    expect(r.refusal).toMatchObject({
-      requestedAmount: 90,
-      remainingAmount: 50,
-      requestedQty: 9,
-      remainingQty: 9,
-    });
+    expect(r.items).toEqual([{ invoiceItemId: "x", qty: 9, amount: 50 }]);
+    expect(r.refusal).toBeUndefined();
   });
   it("a qty beyond the lines' qty room is a refusal", () => {
     const r = planProductRefund([L("x", 100, 10)], credit({ x: [0, 8, 1] }), "p", 3);

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import ReturnDetailPage from "./page";
 import { seedSession } from "@/test-utils/session";
 import type { Return } from "@/lib/api/returns";
@@ -123,6 +123,56 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
     fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
     expect((within(dialog).getByLabelText(/refund by/i) as HTMLSelectElement).value).toBe("");
     expect(within(dialog).getByRole("button", { name: "Resolve Return" })).not.toBeDisabled();
+  });
+});
+
+describe("W-3198: less cash is left than the return is worth", () => {
+  const press = (dialog: HTMLElement, name: string) =>
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+  const answer = (amount: number) =>
+    act(() =>
+      processMutate.mock.lastCall[1].onError({
+        response: { status: 409, data: { code: "REFUND_AMOUNT_CHANGED", amount } },
+      }),
+    );
+  async function askedInCash() {
+    const dialog = await openResolve();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /refund \(cash/i }));
+    fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: "CASH" } });
+    press(dialog, "Resolve Return");
+    return dialog;
+  }
+
+  it("says the amount in the status line and on the button; the next press sends it", async () => {
+    const dialog = await askedInCash();
+    const status = within(dialog).getByRole("status");
+    expect(status).toBeEmptyDOMElement(); // there before the answer, so a screen reader hears the change
+    answer(1.38);
+    expect(status).toHaveTextContent(
+      "Only $1.38 in cash is left to give back on this sale. For the full $24.00, refund by card or check.",
+    );
+    expect(screen.queryByText("Failed to resolve return")).toBeNull();
+    press(dialog, "Refund $1.38 in cash");
+    expect(processMutate.mock.lastCall[0]).toEqual({
+      id: "ret-1",
+      method: "EXTERNAL_REFUND",
+      tender: "CASH",
+      expectedAmount: 1.38,
+    });
+  });
+
+  it("another way to refund drops that amount; none left reads as 0.00", async () => {
+    const dialog = await askedInCash();
+    answer(0);
+    expect(within(dialog).getByRole("button", { name: "Refund $0.00 in cash" })).toBeEnabled();
+    fireEvent.change(within(dialog).getByLabelText(/refund by/i), { target: { value: "CARD" } });
+    expect(within(dialog).getByRole("status")).toBeEmptyDOMElement();
+    press(dialog, "Resolve Return");
+    expect(processMutate.mock.lastCall[0]).toEqual({
+      id: "ret-1",
+      method: "EXTERNAL_REFUND",
+      tender: "CARD",
+    });
   });
 });
 

@@ -49,6 +49,15 @@ export function resolveReturnErrorText(err: unknown): string {
   return `${said}${/[.!?]$/.test(said) ? "" : "."} Nothing was refunded. The return stays received, and goods already back in stock stay there.`;
 }
 
+/** W-3198: the amount a 409 REFUND_AMOUNT_CHANGED answered with (0 too); null for any other refusal. */
+export function refundAmountChangedTo(err: unknown): number | null {
+  const data = (err as { response?: { data?: { code?: unknown; amount?: unknown } } } | null)
+    ?.response?.data;
+  return data?.code === API_ERROR_CODES.REFUND_AMOUNT_CHANGED && typeof data.amount === "number"
+    ? data.amount
+    : null;
+}
+
 /** A refusal the form explains itself, so the global mutation toast stands down and does not cover the sentence. */
 export const isCreateReturnRefusal = (err: unknown): boolean =>
   createReturnErrorText(err) !== RETRY;

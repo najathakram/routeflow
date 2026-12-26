@@ -7,7 +7,7 @@
  *   R-r2  110 pieces on the 100-piece line B: a 400 naming "100 pcs (10 boxes)"; nothing written.
  *   N-r4  one Case on A: ReturnItem.qty 200 with sourceOrderItemId A.
  *   G-r10 a line return of 1 Case, then 2 Cases on A: a 400 (1 Case left).
- *   R-r18 two invoices, 35.00 left on line A (60.00 on P): 1 Case off A is a 409 naming A and 35.00, nothing minted (A-2 F1).
+ *   R-r18 two invoices, 35.00 left on line A (60.00 on P): 1 Case off A gives the 35.00, never 45.00 (A-2 F1; W-3198: was a 409).
  *   G-r19 two invoices: all of B refunded, then all of A, is accepted (the replay is group-shaped).
  *   G-r20 create() with a line-group pooledRefund over A's room is refused, nothing written.
  *   G-r9  a legacy single-unit item naming a line is credited the pooled price and writes no line key (A-2 F2).
@@ -326,29 +326,17 @@ describeDb(
         .then(() => null)
         .catch((e: any) => e);
     }
-    const refusalOf = (e: any) => ({
-      status: e?.getStatus?.(),
-      code: e?.getResponse?.()?.code,
-      orderItemId: e?.getResponse?.()?.orderItemId ?? null,
-      remaining: e?.getResponse?.()?.remaining,
-    });
 
     // Product P on TWO invoices: A (90.00) on the later one, B (25.00) on an earlier one. An operator credited 55.00 of A's
     // line earlier (200 pcs), so line A has 35.00 and 200 pcs left, while P as a whole has 60.00 and 300 pcs.
-    it("R-r18: 1 Case off line A with 35.00 left on it is a 409 naming A and 35.00, never 45.00 minted past the line", async () => {
+    it("R-r18: 1 Case off line A with 35.00 left on it gives 35.00, never 45.00 minted past the line", async () => {
       const s = await seed("rr18", { twoInvoices: true });
       const seeded = await seedItemCredit(s, 55, 200);
       const ret: any = await create(s, [
         { productId: s.productId, orderItemId: s.lineA.id, boxes: 1, pieces: 0 },
       ]);
-      const err = await refundOutcome(s, ret.id);
-      expect({ ...refusalOf(err), minted: await mintedAmounts(s, [seeded.id]) }).toEqual({
-        status: 409,
-        code: "RETURN_REFUND_OVER_LINE_HEADROOM",
-        orderItemId: s.lineA.id,
-        remaining: 35,
-        minted: [],
-      });
+      expect(await refundOutcome(s, ret.id)).toBeNull(); // W-3198: cut to what is left, no longer refused
+      expect(await mintedAmounts(s, [seeded.id])).toEqual([35]);
     });
 
     it("G-r19: all of B refunded on the 2+-invoice path, then all of A, is accepted at A's full 90.00", async () => {
@@ -373,7 +361,9 @@ describeDb(
             { customerId: s.customerId, invoiceId: s.invoiceA.id, amount: 45, reason: "g-r20" },
             {
               ledgerReversedByReturn: true,
-              pooledRefund: [{ productId: s.productId, orderItemId: s.lineA.id, qty: 200 }],
+              pooledRefund: [
+                { productId: s.productId, orderItemId: s.lineA.id, qty: 200, net: 45 },
+              ],
             } as any,
           ),
         )

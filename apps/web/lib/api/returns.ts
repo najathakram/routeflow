@@ -237,6 +237,8 @@ export interface ProcessRefundDto {
   method?: RefundMethod;
   /** SA-740r2: how a recorded refund (EXTERNAL_REFUND) was paid out. Optional; never sent with store credit (the server 400s). */
   tender?: InlineRefundTender;
+  /** W-3198: the amount a 409 REFUND_AMOUNT_CHANGED answered with, once the person has seen it. */
+  expectedAmount?: number;
 }
 
 /** SA-1553 r1: `creditApplied` is what a store-credit refund applied to its own source invoice (null when nothing was). */

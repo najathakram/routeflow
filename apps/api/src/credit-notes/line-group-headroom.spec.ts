@@ -43,7 +43,7 @@ describe("groupLines", () => {
 describe("replayReturnedQty", () => {
   it("a return of line B is counted on B alone, even when A comes first in the pool", () => {
     const out = replayReturnedQty([iA, iB], new Map(), [
-      { productId: "p", orderItemId: "B", qty: 100 },
+      [{ productId: "p", orderItemId: "B", qty: 100 }],
     ]);
     expect(out.get("iB")).toMatchObject({ qty: 100, amount: 25 });
     expect(out.has("iA")).toBe(false);
@@ -51,7 +51,7 @@ describe("replayReturnedQty", () => {
 
   it("a pooled return fills the product's lines in order, as before (no line key: the old product fill)", () => {
     const out = replayReturnedQty([iA, iB], new Map(), [
-      { productId: "p", orderItemId: null, qty: 100 },
+      [{ productId: "p", orderItemId: null, qty: 100 }],
     ]);
     expect(out.get("iA")).toMatchObject({ qty: 100, amount: 23 });
     expect(out.has("iB")).toBe(false);
@@ -62,7 +62,7 @@ describe("replayReturnedQty", () => {
       { productId: "p", orderItemId: null, qty: 450 },
       { productId: "p", orderItemId: "A", qty: 400 },
     ];
-    const out = replayReturnedQty([iA, iB], new Map(), pooledFirst);
+    const out = replayReturnedQty([iA, iB], new Map(), [pooledFirst]);
     expect(out.get("iA")?.qty).toBe(400); // A's own group took A whole; the pooled 450 found A full
     expect(out.get("iB")?.qty).toBeGreaterThan(0);
     expect(out.get("iB")?.qty).toBeLessThanOrEqual(100);
@@ -70,15 +70,17 @@ describe("replayReturnedQty", () => {
 
   it("a line group whose line has no billed item counts nothing: it never falls back to the product pool", () => {
     const out = replayReturnedQty([iA, iB], new Map(), [
-      { productId: "p", orderItemId: "unbilled-line", qty: 50 },
+      [{ productId: "p", orderItemId: "unbilled-line", qty: 50 }],
     ]);
     expect(out.size).toBe(0);
   });
 
   it("two items of one group are summed before they fill", () => {
     const out = replayReturnedQty([iA, iB], new Map(), [
-      { productId: "p", orderItemId: "B", qty: 40 },
-      { productId: "p", orderItemId: "B", qty: 60 },
+      [
+        { productId: "p", orderItemId: "B", qty: 40 },
+        { productId: "p", orderItemId: "B", qty: 60 },
+      ],
     ]);
     expect(out.get("iB")?.qty).toBe(100);
   });
@@ -90,7 +92,7 @@ describe("pooledRefundRefusal per group (R-r18)", () => {
 
   it("1 Case (200 pcs) off line A, priced 45.00, is refused on A's 35.00 though the product pool has 60.00", () => {
     expect(
-      pooledRefundRefusal(poolOf(credited), { productId: "p", orderItemId: "A" }, 200),
+      pooledRefundRefusal(poolOf(credited), { productId: "p", orderItemId: "A", net: 45 }, 200),
     ).toMatchObject({ productId: "p", requestedAmount: 45, remainingAmount: 35 });
   });
 
@@ -124,7 +126,7 @@ describe("one replay, one group-shaped refusal", () => {
   it('planProductRefund( in "count" mode is called in exactly one place in line-credit-headroom.ts: the replay helper', () => {
     const src = code("credit-notes/line-credit-headroom.ts");
     expect([...src.matchAll(/planProductRefund\([\s\S]{0,120}?"count"/g)]).toHaveLength(1);
-    expect([...src.matchAll(/replayReturnedQty\(/g)].length).toBeGreaterThanOrEqual(5); // def + 4 history terms
+    expect([...src.matchAll(/replayReturnedQty\(/g)].length).toBeGreaterThanOrEqual(4); // def + the invoice, the order pool and its pinned share
     expect(src).not.toContain("externalRefundQtyByProduct");
   });
 
@@ -132,7 +134,7 @@ describe("one replay, one group-shaped refusal", () => {
     const sig = code("credit-notes/line-credit-headroom.ts").match(
       /export function pooledRefundRefusal\(([\s\S]*?)\): RefundRefusal/,
     );
-    expect(sig?.[1]).toMatch(/group: RefundGroup,/);
+    expect(sig?.[1]).toMatch(/group: RefundGroup & \{ net\?: number \},/);
     expect(code("credit-notes/credit-notes.service.ts")).toMatch(
       /pooledRefundRefusal\(pool, group, r\.qty\)/,
     );

@@ -179,7 +179,7 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     expect(arg.items).toBeUndefined(); // the mint is unchanged: no items
     expect(opts).toEqual({
       ledgerReversedByReturn: true,
-      pooledRefund: [{ productId: "pa", orderItemId: null, qty: 1 }],
+      pooledRefund: [{ productId: "pa", orderItemId: null, qty: 1, net: 100 }],
       returnId: "ret-1", // linked to the note INSIDE the mint tx, so the pool attributes the lump the moment it commits
     });
   });
@@ -280,16 +280,14 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     });
   });
 
-  it("SA-628a: qty room is left but the money is short => refused, never clipped", async () => {
+  it("SA-628a: qty room is left but the money is short => the refund gives what is left (W-3198; was refused)", async () => {
     const ten = { id: "line-a", productId: "pa", qty: 10, subtotal: 100 };
     prisma.creditNoteItem.findMany.mockResolvedValue([
       { invoiceItemId: "line-a", amount: 50, qty: 1 },
     ]);
     withReturn(order([invoice("inv-1", [ten, LINE_B])]), [{ productId: "pa", qty: 9 }]);
-    await expect(service.processRefund("ret-1")).rejects.toMatchObject({
-      response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM", requested: 90, remaining: 50 },
-    });
-    expect(creditNotesCreate).not.toHaveBeenCalled();
+    await service.processRefund("ret-1");
+    expect(creditNotesCreate.mock.calls[0][0]).toMatchObject({ amount: 50 });
   });
 
   it("SA-628a B1: a $0 (free) line takes its qty at amount 0 and is not refused; an all-free refund mints no credit note", async () => {

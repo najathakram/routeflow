@@ -31,11 +31,16 @@ describe("SA-1091 (RR-12): each value-giver calls the one order-wide bound", () 
   });
 
   it("the recorded standard refund reads it inside the claim transaction, before the claim write", () => {
-    const body = bodyOf(read("returns/returns.service.ts"), /private async claimRefund\(/);
-    const read1 = body.indexOf("loadOrderRefundRoom(");
+    // W-3198: the amount is cut to the bound by the basis, which the claim reads again under its locks
+    const text = read("returns/returns.service.ts");
+    const body = bodyOf(text, /private async claimRefund\(/);
+    const read1 = body.indexOf("this.basisUnderLock(method, locked, tx, ");
     expect(read1).toBeGreaterThan(-1);
-    expect(body).toContain("orderRoomRefusal(");
     expect(read1).toBeLessThan(body.indexOf("refundClaimWhere(id)"));
+    const basis = bodyOf(text, /private async externalRefundBasis\(/);
+    expect(basis).toMatch(/this\.cutToRoom\([^;]*, db\)/);
+    expect(bodyOf(text, /private async cutToRoom\(/)).toMatch(/this\.roomOverInvoices\(.*, db\)/);
+    expect(bodyOf(text, /private async roomOverInvoices\(/)).toContain("loadOrderRefundRoom(db, ");
   });
 
   it("the inline return reads it for every source order of its chunks (quote, refund and store credit)", () => {
@@ -59,8 +64,8 @@ describe("SA-1091 (RR-12): each value-giver calls the one order-wide bound", () 
     ])
       for (const l of read(rel).split("\n"))
         if (l.includes("loadOrderRefundRoom(")) calls.push(`${rel}: ${l.trim()}`);
-    // W-3008: the return door reads it twice, once to size a refund over 2+ invoices and once under the claim's locks
-    expect(calls).toHaveLength(4);
+    // W-3198: the return door reads it in one place, for the estimate, the store credit and the recorded refund
+    expect(calls).toHaveLength(3);
     const helper = read("credit-notes/line-credit-headroom.ts");
     expect(helper.match(/export async function loadOrderRefundRoom/g)).toHaveLength(1);
     expect(helper.match(/export function orderRoomRefusal/g)).toHaveLength(1);
