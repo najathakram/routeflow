@@ -1554,10 +1554,9 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         );
 
         it.each([
-          // the rows store the pack: 92 more come at 0.00, as on master; were 37.04 and 61.22
-          ["on two bills", () => onTwoBills(), 30, 33.06],
-          // the row stores none: 98 pieces for 30.00, the rest at 0.3061 each, never 5.00
-          ["on one bill", () => billedAfterClear(2), 37.04, 61.22],
+          // 98 pieces for 30.00, the rest at 0.00; 200 were 33.06 on two bills, and 61.22 on one
+          ["on two bills", () => onTwoBills(), 30, 30],
+          ["on one bill", () => billedAfterClear(2), 30, 30], // 121 were 37.04
         ] as Array<[string, () => Promise<unknown>, number, number]>)(
           "more back than sold after the pack is gone, %s",
           async (_, make, a, b) => {
@@ -1681,11 +1680,9 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         it("more back than sold after the pack is gone: another product's discount stays on its own invoice", async () => {
           const w = await withAnotherProduct(await onTwoBills());
           expect(await unsold(w, 190)).toEqual([[null, 92, 0]]); // 23 were 4.69
-          expect(await unsold(await withAnotherProduct(await onTwoBills()), 200)).toContainEqual([
-            null,
-            10,
-            2.04,
-          ]); // 10.00 + 10.00 for 98
+          expect(await unsold(await withAnotherProduct(await onTwoBills()), 200)).toEqual([
+            [null, 102, 0],
+          ]); // 10 were 2.04
         });
 
         it.each([

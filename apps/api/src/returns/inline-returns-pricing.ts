@@ -61,6 +61,8 @@ export interface CandidateInvoiceLine {
    * order-line pack) while the product is packed above 1 TODAY. The quote refuses with INLINE_RETURN_PACK_UNKNOWN rather
    * than count the sale at the live pack. Absent on every line whose pack resolved, and on a loose product. */
   packUnknown?: boolean;
+  /** W-3068: its row holds a size, and that is one: singles, whatever pack the row was billed in. */
+  billedSingly?: boolean;
   /** InvoiceItem.promoFreeUnits — whole free SELLING units, already in the line's own axis. */
   promoFreeUnits: number | null;
   /** InvoiceItem.taxRate snapshot — NEVER the tenant's current rate (oracle: rate change). */
