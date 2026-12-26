@@ -945,7 +945,9 @@ export default function NewInvoicePage() {
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
   const totalQty = goodsCount(goods);
-  const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate };
+  const toScan = (now?: boolean) =>
+    now ? scanInputRef.current?.focus() : scheduleScannerRefocus(scanInputRef, 30);
+  const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate, toScan };
   const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
 

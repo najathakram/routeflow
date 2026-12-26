@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent } from "@testing-library/react";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
 import NewInvoicePage from "./page";
 
 /** W-3138: type a price; the form asks once to use it for the other flavors; nothing moves by itself. */
@@ -120,7 +121,11 @@ beforeEach(() => {
   );
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
-afterEach(() => jest.restoreAllMocks());
+const realMatchMedia = window.matchMedia;
+afterEach(() => {
+  window.matchMedia = realMatchMedia;
+  jest.restoreAllMocks();
+});
 
 describe("W-3138 New sale: one price for all flavors", () => {
   it("asks on leaving the box, moves nothing by itself, then one tap moves the other flavors", async () => {
@@ -238,18 +243,115 @@ describe("W-3138 New sale: one price for all flavors", () => {
     expect(next).toHaveFocus();
   });
 
-  it("keyboard: focus stays on the button that replaces the offer, and a held Enter never presses Undo", async () => {
+  const scanBox = () => screen.getByPlaceholderText(/scan barcode, or type product name/i);
+  const press = async (user: User, name: RegExp, key: string) => {
+    const button = await screen.findByRole("button", { name });
+    act(() => button.focus());
+    clock += 700;
+    await user.keyboard(key);
+    await waitFor(() => expect(scanBox()).toHaveFocus());
+  };
+  /** A wedge: digits, then Enter, into whatever holds the cursor. */
+  const wedge = async (user: User, code = "12345678905") => {
+    jest.mocked(apiClient.get).mockImplementation((url: string) => {
+      if (url.startsWith("/products/barcode/")) return Promise.reject(new Error("unknown"));
+      return Promise.resolve({ data: {} });
+    });
+    await user.keyboard(`${code}{Enter}`);
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenCalledWith(
+        expect.stringContaining(`/products/barcode/${code}`),
+      ),
+    );
+  };
+
+  it.each([
+    ["Enter", "{Enter}"],
+    ["Space", " "],
+  ])(
+    "accepting by %s hands the cursor to the scan field: a scan moves no price",
+    async (_n, key) => {
+      const user = await open();
+      await add(user, "Lime", "Mango");
+      await type(user, 0, "12");
+      await press(user, /^Make /, key);
+      await wedge(user);
+      expect(values()).toEqual(["12.00", "12.00"]);
+      expect(screen.getByText("You set 1 Cola flavor to $12.00.")).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["Enter", "{Enter}"],
+    ["Space", " "],
+  ])("Undo by %s hands the cursor to the scan field: a scan moves no price", async (_n, key) => {
     const user = await open();
     await add(user, "Lime", "Mango");
     await type(user, 0, "12");
-    const make = await screen.findByRole("button", { name: "Make it $12.00 too" });
-    act(() => make.focus());
-    await user.keyboard("{Enter}");
+    await tap(user, "Make it $12.00 too");
+    await press(user, /^Undo/, key);
+    expect(values()).toEqual(["12.00", "12.50"]);
+    await wedge(user);
+    expect(values()).toEqual(["12.00", "12.50"]);
+  });
+
+  it("accept by Enter, then two scans in a row: both looked up, no price moves, Undo not pressed", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await press(user, /^Make /, "{Enter}");
+    clock += 700;
+    await wedge(user);
+    await wedge(user, "98765432109");
+    expect(values()).toEqual(["12.00", "12.00"]);
+    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+  });
+
+  it("a mouse accept with the cursor put back in a price box: a scan writes no price", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await user.click(rates()[0]);
+    await tap(user, "Make it $12.00 too");
+    await waitFor(() => expect(scanBox()).toHaveFocus());
+    await wedge(user);
+    expect(values()).toEqual(["12.00", "12.00"]);
+  });
+
+  it("on a phone no field takes the cursor after a press, so no keyboard rises", async () => {
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as never;
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await user.click(rates()[0]);
+    await tap(user, "Make it $12.00 too");
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(screen.getByText("You set 1 Cola flavor to $12.00.")).toHaveFocus();
+  });
+
+  it("Tab back to Undo, then a scan: it goes to the scan field and Undo is not pressed", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await press(user, /^Make /, "{Enter}");
     const undo = screen.getByRole("button", { name: /^Undo/ });
+    for (let i = 0; i < 60 && document.activeElement !== undo; i++) await user.tab();
     expect(undo).toHaveFocus();
     clock += 700;
-    expect(fireEvent.keyDown(undo, { key: "Enter", repeat: true })).toBe(false); // no click follows
+    await wedge(user);
     expect(values()).toEqual(["12.00", "12.00"]);
+    expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+  });
+
+  it("after a keyboard accept, Tab reaches Undo and a held Enter there is stopped", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await press(user, /^Make /, "{Enter}");
+    const undo = screen.getByRole("button", { name: /^Undo/ });
+    for (let i = 0; i < 60 && document.activeElement !== undo; i++) await user.tab();
+    expect(undo).toHaveFocus();
+    expect(fireEvent.keyDown(undo, { key: "Enter", repeat: true })).toBe(false); // no click follows
   });
 
   it("a customer change keeps the typed prices and says which", async () => {
@@ -366,7 +468,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     expect(offer()!.compareDocumentPosition(undo)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it("says what was set and what comes back, with commas; a keyboard Undo lands in the price box", async () => {
+  it("says what was set and what comes back, with commas; a keyboard Undo goes to the scan field", async () => {
     mockSearchProducts = ["Lime", "Mango", "Peach"].map((n) => flavor(n, "1250.00"));
     const user = await open();
     await add(user, "Lime", "Mango", "Peach");
@@ -378,7 +480,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
     act(() => undo.focus());
     await user.keyboard("{Enter}");
     expect(values()).toEqual(["1199.50", "1250.00", "1250.00"]);
-    expect(rates()[0]).toHaveFocus();
+    await waitFor(() => expect(scanBox()).toHaveFocus());
   });
 
   it("lines first, tap, then the first customer: Undo is gone, never back to list price", async () => {

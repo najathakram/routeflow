@@ -48,6 +48,7 @@ function Harness({ start }: { start: any[] }) {
     layerLevelLine: () => undefined,
     priceLayer: { layerOf: () => undefined },
     pricingGate: { blockPick: false },
+    toScan: () => undefined,
     ...props,
   });
   return (
