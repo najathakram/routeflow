@@ -1317,6 +1317,27 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             },
           );
 
+          // 98 pieces sold for 30.00, 20.00 of it live: 39.58 before, master 30.00
+          it.each([null, 24])(
+            "the older void, half of it billed again (its row stores %s), all 98 back: 20.00",
+            async (unitsPerBox) => {
+              const w = await emptied(["VOID", null]);
+              const { id: _id, ...bill } = await prisma.invoice.findUniqueOrThrow({
+                where: { id: w.secondId },
+              });
+              const again = await prisma.invoice.create({
+                data: { ...bill, invoiceNumber: `${bill.invoiceNumber}-3` } as any,
+              });
+              const { id: _row, ...row } = await prisma.invoiceItem.findFirstOrThrow({
+                where: { invoiceId: w.invoiceId, orderItemId: lineOf(w, "old") },
+              });
+              const half = { invoiceId: again.id, qty: 2, subtotal: 10, unitsPerBox };
+              await prisma.invoiceItem.create({ data: { ...row, ...half } as any });
+              expect(credit(await recordAsShown(w, 98))).toBe(20);
+              expect(await shelf(w)).toBe(98);
+            },
+          );
+
           it.each([24, 96])("every bill void, %i back: no credit, on the shelf", async (n) => {
             const w = await emptied(["VOID", "VOID"]); // 24: 7.35 and nothing on the shelf before
             const rows = await recordAsShown(w, n, false, { sourceOrderId: w.orderId });
