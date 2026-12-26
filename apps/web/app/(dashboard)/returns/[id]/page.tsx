@@ -31,7 +31,8 @@ import {
   UndoReturnSheet,
   useUndoReturnAccess,
 } from "../_components/UndoReturnSheet";
-import { RETURN_MIXED_UNIT_PRODUCT_COPY, refundErrorMessage } from "@/lib/credit-note-error-copy";
+import { RETURN_MIXED_UNIT_PRODUCT_COPY } from "@/lib/credit-note-error-copy";
+import { resolveReturnErrorText } from "@/lib/return-error-text";
 import { REASON_LABELS } from "@/lib/return-labels";
 import { orderedItemQtyText, returnedItemQtyText } from "@/lib/return-line-qty";
 import {
@@ -569,9 +570,7 @@ export default function ReturnDetailPage() {
         onError: (err: unknown) => {
           toast({
             title: "Failed to resolve return",
-            // a code we have copy for gets it; anything else gets fixed words, never the server's text
-            description:
-              refundErrorMessage(err) ?? "Couldn't resolve this return. Nothing was changed.",
+            description: resolveReturnErrorText(err),
             variant: "error",
           });
         },

@@ -174,6 +174,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "stamps the composition on a line re-created inside the same (guarded) edit",
   },
+  "orders/line-rebuild-carry.ts::captureLineCarry": {
+    kind: "not-a-lock-column",
+    reason: "W-3008: createdAt only, on a line re-created inside the same (guarded) edit",
+  },
   "orders/recompute-line-category-taxes.ts::recomputeLineCategoryTaxes": {
     kind: "not-a-lock-column",
     reason: "category tax amount, plus the rate trio stamped once on a NULL-trio line",

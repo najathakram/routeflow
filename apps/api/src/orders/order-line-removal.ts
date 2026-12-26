@@ -67,18 +67,24 @@ export function assertRemovalsNameALine(
  * unit-line edit/substitute) writes only a line of the order being edited — `{ id, orderId }`,
  * never a bare id; a miss (Prisma P2025) is a 404 inside the edit's transaction. A missing id is a 400
  * before any write (Prisma drops an undefined key, which would widen the write to the order).
+ * W-3008: a line rewritten to ANOTHER product is a new sale, so it takes today's date: a plain line's size is read from
+ * its product's pack changes since that date (products/pack-history.ts).
  */
 export async function writeLineUpdate(
   tx: { orderItem: { update(args: unknown): Promise<unknown> } },
   orderId: string,
   lineId: string | null | undefined,
   data: Record<string, unknown>,
+  isSwap = data.productId !== undefined,
 ): Promise<void> {
   if (!lineId || !orderId) throw new BadRequestException(REMOVAL_NEEDS_ID);
   try {
     // `update` with a compound where (id is unique; orderId an extra filter): a line of ANOTHER
     // order matches nothing, and Prisma raises P2025 instead of writing it.
-    await tx.orderItem.update({ where: { id: lineId, orderId }, data });
+    await tx.orderItem.update({
+      where: { id: lineId, orderId },
+      data: isSwap ? { ...data, createdAt: new Date() } : data,
+    });
   } catch (e: any) {
     if (e?.code === "P2025") throw new NotFoundException("That line is not on this order");
     throw e;

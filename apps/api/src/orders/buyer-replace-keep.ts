@@ -351,7 +351,8 @@ export function priceReplacedLine(a: {
       : null;
   if (kept) return { priced: kept.price, stamp: kept.stamp };
   const atTier = a.isBuyerEdit || linesPriceAtCustomerTier(a.user);
-  const group = a.groups.get(a.product.id);
+  const shared = a.groups.get(a.product.id);
+  const group = shared?.covers(a.item) ? shared : undefined;
   const raw = atTier
     ? resolveBuyerLinePrice(
         a.product,

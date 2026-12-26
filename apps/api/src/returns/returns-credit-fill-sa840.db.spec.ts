@@ -415,7 +415,8 @@ describeDb(
  *   G-F1d  ONE invoice: the mint stays itemised (credit note items on the invoice's lines), and the detail estimate equals the mint
  *          when an earlier credit note exists.
  *   G-F1f  a RESOLVED return (MULTI credit note, MULTI external refund, SINGLE credit note): findOne's estimate equals refundAmount.
- *   G-F1e  REG-B53's latest-invoice room still refuses a MULTI pooled 500 (the latest invoice has 99.00 of room).
+ *   G-F1e  a MULTI pooled 500, everything both invoices billed: 126.00 as one credit memo (W-3008; REG-B53 refused it at the
+ *          latest invoice's own 99.00).
  *
  * Each case logs its OBSERVED figures (`SA840 OBSERVED {...}`) so a run at the pre-fix base reports today's values.
  * Run with `npm run local:test:db` (fresh `rf_dbspec_*` database).
@@ -569,13 +570,12 @@ describeDb(
       },
     );
 
-    it("G-F1e: REG-B53 — the latest invoice's room (99.00) still refuses a MULTI pooled 500", async () => {
+    it("G-F1e (W-3008): a MULTI pooled 500 is everything both invoices billed, 126.00 on one credit memo", async () => {
       const s = await h.seed("gf1e", { older: "B", smallerId: "B" });
       const r = await h.refund(s, (await h.pooled(s, 500)).id);
       log({ case: "G-F1e", result: r });
-      expect(r).toMatchObject({ refused: { status: 400 } });
-      expect((r as { refused: { message: string } }).refused.message).toMatch(/remaining room 99/);
-      expect(await h.creditNoteCount(s)).toBe(0);
+      expect(amountOf(r)).toBe(126); // was refused: the latest invoice alone has 99.00
+      expect(await h.creditNoteCount(s)).toBe(1);
     });
   },
 );

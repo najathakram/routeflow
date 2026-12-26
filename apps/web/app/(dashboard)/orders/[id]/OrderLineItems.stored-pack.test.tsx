@@ -117,3 +117,26 @@ describe("SA-1097 A-6: the web's own-pack read", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 });
+
+describe("W-3008: a plain line sold before its product's pack changed", () => {
+  const plain = (over: Record<string, unknown>) => line({ boxes: null, pieces: null, ...over });
+  const rowOf = (li: OrderItem) => {
+    renderTable(li);
+    return screen.getByText("Sample Cola 12oz").closest("tr") as HTMLElement;
+  };
+
+  it("4 singles of what is now a 24-pack read as 4 of the product's unit, not 4 boxes at a box price", () => {
+    const li = plain({ qty: 4, subtotal: 48, ownPack: 1 });
+    const row = rowOf(li);
+    expect(row).toHaveTextContent("4 cases");
+    expect(row).not.toHaveTextContent("box");
+    expect(lineRowProps(li, "CONFIRMED").unitsPerBox).toBe(1);
+  });
+
+  it("2 packs of 24 of what is now sold singly still read as 2 boxes", () => {
+    const product = { id: "p-1", name: "Sample Cola 12oz", unit: "case", unitsPerBox: null };
+    const row = rowOf(plain({ qty: 2, subtotal: 24, ownPack: 24, product }));
+    expect(row).toHaveTextContent("2 boxes");
+    expect(row).toHaveTextContent("/ box");
+  });
+});

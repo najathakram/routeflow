@@ -25,6 +25,7 @@ export interface RestockableReturnItem {
   productId: string;
   qty: unknown;
   restock: boolean;
+  sourceOrderItemId?: string | null;
 }
 
 /**

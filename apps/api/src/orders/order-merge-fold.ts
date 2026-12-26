@@ -11,6 +11,7 @@ import { discountModeOf } from "../common/discount-tax-mode";
 import { appendMergeRevisionInTx } from "./order-revisions";
 import * as authorship from "./line-author-channel";
 import { roundMoney } from "@routeflow/pricing";
+import { markOwnPack } from "../products/pack-history";
 import { withAdvisoryLock, type LockMode } from "../common/db-locks";
 import { assertMergeLockAcquired, mapLockError } from "./merge-contention";
 import {
@@ -128,6 +129,11 @@ export async function mergeAllPendingForCustomerImpl(
             catByProduct.set(p.id, p.category ?? null);
           }
         }
+        await markOwnPack(
+          self.prisma.forTenant(),
+          pendingOrders.flatMap((o) => o.lineItems),
+          upbByProduct,
+        );
 
         // B1386 (REG-B1386 S1-S6): this runs AFTER the new order committed, so it cannot refuse. When the fold involves a
         // buyer, a loser whose fold would push a merged line past the buyer line cap (rise-only) is kept apart: it stays its
@@ -236,6 +242,7 @@ export async function mergeAllPendingForCustomerImpl(
                   restrictionOverrideRuleIds: append.data.restrictionOverrideRuleIds,
                   ...compositionStampOf(append.data),
                   authorChannel: append.data.authorChannel, // SA ruling #3418: the folded line's own author
+                  createdAt: append.data.createdAt, // W-3008: the oldest folded line
                   position: await slots.next(), // W-1187: after the winner's lines, in the losers' order
                 },
               });
@@ -407,6 +414,11 @@ export async function forceConsolidateCustomerImpl(
             catByProduct.set(p.id, p.category ?? null);
           }
         }
+        await markOwnPack(
+          self.prisma.forTenant(),
+          [...winner.lineItems, ...losers.flatMap((l) => l.lineItems)],
+          upbByProduct,
+        );
 
         const taxRate = await self.getTaxRate();
         // BUY_N_GET_M: a merged line earns its own free units for the COMBINED
@@ -478,6 +490,7 @@ export async function forceConsolidateCustomerImpl(
                   restrictionOverrideRuleIds: append.data.restrictionOverrideRuleIds,
                   ...compositionStampOf(append.data),
                   authorChannel: append.data.authorChannel, // SA ruling #3418: the folded line's own author
+                  createdAt: append.data.createdAt, // W-3008: the oldest folded line
                   position: await slots.next(), // W-1187: after the winner's lines, in the losers' order
                 },
               });

@@ -557,7 +557,8 @@ export async function updateUnitLine(
     beforeQty !== undefined && !isSubstitute
       ? raisedBy(ctx.authorOf.editor, beforeQty, rest.qty)
       : {};
-  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }); // #2577: { id, orderId }, never bare
+  // #2577: { id, orderId }, never bare
+  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }, isSubstitute);
 }
 
 /**
