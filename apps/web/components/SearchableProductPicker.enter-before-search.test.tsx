@@ -51,7 +51,7 @@ async function setup(props: { excludeIds?: string[] } = {}) {
   );
   const input = screen.getByRole("textbox") as HTMLInputElement;
   fireEvent.focus(input);
-  await screen.findByRole("option", { name: /Acme Apple/ });
+  await screen.findAllByRole("option", { name: /Acme/ });
   return { input, ...view };
 }
 /** Scanner pace: the text and Enter land before the 300 ms debounce. */
@@ -251,15 +251,54 @@ it("a rescan after a failed lookup picks the exact product", async () => {
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
-it("a quick typist's Enter picks the highlighted row when its name still holds the text", async () => {
-  searchRows = [{ ...OTHER, id: "p-crate", name: "Acme Crate" }];
+/** "col" has loaded its list; one more letter and Enter at once. */
+async function quickTypist() {
+  searchRows = [{ ...OTHER, id: "p-crate", name: "Acme Cola" }];
   const { input } = await setup();
-  fireEvent.change(input, { target: { value: "acme cr" } });
-  await screen.findByRole("option", { name: /Acme Crate/ }, { timeout: 2000 });
-  fireEvent.change(input, { target: { value: "acme cra" } });
-  fireEvent.keyDown(input, { key: "Enter" });
-  expect(onChange).toHaveBeenCalledWith("p-crate", expect.objectContaining({ id: "p-crate" }));
-  expect(mockGet.mock.calls.some(([u]) => u.startsWith("/products/barcode/"))).toBe(false);
+  fireEvent.change(input, { target: { value: "col" } });
+  await screen.findByRole("option", { name: /Acme Cola/ }, { timeout: 2000 });
+  await scan(input, "cola");
+  await wait(20);
+}
+
+it("a quick typist's Enter picks the row whose name holds the text, once no code matches", async () => {
+  byBarcode = notFound;
+  await quickTypist();
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-crate"]);
+});
+
+it("offline, a name is not enough: the text could be a code", async () => {
+  byBarcode = () => Promise.reject(new Error("offline"));
+  await quickTypist();
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/Couldn't look up that code/);
+});
+
+it("an exact code wins over a row whose name holds it", async () => {
+  listRows = [{ ...OTHER, id: "p-mints", name: "Acme Mints 100s" }];
+  byBarcode = notFound;
+  scanRows = [{ ...SCANNED, id: "p-tape", name: "Acme Tape", sku: "100" }];
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: "100" } });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(onChange.mock.calls.map((c) => c[0])).toEqual(["p-tape"]);
+});
+
+it("Enter after a failed lookup, with an empty list, looks up again", async () => {
+  byBarcode = () => Promise.reject(new Error("offline"));
+  const { input } = await setup();
+  await scan(input);
+  await screen.findByRole("alert");
+  await wait(400);
+  expect(screen.queryByRole("option")).not.toBeInTheDocument();
+  byBarcode = () => Promise.resolve({ data: SCANNED });
+  await act(async () => {
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
 });
 
 it("a scanned code that is part of another product's SKU is looked up, not taken", async () => {

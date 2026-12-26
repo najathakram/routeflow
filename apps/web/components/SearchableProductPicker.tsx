@@ -94,6 +94,7 @@ interface SearchableProductPickerProps {
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
 // (with the flattened async list now a new array too) loop the preview-position effect.
 const NO_PRODUCTS: PickerProduct[] = [];
+const LOOKUP_FAILED = "Couldn't look up that code. Check your connection and try again.";
 
 /**
  * A real searchable combobox that replaces the native `<select>` for product
@@ -250,12 +251,10 @@ export function SearchableProductPicker({
     setOpen(false);
   };
 
-  // W-3265: a scan sends Enter inside the debounce, while the list still answers older text.
+  // W-3265: a scan beats the debounce, and a failed lookup answers nothing: Enter looks up then.
   const unsettled = () =>
-    !!asyncMode && (typing.current || search !== debouncedSearch || isLoading);
-  // A name holding the text answers it even from the older list; codes (SKU, barcode) never count.
-  const nameAnswers = (p?: PickerProduct) =>
-    !!p && displayProductName(p).toLowerCase().includes(search.trim().toLowerCase());
+    !!asyncMode &&
+    (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
   const [lookupNote, setLookupNote] = React.useState("");
@@ -266,13 +265,16 @@ export function SearchableProductPicker({
   }, [search, open, value]);
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
-  const pickByCode = async (code: string) => {
+  // Exact code first; only with none does the row that was on screen answer, by its name.
+  const pickByCode = async (code: string, row?: PickerProduct) => {
     const asked = ++lookup.current;
+    setLookupNote("");
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
     if (asked !== lookup.current) return;
-    const one = hit?.notFound || hit?.ambiguous ? undefined : hit?.product;
-    if (!hit) setLookupNote("Couldn't look up that code. Check your connection and try again.");
+    const named = row && displayProductName(row).toLowerCase().includes(code.trim().toLowerCase());
+    const one = hit?.notFound || hit?.ambiguous ? (named ? row : undefined) : hit?.product;
+    if (!hit) setLookupNote(LOOKUP_FAILED);
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
     else if (one && !isFamilyProduct(one) && !excludeSet.has(one.id)) selectRef.current(one);
   };
@@ -294,13 +296,12 @@ export function SearchableProductPicker({
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") arrowedRows.current = sourceProducts;
     const arrowed = arrowedRows.current === sourceProducts;
-    const stale = unsettled() && !nameAnswers(visibleProducts[highlight]);
-    if (open && e.key === "Enter" && stale && !arrowed && search.trim()) {
+    if (open && e.key === "Enter" && unsettled() && !arrowed && search.trim()) {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.select(); // the next scan replaces this code instead of adding to it
-      void pickByCode(search);
+      void pickByCode(search, visibleProducts[highlight]);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
