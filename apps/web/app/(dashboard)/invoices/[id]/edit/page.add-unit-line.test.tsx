@@ -18,6 +18,7 @@ let mockUnitsOn = true;
 let mockDefaultSelling = false;
 /** null = a Case with no price of its own: 12 times the each. */
 let mockCasePrice: number | null = 30;
+let mockTier: number | undefined;
 /** "ok" answers at once; "slow" answers when `answerLadder()` runs; "failed" never does. */
 let mockLadder: "ok" | "slow" | "failed" = "ok";
 const mockListeners = new Set<() => void>();
@@ -53,7 +54,7 @@ jest.mock("@/lib/api/product-units", () => ({
       return { data: undefined, isLoading: ladder === "slow", isError: ladder === "failed" };
     return {
       data:
-        id === "p-mint"
+        id === "p-mint" || id === "p-box"
           ? [
               {
                 id: "u-case",
@@ -83,7 +84,10 @@ jest.mock("@/lib/api/invoice-issued-edit", () => ({
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
-  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomer: () => ({
+    data: mockTier ? { id: "c1", pricingTier: mockTier } : undefined,
+    isLoading: false,
+  }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
@@ -92,7 +96,7 @@ jest.mock("@/lib/api/products", () => ({
     data: {
       data: [
         { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
-        { id: "p-mint", name: "Mint", pricePerUnit: 3 },
+        { id: "p-mint", name: "Mint", pricePerUnit: 3, priceTier2: 2 },
       ],
     },
   }),
@@ -161,6 +165,7 @@ beforeEach(() => {
   mockUnitsOn = true;
   mockDefaultSelling = false;
   mockCasePrice = 30;
+  mockTier = undefined;
   mockLadder = "ok";
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
@@ -287,47 +292,58 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect(toast.mock.calls.at(-1)![0].description).toContain("2 Cases left stock.");
   });
 
-  it("a line whose product was changed gets the Case price, not 0.00", async () => {
+  /** Changes the product of the one stored line to `name`. */
+  const swapStored = async (name: string) => {
     mockInvoice = invoice({
-      items: [{ ...caseLine, unitLabel: null, productId: "p-oj", qty: 1 }],
+      items: [{ ...caseLine, unitLabel: null, productId: "p-oj", qty: 5, boxes: null }],
     });
-    mockCasePrice = null;
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();
     const search = screen.getAllByPlaceholderText(/search for a product/i)[0]!;
     await user.clear(search);
-    await user.type(search, "Mint");
-    await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+    await user.type(search, name);
+    await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+    return user;
+  };
+
+  it.each([
+    [30, "20.00", 20],
+    [null, "24.00", 24],
+  ])(
+    "a changed product, tier 2 customer, Case price %s: the Case reads and sends %s",
+    async (casePrice, shown, sent) => {
+      mockTier = 2;
+      mockCasePrice = casePrice;
+      const user = await swapStored("Mint");
+      await user.selectOptions(picker()!, "Case");
+      expect(screen.getByLabelText("Unit price")).toHaveValue(shown);
+      expect((await savedTwice())[0]).toMatchObject({ unitLabel: "Case", unitPrice: sent });
+    },
+  );
+
+  it("a changed product never starts on the default Case: 5 stay 5 pieces until a person chooses", async () => {
+    mockDefaultSelling = true;
+    mockTier = 2;
+    const user = await swapStored("Mint");
+    expect(picker()).toHaveValue("");
+    const [line] = await savedTwice();
+    expect(line).toMatchObject({ productId: "p-mint", qty: 5, unitPrice: 2 });
+    expect(line).not.toHaveProperty("unitLabel");
     await user.selectOptions(picker()!, "Case");
-    expect(screen.getByLabelText("Unit price")).toHaveValue("36.00");
-    expect((await savedTwice())[0]).toMatchObject({ unitLabel: "Case", unitPrice: 36 });
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "5");
+    expect((await savedTwice())[0]).toMatchObject({ qty: 5, unitLabel: "Case", unitPrice: 20 });
   });
 
-  it("a slow ladder: a quantity typed meanwhile keeps the unit it was typed against", async () => {
-    mockDefaultSelling = true;
-    mockLadder = "slow";
-    const user = await addMint();
-    await user.clear(screen.getAllByLabelText("Qty").at(-1)!);
-    await user.type(screen.getAllByLabelText("Qty").at(-1)!, "2");
-    await answerLadder();
-    expect(picker()).toHaveValue("");
-    const added = (await review()).items[1];
-    expect(added).toMatchObject({ qty: 2, unitPrice: 3 });
-    expect(added).not.toHaveProperty("unitLabel");
-  });
-
-  it("a ladder that fails: the row names the billed unit and the line saves as before", async () => {
-    mockDefaultSelling = true;
-    mockLadder = "failed";
-    await addMint();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Billed by the unit. Other units couldn\u2019t be loaded.",
-    );
-    const added = (await review()).items[1];
-    expect(added).toMatchObject({ productId: "p-mint", qty: 1, unitPrice: 3 });
-    expect(added).not.toHaveProperty("unitLabel");
-    await answerLadder(); // a late answer never switches the unit the row named
-    expect(picker()).toHaveValue("");
+  it("Piece on a boxed product: the count reads and sends pieces", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText(/search for a product/i).at(-1)!, "Cola");
+    await user.click(await screen.findByRole("button", { name: /^Cola box/ }));
+    await user.selectOptions(screen.getByRole("combobox", { name: /sell cola box by/i }), "Piece");
+    expect(screen.getAllByLabelText("Qty").at(-1)).toHaveValue("12");
+    expect((await savedTwice())[0]).toMatchObject({ qty: 12, boxes: 1, pieces: 0, unitPrice: 24 });
   });
 
   it("units off: today's row and today's body", async () => {

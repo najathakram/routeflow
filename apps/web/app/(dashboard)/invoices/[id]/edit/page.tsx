@@ -1730,6 +1730,11 @@ export default function EditInvoicePage() {
                           updateItem(item.key, {
                             startedFrom: begin?.startedFrom,
                             ...(swapped ? pickedUnitFields(picked, scanQty) : {}),
+                            // W-3149: a line already on the invoice keeps its count when its product
+                            // changes; only a person's own choice sells it by another unit.
+                            ...(swapped && invoice.items?.some((l) => l.id === item.key)
+                              ? { startOnDefaultUnit: false }
+                              : {}),
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
@@ -1810,7 +1815,7 @@ export default function EditInvoicePage() {
                     ) : (
                       <>
                         <MobileField label="Qty" className="col-span-2 md:col-span-1">
-                          {Number(item.unitsPerBox ?? 0) > 1 ? (
+                          {Number(item.unitsPerBox ?? 0) > 1 && item.sellBy !== "unit" ? (
                             // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
                             <SoldUnitQty
                               qty={item.qty}
@@ -1827,7 +1832,7 @@ export default function EditInvoicePage() {
                             <DecimalInput
                               aria-label="Qty"
                               disabled={orderLines && isNsfLine(item)}
-                              decimals={3}
+                              decimals={item.sellBy === "unit" ? 0 : 3}
                               min={0}
                               value={item.qty}
                               onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
