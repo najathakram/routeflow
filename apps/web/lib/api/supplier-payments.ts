@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { paymentKeys, postWithKey } from "../create-key";
+import { paymentKeys, postWithKey, type Keyed } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { genericToastCopy } from "../generic-toast-copy";
 import { roundMoney } from "@routeflow/pricing";
@@ -61,7 +61,7 @@ export interface SupplierBillPaymentResult {
 export function useRecordSupplierPayment() {
   const qc = useQueryClient();
   return useMutation<
-    RecordSupplierPaymentResult,
+    Keyed<RecordSupplierPaymentResult>,
     Error,
     // X1: bind TMethod to web's enterable subset at the use site.
     RecordSupplierPaymentDto<SelectablePaymentMethod>
@@ -82,6 +82,12 @@ export function useRecordSupplierPayment() {
     },
   });
 }
+
+/** W-3005: true whether the earlier try was saved or not. */
+export const ALREADY_SAVED_COPY = {
+  title: "This payment is already saved",
+  description: "Record it again only if you paid twice.",
+};
 
 /** W-3005: a lost answer may have saved the payment; only an answered refusal says it failed. */
 export const paymentFailureToast = (err: unknown, check: string) => ({

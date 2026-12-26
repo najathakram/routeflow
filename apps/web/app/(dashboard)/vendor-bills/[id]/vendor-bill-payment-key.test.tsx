@@ -115,6 +115,42 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(keys()[1]).toBe(keys()[0]);
   });
 
+  it("success on a kept key says it is already saved; the next payment has a new key, never a third", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const f = await openForm();
+    await f.type("40");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await f.sent(2);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "This payment is already saved",
+      description: "Record it again only if you paid twice.",
+      variant: "success",
+    });
+    // The second payment's answer is lost too: its key is kept, so there is no third.
+    mockPost.mockImplementationOnce(lost);
+    await f.open();
+    await f.type("40");
+    await f.press();
+    await f.sent(3);
+    expect(keys()[2]).not.toBe(keys()[1]);
+    await f.press();
+    await f.sent(4);
+    expect(keys()[3]).toBe(keys()[2]);
+    // A plain first-try success keeps master's words.
+    await f.open();
+    await f.type("40");
+    await f.press();
+    await f.sent(5);
+    expect(keys()[4]).not.toBe(keys()[3]);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Payment recorded",
+      description: "Payment of $40.00 recorded.",
+      variant: "success",
+    });
+  });
+
   it("lost answer then a changed amount: same key; the 409 says the first was saved, re-reads and closes", async () => {
     mockPost
       .mockImplementationOnce(lost)

@@ -9,6 +9,7 @@ import {
   useRecordSupplierPayment,
   allocationTotals,
   paymentFailureToast,
+  ALREADY_SAVED_COPY,
   type SupplierPaymentMethod,
   type RecordSupplierPaymentDto,
 } from "@/lib/api/supplier-payments";
@@ -148,11 +149,16 @@ export function RecordSupplierPaymentModal({
       })),
     };
     try {
-      await record.mutateAsync(dto);
+      const saved = await record.mutateAsync(dto);
+      const credit =
+        totals.excess > 0.001 ? `${fmt(totals.excess)} left as account credit.` : undefined;
       toast({
-        title: "Payment recorded",
-        description:
-          totals.excess > 0.001 ? `${fmt(totals.excess)} left as account credit.` : undefined,
+        ...(saved.sentBefore
+          ? {
+              title: ALREADY_SAVED_COPY.title,
+              description: [ALREADY_SAVED_COPY.description, credit].filter(Boolean).join(" "),
+            }
+          : { title: "Payment recorded", description: credit }),
         variant: "success",
       });
       onSuccess?.();

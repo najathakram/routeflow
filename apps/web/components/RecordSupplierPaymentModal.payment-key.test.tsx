@@ -106,6 +106,41 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     expect(keys()[1]).toBe(keys()[0]);
   });
 
+  it("success on a kept key says it is already saved; the next payment has a new key, never a third", async () => {
+    mockPost.mockImplementationOnce(lost);
+    const w = await openWindow();
+    await w.fill("140");
+    await w.press();
+    await w.sent(1);
+    await w.press();
+    await w.sent(2);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "This payment is already saved",
+      description: "Record it again only if you paid twice. $40.00 left as account credit.",
+      variant: "success",
+    });
+    // The second payment's answer is lost too: its key is kept, so there is no third.
+    mockPost.mockImplementationOnce(lost);
+    w.reopen();
+    await w.fill("140");
+    await w.press();
+    await w.sent(3);
+    expect(keys()[2]).not.toBe(keys()[1]);
+    await w.press();
+    await w.sent(4);
+    expect(keys()[3]).toBe(keys()[2]);
+    w.reopen();
+    await w.fill("140");
+    await w.press();
+    await w.sent(5);
+    expect(keys()[4]).not.toBe(keys()[3]);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Payment recorded",
+      description: "$40.00 left as account credit.",
+      variant: "success",
+    });
+  });
+
   it("changed allocation after a lost answer: same key; the 409 closes the window", async () => {
     mockPost.mockImplementationOnce(lost).mockImplementationOnce(conflict);
     const w = await openWindow();

@@ -53,7 +53,7 @@ import {
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
-import { paymentFailureToast } from "@/lib/api/supplier-payments";
+import { ALREADY_SAVED_COPY, paymentFailureToast } from "@/lib/api/supplier-payments";
 import { isSpentPaymentKey } from "@/lib/create-key";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
@@ -1195,12 +1195,16 @@ export default function VendorBillDetailPage() {
         notes: data.notes.trim() || undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: (saved) => {
           setIsPaymentOpen(false);
           savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
           toast({
-            title: "Payment recorded",
-            description: `Payment of ${fmt(parseFloat(data.amount))} recorded.`,
+            ...(saved.sentBefore
+              ? ALREADY_SAVED_COPY
+              : {
+                  title: "Payment recorded",
+                  description: `Payment of ${fmt(parseFloat(data.amount))} recorded.`,
+                }),
             variant: "success",
           });
         },
