@@ -16,6 +16,14 @@ const push = jest.fn();
 let mockPriceAllowed = true;
 let mockUnitsOn = true;
 let mockDefaultSelling = false;
+/** "ok" answers at once; "slow" answers when `answerLadder()` runs; "failed" never does. */
+let mockLadder: "ok" | "slow" | "failed" = "ok";
+const mockListeners = new Set<() => void>();
+const answerLadder = () =>
+  act(() => {
+    mockLadder = "ok";
+    mockListeners.forEach((l) => l());
+  });
 const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
 
 jest.mock("@/lib/api/my-permissions", () => ({
@@ -33,21 +41,30 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => mockUnitsOn,
-  useProductUnits: (id: string) => ({
-    data:
-      id === "p-mint"
-        ? [
-            {
-              id: "u-case",
-              label: "Case",
-              factorToBase: 12,
-              price: 30,
-              isDefaultSelling: mockDefaultSelling,
-              sortOrder: 0,
-            },
-          ]
-        : [],
-  }),
+  useUnitsFlag: () => ({ enabled: mockUnitsOn, isLoading: false, isError: false }),
+  useProductUnits: (id: string) => {
+    const ladder = jest.requireActual("react").useSyncExternalStore(
+      (l: () => void) => (mockListeners.add(l), () => mockListeners.delete(l)),
+      () => mockLadder,
+    );
+    if (ladder !== "ok")
+      return { data: undefined, isLoading: ladder === "slow", isError: ladder === "failed" };
+    return {
+      data:
+        id === "p-mint"
+          ? [
+              {
+                id: "u-case",
+                label: "Case",
+                factorToBase: 12,
+                price: 30,
+                isDefaultSelling: mockDefaultSelling,
+                sortOrder: 0,
+              },
+            ]
+          : [],
+    };
+  },
 }));
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({
@@ -141,6 +158,7 @@ beforeEach(() => {
   mockPriceAllowed = true;
   mockUnitsOn = true;
   mockDefaultSelling = false;
+  mockLadder = "ok";
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
     return { data: mockInvoice, isError: false };
@@ -192,6 +210,46 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     });
     renderWithProviders(<EditInvoicePage />);
     expect(picker()).toBeNull();
+  });
+
+  it("a slow ladder: Save waits, then saves with the default unit", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    const user = await addMint();
+    expect(screen.getByRole("status")).toHaveTextContent("Billed by the unit. Loading");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(previewMutate).not.toHaveBeenCalled();
+    await answerLadder();
+    expect(previewMutate).toHaveBeenCalledTimes(1);
+    const added = previewMutate.mock.calls[0][0].items[1];
+    expect(added).toMatchObject({ qty: 1, unitLabel: "Case", unitPrice: 30 });
+  });
+
+  it("a slow ladder: a quantity typed meanwhile keeps the unit it was typed against", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    const user = await addMint();
+    await user.clear(screen.getAllByLabelText("Qty").at(-1)!);
+    await user.type(screen.getAllByLabelText("Qty").at(-1)!, "2");
+    await answerLadder();
+    expect(picker()).toHaveValue("");
+    const added = (await review()).items[1];
+    expect(added).toMatchObject({ qty: 2, unitPrice: 3 });
+    expect(added).not.toHaveProperty("unitLabel");
+  });
+
+  it("a ladder that fails: the row names the billed unit and the line saves as before", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "failed";
+    await addMint();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Billed by the unit. Other units couldn\u2019t be loaded.",
+    );
+    const added = (await review()).items[1];
+    expect(added).toMatchObject({ productId: "p-mint", qty: 1, unitPrice: 3 });
+    expect(added).not.toHaveProperty("unitLabel");
+    await answerLadder(); // a late answer never switches the unit the row named
+    expect(picker()).toHaveValue("");
   });
 
   it("units off: today's row and today's body", async () => {
