@@ -81,6 +81,7 @@ async function boot() {
       {
         provide: PrismaService,
         useValue: {
+          getTenantId: () => null, // W-3064: the detail reads the zone; none here = UTC
           forTenant: () => ({
             invoice: { update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) }, // W-1901: no never-issued void
             auditLog: { findMany: jest.fn().mockResolvedValue([]) },

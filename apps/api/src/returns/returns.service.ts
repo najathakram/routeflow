@@ -206,7 +206,7 @@ function capDroppedItem(f: DroppedFigure, qty: number, used: Map<string, number>
     if (f.charged > 1e-6 && qty <= left + f.charged + 1e-6)
       throw new ConflictException({
         code: API_ERROR_CODES.RETURN_DROPPED_PART_BILLED,
-        message: `${name}: ${Math.round(f.charged * 1000) / 1000} of these were billed. Record them with a credit note.`,
+        message: `${name}: ${Math.round(f.charged * 1000) / 1000} of these were billed. Record them with a credit memo.`,
       });
     throw new BadRequestException(
       `${name}: you can return up to ${left} pcs. That is what left on this order and has not come back yet.`,
@@ -886,7 +886,7 @@ export class ReturnsService {
           customer: { select: { id: true, businessName: true } },
           items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -1098,7 +1098,7 @@ export class ReturnsService {
       });
       throw new ConflictException({
         code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
-        message: `${product?.name || "This product"}: ${Math.round(short * 1000) / 1000} of these were billed. Record them with a credit note.`,
+        message: `${product?.name || "This product"}: ${Math.round(short * 1000) / 1000} of these were billed. Record them with a credit memo.`,
       });
     }
     const out: any[] = [];
@@ -1386,7 +1386,7 @@ export class ReturnsService {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This refund would credit more than the order's invoice lines are worth: part of it was already credited " +
-              "(by a credit note or an earlier refund). Give store credit for what is still billable, or cancel the return.",
+              "(by a credit memo or an earlier refund). Give store credit for what is still billable, or cancel the return.",
             productId: group.productId,
             orderItemId: group.orderItemId,
             requested: refused.requestedAmount,
@@ -1596,7 +1596,7 @@ export class ReturnsService {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
           message:
             "This refund would credit more than the invoice line is worth: part of it was already credited " +
-            "(by a credit note or an earlier refund). Give store credit for what is still billable, or cancel the return.",
+            "(by a credit memo or an earlier refund). Give store credit for what is still billable, or cancel the return.",
           productId,
           requested: refusal.requestedAmount,
           remaining: refusal.remainingAmount,
@@ -1917,7 +1917,7 @@ export class ReturnsService {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
           message:
             "This refund would credit more than the invoice line is worth: part of it was already credited " +
-            "(by a credit note or an earlier refund). Give store credit for what is still billable, or cancel the return.",
+            "(by a credit memo or an earlier refund). Give store credit for what is still billable, or cancel the return.",
         });
       }
       throw err;

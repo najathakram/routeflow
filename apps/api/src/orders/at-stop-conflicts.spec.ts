@@ -69,7 +69,7 @@ describe("B796 — at-stop refusals carry a human message (REG-B796)", () => {
     const gone = new ConflictException({
       code: "CREDIT_NOTE_SOURCE_GONE",
       message:
-        "Credit note X came from a deleted invoice. Void that credit note first, then try again.",
+        "Credit memo X came from a deleted invoice. Void that credit memo first, then try again.",
     });
     const out = (() => {
       try {

@@ -1,8 +1,8 @@
 /**
  * @jest-environment node
  */
-// Lane 2.3-inner, static rows: the use-case tiles are white on a line with a bone icon chip and an ink
-// icon (ux-spec section 5), and the product headline's no-break tail is lifted on a phone so it cannot
+// Lane 2.3-inner, static rows: the use-case tiles are white on a line; the icon chip and icon take the
+// colours of the tile's kind of work, else bone and ink (ux-spec section 5; owner, 2026-12-22), and the product headline's no-break tail is lifted on a phone so it cannot
 // run past the column. Reads product.css; the role names are the page's own tokens.
 import * as fs from "fs";
 import * as path from "path";
@@ -24,9 +24,9 @@ describe("2.3-inner: tiles and the headline tail", () => {
     expect(r).toMatch(/box-shadow:var\(--rf-ring\)/);
   });
 
-  test("a tile's icon chip is bone and its icon is ink text", () => {
-    expect(rule(".pd-tile .pd-ic")).toMatch(/background:var\(--rf-soft\)/);
-    expect(rule(".pd-ic")).toMatch(/color:var\(--rf-text\)/);
+  test("a tile's icon takes its kind of work's colours, else ink on bone", () => {
+    expect(rule(".pd-tile .pd-ic")).toMatch(/background:var\(--rf-job-bg,var\(--rf-soft\)\)/);
+    expect(rule(".pd-ic")).toMatch(/color:var\(--rf-job,var\(--rf-text\)\)/);
   });
 
   test("the hover swaps the two surfaces", () => {

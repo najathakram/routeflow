@@ -46,7 +46,7 @@ export class BuyerAdminService {
         where,
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         select: {
           id: true,
           email: true,
@@ -162,7 +162,7 @@ export class BuyerAdminService {
         where,
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         include: {
           buyerAccount: { select: { id: true, email: true, name: true } },
           tenant: { select: { id: true, name: true, slug: true } },

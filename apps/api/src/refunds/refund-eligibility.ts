@@ -93,7 +93,7 @@ export async function assertRefundEligible(
   const { row } = source;
   if (row.status === "VOID" || (row.expiresAt && new Date(row.expiresAt) <= now))
     throw notAvailable(
-      "This credit note is void or expired, so it cannot be paid out. Nothing was changed.",
+      "This credit memo is void or expired, so it cannot be paid out. Nothing was changed.",
     );
   if (amount > roundMoney(Number(row.amount))) throw tooMuch();
   if (amount > creditNoteRemaining(row, now)) throw refundCreditChanged();

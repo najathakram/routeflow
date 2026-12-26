@@ -23,6 +23,14 @@
 //                    `expectedRevisionNumber` is behind the order's latest revision (nothing written; reload).
 //   INVOICE_STALE — `body.code` of the 409 on PATCH /invoices/:id when the client's `expectedUpdatedAt`
 //                    is not the invoice's current updatedAt (another save landed; nothing written; reload).
+//   INVOICE_PRODUCT_LINE_NEEDS_SALE — `body.code` of the 400 from POST /invoices, PATCH /invoices/:id and duplicate when an
+//                    invoice-led business adds a product line to an invoice with no order (that form takes no stock; W-2587).
+//   INVOICE_SWITCH_UNREADABLE — `body.code` of the 503 on an order line save when the invoice switch cannot be read (W-2574);
+//                    nothing written, retry is safe.
+//   INVOICE_VOID_DELIVERED_SALE — `body.code` of the 409 on the plain invoice void of an invoice-led business's delivered
+//                    sale (W-2620): Void sale is the door, because it asks what came back. Nothing written.
+//   INVOICE_SALE_NO_DRAFT_RETURN — `body.code` of the 409 on reopen and revert-to-draft of an invoice-led business's
+//                    sale invoice (W-2616): it is edited as it stands. Nothing written.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -41,6 +49,8 @@
 //                    nothing was changed, fix the price (row 280).
 //   NSF_LINE_UNTAXED — `body.code` of the 400 when an invoice write gives the NSF fee line a
 //                    tax rate (#2656: the NSF line is never taxed; clients lock the field at 0).
+//   SALE_LINE_RETURNED_CHECK — `body.code` of the 400 when a sale carries an unlisted line named as the returned-check
+//                    fee (W-2606); nothing was created. The fee is added when the check is marked bounced.
 //   BARCODE_TAKEN — `body.code` of the 409 a product barcode write answers when another product
 //                    of the same tenant already holds the code (#2717 M1, SA-572b Q3); body also
 //                    carries `barcode` and the holder's `productId`.
@@ -290,17 +300,34 @@ export const API_ERROR_CODES = {
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  // W-2592, a line edit from the invoice (`body.message` is plain words, nothing written). LINE_REFUSED: a line change the order
+  // can't take (400). DETAIL_REFUSED: a detail that can't change beside it, named in the message (400). LINES_NOT_ALLOWED:
+  // before delivery the caller must be able to change both orders and invoices (403). LINE_NEEDS_OWN_INVOICE: before delivery,
+  // a product added to a split sale needs a separate invoice the sale doesn't have; it goes on a new invoice (409).
+  INVOICE_SALE_LINE_REFUSED: "INVOICE_SALE_LINE_REFUSED",
+  INVOICE_SALE_DETAIL_REFUSED: "INVOICE_SALE_DETAIL_REFUSED",
+  INVOICE_LINES_NOT_ALLOWED: "INVOICE_LINES_NOT_ALLOWED",
+  INVOICE_LINE_NEEDS_OWN_INVOICE: "INVOICE_LINE_NEEDS_OWN_INVOICE",
   // IF-1S.5: POST /invoices/:id/void-sale. NOT_A_SALE: not an invoice-led sale the void can take (use Void invoice);
   // ANSWER_MISSING: a shipped line has no KEPT / CAME_BACK answer (the body lists `orderItemIds`).
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
   INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
+  // W-2588: the take-back void refuses a paid sale it cannot turn into credit; the server's sentence says why.
+  INVOICE_VOID_SALE_TAKE_BACK_REFUSED: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+  INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+  INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
+  INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
+  INVOICE_SALE_NO_DRAFT_RETURN: "INVOICE_SALE_NO_DRAFT_RETURN",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
+  // W-2588: an order delete refused because a payment on it is now customer credit (409, nothing written).
+  ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
   UPDATE_FROM_ORDER_CHOICE_MISSING: "UPDATE_FROM_ORDER_CHOICE_MISSING",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
+  SALE_LINE_RETURNED_CHECK: "SALE_LINE_RETURNED_CHECK",
   BARCODE_TAKEN: "BARCODE_TAKEN",
   CODE_TAKEN: "CODE_TAKEN",
   PRODUCT_CODE_IN_USE: "PRODUCT_CODE_IN_USE",
@@ -438,6 +465,10 @@ export const API_ERROR_CODES = {
   UNIT_AWARE_LINE: "UNIT_AWARE_LINE",
   MERGE_PACK_MISMATCH: "MERGE_PACK_MISMATCH",
   ORDER_CHANGED_DURING_EDIT: "ORDER_CHANGED_DURING_EDIT",
+  /** W-2627: 400 from POST /orders/sell `asDraft` with a tracked-category product; nothing written. */
+  REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+  /** W-2627: 409 from POST /invoices/:id/issue-sale: not a saved invoice-first draft; nothing written or sent. */
+  INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
   ORDER_EDIT_NEEDS_LINE_IDS: "ORDER_EDIT_NEEDS_LINE_IDS",
   ORDER_EDIT_DELIVERED_LINES: "ORDER_EDIT_DELIVERED_LINES",
   /** SA-1161: a CUSTOMER edit carrying a field outside the buyer edit lists. 400, buyer-safe text, nothing written. */
@@ -459,6 +490,7 @@ export const API_ERROR_CODES = {
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
+  ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",
@@ -662,6 +694,8 @@ export const API_ERROR_CODES = {
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+  // W-2549: an order-linked DRAFT can't be sent or edited until its order is delivered (the `sendLocked` reason).
+  INVOICE_SENDS_AFTER_DELIVERY: "INVOICE_SENDS_AFTER_DELIVERY",
   // W-2474: emailing an estimate. Nothing was emailed for the first, second and fifth; the third and fourth say what the customer holds.
   ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
   ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
@@ -732,6 +766,7 @@ export const API_ERROR_CODES = {
   STRIPE_ACCOUNT_MISMATCH: "STRIPE_ACCOUNT_MISMATCH",
   STRIPE_SUBSCRIPTION_OWNER_MISMATCH: "STRIPE_SUBSCRIPTION_OWNER_MISMATCH",
   PAYMENT_NOT_DUE: "PAYMENT_NOT_DUE",
+  PAY_REQUEST_NOT_POSSIBLE: "PAY_REQUEST_NOT_POSSIBLE",
   PAYMENT_TERMS_CHANGED: "PAYMENT_TERMS_CHANGED",
   CATCHUP_SESSION_OPEN: "CATCHUP_SESSION_OPEN",
   CATCHUP_PENDING: "CATCHUP_PENDING",
@@ -757,6 +792,7 @@ export const API_ERROR_CODES = {
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
   /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
+  PAYMENT_SERVICE_UNREACHABLE: "PAYMENT_SERVICE_UNREACHABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
   SCHEDULED_PRICE_CHANGE_REFUSED: "SCHEDULED_PRICE_CHANGE_REFUSED",
@@ -1257,6 +1293,12 @@ export const API_ERROR_CODES = {
   ACCOUNT_IDENTIFIER_IN_USE: "ACCOUNT_IDENTIFIER_IN_USE",
   /** Create Tenant (platform-admin): startMode "trial" was sent without trialLengthDays (400). Nothing was written. */
   TENANT_TRIAL_DAYS_REQUIRED: "TENANT_TRIAL_DAYS_REQUIRED",
+  /** W-2916: the new Workspace ID has the wrong shape, is reserved, or would change the business's test class (400). */
+  WORKSPACE_ID_INVALID: "WORKSPACE_ID_INVALID",
+  /** W-2916: another business holds the Workspace ID (409). Nothing was written. */
+  WORKSPACE_ID_TAKEN: "WORKSPACE_ID_TAKEN",
+  /** W-2916: the business has customers, orders, invoices or buyer links, so its Workspace ID stays (409). */
+  WORKSPACE_ID_BUSINESS_IN_USE: "WORKSPACE_ID_BUSINESS_IN_USE",
   // SA-1535: the tenant list has more businesses than the bucket scan can classify; a bucket or attention filter is refused, never a partial page.
   TENANT_BUCKET_SCAN_CAP_EXCEEDED: "TENANT_BUCKET_SCAN_CAP_EXCEEDED",
   RF_INVOICE_PAID_AT_TOO_OLD: "RF_INVOICE_PAID_AT_TOO_OLD",
@@ -1271,8 +1313,6 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
-  /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
-  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
   PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */
@@ -1330,12 +1370,16 @@ export const API_ERROR_CODES = {
    * From POST platform-admin/tenants/:id/reset-admin-password. 404: no business admin exists (NO_TENANT_ADMIN), or the
    * `userId` sent is not a non-deleted TENANT_ADMIN of this business (TENANT_ADMIN_NOT_FOUND). 409: the admin has not
    * confirmed their email yet, so there is no password to reset (ADMIN_PENDING_SIGNUP), or the account is turned off
-   * (ADMIN_NOT_ACTIVE). Nothing was written.
+   * (ADMIN_NOT_ACTIVE), or `letIn` was asked for an admin who can sign in already: they confirmed themselves
+   * (ADMIN_ALREADY_CONFIRMED), or were let in and have not used the temporary password yet (ADMIN_ALREADY_LET_IN).
+   * Nothing was written.
    */
   NO_TENANT_ADMIN: "NO_TENANT_ADMIN",
   TENANT_ADMIN_NOT_FOUND: "TENANT_ADMIN_NOT_FOUND",
   ADMIN_PENDING_SIGNUP: "ADMIN_PENDING_SIGNUP",
   ADMIN_NOT_ACTIVE: "ADMIN_NOT_ACTIVE",
+  ADMIN_ALREADY_CONFIRMED: "ADMIN_ALREADY_CONFIRMED",
+  ADMIN_ALREADY_LET_IN: "ADMIN_ALREADY_LET_IN",
   /**
    * 409 from the tier-rules setting (any tier discount above 0%) and from every order-unit switch (product, tier,
    * customer, "Apply to existing products"): they stay off until every writer of the pack price columns uses the one
@@ -1489,6 +1533,20 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  /** 409 from POST /recurring-invoices/:id/run (W-2594): the `nextRunAt` sent is no longer the period due (billed, or the schedule changed). Nothing was claimed or written; the body names the current `nextRunAt`. */
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
+  /** 409 from POST /vendor-bills (W-3004): this Idempotency-Key already created a DIFFERENT bill. Nothing was written. */
+  VENDOR_BILL_KEY_CONFLICT: "VENDOR_BILL_KEY_CONFLICT",
+  /** 410 from POST /vendor-bills (W-3004): the bill this Idempotency-Key created has been deleted or voided. Nothing was written. */
+  VENDOR_BILL_REPLAY_TARGET_REMOVED: "VENDOR_BILL_REPLAY_TARGET_REMOVED",
+  /** 409 from POST /bookkeeping/expenses (W-3004): this Idempotency-Key already created a DIFFERENT expense. Nothing was written. */
+  EXPENSE_KEY_CONFLICT: "EXPENSE_KEY_CONFLICT",
+  /** 410 from POST /bookkeeping/expenses (W-3004): the expense this Idempotency-Key created has been deleted. Nothing was written. */
+  EXPENSE_REPLAY_TARGET_REMOVED: "EXPENSE_REPLAY_TARGET_REMOVED",
+  /** 409 from the two supplier-payment routes (W-3005): this Idempotency-Key already saved a DIFFERENT payment. Nothing was written. */
+  SUPPLIER_PAYMENT_KEY_CONFLICT: "SUPPLIER_PAYMENT_KEY_CONFLICT",
+  /** 410 from the two supplier-payment routes (W-3005): the payment this Idempotency-Key saved has been removed from its bills. Nothing was written. */
+  SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED: "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
@@ -1562,7 +1620,7 @@ export const INVOICE_TAX_STATE_STALE_COPY: Record<InvoiceTaxStateStalePath, stri
   DRAFT_MANUAL:
     "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
   ISSUED:
-    "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+    "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
 };
 
 /**

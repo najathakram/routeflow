@@ -18,7 +18,6 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { operatorWithRights } from "../common/testing/operator-with-rights";
 import { Test } from "@nestjs/testing";
-import { BadRequestException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -34,8 +33,6 @@ const autoMock = () =>
         ? undefined
         : (t[k] ??= jest.fn().mockResolvedValue(undefined)),
   });
-
-const WHY = "A reason is required to change Widget — it's this customer's special price";
 
 describe("InvoicesService — a typed price is judged against the customer's tier price (H3b)", () => {
   let service: InvoicesService;
@@ -167,11 +164,13 @@ describe("InvoicesService — a typed price is judged against the customer's tie
     });
   });
 
-  it("S1: a pack line typed off a special price with no reason is a 400 and nothing is written", async () => {
-    const err = await create([line()]).catch((e) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    expect(err.message).toBe(WHY);
-    expect(prisma.invoice.create).not.toHaveBeenCalled();
+  it("S1 (W-2854): a pack line typed off a special price with no reason is written, reason null", async () => {
+    await create([line()]);
+    expect(createdRow()).toMatchObject({
+      priceType: "MANUAL",
+      overrideReason: null,
+      overriddenBy: "user-1",
+    });
   });
 
   it("S2: typed list price + reason is MANUAL with the reason (trimmed) and the user; the total is $72", async () => {
@@ -208,9 +207,10 @@ describe("InvoicesService — a typed price is judged against the customer's tie
     expect(prisma.customerPrice.findMany).not.toHaveBeenCalled(); // not even a tier read
   });
 
-  it("S5: a Case line is judged off the ladder: no reason 400, a reason MANUAL, the tier unit price SPECIAL", async () => {
-    await expect(create([caseLine()])).rejects.toBeInstanceOf(BadRequestException);
-    expect(prisma.invoice.create).not.toHaveBeenCalled();
+  it("S5: a Case line is judged off the ladder: MANUAL with or without a reason, the tier unit price SPECIAL", async () => {
+    await create([caseLine()]);
+    expect(createdRow()).toMatchObject({ priceType: "MANUAL", overrideReason: null });
+    prisma.invoice.create.mockClear();
 
     await create([caseLine({ overrideReason: "agreed at list" })]);
     expect(createdRow()).toMatchObject({
@@ -235,13 +235,8 @@ describe("InvoicesService — a typed price is judged against the customer's tie
     });
   });
 
-  it("S6: an edit that CHANGES the price needs a reason; with one the new stamp is written in place", async () => {
+  it("S6 (W-2854): an edit that CHANGES the price writes the new stamp in place, with the sent reason", async () => {
     prisma.invoiceItem.findMany.mockResolvedValue([stored()]);
-    const err = await update([{ ...line(), id: "row-1", unitPrice: 22 }]).catch((e) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    expect(err.message).toBe(WHY);
-    expect(prisma.invoice.update).not.toHaveBeenCalled();
-
     await update([{ ...line(), id: "row-1", unitPrice: 22, overrideReason: "new deal" }]);
     expect(prisma.invoiceItem.update.mock.calls[0][0].data).toMatchObject({
       unitPrice: 22,

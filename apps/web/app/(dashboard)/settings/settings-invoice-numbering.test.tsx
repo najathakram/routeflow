@@ -122,3 +122,37 @@ describe("Settings > Invoicing: one payment-terms control (UX guide B9)", () => 
     expect(screen.getByText(/a customer's own terms override this/i)).toBeInTheDocument();
   });
 });
+
+describe("Settings > Invoicing: ticking a place keeps what is being typed (W-2719)", () => {
+  it("the notes stay after Counter is unticked and the settings are read again", async () => {
+    let places = ["invoices", "orders", "counter"];
+    const server = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings" || url === "/settings/invoice"
+        ? Promise.resolve({
+            data: { invoiceNotes: "thanks", invoiceTerms: "terms", productTotalsPlaces: places },
+          })
+        : server(url),
+    );
+    mockPatch.mockImplementation((_url: string, body: { productTotalsOff: string }) => {
+      places = places.filter((p) => p !== body.productTotalsOff);
+      return Promise.resolve({ data: {} });
+    });
+    renderWithProviders(<SettingsPage />);
+    const notes = await screen.findByDisplayValue("thanks");
+    await userEvent.clear(notes);
+    await userEvent.type(notes, "see you");
+    const counter = await screen.findByRole("checkbox", { name: "Counter" });
+    await waitFor(() => expect(counter).toBeEnabled());
+    const reads = mockGet.mock.calls.filter(([url]) => url === "/settings").length;
+    await userEvent.click(counter);
+    await waitFor(() =>
+      expect(mockGet.mock.calls.filter(([url]) => url === "/settings").length).toBeGreaterThan(
+        reads,
+      ),
+    );
+    await waitFor(() => expect(counter).not.toBeChecked());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(notes).toHaveValue("see you");
+  });
+});

@@ -12,9 +12,10 @@
  *  U1-U3  create builder, UNIT line (Case): the same three outcomes off the ladder's tier unit price
  *  E1-E7  edit plan: an unchanged stored price keeps its type/reason/author; a changed one re-decides
  */
+import { inPlacePatch } from "./invoice-edit-plan";
 import { BadRequestException } from "@nestjs/common";
 import { computeLineSubtotal, type LadderUnit } from "@routeflow/pricing";
-import { decideTierOverride, specialPriceReasonRequired } from "../orders/staff-override";
+import { decideTierOverride } from "../orders/staff-override";
 import { resolveLineUnits } from "../products/line-units";
 import { buildEditedLines, matchEditLines, type StoredEditRow } from "./invoice-edit-plan";
 import type { LineOverrideCtx } from "./invoice-line-override";
@@ -122,17 +123,17 @@ describe("H3b create builder — a typed PACK price is judged against the custom
     }
   });
 
-  it("B3: typed off the special price with NO reason is the order path's own 400, nothing built", () => {
-    let thrown: any;
-    try {
-      build([line()], ctxFor(3));
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown).toBeInstanceOf(BadRequestException);
-    expect(thrown.message).toBe(specialPriceReasonRequired("Widget").message);
+  it("B3 (W-2854): typed off the special price with NO reason is an override with a null reason", () => {
     // a blank reason is no reason
-    expect(() => build([line({ overrideReason: "   " })], ctxFor(3))).toThrow(BadRequestException);
+    for (const overrideReason of [undefined, "   "]) {
+      const { itemsData } = build([line({ overrideReason })], ctxFor(3));
+      expect(stampOf(itemsData[0])).toEqual({
+        priceType: "MANUAL",
+        originalPrice: 24,
+        overrideReason: null,
+        overriddenBy: "user-1",
+      });
+    }
   });
 
   it("B4: typed below list with a reason is DISCOUNTED (original = list)", () => {
@@ -187,28 +188,19 @@ describe("H3b create builder — a typed PACK price is judged against the custom
     expect(thrown.getResponse()).toMatchObject({ field: "overrideReason" });
   });
 
-  it("B9: parity — every typed price x reason x tier stores what the ORDER create() decides (or both refuse)", () => {
+  it("B9: parity — every typed price x reason x tier stores what the ORDER create() decides (no refusal)", () => {
     for (const tier of [1, 2, 3]) {
       for (const typed of [0, 10, 19.996, 20, 20.004, 22, 23.99, 24, 24.01, 30]) {
         for (const reason of [undefined, "  why  "]) {
-          let want: any;
-          try {
-            const d = decideTierOverride(PACK, tier, typed, reason);
-            want = {
-              priceType: d.priceType,
-              originalPrice: d.originalPrice,
-              unitPrice: d.unitPrice,
-              overrideReason: d.overridden ? reason?.trim() || null : null,
-              overriddenBy: d.overridden ? "user-1" : null,
-            };
-          } catch (e) {
-            want = e;
-          }
+          const d = decideTierOverride(PACK, tier, typed);
+          const want = {
+            priceType: d.priceType,
+            originalPrice: d.originalPrice,
+            unitPrice: d.unitPrice,
+            overrideReason: d.overridden ? reason?.trim() || null : null,
+            overriddenBy: d.overridden ? "user-1" : null,
+          };
           const item = line({ unitPrice: typed, overrideReason: reason, qty: 3 });
-          if (want instanceof Error) {
-            expect(() => build([item], ctxFor(tier))).toThrow(want.message);
-            continue;
-          }
           const got = build([item], ctxFor(tier)).itemsData[0] as any;
           expect({ ...stampOf(got), unitPrice: got.unitPrice }).toEqual(want);
           expect(got.subtotal).toBe(
@@ -248,10 +240,9 @@ describe("H3b create builder — a typed UNIT price is judged against the ladder
     expect(itemsData[0]).toMatchObject({ unitPrice: 20, subtotal: 60 });
   });
 
-  it("U3: typed off the special unit price with NO reason is the same 400 as the pack line", () => {
-    expect(() => build([caseLine()], ctxFor(3))).toThrow(
-      specialPriceReasonRequired("Soda").message,
-    );
+  it("U3 (W-2854): typed off the special unit price with NO reason saves, like the pack line", () => {
+    const { itemsData } = build([caseLine()], ctxFor(3));
+    expect(stampOf(itemsData[0])).toMatchObject({ overrideReason: null, overriddenBy: "user-1" });
   });
 
   it("U4: below the tier-1 unit price with a reason is DISCOUNTED", () => {
@@ -338,10 +329,9 @@ describe("H3b edit plan — an unchanged stored price is kept, a changed one is 
     expect(l.data.subtotal).toBe(120);
   });
 
-  it("E2: a CHANGED price off the special price needs a reason (400), and with one is a fresh override by THIS user", () => {
-    expect(() => plan([sent({ unitPrice: 22 })], [row()])).toThrow(
-      specialPriceReasonRequired("Widget").message,
-    );
+  it("E2 (W-2854): a CHANGED price drops the old reason unless a new one is sent", () => {
+    const [bare] = plan([sent({ unitPrice: 22 })], [row()]);
+    expect(stampOf(bare.data)).toMatchObject({ overrideReason: null, overriddenBy: "user-1" });
     const [l] = plan([sent({ unitPrice: 22, overrideReason: "new deal" })], [row()]);
     expect(stampOf(l.data)).toEqual({
       priceType: "DISCOUNTED",
@@ -349,6 +339,16 @@ describe("H3b edit plan — an unchanged stored price is kept, a changed one is 
       overrideReason: "new deal",
       overriddenBy: "user-1",
     });
+  });
+
+  it.each([
+    ["untouched row, new text", { overrideReason: "dented cans" }, "dented cans"],
+    ["untouched row, emptied", { overrideReason: "" }, null],
+    ["qty change, new text", { qty: 5, overrideReason: "dented cans" }, "dented cans"],
+    ["qty change, emptied", { qty: 5, overrideReason: "" }, null],
+  ])("W-2854: %s on a staff price changes the text only", (_n, extra, want) => {
+    const [l] = plan([sent(extra)], [row()]);
+    expect(l.data).toMatchObject({ overrideReason: want, overriddenBy: "user-0" });
   });
 
   it("E3: changed back to the tier price: SPECIAL, and the old reason/author are cleared", () => {
@@ -375,9 +375,8 @@ describe("H3b edit plan — an unchanged stored price is kept, a changed one is 
   });
 
   it("E5: a row re-pointed at ANOTHER product is a new sale — the same number is decided afresh", () => {
-    expect(() => plan([sent({ productId: "pk2", qty: 5 })], [row()])).toThrow(
-      specialPriceReasonRequired("Gadget").message,
-    );
+    const [l] = plan([sent({ productId: "pk2", qty: 5 })], [row()]);
+    expect(stampOf(l.data)).toMatchObject({ overrideReason: null, overriddenBy: "user-1" });
   });
 
   it("E6: an untouched row is written back verbatim (its stored stamp rides in the row)", () => {
@@ -410,8 +409,22 @@ describe("H3b edit plan — an unchanged stored price is kept, a changed one is 
     expect(kept.data).toMatchObject({ boxes: 4, unitLabel: "Case", subtotal: 96 });
 
     const packRow = row({ productId: "bx", description: "Soda" });
-    expect(() =>
-      plan([sent({ productId: "bx", description: "Soda", unitLabel: "Case" })], [packRow]),
-    ).toThrow(specialPriceReasonRequired("Soda").message);
+    const [asCase] = plan(
+      [sent({ productId: "bx", description: "Soda", unitLabel: "Case" })],
+      [packRow],
+    );
+    expect(stampOf(asCase.data)).toMatchObject({ overrideReason: null, overriddenBy: "user-1" });
+  });
+});
+
+describe("W-2854: a reason alone is written on an untouched invoice row", () => {
+  const row = { id: "r1", overrideReason: "price match", position: 0 };
+  const patch = (overrideReason: string | null) =>
+    inPlacePatch({ rowId: "r1", untouched: true, data: { ...row, overrideReason } }, row as never);
+
+  it("edited and emptied text reach the write; unchanged text writes nothing", () => {
+    expect(patch("dented cans")).toEqual({ overrideReason: "dented cans" });
+    expect(patch(null)).toEqual({ overrideReason: null });
+    expect(patch("price match")).toBeNull();
   });
 });

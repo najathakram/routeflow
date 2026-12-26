@@ -101,6 +101,8 @@ export interface InlineReturnSectionProps {
   /** SA-740: the sale this return is from, sent on the quote (REQUIRED for a walk-in; the host
    *  also sends it on the capture). Omit for a named customer, whose return may spill across orders. */
   sourceOrderId?: string;
+  /** W-2663: sent on the quote as-is (the order edit leaves it out: it passes `entryOrderId` for seeding only). */
+  preferOrderId?: string;
   /** SA-1060 A-4: the order being EDITED, sent on the quote so it prices what the edit's save will see (the order edit's Returns
    *  section passes it; New order, the counter and the Returns dialog never do). */
   editingOrderId?: string;
@@ -172,6 +174,7 @@ export function InlineReturnSection({
   customerId,
   entryOrderId,
   sourceOrderId,
+  preferOrderId,
   editingOrderId,
   resetToken,
   getQuoteEnabled = true,
@@ -217,6 +220,7 @@ export function InlineReturnSection({
     lines,
     customerId,
     sourceOrderId,
+    preferOrderId,
     editingOrderId,
     enabled: getQuoteEnabled && !locked,
     quoteMutation,

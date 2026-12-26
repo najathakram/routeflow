@@ -68,13 +68,53 @@ describe("orderAgainCartLines folds same-product lines (B1409)", () => {
   it("re-derives the box split on a folded boxed line", () => {
     const boxed = { name: "Case widget", unit: "each", unitsPerBox: 12 };
     const out = orderAgainCartLines([
-      line({ productId: "c", qty: 12, product: boxed }),
-      line({ productId: "c", qty: 24, product: boxed }),
+      line({ productId: "c", qty: 12, boxes: 1, pieces: 0, product: boxed }),
+      line({ productId: "c", qty: 24, boxes: 2, pieces: 0, product: boxed }),
     ]);
     expect(out).toHaveLength(1);
     expect(out[0].qty).toBe(36);
     expect(out[0].boxes).toBe(3);
     expect(out[0].pieces).toBe(0);
+  });
+});
+
+// W-2779: an order line with no boxes, pieces or unit name counts whole boxes, not pieces.
+describe("orderAgainCartLines keeps a whole box a box (W-2779)", () => {
+  const boxed = { name: "Acme case", unit: "each", unitsPerBox: 10 };
+  const sold = (qty: number | string, over: Record<string, unknown> = {}) =>
+    line({ qty, product: boxed, ...over });
+  const split = (qty: number, boxes: number, pieces: number) => sold(qty, { boxes, pieces });
+
+  it.each([
+    ["1 with no split", [sold("1")], 10, 1, 0],
+    ["2 with no split", [sold(2)], 20, 2, 0],
+    ["13 stored as 1 box + 3", [split(13, 1, 3)], 13, 1, 3],
+    ["3 stored as 0 boxes + 3", [split(3, 0, 3)], 3, 0, 3],
+    ["whole box then split line", [sold(1), split(13, 1, 3)], 23, 2, 3],
+    ["split line then whole box", [split(13, 1, 3), sold(1)], 23, 2, 3],
+    ["1.5 with no split", [sold(1.5)], 15, 1, 5],
+    ["24 with a unit name", [sold(24, { unitLabel: "Case" })], 24, 2, 4],
+  ])("%s", (_, lines, qty, boxes, pieces) => {
+    const out = orderAgainCartLines(lines);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ qty, boxes, pieces });
+  });
+
+  it("a pack stored on the line wins over a product no longer boxed", () => {
+    const [out] = orderAgainCartLines([line({ qty: 2, unitsPerBox: 12 })]);
+    expect(out.qty).toBe(24);
+    expect(out.boxes).toBeUndefined();
+  });
+
+  it("a product no longer boxed keeps the count, with no box split", () => {
+    const [out] = orderAgainCartLines([line({ qty: 2 })]);
+    expect(out.qty).toBe(2);
+    expect(out.boxes).toBeUndefined();
+  });
+
+  it("a cancelled order's cancelled line of 1 comes back as one box", () => {
+    const out = orderAgainCartLines([sold(1, { status: "CANCELLED" })], "CANCELLED");
+    expect(out[0]).toMatchObject({ qty: 10, boxes: 1, pieces: 0 });
   });
 });
 

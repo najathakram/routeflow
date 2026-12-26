@@ -348,6 +348,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
         resolveCatalogPricing: jest.fn().mockResolvedValue({ monthly: 99 }),
         // #3407: a lookup that is not an HttpException is TRANSIENT and fails the webhook; this harness has no
         // priced tenant, so it answers the business outcome (no price) the way the real service does.
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: jest
           .fn()
           .mockRejectedValue(new NotFoundException("no price in this harness")),
@@ -639,7 +640,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
     }
   });
 
-  it("flag ON: delivery B hits ALREADY_APPLIED and adopts BEFORE delivery A's crossing — each row adopted and booked exactly once", async () => {
+  it("flag ON: delivery B finds A applied but not finished and finishes it — activated, adopted and booked exactly once", async () => {
     const r = await rig({
       flagOn: true,
       rows: [
@@ -667,27 +668,21 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
 
     const a = r.completed();
     await atGate;
-    await r.completed(); // B: the marker is there -> ALREADY_APPLIED -> adopts while the tenant is still TRIAL
+    await r.completed(); // B: A's marker is there, the tenant is still TRIAL -> B activates, then adopts (W-2917)
     expect((await r.rows()).map((x) => x.stripeItemId)).toEqual(["si_pack", "si_fc"]);
-    // a non-paying tenant's adoption books nothing (yet): no MRR event, only the SA-788 records (delta 0).
-    // SA-1547 R3: A's committed plan transaction already holds the conversion (delta 0), so it reads first.
-    expect(await r.ledger()).toEqual([
-      trialConverted,
-      audit("CUSTOMER_PACK_100"),
-      audit("FORECASTING"),
-    ]);
+    // the base plan at the crossing, then each add-on's own delta
+    const booked = [
+      { type: BILLING_EVENTS.SUBSCRIPTION_RESUMED, delta: 99, sku: undefined },
+      { type: BILLING_EVENTS.ADDON_ENABLED, delta: 100, sku: "CUSTOMER_PACK_100" },
+      { type: BILLING_EVENTS.ADDON_ENABLED, delta: 19, sku: "FORECASTING" },
+    ];
+    const ledger = await r.ledger();
+    expect(ledger.filter((e) => e.delta !== 0)).toEqual(booked);
     release();
     await a;
 
-    // A's crossing prices the base AND the already-adopted add-ons at their stored (actual) snapshots,
-    // once; A's own adoption finds both items set and does nothing
-    expect(await r.ledger()).toEqual([
-      // SA-788: B's adoption wrote its two records first (delta 0); A's crossing books the one MRR event
-      trialConverted, // SA-1547 R3: A's plan transaction, before B's adoption
-      audit("CUSTOMER_PACK_100"),
-      audit("FORECASTING"),
-      { type: BILLING_EVENTS.SUBSCRIPTION_RESUMED, delta: 99 + 100 + 19, sku: undefined },
-    ]);
+    // A finds the tenant ACTIVE and both items set: it writes nothing, the records without an amount included
+    expect(await r.ledger()).toEqual(ledger);
     expect(await r.ledgerSum()).toBe(218);
     expect(
       (await r.rows()).map((x) => [x.stripeItemId, Number(x.priceSnapshot), x.quantity]),
@@ -993,7 +988,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
         const told = await notices(r);
         expect(told).toHaveLength(1);
         expect((told[0].meta as any).message).toBe(
-          `Duplicate checkout for ${r.tenantSlug} — first invoice in_qa on sub_qa was charged; refund it in Stripe.`,
+          `Checkout for ${r.tenantSlug} — first invoice in_qa on sub_qa. Activated by hand after this pay page was opened. The card subscription is cancelled. Refund the card payment, unless it is the payment you recorded.`,
         );
         expect((await r.rows()).map((x) => [x.stripeItemId, Number(x.priceSnapshot)])).toEqual(
           manualRows,

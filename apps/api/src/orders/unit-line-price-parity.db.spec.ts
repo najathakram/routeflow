@@ -14,7 +14,6 @@
  * tenant only (`qa-*`, enforced by assertTestTenant).
  */
 import { randomUUID } from "crypto";
-import { BadRequestException } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -197,11 +196,13 @@ describeDb("H3 unit-line price parity — orders/sell vs invoices, real Postgres
     expect(order).toMatchObject({ priceType: "SPECIAL", overrideReason: null, overriddenBy: null });
   });
 
-  it("P3: typed list price with NO reason on a special tier — the order builder refuses (400) and writes nothing", async () => {
-    const before = await raw.orderItem.count({ where: { orderId } });
-    await expect(sellLine({ unitPrice: 24 })).rejects.toBeInstanceOf(BadRequestException);
-    expect(await raw.orderItem.count({ where: { orderId } })).toBe(before);
-    // the manual invoice has no reason column: it stores the typed price verbatim
-    expect(money(await invoiceLine(24))).toMatchObject({ unitPrice: 24, subtotal: 72 });
+  it("P3 (W-2854): typed list price with NO reason on a special tier: the line saves MANUAL with no reason", async () => {
+    const order = await sellLine({ unitPrice: 24 });
+    expect(money(order)).toEqual(money(await invoiceLine(24)));
+    expect(order).toMatchObject({
+      priceType: "MANUAL",
+      overrideReason: null,
+      overriddenBy: userId,
+    });
   });
 });

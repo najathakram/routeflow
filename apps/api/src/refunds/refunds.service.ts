@@ -7,7 +7,7 @@ import { emailParagraph } from "../email/email-layout";
 import { EmailService } from "../email/email.service";
 import { PrismaService } from "../prisma/prisma.service";
 import type { PayOutRefundDto } from "./dto/pay-out-refund.dto";
-import { tenderWords } from "../customers/account-statement-pdf-model";
+import { methodWords } from "../customers/account-statement-pdf-model";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { readRefundPaidStamp } from "./refund-reader";
 import { cancelRefundInTx, recordRefund, type RefundResult } from "./refund-writer";
@@ -104,7 +104,7 @@ export class RefundsService {
             )?.username;
       const name = String(customer?.businessName ?? "a customer");
       const money = `$${roundMoney(result.amount).toFixed(2)}`;
-      const how = [tenderWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
+      const how = [methodWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
       const zone = (await tenantTimeZone(this.prisma, { tenantId })) ?? "UTC";
       const when = new Intl.DateTimeFormat("en-US", {
         timeZone: zone,

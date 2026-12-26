@@ -1,7 +1,8 @@
 import axios from "axios";
 import { BUYER_KEYS } from "./auth-keys";
 import { setBuyerPresenceCookie, clearBuyerPresenceCookie } from "./presence-cookies";
-import { clearBuyerSubmitKey } from "./api/buyer-submit-key";
+import { clearAllBuyerSubmitKeys } from "./api/buyer-submit-key";
+import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
   /\/$/,
@@ -110,12 +111,10 @@ export function getStoredActiveSeller(): BuyerSeller | null {
 
 export function storeActiveSeller(seller: BuyerSeller): void {
   localStorage.setItem(BUYER_KEYS.activeSeller, JSON.stringify(seller));
-  clearBuyerSubmitKey(); // B1094: the submit key is customer-scoped; never carried across sellers
 }
 
 export function clearActiveSeller(): void {
   localStorage.removeItem(BUYER_KEYS.activeSeller);
-  clearBuyerSubmitKey();
 }
 
 export { BUYER_PRESENCE_COOKIE, clearBuyerPresenceCookie } from "./presence-cookies";
@@ -153,7 +152,8 @@ export async function buyerRegister(
   return data;
 }
 
-export async function buyerLogout(): Promise<void> {
+/** `"session-expired"` is a forced sign-in, not the buyer leaving: the order submit keys stay (W-2762). */
+export async function buyerLogout(reason?: "session-expired"): Promise<void> {
   try {
     const token = localStorage.getItem(BUYER_KEYS.accessToken);
     if (token) {
@@ -170,7 +170,7 @@ export async function buyerLogout(): Promise<void> {
   localStorage.removeItem(BUYER_KEYS.refreshToken);
   localStorage.removeItem(BUYER_KEYS.activeSeller);
   LEGACY_BUYER_KEYS.forEach((k) => localStorage.removeItem(k)); // B139
-  clearBuyerSubmitKey(); // B1094: the next buyer on this browser must not inherit this one's key
+  if (reason !== "session-expired") clearAllBuyerSubmitKeys(); // keys are per buyer and seller
   Object.keys(localStorage)
     .filter(
       (k) =>
@@ -182,14 +182,23 @@ export async function buyerLogout(): Promise<void> {
   clearBuyerPresenceCookie();
 }
 
+/** As `refreshTokens` (lib/auth.ts): null = no session to restore; throws when the server didn't answer. */
 export async function buyerRefreshTokens(): Promise<BuyerAuthResponse | null> {
   const refreshToken =
     typeof window !== "undefined" ? localStorage.getItem(BUYER_KEYS.refreshToken) : null;
   if (!refreshToken) return null;
+  // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
+  const accessToken = localStorage.getItem(BUYER_KEYS.accessToken);
+  const replaced = () =>
+    localStorage.getItem(BUYER_KEYS.refreshToken) !== refreshToken ||
+    localStorage.getItem(BUYER_KEYS.accessToken) !== accessToken;
   try {
     const { data } = await axios.post<BuyerAuthResponse>(`${BASE_URL}/buyer/auth/refresh`, {
       refreshToken,
     });
+    requireToken(data);
+    // The portal's own requests renew the session too: the same buyer still signed in is a success, not an expiry.
+    if (replaced()) return getStoredBuyerId() === data.buyer.id ? data : null;
     localStorage.setItem(BUYER_KEYS.accessToken, data.accessToken);
     localStorage.setItem(BUYER_KEYS.refreshToken, data.refreshToken);
     // Sliding window — see presence-cookies.ts.
@@ -197,6 +206,8 @@ export async function buyerRefreshTokens(): Promise<BuyerAuthResponse | null> {
     return data;
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
+    if (serverDidNotJudge(err)) throw err;
+    if (replaced()) return null;
     if (status === 401 || status === 403) clearBuyerPresenceCookie();
     return null;
   }

@@ -96,6 +96,14 @@ const WRITERS: Record<
     why: "method CREDIT_NOTE, server-generated reference: not a customer-typed payment reference.",
     capacity: [{ kind: "CAPACITY", why: "applyCreditInTx: remainingCapacity." }],
   },
+  "invoices/own-credit.ts": {
+    creates: 1,
+    kind: "SYSTEM_METHOD",
+    why: "W-2591: a raised invoice uses its own cut's credit; ADVANCE with a server AP- reference, as the staff apply writes.",
+    capacity: [
+      { kind: "CAPACITY", why: "min(the rise, remainingCapacity), under the invoice lock." },
+    ],
+  },
   "customers/customers.service.ts": {
     creates: 1,
     kind: "SYSTEM_METHOD",

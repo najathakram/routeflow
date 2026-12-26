@@ -3,6 +3,8 @@ import {
   formatLineCounts,
   formatLineWord,
   formatUnitCounts,
+  summarizeByFamily,
+  boxesIfUnclear,
   summarizeLineCounts,
   type CountableLine,
 } from "./line-counts";
@@ -389,5 +391,205 @@ describe("fraction precision", () => {
     expect(text([{ qty: 0.004, unit: "kg" }])).toBe("1 line · 0.004 kg");
     expect(text([{ qty: 0.333, unit: "kg" }])).toBe("1 line · 0.333 kg");
     expect(text([{ qty: 1.25, unit: "kg" }])).toBe("1 line · 1.25 kg");
+  });
+});
+
+// W-2719: one row per product family; boxes and pieces stay apart, the total is stored qty.
+describe("summarizeByFamily", () => {
+  type L = CountableLine & { fam?: { key: string; name: string } | null };
+  const pod = { key: "f1", name: "Acme Pod" };
+  const boxed = (qty: number, boxes: number, pieces: number, pack = 10, fam = pod): L => ({
+    qty,
+    boxes,
+    pieces,
+    unitsPerBox: pack,
+    fam,
+  });
+  const single = (qty: number, over: Partial<L> = {}): L => ({
+    qty,
+    fam: pod,
+    product: { unit: "each", unitsPerBox: null },
+    ...over,
+  });
+  const rows = (lines: L[]) =>
+    summarizeByFamily(lines, (l) => l.fam).map((r) => [r.name, r.headline, r.detail]);
+
+  it("sums stored qty across flavors; the charge is its own last row", () => {
+    const lines = [boxed(20, 2, 0), boxed(5, 0, 5), boxed(6, 1, 0, 6), { qty: 1, fam: null } as L];
+    expect(rows(lines)).toEqual([
+      ["Acme Pod", "31 pcs", "3 boxes · 5 pcs"],
+      ["Other lines", "1 line", null],
+    ]);
+  });
+
+  it("W-2703: lines with no product are counted as lines, never as pieces", () => {
+    const pods = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const charge = { qty: 1, fam: null } as L;
+    const typed = { qty: 3, unit: "kg", fam: null } as L;
+    expect(rows([...pods, charge])[1]).toEqual(["Other lines", "1 line", null]);
+    expect(rows([...pods, charge, typed])[1]).toEqual(["Other lines", "2 lines", null]);
+  });
+
+  it("12 + 8 + 5 single scans on a pack of 10 is 25", () => {
+    const lines = [boxed(12, 1, 2), boxed(8, 0, 8), boxed(5, 0, 5)];
+    expect(rows(lines)).toEqual([["Acme Pod", "25 pcs", "1 box · 15 pcs"]]);
+    expect(rows([single(12), single(13)])).toEqual([["Acme Pod", "25 pcs", null]]);
+  });
+
+  it("shows words only when a line is not surely in pieces", () => {
+    const cases: L = { qty: 2, unitLabel: "Case", fam: pod };
+    expect(rows([boxed(10, 1, 0), cases])).toEqual([["Acme Pod", "1 box · 2 cases", null]]);
+    const kg = (qty: number) => single(qty, { product: { unit: "kg", unitsPerBox: null } });
+    expect(rows([kg(1), kg(1.5)])).toEqual([["Acme Pod", "2.5 kg", null]]);
+    const old = single(3, { product: { unit: "each", unitsPerBox: 10 } });
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
+  });
+
+  it("a renamed piece word totals in that word, on a draft and once issued", () => {
+    const draft = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const issued = draft.map((l) => ({ ...l, baseLabel: "Can" }));
+    expect(rows(draft)).toEqual([["Acme Pod", "25 pcs", "2 boxes · 5 pcs"]]);
+    expect(rows(issued)).toEqual([["Acme Pod", "25 cans", "2 boxes · 5 cans"]]);
+    const mixed = [draft[0], issued[1]];
+    expect(rows(mixed)).toEqual([["Acme Pod", "2 boxes · 5 cans", null]]);
+    expect(rows([draft[1], issued[1]])).toEqual([["Acme Pod", "5 cans · 5 pcs", null]]);
+  });
+
+  it("a line with a quantity but an empty split hides the block", () => {
+    expect(rows([single(1), single(2), boxed(7, 0, 0)])).toEqual([]);
+  });
+
+  it("a many-piece unit named like a piece hides the block; a real single one counts", () => {
+    const twelve: L = { qty: 36, boxes: 3, unitsPerBox: 12, unitLabel: "Unit", fam: pod };
+    expect(rows([twelve, single(4)])).toEqual([]);
+    expect(rows([{ ...twelve, unitsPerBox: undefined }, single(4)])).toEqual([]);
+    const each: L = { qty: 1, boxes: 1, unitsPerBox: 1, unitLabel: "Each", fam: pod };
+    expect(rows([each, single(4)])).toEqual([["Acme Pod", "5 pcs", null]]);
+  });
+
+  it("a locked unit line with no safe count hides the block", () => {
+    const locked: L = { qty: 30, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    const two: L = { qty: 24, boxes: 2, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    expect(rows([two, locked])).toEqual([]);
+    expect(rows([two, two])).toEqual([["Acme Pod", "4 cases", null]]);
+  });
+
+  // W-2719 R-4461: singles sold before the product was boxed, its unit word changed to "box" since.
+  it("a bare line reads as boxes only when the line itself was packed", () => {
+    const old = single(3, { product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]);
+    const sold = single(3, { unitsPerBox: 10, product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([sold, boxed(10, 1, 0)])).toEqual([["Acme Pod", "4 boxes", null]]);
+  });
+
+  // R-4456: three more lines that gave a wrong total.
+  it("a bare line packed when sold hides, though the product is no longer boxed", () => {
+    expect(rows([boxed(20, 2, 0), single(1, { unitsPerBox: 10 })])).toEqual([]);
+  });
+
+  it("a bare line of a boxed product hides whatever its unit word is", () => {
+    const bottle = single(1, { product: { unit: "bottle", unitsPerBox: 10 } });
+    expect(rows([boxed(20, 2, 0), bottle])).toEqual([]);
+  });
+
+  it("a piece-named unit counts only when it is known to hold one", () => {
+    const unit = (over: Partial<L>): L => ({ qty: 3, unitLabel: "Unit", fam: pod, ...over });
+    expect(rows([unit({ unitsPerBox: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({}), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 1 }), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
+  });
+
+  it("groups by id, not name; unknown family or no family of two hides the block", () => {
+    const other = { key: "f2", name: "Acme Pod" };
+    expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([
+      ["Acme Pod", "3 pcs", null],
+      ["Acme Pod", "3 pcs", null],
+    ]);
+    expect(rows([single(1), single(2), single(3, { fam: undefined })])).toEqual([]);
+    expect(rows([single(1), single(2, { fam: other }), { qty: 1, fam: null } as L])).toEqual([]);
+    // a system line or an emptied row never blanks the block
+    const fee: L = { qty: 1, systemKind: "NSF_FEE", fam: undefined };
+    expect(rows([single(1), single(2), fee, single(0, { fam: undefined })])).toHaveLength(1);
+  });
+
+  it("the rows add up to the whole count", () => {
+    const lines = [boxed(20, 2, 0), boxed(5, 0, 5), single(4, { fam: null })];
+    const out = summarizeByFamily(lines, (l) => l.fam);
+    expect(out.reduce((s, r) => s + r.lines, 0)).toBe(summarizeLineCounts(lines).lines);
+  });
+});
+
+// R-4419: a part Case (SA-178) is stored boxes=cases, pieces=loose, unitLabel "Case".
+describe("a part-Case line keeps its loose pieces", () => {
+  const part = (boxes: number, pieces: number): CountableLine => ({
+    qty: boxes * 12 + pieces,
+    boxes,
+    pieces,
+    unitsPerBox: 12,
+    unitLabel: "Case",
+  });
+  const single4: CountableLine = { qty: 4, unit: "each" };
+  const fam = { key: "f", name: "Acme Pod" };
+
+  it.each([
+    ["1 Case + 5 pcs beside 2 Cases", [part(1, 5), part(2, 0)], "3 cases · 5 pcs"],
+    ["5 pcs beside 2 Cases", [part(0, 5), part(2, 0)], "2 cases · 5 pcs"],
+    ["5 pcs beside 4 singles", [part(0, 5), single4], "9 pcs"],
+    ["5 pcs and 3 pcs", [part(0, 5), part(0, 3)], "8 pcs"],
+  ])("Total by product: %s", (_name, lines, want) => {
+    expect(summarizeByFamily(lines, () => fam).map((r) => r.headline)).toEqual([want]);
+  });
+
+  it("the Items words say the same, and loose pieces are never also read as Cases", () => {
+    expect(formatInvoiceLineCounts([part(1, 5), part(2, 0)])).toBe("2 lines · 3 cases · 5 pcs");
+    expect(formatInvoiceLineCounts([part(0, 12)])).toBe("1 line · 12 pcs");
+  });
+});
+
+// W-2776: a line saved with no split of a boxed product (qty 1 = 1 box) next to one with a split.
+describe("a bare line of a boxed product (W-2776)", () => {
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10, unit: "each" };
+  const soldBare = { qty: 1, unitsPerBox: 10, unit: "each" };
+  const packedNow = { qty: 1, product: { unit: "each", unitsPerBox: 10 } };
+
+  it("the invoice's Items row shows the lines only (today 1 box, 1 pc)", () => {
+    expect(formatInvoiceLineCounts([split, soldBare])).toBe("2 lines");
+    expect(formatInvoiceLineCounts([split, packedNow])).toBe("2 lines");
+  });
+  it("the order total reads it as boxes, the way its own row does (today 1 box, 1 pc)", () => {
+    const read = [split, packedNow].map(boxesIfUnclear);
+    expect(formatLineCounts(summarizeLineCounts(read))).toBe("2 lines · 2 boxes");
+  });
+  it("a clear line is untouched: a pack of 1, a box unit word, a named unit, a split", () => {
+    for (const li of [
+      { qty: 3, unitsPerBox: 1, unit: "each" },
+      { qty: 2, unitsPerBox: 10, unit: "Box" },
+      { qty: 2, unitsPerBox: 10, unitLabel: "Case" },
+      split,
+    ])
+      expect(boxesIfUnclear(li)).toBe(li);
+  });
+});
+
+// W-2776 / W-2719: the joint unclear-line rule.
+describe("the unclear-line rule: quantity, the word box, an uncounted quantity (W-2776)", () => {
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10, unit: "each" };
+
+  it("a bare line of quantity 0 does not hide the others' units", () => {
+    expect(formatInvoiceLineCounts([split, { qty: 0, unitsPerBox: 10, unit: "each" }])).toBe(
+      "1 line · 1 box",
+    );
+  });
+  it('the unit "box" with no saved pack is unclear', () => {
+    const relabelled = { qty: 2, product: { unit: "Box", unitsPerBox: 10 } };
+    expect(formatInvoiceLineCounts([split, relabelled])).toBe("2 lines");
+  });
+  it("a quantity nothing counted empties the family rows", () => {
+    const loose = { qty: 2, unit: "each" };
+    const uncounted = { qty: 25, unitsPerBox: 12, unitLabel: "Case" };
+    expect(
+      summarizeByFamily([loose, loose, uncounted], () => ({ key: "f", name: "Acme" })),
+    ).toEqual([]);
   });
 });

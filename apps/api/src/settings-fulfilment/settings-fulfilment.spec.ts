@@ -216,6 +216,14 @@ describe("GET /settings/fulfilment", () => {
     expect(by.pickup_ship.selectable).toBe(true);
   });
 
+  it("the pilot list is read by the stored Workspace ID, not the one in an older token (W-2916)", async () => {
+    process.env.FULFILMENT_SELF_SERVE = "allowlist";
+    process.env.FULFILMENT_SELF_SERVE_TENANTS = "qa-acme-renamed";
+    const w = build({ fleet: true });
+    w.prisma.tenant.findUnique.mockResolvedValue({ slug: "qa-acme-renamed" });
+    expect((await w.controller.get(admin)).selfServe).toBe(true);
+  });
+
   it("an unavailable registry mode is never selectable", async () => {
     const mode = FEATURE_REGISTRY.find((f) => f.key === "fulfilment_model")!.config!.modes.ship;
     const was = mode.available;

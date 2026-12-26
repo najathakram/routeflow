@@ -81,6 +81,14 @@ export const HELD_LINE_SELECT = {
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
 } as const;
 
+/** The at-stop door's held read (narrower than `heldLinesOf`: no invoiced count). */
+export const doorLinesOf = (orderId: string) =>
+  ({
+    where: { orderId },
+    // W-2610: `subtotal` so the credit floor sees a money-only cut
+    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true, subtotal: true },
+  }) as const;
+
 /** The `findMany` args of that LOCKED read, for one order. */
 export const heldLinesOf = (orderId: string) =>
   ({ where: { orderId }, select: HELD_LINE_SELECT }) as const;

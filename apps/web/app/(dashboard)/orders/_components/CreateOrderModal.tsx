@@ -56,6 +56,8 @@ import { useTenantToday } from "@/lib/tenant-timezone";
 import { dateIfNotToday } from "@/lib/counter-order-date";
 import { CounterDateChip } from "./CounterDateChip";
 import { LineCountChip } from "./LineCountChip";
+import { PlaceTotals } from "@/components/ProductTotals";
+import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 import { ACTION_TOAST_MS, addedLineQty, showOrderCreatedToast } from "./order-created-toast";
 import {
   mergePieceIntoLine,
@@ -72,11 +74,7 @@ import {
   type SellLevel,
   mayCompleteAtCounter,
 } from "@routeflow/pricing";
-import {
-  applyTypedPrice,
-  lineNeedsReason,
-  reasonRequiredMessage,
-} from "@/lib/staff-price-override";
+import { applyTypedPrice } from "@/lib/staff-price-override";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MoneyInput, DecimalInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -220,11 +218,13 @@ interface LineItem extends DerivedBaseMarker {
   /** Empty string for unlisted (ad-hoc) lines — `isUnlisted` is the real flag. */
   productId: string;
   productName: string;
+  /** W-2719: for "Total by product" only, never sent; a parked or old draft line has none. */
+  product?: TotalsProduct;
   unit: string;
   listPrice: number; // standard pricePerUnit from product catalog
   specialPrice?: number; // permanent customer-specific price (from CustomerPrice)
   discountedPrice?: number; // one-time ad-hoc override (below list = discount, above = upsell)
-  overrideReason?: string; // #2696(c): required when the price moves off a special price
+  overrideReason?: string; // W-2854: optional, beside a staff price
   unitPrice: number; // effective price used for display totals
   priceType: "STANDARD" | "SPECIAL" | "DISCOUNTED" | "MANUAL";
   qty: number; // total pieces (authoritative)
@@ -1101,6 +1101,7 @@ export function CreateOrderModal({
       // customer knows which flavor / variety they ordered. Variants store
       // just the variant name in `product.name` (PR #44).
       productName: displayProductName(product),
+      product: totalsProduct(product),
       unit: product.unit ?? "each",
       listPrice: linePrice.layered ? (linePrice.listPrice ?? listPrice) : listPrice,
       specialPrice: customerLineSpecial(linePrice),
@@ -1607,7 +1608,7 @@ export function CreateOrderModal({
   const draftPayload = React.useMemo<DraftPayloadWithFulfillPath>(
     () => ({
       customer: selectedCustomer,
-      lineItems,
+      lineItems: lineItems.map(({ product: _countOnly, ...line }) => line), // W-2719: never sent
       orderDiscount,
       shippingFee: shippingFeeInput,
       requestedDeliveryDate,
@@ -2055,14 +2056,6 @@ export function CreateOrderModal({
       toast({ title: returnSave.blockedMessage(inlineReturn), variant: "error" });
       return;
     }
-    // #2696(c): never send what the server refuses — an off-special price needs its reason first.
-    const needsReason = lines.find(lineNeedsReason);
-    if (needsReason) {
-      setMergePrompt(null);
-      toast({ title: reasonRequiredMessage(needsReason.productName), variant: "error" });
-      setEditingLineId(needsReason.tempId);
-      return;
-    }
     const itemsForSubmit = (
       asDraft
         ? lines.filter((li) => (li.isUnlisted ? li.productName.trim() : li.productId) && li.qty > 0)
@@ -2484,7 +2477,6 @@ export function CreateOrderModal({
       onAckFloor={() => ackFloor(li.tempId)}
       onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       onClose={close}
-      reasonRequired={lineNeedsReason(li)}
       onSetOverrideReason={(reason) => setOverrideReason(li.tempId, reason)}
     />
   );
@@ -2500,6 +2492,8 @@ export function CreateOrderModal({
       // A just-created variant's `name` is the bare flavor — compose
       // "Parent - Flavor" so the line label matches picked products.
       name: displayProductName(product),
+      parentProductId: product.parentProductId,
+      parent: product.parent,
       sku: product.sku,
       unit: product.unit,
       pricePerUnit: product.pricePerUnit,
@@ -3127,6 +3121,12 @@ export function CreateOrderModal({
                 <p className="text-sm text-navy/70">Search for products above to add line items.</p>
               </div>
             )}
+            <PlaceTotals
+              place="orders"
+              as="h4"
+              // a line still waiting for its default unit holds one pack, not the taps
+              lines={lineItems.some(isPendingDefaultUnit) ? [] : lineItems}
+            />
           </section>
 
           {/* ── Regulated invoice-split preview (regulated-items-spec §4) ── */}

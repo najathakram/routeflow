@@ -7,8 +7,14 @@ import {
   roundMoney,
   sumSignedMoney,
 } from "@routeflow/pricing";
-import { endOfCalendarDay } from "../common/calendar-date";
+import {
+  collectedDayOf,
+  daysLateOn,
+  endOfCalendarDay,
+  tenantPeriod,
+} from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
+import { returnedCost } from "../common/returned-cost";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -609,6 +615,7 @@ export class AnalyticsService {
    * parameterless call).
    */
   async getDso(from?: string, to?: string) {
+    const zone = await tenantTimeZone(this.prisma);
     const paidInvoices = await this.prisma.forTenant().invoice.findMany({
       where: {
         status: "PAID",
@@ -622,8 +629,9 @@ export class AnalyticsService {
     const totalDays = paidInvoices.reduce((s, inv) => {
       const days =
         inv.paidAt && inv.issueDate
-          ? // W-1188: an invoice dated AFTER it was paid (a future-dated counter sale) counts 0 days, never a negative
-            Math.max(0, Math.floor((inv.paidAt.getTime() - inv.issueDate.getTime()) / 86400000))
+          ? // calendar days from the issue day to the business's collection day (W-3064). W-1188: an invoice dated AFTER
+            // it was paid (a future-dated counter sale) counts 0 days, never a negative
+            daysLateOn(collectedDayOf(inv.paidAt, zone), inv.issueDate)
           : 0;
       return s + days;
     }, 0);
@@ -693,16 +701,14 @@ export class AnalyticsService {
   }
 
   async getSalesByCategory(from?: string, to?: string) {
-    const { fromDate, toDate } = this.dateRange(from, to);
+    const zone = await tenantTimeZone(this.prisma);
+    const { days, instants } = tenantPeriod({ fromDay: from, toDay: to }, zone);
     const excludeTobacco = await this.tobaccoExclusionActive();
     const items = await this.prisma.forTenant().orderItem.findMany({
       where: {
         order: {
           // W-1188: an order counts on its business date, else the day it was entered
-          OR: [
-            { orderDate: { gte: fromDate, lte: toDate } },
-            { orderDate: null, createdAt: { gte: fromDate, lte: toDate } },
-          ],
+          OR: [{ orderDate: days }, { orderDate: null, createdAt: instants }],
           status: "DELIVERED",
         },
       },
@@ -756,12 +762,13 @@ export class AnalyticsService {
     // written-off in; the Bookkeeping P&L shape), so one page never shows two different revenues for the same dates.
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("Tenant context required");
+    const timeZone = await tenantTimeZone(this.prisma);
     const revenue = (
       await fetchAccrualNetSalesTotal(
         this.prisma.forTenant() as any,
         tenantId,
         { gte: fromDate, lte: toDate },
-        { timeZone: await tenantTimeZone(this.prisma), excludeTobacco },
+        { timeZone, excludeTobacco },
       )
     ).net;
     const cogsLines = invoices.flatMap((inv) =>
@@ -782,15 +789,23 @@ export class AnalyticsService {
       to: toDate,
       excludeTobacco,
     });
+    const returned = await returnedCost(this.prisma.forTenant(), {
+      from: fromDate,
+      to: toDate,
+      timeZone,
+      excludeTobacco,
+    });
     const cogs = sumSignedMoney([
       roundMoney(estimateCogs(cogsLines, costIndex, costFacts, { excludeTobacco })),
       trueUp,
+      -returned,
     ]);
     const grossProfit = roundMoney(revenue - cogs);
     return {
       revenue,
       cogs,
       landedCostTrueUp: trueUp,
+      returnedCost: returned,
       grossProfit,
       grossMarginPct: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
       period: { from: fromDate, to: toDate },

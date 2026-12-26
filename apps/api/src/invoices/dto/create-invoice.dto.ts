@@ -63,7 +63,7 @@ export class CreateInvoiceItemDto {
   /** Per-line note (buyer-visible; prints under the description on the PDF). */
   @IsOptional() @StripHtml() @IsString() @MaxLength(2000) notes?: string;
   /**
-   * H3b: why a staff price moves off this customer's tier price (required when it moves off a SPECIAL one).
+   * H3b: why a staff price moves off this customer's tier price (optional, W-2854).
    * Trimmed, then judged by `decideStaffOverride`; stored on the line with the acting user.
    */
   @IsOptional()
@@ -127,6 +127,10 @@ export interface RecordPaymentOpts extends KeyedWriterOpts<any> {
   by: PaymentRecorder;
   /** The split counter tender's leg group (uuidv5 of orderId:legIndex), written IN the payment's create. */
   paymentGroupId?: string;
+  /** W-2963: not the first row of one split tender, so it gets no Activity line of its own. */
+  laterPart?: boolean;
+  /** W-2963: ties a split's Activity lines when its rows must carry no `paymentGroupId` (a counter sale's). */
+  lineGroupId?: string;
 }
 
 /** What `recordStandalonePayment` returns, and hands its `opts.inTx` hook (SA-818). */

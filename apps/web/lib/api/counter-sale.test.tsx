@@ -224,7 +224,7 @@ describe("useCounterSaleGate: a disabled gate stays dark even with cached add-on
 
 describe("useCounterSaleGate: BO-07 till permission (an operator whose admin turned off ORDERS)", () => {
   const ALWAYS = { data: { capabilities: { fulfilment: { counter: "always" } } } };
-  const ALL = ["PRICING", "ORDERS", "FINANCE"];
+  const ALL = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   const perms = (groups: string[]) => ({
     data: { role: "OPERATOR", isAccountAdmin: false, groups, version: 1, mode: "shadow" },
   });
@@ -261,6 +261,23 @@ describe("useCounterSaleGate: BO-07 till permission (an operator whose admin tur
     expect(result.current).toHaveProperty("offerShipInstead");
     expect(result.current).toHaveProperty("failed");
     expect(result.current).toHaveProperty("retry");
+  });
+
+  it("F19: OPERATOR holding COUNTER, not ORDERS: mayUseTill true (W-2229)", async () => {
+    authUser = { role: "OPERATOR" };
+    get.mockResolvedValue(perms(["PRICING", "COUNTER", "FINANCE"]));
+    const { result } = render();
+    await waitFor(() => expect(permissionCalls()).toBe(1));
+    await waitFor(() => expect(result.current.showButton).toBe(true));
+    expect(result.current).toMatchObject({ mayUseTill: true });
+  });
+
+  it("F20: OPERATOR holding ORDERS, not COUNTER: mayUseTill false (W-2229)", async () => {
+    authUser = { role: "OPERATOR" };
+    get.mockResolvedValue(perms(["PRICING", "ORDERS", "FINANCE"]));
+    const { result } = render();
+    await waitFor(() => expect(result.current.mayUseTill).toBe(false));
+    expect(result.current).toMatchObject({ showButton: false, mayUseTill: false, loading: false });
   });
 
   it("OPERATOR with ORDERS held: unchanged, mayUseTill true", async () => {

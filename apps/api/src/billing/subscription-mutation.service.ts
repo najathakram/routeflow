@@ -8,6 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { fromCents, roundMoney, toCents } from "@routeflow/pricing";
@@ -48,9 +49,8 @@ import {
   writeManualInvoiceNotice,
 } from "./manual-invoice-notice";
 import { isPayingRow } from "./mrr.service";
-import { applyCouponStateTx, readCouponStateFromStripe } from "./coupon-state";
+import { readCouponStateFromStripe } from "./coupon-state";
 import { markNeedsReconcile } from "./needs-reconcile";
-import { NO_COUPON } from "./coupon-unbilled";
 import { b58GuardRefusal } from "./b58-guard";
 import {
   assertSubscribeNotAnnual,
@@ -82,6 +82,7 @@ import { assertTenantNotPaymentOverdue, type OverdueEntryPoint } from "./payment
 import { billingPauseMode, paymentReinstatable } from "./dunning-config";
 import { adminLockedRefusal } from "./admin-lock-refusal";
 import { transitionToActiveTx, type PauseExit } from "./transition-to-active";
+import { liveTrialEnd } from "./trial-first-charge";
 import { CUSTOM_FEE_UNCHANGED, priceOverrideOf, prorationAllowedFor } from "./price-override";
 import type { AddonBillingMode, PlanChangeAction } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -135,6 +136,13 @@ import { ScheduledPriceChangeService } from "./scheduled-price-change";
 import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./price-lock";
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { isLinkPending } from "./link-pending";
+import {
+  endStripeSubscriptionNow,
+  finishCardBillingEnd,
+  openCardBillingEndTx,
+  releaseStripeSubscriptionTx,
+  type CardBillingEnd,
+} from "./end-card-billing";
 import { expireOpenCheckoutSessions } from "./open-checkout-session";
 import {
   planGateRefusal,
@@ -186,6 +194,8 @@ export interface PlanChangePreview {
    *  stored key (BUSINESS) never matches a listed catalog key (SCALE). Null when there is
    *  nothing to change from. */
   fromPlanKey: string | null;
+  /** W-2917 P3: SUBSCRIBE with days left in the trial: the pick keeps the trial, and the card comes after it. */
+  keepsTrial?: boolean;
   /** Set for an edge case worth surfacing (e.g. a cycle switch, or a pending
    *  schedule KEEP_CURRENT would cancel), never a hard block. */
   warning?: string;
@@ -199,25 +209,6 @@ export interface PlanChangePreview {
   /** DOWNGRADE only (SA-786): the add-ons the target plan stops including - billed at the catalog price. */
   repricedAddons?: { sku: string; name: string; monthlyPrice: number }[];
 }
-
-/**
- * B408: the Stripe subscription statuses there is NOTHING LEFT TO CANCEL from. Reaching one of
- * these is the desired end state of a cancel, so `cancel()`'s READ_ONLY branch treats it as
- * success and drops the dead `stripeSubId` rather than throwing.
- *
- * - `canceled` — the subscription was cancelled. The end state itself.
- * - `incomplete_expired` — the FIRST invoice was never paid inside Stripe's window, so the
- *   subscription expired without ever activating. It can never be revived or charged, and
- *   `cancelSubscription` on it 400s exactly like `canceled`.
- *
- * Deliberately NOT terminal, because each can still be cancelled and a cancel there is a real
- * state change we must not swallow: `active`, `trialing`, `past_due`, `unpaid` (retries are
- * exhausted but the subscription lives and still bills on repair), `paused` (resumable), and
- * `incomplete` (the first payment can still succeed). Treating any of those as "nothing to do"
- * would drop the tenant's cancellation on the floor and keep Stripe invoicing — the opposite
- * defect, and a worse one.
- */
-const STRIPE_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["canceled", "incomplete_expired"]);
 
 const ADMIN_ONLY_ADDON_MESSAGE =
   "This add-on is enabled by RouteFlow for your workspace — contact support";
@@ -490,7 +481,7 @@ export class SubscriptionMutationService {
     const [tenant, sub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, readOnlyReason: true },
+        select: { status: true, readOnlyReason: true, trialEndsAt: true },
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -503,7 +494,8 @@ export class SubscriptionMutationService {
       externalPayment: sub?.externalPayment ?? false,
     };
     const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
-    return selfServePlanGate(tenant, facts, linkPending, op);
+    const trialLive = liveTrialEnd(tenant, new Date()) != null;
+    return selfServePlanGate({ ...tenant, trialLive }, facts, linkPending, op);
   }
 
   /** SA-733r M1: a tenant that owes an overdue invoice gets 409 PAYMENT_OVERDUE on every plan-mutation entry point. */
@@ -726,6 +718,7 @@ export class SubscriptionMutationService {
             slug: true,
             readOnlyReason: true,
             planVersionId: true,
+            trialEndsAt: true,
           },
         }),
         tx.tenantSubscription.findUnique({
@@ -780,6 +773,9 @@ export class SubscriptionMutationService {
       if (lockedRefusal) this.refuseB58(tenantId, lockedFromKey, input, lockedRefusal);
       // #2189 / SA-389 (3): one source — a trial converted concurrently is not converted again.
       const wasTrial = lockedTenant.status === "TRIAL";
+      // W-2917 P3: with days left, a pick changes the plan and nothing else: the trial and its end stay until a card or a
+      // recorded payment arrives. No period, no conversion, nothing booked, add-ons free as they are in any trial.
+      const keepsTrial = liveTrialEnd(lockedTenant, now) != null;
       // Same paying-set basis as before (isPayingRow — class/deletedAt gate it too), now read
       // from the LOCKED row instead of the pre-tx one.
       const lockedCouponFull = lockedSub?.couponFull ?? false;
@@ -798,7 +794,7 @@ export class SubscriptionMutationService {
       // was never counted (before = 0) and never will be after (after = 0), whatever its status.
       const oldPlanMonthly = wasPaying ? Number(lockedSub?.basePriceSnapshot ?? 0) : 0;
       const isPaying = isPayingRow(
-        { ...lockedTenant, status: "ACTIVE" },
+        { ...lockedTenant, status: keepsTrial ? lockedTenant.status : "ACTIVE" },
         input.planKey,
         lockedCouponFull,
       );
@@ -914,23 +910,20 @@ export class SubscriptionMutationService {
       // moves the plan/cycle, never the price. Both upsert branches write override ?? catalog.
       const override = priceOverrideOf(lockedSub);
       const newBase = override ?? def.monthlyPrice;
+      const period = keepsTrial ? {} : { cycle: input.cycle, periodStart: now, periodEnd };
       await tx.tenantSubscription.upsert({
         where: { tenantId },
         create: {
           tenantId,
           planKey: input.planKey,
           currentPlan: planKeyToEnum(input.planKey),
-          cycle: input.cycle,
-          periodStart: now,
-          periodEnd,
+          ...period,
           basePriceSnapshot: newBase,
         },
         update: {
           planKey: input.planKey,
           currentPlan: planKeyToEnum(input.planKey),
-          cycle: input.cycle,
-          periodStart: now,
-          periodEnd,
+          ...period,
           basePriceSnapshot: newBase,
           cancelAtPeriodEnd: false,
           downgradeToPlanKey: null,
@@ -940,7 +933,7 @@ export class SubscriptionMutationService {
       // SA-1547 round 3 (same shape as the checkout completion's stamp): the conversion is a CONDITIONAL write, so a
       // webhook that stamped first leaves this one matching no row, and only the winner emits TRIAL_CONVERTED.
       let converted = false;
-      if (wasTrial) {
+      if (wasTrial && !keepsTrial) {
         const stamped = await tx.tenantSubscription.updateMany({
           where: { tenantId, trialConvertedAt: null },
           data: { trialConvertedAt: now },
@@ -949,18 +942,17 @@ export class SubscriptionMutationService {
       }
       // The ONE path to ACTIVE (SA-733r2 N5): it nulls the stale "trial_cancelled"/"trial_expired" reason (RO-1 ships
       // it to the client) and clears the dunning clock + pause in this tx.
-      const toActive = await transitionToActiveTx(tx, tenantId, {
-        data: { plan: planKeyToEnum(input.planKey) },
-      });
-      exitBox.exit = toActive.exit;
+      const plan = planKeyToEnum(input.planKey);
+      if (keepsTrial) await tx.tenant.update({ where: { id: tenantId }, data: { plan } });
+      else exitBox.exit = (await transitionToActiveTx(tx, tenantId, { data: { plan } })).exit;
       // SA-815a (G1c-1): both pins through the ONE writer, once the subscription row exists.
       await pinPlanVersionTx(tx, tenantId, version.id, {
         kind: "TENANT_USER",
         id: actorId ?? null,
         source: "subscribe",
       });
+      const pickedPrice = (code: string) => (keepsTrial ? 0 : skuByCode.get(code)!.monthlyPrice);
       for (const [code, qty] of desiredNow) {
-        const meta = skuByCode.get(code)!;
         // #2188 / SA-385: re-activate the tenant's row for this SKU IN PLACE — including one
         // the admin path keyed on a legacy addonKey, active or not — else create it.
         const row = await findAddonRow(tx, tenantId, code);
@@ -973,14 +965,14 @@ export class SubscriptionMutationService {
             sku: code,
             quantity: qty,
             active: true,
-            priceSnapshot: meta.monthlyPrice,
+            priceSnapshot: pickedPrice(code),
             isComp: false,
           },
           update: {
             sku: code,
             quantity: qty,
             active: true,
-            priceSnapshot: meta.monthlyPrice,
+            priceSnapshot: pickedPrice(code),
             // SA-693: self-serve is billable; an INACTIVE comp row re-activated here stops being one.
             isComp: false,
           },
@@ -1022,7 +1014,6 @@ export class SubscriptionMutationService {
       // tenant's add-on never booked anything to begin with, so the crossing books its FULL
       // current contribution instead of the (unbooked) prior→new delta.
       for (const [code, qty] of desiredNow) {
-        const meta = skuByCode.get(code)!;
         const prior = priorByCode.get(code);
         const before =
           wasPaying && prior
@@ -1032,7 +1023,7 @@ export class SubscriptionMutationService {
           tenantId,
           sku: code,
           before,
-          after: { priceSnapshot: meta.monthlyPrice, quantity: qty },
+          after: { priceSnapshot: pickedPrice(code), quantity: qty },
           actorId,
           payload: { quantity: qty },
         });
@@ -1106,7 +1097,7 @@ export class SubscriptionMutationService {
             priceSnapshot: adjustedPrice.get(row.id) ?? row.priceSnapshot,
             quantity: row.quantity,
           })),
-          wasPaying,
+          wasPaying || keepsTrial, // a trial that goes on crosses nothing: the card's completion books them
           actorId,
         );
       }
@@ -1150,7 +1141,7 @@ export class SubscriptionMutationService {
     const [tenant, priorSub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, plan: true, planVersionId: true },
+        select: { status: true, plan: true, planVersionId: true, trialEndsAt: true },
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -1197,6 +1188,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: null,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ...(liveTrialEnd(tenant, new Date()) && { keepsTrial: true }),
       };
     }
 
@@ -1837,7 +1829,11 @@ export class SubscriptionMutationService {
     await this.assertNotOverdue(tenantId, "downgrade");
     return underTenantPriceLock(
       tenantId,
-      () => this.downgradeLocked(tenantId, targetPlanKey, retainedUserIds, actorId),
+      // W-3024: in the last hour before its date the hourly job may not come: a move due now goes on the card now
+      () =>
+        this.downgradeLocked(tenantId, targetPlanKey, retainedUserIds, actorId).finally(() =>
+          this.scheduledPrice?.applyDueLocked(tenantId),
+        ),
       { waitMs: TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, busyMessage: UPGRADE_BUSY },
     );
   }
@@ -1896,6 +1892,9 @@ export class SubscriptionMutationService {
     }
 
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
+    // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
+    if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)
+      await this.scheduledPrice?.restoreBeforeRescheduleLocked(tenantId, sub.downgradeToPlanKey);
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
       await tx.tenantSubscription.update({
@@ -2037,9 +2036,17 @@ export class SubscriptionMutationService {
           },
           this.logger,
         );
+        // W-2917: the lock waits, the card does not: they asked to stop, so nothing may be charged meanwhile.
+        const end = await this.prisma.$transaction(async (tx) => {
+          await lockTenantForLedger(tx, tenantId);
+          return this.openTrialCardEndTx(tx, tenantId, actorId);
+        });
+        await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, end);
         return { cancelled: "trial_recorded" as const };
       }
+      const cardBox: { end: CardBillingEnd | null } = { end: null };
       const result = await this.prisma.$transaction(async (tx) => {
+        await lockTenantForLedger(tx, tenantId); // #2551: Tenant before the subscription
         // Compare-and-swap: only end the trial if it is STILL TRIAL — a concurrent
         // cancel/webhook can race this call between the read above and here.
         const { count } = await tx.tenant.updateMany({
@@ -2062,7 +2069,7 @@ export class SubscriptionMutationService {
             "Tenant status changed while ending the trial; refresh and try again.",
           );
         }
-        // Deliberately leaves any TenantSubscription row untouched: the
+        // Leaves the TenantSubscription row's schedule untouched on purpose: the
         // scheduled-cancellation sweep filters tenant.status ACTIVE, so an armed
         // cancelAtPeriodEnd could never fire for this READ_ONLY tenant — but it WOULD
         // survive a later Stripe reactivation (onCheckoutCompleted clears only the
@@ -2074,6 +2081,8 @@ export class SubscriptionMutationService {
           { at: now.toISOString() },
           { actorId, tx },
         );
+        // W-2917: a bank payment under way, or an open pay page, must not charge a trial that just ended.
+        cardBox.end = await this.openTrialCardEndTx(tx, tenantId, actorId);
         return { cancelled: "trial" as const };
       });
       // Invalidate only on the "trial" outcome — invalidating on already_read_only is
@@ -2082,6 +2091,7 @@ export class SubscriptionMutationService {
         this.entitlements.invalidate(tenantId);
         this.tenantStatus.invalidate(tenantId);
       }
+      await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
       return result;
     }
 
@@ -2104,9 +2114,9 @@ export class SubscriptionMutationService {
       await this.propagateCancelToStripe(tenantId, sub.stripeSubId);
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
-      await tx.tenantSubscription.update({
+      const row = await tx.tenantSubscription.update({
         where: { tenantId },
         // A cancellation SUPERSEDES any scheduled downgrade — leaving one armed would let
         // applyScheduledDowngrades re-price the row (rewriting basePriceSnapshot) before
@@ -2125,18 +2135,39 @@ export class SubscriptionMutationService {
         { effectiveAt: sub.periodEnd },
         { actorId, tx },
       );
+      return row;
     });
     // Only an ACTIVE account's first cancel is a plan change: a trial's cancel (above) and a read-only no-op never reach
     // here, and a repeat finds it already armed.
     if (tenant?.status === "ACTIVE" && !sub.cancelAtPeriodEnd) {
       await this.alertNoCard(tenantId, "cancel");
     }
-    // R1 Option B: the cancellation just cleared a scheduled downgrade whose LOWER price may already have been
-    // pushed for the renewal - put Stripe back on the current plan's price (best effort, alerted on failure).
-    if (sub.stripeSubId && sub.downgradeToPlanKey) {
+    await this.afterMoveDropped(tenantId, sub, saved);
+    return this.subscription.getSubscription(tenantId);
+  }
+
+  /**
+   * A cancel or an undo just cleared a scheduled downgrade. R1 option B: its LOWER price may already have been pushed
+   * for the renewal (invoice.upcoming / the 48 h sweep), so put Stripe back on the current plan's price (best effort,
+   * alerted on failure). W-3024: an open payment page may carry that price too: close it (best effort: it is saved).
+   */
+  private async afterMoveDropped(
+    tenantId: string,
+    sub: { downgradeToPlanKey: string | null },
+    saved: { stripeSubId: string | null },
+  ) {
+    if (!sub.downgradeToPlanKey) return;
+    // the saved row, not the one read before it: a finishing payment may have stored a card since
+    if (saved.stripeSubId) {
       await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
     }
-    return this.subscription.getSubscription(tenantId);
+    try {
+      await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
+    } catch (e) {
+      this.logger.warn(
+        `Tenant ${tenantId}: an open payment page could not be closed (${(e as Error).message})`,
+      );
+    }
   }
 
   /**
@@ -2214,9 +2245,9 @@ export class SubscriptionMutationService {
       }
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
-      await tx.tenantSubscription.update({
+      const row = await tx.tenantSubscription.update({
         where: { tenantId },
         data: {
           cancelAtPeriodEnd: false,
@@ -2226,14 +2257,11 @@ export class SubscriptionMutationService {
         },
       });
       await this.events.emit(tenantId, BILLING_EVENTS.SUBSCRIPTION_RESUMED, {}, { actorId, tx });
+      return row;
     });
     // Only undoing something armed is a change: an undo with nothing armed sends nothing.
     if (sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) await this.alertNoCard(tenantId, "resume");
-    // R1 option B: the downgrade this clears may already have had its LOWER price pushed for the renewal
-    // (invoice.upcoming / the 48 h sweep) - put Stripe back on the plan the tenant is keeping.
-    if (sub.stripeSubId && sub.downgradeToPlanKey) {
-      await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
-    }
+    await this.afterMoveDropped(tenantId, sub, saved);
     return this.subscription.getSubscription(tenantId);
   }
 
@@ -2284,38 +2312,16 @@ export class SubscriptionMutationService {
     tenantId: string,
     stripeSubId: string,
   ): Promise<void> {
-    try {
-      await this.stripe.cancelSubscription(stripeSubId);
-    } catch (err) {
-      if (isStripeResourceMissing(err)) {
-        // The Stripe subscription is already gone — nothing left to cancel. Proceed with the
-        // local short-circuit.
-        this.logger.warn(
-          `STRIPE-CANCEL-2: cancel() found Stripe subscription already gone for tenant ${tenantId} (stripeSubId ${stripeSubId}) — proceeding with the READ_ONLY short-circuit`,
-        );
-      } else if (await this.stripeSubIsTerminal(stripeSubId)) {
-        // B408: cancelling a subscription that is ALREADY in a terminal state is not
-        // `resource_missing` — the object still exists, so Stripe returns a 400
-        // invalid_request_error ("a subscription with status `canceled` may not be updated").
-        // Falling to the generic branch threw 503 on every retry while the local pointer was
-        // never cleared, so the tenant could never get out. A terminal state IS the desired end
-        // state. See STRIPE_TERMINAL_STATUSES for which statuses qualify and, just as
-        // importantly, which do not.
-        this.logger.warn(
-          `STRIPE-CANCEL-2/B408: cancel() found Stripe subscription already in a terminal state for tenant ${tenantId} (stripeSubId ${stripeSubId}) — proceeding with the READ_ONLY short-circuit`,
-        );
-      } else {
-        // Never log the raw error (may carry Stripe request/auth details) — tenantId +
-        // stripeSubId only.
-        this.logger.error(
-          `STRIPE-CANCEL-2: cancel() failed to cancel the Stripe subscription immediately for tenant ${tenantId} (stripeSubId ${stripeSubId})`,
-        );
-        // Same UNCERTAIN-provider-outcome wording as propagateCancelToStripe()'s 503. Nothing
-        // has been written locally at this point, and nothing below runs.
-        throw new ServiceUnavailableException(
-          "The payment provider did not confirm the change — it may still apply. Check your subscription in a moment before retrying, or contact support.",
-        );
-      }
+    if (!(await endStripeSubscriptionNow(this.stripe, stripeSubId))) {
+      // Never log the raw error (may carry Stripe request/auth details) — tenantId + stripeSubId only.
+      this.logger.error(
+        `STRIPE-CANCEL-2: cancel() failed to cancel the Stripe subscription immediately for tenant ${tenantId} (stripeSubId ${stripeSubId})`,
+      );
+      // Same UNCERTAIN-provider-outcome wording as propagateCancelToStripe()'s 503. Nothing
+      // has been written locally at this point, and nothing below runs.
+      throw new ServiceUnavailableException(
+        "The payment provider did not confirm the change — it may still apply. Check your subscription in a moment before retrying, or contact support.",
+      );
     }
 
     // FINDING-2: the pointer is dead once the subscription is confirmed cancelled or gone.
@@ -2328,40 +2334,22 @@ export class SubscriptionMutationService {
     // never leave a released pointer that still carries the old subscription's coupon columns.
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId);
-      const released = await tx.tenantSubscription.updateMany({
-        where: { tenantId, stripeSubId },
-        data: { stripeSubId: null },
-      });
-      // SA-736r M5: `couponFull` never outlives its Stripe subscription; a READ_ONLY tenant is not paying,
-      // so the reset books 0.
-      if (released.count > 0) {
-        await applyCouponStateTx(tx, this.events, tenantId, NO_COUPON, {
-          reason: "stripe_sub_released",
-          tenantLockHeld: true,
-        });
-      }
+      // A READ_ONLY tenant is not paying, so the coupon reset inside books 0.
+      await releaseStripeSubscriptionTx(tx, this.events, tenantId, stripeSubId);
     });
   }
 
-  /**
-   * B408: is this subscription in a TERMINAL Stripe state — one there is nothing left to cancel
-   * from? Re-reads the subscription rather than matching error text (Stripe exposes no dedicated
-   * code, and a message match is the brittle discriminator B218 already had to replace once). A
-   * 404 on the re-read means it is gone entirely, which is equally "nothing left to cancel"; any
-   * other failure is inconclusive and returns false so the caller still surfaces the 503.
-   *
-   * This used to test `status === "canceled"` alone, which is how B408 happened: the fix was
-   * written against the ONE status the repro produced, so every OTHER terminal status still fell
-   * to the generic branch and threw 503 forever with `stripeSubId` intact — the exact permanent
-   * lockout that fix existed to remove. The membership test is now the SET.
-   */
-  private async stripeSubIsTerminal(stripeSubId: string): Promise<boolean> {
-    try {
-      const sub = await this.stripe.getSubscription(stripeSubId);
-      return typeof sub?.status === "string" && STRIPE_TERMINAL_STATUSES.has(sub.status);
-    } catch (err) {
-      return isStripeResourceMissing(err);
-    }
+  /** W-2917: what an ended trial still has at Stripe (the stored subscription, open pay pages). */
+  private openTrialCardEndTx(tx: Prisma.TransactionClient, tenantId: string, actorId?: string) {
+    return openCardBillingEndTx(
+      tx,
+      { stripe: this.stripe, events: this.events },
+      {
+        tenantId,
+        door: "trial_cancelled",
+        actor: { kind: "TENANT_USER", id: actorId ?? null, source: "lock.cancel_clear_item" },
+      },
+    );
   }
 
   /**
@@ -2692,6 +2680,8 @@ export class SubscriptionMutationService {
     );
     const billableRows = await this.prisma.tenantAddon.findMany({
       where: billableAddonWhere({ tenantId }),
+      // oldest first: which row gets the item, and which the notice, must not depend on storage order
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
     const active = billableRows.filter((r) => r.active);
     const unbilledOnThisSub = (r: { stripeItemId?: string | null }) =>

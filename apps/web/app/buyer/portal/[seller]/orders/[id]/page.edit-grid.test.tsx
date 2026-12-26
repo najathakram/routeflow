@@ -249,19 +249,6 @@ describe("REG-B1395 greens: rows that are NOT a whole-box line keep stepping the
     ]);
   });
 
-  it("a repacked row (stored 12, live 6) at 36, plus: 37 pieces", async () => {
-    open([
-      boxLine({
-        product: { id: "p-1", name: "Sample Cola 12oz", unit: "each", unitsPerBox: 6 },
-      }),
-    ]);
-    const c = controls();
-    expect(c.box.value).toBe("36");
-    fireEvent.click(c.plus);
-    expect(c.box.value).toBe("37");
-    expect(await saved()).toEqual([{ productId: "p-1", qty: 37, orderItemId: "li-1" }]);
-  });
-
   it("a loose-piece row (3 boxes and 2 pieces = 38) plus: 39 pieces", async () => {
     open([boxLine({ qty: 38, boxes: 3, pieces: 2, subtotal: 57 })]);
     const c = controls();
@@ -280,6 +267,59 @@ describe("REG-B1395 greens: rows that are NOT a whole-box line keep stepping the
 
   it("an untouched box line saves its own pieces unchanged", async () => {
     open([boxLine()]);
+    expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
+  });
+});
+
+describe("W-3100: a box line shows, steps and prices in the pack it was sold in after the product's pack changed", () => {
+  const repacked = (unitsPerBox: number | null, over: Record<string, unknown> = {}) =>
+    boxLine({
+      product: { id: "p-1", name: "Sample Cola 12oz", unit: "each", unitsPerBox },
+      ...over,
+    });
+
+  // before: 36 pieces, at $648.00 / $108.00 / $27.00
+  it.each([null, 6, 24])("sold 12 to the box, now %s: 3 boxes at $54.00", async (pack) => {
+    open([repacked(pack)]);
+    const c = controls();
+    expect(c.box.value).toBe("3");
+    expect(subtotal(c.row)).toBe("$54.00");
+    fireEvent.click(c.plus);
+    expect(subtotal(c.row)).toBe("$72.00");
+    expect(await saved()).toEqual([{ productId: "p-1", qty: 48, orderItemId: "li-1" }]);
+  });
+
+  it("a line without its own pack on file reads it from its split", () => {
+    open([repacked(null, { unitsPerBox: null })]);
+    expect(controls().box.value).toBe("3");
+    expect(subtotal(controls().row)).toBe("$54.00");
+  });
+
+  it("loose pieces only: 6 of a box of 12 are $9.00", () => {
+    open([repacked(null, { qty: 6, boxes: 0, pieces: 6, subtotal: 9 })]);
+    expect(controls().box.value).toBe("6");
+    expect(subtotal(controls().row)).toBe("$9.00");
+  });
+});
+
+describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
+  const loose = () =>
+    boxLine({
+      id: "li-2",
+      productId: "p-2",
+      qty: 8,
+      boxes: 0,
+      pieces: 8,
+      subtotal: 12,
+      product: { id: "p-2", name: "Sample Tea", unit: "each", unitsPerBox: 12 },
+    });
+
+  it("the box floors at 1; the line's Remove button takes it off", async () => {
+    open([boxLine(), loose()]);
+    const c = controls(1);
+    fireEvent.change(c.box, { target: { value: "0" } });
+    expect(c.box.value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sample Tea" }));
     expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
   });
 });

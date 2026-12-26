@@ -8,6 +8,7 @@
 - `apps/api/src/common/after-commit.ts`: `type Deferred`, `AfterCommit{push(fn), defer(target), reset(), flush()}`, `withAfterCommit(prisma, body, options?)`, `gatewayFor(tx, after, gateway, site)`
 - `apps/api/src/common/ai-key-failure.ts`: `AI_BUSINESS_KEY_REFUSED_MESSAGE`, `AI_NOT_AVAILABLE_MESSAGE`, `aiKeyRefusedException(source)`, `aiNotAvailableException()`
 - `apps/api/src/common/ambient-tenant.ts`: `assertAmbientTenant(prisma, tenantId, caller)`
+- `apps/api/src/common/any-case.ts`: `equalsAnyCase(typed)`, `emailIs`
 - `apps/api/src/common/api-error-codes.ts`: `API_ERROR_CODES`, `PLAN_GATE_FLAG_KEYS`, `IDEMPOTENCY_KEY_CONFLICT`
 - `apps/api/src/common/assert-refs-in-tenant.ts`: `interface TenantRefs`, `assertRefsInTenant(prisma, refs)`
 - `apps/api/src/common/barcode-bcid.ts`: `type BwipBcid`, `hasValidGs1CheckDigit(code)`, `bcidFor(symbology, code)`
@@ -24,6 +25,7 @@
 - `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`, `type CostReadTreatment`, `COST_READ_KEY`, `CostRead(treatment)`, `redactPoCharge(charge, costVisible)`, `redactPurchaseOrder(po, costVisible)`, `redactPurchaseOrderPage(page, costVisible)`, `redactMovement(m, costVisible)`, `redactMovementsPage(page, costVisible)`, `redactProductCost(product, costVisible)`, `redactOrderCost(order)`, `redactCustomerPrices(rows)`, `redactOrderSuggestions(body)`, `COST_NEEDED_FOR_ITEMS`, `costNeededForItems()`, `costNeededForDocument()`, `costNeededForReport()`, `redactTobaccoInventory`, `redactTobaccoPurchases`, `redactTobaccoMonthly`, `redactTobaccoOverview(o)`, `redactTobaccoReports(reports)`
 - `apps/api/src/common/cost-read-viewer.ts`: `costVisibleFor(prisma, user)`, `mayHoldAnyOf(prisma, user, groups)`
 - `apps/api/src/common/cost-read.interceptor.ts`: `CostReadInterceptor{intercept(context, next)}`
+- `apps/api/src/common/create-replay.ts`: `createReplay(o)`
 - `apps/api/src/common/credit-words.ts`: `CREDIT_WORDS_API`
 - `apps/api/src/common/cron-lock.ts`: `CRON_LOCK_FAMILY`, `type LeaderCronOptions`, `LeaderCron(cronTime, name, options)`
 - `apps/api/src/common/csv.ts`: `CSV_BOM`, `FORMULA_LEAD`, `PLAIN_DECIMAL`, `interface CsvCellOptions`, `csvCell(value, options)`, `csvRow(cells)`
@@ -68,7 +70,7 @@
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
 - `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`, `prismaFkConstraint(e)`
-- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds)`
+- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds, opts)`
 - `apps/api/src/common/redacted-route.ts`: `GLOBAL_PREFIX`, `REDACTED_SEGMENT`, `interface RouteRequestLike`, `matchedTemplateParts(req)`, `rawPath(req)`, `redactPath(path)`, `redactedRoute(req)`, `pathForTag(req)`
 - `apps/api/src/common/redis-throttler.storage.ts`: `RedisThrottlerStorage{onModuleDestroy(), increment(key, ttl, limit, blockDuration, throttlerName)}`
 - `apps/api/src/common/refund-net-terms.ts`: `CREDIT_NOTE_RETURN_FILTER`, `SPLIT_TAX_SUM`, `interface SplitTax`, `splitTax(r)`, `refundNet(r)`, `externalSplitWhere(base)`, `noteReturnWhere(base)`, `interface SplitTaxAggregateDb`, `interface SplitTaxGroupByDb`, `sumSplitTax(db, where)`, `groupSplitTax(db, where)`
@@ -76,6 +78,7 @@
 - `apps/api/src/common/require-tenant-context.ts`: `requireTenantContext(prisma)`
 - `apps/api/src/common/restriction-override-columns.ts`: `OVERRIDE_STAMP_COLUMNS`, `type OverrideStampColumn`, `interface OverrideStamp`, `OVERRIDE_STAMP_SELECT`, `CLEARED_OVERRIDE_STAMP`, `hasOverrideStamp(line)`, `carryOverrideStamp(src)`, `withoutOverrideStamp(row)`
 - `apps/api/src/common/restriction-override-names.ts`: `stampOverrideNames(db, lines, viewer?)`
+- `apps/api/src/common/returned-cost.ts`: `returnedCost(db, {…})`
 - `apps/api/src/common/safe-text-cell.ts`: `TEXT_CELL_FORMULA_LEAD_CODE`, `isFormulaLedText(value)`, `TEXT_CELL_FIELD_LABELS`, `formulaLeadMessage(field)`, `firstFormulaLedField(next, stored?)`, `assertSafeTextCell(next, stored?)`
 - `apps/api/src/common/secret-at-rest.ts`: `ENCRYPTED_FORMAT`, `interface SecretCipher`, `encryptIfSecret(secrets, cipher, key, value)`, `decryptIfSecret(secrets, cipher, key, value, onFailure?)`, `secretPreview(secret)`
 - `apps/api/src/common/seller-display-name.ts`: `sellerDisplayName(config, tenant, fallback)`
@@ -98,7 +101,7 @@
 - `apps/api/src/common/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/api/src/common/tobacco-category.ts`: `TOBACCO_CATEGORY_NAME`, `isTobaccoCategoryName(name)`
 - `apps/api/src/common/transforms/safe-text-cell.transform.ts`: `SafeTextCell()`
-- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`
+- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`, `stripHtml(value)`
 - `apps/api/src/common/transforms/trim.transform.ts`: `Trim()`
 - `apps/api/src/common/trip-grouping.ts`: `interface TripGroupableOrder`, `interface TripStopGroup`, `interface TripSkippedOrder`, `interface TripGroupingResult`, `groupOrdersForTrip(orders)`
 - `apps/api/src/common/tx-retry.ts`: `TX_CONFLICT_MAX_ATTEMPTS`, `TX_CONFLICT_BACKOFF_MS`, `LONG_BUDGET_MS`, `txConflictState(err)`, `stockTxRetryState(err)`, `retryOnTxConflict(label, run, retryable)`, `retryCreditTx(label, run)`, `retryRouteTx(label, run)`, `retryStockTx(label, run, opts?)`
@@ -113,4 +116,5 @@
 - `apps/api/src/common/uuidv5.ts`: `uuidv5(name, namespace)`
 - `apps/api/src/common/validators/optional-not-null.ts`: `IsOptionalNotNull(validationOptions?)`
 - `apps/api/src/common/webhook-ledger-claim.ts`: `WEBHOOK_CLAIM_LEASE_MS`, `type WebhookLedgerTable`, `type WebhookClaim`, `DB_NOW_UTC`, `isCompletedOutcome(outcome)`, `insertLedgerRow(db, table, row)`, `claimRedelivery(db, table, eventId)`
+- `apps/api/src/common/workspace-id.ts`: `WORKSPACE_ID_SHAPE`, `SIGNUP_RESERVED_IDS`, `BACKOFFICE_RESERVED_IDS`, `ALL_RESERVED_IDS`
 - `apps/api/src/common/zip-state.ts`: `ZIP3_STATE_SUGGESTIONS`, `suggestStateFromZip(zip)`

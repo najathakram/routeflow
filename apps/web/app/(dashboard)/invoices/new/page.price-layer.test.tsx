@@ -29,7 +29,10 @@ jest.mock("@/lib/api/customers", () => ({
 // barcode-scan mock — apiClient.get is called for both.
 let mockBarcodeProduct: Record<string, unknown> | undefined;
 let flagOn = true;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => flagOn }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => flagOn,
+  usePricesV2Pending: () => false,
+}));
 let layerResponder: () => Promise<unknown> = () => Promise.resolve({ data: {} });
 const mockProductsGet = jest.fn((url: string) => {
   if (url === "/customers/cust-1/price-layer") return layerResponder();
@@ -156,7 +159,9 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await waitFor(() => expect(unitPriceValue()).toBe(7));
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ productId: "prod-1", unitPrice: 7 });
@@ -186,7 +191,9 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await waitFor(() => expect(unitPriceValue()).toBe(12));
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ unitPrice: 12 });

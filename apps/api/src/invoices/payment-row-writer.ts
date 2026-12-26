@@ -2,6 +2,7 @@ import { PaymentRecordedVia as PaymentRecordedViaEnum } from "@prisma/client";
 import type { PaymentRecordedVia } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
 import type { AuditTx } from "../audit/audit-event";
+import { bestEffortLine } from "../audit/best-effort-line";
 import type { AuditActor } from "../audit/request-actor";
 import { auditPaymentEdit, auditPaymentEvent, paymentAuditActor } from "./payment-audit";
 
@@ -114,24 +115,60 @@ export function recorderActor(by: PaymentRecorder): AuditActor {
   };
 }
 
+/** Applied credit memos and customer credit have their own lines; an import would flood Activity. */
+const NO_RECORDED_LINE: ReadonlySet<unknown> = new Set(["CREDIT_NOTE", "ADVANCE"]);
+
+/** The "Payment recorded" line. A later part of a split stays out of Activity (the reader totals on the first). */
+function recordedLine(
+  tx: any,
+  row: any,
+  by: PaymentRecorder,
+  part: boolean,
+  groupId?: string,
+): Promise<void> {
+  return bestEffortLine(tx, `payment ${row.id}`, () =>
+    auditPaymentEvent(tx as AuditTx, {
+      tenantId: row.tenantId,
+      kind: part ? "recorded-part" : "recorded",
+      paymentId: row.id,
+      invoiceId: row.invoiceId,
+      groupId,
+      actor: recorderActor(by),
+      before: {},
+      after: row,
+    }),
+  );
+}
+
 /**
- * Creates the row, stamped. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
+ * Creates the row, stamped, with its "Payment recorded" line. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
  * audit row in the same transaction, so the platform admin is findable without a column.
+ * `laterPart`: the caller is splitting one payment and this is not its first row. A row not told so is its own payment.
  */
-export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecorder): Promise<any> {
+export async function createPaymentRowInTx(
+  tx: any,
+  data: any,
+  by: PaymentRecorder,
+  laterPart = false,
+  lineGroupId?: string,
+): Promise<any> {
   assertRecorder(by);
   const row = await tx.invoicePayment.create({ data: { ...data, ...recorderData(by) } });
+  const groupId = row.paymentGroupId ?? lineGroupId;
+  const part = laterPart && !!groupId; // with no group there is no total to join
   if (by.impersonatedBy) {
     await auditPaymentEvent(tx as AuditTx, {
       tenantId: row.tenantId ?? data.tenantId,
-      kind: "recorded-by-support",
+      kind: part ? "recorded-by-support-part" : "recorded-by-support",
       paymentId: row.id,
       invoiceId: row.invoiceId,
-      groupId: row.paymentGroupId,
+      groupId,
       actor: recorderActor(by),
       before: {},
       after: row,
     });
+  } else if (by.via !== "IMPORT" && !NO_RECORDED_LINE.has(data.method)) {
+    await recordedLine(tx, row, by, part, groupId);
   }
   return row;
 }
@@ -170,6 +207,7 @@ export function editPaymentRowInTx(
 /**
  * W-1900: the order cut's door: lowers ONE PAID row's amount to `newAmount` (at least 0.01, below the stored amount) and
  * writes nothing else. A status key, a non-PAID row or a raise is a programming error (a plain Error, as `assertRecorder`).
+ * W-2588: `wholePayment` (a take-back void, or a cut that needs all of it) lowers the row to exactly 0.00 instead; nothing else changes.
  */
 export function lowerPaymentAmountInTx(
   tx: any,
@@ -177,9 +215,11 @@ export function lowerPaymentAmountInTx(
   actor: AuditActor,
   stored: StoredRow & { amount: unknown },
   newAmount: number,
+  opts: { wholePayment?: boolean } = {},
 ): Promise<void> {
   const next = roundMoney(newAmount);
-  if (stored.status !== "PAID" || !(next >= 0.01) || !(next < roundMoney(Number(stored.amount))))
+  const floorOk = opts.wholePayment ? next === 0 : next >= 0.01;
+  if (stored.status !== "PAID" || !floorOk || !(next < roundMoney(Number(stored.amount))))
     throw new Error(
       `PAYMENT_LOWER_REFUSED: only a PAID row's amount goes down, to 0.01 or more (got status=${String(stored.status)}, ${String(stored.amount)} to ${String(newAmount)})`,
     );

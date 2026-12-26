@@ -74,6 +74,7 @@ export function invoiceCreateReplay(
     if (hit.fingerprint !== fingerprint) {
       throw new ConflictException({
         code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
+        savedInvoiceId: hit.invoiceId, // never `invoiceId`: the clients read that as "this request was saved"
         message: "That Idempotency-Key was already used for a different invoice.",
       });
     }
@@ -113,9 +114,12 @@ export function invoiceCreateReplay(
       sendInvoice: (id: string) => Promise<R>,
     ): Promise<R> | T {
       const go = send && (!replayed || (committedReplay && invoice.status === "DRAFT"));
-      return go
+      const out = go
         ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id))
         : invoice;
+      // W-2754: the client says "already saved" instead of claiming a new invoice.
+      if (!replayed) return out;
+      return Promise.resolve(out as R).then((answer) => ({ ...answer, replayed: true }));
     },
 
     /** The create transaction: lock, re-check, `write`, save. Returns the new invoice or the twin's. */

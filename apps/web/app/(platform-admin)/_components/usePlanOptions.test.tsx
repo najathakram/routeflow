@@ -65,6 +65,7 @@ describe("usePlanOptions", () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current).toEqual({
       planKeys: ["STARTER", "GROWTH"],
+      monthlyPrices: { STARTER: "0", GROWTH: "0" },
       loading: false,
       unavailable: false,
     });

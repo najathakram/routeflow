@@ -3,6 +3,15 @@ import { InvoiceStatus, Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { formatMoney } from "../messaging/messaging.helpers";
 import { isBlockingPayment, roundMoney } from "@routeflow/pricing";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+
+export type SendOpts = {
+  allowPreDelivery?: boolean;
+  suppressNotify?: boolean;
+  principal?: JwtPayload | null;
+  /** W-2706: the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE. */
+  expectedRevision?: number;
+};
 
 /**
  * #2255 / SA-404: the send and void decisions as pure guards. Each Serializable send/void tx is

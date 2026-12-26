@@ -54,6 +54,7 @@ import {
   stampConvertedLinePrices,
 } from "./estimate-convert-lines";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
+import { calendarDayRange, localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { NumberingService } from "../import/numbering.service";
 import {
@@ -439,15 +440,12 @@ export class EstimatesService {
         if (overridePrice != null) {
           // The staff-override rule every sale path uses (@routeflow/pricing), judged against the CUSTOMER's price:
           // within half a cent of it is that price (no override); below list is DISCOUNTED, at or above list MANUAL.
-          // SA-1182: a quote asks no override reason; the reason is judged at convert, where the price binds.
           const d = decideStaffOverride({
             overridePrice,
             baselinePrice: tierPrice,
             listPrice,
             isSpecialTier: specialPrice,
-            hasReason: true,
           });
-          if ("refused" in d) throw new BadRequestException("A reason is required for this price");
           const overridden = d.priceType === "DISCOUNTED" || d.priceType === "MANUAL";
           // SA-1034 rule 5: a typed price off the customer's price is a staff price override (a held one re-sent is not).
           if (overridden && !unchanged(i)) assertPriceEditAllowed(priceEditAllowed);
@@ -530,10 +528,17 @@ export class EstimatesService {
     const where: any = {};
     if (customerId) where.customerId = customerId;
     if (status) where.status = status;
+    // W-3064: by the date the list shows: the estimate's own, else the business's day it was made
     if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom);
-      if (dateTo) where.createdAt.lte = new Date(dateTo + "T23:59:59.999Z");
+      const made = localInstantRange(dateFrom, dateTo, await tenantTimeZone(this.prisma));
+      where.AND = [
+        {
+          OR: [
+            { issueDate: calendarDayRange(dateFrom, dateTo) },
+            { issueDate: null, createdAt: made },
+          ],
+        },
+      ];
     }
     if (search) {
       where.OR = [
@@ -545,7 +550,7 @@ export class EstimatesService {
       this.prisma.forTenant().estimate.findMany({
         where,
         include: { customer: { select: { id: true, businessName: true } }, items: true },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),

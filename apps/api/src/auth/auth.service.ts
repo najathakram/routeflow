@@ -33,16 +33,24 @@ import {
   claimSignupLink,
   verificationLinkState,
   VERIFICATION_REFUSED,
+  waitingSignups,
 } from "./verification-link-eligibility";
 import { hasForeignAudience, STAFF_ACCESS_AUDIENCE, STAFF_REFRESH_AUDIENCE } from "./session-token";
-import { revokeUserEmailChanges, revokeUserLinkTokens } from "./link-token-revocation";
+import {
+  revokeUserEmailChanges,
+  revokeUserLinkTokens,
+  revokeUserSessions,
+} from "./link-token-revocation";
 import { hashEmailChangeToken } from "../users/email-change";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   enqueueAddressRequest,
   PASSWORD_RESET_JOB,
+  RESEND_VERIFICATION_JOB,
+  SIGNUP_MAIL_QUEUE,
   STAFF_ACCOUNT_MAIL_QUEUE,
 } from "../common/address-request-queue";
+import { emailIs } from "../common/any-case";
 import { RefreshRowMissingError } from "./refresh-credential";
 
 export interface DeviceInfo {
@@ -86,6 +94,7 @@ export class AuthService {
     @Optional() private readonly ownerAlerts?: OwnerAlertService,
     // Optional so a positional construction in a script or spec still compiles; the module always registers it.
     @Optional() @InjectQueue(STAFF_ACCOUNT_MAIL_QUEUE) private readonly accountMailQueue?: Queue,
+    @Optional() @InjectQueue(SIGNUP_MAIL_QUEUE) private readonly signupMailQueue?: Queue,
   ) {
     // Fails the boot on a missing or short secret (see derived-jwt-key.ts).
     this.emailVerifyKey = derivedJwtKey(
@@ -103,14 +112,24 @@ export class AuthService {
    * entirely — this prevents a null-tenantId JWT that could read across all
    * tenant data via the cross-tenant lookup path.
    */
-  async validateUser(username: string, password: string, tenantId: string | null) {
+  async validateUser(
+    username: string,
+    password: string,
+    tenantId: string | null,
+    onlyThere = false,
+  ) {
+    // A business named by id is refused when closed, as the ID text is (tenant-resolution.middleware).
+    if (onlyThere) {
+      const status = { notIn: ["SUSPENDED" as const, "CANCELLED" as const] };
+      if (!(await this.prisma.tenant.count({ where: { id: tenantId!, status } }))) return null;
+    }
     let user = await this.usersService.findByUsername(username, tenantId);
 
     // Cross-tenant fallback only when a tenant slug was provided but the user
     // was not found in that specific tenant (e.g. old/stale cookie).
     // Never fall back when tenantId is null (no X-Tenant-Slug sent) — that
     // would allow any tenant user to obtain a null-tenantId JWT (RF-176).
-    if (!user && tenantId !== null) {
+    if (!user && tenantId !== null && !onlyThere) {
       if (username.includes("@")) {
         user = await this.usersService.findByEmailCrossTenant(username);
       } else {
@@ -727,7 +746,9 @@ export class AuthService {
   }
 
   /**
-   * Generates a single-use password reset token and emails a link to each matching account. Runs in the background job.
+   * Generates a single-use password reset token and emails a link to each matching account, at the address stored on it.
+   * A sign-up that never confirmed gets its confirmation mail instead (queued: `sendVerificationAgain` sends it).
+   * Runs in the background job.
    */
   async issuePasswordResets(
     email: string,
@@ -736,23 +757,47 @@ export class AuthService {
   ): Promise<{ message: string }> {
     const MSG = { message: PASSWORD_RESET_REPLY };
 
-    const lower = email.toLowerCase();
-    const select = { id: true, tenantId: true, tenant: { select: { name: true } } } as const;
-    const active = { email: lower, deletedAt: null, status: "ACTIVE" as const };
+    const select = {
+      id: true,
+      email: true,
+      tenantId: true,
+      tenant: { select: { name: true } },
+    } as const;
+    const active = { email: emailIs(email), deletedAt: null, status: "ACTIVE" as const };
+    const find = (scope?: string) =>
+      Promise.all([
+        this.prisma.user.findMany({
+          where: { ...active, ...(scope ? { tenantId: scope } : {}) },
+          select,
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: PASSWORD_RESET_MAX_ACCOUNTS + 1,
+        }),
+        waitingSignups(this.prisma, email, 1, scope),
+      ]);
 
     // One address can belong to several businesses (unique per business, not globally). When the
-    // request resolved a business, target the account there; otherwise (or when that business has
-    // no such account) every account with the address gets its own link, up to a cap.
-    let matches = tenantId
-      ? await this.prisma.user.findMany({ where: { ...active, tenantId }, select, take: 1 })
-      : [];
-    if (matches.length === 0) {
-      matches = await this.prisma.user.findMany({
-        where: active,
-        select,
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: PASSWORD_RESET_MAX_ACCOUNTS + 1,
-      });
+    // request resolved a business, target the accounts there; otherwise (or when that business has
+    // no active account) every account with the address gets its own link, up to a cap. A sign-up
+    // waiting in that business is the one that gets its confirmation.
+    let scope = tenantId;
+    let [matches, waiting] = await find(scope);
+    if (scope && matches.length === 0) {
+      const everywhere = await find();
+      matches = everywhere[0];
+      if (waiting.length === 0) {
+        scope = undefined;
+        waiting = everywhere[1];
+      }
+    }
+    if (waiting.length > 0) {
+      // Always room for one: a waiting sign-up is never crowded out by active accounts.
+      const max = Math.max(1, PASSWORD_RESET_MAX_ACCOUNTS - matches.length);
+      await enqueueAddressRequest(
+        this.signupMailQueue,
+        RESEND_VERIFICATION_JOB,
+        { email, tenantId: scope, forgot: true, max },
+        this.logger,
+      );
     }
     if (matches.length === 0) return MSG;
     if (matches.length > PASSWORD_RESET_MAX_ACCOUNTS) {
@@ -800,7 +845,7 @@ export class AuthService {
       this.emailService
         .send({
           tenantId: user.tenantId,
-          to: email,
+          to: user.email,
           subject: resetMail.subject,
           html: resetMail.html,
           text: resetMail.text,
@@ -856,9 +901,14 @@ export class AuthService {
       if (!account || account.deletedAt || account.status !== "ACTIVE") return "refused" as const;
       await tx.user.update({
         where: { id: record.userId },
-        data: { password: newHash, forcePasswordChange: false },
+        data: {
+          password: newHash,
+          forcePasswordChange: false,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
       });
-      await tx.refreshToken.deleteMany({ where: { userId: record.userId } });
+      await revokeUserSessions(tx, record.userId);
       // B461: a reset also kills a pending login-email change, one requested from a stolen session included.
       await revokeUserEmailChanges(tx, record.userId);
       return "done" as const;

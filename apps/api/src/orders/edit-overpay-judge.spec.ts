@@ -22,7 +22,11 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { SplitInvoiceFakeDb, fakeOrderLine } from "../invoices/testing/split-invoice-fake-db";
 import { buildSplitInvoicesService } from "../invoices/testing/split-invoice-service";
-import { assertEditCannotOverpay, judgeEditTail } from "./edit-overpay-judge";
+import {
+  assertEditCannotOverpay,
+  judgeEditTail,
+  assertNoCutBelowCredit,
+} from "./edit-overpay-judge";
 
 describe("assertEditCannotOverpay", () => {
   let service: InvoicesService;
@@ -358,7 +362,7 @@ describe("assertEditCannotOverpay", () => {
           invoiceId: "inv-1",
           invoiceItemId: "ii-1",
           orderItemId: "oi-1",
-          by: "qty",
+          by: role === "TENANT_ADMIN" ? "lowered" : "qty",
           credited: { qty: 70, amount: 70 },
           next: { qty: 60, subtotal: 60 },
         });
@@ -388,6 +392,81 @@ describe("assertEditCannotOverpay", () => {
       (prisma as any).creditNote.findMany.mockResolvedValue([]);
       cutThirty();
       await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
+    });
+
+    /** One SENT invoice (10 @ $10) on a stand-in tx, a $20 returned line: what the floor reads, nothing else. */
+    const door = (over: { fee?: number; orderFee?: number; memo?: unknown[] } = {}) => ({
+      $executeRaw: jest.fn(),
+      order: { findFirst: async () => ({ shippingFee: over.orderFee ?? 0 }) },
+      invoice: {
+        findMany: async () => [
+          {
+            id: "inv-1",
+            status: "SENT",
+            shippingFee: over.fee ?? 0,
+            items: [{ ...doorLine, subtotal: 100 }],
+          },
+        ],
+      },
+      creditNote: { findMany: async () => over.memo ?? [] },
+      creditNoteItem: { findFirst: async () => null },
+      returnItem: {
+        findMany: async () => [{ sourceInvoiceItemId: "ii-1", qty: 2, subtotal: 20 }],
+      },
+      invoiceItem: { findMany: async () => [{ ...doorLine, product: null }] },
+      orderItem: { findMany: async (): Promise<unknown[]> => [] },
+    });
+    const doorLine = { id: "ii-1", orderItemId: "oi-1", productId: "p", qty: 10, unitPrice: 10 };
+    const judgeDoor = (
+      tx: unknown,
+      plan: object,
+      held: Array<{ id: string; qty: number }> = [{ id: "oi-1", qty: 10 }],
+    ) =>
+      assertNoCutBelowCredit(tx, "t", "ord-1", {
+        projected: [{ invoiceId: "inv-1", projectedTotal: 90, lines: [{ ...doorLine, ...plan }] }],
+        held,
+        postDelivery: true,
+        locked: true,
+        staffEdit: true,
+      });
+
+    it("REG-W2601: a free unit is valued at the planned price, so a price cut can't hide behind it", async () => {
+      // 11 @ $9 with 1 free bills $90; at the old price the free unit would seem to make up $100
+      const planned = { qty: 11, unitPrice: 9, subtotal: 90, promoFreeUnits: 1 };
+      await expect(judgeDoor(door(), planned)).rejects.toMatchObject({
+        response: { by: "lowered", invoiceItemId: "ii-1" },
+      });
+    });
+
+    it("W-2601 guard: a partly invoiced order keeps a draft's own fee when nothing restates it", async () => {
+      const tx = door({ fee: 20, memo: [{ items: [] }] });
+      tx.invoice.findMany = async () => [
+        {
+          id: "inv-1",
+          status: "DRAFT",
+          shippingFee: 20,
+          total: 120,
+          items: [{ ...doorLine, subtotal: 100 }],
+        },
+      ];
+      const run = (billed: number, projected: Parameters<typeof judgeDoor>[1] | null) => {
+        const line = { ...doorLine, id: "oi-1", qty: billed, subtotal: 100 };
+        tx.orderItem = { findMany: async () => [line] };
+        return assertNoCutBelowCredit(tx, "t", "ord-1", {
+          projected: projected
+            ? [{ invoiceId: "inv-1", projectedTotal: 100, lines: [{ ...doorLine, ...projected }] }]
+            : [],
+          held: [line],
+          postDelivery: true,
+          locked: true,
+          staffEdit: true,
+        });
+      };
+      const lowered = { response: { uncited: true } };
+      // W-2635: no planned figure means no writer rebuilds it, whatever the order bills
+      await expect(run(10, null)).resolves.toBeUndefined();
+      await expect(run(15, null)).resolves.toBeUndefined(); // partly invoiced: it keeps its fee
+      await expect(run(15, { subtotal: 100 })).rejects.toMatchObject(lowered); // planned: the order's fee
     });
 
     it("REG-B1626 guard: a short delivery on that line keeps today's answer", async () => {

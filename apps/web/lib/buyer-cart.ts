@@ -15,6 +15,8 @@ import {
   setLineUnit,
   type CartUnit,
 } from "./buyer-cart-line";
+import { getStoredActiveSeller, getStoredBuyerId } from "./buyer-auth";
+import { buyerSubmitScope, markBuyerSubmitKeyEmptied } from "./api/buyer-submit-key";
 
 /**
  * A buyer cart line. For a boxed product (`unitsPerBox > 1`) `qty` is PIECES and
@@ -78,7 +80,12 @@ function readCart(key: string): CartState {
 
 function writeCart(key: string, state: CartState) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(key, JSON.stringify(state));
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // storage full or blocked: this mount keeps the cart in memory, and a placed order stays placed
+    return;
+  }
   // Dispatch custom event so OTHER hook instances in the same tab update immediately.
   // (The native 'storage' event only fires in other tabs/windows.)
   window.dispatchEvent(new CustomEvent("cart-updated", { detail: { key } }));
@@ -163,15 +170,23 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
+  // W-2762: a cart the BUYER emptied may follow a send whose answer was lost, so its order key is marked, not dropped.
+  const markSubmitKey = React.useCallback(() => {
+    markBuyerSubmitKeyEmptied(
+      buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id),
+    );
+  }, []);
+
   const removeItem = React.useCallback(
-    (productId: string) => {
+    (productId: string, byBuyer = false) => {
       setCart((prev) => {
         const next = { items: prev.items.filter((i) => i.productId !== productId) };
+        if (byBuyer && next.items.length === 0 && prev.items.length > 0) markSubmitKey();
         if (key) writeCart(key, next);
         return next;
       });
     },
-    [key],
+    [key, markSubmitKey],
   );
 
   /**
@@ -181,7 +196,7 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
   const updateQty = React.useCallback(
     (productId: string, count: number) => {
       if (count <= 0) {
-        removeItem(productId);
+        removeItem(productId, true);
         return;
       }
       setCart((prev) => {
@@ -252,11 +267,16 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
-  const clearCart = React.useCallback(() => {
-    const next = { items: [] };
-    if (key) writeCart(key, next);
-    setCart(next);
-  }, [key]);
+  // `byBuyer`: the buyer emptied it. A placed order drops the key it sent (lib/api/buyer.ts).
+  const clearCart = React.useCallback(
+    (byBuyer = false) => {
+      const next = { items: [] };
+      if (key) writeCart(key, next);
+      setCart(next);
+      if (byBuyer) markSubmitKey();
+    },
+    [key, markSubmitKey],
+  );
 
   const getItemQty = React.useCallback(
     (productId: string) => {

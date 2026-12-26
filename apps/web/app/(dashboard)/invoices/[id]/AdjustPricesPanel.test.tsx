@@ -18,7 +18,7 @@ const toast = jest.fn();
 const post = jest.fn();
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast }),
+  useToast: () => ({ toast, dismiss: jest.fn() }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -129,7 +129,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("INV-1 changed while saving and was not updated");
     expect(alert).not.toHaveTextContent("apply the change again");
-    expect(alert).toHaveTextContent("will not finish it");
+    expect(alert).toHaveTextContent("open an invoice that still has the old price");
   });
 
   it("409 PARTIAL with a refused invoice: the summary, ONE toast, the invoice queries invalidated, the panel stays open", async () => {
@@ -202,7 +202,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("1 invoice was updated");
     expect(alert).toHaveTextContent("One invoice would now be overpaid");
-    expect(alert).toHaveTextContent("credit note");
+    expect(alert).toHaveTextContent("credit memo");
     expect(alert).not.toHaveTextContent("onerror");
   });
 
@@ -223,7 +223,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     expect(alert).toHaveTextContent("would leave 2 invoices overpaid");
     expect(alert).toHaveTextContent("INV-2 would be overpaid by $20.00");
     expect(alert).toHaveTextContent("INV-4 would be overpaid by $5.00");
-    expect(alert).toHaveTextContent("credit note");
+    expect(alert).toHaveTextContent("credit memo");
     expect(document.body).not.toHaveTextContent(RAW);
     expect(document.body).not.toHaveTextContent("Failed to adjust prices");
     expect(toast).toHaveBeenCalledTimes(1);
@@ -246,7 +246,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Prices not changed");
     expect(alert).toHaveTextContent("Invoice INV-9 would be overpaid by $20.00");
-    expect(alert).toHaveTextContent("Issue a credit note instead");
+    expect(alert).toHaveTextContent("Issue a credit memo instead");
     expect(alert).not.toHaveTextContent(/0 invoices|1 invoices/);
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);
@@ -264,7 +264,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Prices not changed");
     expect(alert).toHaveTextContent("This change would leave an invoice overpaid");
-    expect(alert).toHaveTextContent("Issue a credit note instead");
+    expect(alert).toHaveTextContent("Issue a credit memo instead");
     expect(alert).not.toHaveTextContent(/\b0 invoices/);
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);
@@ -292,5 +292,20 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(toast.mock.calls[0][0].title).toBe("Prices updated");
+  });
+});
+
+describe("AdjustPricesPanel quantity (W-2862)", () => {
+  it("reads a boxed line as the invoice does, not as a bare piece count", () => {
+    const boxed = {
+      ...invoice,
+      items: [{ id: "l1", description: "Widget", qty: 15, boxes: 2, pieces: 3, unitPrice: 50 }],
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AdjustPricesPanel invoice={boxed} onClose={jest.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/Qty: 2 boxes \+ 3 pcs/)).toBeInTheDocument();
   });
 });

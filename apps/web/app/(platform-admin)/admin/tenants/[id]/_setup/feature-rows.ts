@@ -175,8 +175,14 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
     const rollout = def?.release?.stage === "per_tenant_legacy";
     if (!def || def.kind !== "boolean" || def.internal) return [];
     if (def.purpose === "release" && !rollout) return [];
-    const served = f.served ?? f.serving;
     const fallback = def.config?.fallbackMode;
+    // W-2650: a setting with no plan gate is served when a mode is set; the server's `served` only reads plan flags for it
+    const moded =
+      def.gate.via === "none" &&
+      !!def.config &&
+      !!f.mode &&
+      ![fallback, "off", "unset"].includes(f.mode.effective);
+    const served = moded || (f.served ?? f.serving);
     const stored =
       f.mode?.source === "TENANT" && f.mode.value !== fallback ? f.mode.value : undefined;
     const notReady = def.incomplete;

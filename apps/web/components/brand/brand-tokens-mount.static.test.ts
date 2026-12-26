@@ -32,7 +32,9 @@ describe("BrandTokens is mounted once", () => {
   });
 
   it("the scan sees a mount (a vacuous empty scan would pass the check above)", () => {
-    expect(fs.readFileSync(path.join(WEB_ROOT, ONE_MOUNT), "utf8")).toMatch(/<BrandTokens\s*\/>/);
+    expect(fs.readFileSync(path.join(WEB_ROOT, ONE_MOUNT), "utf8")).toMatch(
+      /<BrandTokens surface=\{surface\} \/>/,
+    );
     expect(sourceFiles(path.join(WEB_ROOT, "app")).length).toBeGreaterThan(100);
   });
 

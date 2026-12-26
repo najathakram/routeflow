@@ -4,7 +4,13 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { buyerApiClient } from "@/lib/buyer-api-client";
 import { getStoredActiveSeller, getStoredBuyerId } from "@/lib/buyer-auth";
-import { buyerSubmitKeyFor, clearBuyerSubmitKey } from "./buyer-submit-key";
+import {
+  BUYER_SUBMIT_AGAIN,
+  buyerSubmitKeyFor,
+  buyerSubmitScope,
+  clearBuyerSubmitKey,
+  isBuyerSubmitKeyEmptied,
+} from "./buyer-submit-key";
 import type { ExpiringAuthorization } from "./authorizations";
 import type { PromotionRule } from "@routeflow/pricing";
 import type {
@@ -16,7 +22,7 @@ import type {
   ReorderLinesResponse,
 } from "@routeflow/types";
 import type { ChangeRequest } from "@/lib/change-requests";
-import { buyerOrderConflict } from "@/lib/buyer-order-conflict";
+import { buyerKeyRefusal, buyerReplayBox } from "@/lib/buyer-order-conflict";
 import { buyerEditOwnsToast } from "@/lib/buyer-edit-refusal-copy";
 import { isSellerUnavailableRefusal } from "@/lib/seller-unavailable";
 import {
@@ -420,11 +426,13 @@ export function useBuyerOrders(params?: {
   });
 }
 
-export function useBuyerOrder(orderId: string) {
+/** `fresh`: ask the server even when a cached answer is still young. */
+export function useBuyerOrder(orderId: string, { fresh }: { fresh?: boolean } = {}) {
   return useQuery<BuyerOrder>({
     queryKey: ["buyer", "order", orderId],
     queryFn: () => buyerApiClient.get(`/buyer/orders/${orderId}`).then((r) => r.data),
     enabled: !!orderId,
+    ...(fresh ? { staleTime: 0, refetchOnMount: "always" as const } : {}),
   });
 }
 
@@ -456,15 +464,19 @@ export function useBuyerOrderTracking(orderId: string) {
   });
 }
 
-export function useBuyerCreateOrder() {
+export function useBuyerCreateOrder({ muted }: { muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
     // The cart and shelf render their own sentence for the "order already placed" refusals and for a paused seller.
     meta: {
       localErrorToast: (err: unknown) =>
-        buyerOrderConflict(err) !== null || isSellerUnavailableRefusal(err),
+        buyerKeyRefusal(err) !== null || isSellerUnavailableRefusal(err) || !!muted?.(err),
     },
-    mutationFn: (data: {
+    mutationFn: ({
+      again,
+      fresh,
+      ...data
+    }: {
       items: Array<{
         productId: string;
         qty: number;
@@ -479,20 +491,38 @@ export function useBuyerCreateOrder() {
       forceNew?: boolean;
       /** order ahead: the buyer's pickup / ship choice; omitted = the server's own default */
       fulfillPath?: FulfilmentMethod;
-    }) =>
-      // B1094: the same cart carries the same key, so a double click / timeout retry applies once.
-      buyerApiClient
-        .post("/buyer/orders", data, {
-          headers: {
-            "Idempotency-Key": buyerSubmitKeyFor(
-              data,
-              `${getStoredBuyerId() ?? ""}|${getStoredActiveSeller()?.tenant.id ?? ""}`,
-            ),
-          },
+      /** "Order this cart too": its own key, beside the first one. Never sent to the server. */
+      again?: boolean;
+      /** The held key is someone else's: drop it before sending. Never sent to the server. */
+      fresh?: boolean;
+    }) => {
+      // B1094 / W-2762: one key until a save succeeds, so a retry of a lost answer applies once.
+      const scope = buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id);
+      if (fresh) clearBuyerSubmitKey(scope);
+      const first = buyerSubmitKeyFor(data, scope);
+      const key = again ? buyerSubmitKeyFor(data, scope + BUYER_SUBMIT_AGAIN) : first;
+      return buyerApiClient
+        .post("/buyer/orders", data, { headers: { "Idempotency-Key": key } })
+        .then((r) => {
+          // An answer the box takes keeps the first key; a second key it takes is used up. The mark is read now.
+          const emptied = isBuyerSubmitKeyEmptied(scope, key);
+          const answer = emptied ? { ...r.data, emptied } : r.data;
+          if (buyerReplayBox(answer)) {
+            if (again) clearBuyerSubmitKey(scope, key);
+            return answer;
+          }
+          clearBuyerSubmitKey(scope, first);
+          clearBuyerSubmitKey(scope, key);
+          return r.data;
         })
-        .then((r) => r.data),
+        .catch((err: unknown) => {
+          // A refused second key is finished with, unless the server was only busy: the next "too" mints a new one.
+          const refusal = again ? buyerKeyRefusal(err) : null;
+          if (refusal && refusal.kind !== "busy") clearBuyerSubmitKey(scope, key);
+          throw err;
+        });
+    },
     onSuccess: () => {
-      clearBuyerSubmitKey();
       qc.invalidateQueries({ queryKey: ["buyer", "orders"] });
       qc.invalidateQueries({ queryKey: ["buyer", "dashboard"] });
       qc.invalidateQueries({ queryKey: ["buyer", "activeOrder"] });

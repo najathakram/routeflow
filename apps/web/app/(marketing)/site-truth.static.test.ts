@@ -19,7 +19,7 @@ describe("public site sentences the code backs", () => {
   // a shipping account. There is no "ready" step that unlocks it, and a delivery-only sentence is wrong for a carrier order.
   it("landing: the invoice follows delivery or shipment, never 'ready' or delivery alone", () => {
     const html = page("landing");
-    expect(html).toContain("<h3>The order is delivered or shipped.</h3>");
+    expect(html).toContain("<h3>The order is delivered or shipped</h3>");
     expect(html).not.toContain("<h3>The order is delivered.</h3>");
     expect(html).not.toMatch(/The order is ready/i);
   });
@@ -36,7 +36,7 @@ describe("public site sentences the code backs", () => {
   it("product: credit limits stop a change to an order, not a new order", () => {
     const html = page("product");
     expect(html).toContain(
-      `${BRAND.name} stops a change to an order that takes the store over it.`,
+      `If a change to an order would take the store over its limit, ${BRAND.name} stops the change.`,
     );
     expect(html).not.toMatch(/stop the order/i);
   });
@@ -46,7 +46,7 @@ describe("public site sentences the code backs", () => {
   it("home, pricing, product: plans differ by customers only, never by logins", () => {
     for (const name of ["home", "pricing", "product"]) {
       const html = page(name);
-      expect(html).toMatch(/The plans differ by how many customers they include\./);
+      expect(html).toMatch(/The plans differ by how many customers they include/);
       expect(html).not.toMatch(/customers and logins/i);
     }
   });
@@ -161,6 +161,14 @@ describe("public site sentences the code backs", () => {
   // The only path that records a short delivery is the driver app's stop-complete call (routes.controller.ts
   // POST :id/stops/:stopId/complete). The web driver can now change a line's amount, but no page has checked that a draft
   // invoice follows a short delivery, so the pages must not say it.
+  // W-2593: an undelivered order's draft invoice can be edited where the business has that switched on.
+  it("product: an undelivered order's invoice is locked for sending only, never said to be uneditable", () => {
+    expect(page("product")).toContain(
+      "It can’t be sent until the order is delivered. What it bills follows the order.",
+    );
+    expect(page("product")).not.toContain("sent or edited until");
+  });
+
   it("home, product: no claim that the invoice follows what was delivered", () => {
     for (const name of ["home", "product"]) {
       expect(page(name)).not.toMatch(/what was delivered/i);

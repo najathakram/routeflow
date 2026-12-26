@@ -8,6 +8,8 @@ import {
   receiptLineAmounts,
   receiptLineDetail,
   roundMoney,
+  productFamily,
+  summarizeByFamily,
   taxRowLabel,
 } from "@routeflow/pricing";
 import type {
@@ -64,6 +66,8 @@ export interface ReceiptBusinessProfile {
   receiptFooter?: string | null;
   /** the tenant's `invoice.hideOriginalPrice` (`GET /settings`): no struck list price and no Discounts row */
   hideOriginalPrice?: boolean;
+  /** W-2719 (`GET /settings`): where "Total by product" shows; the reprint reads "receipt" */
+  productTotalsPlaces?: readonly string[];
 }
 
 /**
@@ -78,7 +82,7 @@ export type CounterReceiptLine = ReceiptLine;
  * emailed receipt prints the same fields from the same pricing helpers. Only a server that sends `returnLines` sets any of
  * them; an older one reprints exactly as before (none of the keys exist on the model).
  */
-export type CounterReceiptModel = ReceiptModel;
+export type CounterReceiptModel = ReceiptModel & { paymentUnconfirmed?: boolean };
 
 /**
  * The ONE formatter of the Tax row's label, live and reprint alike: "Tax (8.25%)" when one rate explains the tax, else
@@ -199,7 +203,8 @@ export function tenderRows(input: {
 }
 
 export function buildCounterReceipt(input: {
-  receipt: CounterSaleResponse;
+  /** `paymentUnconfirmed`: set by the till when a payment's answer was lost, never by the server */
+  receipt: CounterSaleResponse & { paymentUnconfirmed?: boolean };
   lines: readonly ReceiptLineInput[];
   /** the method the clerk rang, used when the response does not echo one */
   fallbackMethod?: CounterSalePaymentMethod;
@@ -351,6 +356,7 @@ export function buildCounterReceipt(input: {
     balanceDue: receipt.balanceDue,
     onAccount,
     paymentNotRecorded,
+    paymentUnconfirmed: receipt.paymentUnconfirmed,
     showPaid: tenderSplit ? tenderSplit.hasTender : hasTender,
     showBalance: paymentNotRecorded || onAccount || receipt.balanceDue > 0,
     methodLabel: tenderSplit
@@ -370,6 +376,8 @@ export function buildCounterReceipt(input: {
     taxRatePercent: namedRate,
     customerName: clean(input.customerName) || null,
     footer: receiptFooterOf(profile),
+    // W-2719: the server's rows (it holds the setting and the product families), as given
+    ...(receipt.productTotals?.length ? { productTotals: receipt.productTotals } : {}),
   };
 }
 
@@ -382,7 +390,13 @@ export interface ReprintOrderLike {
   lineItems: ReadonlyArray<{
     id: string;
     name?: string | null;
+    /** W-2719: what "Total by product" counts with */
+    productId?: string | null;
+    packLabel?: string | null;
+    baseLabel?: string | null;
     product?: {
+      id?: string;
+      unitsPerBox?: number | null;
       name: string;
       variantName?: string | null;
       parentProductId?: string | null;
@@ -567,6 +581,16 @@ export function receiptModelFromOrder(input: {
         discount,
       };
     });
+  // W-2719: the screens' own count over the stored lines (the server already dropped a foreign family)
+  const productTotals = profile?.productTotalsPlaces?.includes("receipt")
+    ? summarizeByFamily(
+        order.lineItems.filter((l) => l.status !== "CANCELLED"),
+        (l) =>
+          l.productId || l.product
+            ? productFamily(l.product as Parameters<typeof productFamily>[0])
+            : null,
+      )
+    : [];
   const netSubtotal = roundMoney(rows.reduce((sum, r) => sum + r.total, 0));
   const discounts = roundMoney(rows.reduce((sum, r) => sum + r.discount, 0));
   // B1262 / SA-838: a server that sends the tender split has already taken the sale's own return credit out of what was paid
@@ -627,6 +651,7 @@ export function receiptModelFromOrder(input: {
     changeAsEntered: false,
     taxRatePercent,
     customerName: clean(sale.customerName) || null,
+    ...(productTotals.length ? { productTotals } : {}),
     footer: receiptFooterOf(profile),
   };
 }

@@ -45,13 +45,13 @@ it("a retry after a dropped connection resends the same key; a success ends the 
   expect(keyOf(2)).not.toBe(keyOf(1)); // a deliberate second invoice is a new attempt
 });
 
-it("a changed body after a definitive refusal is a new key", async () => {
+it("W-2762: a changed body after a refusal keeps the key (the server stored none)", async () => {
   const { result } = renderHook(() => useCreateInvoice(), { wrapper });
   post.mockRejectedValueOnce({ response: { status: 400, data: { message: "bad" } } });
   post.mockResolvedValue({ data: { id: "inv-2" } });
   await act(() => result.current.mutateAsync(dto(10) as any).catch(() => undefined));
   await act(() => result.current.mutateAsync(dto(11) as any));
-  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(keyOf(1)).toBe(keyOf(0));
 });
 
 it("the reused-key 409 reads as 'your earlier invoice was saved'", () => {
@@ -65,18 +65,66 @@ const removed = () => ({
   response: { status: 410, data: { code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED } },
 });
 
-it("R-633d: after the 410 (the key's invoice was voided or deleted) the same body is a new key", async () => {
+it("W-2762: a 410 (the key's invoice was voided or deleted) posts once more by itself, under a new key", async () => {
   const { result } = renderHook(() => useCreateInvoice(), { wrapper });
   post.mockRejectedValueOnce(new Error("Network Error")); // unknown: the key is held
   post.mockRejectedValueOnce(removed());
   post.mockResolvedValue({ data: { id: "inv-3" } });
   await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto() as any));
+  const saved = await act(() => result.current.mutateAsync(dto() as any));
+  expect(saved).toEqual({ id: "inv-3" });
+  expect(post).toHaveBeenCalledTimes(3);
   expect(keyOf(1)).toBe(keyOf(0));
   expect(keyOf(2)).not.toBe(keyOf(1));
 });
 
+it("W-2762: a second 410 is told, never a loop", async () => {
+  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
+  post.mockRejectedValue(removed());
+  await act(() => expect(result.current.mutateAsync(dto() as any)).rejects.toEqual(removed()));
+  expect(post).toHaveBeenCalledTimes(2);
+});
+
 it("R-633d: the 410 reads as 'that invoice was voided or deleted', never 'your earlier invoice was saved'", () => {
   expect(genericToastCopy(removed())).toBe(INVOICE_REPLAY_TARGET_REMOVED_COPY);
+});
+
+const status = (s: number) => ({ response: { status: s, data: {} } });
+
+it.each([400, 409, 500])("W-2762: a %i keeps the key", async (code) => {
+  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
+  post.mockRejectedValue(status(code));
+  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
+  await act(() => result.current.mutateAsync(dto(11) as any).catch(() => undefined));
+  expect(keyOf(1)).toBe(keyOf(0));
+});
+
+it("W-2762: the key comes from the holder it is given, and a success renews the key that was sent", async () => {
+  const submitKey = { current: jest.fn(() => "held-1"), renew: jest.fn() };
+  const { result } = renderHook(() => useCreateInvoice(submitKey), { wrapper });
+  post.mockResolvedValue({ data: { id: "inv-1" } });
+  await act(() => result.current.mutateAsync(dto() as any));
+  expect(keyOf(0)).toBe("held-1");
+  expect(submitKey.renew.mock.calls).toEqual([["held-1"]]);
+});
+
+it("W-2762: the app-wide toast is silent for no answer, a 5xx and an already saved invoice only", async () => {
+  const client = createTestQueryClient();
+  const { result } = renderHook(() => useCreateInvoice(), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  post.mockRejectedValue(status(500));
+  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
+  const meta = client.getMutationCache().getAll()[0].meta as {
+    localErrorToast?: (e: unknown) => boolean;
+  };
+  const quiet = meta?.localErrorToast;
+  expect(quiet).toEqual(expect.any(Function));
+  const reused = {
+    response: { status: 409, data: { code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT } },
+  };
+  const errors = [new Error("Network Error"), status(500), reused, status(400), status(409)];
+  expect(errors.map((e) => quiet!(e))).toEqual([true, true, true, false, false]);
 });

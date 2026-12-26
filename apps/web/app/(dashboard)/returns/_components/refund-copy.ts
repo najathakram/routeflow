@@ -1,5 +1,7 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
+import { openCreditBalance } from "@/lib/api/credit-notes";
+import { fmt } from "@/lib/formatting";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 
@@ -15,6 +17,7 @@ export type RefundErrorKind =
   | "paidWithCredit"
   | "exceedsCash"
   | "dayClosed"
+  | "saleVoided"
   | "failed";
 
 /** Every kind except "failed" / "exceedsCash" (retry) and "changed" (re-quote, fresh confirm) ends the refund here. */
@@ -29,6 +32,8 @@ export const TERMINAL_REFUND_ERRORS: ReadonlySet<RefundErrorKind> = new Set([
   "paidWithCredit",
   // SA-750r3: the day's close is in force, so Retry would be refused again: store credit, or close and refund on a later date.
   "dayClosed",
+  // R-4275: the sale's invoice is gone, so both the refund and store credit would be refused again
+  "saleVoided",
 ]);
 
 export const REFUND_COPY = {
@@ -63,8 +68,13 @@ export const REFUND_COPY = {
   /** The same refusal for a walk-in, who can't hold store credit: only the later date is left. */
   dayClosedWalkIn:
     "Return recorded. This day is closed, so the refund can't be paid out now. Open the return and record the refund on a later date.",
+  /** The server refuses the refund and the store credit for a source invoice that was voided or written off. */
+  saleVoided:
+    "Return recorded. Nothing was paid out, because an invoice for these goods was voided or written off. Keep this return if the goods are back and all from that sale. Otherwise open it, choose Undo this return, and record goods from another sale on that sale's order.",
   /** SA-727b: a saved REFUND-intent return with no refund yet (shown on the receipt; no amount paid). */
   pendingReceipt: "Return — refund pending, nothing paid out",
+  /** The receipt after `saleVoided`: no refund is coming, so it never reads as pending. */
+  voidedReceipt: "Return recorded, nothing to give back",
 } as const;
 
 /**
@@ -85,6 +95,7 @@ export const WALK_IN_REFUND_LINE: Record<RefundErrorKind, string> = {
   paidWithCredit: WALK_IN_NO_REFUND_LINE,
   exceedsCash: REFUND_COPY.exceedsCashWalkIn,
   dayClosed: REFUND_COPY.dayClosedWalkIn,
+  saleVoided: REFUND_COPY.saleVoided,
   failed: REFUND_COPY.failed,
 };
 
@@ -108,6 +119,8 @@ export function refundErrorKind(err: unknown): RefundErrorKind {
     return "exceedsCash";
   if (res?.status === 409 && res.data?.code === API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED)
     return "dayClosed";
+  if (res?.status === 409 && res.data?.code === API_ERROR_CODES.RETURN_NOTHING_BILLED)
+    return "saleVoided";
   return "failed";
 }
 
@@ -163,6 +176,17 @@ export function refundedLine(tender: InlineRefundTender | undefined, amount: str
 }
 export function storeCreditAddedLine(amount: string): string {
   return `${amount} given as store credit.`;
+}
+/** W-2861: what came off invoices, as Give credit says it; "store credit" only for what is left over. */
+export function creditResultLine(
+  amount: string,
+  memo?: Parameters<typeof openCreditBalance>[0],
+): string {
+  const used = Number(memo?.amountUsed ?? 0);
+  if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
+  const left = openCreditBalance(memo);
+  const came = `${fmt(used)} came off invoices.`;
+  return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
 }
 /** The hand-over instruction that follows `refundedLine` (the amount is already stated there). */
 export function handOverLine(tender: InlineRefundTender): string {

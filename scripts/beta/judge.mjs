@@ -2,7 +2,7 @@
 import { BETA_JUDGE_MODEL } from "./config.mjs";
 
 export function assertJudgeModel(model) {
-  if (!/^claude-(sonnet|haiku)-/.test(model ?? ""))
+  if (!/^(sonnet|haiku)$|^claude-(sonnet|haiku)-/.test(model ?? ""))
     throw new Error(`beta judge runs on Haiku or Sonnet only (owner rule), got ${model}`);
 }
 
@@ -32,6 +32,13 @@ const parse = (t) => {
 export function judge({ flow, manifest, dir, spawn, model = BETA_JUDGE_MODEL, prompt = "" }) {
   assertJudgeModel(model);
   const findings = mechanicalFailures(flow);
+  if (!manifest.rows.length)
+    findings.push({
+      row: "-",
+      width: 0,
+      severity: "high",
+      text: "no rows to judge: nothing was captured",
+    });
   const seen = new Set(flow.map((l) => l.row));
   for (const row of manifest.rows)
     if (!seen.has(row))

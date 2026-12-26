@@ -18,13 +18,32 @@ type ConfirmProps = {
   isPending: boolean;
 };
 
+/** The message after a void. W-2860: `saleStays` when the box said the sale would be cancelled and the server could not. */
+export const voidedToast = (invoiceNumber: string, saleStays: boolean | undefined) =>
+  saleStays
+    ? {
+        title: "Invoice voided",
+        description:
+          "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+        variant: "warning" as const,
+      }
+    : {
+        title: "Invoice voided",
+        description: `Invoice ${invoiceNumber} has been voided.`,
+        variant: "info" as const,
+      };
+
 export function VoidConfirmModal({
   isOpen,
   onClose,
   onConfirm,
   invoiceNumber,
   isPending,
-}: ConfirmProps) {
+  cancelsSale,
+}: ConfirmProps & {
+  /** W-2860: the server says this void cancels the sale (`voidCancelsSale`). */
+  cancelsSale?: boolean;
+}) {
   const [reason, setReason] = useReasonText(isOpen);
   // F3/F4: a void is a write: a WriteButton, disabled up front (with the shared line) while read-only.
   return (
@@ -51,6 +70,7 @@ export function VoidConfirmModal({
     >
       <p className="mb-3 text-sm text-navy/70">
         Voiding this invoice will mark it as cancelled. No further payments can be recorded on it.
+        {cancelsSale ? " The sale is cancelled too, and the goods go back in stock." : null}
       </p>
       <ReasonField
         question="Why are you voiding this invoice?"

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { SITE_BRAND, siteFooterLine } from "@routeflow/types/brand";
-import { BrandTokens } from "@/components/brand/BrandTokens";
+import { BrandTokens, type BrandSurface } from "@/components/brand/BrandTokens";
 import { SiteFrameHeader } from "./SiteFrameHeader";
 import { FOOTER_COLUMNS, SITE_EMAIL } from "./site-frame-nav";
 
@@ -18,6 +18,7 @@ export function SiteFrame({
   current,
   width = "wide",
   hideTrial = false,
+  surface = "site",
 }: {
   children: ReactNode;
   /** The nav link to mark as the current page, if the page is one of them. */
@@ -25,13 +26,16 @@ export function SiteFrame({
   width?: "wide" | "narrow";
   /** Drop the "Start free trial" links (header, phone menu, footer), for the store (buyer) doors. */
   hideTrial?: boolean;
+  /** Whose look the frame wears. "app" (sign-in family, 404) keeps the app's colours, footer line and
+   *  type (the .rf-frame--app rules in site-frame.css); the marketing pages take the website's. */
+  surface?: BrandSurface;
 }) {
   return (
-    <div className="rf-frame">
+    <div className={surface === "app" ? "rf-frame rf-frame--app" : "rf-frame"}>
       {/* Links, not imports: the site stylesheets style body and bare elements, so they must leave
           the page with the frame. They are plain files in public/site, shared with the ready-made pages. */}
       {/* The palette the stylesheet below points at (--brand-*): the one injected style. */}
-      <BrandTokens />
+      <BrandTokens surface={surface} />
       {/* eslint-disable-next-line @next/next/no-css-tags */}
       <link rel="stylesheet" href="/site/graphics/rf-graphics.css" />
       {/* eslint-disable-next-line @next/next/no-css-tags */}
@@ -52,7 +56,11 @@ export function SiteFrame({
                 <img src={SITE_BRAND.logo.onLight} width={28} height={28} alt="" />
                 <span>{SITE_BRAND.name}</span>
               </Link>
-              <p className="foot-about">We make wholesalers’ lives easier.</p>
+              <p className="foot-about">
+                {surface === "app"
+                  ? "We make wholesalers’ lives easier."
+                  : "Orders, invoices, and payments for wholesalers"}
+              </p>
               <p className="foot-mail">
                 Email: <a href={`mailto:${SITE_EMAIL}`}>{SITE_EMAIL}</a>
               </p>

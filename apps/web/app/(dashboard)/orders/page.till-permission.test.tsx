@@ -44,7 +44,7 @@ jest.mock("@/lib/tenant-features", () => ({
     },
   }),
 }));
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -59,7 +59,7 @@ beforeEach(() => {
   mockRole = "OPERATOR";
   mockCounter = "optional";
   mockMethods = ["PICKUP", "ROUTE"];
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   push.mockReset();
   mockGet.mockReset();
   mockGet.mockImplementation((url: string) =>

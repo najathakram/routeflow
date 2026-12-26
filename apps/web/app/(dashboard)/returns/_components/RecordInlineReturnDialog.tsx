@@ -23,6 +23,10 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
+import { useInvoices } from "@/lib/api/invoices";
+import { useCreditNote } from "@/lib/api/credit-notes";
+import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
+import { returnPickerOptions } from "./return-picker";
 import {
   refundReturn,
   storeCreditInstead,
@@ -55,11 +59,11 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
+  creditResultLine,
   handBackLine,
   handOverLine,
   refundedLine,
   refundErrorKind,
-  storeCreditAddedLine,
   takeBackCreditLabel,
   takeBackRefundLabel,
   tenderFromPaidMethods,
@@ -108,6 +112,7 @@ const PENDING_ON_CLOSE: ReadonlySet<RefundErrorKind> = new Set([
   "paidWithCredit",
   "exceedsCash",
   "dayClosed",
+  "saleVoided",
 ]);
 /** Refusals where the saved return can still be given as store credit (not a 403). */
 const CREDIT_INSTEAD: ReadonlySet<RefundErrorKind> = new Set([
@@ -123,6 +128,8 @@ export interface RecordedInfo {
   amount?: number;
   /** SA-727b: the return is saved but its refund is still pending (nothing paid out). */
   pending?: boolean;
+  /** Pending because the sale's invoice was voided or written off: no refund is coming. */
+  saleVoided?: boolean;
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
@@ -156,10 +163,18 @@ export function RecordInlineReturnDialog({
   onRecorded,
   onCloseAutoFocus,
 }: RecordInlineReturnDialogProps) {
+  // W-2663: opened on an order's page (`orderId`), that order's goods are taken first; the quote, the re-quote and the
+  // capture all send it. A walk-in's `sourceOrderId` already pins the sale.
+  const preferOrderId = sourceOrderId ? undefined : orderId;
   const role = useOptionalAuth()?.user?.role;
   const { toast } = useToast();
   const { data: customerOrders } = useOrders(
     { customerId, limit: 25 },
+    { enabled: open && !orderId },
+  );
+  const invoiceFirst = useInvoiceFirstBusiness({ enabled: open && !orderId });
+  const { data: customerInvoices } = useInvoices(
+    { customerId, limit: 100 },
     { enabled: open && !orderId },
   );
 
@@ -188,6 +203,8 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
+  // W-2861: the saved memo says how much came off invoices (the server applies the credit on capture)
+  const { data: savedMemo, isLoading: memoLoading } = useCreditNote(result?.creditNoteId ?? "");
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -333,6 +350,7 @@ export function RecordInlineReturnDialog({
         tender: effTender,
         amount: savedAmountOf(saved),
         pending: true,
+        ...(refundError === "saleVoided" && { saleVoided: true }),
       });
     }
     onClose();
@@ -378,7 +396,10 @@ export function RecordInlineReturnDialog({
           setServerAmount(null);
           setRequoting(true);
           requoteMutation.mutate(
-            buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+            {
+              ...buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+              preferOrderId,
+            },
             {
               onSuccess: (fresh) => {
                 setRequoting(false);
@@ -420,6 +441,7 @@ export function RecordInlineReturnDialog({
           reason: sectionState.captureReason,
           sourceOrderId,
         }),
+        ...(preferOrderId ? { preferOrderId } : {}),
         ...(showChoice ? { resolution: effResolution } : {}),
       },
       {
@@ -488,14 +510,16 @@ export function RecordInlineReturnDialog({
         <div className="mb-4">
           <Select
             className="max-lg:h-11"
-            label="Which order should this credit apply to?"
+            label={invoiceFirst ? "Which invoice?" : "Which order should this credit apply to?"}
             value={carryingOrderId}
             onChange={(e) => setCarryingOrderId(e.target.value)}
             options={[
-              { value: "", label: "Select an order…" },
-              ...(customerOrders?.data ?? [])
-                .filter((o) => o.status !== "CANCELLED")
-                .map((o) => ({ value: o.id, label: `Order #${o.orderNumber}` })),
+              { value: "", label: invoiceFirst ? "Select an invoice…" : "Select an order…" },
+              ...returnPickerOptions(
+                customerOrders?.data ?? [],
+                customerInvoices?.data,
+                !!invoiceFirst,
+              ),
             ]}
           />
         </div>
@@ -506,9 +530,10 @@ export function RecordInlineReturnDialog({
         customerId={customerId}
         entryOrderId={orderId}
         sourceOrderId={sourceOrderId}
+        preferOrderId={preferOrderId}
         resetToken={openSeq}
         getQuoteEnabled={!!carryingOrderId}
-        waitingFor="Choose which order this credit applies to."
+        waitingFor={`Choose which ${invoiceFirst ? "invoice" : "order"} this credit applies to.`}
         onStateChange={setSectionState}
         quoteOverride={serverQuote ?? requoteOverride}
         totalOnly={!!serverQuote}
@@ -689,7 +714,9 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : storeCreditAddedLine(money(outcome.amount ?? 0))}
+                : memoLoading
+                  ? null
+                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (
@@ -793,7 +820,7 @@ function RefundChoice({
       <span className="text-danger">
         {startsSaved ? errorText.slice(SAVED.length).trim() : errorText}
       </span>
-      {error === "dayClosed" && returnHref && (
+      {(error === "dayClosed" || error === "saleVoided") && returnHref && (
         <>
           {" "}
           <Link href={returnHref} className="font-medium text-brand-600 underline">

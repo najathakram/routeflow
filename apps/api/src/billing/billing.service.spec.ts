@@ -215,6 +215,7 @@ function make(
   const events = { emit: jest.fn().mockResolvedValue({}) } as any;
   const pricing = overrides.pricing ?? {
     // a tenant price that cannot be resolved is a BUSINESS refusal (HttpException), not an infrastructure error
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn().mockRejectedValue(new BadRequestException("no price")),
     resolveCatalogPricing: jest.fn().mockResolvedValue({
       planKey: "BUSINESS",
@@ -1560,6 +1561,7 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
   it("(5) resolveCatalogPricing throwing does not crash the handler — planKey still gets written, basePriceSnapshot left unset", async () => {
     const pricing = {
       resolveCatalogPricing: jest.fn().mockRejectedValue(new Error("isCustom plan, no price")),
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockRejectedValue(new BadRequestException("no price")),
     };
     const { svc, prisma, events } = make({ transitionCount: 1, pricing });
@@ -2266,6 +2268,30 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
         expect(create.planKey).toBeNull(); // the create branch honours the skipped plan too
       });
 
+      it("W-2917: the message applied this session a moment ago, so the snapshot is its own: no 'plan not changed' mail, no stale row", async () => {
+        const { svc, prisma } = make({ transitionCount: 1 });
+        const audits = prisma.auditLog.findFirst.getMockImplementation();
+        let committed = false; // the message's transaction, between the two reads of this run
+        prisma.tenantFeatureConfigSnapshot.findFirst.mockImplementation(async () => {
+          committed = true;
+          return { id: "snap-of-the-message" };
+        });
+        prisma.auditLog.findFirst.mockImplementation(async (args: any) =>
+          args.where.action === "STRIPE_CHECKOUT_APPLIED" && committed
+            ? { id: "a1" }
+            : (audits?.(args) ?? null),
+        );
+
+        await (svc as any).onCheckoutCompleted(withId("cs_twin", { created: 1_700_000_000 }));
+
+        expect(
+          (svc as any).billingNotification.notifyCheckoutPlanNotApplied,
+        ).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data.action)).not.toContain(
+          "STRIPE_CHECKOUT_PLAN_SKIPPED_STALE",
+        );
+      });
+
       it("MUST-FIX: a legacy session with NO planKey is guarded too (flag on): unknown tenant / foreign customer refused", async () => {
         const noPlan = {
           metadata: { tenantId: "t1" },
@@ -2299,7 +2325,7 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
         });
       });
 
-      it("flag OFF: none of the flag-ON guards read anything — no snapshot lookup, no tenant read; the only audit reads are the sticky duplicate decision and the session's APPLIED marker (both read for every flag state, S2)", async () => {
+      it("flag OFF: none of the flag-ON guards read anything — no snapshot lookup, no tenant read but the APPLIED row's own; the only audit reads are the sticky duplicate decision and the session's APPLIED marker (both read for every flag state, S2)", async () => {
         const { svc, prisma, tx, planTransition } = make({ transitionCount: 1 });
         // an unresolvable price is now alerted (go-live M3): this test is about something else
         jest
@@ -2317,7 +2343,10 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
           ),
         ).toBe(true);
         expect(prisma.tenantFeatureConfigSnapshot.findFirst).not.toHaveBeenCalled();
-        expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+        // W-2917: the one tenant read is the APPLIED row's own `from`, not a guard's
+        expect(prisma.tenant.findUnique.mock.calls).toEqual([
+          [{ where: { id: "t1" }, select: { status: true, readOnlyReason: true } }],
+        ]);
         // no CAS, no tx write (the reinstatement's dunning clear is the one subscription updateMany, SA-733r2 N5)
         expect(
           tx.tenantSubscription.updateMany.mock.calls.filter(
@@ -2496,7 +2525,11 @@ describe("BillingService.syncStripeSubscriptionPrice", () => {
     $queryRaw: jest.Mock;
   };
   let stripe: { getSubscription: jest.Mock; updateSubscription: jest.Mock; isConfigured: boolean };
-  let pricing: { checkoutPriceData: jest.Mock; resolveTenantPricing: jest.Mock };
+  let pricing: {
+    checkoutPriceData: jest.Mock;
+    scheduledPrice: jest.Mock;
+    resolveTenantPricing: jest.Mock;
+  };
   let events: { emit: jest.Mock };
 
   beforeEach(async () => {
@@ -2525,6 +2558,7 @@ describe("BillingService.syncStripeSubscriptionPrice", () => {
       checkoutPriceData: jest.fn(),
       // The sync resolves the price up front (for the MRR ledger reconciliation) and
       // again as price_data for Stripe.
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockResolvedValue({
         planKey: "GROWTH",
         planName: "Growth",
@@ -3937,6 +3971,7 @@ describe("F2: onCheckoutCompleted re-syncs an override saved during the open ses
   it("end to end: the subscription item ends at the override price, and the MRR snapshot already equals it", async () => {
     const pricing = {
       resolveCatalogPricing: jest.fn().mockResolvedValue({ monthly: 349 }),
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockResolvedValue({ planKey: "GROWTH", monthly: 150 }),
       checkoutPriceData: jest.fn().mockResolvedValue({
         currency: "usd",
@@ -4433,6 +4468,9 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
     expectNothingApplied(h);
     expect(notApplied(h)).toHaveLength(1);
     expect(notApplied(h)[0].meta).toMatchObject({ reason: "pick_price_mismatch" });
+    expect(notApplied(h)[0].meta.message).toContain(
+      "keeps charging until it is cancelled in Stripe. Apply the plan by hand, or refund the payment, unless it is the payment you recorded.",
+    );
     // never re-applied with either figure
     await (h.svc as any).onCheckoutCompleted(pickSession());
     expectNothingApplied(h);

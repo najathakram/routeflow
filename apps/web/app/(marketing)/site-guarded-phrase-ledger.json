@@ -71,12 +71,6 @@
       "why": "Says plainly the product does not do this (claims register D)."
     },
     {
-      "phrase": "photo",
-      "page": "data-in-and-out.html",
-      "sentence": "Delivery photos",
-      "why": "Listed under \"What can't I download in bulk?\": photos cannot be bulk-exported."
-    },
-    {
       "phrase": "accounting-tools",
       "page": "data-in-and-out.html",
       "sentence": "QuickBooks, Xero, or Zoho",

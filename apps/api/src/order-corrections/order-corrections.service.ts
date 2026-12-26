@@ -1,5 +1,16 @@
-import { Injectable, OnModuleInit } from "@nestjs/common";
-import { CONFIRMED_PAYMENT, roundMoney } from "@routeflow/pricing";
+import { ConflictException, HttpException, Injectable, OnModuleInit } from "@nestjs/common";
+import {
+  CASH_METHOD_FILTER,
+  CONFIRMED_PAYMENT,
+  isBlockingPayment,
+  roundMoney,
+} from "@routeflow/pricing";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { CorrectionDryRun } from "../orders/correction-void-draft";
+import { latestEditRevisionNumber } from "../orders/order-revisions";
+import { saleRowsByProduct } from "../invoices/correction/sale-revision";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { OrdersService } from "../orders/orders.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -14,6 +25,7 @@ import {
   figuresMatch,
   opState,
   sameMoney,
+  sameQty,
   type Figures,
   type OpState,
   type Plan,
@@ -53,6 +65,8 @@ export interface Reading {
     feeIsCatalog: boolean;
     feeLineLive: boolean;
     unlinkedInvoiceLines: number;
+    /** Invoices holding a credit memo or advance payment row. */
+    creditPaid: string[];
   };
   side: Side;
 }
@@ -62,14 +76,21 @@ export interface OpReport {
   state: OpState;
   why?: string;
   reading: Reading;
-  /** restate only: the figures a rolled-back run of the real resync produced (null: it returned nothing). */
+  /** restate and cut: the figures a rolled-back run of the real write produced (null: it produced none). */
   preview?: Figures | null;
+  /** cut only: the tenant's invoice-led setting. */
+  invoiceLed?: boolean;
 }
 export interface ApplyResult {
   applied: string[];
   alreadyApplied: string[];
-  /** Set when the run stopped: the op and the reason. Nothing is undone; restoring the backup is the owner's call. */
-  stopped?: { id: string; why: string };
+  /**
+   * Set when the run stopped: the op and the reason. Nothing is undone. `saved`: the cut at this op is committed.
+   * `nothingWritten`: the cut at this op was refused and its transaction wrote nothing.
+   */
+  stopped?: { id: string; why: string; saved?: true; nothingWritten?: true };
+  /** Things to say that stop nothing. */
+  warnings?: string[];
 }
 
 /** Thrown inside the preview's transaction to roll it back; carries what was read before the rollback. */
@@ -81,6 +102,15 @@ class PreviewRollback extends Error {
 
 const two = (n: number) => roundMoney(n).toFixed(2);
 
+const notCut = (why: string) => `not cut: ${why}; nothing was voided`;
+const OTHER_RUN = "another run did this already";
+
+/** The service's own plain reason: a 4xx body's `why`, else its message. */
+const reasonOf = (e: HttpException): string => {
+  const body = e.getResponse() as { why?: string; message?: string | string[] };
+  return [body?.why ?? body?.message ?? e.message].flat().join("; ");
+};
+
 @Injectable()
 export class OrderCorrectionsService implements OnModuleInit {
   constructor(
@@ -90,6 +120,7 @@ export class OrderCorrectionsService implements OnModuleInit {
     readonly invoices: InvoicesService,
     private readonly audit: AuditService,
     private readonly gateway: RouteFlowGateway,
+    private readonly featureConfig: FeatureConfigService,
   ) {}
 
   onModuleInit() {
@@ -147,13 +178,16 @@ export class OrderCorrectionsService implements OnModuleInit {
       i.payments
         .filter((p) => p.status === CONFIRMED_PAYMENT.status)
         .reduce((s, p) => s + Number(p.amount), 0);
+    const cut = op.kind === "cut";
     const fee = await db.orderItem.findFirst({
-      where: { id: op.feeLineId, orderId: op.orderId },
+      where: { id: cut ? op.lineId : op.feeLineId, orderId: op.orderId },
       select: {
         name: true,
         status: true,
         productId: true,
         invoicedQty: true,
+        qty: true,
+        deliveredQty: true,
         taxRate: true,
         categoryTaxAmount: true,
         categoryTaxType: true,
@@ -161,7 +195,23 @@ export class OrderCorrectionsService implements OnModuleInit {
     });
     const figures: Figures = {
       order: { total: two(Number(order.total)) },
-      feeInvoicedQty: Number(fee?.invoicedQty ?? 0),
+      ...(cut
+        ? {
+            line: {
+              id: op.lineId!,
+              qty: Number(fee?.qty ?? 0),
+              invoicedQty: Number(fee?.invoicedQty ?? 0),
+              deliveredQty: Number(fee?.deliveredQty ?? 0),
+            },
+            stock: fee?.productId
+              ? ((await saleRowsByProduct(db, op.orderId)).get(fee.productId) ?? 0)
+              : 0,
+            commissionRows: await db.commissionAdjustment.count({
+              where: { accrual: { invoice: { orderId: op.orderId } } },
+            }),
+            ledgerRows: await db.regulatedSalesLedger.count({ where: { orderId: op.orderId } }),
+          }
+        : { feeInvoicedQty: Number(fee?.invoicedQty ?? 0) }),
       invoices: invoices.map((i: any) => ({
         id: i.id,
         status: String(i.status),
@@ -208,6 +258,15 @@ export class OrderCorrectionsService implements OnModuleInit {
             n + i.items.filter((it: any) => it.orderItemId == null && it.systemKind == null).length,
           0,
         ),
+        creditPaid: invoices
+          .filter((i: any) =>
+            i.payments.some(
+              (p: any) =>
+                isBlockingPayment(p) &&
+                (CASH_METHOD_FILTER.notIn as readonly string[]).includes(p.method),
+            ),
+          )
+          .map((i: any) => i.id),
       },
       side,
     };
@@ -236,9 +295,103 @@ export class OrderCorrectionsService implements OnModuleInit {
     return null; // unreachable: the body always throws
   }
 
+  private cutLine(
+    op: PlanOp,
+    actor: JwtPayload,
+    reason: string,
+    opts: { dryRun?: true; read: (tx: any) => Promise<unknown>; revision?: number },
+  ) {
+    const { revision, ...correction } = opts;
+    return this.orders.updateOrderItems(
+      op.orderId,
+      {
+        replaceAll: false,
+        items: [{ id: op.lineId, qty: op.toQty, correctDelivered: true }],
+        expectedRevisionNumber: revision, // an order edit since this run read it is a 409 before any write
+      } as never,
+      actor,
+      { correction: { voidDraftId: op.voidDraftId, reason, ...correction } },
+    );
+  }
+
+  /**
+   * The cut's dry run (the real edit, void included, rolled back by the edit's own `dryRun`) judged against the plan: a
+   * cut is written only when `why` is absent. An edit that returns instead of throwing wrote something.
+   */
+  private async judgeCut(
+    op: PlanOp,
+    actor: JwtPayload,
+    reason: string,
+  ): Promise<{ preview: Figures | null; why?: string }> {
+    let preview: Figures;
+    try {
+      await this.cutLine(op, actor, reason, {
+        dryRun: true,
+        read: async (tx: any) => (await this.read(op, tx)).figures,
+      });
+      throw new Error(`op ${op.id}: the dry run did not roll back; stop and tell the lead`);
+    } catch (e) {
+      if (e instanceof HttpException) return { preview: null, why: reasonOf(e) };
+      if (!(e instanceof CorrectionDryRun)) throw e;
+      preview = e.figures.read as Figures;
+    }
+    if (!sameQty(preview.line!.invoicedQty, op.toQty!))
+      return {
+        preview,
+        why: `the invoices that stay bill ${preview.line!.invoicedQty}, not toQty`,
+      };
+    if (!figuresMatch(preview, op.expectAfter))
+      return { preview, why: "(d) the preview's figures differ from expectAfter" };
+    return { preview };
+  }
+
+  /** Inside the writing transaction, after the edit's own writes: throws unless this is exactly what the plan expects. */
+  private async assertAsPlanned(op: PlanOp, tx: any): Promise<void> {
+    const r = await this.read(op, tx);
+    const why =
+      this.invoiceRefusal(op, r) ??
+      (figuresMatch(r.figures, op.expectAfter)
+        ? null
+        : "the figures changed since the dry run and are not expectAfter");
+    if (why)
+      throw new ConflictException({
+        code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
+        message: why,
+        why,
+      });
+  }
+
+  /** cut only to what a fully cash, check or card paid invoice bills; anything else is the owner's. */
+  private cutRefusal(op: PlanOp, r: Reading): string | null {
+    const line = r.figures.line!;
+    if (op.toQty! >= line.qty || sameQty(op.toQty!, line.qty))
+      return `toQty is not below the line's qty ${line.qty}`;
+    // With a draft to void, invoicedQty is read after the void, on the dry run.
+    if (!op.voidDraftId && !sameQty(op.toQty!, line.invoicedQty))
+      return `toQty is not the line's invoicedQty ${line.invoicedQty}`;
+    return this.invoiceRefusal(op, r);
+  }
+
+  /** Every live invoice is listed by the plan and, the draft aside, paid in full by cash, check or card. */
+  private invoiceRefusal(op: PlanOp, r: Reading): string | null {
+    for (const i of r.figures.invoices) {
+      if (i.status === "VOID") continue;
+      const listed = [op.expectBefore, op.expectAfter].every((f) =>
+        f.invoices.some((e) => e.id === i.id),
+      );
+      if (!listed) return `invoice ${i.id} is not listed in both expects`;
+      if (i.id === op.voidDraftId) continue;
+      if (i.status !== "PAID" || !sameMoney(i.balance, 0) || r.facts.creditPaid.includes(i.id))
+        return `invoice ${i.id} is not paid in full by cash, check or card`;
+    }
+    return null;
+  }
+
   /** The refusals that need no write (B1 a, b, c; B2's catalog stop), each naming ids only. */
   refusal(op: PlanOp, r: Reading): string | null {
-    if (!r.facts.feeLineLive) return `fee line ${op.feeLineId} is not a live line of the order`;
+    if (!r.facts.feeLineLive)
+      return `${op.kind === "cut" ? `line ${op.lineId}` : `fee line ${op.feeLineId}`} is not a live line of the order`;
+    if (op.kind === "cut") return this.cutRefusal(op, r);
     if (op.kind === "rename")
       return r.facts.feeIsCatalog
         ? `fee line ${op.feeLineId} is a catalog product and cannot be renamed`
@@ -251,7 +404,7 @@ export class OrderCorrectionsService implements OnModuleInit {
     return null;
   }
 
-  /** Read-only: every op's state against the database now (restate ops also run the rolled-back preview). */
+  /** Read-only: every op's state against the database now (restate and cut also run their rolled-back preview). */
   async check(plan: Plan, actor: JwtPayload): Promise<OpReport[]> {
     return this.tenantCtx.run(plan.tenantId, async () => {
       const out: OpReport[] = [];
@@ -276,8 +429,32 @@ export class OrderCorrectionsService implements OnModuleInit {
           else if (!figuresMatch(preview, op.expectAfter))
             s = { state: "refuse", why: "(d) the preview's figures differ from expectAfter" };
         }
+        let invoiceLed: boolean | undefined;
+        if (op.kind === "cut") {
+          invoiceLed = await isInvoiceLed(this.featureConfig, plan.tenantId);
+          if (s.state === "apply") {
+            const judged = await this.judgeCut(op, actor, plan.reason);
+            preview = judged.preview;
+            if (judged.why) s = { state: "refuse", why: judged.why };
+          }
+          if (s.state === "refuse") {
+            const now = await this.read(op);
+            s =
+              opState(op, now.figures, now.lineName).state === "applied"
+                ? { state: "applied", why: OTHER_RUN }
+                : { state: "refuse", why: notCut(s.why!) };
+          }
+        }
         if (s.state === "apply") pending.add(op.orderId);
-        out.push({ id: op.id, kind: op.kind, state: s.state, why: s.why, reading, preview });
+        out.push({
+          id: op.id,
+          kind: op.kind,
+          state: s.state,
+          why: s.why,
+          reading,
+          preview,
+          invoiceLed,
+        });
       }
       return out;
     });
@@ -297,33 +474,72 @@ export class OrderCorrectionsService implements OnModuleInit {
       );
     const result: ApplyResult = { applied: [], alreadyApplied: [] };
     return this.tenantCtx.run(plan.tenantId, async () => {
+      const warn = (w: string) => (result.warnings ??= []).push(w);
       for (const op of plan.ops) {
+        const cut = op.kind === "cut";
+        // Read before the figures: any order edit after this point makes the cut's write stale.
+        const revision = cut
+          ? await latestEditRevisionNumber(this.prisma.forTenant(), op.orderId)
+          : undefined;
         const before = await this.read(op);
         const s = opState(op, before.figures, before.lineName);
         if (s.state === "applied") {
           result.alreadyApplied.push(op.id);
+          const first = pre.find((r) => r.id === op.id)!;
+          if (first.state === "apply" || first.why) warn(`op ${op.id}: ${OTHER_RUN}`);
           continue;
         }
         const refusal = s.state === "apply" ? this.refusal(op, before) : null;
         if (s.state === "refuse" || refusal) {
-          result.stopped = {
-            id: op.id,
-            why: refusal ?? s.why ?? "figures changed since the pre-check",
-          };
+          const why = refusal ?? s.why ?? "figures changed since the pre-check";
+          result.stopped = cut
+            ? { id: op.id, why: notCut(why), nothingWritten: true }
+            : { id: op.id, why };
           return result;
         }
+        let compared = false; // the cut's writing transaction passed the compare
+        let lateError: Error | undefined;
         try {
-          await this.write(op, actor);
+          if (cut)
+            await this.cutLine(op, actor, plan.reason, {
+              revision,
+              read: async (tx: any) => {
+                compared = false;
+                await this.assertAsPlanned(op, tx);
+                compared = true;
+              },
+            });
+          else await this.write(op, actor);
         } catch (e) {
-          result.stopped = { id: op.id, why: `the service refused: ${(e as Error).message}` };
-          return result;
+          if (!cut) {
+            result.stopped = { id: op.id, why: `the service refused: ${(e as Error).message}` };
+            return result;
+          }
+          const now = await this.read(op);
+          if (compared && sameQty(now.figures.line!.qty, op.toQty!)) lateError = e as Error;
+          else if (opState(op, now.figures, now.lineName).state === "applied") {
+            result.alreadyApplied.push(op.id);
+            warn(`op ${op.id}: ${OTHER_RUN}`);
+            continue;
+          } else {
+            const why = e instanceof HttpException ? reasonOf(e) : (e as Error).message;
+            result.stopped = { id: op.id, why: notCut(why), nothingWritten: true };
+            return result;
+          }
         }
         const after = await this.read(op);
-        const bad = this.afterProblem(op, before, after);
-        if (bad) {
+        const bad = lateError
+          ? `the call ended with an error after the save: ${lateError.message}`
+          : this.afterProblem(op, before, after);
+        // A committed cut is recorded whatever is found next; any other op stops before its audit row.
+        if (bad && !cut) {
           result.stopped = { id: op.id, why: bad };
           return result;
         }
+        if (cut && after.side.outbound !== before.side.outbound)
+          warn(
+            `op ${op.id}: the cut IS saved. The business's mail and message count changed while it ran; look at what was sent`,
+          );
         // One audit row per applied op: who, why, which plan, which op, and the figures either side.
         await this.audit.log({
           tenantId: plan.tenantId,
@@ -337,6 +553,8 @@ export class OrderCorrectionsService implements OnModuleInit {
             opId: op.id,
             kind: op.kind,
             feeLineId: op.feeLineId,
+            lineId: op.lineId,
+            voidDraftId: op.voidDraftId,
             before: before.figures,
             after: after.figures,
           },
@@ -354,7 +572,12 @@ export class OrderCorrectionsService implements OnModuleInit {
           result.stopped = {
             id: op.id,
             why: "the audit row was not written (the op itself is applied)",
+            ...(cut ? { saved: true } : {}),
           };
+          return result;
+        }
+        if (bad) {
+          result.stopped = { id: op.id, why: bad, saved: true };
           return result;
         }
       }
@@ -391,10 +614,17 @@ export class OrderCorrectionsService implements OnModuleInit {
       return "the fee line's name is not the new name";
     for (const b of before.figures.invoices) {
       const a = after.figures.invoices.find((i) => i.id === b.id);
-      if (!a || !sameMoney(a.paid, b.paid) || a.status !== b.status)
+      const voided = b.id === op.voidDraftId && b.status === "DRAFT" && a?.status === "VOID";
+      if (!a || !sameMoney(a.paid, b.paid) || (a.status !== b.status && !voided))
         return `invoice ${b.id}: its paid amount or status changed`;
     }
-    if (after.side.creditNotes !== before.side.creditNotes) return "a credit note appeared";
+    if (after.side.creditNotes !== before.side.creditNotes) return "a credit memo appeared";
+    if (op.kind === "cut") {
+      const moved = (["customerBalance", "customerCredit"] as const).find(
+        (k) => after.side[k] !== before.side[k],
+      );
+      if (moved) return `${moved} changed`;
+    }
     return null;
   }
 }

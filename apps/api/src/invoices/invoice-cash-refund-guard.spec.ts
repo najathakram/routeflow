@@ -177,10 +177,10 @@ describe("voidInvoice refuses 409 INVOICE_HAS_CASH_REFUND when part of the invoi
     expect(API_ERROR_CODES.INVOICE_HAS_CASH_REFUND).toBe("INVOICE_HAS_CASH_REFUND");
     expect(API_ERROR_CODES.ORDER_HAS_CASH_REFUND).toBe("ORDER_HAS_CASH_REFUND");
     expect(INVOICE_HAS_CASH_REFUND_MESSAGE).toBe(
-      "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
+      "Part of this invoice was refunded in cash. Issue a credit memo for the rest instead of voiding.",
     );
     expect(ORDER_HAS_CASH_REFUND_MESSAGE).toBe(
-      "Part of this order was refunded in cash. Issue a credit note instead of cancelling.",
+      "Part of this order was refunded in cash. Issue a credit memo instead of cancelling.",
     );
   });
 

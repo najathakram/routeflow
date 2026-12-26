@@ -39,7 +39,7 @@ describe("isCounterTenderRow / isForeignPaymentRow (table)", () => {
       row({ paymentGroupId: ORDER }),
       "foreign",
     ],
-    ["applied credit note", row({ method: "CREDIT_NOTE" }), "foreign"],
+    ["applied credit memo", row({ method: "CREDIT_NOTE" }), "foreign"],
     ["advance application", row({ method: "ADVANCE" }), "foreign"],
     ["CHECK DEPOSITED", row({ method: "CHECK", checkStatus: "DEPOSITED" }), "foreign"],
     ["CHECK CLEARED", row({ method: "CHECK", checkStatus: "CLEARED" }), "foreign"],

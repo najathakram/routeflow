@@ -31,15 +31,26 @@ export const API_ERROR_CODES = {
   LAYOUT_VERSION_CONFLICT: "LAYOUT_VERSION_CONFLICT",
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  INVOICE_SALE_LINE_REFUSED: "INVOICE_SALE_LINE_REFUSED",
+  INVOICE_SALE_DETAIL_REFUSED: "INVOICE_SALE_DETAIL_REFUSED",
+  INVOICE_LINES_NOT_ALLOWED: "INVOICE_LINES_NOT_ALLOWED",
+  INVOICE_LINE_NEEDS_OWN_INVOICE: "INVOICE_LINE_NEEDS_OWN_INVOICE",
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
   INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
+  INVOICE_VOID_SALE_TAKE_BACK_REFUSED: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+  INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+  INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
+  INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
+  INVOICE_SALE_NO_DRAFT_RETURN: "INVOICE_SALE_NO_DRAFT_RETURN",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
+  ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
   UPDATE_FROM_ORDER_CHOICE_MISSING: "UPDATE_FROM_ORDER_CHOICE_MISSING",
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
+  SALE_LINE_RETURNED_CHECK: "SALE_LINE_RETURNED_CHECK",
   BARCODE_TAKEN: "BARCODE_TAKEN",
   CODE_TAKEN: "CODE_TAKEN",
   PRODUCT_CODE_IN_USE: "PRODUCT_CODE_IN_USE",
@@ -174,6 +185,10 @@ export const API_ERROR_CODES = {
   UNIT_AWARE_LINE: "UNIT_AWARE_LINE",
   MERGE_PACK_MISMATCH: "MERGE_PACK_MISMATCH",
   ORDER_CHANGED_DURING_EDIT: "ORDER_CHANGED_DURING_EDIT",
+  /** W-2627: 400 from POST /orders/sell `asDraft` with a tracked-category product; nothing written. */
+  REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+  /** W-2627: 409 from POST /invoices/:id/issue-sale: not a saved invoice-first draft; nothing written or sent. */
+  INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
   ORDER_EDIT_NEEDS_LINE_IDS: "ORDER_EDIT_NEEDS_LINE_IDS",
   ORDER_EDIT_DELIVERED_LINES: "ORDER_EDIT_DELIVERED_LINES",
   /** SA-1161: a CUSTOMER edit carrying a field outside the buyer edit lists. 400, buyer-safe text, nothing written. */
@@ -195,6 +210,7 @@ export const API_ERROR_CODES = {
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   /** SA-1506 AD-3: an edit that would leave an invoiced order with no live line. 409; the step is Void invoice. */
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
+  ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",
@@ -392,6 +408,7 @@ export const API_ERROR_CODES = {
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+  INVOICE_SENDS_AFTER_DELIVERY: "INVOICE_SENDS_AFTER_DELIVERY",
   // W-2474: emailing an estimate. Nothing was emailed for the first, second and fifth; the third and fourth say what the customer holds.
   ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
   ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
@@ -460,6 +477,7 @@ export const API_ERROR_CODES = {
   STRIPE_ACCOUNT_MISMATCH: "STRIPE_ACCOUNT_MISMATCH",
   STRIPE_SUBSCRIPTION_OWNER_MISMATCH: "STRIPE_SUBSCRIPTION_OWNER_MISMATCH",
   PAYMENT_NOT_DUE: "PAYMENT_NOT_DUE",
+  PAY_REQUEST_NOT_POSSIBLE: "PAY_REQUEST_NOT_POSSIBLE",
   PAYMENT_TERMS_CHANGED: "PAYMENT_TERMS_CHANGED",
   CATCHUP_SESSION_OPEN: "CATCHUP_SESSION_OPEN",
   CATCHUP_PENDING: "CATCHUP_PENDING",
@@ -485,6 +503,7 @@ export const API_ERROR_CODES = {
   PLAN_PICK_ASK_FOR_LINK: "PLAN_PICK_ASK_FOR_LINK",
   /** 503 from subscribe / upgrade: the card-first switch could not be read and this pick would make a business with no card ACTIVE. Nothing was written; retry (AUTOPAY-1 PR-G). */
   CARD_FIRST_UNAVAILABLE: "CARD_FIRST_UNAVAILABLE",
+  PAYMENT_SERVICE_UNREACHABLE: "PAYMENT_SERVICE_UNREACHABLE",
   PAYMENT_OVERDUE: "PAYMENT_OVERDUE",
   PAYMENT_STATE_UNKNOWN: "PAYMENT_STATE_UNKNOWN",
   SCHEDULED_PRICE_CHANGE_REFUSED: "SCHEDULED_PRICE_CHANGE_REFUSED",
@@ -986,6 +1005,12 @@ export const API_ERROR_CODES = {
   ACCOUNT_IDENTIFIER_IN_USE: "ACCOUNT_IDENTIFIER_IN_USE",
   /** Create Tenant (platform-admin): startMode "trial" was sent without trialLengthDays (400). Nothing was written. */
   TENANT_TRIAL_DAYS_REQUIRED: "TENANT_TRIAL_DAYS_REQUIRED",
+  /** W-2916: the new Workspace ID has the wrong shape, is reserved, or would change the business's test class (400). */
+  WORKSPACE_ID_INVALID: "WORKSPACE_ID_INVALID",
+  /** W-2916: another business holds the Workspace ID (409). Nothing was written. */
+  WORKSPACE_ID_TAKEN: "WORKSPACE_ID_TAKEN",
+  /** W-2916: the business has customers, orders, invoices or buyer links, so its Workspace ID stays (409). */
+  WORKSPACE_ID_BUSINESS_IN_USE: "WORKSPACE_ID_BUSINESS_IN_USE",
   TENANT_BUCKET_SCAN_CAP_EXCEEDED: "TENANT_BUCKET_SCAN_CAP_EXCEEDED",
   RF_INVOICE_PAID_AT_TOO_OLD: "RF_INVOICE_PAID_AT_TOO_OLD",
   RF_INVOICE_PAID_AT_IN_FUTURE: "RF_INVOICE_PAID_AT_IN_FUTURE",
@@ -1016,11 +1041,6 @@ export const API_ERROR_CODES = {
    * (`expectedVersion` is stale). Nothing was written; reload and retry.
    */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
-  /**
-   * 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders, until
-   * the Counter switch exists, W-1496 T3b). Nothing was written.
-   */
-  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
   PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator, so they have no switches. */
@@ -1074,6 +1094,8 @@ export const API_ERROR_CODES = {
   TENANT_ADMIN_NOT_FOUND: "TENANT_ADMIN_NOT_FOUND",
   ADMIN_PENDING_SIGNUP: "ADMIN_PENDING_SIGNUP",
   ADMIN_NOT_ACTIVE: "ADMIN_NOT_ACTIVE",
+  ADMIN_ALREADY_CONFIRMED: "ADMIN_ALREADY_CONFIRMED",
+  ADMIN_ALREADY_LET_IN: "ADMIN_ALREADY_LET_IN",
   /**
    * 409 from the tier-rules setting (any tier discount above 0%) and from every order-unit switch (product, tier,
    * customer, "Apply to existing products"): they stay off until every writer of the pack price columns uses the one
@@ -1231,6 +1253,19 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
+  /** 409 from POST /vendor-bills (W-3004): this Idempotency-Key already created a DIFFERENT bill. Nothing was written. */
+  VENDOR_BILL_KEY_CONFLICT: "VENDOR_BILL_KEY_CONFLICT",
+  /** 410 from POST /vendor-bills (W-3004): the bill this Idempotency-Key created has been deleted or voided. Nothing was written. */
+  VENDOR_BILL_REPLAY_TARGET_REMOVED: "VENDOR_BILL_REPLAY_TARGET_REMOVED",
+  /** 409 from POST /bookkeeping/expenses (W-3004): this Idempotency-Key already created a DIFFERENT expense. Nothing was written. */
+  EXPENSE_KEY_CONFLICT: "EXPENSE_KEY_CONFLICT",
+  /** 410 from POST /bookkeeping/expenses (W-3004): the expense this Idempotency-Key created has been deleted. Nothing was written. */
+  EXPENSE_REPLAY_TARGET_REMOVED: "EXPENSE_REPLAY_TARGET_REMOVED",
+  /** 409 from the two supplier-payment routes (W-3005): this Idempotency-Key already saved a DIFFERENT payment. Nothing was written. */
+  SUPPLIER_PAYMENT_KEY_CONFLICT: "SUPPLIER_PAYMENT_KEY_CONFLICT",
+  /** 410 from the two supplier-payment routes (W-3005): the payment this Idempotency-Key saved has been removed from its bills. Nothing was written. */
+  SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED: "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

@@ -25,12 +25,7 @@ import { ReportToolbar } from "@/components/ReportToolbar";
 import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { BadDebtsReport } from "./_components/BadDebtsReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  paymentMethodLabel,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { paymentMethodLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import {
   BarChart,
   Bar,
@@ -55,7 +50,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -66,6 +61,7 @@ import {
   depositOverdueLine,
   toCollectLookup,
 } from "@/lib/ar-aging-rows";
+import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -73,12 +69,14 @@ import {
 } from "@/lib/receivable-summary-total";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import Link from "next/link";
-import { useTransactions, useRecordPayment, type Transaction } from "@/lib/api/bookkeeping";
+import { useTransactions, useRecordPayment, owedOn, type Transaction } from "@/lib/api/bookkeeping";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { useIsoDate } from "@/lib/day-label";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -175,7 +173,7 @@ const REPORT_GROUPS = [
       {
         id: "customer-credit-held",
         label: "Customer credit held",
-        description: "Unused advances and credit notes per customer (a liability)",
+        description: "Unused advances and credit memos per customer (a liability)",
       },
       {
         id: "estimate-details",
@@ -208,7 +206,7 @@ const REPORT_GROUPS = [
       {
         id: "refund-history",
         label: "Refund History",
-        description: "Credit note refunds, with voided payments and returned checks listed apart",
+        description: "Credit memo refunds, with voided payments and returned checks listed apart",
       },
     ],
   },
@@ -1041,6 +1039,7 @@ function ArAgingDetailsReport({
 }
 
 function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
+  const rowDate = useIsoDate(); // W-3064: a row is dated on the business's day, as the period is
   const [statusFilter, setStatusFilter] = React.useState("");
   const { data, isLoading, isFetching, isError, refetch } = useEstimateDetails(
     from,
@@ -1103,7 +1102,7 @@ function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
                 <td className="px-4 py-2.5">
                   <StatusBadge status={r.status} />
                 </td>
-                <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(r.date)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{rowDate(r.date)}</td>
                 <td
                   className={cn(
                     "px-4 py-2.5 text-sm",
@@ -1139,6 +1138,7 @@ function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
 }
 
 function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
+  const rowDate = useIsoDate(); // W-3064: a row is dated on the business's day, as the period is
   const { data, isLoading, isFetching, isError, refetch } = useReceivableSummary(from, to);
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
@@ -1184,7 +1184,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
                 {/* r.date is invoice.issueDate (UTC-midnight CALENDAR date) for INVOICE
                     rows and creditNote.createdAt (a real timestamp) otherwise — only
                     the former needs the UTC-anchored formatter (B91). */}
-                {r.type === "INVOICE" ? fmtCalendarDate(r.date) : fmtDate(r.date)}
+                {r.type === "INVOICE" ? fmtCalendarDate(r.date) : rowDate(r.date)}
               </td>
               <td className="px-4 py-2.5 font-medium text-navy">{r.transactionNumber}</td>
               <td className="px-4 py-2.5">
@@ -1220,7 +1220,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
           )}
           <tr className="bg-surface-raised">
             <td colSpan={5} className="px-4 py-2 text-navy">
-              Unused credit notes
+              Unused credit memos
             </td>
             <td />
             <td className="px-4 py-2 text-right text-navy">{fmt(breakdown.unusedCredit)}</td>
@@ -1241,8 +1241,13 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
   );
 }
 
+// W-2567: how money received reads now; shown on both reports that show it
+const MONEY_RECEIVED_NOTE =
+  "Since 22 December 2026, a payment counts in full on the day it came in, even if part of it later became customer credit. Past months follow the same rule. Overpayments saved before 23 October 2026, or taken by a driver before 11 December 2026, still count when they are used.";
+
 function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = usePaymentsReceivedReport(from, to);
+  const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
     id: string;
@@ -1262,6 +1267,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
           Total Received: {fmt(dataTotal)}
         </div>
       )}
+      <p className="mb-4 px-4 pt-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
@@ -1285,7 +1291,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
           ) : (
             rows.map((r) => (
               <tr key={r.id} className="hover:bg-surface-raised/50">
-                <td className="px-4 py-2.5 text-navy/70">{fmtDate(r.createdAt)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{payDate(r.createdAt)}</td>
                 <td className="px-4 py-2.5">
                   <Link
                     href={`/invoices/${r.invoiceId}`}
@@ -1311,6 +1317,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
 
 function TimeToGetPaidReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useTimeToGetPaid(from, to);
+  const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
     id: string;
@@ -1421,7 +1428,7 @@ function TimeToGetPaidReport({ from, to }: { from?: string; to?: string }) {
                 </td>
                 <td className="px-4 py-2.5 text-navy">{r.customer?.businessName}</td>
                 <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(r.issueDate)}</td>
-                <td className="px-4 py-2.5 text-navy/70">{fmtDate(r.paidAt)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{payDate(r.paidAt)}</td>
                 <td className="px-4 py-2.5 text-right text-navy">{r.daysToPayment ?? "\u2014"}</td>
                 <td className="px-4 py-2.5 text-right font-semibold text-navy">{fmt(r.total)}</td>
               </tr>
@@ -1705,6 +1712,10 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
   );
 }
 
+// W-2565: how cost of goods reads now
+const RETURNED_COST_NOTE =
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Since 23 December 2026, this covers refunds too. Past months changed too.";
+
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
   void isFetching;
@@ -1715,6 +1726,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
     revenue: number;
     cogs: number;
     landedCostTrueUp?: number;
+    returnedCost?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1783,6 +1795,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                 </td>
               </tr>
             ) : null}
+            {d.returnedCost ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Goods back on the shelf, from returns
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(-d.returnedCost)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
@@ -1824,6 +1846,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             </tr>
           </tbody>
         </table>
+        <p className="px-4 py-3 text-xs text-navy/70">{RETURNED_COST_NOTE}</p>
       </div>
     </div>
   );
@@ -1864,6 +1887,7 @@ function CashFlowReport({ from, to }: { from?: string; to?: string }) {
           {fmt(d.netCashFlow)}
         </p>
       </div>
+      <p className="col-span-full px-4 pb-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
     </div>
   );
 }
@@ -1912,7 +1936,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", cls)}>
-      {status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ")}
+      {badgeStatusLabel(status)}
     </span>
   );
 }
@@ -1946,9 +1970,10 @@ function LedgerReport() {
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
 
+  const duplicate = useDuplicatePaymentWarning(paymentModal?.customerId); // W-2937
   const openPayment = (tx: Transaction) => {
     setPaymentModal(tx);
-    setPayAmount(String(Math.max(0, tx.totalOwed - tx.totalPaid).toFixed(2)));
+    setPayAmount(owedOn(tx).toFixed(2));
     setPayMethod("CASH");
     setPayRef("");
   };
@@ -1961,6 +1986,7 @@ function LedgerReport() {
       toast({ title: "Please enter a valid amount greater than 0", variant: "error" });
       return;
     }
+    duplicate.drop(); // W-2937: a new save takes the old message away
     try {
       await recordPayment.mutateAsync({
         id: paymentModal.id,
@@ -1973,10 +1999,7 @@ function LedgerReport() {
       setPaymentModal(null);
     } catch (err: unknown) {
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (
-        toastDuplicatePaymentRef(err, toast, user?.role, () => void handleRecordPayment(null, true))
-      )
-        return;
+      if (duplicate.warn(err, user?.role, () => void handleRecordPayment(null, true))) return;
       // The global toast is quiet for a closed-day refusal (the hook's option): this one says why, once.
       const closedDay = dayClosedCopy(err);
       // The page's toast has no description line, and the global one is quiet: the fixed reason rides the title.
@@ -2048,7 +2071,7 @@ function LedgerReport() {
               </tr>
             )}
             {transactions.map((tx) => {
-              const balance = Math.max(0, tx.totalOwed - tx.totalPaid);
+              const balance = owedOn(tx);
               return (
                 <tr key={tx.id} className="hover:bg-surface-raised/50">
                   <td className="px-4 py-2.5">
@@ -2129,8 +2152,7 @@ function LedgerReport() {
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
             <h3 className="text-base font-semibold text-navy mb-1">Record payment</h3>
             <p className="text-sm text-navy/70 mb-4">
-              {paymentModal.customer?.businessName} &middot; Balance:{" "}
-              {fmt(Math.max(0, paymentModal.totalOwed - paymentModal.totalPaid))}
+              {paymentModal.customer?.businessName} &middot; Balance: {fmt(owedOn(paymentModal))}
             </p>
             <form onSubmit={handleRecordPayment} className="space-y-3">
               <div>
@@ -2146,17 +2168,13 @@ function LedgerReport() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">Method</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as SelectablePaymentMethod)}
+                <LastMethodSelect
+                  method={payMethod}
+                  onMethodChange={setPayMethod}
+                  customerId={paymentModal.customerId}
+                  settled={!!payRef || recordPayment.isPending}
                   className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                >
-                  {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">
@@ -2333,9 +2351,12 @@ function FinanceReportsContent() {
   const [from, setFrom] = React.useState(
     searchParams.get("from") ?? `${new Date().getFullYear()}-01-01`,
   );
-  const [to, setTo] = React.useState(
-    searchParams.get("to") ?? new Date().toISOString().split("T")[0],
-  );
+  // W-3064: the business's today; it moves once if the zone loads later, a date in the address stays
+  const zone = useTenantTimeZone();
+  const [to, setTo] = React.useState(() => searchParams.get("to") ?? tenantTodayIso(zone));
+  useResyncOnZone(zone, tenantTodayIso, to, (day) => {
+    if (!searchParams.get("to")) setTo(day);
+  });
 
   const activeInfo = reportGroups.flatMap((g) => g.reports).find((r) => r.id === activeReport);
   const needsDates = ![

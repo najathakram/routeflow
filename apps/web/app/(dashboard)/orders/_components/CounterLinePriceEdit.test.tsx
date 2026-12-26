@@ -124,7 +124,8 @@ describe("CounterLinePriceEdit: the dialog", () => {
     const { onApply } = mount();
     open();
     fireEvent.change(field("Price per item"), { target: { value: "7.25" } });
-    fireEvent.change(field("Reason (optional)"), { target: { value: "  damaged box " } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    fireEvent.change(field("Reason, optional, Cola"), { target: { value: "  damaged box " } });
     fireEvent.submit(field("Price per item"));
     expect(onApply).toHaveBeenCalledWith({
       mode: "set",
@@ -206,7 +207,7 @@ describe("CounterLinePriceEdit: the dialog", () => {
     },
   );
 
-  it("a special-tier customer's real change needs a reason (named in the copy); with one it applies", () => {
+  it("W-2854: a special-tier line with a real change applies with no reason; the box is behind a link", () => {
     const special: PriceEditLine = {
       tierPrice: 8,
       listPrice: 10,
@@ -214,39 +215,15 @@ describe("CounterLinePriceEdit: the dialog", () => {
       qty: 1,
       unitWord: "each",
     };
-    const { onApply } = mount({ line: special, customerName: "Acme Foods" });
+    const { onApply } = mount({ line: special });
     open();
+    expect(screen.queryByRole("textbox", { name: /^Reason/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     fireEvent.change(field("Price per item"), { target: { value: "6" } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Add a reason. Acme Foods has a special price on this item.",
-    );
-    expect(onApply).not.toHaveBeenCalled();
-    fireEvent.change(field("Reason (required)"), { target: { value: "damaged" } });
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    expect(onApply).toHaveBeenCalledWith(
-      expect.objectContaining({ unitPrice: 6, reason: "damaged" }),
-    );
-  });
-
-  // CQ-14: the label must not promise "optional" on a line the rule then refuses without one.
-  it("labels the reason (required) on a special-tier line and (optional) on a standard one", () => {
-    const special: PriceEditLine = {
-      tierPrice: 8,
-      listPrice: 10,
-      tier: 2,
-      qty: 1,
-      unitWord: "each",
-    };
-    const a = mount({ line: special });
-    open();
-    expect(field("Reason (required)")).toHaveAttribute("aria-required", "true");
-    expect(screen.queryByRole("textbox", { name: "Reason (optional)" })).toBeNull();
-    a.unmount();
-    mount({ line: plain });
-    open();
-    expect(field("Reason (optional)")).not.toHaveAttribute("aria-required");
-    expect(screen.queryByRole("textbox", { name: "Reason (required)" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ unitPrice: 6 }));
+    expect(onApply.mock.calls[0][0]).not.toHaveProperty("reason");
   });
 
   it("Cancel and Escape change nothing and hand focus back through onClosed", async () => {

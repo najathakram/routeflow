@@ -12,6 +12,10 @@ export const OP_KEYS = {
   refreshToken: "rf:op:refreshToken",
 } as const;
 
+/** W-2916: fired after a staff token refresh, so what was read from the old token is read again. */
+export const SESSION_REFRESHED = "rf:session-refreshed";
+export const announceSessionRefresh = () => window.dispatchEvent(new Event(SESSION_REFRESHED));
+
 export const BUYER_KEYS = {
   accessToken: "rf:buyer:accessToken",
   refreshToken: "rf:buyer:refreshToken",

@@ -89,6 +89,11 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
     "CTX",
   ),
+  "orders/packing-slip.service.ts": R(
+    1, // W-2719: readInvoiceLayout, is the packing slip picked for "Total by product"
+    "OrdersController packing slips (tenant JWT)",
+    "REQUEST",
+  ),
   "orders/orders.service.ts": R(
     1,
     "OrdersController / buyer routes (BuyerTenantInterceptor); order-sweep wraps each group in tenantCtx.run",
@@ -122,7 +127,7 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
   ),
   "system-config/settings.controller.ts": R(
-    50, // W-1485 PR-4: +1, the seed switch's set; W-1486: -5, the invoice layout switches' sets collapse into one loop over INVOICE_LAYOUT_KEYS (+1 footerText set); was 54: W-1485 PR2c: +1, the invoice layout's hideSectionSubtotals set; IF-8b: +4, invoiceCcRecipients and invoiceCcAutomaticSends get and set; IF-4b: +1, accountBalanceMode set; SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts; IF-9b: +2, listDefaultPageSize get and set; IF-1b: +2, invoiceStartMode get and set
+    53, // W-2799: +1, one productTotals place on or off; W-2855: +1, the list-columns set; W-2719: +1, the productTotalsPlaces set; W-1485 PR-4: +1, the seed switch's set; W-1486: -5, the invoice layout switches' sets collapse into one loop over INVOICE_LAYOUT_KEYS (+1 footerText set); was 54: W-1485 PR2c: +1, the invoice layout's hideSectionSubtotals set; IF-8b: +4, invoiceCcRecipients and invoiceCcAutomaticSends get and set; IF-4b: +1, accountBalanceMode set; SA-1197: +1, the invoice layout's showAccountBalance set; W-1499 S1 (R-567): the SA-1209 sidebar layout set moved to nav-layout-settings.ts; IF-9b: +2, listDefaultPageSize get and set; IF-1b: +2, invoiceStartMode get and set
     "SettingsController (@Roles, tenant JWT); receiptFooter, listDefaultPageSize and invoiceStartMode refuse without a tenant",
     "REQUEST",
   ),

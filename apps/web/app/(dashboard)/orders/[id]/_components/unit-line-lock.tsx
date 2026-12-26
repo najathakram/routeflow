@@ -1,4 +1,10 @@
-import { invoiceLineQtyText } from "@routeflow/pricing";
+import {
+  formatQtySplit,
+  type HeldSplitLine,
+  invoiceLineQtyText,
+  plural,
+  storedUnitSplit,
+} from "@routeflow/pricing";
 import type { OrderItem } from "@/lib/api/orders";
 
 // B718 / SA-388: the ONE count function for a unit line lives in @routeflow/pricing (#2276 —
@@ -33,6 +39,7 @@ export interface LockableEditLine {
  * SA-388: the first LOCKED unit line (no derivable count) that this session changed — its price,
  * note, qty or a substitution. Cancelling is still allowed (it sends no qty). Both save paths
  * call this BEFORE building a payload and refuse with a visible message when it returns a line.
+ * W-2841: a line that says its loose pieces ("8 pcs") takes a price or a note on them; only its count is locked.
  */
 export function findLockedUnitLineEdit<T extends LockableEditLine>(
   items: T[],
@@ -45,9 +52,10 @@ export function findLockedUnitLineEdit<T extends LockableEditLine>(
     const priceChanged = Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001;
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
     const qtyChanged = Math.abs(edited.qty - edited.originalQty) > 0.0001;
+    const saysPieces = !edited.packLocked && Number(orig.pieces ?? 0) > 0;
     return (
-      priceChanged ||
-      (noteChanged && !edited.packLocked) ||
+      (priceChanged && !saysPieces) ||
+      (noteChanged && !edited.packLocked && !saysPieces) ||
       qtyChanged ||
       !!edited.substituteProductId
     );
@@ -123,9 +131,49 @@ export function LockedUnitLineBadge({ display }: { display?: LockedUnitLineDispl
   );
 }
 
+/** The fields of an edit row that say what a unit line counts now, and the line as it is stored. */
+export interface CountedEditLine {
+  qty: number;
+  unit?: string;
+  unitLabel?: string;
+  storedLine?: HeldSplitLine;
+}
+
+/** W-2801: a delivered line's quantity as text: "3 Cases + 8 pcs" when it keeps its loose pieces, else its count. */
+export function deliveredQtyText(item: CountedEditLine): string {
+  const kept = storedUnitSplit(item, item.storedLine);
+  return kept ? invoiceLineQtyText({ ...kept, unitLabel: item.unitLabel }) : String(item.qty);
+}
+
+/**
+ * The words after the count. W-2801: a unit line says its own unit at every count, and its loose pieces while it keeps them
+ * ("3" "Cases" "+ 8 pcs"), so the row never reads as whole Cases. The pieces stand under the unit, so the amount stays on
+ * the row; they are never cut short, a long unit name is.
+ */
+export function QtyWords({ item }: { item: CountedEditLine }) {
+  const kept = storedUnitSplit(item, item.storedLine);
+  const word = "min-w-0 max-w-[6rem] truncate";
+  if (!kept)
+    return (
+      <span aria-hidden className={word}>
+        {item.unitLabel ? plural(item.unitLabel, item.qty) : item.unit?.trim() || "qty"}
+      </span>
+    );
+  return (
+    <span className="flex min-w-0 flex-col leading-tight">
+      <span aria-hidden className={word}>
+        {plural(item.unitLabel ?? "", item.qty)}
+      </span>
+      <span data-testid="unit-line-loose" className="whitespace-nowrap">
+        + {formatQtySplit({ ...kept, boxes: 0 })}
+      </span>
+    </span>
+  );
+}
+
 /** SA-1097 A-2: the copy of a stored split line whose own pack can't be read. The toast (generic-toast-copy) says the same of the refused save. */
 export const PACK_LOCKED_COPY =
-  "This line's pack size can't be read from the sale, so its total can't be changed here. To fix the amount, use a return or a credit note. You can still edit its note.";
+  "This line's pack size can't be read from the sale, so its total can't be changed here. To fix the amount, use a return or a credit memo. You can still edit its note.";
 
 export function PackLockedBadge() {
   return (

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { TenantPricingCard } from "./TenantPricingCard";
 
@@ -109,5 +109,34 @@ describe("ordinary payment link on the admin card", () => {
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Create link" }),
     );
     expect(await screen.findByText("Payment opens again in a few minutes.")).toBeInTheDocument();
+  });
+});
+
+describe("the pricing is read again with the business (W-2917)", () => {
+  const live = {
+    ...pricing,
+    subscription: { ...pricing.subscription, stripeSubId: "sub_1", status: "active" },
+  };
+
+  it("drops the live subscription, keeps a typed fee and keeps it all when the read fails", async () => {
+    mockFetchPricing.mockResolvedValueOnce(live).mockResolvedValueOnce(pricing);
+    const { rerender } = render(<TenantPricingCard tenantId="tenant-1" readAgainOn={1} />);
+    expect(await screen.findByText(/Live Stripe subscription/)).toBeInTheDocument();
+    const monthly = screen.getByLabelText(/monthly/i);
+    fireEvent.change(monthly, { target: { value: "7" } });
+
+    rerender(<TenantPricingCard tenantId="tenant-1" readAgainOn={2} />);
+    expect(screen.queryByText("Loading pricing…")).not.toBeInTheDocument();
+    expect(await screen.findByText(/No live Stripe subscription yet/)).toBeInTheDocument();
+    expect(monthly).toHaveValue(7);
+
+    mockFetchPricing.mockRejectedValueOnce(new Error("down"));
+    await act(async () => {
+      rerender(<TenantPricingCard tenantId="tenant-1" readAgainOn={3} />);
+    });
+    expect(mockFetchPricing).toHaveBeenCalledTimes(3);
+    expect(screen.getByText(/No live Stripe subscription yet/)).toBeInTheDocument();
+    expect(screen.queryByText("Failed to load pricing")).not.toBeInTheDocument();
+    expect(monthly).toHaveValue(7);
   });
 });

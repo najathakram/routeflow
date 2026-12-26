@@ -1,12 +1,13 @@
 import { apiClient } from "./api-client";
 import { setTenantCookie, clearTenantCookie } from "./tenant-cookie";
 import { rememberLastWorkspace } from "./last-workspace";
-import { OP_KEYS } from "./auth-keys";
+import { OP_KEYS, announceSessionRefresh } from "./auth-keys";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { getImpersonation, clearImpersonation } from "./impersonation";
 import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
 import { parkStoredLiveCarts } from "./counter-live-cart-park";
 import { clearAllInvoiceDrafts, resumeInvoiceDraftWrites } from "./invoice-draft-storage";
+import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 export { OP_PRESENCE_COOKIE, clearOpPresenceCookie } from "./presence-cookies";
 
@@ -110,12 +111,18 @@ export function adoptTokenPair(data: {
     // sign-out has cleared the cookie above.
     rememberLastWorkspace(data.user.tenantSlug);
   }
+  announceSessionRefresh();
 }
 
-export async function login(username: string, password: string): Promise<AuthResponse> {
+export async function login(
+  username: string,
+  password: string,
+  tenantId?: string,
+): Promise<AuthResponse> {
   const { data } = await apiClient.post<AuthResponse>("/auth/login", {
     username,
     password,
+    tenantId,
   });
   adoptTokenPair(data);
   resumeInvoiceDraftWrites(); // a fresh sign-in may save drafts again
@@ -153,14 +160,27 @@ export async function logout(): Promise<void> {
   window.location.href = "/login";
 }
 
+/** null: no session to restore. Throws when the server didn't answer (W-2741): the session may still be good. */
 export async function refreshTokens(): Promise<AuthResponse | null> {
   const refreshToken =
     typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
   if (!refreshToken) return null;
+  // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
+  const accessToken = localStorage.getItem(OP_KEYS.accessToken);
+  const replaced = () =>
+    localStorage.getItem(OP_KEYS.refreshToken) !== refreshToken ||
+    localStorage.getItem(OP_KEYS.accessToken) !== accessToken;
+  // A renewal made elsewhere is announced here too, so this tab reads what it brought.
+  const superseded = () => {
+    if (localStorage.getItem(OP_KEYS.accessToken)) announceSessionRefresh();
+    return null;
+  };
   try {
     const { data } = await apiClient.post<AuthResponse>("/auth/refresh", {
       refreshToken,
     });
+    requireToken(data);
+    if (replaced()) return superseded();
     localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
     localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
     // Sliding window: keep the middleware-visible presence signal alive only
@@ -168,12 +188,18 @@ export async function refreshTokens(): Promise<AuthResponse | null> {
     setOpPresenceCookie();
     // Re-sync the tenant cookie in case it drifted (impersonation, multi-tab
     // tenant switch) while this session's access token was still valid.
-    if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
+    if (data.user?.tenantSlug) {
+      setTenantCookie(data.user.tenantSlug);
+      // W-2916: /login fills this in after sign-out; a support session never changes it.
+      if (!getImpersonation()) rememberLastWorkspace(data.user.tenantSlug);
+    }
+    announceSessionRefresh();
     return data;
   } catch (err) {
+    if (serverDidNotJudge(err)) throw err;
+    if (replaced()) return superseded();
     // The session is dead (token rejected) → drop the presence signal so the
-    // landing page stops auto-redirecting. Network blips keep the cookie —
-    // failing toward "no redirect" is the safe direction.
+    // landing page stops auto-redirecting.
     const status = (err as { response?: { status?: number } })?.response?.status;
     if (status === 401 || status === 403) clearOpPresenceCookie();
     return null;

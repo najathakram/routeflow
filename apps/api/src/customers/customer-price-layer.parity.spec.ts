@@ -120,7 +120,6 @@ describe("A-1: the endpoint, the serializer and customerLinePrice are billing's 
       { ...PRODUCT, pricePerUnit: 42 },
       1,
       33,
-      null,
       await billingLayer(h, null),
     );
     expect(staff).toMatchObject({ unitPrice: 33, priceType: "SPECIAL", overridden: false });
@@ -150,13 +149,7 @@ describe("A-1: the endpoint, the serializer and customerLinePrice are billing's 
       layered: true,
     });
     expect(
-      decideTierOverride(
-        { ...PRODUCT, pricePerUnit: 42 },
-        1,
-        45,
-        null,
-        await billingLayer(h, null),
-      ),
+      decideTierOverride({ ...PRODUCT, pricePerUnit: 42 }, 1, 45, await billingLayer(h, null)),
     ).toMatchObject({ priceType: "MANUAL", overridden: false });
   });
 

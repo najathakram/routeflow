@@ -42,9 +42,7 @@ function Harness({
         unitWord={unitWord}
         basePrice={basePrice}
         unitPrice={s.unitPrice}
-        originalUnitPrice={startPrice}
         overrideReason={reason}
-        isSpecial={isSpecial}
         refusedOff={s.refusedOff}
         onPriceChange={(net) => {
           onWrite?.(net);
@@ -98,7 +96,7 @@ describe("PriceEditRow: an amount off above the price (W-1764)", () => {
     await userEvent.type(offField(), "45");
     expect(state().unitPrice).toBe(8);
     expect(screen.getByRole("alert")).toHaveTextContent(SENTENCE("$10.00"));
-    expect(screen.queryByText("Add a reason to change this customer's special price.")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /^Reason/ })).toBeNull();
   });
 
   it("a saved discount and an upsold line go back to their own price", async () => {

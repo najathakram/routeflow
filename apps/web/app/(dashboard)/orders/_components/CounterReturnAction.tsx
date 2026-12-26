@@ -10,6 +10,7 @@ import { CREDIT_WORDS } from "@routeflow/types";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useOrder } from "@/lib/api/orders";
+import { useCreditNote } from "@/lib/api/credit-notes";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import {
@@ -20,7 +21,7 @@ import {
   handOverLine,
   REFUND_COPY,
   refundedLine,
-  storeCreditAddedLine,
+  creditResultLine,
 } from "@/app/(dashboard)/returns/_components/refund-copy";
 import { orderActionAccess } from "../[id]/order-action-access";
 
@@ -31,15 +32,34 @@ function money(n: number): string {
 /** Store credit stays on the account: this line must never tell the clerk to hand money back
  *  (that would give the value twice). Only the refund path says to hand it back. (A walk-in return is never
  *  store credit: the dialog refuses it, SA-959.) */
-function storeCreditLine(amount: number | undefined, customer: string | null | undefined): string {
+function storeCreditLine(
+  amount: number | undefined,
+  customer: string | null | undefined,
+  memo?: Parameters<typeof creditResultLine>[1],
+): string {
   const who = customer?.trim() || "the customer";
   return amount !== undefined
-    ? `Return recorded. ${storeCreditAddedLine(money(amount)).replace(/\.$/, "")} for ${who}.`
+    ? `Return recorded. ${creditResultLine(money(amount), memo).replace(/\.$/, "")} for ${who}.`
     : `Return recorded. ${CREDIT_WORDS.returnGiven} for ${who}.`;
+}
+
+/** W-2861: the saved memo says how much came off invoices; the same words as the dialog's result. */
+function CreditedLine({
+  creditNoteId,
+  amount,
+  customer,
+}: {
+  creditNoteId: string;
+  amount: number | undefined;
+  customer: string | null | undefined;
+}) {
+  const { data: memo, isLoading } = useCreditNote(creditNoteId);
+  return <>{isLoading ? "Return recorded." : storeCreditLine(amount, customer, memo)}</>;
 }
 
 /** SA-929: the words come from what the server recorded (RecordedInfo is read off its answer). */
 function recordedLine(recorded: RecordedInfo, customer: string | null | undefined): string {
+  if (recorded.saleVoided) return REFUND_COPY.voidedReceipt;
   if (recorded.pending) return REFUND_COPY.pendingReceipt;
   if (recorded.resolution === "REFUND" && recorded.amount !== undefined) {
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";
@@ -68,6 +88,7 @@ export function CounterReturnAction({
   const statusRef = React.useRef<HTMLParagraphElement>(null);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const [recorded, setRecorded] = React.useState<RecordedInfo | null>(null);
+  const [creditNoteId, setCreditNoteId] = React.useState<string | null>(null);
   React.useEffect(() => {
     if (recorded) statusRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [recorded]);
@@ -126,7 +147,8 @@ export function CounterReturnAction({
           e.preventDefault();
           buttonRef.current.focus();
         }}
-        onRecorded={(_ret, info) => {
+        onRecorded={(ret, info) => {
+          setCreditNoteId(ret?.creditNoteId ?? null);
           setRecorded(info ?? { resolution: "STORE_CREDIT" });
           onRecordedProp?.();
           onDone?.();
@@ -138,7 +160,15 @@ export function CounterReturnAction({
           role="status"
           className="order-last col-span-2 basis-full text-sm font-medium text-navy"
         >
-          {recordedLine(recorded, order.customer?.businessName)}
+          {creditNoteId && recorded.resolution === "STORE_CREDIT" && !recorded.pending ? (
+            <CreditedLine
+              creditNoteId={creditNoteId}
+              amount={recorded.amount}
+              customer={order.customer?.businessName}
+            />
+          ) : (
+            recordedLine(recorded, order.customer?.businessName)
+          )}
         </p>
       ) : null}
     </>

@@ -127,15 +127,11 @@ import { CounterCameraStrip, useCameraScanEngine } from "./CounterCameraStrip";
 import { scrollPageToTop } from "@/lib/scroll-top";
 import { useCounterLiveCart } from "./useCounterLiveCart";
 import { liveCartKey } from "@/lib/counter-live-cart-keys";
+import { PlaceTotals } from "@/components/ProductTotals";
 import { addScannedProduct, stepLine, type SaleLine, type StepUnit } from "./counter-sale-scan";
 import { COUNTER_LICENSE_NOTE, CounterLineRow } from "./CounterLineRow";
 import type { CounterPriceEdit } from "./CounterLinePriceEdit";
-import {
-  applyPriceEdit,
-  discountsTotal,
-  lineNeedingReason,
-  resetPriceEdit,
-} from "./counter-sale-price-edit";
+import { applyPriceEdit, discountsTotal, resetPriceEdit } from "./counter-sale-price-edit";
 import {
   isBoxedLine,
   lineQtyLabel,
@@ -317,7 +313,9 @@ export function CounterSaleScreen() {
   // SA-1026: "Check not received yet" under Check (named customer): sent as On account + expectedMethod CHECK.
   const [checkNotReceived, setCheckNotReceived] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [receipt, setReceipt] = React.useState<CounterSaleResponse | null>(null);
+  const [receipt, setReceipt] = React.useState<
+    (CounterSaleResponse & { paymentUnconfirmed?: boolean }) | null
+  >(null);
   // Set only when the receipt came from "Check sale status": the cash the clerk ENTERED on the attempt (the server stores
   // no cash tendered), so the receipt can show tendered and change, labelled "as entered".
   const [enteredTender, setEnteredTender] = React.useState<number | null>(null);
@@ -621,7 +619,8 @@ export function CounterSaleScreen() {
   const receiptHeadingRef = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => {
     if (!receipt) refocus();
-    else {
+    // W-2977: a receipt only marked unconfirmed (lost answer) is not a new one: scroll and focus stay
+    else if (!receipt.paymentUnconfirmed) {
       // POS-1: keyboard focus lands on the receipt heading. CQ-33: without scrolling to it, and the page back at its top, so
       // a clerk who had scrolled the sale down to the Complete buttons reads the receipt from its first line.
       receiptHeadingRef.current?.focus({ preventScroll: true });
@@ -1372,14 +1371,6 @@ export function CounterSaleScreen() {
     // exactly that, so the sale waits rather than tender against a figure the server will refuse (CQ-01 / CQ-28).
     if (!categoriesLoaded && lines.some((l) => l.trackedCategoryId)) {
       setError("Still loading the regulated charges. Try again in a moment.");
-      return null;
-    }
-    // POS-5: the shared rule (decideStaffOverride) says a special-price customer's edited line needs a reason: no POST.
-    const unreasoned = lineNeedingReason(lines, reprice.tierFor);
-    if (unreasoned) {
-      setError(
-        `Add a reason for ${unreasoned.name}. ${customer?.businessName ?? "This customer"} has a special price on it.`,
-      );
       return null;
     }
     // W-863: the return is quoted BEFORE Complete (a blocked one says why); the key pair is minted here, once per attempt.
@@ -2171,6 +2162,8 @@ export function CounterSaleScreen() {
               </>
             ) : null}
           </div>
+
+          <PlaceTotals place="counter" lines={lines} />
 
           <CounterReturnsMount
             customerId={namedCustomer ? customer.id : null}

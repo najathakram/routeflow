@@ -17,9 +17,11 @@ import {
   subscribeImpersonation,
 } from "./impersonation";
 import { isOperatorSurface } from "./api-client";
+import { SESSION_REFRESHED } from "./auth-keys";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
+import { refreshUntilJudged } from "./refresh-until-judged";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +43,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
 
+  // Ends the wait below; a sign-in or sign-out here does too.
+  const stopWait = React.useRef(() => {});
+
   // On mount: restore session from stored token (or try refresh)
   React.useEffect(() => {
     // A hard load with an expired impersonation token never runs the request interceptor: end it here, through the one
@@ -52,15 +57,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(stored);
       setIsLoading(false);
     } else {
-      refreshTokens()
-        .then((data) => {
-          if (data) setUser(data.user);
-          // No restorable session → any lingering presence cookie is stale;
-          // drop it so the landing page stops auto-redirecting.
-          else clearOpPresenceCookie();
-        })
-        .finally(() => setIsLoading(false));
+      stopWait.current = refreshUntilJudged(refreshTokens, (data) => {
+        // null with a stored session: another tab renewed it while this one asked.
+        const restored = data?.user ?? getStoredUser();
+        if (restored) setUser(restored);
+        // No restorable session → any lingering presence cookie is stale;
+        // drop it so the landing page stops auto-redirecting.
+        else clearOpPresenceCookie();
+        setIsLoading(false);
+      });
     }
+    return () => stopWait.current();
   }, []);
 
   // Impersonation set/clear swaps the active token without a route change —
@@ -76,6 +83,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next = getStoredUser();
       if (next) setUser(next);
     });
+  }, []);
+
+  // W-2916: the back office can change the Workspace ID under a signed-in person. A refresh here or in another tab
+  // brings the new one; only a changed ID on the same account is applied.
+  React.useEffect(() => {
+    const reread = () => {
+      const next = getStoredUser();
+      if (!next) return;
+      setUser((prev) =>
+        prev?.id === next.id && prev.tenantSlug !== next.tenantSlug ? next : prev,
+      );
+    };
+    window.addEventListener(SESSION_REFRESHED, reread);
+    window.addEventListener("storage", reread);
+    return () => {
+      window.removeEventListener(SESSION_REFRESHED, reread);
+      window.removeEventListener("storage", reread);
+    };
   }, []);
 
   React.useEffect(() => {
@@ -95,11 +120,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = React.useCallback(async (username: string, password: string): Promise<AuthUser> => {
     const data = await apiLogin(username, password);
+    stopWait.current();
     setUser(data.user);
+    setIsLoading(false);
     return data.user;
   }, []);
 
   const logout = React.useCallback(async () => {
+    stopWait.current();
     setUser(null);
     await apiLogout(); // redirects to /login
   }, []);

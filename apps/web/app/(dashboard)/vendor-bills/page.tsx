@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   SupplierFilterChip,
   SupplierFilterSelect,
-  SupplierNameLink,
   useSupplierBills,
   useSupplierFilter,
 } from "./_components/SupplierBillsFilter";
@@ -21,9 +20,6 @@ import {
   Trash2,
   Filter,
   Sparkles,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
   ArrowUp,
   ArrowDown,
   Paperclip,
@@ -34,10 +30,10 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Button, cn, Modal, useToast, EmptyState, Badge, Select } from "@routeflow/ui/web";
-import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -66,7 +62,15 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
+import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
+import { addDaysIso } from "@/lib/invoice-terms";
+import { KPI_CELL, StatTile } from "./_components/StatTile";
+import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
+import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
+import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
@@ -87,17 +91,18 @@ import {
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
-import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import {
   tenantTodayIso,
   useResyncOnZone,
   useTenantTimeZone,
   useTenantToday,
 } from "@/lib/tenant-timezone";
-import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
+import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
@@ -108,53 +113,6 @@ import {
 import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
-
-function StatTile({
-  label,
-  value,
-  hint,
-  money,
-  ring,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  money?: boolean;
-  ring?: "warning" | "danger";
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border border-surface-border bg-white p-3 shadow-card md:p-4",
-        ring === "warning" && "border-warning",
-        ring === "danger" && "border-danger",
-      )}
-    >
-      <span className="eyebrow-label block">{label}</span>
-      <span
-        className={cn(
-          "mt-0.5 block text-xl text-navy md:mt-1.5 md:text-2xl",
-          money ? "money" : "font-semibold tracking-[-0.02em]",
-          ring === "warning" && "text-[#B45309]",
-          ring === "danger" && "text-danger",
-        )}
-      >
-        {value}
-      </span>
-      {hint && (
-        <span className="mt-1 block text-xs text-navy/70 line-clamp-2 md:line-clamp-none">
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** One KPI tile's cell: about 46% wide below md so two tiles and the edge of the third show. */
-const KPI_CELL =
-  "flex w-[46%] shrink-0 snap-start flex-col md:order-none md:w-auto md:shrink [&>*]:flex-1";
 
 // ─── Status filter options ─────────────────────────────────────────────────────
 
@@ -202,16 +160,6 @@ function getDaysForBillTerms(terms: string): number | null {
   }
 }
 
-/** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
- *  invoices/new/page.tsx's addDaysIso (local-getter math loses a day across a
- *  DST boundary). */
-function addBillDaysIso(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return iso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
 interface LineItemRow {
@@ -256,6 +204,8 @@ function CreateBillModal({
 }) {
   const { toast } = useToast();
   const createBill = useCreateVendorBill();
+  const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
+  const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
   const savePrefs = useSavePreferences();
@@ -267,7 +217,10 @@ function CreateBillModal({
   const suppliers: Array<{ id: string; name: string; defaultTerms?: string }> = suppliersData ?? [];
 
   const [supplierId, setSupplierId] = React.useState("");
-  const [billDate, setBillDate] = React.useState(todayIso());
+  const zone = useTenantTimeZone();
+  const [billDate, setBillDate] = React.useState(() => tenantTodayIso(zone));
+  // through the handler, so a due date that came from terms moves too
+  useResyncOnZone(zone, tenantTodayIso, billDate, handleBillDateChange);
   const [dueDate, setDueDate] = React.useState("");
   const [termsLabel, setTermsLabel] = React.useState("");
   // Set when the operator types straight into the Due Date field: their exact
@@ -280,10 +233,13 @@ function CreateBillModal({
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  // W-2989: run on a refused create only, so the blur pre-check never takes the focus.
+  const showWhy = useRevealFirst(formRef);
   const [createProductOpen, setCreateProductOpen] = React.useState(false);
   // W-758: an open product popup takes the dialog's first Escape (closes the popup, never the bill form)
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
@@ -352,7 +308,7 @@ function CreateBillModal({
     if (isOpen) {
       setSupplierId("");
       setPurchaseOrderId("");
-      setBillDate(todayIso());
+      setBillDate(tenantTodayIso(zone));
       setDueDate("");
       setTermsLabel("");
       dueDateEditedRef.current = false;
@@ -364,6 +320,8 @@ function CreateBillModal({
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
+      setSaved(null);
+      keys.current = newKeySet();
       if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
     }
   }, [isOpen]);
@@ -406,7 +364,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
     setTermsLabel(supplierDefault);
-    setDueDate(addBillDaysIso(billDate, days));
+    setDueDate(addDaysIso(billDate, days));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId, suppliers]);
 
@@ -415,7 +373,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(t);
     if (days !== null) {
       dueDateEditedRef.current = false;
-      setDueDate(addBillDaysIso(billDate, days));
+      setDueDate(addDaysIso(billDate, days));
     }
   }
 
@@ -423,7 +381,7 @@ function CreateBillModal({
     setBillDate(d);
     if (dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(termsLabel);
-    if (days !== null && d) setDueDate(addBillDaysIso(d, days));
+    if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
@@ -445,6 +403,7 @@ function CreateBillModal({
   }
   function removeLineItem(i: number) {
     setLineItems((prev) => prev.filter((_, idx) => idx !== i));
+    setErrors((prev) => dropLine(prev, i));
   }
 
   const lineTotal = roundMoney(
@@ -454,25 +413,15 @@ function CreateBillModal({
     ),
   );
 
-  function validate() {
-    const errs: Record<string, string> = {};
-    if (!supplierId) errs.supplierId = "Select a supplier.";
-    if (!billDate) errs.billDate = "Bill date is required.";
-    if (!dueDate) errs.dueDate = "Due date is required.";
-    if (lineItems.length === 0) errs.items = "Add at least one line item.";
-    lineItems.forEach((row, i) => {
-      if (!row.description.trim()) errs[`desc_${i}`] = "Description is required.";
-      if (!row.qty || parseFloat(row.qty) <= 0)
-        errs[`qty_${i}`] = "Quantity must be greater than 0.";
-      // B469: cost may be NEGATIVE (a discount/deposit line, mirroring mobile
-      // scan-to-bill since #791) — only require that a number was entered.
-      // The server enforces the real invariant (the bill must not NET
-      // negative) via MONEY_INVARIANT on save.
-      if (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost))) {
-        errs[`cost_${i}`] = "Cost is required.";
-      }
-    });
-    return errs;
+  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const errors = stillWrong(flagged, validate());
+
+  function createAnyway() {
+    // The blur pre-check can show the banner before the form is complete.
+    const errs = validate();
+    setErrors(errs);
+    if (Object.keys(errs).length === 0) postBill(true);
+    else showWhy();
   }
 
   function postBill(allowDuplicate: boolean) {
@@ -488,6 +437,7 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
+        keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: () => {
@@ -496,17 +446,29 @@ function CreateBillModal({
           onClose();
         },
         onError: (err: unknown) => {
+          const first = savedTry(err);
+          setSaved(first);
+          if (first) {
+            showWhy();
+            // That second bill is saved too: the next "Create anyway" is a further one.
+            if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
+            return;
+          }
           // A match against an existing bill is recoverable in the form (open that
           // bill, or override) — everything else is the server's own explanation.
           const dup = getDuplicateVendorBillError(err);
           if (dup) {
             setDuplicate(dup.duplicate);
+            showWhy();
             return;
           }
           // Over-billing a linked PO is a refusal to fix in the form, not a passing toast.
           const refusal = getPoBillRefusal(err);
           if (refusal) {
+            // The new reason replaces the old one. (A lost answer keeps the banner and its Create anyway.)
+            setDuplicate(null);
             setPoRefusal(refusal);
+            showWhy();
             return;
           }
           const data = (
@@ -561,6 +523,7 @@ function CreateBillModal({
     const errs = validate();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
+      showWhy();
       return;
     }
     setErrors({});
@@ -571,12 +534,13 @@ function CreateBillModal({
   return (
     <>
       <Modal
-        scroll={false} // B1444: CLIP
         open={isOpen}
         onClose={onClose}
         onEscapeKeyDown={(e) => {
           if (productPopupEscRef.current?.()) e.preventDefault();
         }}
+        onInteractOutside={keepScreenFillingWindow}
+        className="supports-[height:100dvh]:max-h-[92dvh]" // W-2971: clear of a phone browser's bars
         title="New supplier bill"
         description="Record a supplier bill for inventory received."
         footer={
@@ -590,7 +554,13 @@ function CreateBillModal({
           </>
         }
       >
-        <form id="create-bill-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        <form
+          ref={formRef}
+          id="create-bill-form"
+          onSubmit={handleSubmit}
+          noValidate
+          className="space-y-4"
+        >
           {fromPo && purchaseOrderId === fromPo.id && (
             <div className="space-y-1 text-sm text-navy/80">
               <span className="inline-flex rounded-full border border-brand-300 bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-600">
@@ -615,19 +585,13 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {duplicate && (
-            <DuplicateBillBanner
-              duplicate={duplicate}
-              disabled={createBill.isPending}
-              invoiceNumber={supplierInvoiceNumber}
-              onCreateAnyway={() => {
-                // The blur pre-check can show this banner before the form is complete.
-                const errs = validate();
-                setErrors(errs);
-                if (Object.keys(errs).length === 0) postBill(true);
-              }}
-            />
-          )}
+          <BillCreateAnswer
+            saved={saved}
+            duplicate={duplicate}
+            disabled={createBill.isPending}
+            invoiceNumber={supplierInvoiceNumber}
+            onCreateAnyway={createAnyway}
+          />
           {poRefusal && (
             <div
               role="alert"
@@ -680,8 +644,15 @@ function CreateBillModal({
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
+              <label
+                htmlFor="bill-supplier"
+                className="mb-1.5 block text-sm font-medium text-navy/80"
+              >
+                Supplier
+              </label>
               <SupplierSelect
+                id="bill-supplier"
+                errorId={errors.supplierId ? "bill-supplier-err" : undefined}
                 value={supplierId}
                 onChange={(id: string) => {
                   setSupplierId(id);
@@ -693,7 +664,11 @@ function CreateBillModal({
                 placeholder="Select supplier…"
                 className={cn("h-10", errors.supplierId ? "border-danger" : undefined)}
               />
-              {errors.supplierId && <p className="mt-1 text-xs text-danger">{errors.supplierId}</p>}
+              {errors.supplierId && (
+                <p id="bill-supplier-err" className="mt-1 text-xs text-danger">
+                  {errors.supplierId}
+                </p>
+              )}
             </div>
             <div>
               <label
@@ -742,6 +717,8 @@ function CreateBillModal({
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>
               <input
+                aria-label="Bill date"
+                {...invalidProps(errors.billDate, "bill-date-err")}
                 type="date"
                 value={billDate}
                 onChange={(e) => handleBillDateChange(e.target.value)}
@@ -750,7 +727,11 @@ function CreateBillModal({
                   errors.billDate ? "border-danger" : "border-surface-border",
                 )}
               />
-              {errors.billDate && <p className="mt-1 text-xs text-danger">{errors.billDate}</p>}
+              {errors.billDate && (
+                <p id="bill-date-err" className="mt-1 text-xs text-danger">
+                  {errors.billDate}
+                </p>
+              )}
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
@@ -769,6 +750,8 @@ function CreateBillModal({
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Due date</label>
               <input
+                aria-label="Due date"
+                {...invalidProps(errors.dueDate, "bill-due-err")}
                 type="date"
                 value={dueDate}
                 min={billDate || undefined}
@@ -781,7 +764,11 @@ function CreateBillModal({
                   errors.dueDate ? "border-danger" : "border-surface-border",
                 )}
               />
-              {errors.dueDate && <p className="mt-1 text-xs text-danger">{errors.dueDate}</p>}
+              {errors.dueDate && (
+                <p id="bill-due-err" className="mt-1 text-xs text-danger">
+                  {errors.dueDate}
+                </p>
+              )}
             </div>
           </div>
           <div>
@@ -809,6 +796,7 @@ function CreateBillModal({
                     </div>
                     <ProductCombobox
                       escapeCloseRef={productPopupEscRef}
+                      errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
                       onCreateNew={(search) => {
@@ -818,15 +806,19 @@ function CreateBillModal({
                       }}
                     />
                     {errors[`desc_${i}`] && (
-                      <p className="mt-1 text-xs text-danger">{errors[`desc_${i}`]}</p>
+                      <p id={`vb-desc-err-${i}`} className="mt-1 text-xs text-danger">
+                        {errors[`desc_${i}`]}
+                      </p>
                     )}
                   </div>
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">
+                      <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
                         Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
+                        id={`vb-qty-${i}`}
+                        {...invalidProps(errors[`qty_${i}`], `vb-qty-err-${i}`)}
                         type="number"
                         placeholder="1"
                         min="0.001"
@@ -881,7 +873,7 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
-                        {...caseCostHintProps(row, i)}
+                        {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
                         onChange={(e) =>
                           updateLineItem(i, { unitCost: e.target.value, touched: true })
                         }
@@ -901,6 +893,7 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+                  <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&
                     !Number.isNaN(parseFloat(row.unitCost)) && (
@@ -933,21 +926,28 @@ function CreateBillModal({
             />
           </div>
         </form>
+        {/* Outside the form: a submit in this window must not create the bill (#5315). */}
+        <InnerWindow
+          open={createProductOpen}
+          label="New product"
+          onClosed={() => document.getElementById(`vb-qty-${createProductForIndex}`)?.focus()}
+        >
+          <InlineCreateProductModal
+            isOpen={createProductOpen}
+            onClose={() => setCreateProductOpen(false)}
+            initialName={createProductSearch}
+            onCreated={(product) => {
+              if (createProductForIndex >= 0) {
+                updateLineItem(
+                  createProductForIndex,
+                  pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+                );
+              }
+              setCreateProductOpen(false);
+            }}
+          />
+        </InnerWindow>
       </Modal>
-      <InlineCreateProductModal
-        isOpen={createProductOpen}
-        onClose={() => setCreateProductOpen(false)}
-        initialName={createProductSearch}
-        onCreated={(product) => {
-          if (createProductForIndex >= 0) {
-            updateLineItem(
-              createProductForIndex,
-              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
-            );
-          }
-          setCreateProductOpen(false);
-        }}
-      />
     </>
   );
 }
@@ -961,6 +961,7 @@ function InventoryPurchasesTab() {
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [needsMappingOnly, setNeedsMappingOnly] = React.useState(false);
+  const columns = useBusinessColumns("vendorBills", BILL_COLUMNS);
   const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [sortCol, setSortCol] = React.useState("billDate");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
@@ -1015,16 +1016,6 @@ function InventoryPurchasesTab() {
       setSortDir("asc");
     }
   };
-  const SortIcon = ({ col }: { col: string }) => {
-    if (sortCol !== col)
-      return <ChevronsUpDown className="h-3 w-3 ml-0.5 text-current/40 inline" />;
-    return sortDir === "asc" ? (
-      <ChevronUp className="h-3 w-3 ml-0.5 inline" />
-    ) : (
-      <ChevronDown className="h-3 w-3 ml-0.5 inline" />
-    );
-  };
-
   const toggleSelect = (bill: VendorBill) => {
     setSelectedBills((prev) => {
       const next = new Map(prev);
@@ -1358,14 +1349,14 @@ function InventoryPurchasesTab() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-3">
         <input
           type="search"
-          placeholder="Search by bill # or supplier…"
+          placeholder="Bill #, supplier or supplier's invoice no."
           aria-label="Search bills"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(1);
           }}
-          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-64"
+          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-80"
         />
         <FiltersDisclosure
           layout="contents"
@@ -1490,266 +1481,34 @@ function InventoryPurchasesTab() {
             </div>
           </div>
         </FiltersDisclosure>
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
-      {/* Phone cards below md; the table takes over from md up. Loading, error and empty keep the
-          table's own state rows at every width. Same balance rule and selection as the table. */}
-      {!isLoading && !isError && bills.length > 0 && (
-        <>
-          {/* While bills are selected the fixed bar covers the bottom of the screen: pad the list. */}
-          <RecordCardList>
-            {sortedBills.map((bill: VendorBill) => {
-              const overdue = isOverdue(bill, today);
-              const balance = billBalance(bill);
-              return (
-                <RecordCard
-                  key={bill.id}
-                  href={`/vendor-bills/${bill.id}`}
-                  title={bill.billNumber}
-                  amountLabel="Balance"
-                  amount={fmt(balance)}
-                  amountTone={balance > 0 ? "danger" : "default"}
-                  subtitle={bill.supplier?.name ?? "—"}
-                  badges={
-                    <>
-                      <Badge status={bill.status} />
-                      {bill.status === "DRAFT" &&
-                        ((bill.items ?? []).length === 0 ||
-                          (bill.items ?? []).some((i) => !i.productId)) && (
-                          <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                            needs items
-                          </span>
-                        )}
-                    </>
-                  }
-                  meta={
-                    <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
-                      <span className={cn(overdue && "font-medium text-red-600")}>
-                        Due {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </span>
-                      <span>Total {fmt(Number(bill.totalOwed ?? 0))}</span>
-                      <span>Paid {fmt(Number(bill.totalPaid ?? 0))}</span>
-                      {bill.purchaseOrder?.poNumber && (
-                        <span>PO {bill.purchaseOrder.poNumber}</span>
-                      )}
-                    </span>
-                  }
-                  selected={selectedBills.has(bill.id)}
-                  onSelectedChange={() => toggleSelect(bill)}
-                />
-              );
-            })}
-          </RecordCardList>
-        </>
-      )}
-
-      {/* Table */}
-      <div
-        className={cn(
-          "overflow-hidden rounded-lg border border-surface-border",
-          !isLoading && !isError && bills.length > 0 && "hidden md:block",
-        )}
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-surface-border bg-surface-raised">
-              <tr>
-                <th className="w-10 px-4 py-3">
-                  <input
-                    type="checkbox"
-                    checked={allOnPageSelected}
-                    onChange={toggleSelectAll}
-                    className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                  />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Bill #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("supplier")}
-                >
-                  Supplier <SortIcon col="supplier" />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">PO #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("billDate")}
-                >
-                  Bill date <SortIcon col="billDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("dueDate")}
-                >
-                  Due date <SortIcon col="dueDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("total")}
-                >
-                  Total <SortIcon col="total" />
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Paid</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Balance</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("status")}
-                >
-                  Status <SortIcon col="status" />
-                </th>
-                <th className="w-10 px-3 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-border bg-white">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center">
-                    <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
-                  </td>
-                </tr>
-              ) : isError ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-danger">
-                    Failed to load. Please try again.
-                  </td>
-                </tr>
-              ) : bills.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="p-0">
-                    {search || statusFilter || dateFrom || dateTo || supplierId ? (
-                      <EmptyState
-                        variant="data"
-                        title="No matching bills"
-                        description="No bills match your current search and filters."
-                        action={
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setSearch("");
-                              setStatusFilter("");
-                              setDateFrom("");
-                              setDateTo("");
-                              setSupplier("");
-                            }}
-                          >
-                            Clear filters
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <EmptyState
-                        variant="data"
-                        title="No supplier bills yet"
-                        description="Record a supplier bill to track inventory spend."
-                        action={
-                          <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                            New bill
-                          </Button>
-                        }
-                      />
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                sortedBills.map((bill: VendorBill) => {
-                  const overdue = isOverdue(bill, today);
-                  return (
-                    <tr
-                      key={bill.id}
-                      onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                      className={cn(
-                        "cursor-pointer transition-colors hover:bg-surface-raised",
-                        overdue && "border-l-4 border-l-red-400",
-                        selectedBills.has(bill.id) && "bg-brand-50",
-                      )}
-                    >
-                      <td className="w-10 px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedBills.has(bill.id)}
-                          onChange={() => toggleSelect(bill)}
-                          className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
-                        {bill.billNumber}
-                        {bill.status === "DRAFT" &&
-                          ((bill.items ?? []).length === 0 ||
-                            (bill.items ?? []).some((i) => !i.productId)) && (
-                            <span
-                              title="No items or unmapped lines — receiving won't update inventory costs"
-                              className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
-                            >
-                              needs items
-                            </span>
-                          )}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-navy">
-                        <SupplierNameLink supplier={bill.supplier} />
-                      </td>
-                      <td className="px-4 py-3 text-navy font-mono text-xs">
-                        {(bill as any).purchaseOrder?.poNumber ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy">
-                        {fmtCalendarDate(bill.billDate ?? bill.createdAt)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-4 py-3",
-                          overdue ? "text-red-600 font-medium" : "text-navy",
-                        )}
-                      >
-                        {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1.5 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-medium text-navy">
-                        {fmt(Number(bill.totalOwed ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right text-navy">
-                        {fmt(Number(bill.totalPaid ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {(() => {
-                          const bal = Math.max(
-                            0,
-                            Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0),
-                          );
-                          return (
-                            <span
-                              className={cn("font-medium", bal > 0 ? "text-danger" : "text-navy")}
-                            >
-                              {fmt(bal)}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge status={bill.status} />
-                      </td>
-                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          title="View bill"
-                          onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                          className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <BillsList
+        show={columns.show}
+        bills={bills}
+        sortedBills={sortedBills}
+        isLoading={isLoading || columns.loading}
+        isError={isError}
+        today={today}
+        selectedBills={selectedBills}
+        allOnPageSelected={allOnPageSelected}
+        toggleSelect={toggleSelect}
+        toggleSelectAll={toggleSelectAll}
+        sortCol={sortCol}
+        sortDir={sortDir}
+        toggleSort={toggleSort}
+        hasFilters={!!(search || statusFilter || dateFrom || dateTo || supplierId)}
+        onClearFilters={() => {
+          setSearch("");
+          setStatusFilter("");
+          setDateFrom("");
+          setDateTo("");
+          setSupplier("");
+        }}
+        onNewBill={() => setIsCreateOpen(true)}
+      />
 
       {/* Pagination */}
       {meta && meta.totalPages > 1 && (
@@ -1959,7 +1718,6 @@ function OtherExpensesTab() {
   const expenses = (data?.data ?? []) as Expense[];
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
-  const total = expenses.reduce((s, e) => s + Number(e.amount), 0);
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
@@ -2163,7 +1921,8 @@ function OtherExpensesTab() {
         )}
         {!isLoading && meta && (
           <span className="ml-auto text-sm text-navy/70">
-            {meta.total} expenses · {fmt(total)} total
+            {meta.total} expenses
+            {meta.totalAmount != null && ` · ${fmt(meta.totalAmount)} total`}
           </span>
         )}
       </div>

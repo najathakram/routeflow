@@ -47,6 +47,23 @@ export interface PriceAdjustmentOverpaidInvoice {
   overpaidBy: number;
 }
 
+/**
+ * W-3095: every bulk refusal made BEFORE any write (whatever its status and code) also carries these: the targets
+ * that can't change, and how many of the others can. Re-sending the request with their ids in `leaveOutInvoiceIds`
+ * writes the others.
+ */
+export interface PriceAdjustmentCannotChange {
+  invoiceId: string;
+  invoiceNumber: string | null;
+  code: string;
+  overpaidBy?: number;
+}
+
+export interface PriceAdjustmentCannotChangeFields {
+  cannotChange: PriceAdjustmentCannotChange[];
+  canChange: number;
+}
+
 export interface PriceAdjustmentOverpaysBody {
   code: typeof API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS;
   message: string;
@@ -87,8 +104,6 @@ export const INVOICE_EDIT_BLOCK_REASONS = [
   "PART_OF_ORDER",
   "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
-  "PAYING_CASH",
-  "PAYING_ONLINE",
   "PENDING_PAYMENT",
   "PAID",
   "CREDIT",
@@ -108,6 +123,10 @@ export interface InvoiceEditBlocked {
   /** Set when the invoice comes from an order (ORDER_LINKED, PART_OF_ORDER, and NOT_ADMIN's "Edit order" button). */
   orderId?: string | null;
   orderNumber?: string | null;
+  /** W-2635, `CREDIT` only: the save would take the total below this much already credited. */
+  creditedTotal?: number;
+  /** W-2635, `CREDIT` only: the invoice is a draft, so there is no "give credit" step to name. */
+  draft?: boolean;
 }
 
 export interface InvoiceEditFields {
@@ -122,6 +141,26 @@ export interface InvoiceEditFields {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
+  /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */
+  linesEditableBeforeDelivery?: boolean;
+  /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
+  issueSaleOffered?: boolean;
+  /** W-2860: this draft's sale was saved as "deliver later": its goods are already out of stock (staff only). */
+  deliverLater?: boolean;
+  /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
+  voidCancelsSale?: boolean;
+  /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
+  orderRevisionNumber?: number;
+}
+
+/** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */
+export interface VoidInvoiceResult {
+  saleNotCancelled?: boolean;
+}
+
+/** W-2860, on the answer of "Mark delivered": what a voided invoice of the sale had billed, now on a draft to check. */
+export interface IssueSaleResult {
+  leftAsDraft?: Array<{ id: string; invoiceNumber: string; total: number }>;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -187,6 +226,8 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */
+  creditCreated?: number;
   /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
   creditedBefore: number;
   /**
@@ -196,7 +237,7 @@ export interface InvoiceEditPreview {
    */
   wouldRefuse: string | null;
   /** The numbers behind a credit-limit `wouldRefuse`, or the reason again; null when nothing would be refused. */
-  refusal: { reason?: string; limit?: number; exposure?: number } | null;
+  refusal: { reason?: string; limit?: number; exposure?: number; creditedTotal?: number } | null;
   /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
   resyncs: { commission: boolean; ledger: boolean };
   /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
@@ -240,6 +281,15 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
+}
+
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
@@ -250,6 +300,11 @@ export interface ShippedCut {
   delivered: number;
   qtyBefore: number;
   qtyAfter: number;
+  /**
+   * W-2598: an old sale with no delivered count: `delivered` is the billed quantity ("Counted from the invoice."). The void's
+   * `INVOICE_VOID_SALE_ANSWER_MISSING` lists such lines' ids under the same name.
+   */
+  countFromInvoice?: true;
 }
 
 /**
@@ -264,7 +319,14 @@ export interface SaleEditAnswerPreview {
   heldBy?: ExcessHold;
   /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
   reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields; `creditNoteId` is null when only a return took from the line. */
+  by?: string;
+  productName?: string;
+  creditNoteId?: string | null;
+  creditedTotal?: number;
+  uncited?: boolean;
   retryable: boolean;
+  notice?: string;
   statusAfter: string | null;
   totalAfter: number | null;
   subtotalAfter: number | null;
@@ -274,8 +336,14 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
-  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
+  memoUsed?: number;
+  /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 export interface InvoiceSaleEditPreview {
@@ -372,4 +440,27 @@ export interface InvoiceAddressSnapshot {
   city: string;
   state: string;
   zip: string;
+}
+
+/** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */
+export interface LoweredAfterPayment {
+  count: number;
+  total: number;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    customerName: string | null;
+    /** The business's day (YYYY-MM-DD) of the latest cut. */
+    day: string;
+    totalBefore: number;
+    totalAfter: number;
+    lowered: number;
+    /** True when `totalBefore` is what had been paid, a total the invoice never had. */
+    fromPaid: boolean;
+    /** Paid back to the customer out of the credit these cuts made. */
+    paidBack: number;
+    reason: string | null;
+    /** The editors, in the revision history's own terms. */
+    by: Array<{ byName: string | null; byUserId: string | null; bySupport: boolean }>;
+  }>;
 }

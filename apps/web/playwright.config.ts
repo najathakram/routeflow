@@ -568,7 +568,7 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
     },
 
-    // ── B465 fix round 2: SPECIAL-tier reason required (spec 48) ─────────────
+    // ── W-2854: a SPECIAL-tier price saves with no reason (spec 48) ─────────────
     // Same posture as order-edit-pricing above — a client-side requirement
     // with no web unit runner behind it, so this runs only against a live app
     // instance (deploy-triggered or `local:e2e`), self-provisions its own

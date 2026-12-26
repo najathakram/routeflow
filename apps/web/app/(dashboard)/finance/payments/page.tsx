@@ -7,6 +7,7 @@ import { Paperclip, ArrowUp, ArrowDown, ChevronRight } from "lucide-react";
 import { CustomerSearchPicker } from "../../orders/_components/CustomerSearchPicker";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
@@ -31,14 +32,15 @@ import {
 } from "@/components/PaymentPlanSection";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { useCustomers } from "@/lib/api/customers";
 import { useToast, EmptyState, Button, Badge, Select, Modal, cn } from "@routeflow/ui/web";
 import Link from "next/link";
-import { fmt, fmtDate } from "@/lib/formatting";
+import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useIsoDate } from "@/lib/day-label";
 import {
   SELECTABLE_PAYMENT_METHODS,
   ALL_PAYMENT_METHODS,
@@ -82,6 +84,13 @@ function SortIcon({ col, sortBy, sortDir }: { col: string; sortBy: string; sortD
 }
 
 // ─── Record Payment Modal ──────────────────────────────────────────────────────
+
+/** What a row prints: a receipt's whole total when it settled several invoices, else the payment's own amount. */
+const shownPayment = (p: {
+  amount: number;
+  status?: string;
+  receiptGroup?: { total: number } | null;
+}) => ({ amount: p.receiptGroup ? p.receiptGroup.total : p.amount, status: p.status });
 
 /** A labelled amount input (the two money fields of the Record payment form). */
 function MoneyField({
@@ -194,6 +203,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   };
   const changeCustomer = () => {
     if (paymentKey.hasUnknown()) return;
+    duplicate.drop(); // W-2937: the form keeps the amount and reference, so the old customer's message goes
     setCustomerId("");
     setPickedName("");
     setCustomerSearch("");
@@ -201,6 +211,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     form.setPins({});
   };
 
+  const duplicate = useDuplicatePaymentWarning(customerId); // W-2937
   const handleSave = async (status: "DRAFT" | "PAID", recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
     if (!customerId || !keyScope) {
@@ -214,6 +225,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     // The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render.
     const shown = shownPlan(form);
     if (blocked || !shown) return;
+    duplicate.drop(); // W-2937: a new save takes the old message away
     // X1: bind TMethod to web's enterable subset at the use site — `method`
     // is now typed `SelectablePaymentMethod` above, so this compiles without
     // the `as any` the loosened (generic, `TMethod = string`) shared DTO used
@@ -271,8 +283,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
       if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true)))
-        return;
+      if (duplicate.warn(err, user?.role, () => void handleSave(status, true))) return;
       toast({
         title: "Failed to record payment",
         description: genericToastCopy(err),
@@ -384,6 +395,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
             check={check}
             onCheckChange={setCheck}
             applyDefault
+            customerId={customerId}
+            settled={!!reference || record.isPending}
           />
         </div>
 
@@ -493,6 +506,8 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function FinancePaymentsPage() {
+  useTenantTimeZone(); // W-3064: rows are dated on the business's day, as the filter is
+  const payDate = useIsoDate();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
     setTitle("Payments received");
@@ -950,7 +965,7 @@ export default function FinancePaymentsPage() {
               href={`/finance/payments/${p.id}`}
               title={p.receiptGroup?.number ?? p.paymentNumber ?? p.reference ?? "—"}
               dimmed={p.status === "VOID"}
-              amount={fmt(p.receiptGroup ? p.receiptGroup.total : p.amount)}
+              amount={fmt(shownPayment(p).amount)}
               subtitle={p.invoice.customer?.businessName ?? "—"}
               badges={
                 <>
@@ -960,11 +975,12 @@ export default function FinancePaymentsPage() {
                     {METHOD_LABELS[p.method] ?? p.method}
                   </span>
                   <Badge status={(p.status ?? "PAID") as PaymentStatus} />
+                  <MovedToCredit payment={shownPayment(p)} />
                 </>
               }
               meta={
                 <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{fmtDate(p.paidAt ?? p.createdAt)}</span>
+                  <span>{payDate(p.paidAt ?? p.createdAt)}</span>
                   {((p.reference && p.paymentNumber) || p.imageKey) && (
                     <span className="inline-flex items-center gap-1">
                       {p.imageKey && (
@@ -1044,7 +1060,7 @@ export default function FinancePaymentsPage() {
                   <th
                     onClick={() => toggleSort("settledAt")}
                     title={BANK_DATE_HELP}
-                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell cursor-pointer select-none hover:text-navy"
                   >
                     Bank date <SortIcon col="settledAt" sortBy={sortBy} sortDir={sortDir} />
                   </th>
@@ -1064,7 +1080,7 @@ export default function FinancePaymentsPage() {
                   >
                     Method <SortIcon col="method" sortBy={sortBy} sortDir={sortDir} />
                   </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
+                  <th className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell">
                     Reference
                   </th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
@@ -1084,9 +1100,9 @@ export default function FinancePaymentsPage() {
                     onClick={() => router.push(`/finance/payments/${p.id}`)}
                     className={`cursor-pointer hover:bg-surface-raised/50 transition-colors ${p.status === "VOID" ? "opacity-50" : ""}`}
                   >
-                    <td className="px-4 py-3 text-navy">{fmtDate(p.paidAt ?? p.createdAt)}</td>
-                    <td className="px-4 py-3 text-navy/70">
-                      {p.settledAt ? fmtDate(p.settledAt) : "—"}
+                    <td className="px-4 py-3 text-navy">{payDate(p.paidAt ?? p.createdAt)}</td>
+                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
+                      {p.settledAt ? payDate(p.settledAt) : "—"}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-navy">
                       {p.receiptGroup?.number ?? p.paymentNumber ?? "—"}
@@ -1115,7 +1131,7 @@ export default function FinancePaymentsPage() {
                         {METHOD_LABELS[p.method] ?? p.method}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-navy/70">
+                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
                       <div className="flex items-center gap-1.5">
                         {p.imageKey && (
                           <span title="Has receipt image" className="inline-flex shrink-0">
@@ -1129,7 +1145,10 @@ export default function FinancePaymentsPage() {
                       <Badge status={(p.status ?? "PAID") as PaymentStatus} />
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-success">
-                      {fmt(p.receiptGroup ? p.receiptGroup.total : p.amount)}
+                      {fmt(shownPayment(p).amount)}
+                      <span className="block">
+                        <MovedToCredit payment={shownPayment(p)} />
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="relative group inline-block">

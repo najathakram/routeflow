@@ -1,3 +1,4 @@
+import { legacyLinePieces } from "./legacy-line-pieces";
 import { unitLineCount } from "./unit-line-count";
 import { INVARIANT_UNIT_WORDS, plural, unitWords } from "./unit-words";
 
@@ -15,14 +16,16 @@ export interface CountableLine {
   boxes?: unknown;
   pieces?: unknown;
   unitsPerBox?: unknown;
-  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, pieces = 0, qty = count x factor. */
+  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, qty in pieces; a part unit also has loose pieces. */
   unitLabel?: string | null;
+  /** A form line's pieces per `unitLabel` unit, where it has no `unitsPerBox`. */
+  unitFactor?: unknown;
   /** The product's own pack / base words (till snapshot). */
   packLabel?: string | null;
   baseLabel?: string | null;
   /** The selling unit of an unboxed line ("each", "bottle", "kg"). */
   unit?: string | null;
-  product?: { unit?: string | null } | null;
+  product?: { unit?: string | null; unitsPerBox?: unknown } | null;
   /** A system-written line (the NSF bounce fee): never goods, never counted. */
   systemKind?: string | null;
 }
@@ -85,11 +88,14 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
       buckets.set(word, (buckets.get(word) ?? 0) + n);
       added = true;
     };
-    // A named-unit line is stored boxes=count, pieces=0, qty=count x factor, so it is checked
+    // A named-unit line stores boxes=count (a part unit also loose pieces), so it is checked
     // BEFORE the boxed branch and counted in its own unit.
     const named = (li.unitLabel ?? "").trim();
     if (named) {
-      const count = unitLineCount(li);
+      // A part Case (SA-178) stores boxes=Cases and loose pieces: each counts in its own word.
+      const loose = num(li.pieces);
+      add(PIECE, loose);
+      const count = loose > 0 ? num(li.boxes) : unitLineCount(li);
       packWords.add(wordOf(named));
       if (count != null) add(wordOf(named), count);
       else {
@@ -134,6 +140,24 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
   };
 }
 
+/**
+ * A line with no split and no unit name of a product sold in packs (as sold, or now): its qty may count
+ * boxes (Edit order before W-2776) or pieces, so no total may claim either. The unit "box" settles it
+ * only when the line was packed: the product's word may have changed since.
+ */
+function isUnclearLine(li: CountableLine): boolean {
+  if (!(num(li.qty) > 0)) return false;
+  const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
+  const packed = num(li.unitsPerBox) > 1;
+  const boxed = packed || num(li.product?.unitsPerBox) > 1;
+  return bare && boxed && !(packed && wordOf(li.unit ?? li.product?.unit) === BOX);
+}
+
+/** W-2776: the ORDER's reading of an unclear line, the same as its own row's: the qty counts boxes. */
+export function boxesIfUnclear<L extends CountableLine>(li: L): L {
+  return isUnclearLine(li) ? { ...li, boxes: li.qty, pieces: 0 } : li;
+}
+
 /** "1 line", "12 lines", "0 lines". */
 export function formatLineWord(n: number): string {
   return n === 1 ? "1 line" : `${n} lines`;
@@ -169,36 +193,130 @@ export function formatLineCounts(c: LineCounts): string {
  * OWN selling unit: `unit`, else the live `product.unit` (drafts and issued invoices alike), else
  * pieces (a manual line, or a generic word). Known seam: an issued line reads the LIVE unit, so a
  * catalog unit edit shows on a reprint; a later step snapshots product.unit at issue (no field yet).
- * A system line (the NSF fee) is skipped.
+ * A system line (the NSF fee) is skipped. One unclear line (W-2776) and the row shows the lines only.
  */
 export function formatInvoiceLineCounts(items: ReadonlyArray<CountableLine>): string {
-  return formatLineCounts(
-    summarizeLineCounts(
-      items.map(
-        ({
-          qty,
-          boxes,
-          pieces,
-          unitsPerBox,
-          unitLabel,
-          packLabel,
-          baseLabel,
-          unit,
-          product,
-          systemKind,
-        }) => ({
-          qty,
-          boxes,
-          pieces,
-          unitsPerBox,
-          unitLabel,
-          packLabel,
-          baseLabel,
-          unit,
-          product: { unit: product?.unit },
-          systemKind,
-        }),
-      ),
+  const counts = summarizeLineCounts(
+    items.map(
+      ({
+        qty,
+        boxes,
+        pieces,
+        unitsPerBox,
+        unitLabel,
+        packLabel,
+        baseLabel,
+        unit,
+        product,
+        systemKind,
+      }) => ({
+        qty,
+        boxes,
+        pieces,
+        unitsPerBox,
+        unitLabel,
+        packLabel,
+        baseLabel,
+        unit,
+        product: { unit: product?.unit, unitsPerBox: product?.unitsPerBox },
+        systemKind,
+      }),
     ),
   );
+  return items.some(isUnclearLine) ? formatLineWord(counts.lines) : formatLineCounts(counts);
+}
+
+/** W-2719: the product family a line counts under. */
+export interface LineFamily {
+  key: string;
+  name: string;
+}
+
+export interface FamilyRow extends LineFamily {
+  lines: number;
+  /** "25 pcs" ("25 cans") when every line is surely pieces of one word, else today's unit words ("3 cases", "2.5 kg"). */
+  headline: string;
+  /** The boxes and loose pieces under a total; null when they say nothing more. */
+  detail: string | null;
+}
+
+/** The STORED qty and the word it counts in, only when it is surely a piece count; else null. */
+function surePieces(li: CountableLine): { word: string; count: number } | null {
+  if ((li.unitLabel ?? "").trim()) return null;
+  const split = li.boxes != null || li.pieces != null;
+  const word = wordOf(split ? li.baseLabel : (li.unit ?? li.product?.unit));
+  const read = legacyLinePieces(
+    {
+      qty: Number(li.qty),
+      boxes: split ? num(li.boxes) : null,
+      pieces: split ? num(li.pieces) : null,
+    },
+    null,
+    // omitted when the pack size was not read: never a guess
+    { productPackNow: li.product?.unitsPerBox as number | null | undefined },
+  );
+  return "pieces" in read ? { word, count: read.pieces } : null;
+}
+
+/**
+ * W-2719: one row per product family, in first-seen order; lines with no product go in one last row,
+ * "Other lines", so the rows add up to the line count. `familyOf`: null = no product, undefined = a
+ * product whose family isn't known, which empties the answer (a short total is worse than none).
+ * Empty too unless some family has two or more counted lines.
+ */
+export function summarizeByFamily<L extends CountableLine>(
+  lines: ReadonlyArray<L>,
+  familyOf: (line: L) => LineFamily | null | undefined,
+): FamilyRow[] {
+  const groups = new Map<string, { name: string; lines: L[] }>();
+  const loose: L[] = [];
+  for (const li of lines) {
+    // a many-piece unit a business named "Unit" or "Each" would count as that many single pieces
+    const named = (li.unitLabel ?? "").trim();
+    const size = li.unitsPerBox ?? li.unitFactor;
+    if (named && wordOf(named) === PIECE && (size == null || num(size) !== 1)) return [];
+    if (!summarizeLineCounts([li]).byUnit.length) {
+      // a system line or an emptied row; a quantity nothing counted would make the total short
+      if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
+      continue;
+    }
+    if (isUnclearLine(li)) return []; // a missing total beats a wrong one
+    const fam = familyOf(li);
+    if (fam === undefined) return [];
+    if (fam === null) loose.push(li);
+    else {
+      const g = groups.get(fam.key);
+      if (g) g.lines.push(li);
+      else groups.set(fam.key, { name: fam.name, lines: [li] });
+    }
+  }
+  if (![...groups.values()].some((g) => g.lines.length > 1)) return [];
+  const rows = [...groups].map(([key, g]): FamilyRow => {
+    const counts = summarizeLineCounts(g.lines);
+    const words = formatUnitCounts(counts);
+    const each = g.lines.map(surePieces);
+    // one total only when every line counts in the same word ("25 cans"); mixed words stay apart
+    const word = each[0]?.word;
+    const total = each.every((e) => e && e.word === word)
+      ? each.reduce((s, e) => s + e!.count, 0)
+      : null;
+    const headline =
+      total == null
+        ? words
+        : formatUnitCounts({ ...counts, byUnit: [{ word: word!, count: total }] });
+    const detail = headline === words ? null : words;
+    return { key, name: g.name, lines: counts.lines, headline, detail };
+  });
+  if (loose.length) {
+    const { lines: count } = summarizeLineCounts(loose);
+    rows.push({
+      key: "",
+      name: "Other lines",
+      lines: count,
+      // W-2703: a typed charge or a delivery fee has no pieces
+      headline: formatLineWord(count),
+      detail: null,
+    });
+  }
+  return rows;
 }

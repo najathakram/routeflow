@@ -37,7 +37,7 @@ const DEFAULT_RESPONSES = {
   'harness-check': () => ({ issues: [] }),
   // A12 (Final pass): every scenario reaches this phase now -- a harmless
   // green default so only the scenarios that specifically test the Final
-  // pass behavior (G's HIGH-risk fable read, a failing final gate) need
+  // pass behavior (G's HIGH-risk final read, a failing final gate) need
   // their own override.
   // P1-6 fix (Opus review 2026-09-16): an EMPTY results array with pass:true
   // was itself the false-green this default fixture normalised across every
@@ -469,10 +469,10 @@ scenario(
 // ---------- scenario P (A6/A7 fix round 1, finding 1) ----------
 // pairsFor() used to look only at `(t.files||[])[0]` -- a task's HIGH-risk file
 // that is not its FIRST `files` entry (or lives in `tests`) silently warmed
-// Sonnet/`implement` instead of Fable/`implementHigh`. Single task, two
+// Sonnet/`implement` instead of the HIGH-risk effort tier (`implementHigh`). Single task, two
 // `files` entries, only the SECOND is HIGH.
 scenario(
-  "P. pairsFor routes HIGH risk to Fable even when the HIGH file is not the task's first `files` entry",
+  "P. pairsFor routes HIGH risk to Sonnet(implementHigh) even when the HIGH file is not the task's first `files` entry",
   baseArgs({
     tasks: [
       { id: 'T1', type: 'feature', files: ['src/a.ts', 'src/b.ts'], tests: ['src/a.test.ts'], brief: 'two files, second is HIGH', dependsOn: [] },
@@ -483,7 +483,7 @@ scenario(
     check('P: exactly one warmup call for the single-task single-wave plan', warmups.length === 1, JSON.stringify(warmups))
     check(
       "P: the HIGH-risk second `files` entry routes the wave to Sonnet/implementHigh effort, not the LOW/implement default",
-      !!warmups[0] && warmups[0].model === 'claude-sonnet-5-5' && warmups[0].effort === 'high',
+      !!warmups[0] && warmups[0].model === 'sonnet' && warmups[0].effort === 'high',
       JSON.stringify(warmups),
     )
   },
@@ -505,7 +505,7 @@ scenario(
 // Same defect, different shape: the HIGH-risk file lives in `tests`, which
 // the old `pairsFor` never looked at (only `t.files[0]`).
 scenario(
-  'Q. pairsFor routes HIGH risk to Fable when the HIGH file lives in `tests`, not `files`',
+  'Q. pairsFor routes HIGH risk to Sonnet(implementHigh) when the HIGH file lives in `tests`, not `files`',
   baseArgs({
     tasks: [
       { id: 'T1', type: 'feature', files: ['src/a.ts'], tests: ['src/a.test.ts'], brief: 'the test file is HIGH', dependsOn: [] },
@@ -516,7 +516,7 @@ scenario(
     check('Q: exactly one warmup call for the single-task single-wave plan', warmups.length === 1, JSON.stringify(warmups))
     check(
       'Q: a HIGH-risk `tests` entry routes the wave to Sonnet/implementHigh effort, not the LOW/implement default',
-      !!warmups[0] && warmups[0].model === 'claude-sonnet-5-5' && warmups[0].effort === 'high',
+      !!warmups[0] && warmups[0].model === 'sonnet' && warmups[0].effort === 'high',
       JSON.stringify(warmups),
     )
   },
@@ -547,7 +547,7 @@ scenario(
     const warmups = calls.filter((c) => c.label === 'warmup' && c.phase === 'Implement')
     check(
       'R: with no manifest and no explicit task risk, the wave still routes to implementHigh effort (unknown stays HIGH), never the LOW/implement default',
-      warmups.length > 0 && warmups[0].model === 'claude-sonnet-5-5' && warmups[0].effort === 'high',
+      warmups.length > 0 && warmups[0].model === 'sonnet' && warmups[0].effort === 'high',
       JSON.stringify(warmups),
     )
   },
@@ -655,7 +655,7 @@ scenario(
     const r4Labels = calls.filter((c) => c.label === 'fix-brief:T1:r4' || c.label === 'fix-plan:T1:r4').map((c) => c.label)
     check('F: round 4 makes the same fix-brief then fix-plan call pair, on Opus, not a collapsed single call (finding 10)', JSON.stringify(r4Labels) === JSON.stringify(['fix-brief:T1:r4', 'fix-plan:T1:r4']), JSON.stringify(r4Labels))
     const r4PlanCall = calls.find((c) => c.label === 'fix-plan:T1:r4')
-    check('F: round 4\'s fix-plan (design) call runs on Opus (finding 10)', !!r4PlanCall && r4PlanCall.model === 'claude-opus-5-5', JSON.stringify(r4PlanCall))
+    check('F: round 4\'s fix-plan (design) call runs on Opus (finding 10)', !!r4PlanCall && r4PlanCall.model === 'opus', JSON.stringify(r4PlanCall))
     // finding 11: per-round {plan, design, exec} evidence retained; the
     // Ruling cites something concrete, not a bare count.
     check('F: roundHistory retains all 4 rounds with plan/exec evidence (finding 11)', !!t1 && Array.isArray(t1.roundHistory) && t1.roundHistory.length === 4 && t1.roundHistory.every((r) => r.plan && 'exec' in r), JSON.stringify(t1 && t1.roundHistory))
@@ -915,7 +915,7 @@ scenario(
     check('Z: no fix-plan:T1:r3 call is made when an override is supplied', !planCall, JSON.stringify(calls.map((c) => c.label)))
     const execCall = calls.find((c) => c.label === 'fix:T1:r3')
     check('Z: the round-3 executor still runs, using the override design', !!execCall && execCall.prompt.includes('ruled inline'), JSON.stringify(execCall && execCall.prompt))
-    check('Z: the override-path executor is Sonnet 5.5 @ medium -- Opus never writes code (ruling 2026-09-29)', !!execCall && execCall.model === 'claude-sonnet-5-5' && execCall.effort === 'medium', JSON.stringify(execCall && [execCall.model, execCall.effort]))
+    check('Z: the override-path executor is Sonnet 5.5 @ medium -- Opus never writes code (ruling 2026-09-29)', !!execCall && execCall.model === 'sonnet' && execCall.effort === 'medium', JSON.stringify(execCall && [execCall.model, execCall.effort]))
   },
   {
     ...PASSING_CHAIN,
@@ -1031,20 +1031,20 @@ scenario(
     )
     check(
       "AD: T1's wave (explicit LOW) warms Sonnet/implement -- NOT confused by T2's later explicit HIGH contaminating their shared file's riskMap entry (finding 12)",
-      !!warmups[0] && warmups[0].model === 'claude-sonnet-5-5' && warmups[0].effort === 'medium',
+      !!warmups[0] && warmups[0].model === 'sonnet' && warmups[0].effort === 'medium',
       JSON.stringify(warmups),
     )
-    check("AD: T2's wave (explicit HIGH) warms Sonnet at implementHigh effort (finding 12)", !!warmups[1] && warmups[1].model === 'claude-sonnet-5-5' && warmups[1].effort === 'high', JSON.stringify(warmups))
+    check("AD: T2's wave (explicit HIGH) warms Sonnet at implementHigh effort (finding 12)", !!warmups[1] && warmups[1].model === 'sonnet' && warmups[1].effort === 'high', JSON.stringify(warmups))
     const impl = calls.find((c) => c.label === 'impl:T1')
     check('AD: the T1 implementer prompt carries the verification paragraph verbatim (ruling 2026-09-29)', !!impl && impl.prompt.includes('run a real check that exercises the change before reporting it done') && impl.prompt.includes('instead of reporting the change as done.'), 'VERIFY_NOTE missing from implementPrompt')
     check('AD: the fix executor prompt carries the verification paragraph', !!calls.find((c) => c.label === 'fix:T1:r1') && calls.find((c) => c.label === 'fix:T1:r1').prompt.includes('run a real check that exercises the change before reporting it done'), 'VERIFY_NOTE missing from fixExecPrompt')
-    check('AD: the T1 implementer runs on Sonnet (finding 10)', !!impl && impl.model === 'claude-sonnet-5-5', JSON.stringify(impl))
+    check('AD: the T1 implementer runs on Sonnet (finding 10)', !!impl && impl.model === 'sonnet', JSON.stringify(impl))
     const review = calls.find((c) => c.label === 'review:T1')
-    check('AD: the T1 reviewer runs on Opus 5.5 at reviewRoutine (medium) effort (ruling 2026-09-29; was Sonnet)', !!review && review.model === 'claude-opus-5-5' && review.effort === 'medium', JSON.stringify(review))
+    check('AD: the T1 reviewer runs on Opus 5.5 at reviewRoutine (medium) effort (ruling 2026-09-29; was Sonnet)', !!review && review.model === 'opus' && review.effort === 'medium', JSON.stringify(review))
     const fix = calls.find((c) => c.label === 'fix:T1:r1')
-    check('AD: the T1 round-1 fix executor runs on Sonnet (finding 10)', !!fix && fix.model === 'claude-sonnet-5-5', JSON.stringify(fix))
+    check('AD: the T1 round-1 fix executor runs on Sonnet (finding 10)', !!fix && fix.model === 'sonnet', JSON.stringify(fix))
     const implT2 = calls.find((c) => c.label === 'impl:T2')
-    check('AD: the T2 implementer runs on Sonnet at HIGH-risk implementHigh effort (finding 10, converse case)', !!implT2 && implT2.model === 'claude-sonnet-5-5' && implT2.effort === 'high', JSON.stringify(implT2))
+    check('AD: the T2 implementer runs on Sonnet at HIGH-risk implementHigh effort (finding 10, converse case)', !!implT2 && implT2.model === 'sonnet' && implT2.effort === 'high', JSON.stringify(implT2))
   },
   {
     ...passingChainFor('T1'),
@@ -1135,18 +1135,18 @@ scenario(
 
 // ---------- scenario G (A10 + A12 Final-pass-extended) ----------
 // A HIGH-risk `fix` task routes its implementer to Sonnet at implementHigh
-// effort (implementation is never Fable -- ruling 2026-09-13) and its
+// effort (implementation is always Sonnet -- ruling 2026-09-13) and its
 // reviewer to Opus (HIGH-risk review is Opus, same ruling); its dependent
 // revert-probes run strictly sequentially (never parallel); and exactly ONE
 // checksum:after agent verifies BOTH probed files' restores, in-script,
 // against the digests Baseline's own manifest recorded -- never one call per
 // probe, and never the probe agents' own self-report. Extended (A12) to also
-// prove the Final pass's conditional Fable read: this run has a HIGH-risk
-// task, so exactly one final-read call happens, on Fable (final-read is a
+// prove the Final pass's conditional final read: this run has a HIGH-risk
+// task, so exactly one final-read call happens, on Opus (final-read is a
 // session-side read, not an in-engine implement/review/root-cause role, so
-// the 2026-09-13 ruling does not move it off Fable).
+// the 2026-09-13 ruling does not move it off Opus).
 scenario(
-  'G. a HIGH-risk fix routes Sonnet(implementHigh)/Opus(review/root-cause) throughout, its revert-probes run strictly sequentially behind exactly ONE checksum:after call, and Final pass runs its conditional Fable read',
+  'G. a HIGH-risk fix routes Sonnet(implementHigh)/Opus(review/root-cause) throughout, its revert-probes run strictly sequentially behind exactly ONE checksum:after call, and Final pass runs its conditional final read',
   baseArgs({
     tasks: [
       { id: 'RC1', type: 'root-cause', files: [], tests: [], brief: 'find the cause', dependsOn: [] },
@@ -1159,9 +1159,9 @@ scenario(
   }),
   ({ result, calls }) => {
     const implCall = calls.find((c) => c.label === 'impl:F1')
-    check('G: the HIGH-risk fix implementer runs on Sonnet at implementHigh effort', !!implCall && implCall.model === 'claude-sonnet-5-5' && implCall.effort === 'high', JSON.stringify(implCall))
+    check('G: the HIGH-risk fix implementer runs on Sonnet at implementHigh effort', !!implCall && implCall.model === 'sonnet' && implCall.effort === 'high', JSON.stringify(implCall))
     const reviewCall = calls.find((c) => c.label === 'review:F1')
-    check('G: the HIGH-risk fix reviewer runs on Opus at HIGH (review) effort', !!reviewCall && reviewCall.model === 'claude-opus-5-5' && reviewCall.effort === 'high', JSON.stringify(reviewCall && [reviewCall.model, reviewCall.effort]))
+    check('G: the HIGH-risk fix reviewer runs on Opus at HIGH (review) effort', !!reviewCall && reviewCall.model === 'opus' && reviewCall.effort === 'high', JSON.stringify(reviewCall && [reviewCall.model, reviewCall.effort]))
     // Fix round 1, finding 1: RC1 declares no `risk` field and empty
     // files/tests -- the natural, realistic shape for a root-cause
     // investigation (per the plan and every fixture). Its dependent fix
@@ -1170,7 +1170,7 @@ scenario(
     // silently run on Sonnet just because the root-cause task itself has
     // nothing to classify.
     const rootCauseCall = calls.find((c) => c.label === 'root-cause:RC1')
-    check('G: RC1\'s root-cause investigation also runs on Opus, because its dependent fix F1 is HIGH-risk', !!rootCauseCall && rootCauseCall.model === 'claude-opus-5-5', JSON.stringify(rootCauseCall))
+    check('G: RC1\'s root-cause investigation also runs on Opus, because its dependent fix F1 is HIGH-risk', !!rootCauseCall && rootCauseCall.model === 'opus', JSON.stringify(rootCauseCall))
     const probeLabels = calls.filter((c) => c.label === 'probe:RP1' || c.label === 'probe:RP2').map((c) => c.label)
     check('G: both revert-probes ran', probeLabels.length === 2, JSON.stringify(probeLabels))
     check(
@@ -1186,14 +1186,14 @@ scenario(
       JSON.stringify(result.mutationProbe),
     )
     // A12 (Final pass), G extended: hasHighRisk is true (F1 is HIGH) -- the
-    // conditional Fable read runs exactly once, alongside the final gate.
+    // conditional final read runs exactly once, alongside the final gate.
     const finalReadCalls = calls.filter((c) => c.label === 'final-read')
-    check('G (Final pass): exactly one final-read call, on Opus 5.5 (ruling 2026-09-29), when the run has a HIGH-risk task', finalReadCalls.length === 1 && finalReadCalls[0].model === 'claude-opus-5-5', JSON.stringify(finalReadCalls))
+    check('G (Final pass): exactly one final-read call, on Opus 5.5 (ruling 2026-09-29), when the run has a HIGH-risk task', finalReadCalls.length === 1 && finalReadCalls[0].model === 'opus', JSON.stringify(finalReadCalls))
     const finalGateCalls = calls.filter((c) => c.label === 'final-gate')
     check('G (Final pass): the final gate runs once', finalGateCalls.length === 1, JSON.stringify(finalGateCalls))
     check(
       'G (Final pass): finalPass reports ran/skipped/model/completed for the HIGH-risk case',
-      !!result.finalPass && result.finalPass.ran === true && result.finalPass.skipped === null && result.finalPass.model === 'claude-opus-5-5' && result.finalPass.completed === true,
+      !!result.finalPass && result.finalPass.ran === true && result.finalPass.skipped === null && result.finalPass.model === 'opus' && result.finalPass.completed === true,
       JSON.stringify(result.finalPass),
     )
   },
@@ -1233,7 +1233,7 @@ scenario(
 // dependent is LOW) must stay on Sonnet, proving this is not just "any
 // dependent promotes unconditionally".
 scenario(
-  'AN. hasHighRiskDependentFix promotes a root-cause to Fable through a TRANSITIVE fix dependency (fix -> repro-test -> root-cause), not only a direct one; a LOW-only chain stays on Sonnet',
+  'AN. hasHighRiskDependentFix promotes a root-cause to Opus through a TRANSITIVE fix dependency (fix -> repro-test -> root-cause), not only a direct one; a LOW-only chain stays on Sonnet',
   baseArgs({
     tasks: [
       { id: 'RC1', type: 'root-cause', files: [], tests: [], brief: 'find the cause', dependsOn: [] },
@@ -1250,13 +1250,13 @@ scenario(
     const rc1Call = calls.find((c) => c.label === 'root-cause:RC1')
     check(
       'AN: RC1 (only a TRANSITIVE ancestor of HIGH-risk F1, via RT1) still runs on Opus',
-      !!rc1Call && rc1Call.model === 'claude-opus-5-5',
+      !!rc1Call && rc1Call.model === 'opus',
       JSON.stringify(rc1Call),
     )
     const rc2Call = calls.find((c) => c.label === 'root-cause:RC2')
     check(
       'AN: RC2 (whose only dependent fix F3 is LOW-risk) stays on Sonnet -- promotion is not unconditional',
-      !!rc2Call && rc2Call.model === 'claude-sonnet-5-5',
+      !!rc2Call && rc2Call.model === 'sonnet',
       JSON.stringify(rc2Call),
     )
   },
@@ -1750,7 +1750,7 @@ scenario(
     check('BX: it runs AFTER round 1\'s re-review', holisticAt > rereview1At && rereview1At >= 0, JSON.stringify({ rereview1At, holisticAt }))
     check('BX: it runs BEFORE round 2 starts -- the whole point of moving it', round2At >= 0 && holisticAt < round2At, JSON.stringify({ holisticAt, round2At }))
     check('BX: exactly ONE holistic read per task, never one per round', labels.filter((l) => l === 'holistic-read:T1').length === 1, JSON.stringify(labels.filter((l) => l === 'holistic-read:T1')))
-    check('BX: it runs on Opus 5.5 at the finalRead effort -- the same spend, relocated', calls[holisticAt] && calls[holisticAt].model === 'claude-opus-5-5' && calls[holisticAt].effort === 'high', JSON.stringify(calls[holisticAt] && { m: calls[holisticAt].model, e: calls[holisticAt].effort }))
+    check('BX: it runs on Opus 5.5 at the finalRead effort -- the same spend, relocated', calls[holisticAt] && calls[holisticAt].model === 'opus' && calls[holisticAt].effort === 'high', JSON.stringify(calls[holisticAt] && { m: calls[holisticAt].model, e: calls[holisticAt].effort }))
     check('BX: its prompt tells the reader its findings go into the NEXT fix round', calls[holisticAt] && /straight into the NEXT fix round/.test(calls[holisticAt].prompt), 'prompt missing the can-still-fix clause')
     // The merge: round 2's fix-brief must carry the finding the holistic read
     // raised, or "it enters round 2" is a claim with nothing behind it.
@@ -2166,11 +2166,11 @@ scenario(
 
 // ---------- scenario AM (A12: final-read findings genuinely merged) ----------
 scenario(
-  'AM. final-read (the conditional Fable read) producing non-empty findings are genuinely merged into the run\'s findings/remainingFindings',
+  'AM. final-read (the conditional final read) producing non-empty findings are genuinely merged into the run\'s findings/remainingFindings',
   baseArgs({ tasks: [{ id: 'T1', type: 'feature', files: ['src/money.ts'], tests: ['src/money.test.ts'], brief: 'add money math', dependsOn: [], risk: 'HIGH' }], buildPlanPath: PLAN_PATH }),
   ({ result, calls }) => {
     const finalReadCalls = calls.filter((c) => c.label === 'final-read')
-    check('AM: exactly one final-read call, on Opus 5.5 (ruling 2026-09-29), for this HIGH-risk run', finalReadCalls.length === 1 && finalReadCalls[0].model === 'claude-opus-5-5', JSON.stringify(finalReadCalls))
+    check('AM: exactly one final-read call, on Opus 5.5 (ruling 2026-09-29), for this HIGH-risk run', finalReadCalls.length === 1 && finalReadCalls[0].model === 'opus', JSON.stringify(finalReadCalls))
     const merged = (result.remainingFindings || []).find((f) => f.file === 'src/money.ts' && f.summary === 'off-by-one cent rounding the final-read caught')
     check('AM: the final-read finding is genuinely merged into remainingFindings, not discarded', !!merged && merged.phase === 'Final pass', JSON.stringify(result.remainingFindings))
     check('AM: the run is not clean because of the merged blocker finding', result.clean === false, JSON.stringify(result.remainingFindings))
@@ -3135,23 +3135,32 @@ try {
 // per-call print lines above, one per recorded agent call -- never one of
 // these summary lines too.)
 console.log(`\nCALLS AUDIT. ${allCalls.length} agent call(s) recorded across every scenario`)
-const callsMissingModel = allCalls.filter((c) => typeof c.model !== 'string' || !c.model.startsWith('claude-'))
-check('every recorded agent call carries a full, real model id (never a bare alias or a missing one)', callsMissingModel.length === 0, JSON.stringify(callsMissingModel.slice(0, 5)))
+const callsMissingModel = allCalls.filter((c) => !['opus', 'sonnet', 'haiku'].includes(c.model))
+check('every recorded agent call carries a generic model alias (never a version or a missing one)', callsMissingModel.length === 0, JSON.stringify(callsMissingModel.slice(0, 5)))
 const callsMissingEffort = allCalls.filter((c) => typeof c.effort !== 'string' || c.effort.length === 0)
 check('every recorded agent call carries an explicit, non-empty effort', callsMissingEffort.length === 0, JSON.stringify(callsMissingEffort.slice(0, 5)))
 
 // 2026-09-30 fix 3: every Haiku call carries the read-only MECHANICAL STEP guard; no other model's prompt does.
-const HAIKU_ID = 'claude-haiku-4-5'
+const HAIKU_ID = 'haiku'
 const haikuCalls = allCalls.filter((c) => c.model === HAIKU_ID)
 const nonHaikuCalls = allCalls.filter((c) => c.model !== HAIKU_ID)
 check('guard: at least one Haiku call was recorded', haikuCalls.length > 0, String(haikuCalls.length))
 check('guard: every Haiku prompt carries the MECHANICAL STEP guard', haikuCalls.every((c) => c.prompt.includes('MECHANICAL STEP')), JSON.stringify(haikuCalls.filter((c) => !c.prompt.includes('MECHANICAL STEP')).slice(0, 3).map((c) => c.label)))
-check('guard: no Sonnet/Opus/Fable prompt carries the guard', nonHaikuCalls.every((c) => !c.prompt.includes('MECHANICAL STEP')), JSON.stringify(nonHaikuCalls.filter((c) => c.prompt.includes('MECHANICAL STEP')).slice(0, 3).map((c) => c.label)))
+check('guard: no Sonnet/Opus prompt carries the guard', nonHaikuCalls.every((c) => !c.prompt.includes('MECHANICAL STEP')), JSON.stringify(nonHaikuCalls.filter((c) => c.prompt.includes('MECHANICAL STEP')).slice(0, 3).map((c) => c.label)))
 // 2026-09-30 guard reword (lead): the guard must not forbid the OS temp dir (revert-probe backups) or build/cache side effects of commands the prompt itself names.
 const guardText = (c) => { const i = c.prompt.indexOf('MECHANICAL STEP'); const j = c.prompt.indexOf('report that and stop.', i); return i >= 0 && j > i ? c.prompt.slice(i, j) : '' }
 check('guard: the guard sentence itself allows the OS temp directory', haikuCalls.every((c) => /OS temp directory/.test(guardText(c))), JSON.stringify(haikuCalls.slice(0, 1).map(guardText)))
 check('guard: the guard sentence allows build/cache side effects (dist/, .turbo, tsbuildinfo) of a command THIS prompt names', haikuCalls.every((c) => { const g = guardText(c); return /side effects of a command THIS prompt names/.test(g) && /dist\//.test(g) && /\.turbo/.test(g) && /tsbuildinfo/.test(g) }), JSON.stringify(haikuCalls.slice(0, 1).map(guardText)))
 check('guard: the PHASE/LABEL tag line still precedes the guard in every Haiku prompt', haikuCalls.every((c) => { const i = c.prompt.search(/^PHASE: .+ · LABEL: .+$/m); const g = c.prompt.indexOf('MECHANICAL STEP'); return i >= 0 && g > i }), '')
+
+// W-2933 (owner 2026-12-23): both engines always run the newest models, so no model setting may name a version.
+console.log('\nMODEL PINS. CFG.models and light-loop MODEL hold generic aliases only')
+const lightSrc = fs.readFileSync(path.join(here, 'light-loop.js'), 'utf8')
+for (const [name, text, re] of [['CFG.models', src, /^  models: \{([\s\S]*?)^  \},/m], ['light-loop MODEL', lightSrc, /^const MODEL = \{([\s\S]*?)^\}/m]]) {
+  const block = ((text.match(re) || [])[1] || '').replace(/\/\/.*$/gm, '')
+  const values = [...block.matchAll(/:\s*['"`]([^'"`]*)['"`]/g)].map((m) => m[1])
+  check(name + ' names no version', values.length >= 3 && values.every((v) => /^(opus|sonnet|haiku)$/.test(v)), JSON.stringify(values))
+}
 
 // SOURCE SCAN (owner ruling -- pipeline.js runs in a sandbox with NO host
 // globals, and the Workflow approval dialog rejects a script whose source

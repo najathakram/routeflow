@@ -1,12 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertJudgeModel, mechanicalFailures, judge } from "./judge.mjs";
+import { BETA_JUDGE_MODEL } from "./config.mjs";
 
 test("11 model guard: Sonnet and Haiku only", () => {
   assert.throws(() => assertJudgeModel("claude-opus-5-5"), /Haiku or Sonnet/);
   assert.throws(() => assertJudgeModel("claude-fable-5-2"), /Haiku or Sonnet/);
   assert.doesNotThrow(() => assertJudgeModel("claude-sonnet-5-5"));
   assert.doesNotThrow(() => assertJudgeModel("claude-haiku-5-5"));
+  assert.doesNotThrow(() => assertJudgeModel("haiku"));
+  assert.throws(() => assertJudgeModel("opus"), /Haiku or Sonnet/);
+  // the judge runs through Claude Code, so it is named by the alias: always the newest (W-2933).
+  assert.equal(BETA_JUDGE_MODEL, "sonnet");
+  assert.doesNotThrow(() => assertJudgeModel(BETA_JUDGE_MODEL));
 });
 test("12 a mechanical failure is a FAIL with no model call", () => {
   let called = 0;
@@ -74,4 +80,19 @@ test("bad JSON gets one retry, then FAIL; good JSON passes through", () => {
     spawn: () => JSON.stringify({ verdict: "PASS", findings: [] }),
   });
   assert.equal(good.verdict, "PASS");
+});
+test("a manifest with no rows is a FAIL with no model call", () => {
+  let called = 0;
+  const r = judge({
+    flow: [],
+    manifest: { rows: [] },
+    dir: "d",
+    spawn: () => {
+      called++;
+      return JSON.stringify({ verdict: "PASS", findings: [] });
+    },
+  });
+  assert.equal(r.verdict, "FAIL");
+  assert.equal(r.findings[0].text, "no rows to judge: nothing was captured");
+  assert.equal(called, 0);
 });

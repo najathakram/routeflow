@@ -155,7 +155,7 @@ describe("genericToastCopy: codes users rely on", () => {
   it.each([
     [
       API_ERROR_CODES.UNIT_ARCHIVED,
-      "That unit is archived. Restore it in Settings > Units, or choose another unit.",
+      "That unit is archived, so nothing was saved. Choose another unit, or restore this one in Settings > Units.",
     ],
     [
       API_ERROR_CODES.UNIT_SIZE_IN_USE,
@@ -302,6 +302,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(genericToastCopy(e)).not.toMatch(/[–—]/);
   });
 
+  // W-2574: a line save that could not read the invoice switch is refused before any write.
+  it("INVOICE_SWITCH_UNREADABLE (503) says nothing was saved and to retry, never the server message", () => {
+    const e = err(503, { code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE });
+    expect(genericToastCopy(e)).toBe(
+      "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
+    );
+    expect(codedToastCopy(e)).toBe(genericToastCopy(e));
+    expect(genericToastCopy(e)).not.toContain(RAW);
+  });
+
   it("ORDER_LINE_CHANGED is mapped through the shared constant", () => {
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.ORDER_LINE_CHANGED }))).toMatch(
       /changed while it was being billed/,
@@ -402,7 +412,10 @@ describe("genericToastCopy: codes users rely on", () => {
     ["STOCK_COUNT_COMMITTING", /^This count is being saved. Try again in a moment.$/],
     ["STOCK_COUNT_SEEDING", /^This count is still being prepared. Try again in a moment.$/],
     // SA-767 r-note 5 SA-3: the fallback toast (the count screens show the session name themselves).
-    ["PRODUCT_IN_OPEN_COUNT", /^Already being counted in another count$/],
+    [
+      "PRODUCT_IN_OPEN_COUNT",
+      /^This product is already in another open count. Remove it from that count or finish that count, then try again.$/,
+    ],
     ["BARCODE_TAKEN", /barcode/],
     ["ADDON_GATE", /isn't included in your current plan/],
     // M11: the stackable add-on quantity refusals
@@ -421,7 +434,7 @@ describe("genericToastCopy: codes users rely on", () => {
       genericToastCopy(
         err(400, {
           message:
-            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
         }),
       ),
     ).toMatch(/came from an order/);
@@ -496,7 +509,7 @@ describe("genericToastCopy: codes users rely on", () => {
         "Only draft bills can be edited. Revert the bill to draft first.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED }))).toBe(
-        "This bill is linked to a purchase order, so its supplier can't be changed.",
+        "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_NEVER_RECEIVED }))).toBe(
         "This bill was never received, so there is no stock or cost to revert. Its payments keep it out of draft.",
@@ -646,7 +659,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["LINE_PACK_UNDERIVABLE", /no pack size.*next delivery.*Set its pack size/],
       [
         "STORED_LINE_PACK_UNREADABLE",
-        /pack size can't be read from the sale.*total wasn't changed.*return or a credit note/,
+        /pack size can't be read from the sale.*total wasn't changed.*return or a credit memo/,
       ],
       ["RECIPE_PACK_MISMATCH", /recipe's pack size differs.*match/],
       ["COMPOSITION_CORRUPT", /mixed-pack composition is inconsistent.*pack split/],
@@ -658,7 +671,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["INVOICE_CHANGED_CONCURRENTLY", /invoice changed.*Refresh and try again/],
       [
         "INVOICE_TAX_STATE_STALE",
-        /stored tax can't be recalculated safely.*Issue a credit note/, // the no-path default
+        /stored tax can't be recalculated safely.*Issue a credit memo/, // the no-path default
       ],
       [
         "INVOICE_TOTAL_BELOW_PAID",
@@ -1013,7 +1026,7 @@ describe("SA-814g: 409 INVOICE_TAX_STATE_STALE copy follows the kind of invoice 
   it("an issued invoice points at a credit note", () => {
     const copy = genericToastCopy(stale({ path: "ISSUED" }));
     expect(copy).toBe(INVOICE_TAX_STATE_STALE_COPY.ISSUED);
-    expect(copy).toMatch(/Issue a credit note or contact support/);
+    expect(copy).toMatch(/Issue a credit memo or contact support/);
   });
 
   it("a body with no (or an unknown) path gets the issued sentence, which claims nothing about drafts", () => {
@@ -1370,5 +1383,15 @@ describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
     expect(codedToastCopy(err(400, { code: "ESTIMATE_EMAIL_DATE_INVALID" }))).toBe(
       "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
     );
+  });
+});
+
+describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => {
+  const say = (status: number) => genericToastCopy({ response: { status, data: {} } });
+  it("413 says it is too big: no 'try again', it may follow a saved payment", () => {
+    expect(say(413)).toBe("That's too big. Use a smaller file, or fewer lines.");
+  });
+  it.each([405, 415])("%i keeps the general sentence", (status) => {
+    expect(say(status)).toBe(say(500));
   });
 });

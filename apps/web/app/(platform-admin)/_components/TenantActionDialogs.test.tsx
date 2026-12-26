@@ -167,21 +167,20 @@ describe("ExtendTrialDialog", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("a TRIAL tenant whose current end is LATER than the new date is warned the trial is SHORTENED", () => {
-    setup("TRIAL", 14, { trialEndsAt: "2026-12-01T12:00:00.000Z" });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /This shortens the trial from December 1, 2026 to October 21, 2026\./,
-    );
-  });
+  it.each(["TRIAL", "SUSPENDED"])(
+    "%s: a current end still ahead is what the days are added to (W-2917)",
+    (status) => {
+      setup(status, 14, { trialEndsAt: "2026-12-01T12:00:00.000Z" });
+      expect(screen.getByText(/December 15, 2026\./)).toBeInTheDocument();
+      expect(screen.getByText("14 days from December 1, 2026.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
-  it("no warning when the new date is later, when the tenant is not on a trial, or there is no end", () => {
-    setup("TRIAL", 14, { trialEndsAt: "2026-10-10T12:00:00.000Z" });
-    expect(screen.queryByText(/shortens/)).not.toBeInTheDocument();
-  });
-
-  it("not on a trial: a later current end is not a 'shortening' (the status change is the news)", () => {
-    setup("SUSPENDED", 14, { trialEndsAt: "2027-01-01T12:00:00.000Z" });
-    expect(screen.queryByText(/shortens/)).not.toBeInTheDocument();
+  it("a trial that already ended counts from today", () => {
+    setup("TRIAL", 14, { trialEndsAt: "2026-10-04T12:00:00.000Z" });
+    expect(screen.getByText("The trial will end on October 21, 2026.")).toBeInTheDocument();
+    expect(screen.getByText("14 days from today.")).toBeInTheDocument();
   });
 
   it.each([[0], [-3], [366], [Number.NaN], [2.5]])(
@@ -238,10 +237,10 @@ describe("SuspendDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
-  it("tells the admin a suspended tenant is reinstated automatically when it pays", () => {
+  it("tells the admin a payment does not open a business they suspend", () => {
     setup();
     expect(
-      screen.getByText("Suspended businesses are reinstated automatically when they pay."),
+      screen.getByText(/A card payment doesn't open a business you suspend\..*by hand/),
     ).toBeInTheDocument();
   });
 

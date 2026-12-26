@@ -36,8 +36,8 @@ const titled = (page: string): RegExp =>
 
 // The pages that wear the site header and footer, with their one h1.
 const H1_BY_ROUTE: Record<string, string> = {
-  "/company": "We make wholesalers’ lives easier.",
-  "/contact": "Email us.",
+  "/company": "Built with a wholesaler, for wholesalers",
+  "/contact": "Email us",
   "/privacy": "Privacy Policy",
   "/terms": "Terms of Service",
 };
@@ -346,7 +346,7 @@ for (const [label, device] of [
       expect(new URL(page.url()).hash).toBe("#faq");
       const faq = page.locator("#faq");
       await expect(faq).toBeVisible();
-      const heading = faq.getByRole("heading", { name: "Questions before you start." });
+      const heading = faq.getByRole("heading", { name: "Questions before you start" });
       await expect(heading).toBeInViewport();
       const headerBottom = await page
         .locator("header.site-header")
@@ -729,10 +729,9 @@ test.describe("T13b — W3 M2-M4: visitor counts", () => {
     await settled(page);
     expect(await stillSameDocument(page), "the move to check-email was a client one").toBe(true);
 
-    // "Sign up again" is a full page load, so the browser's referrer is the check-email address,
-    // query string and all. It stops at the browser.
-    // W-1519: by role and name, since the site footer's "Start free trial" also links to /signup.
-    await page.getByRole("link", { name: "Sign up again", exact: true }).click();
+    // A full page load from here (the page's own links to a counted page are client moves), so the browser's
+    // referrer is the check-email address, query string and all. It stops at the browser.
+    await page.evaluate(() => window.location.assign("/signup"));
     await page.waitForURL("**/signup");
     await settled(page);
 
@@ -855,7 +854,7 @@ test.describe("T17 — W8 / S5: heading order on the public pages", () => {
 
 test.describe("T19 — ready-made pages are served, linked and clean", () => {
   const PAGES: Array<[string, RegExp, boolean]> = [
-    ["/", /We make wholesalers’ lives easier/, true],
+    ["/", /Wholesale orders, invoices, and payments/, true],
     ["/pricing", titled("Pricing"), true],
     ["/product", titled("Product"), true],
     ["/landing", /Software for wholesalers and distributors/, false],
@@ -1707,10 +1706,10 @@ test.describe("T23 — the phone's rising headings", () => {
 });
 
 // ─── T25 — the founder's note: one heading that wraps cleanly, and Read the rest never moves the page ───
-// Owner: the note opens "We built this with the people who use it every day." on the home page (#founder) and the company page (#story).
+// Owner: the note opens "We built this with the people who use it every day" (no period since owner 12-21) on the home page (#founder) and the company page (#story).
 // On a phone the home page shows a short version with a Read the rest button; the tap opens the full note in place.
 test.describe("T25 — the founder's note", () => {
-  const HEADING = "We built this with the people who use it every day.";
+  const HEADING = "We built this with the people who use it every day";
   const VIEWS = [
     { name: "1440", w: 1440, h: 900, touch: false },
     { name: "768", w: 768, h: 1024, touch: true },

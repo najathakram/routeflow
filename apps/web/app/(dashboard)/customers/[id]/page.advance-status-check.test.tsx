@@ -72,6 +72,9 @@ const route = (url: string) => {
     return Promise.resolve({ data: { transactions: [], creditExposure: 0 } });
   }
   if (url === "/customers/c1/routes") return Promise.resolve({ data: [] });
+  if (url === "/invoices/payments/methods") {
+    return Promise.resolve({ data: { lastMethod: "ZELLE" } });
+  }
   if (url === "/policies") return Promise.resolve({ data: { policies: [] } });
   return Promise.resolve({ data: [] });
 };
@@ -99,6 +102,17 @@ describe("customers/[id] Record advance payment: Check payment status (SA-824)",
     clearPaymentKeyRegistry();
     mockGet.mockImplementation(route);
     mockResolve.mockResolvedValue({ data: {} });
+  });
+
+  it("W-2957: the form starts on the customer's last method, on a second open too", async () => {
+    await openDialog();
+    const method = () => within(dialog()).getByLabelText("Payment Method") as HTMLSelectElement;
+    await waitFor(() => expect(method().value).toBe("ZELLE"));
+    fireEvent.change(method(), { target: { value: "CASH" } });
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Record advance payment" }));
+    await waitFor(() => expect(method().value).toBe("ZELLE"));
   });
 
   it("an unknown outcome offers the check and disables Record", async () => {

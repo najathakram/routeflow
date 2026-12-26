@@ -86,6 +86,7 @@ describe("tenant billing mutations carry @NoImpersonation (SA-778 pin)", () => {
         "disableAddon",
         "downgrade",
         "enableAddon",
+        "finishCheckout",
         "quote",
         "resume",
         "subscribe",

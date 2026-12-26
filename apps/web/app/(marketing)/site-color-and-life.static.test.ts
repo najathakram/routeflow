@@ -71,8 +71,8 @@ describe("text stays readable on every band (AA, 4.5:1)", () => {
     ),
   ).color as Record<string, string>;
 
-  it("the kicker pill is ink on bone, or ink on white where the band is bone, with a dot", () => {
-    expect(css).toContain("background:var(--rf-soft);color:var(--rf-text)");
+  it("the kicker label is the site blue on its band, bone or white, with a dot", () => {
+    expect(css).toMatch(/\.home \.hx \.kick,[^{}]*\{[^}]*color:var\(--rf-accent\)/);
     expect(css).toContain(
       'content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent)',
     );
@@ -149,13 +149,14 @@ describe("life: the motion runs for everyone", () => {
     (file) => {
       const css = read(file);
       expect(css).not.toMatch(/prefers-reduced-motion|html:not\(\.rm\)|\.rm\b/);
-      expect(css).toContain(".btn:active{transform:scale(.965)}");
+      expect(css).toContain(".btn:active{transform:scale(.975)}");
     },
   );
 
-  it("the home tiles press, lift and pop in on scroll", () => {
+  it("the home tiles press and pop in on scroll, and a hover changes colour only", () => {
     const css = read("css/home-color.css");
-    expect(css).toContain(".home .inc-i:hover{transform:translateY(-4px)");
+    // owner 12-21 (unslop): nothing jumps or tilts under the pointer
+    expect(css).not.toMatch(/\.inc-i:hover[^{]*\{[^}]*(translate|rotate|scale)/);
     expect(css).toContain("animation:rf-tile-pop linear both;animation-timeline:view()");
   });
 });
@@ -166,8 +167,8 @@ describe("the colour is decoration, not a new claim", () => {
   it("the use-case kicker is the same pill as the others: a fill, a dot, no bar", () => {
     const css = read("css/home-color.css");
     expect(css).not.toContain(".kick::after");
-    expect(css).toContain(".home #use-cases .kick{");
-    expect(css).toContain(".home #use-cases .kick::before{");
+    expect(css).toContain(".home #use-cases .kick,");
+    expect(css).toContain(".home #use-cases .kick::before,");
   });
 
   it("all eleven use-case cards are there and the page sets no --pc/--pi anywhere (lane 2.3-home took them out)", () => {

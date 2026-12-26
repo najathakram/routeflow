@@ -24,7 +24,7 @@ describe("genericToastCopy: filing-lock codes", () => {
     ],
     [
       API_ERROR_CODES.FILED_PERIOD_LOCKED,
-      "This change would move money in a filed, locked period. Record a return or a credit note instead.",
+      "This change would move money in a filed, locked period. Record a return or a credit memo instead.",
     ],
     [
       API_ERROR_CODES.LEDGER_PERIOD_LOCKED,

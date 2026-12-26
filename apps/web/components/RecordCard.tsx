@@ -121,19 +121,21 @@ export function RecordCard({
           ) : (
             titleLink
           )}
-          <div className="flex shrink-0 flex-col items-end">
-            {amountLabel && (
-              <span className="text-[11px] leading-tight text-navy/60">{amountLabel}</span>
-            )}
-            <span
-              className={cn(
-                "font-mono text-sm font-semibold",
-                amountTone === "danger" ? "text-danger" : "text-ink-900",
+          {(amount != null || amountLabel) && (
+            <div className="flex shrink-0 flex-col items-end">
+              {amountLabel && (
+                <span className="text-[11px] leading-tight text-navy/60">{amountLabel}</span>
               )}
-            >
-              {amount}
-            </span>
-          </div>
+              <span
+                className={cn(
+                  "font-mono text-sm font-semibold",
+                  amountTone === "danger" ? "text-danger" : "text-ink-900",
+                )}
+              >
+                {amount}
+              </span>
+            </div>
+          )}
         </div>
         {subtitle != null && (
           <p

@@ -131,6 +131,37 @@ describe.each(COLUMNS)("oauth-account-link (%s)", (column, mismatchCode) => {
       });
     });
 
+    it("W-2918b anyCase: other capitals only when the exact address finds nobody, and only an ACTIVE, unlinked row", async () => {
+      const args = { baseWhere: BASE, column, sub: "sub-1", email: "a_b@example.com" };
+      const stored = row({ email: "A_b@Example.com" });
+      const answers = (...rows: unknown[]) =>
+        rows.reduce<jest.Mock>((fn, r) => fn.mockResolvedValueOnce(r), jest.fn());
+
+      const found = answers(null, null, stored);
+      expect(await resolveBySubThenEmail({ findFirst: found, ...args, anyCase: true })).toBe(
+        stored,
+      );
+      expect(found.mock.calls[2]).toEqual([
+        {
+          where: {
+            ...BASE,
+            email: { equals: "a\\_b@example.com", mode: "insensitive" },
+            status: "ACTIVE",
+            [column]: null,
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        },
+      ]);
+
+      const exact = answers(null, stored);
+      await resolveBySubThenEmail({ findFirst: exact, ...args, anyCase: true });
+      expect(exact).toHaveBeenCalledTimes(2);
+
+      const buyer = answers(null, null);
+      expect(await resolveBySubThenEmail({ findFirst: buyer, ...args })).toBeNull();
+      expect(buyer).toHaveBeenCalledTimes(2);
+    });
+
     it("an email row bound to a DIFFERENT sub is a 409 (no row returned)", async () => {
       const findFirst = jest
         .fn()

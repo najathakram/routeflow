@@ -97,6 +97,36 @@ describe("one rule for a cut that needs an answer (preview == save)", () => {
   });
 });
 
+describe("W-2606: a delivered charge has nothing to come back", () => {
+  const row = [
+    { id: "r9", orderItemId: "l9", productId: null, qty: 2, unitPrice: 15, description: "Pallet" },
+  ];
+  const fee = [{ id: "l9", productId: null, qty: 2, deliveredQty: 2 }];
+  const cut = [{ id: "r9", qty: 1, unitPrice: 15, description: "Pallet" }];
+  it("taking it off sets its delivered figure to 0, with no answer", () => {
+    expect(toOrderEdit(row, fee, [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL", deliveredTo: 0 },
+    ]);
+    expect(shippedCutsOf(row, fee, [])).toEqual([]);
+  });
+  it("cutting it takes the delivered figure down with it and is not a shipped cut", () => {
+    const [entry] = toOrderEdit(row, fee, cut, new Map());
+    expect(entry).toMatchObject({ id: "l9", qty: 1, correctDelivered: true });
+    expect(entry.billOnly).toBeUndefined();
+    expect(shippedCutsOf(row, fee, cut)).toEqual([]);
+  });
+  it("a new price alone bills only", () => {
+    const [entry] = toOrderEdit(row, fee, [{ ...cut[0], qty: 2, unitPrice: 9 }], new Map());
+    expect(entry).toMatchObject({ id: "l9", unitPrice: 9, billOnly: true });
+    expect(entry.correctDelivered).toBeUndefined();
+  });
+  it("an undelivered charge is taken off with no mark", () => {
+    expect(toOrderEdit(row, [{ ...fee[0], deliveredQty: 0 }], [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL" },
+    ]);
+  });
+});
+
 describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routeflow/types)", () => {
   it("equals the DTO's answers", () => {
     const shared = fs.readFileSync(
@@ -115,7 +145,7 @@ describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routef
 
 describe("previewSaleEdit", () => {
   const figures = (stock: Array<{ productId: string; pieces: number }>) =>
-    new SaleEditDryRun({ status: "SENT", subtotal: 52, tax: 0, total: 52, stock });
+    new SaleEditDryRun({ status: "SENT", subtotal: 52, tax: 0, total: 52, balance: 52, stock });
   function setup(updateOrderItems: jest.Mock, opts: { on?: boolean } = {}) {
     (isSaleEdit as jest.Mock).mockResolvedValue(opts.on !== false);
     (mayEditIssuedInvoice as jest.Mock).mockResolvedValue(true);
@@ -134,6 +164,7 @@ describe("previewSaleEdit", () => {
           },
         ]),
       },
+      order: { findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PARTIALLY_DELIVERED" }) },
       orderItem: { findMany: jest.fn().mockResolvedValue(lines) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue(stored) },
     };
@@ -153,6 +184,38 @@ describe("previewSaleEdit", () => {
     return { deps, inv, db };
   }
   const cut = { items: [item("r1", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  // W-2583: after someone else's save the screen's line ids can be gone: that is stale, not a bad request.
+  const OLD = "2026-11-30T10:00:00.000Z";
+  const gone = { items: [item("r1-old", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  it("W-2583: a missing line id on an old token is 409 INVOICE_STALE, the engine never run", async () => {
+    const update = jest.fn();
+    const { deps, inv } = setup(update);
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt: OLD }, {} as any),
+    ).rejects.toMatchObject({ status: 409, response: { code: "INVOICE_STALE" } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the current token", TOKEN.toISOString()],
+    ["no token", undefined],
+  ])("W-2583: a missing line id with %s stays the 400", async (_name, expectedUpdatedAt) => {
+    const { deps, inv } = setup(jest.fn());
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt }, {} as any),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "A line on this save is not on the invoice. Reload the invoice.",
+    });
+  });
+
+  it("W-2583: an old token whose line ids all exist is answered as before", async () => {
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(figures([])));
+    const out = await previewSaleEdit(deps, inv, { ...cut, expectedUpdatedAt: OLD }, {} as any);
+    expect(out?.byAnswer.KEPT.figures).toMatchObject({ total: 52 });
+  });
 
   it("runs the order edit once per answer as a dry run and returns the engine's figures for both", async () => {
     const update = jest.fn().mockImplementation(async (_o, dto) => {
@@ -249,6 +312,16 @@ describe("previewSaleEdit", () => {
     expect(plain?.byAnswer.KEPT).toEqual({ figures: null, wouldRefuse: "X", retryable: false });
   });
 
+  it("W-2582: a below-credit refusal carries the line's name and its memo, no other code does", async () => {
+    const floor = { by: "lowered", productName: "Gum", creditNoteId: null };
+    const run = (code: string) => {
+      const body = { code, ...floor };
+      const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+      return previewSaleEdit(deps, inv, cut, {} as any);
+    };
+    expect((await run("ORDER_EDIT_BELOW_CREDIT"))?.byAnswer.KEPT.floor).toEqual(floor);
+    expect((await run("ORDER_EDIT_WOULD_OVERPAY"))?.byAnswer.KEPT.floor).toBeUndefined();
+  });
   it("a lock or busy error is retryable, never a refusal", async () => {
     for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
       const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));
@@ -279,9 +352,11 @@ describe("previewSaleEdit", () => {
     const off = setup(update, { on: false });
     expect(await previewSaleEdit(off.deps, off.inv, cut, {} as any)).toBeNull();
     const on = setup(update);
+    const payments = [{ amount: "20", status: "PAID" }];
     const inv = { ...on.inv, subtotal: "60", taxAmount: "2.5", total: "62.5" };
+    Object.assign(on.db.invoice, { findUnique: jest.fn().mockResolvedValue({ ...inv, payments }) });
     const own = {
-      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, stock: [] },
+      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, balance: 42.5, stock: [] }, // W-2591: 20.00 is paid
       wouldRefuse: null,
       retryable: false,
     };

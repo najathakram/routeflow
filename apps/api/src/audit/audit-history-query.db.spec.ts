@@ -6,6 +6,8 @@
 import { BRAND } from "../common/brand";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { createPaymentRowInTx } from "../invoices/payment-row-writer";
+import { writeCustomerPriceTierLine, writePriceLines } from "../products/price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { writeAuditEvent, type AuditEvent } from "./audit-event";
@@ -177,7 +179,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
     });
     const { entries } = await read(t, { entity: { type: "invoice", id: inv } });
     expect(entries.map((e) => [e.action, e.label]).sort()).toEqual([
-      ["credit-note.applied", "Credit note applied"],
+      ["credit-note.applied", "Credit memo applied"],
       ["invoice.voided", "Invoice voided"],
     ]);
     expect(entries.find((e) => e.action === "credit-note.applied")).toMatchObject({
@@ -187,6 +189,75 @@ describeDb("readAuditHistory (real Postgres)", () => {
       source: "AUDIT",
       legacy: false,
     });
+  });
+
+  it("W-2963: a split payment is one Activity line with the total and each invoice's own part, and pages cleanly", async () => {
+    const t = await seed.tenant("split");
+    const cust = await seed.customer(t);
+    const [a, b] = [await seed.invoice(t, cust, 100), await seed.invoice(t, cust, 100)];
+    const staff = { via: "STAFF" as const, userId: "staff-1" };
+    const group = `grp-${a}`;
+    await prisma.$transaction(async (tx) => {
+      for (const [i, [invoiceId, amount]] of (
+        [
+          [a, 40],
+          [b, 60.1],
+        ] as const
+      ).entries())
+        await createPaymentRowInTx(
+          tx,
+          {
+            tenantId: t,
+            invoiceId,
+            amount,
+            method: "CASH",
+            status: "PAID",
+            paymentGroupId: group,
+            paymentNumber: `PAY-SPL-${invoiceId.slice(0, 8)}`,
+          },
+          staff,
+          i > 0,
+        );
+    });
+    const feed = await read(t, { area: "PAYMENTS", limit: 1 });
+    expect(feed.entries.map((e) => e.after?.amount)).toEqual([100.1]);
+    expect(feed.nextCursor).toBeNull();
+    for (const [id, part] of [
+      [a, 40],
+      [b, 60.1],
+    ] as const) {
+      const { entries } = await read(t, { entity: { type: "invoice", id } });
+      expect(entries.map((e) => [e.label, e.after?.amount])).toEqual([["Payment recorded", part]]);
+    }
+  });
+
+  it("W-2963: a history line the database refuses leaves the payment committed", async () => {
+    const t = await seed.tenant("nofail");
+    const inv = await seed.invoice(t, await seed.customer(t), 50);
+    await prisma.$transaction(async (tx) => {
+      // a real failed statement: without the savepoint the next one would raise 25P02
+      const failing = new Proxy(tx, {
+        get: (target, key) =>
+          key === "auditLog"
+            ? { create: () => target.$executeRaw`SELECT 1/0` }
+            : Reflect.get(target, key),
+      });
+      await createPaymentRowInTx(
+        failing,
+        {
+          tenantId: t,
+          invoiceId: inv,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          paymentNumber: `PAY-NF-${inv.slice(0, 8)}`,
+        },
+        { via: "STAFF", userId: "staff-1" },
+      );
+      await tx.invoice.update({ where: { id: inv }, data: { status: "PARTIAL" } });
+    });
+    expect(await prisma.invoicePayment.count({ where: { tenantId: t } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { tenantId: t } })).toBe(0);
   });
 
   it("T30: a product's history merges an ADJUSTMENT movement as before 20 -> after 17 with reason and actor", async () => {
@@ -248,5 +319,48 @@ describeDb("readAuditHistory (real Postgres)", () => {
       actor: { id: null, name: `${BRAND.name} support` },
       bySupport: true,
     });
+  });
+
+  it("W-2963: two products re-priced in one tx: a History line each, one Activity line with the count", async () => {
+    const t = await seed.tenant("prices");
+    const change = (productId: string) => ({
+      productId,
+      before: { pricePerUnit: "1.00" },
+      after: { pricePerUnit: "2.00" },
+    });
+    await prisma.$transaction((tx) => writePriceLines(tx, t, [change("p-a"), change("p-b")]));
+    const history = await read(t, { entity: { type: "Product", id: "p-a" } });
+    expect(history.entries.map((e) => [e.action, e.after])).toEqual([
+      ["product.price-changed-part", { pricePerUnit: 2 }],
+    ]);
+    const feed = await read(t, { area: "PRICES" });
+    expect(feed.entries.map((e) => [e.action, e.after])).toEqual([
+      ["products.prices-changed", { products: 2 }],
+    ]);
+  });
+
+  it("W-3030: a tier line is in the customer's History and Activity by name, never another tenant's", async () => {
+    const t = await seed.tenant("tier");
+    const other = await seed.tenant("tier-other");
+    const id = await seed.customer(t);
+    // a consent row on the same customer is not a History line
+    await prisma.auditLog.create({
+      data: {
+        tenantId: t,
+        action: "customer.consent.import",
+        entityType: "Customer",
+        entityId: id,
+      },
+    });
+    await prisma.$transaction((tx) => writeCustomerPriceTierLine(tx, t, id, 1, 3, sys));
+    const entity = { type: "Customer", id };
+    const { businessName } = await prisma.customer.findUniqueOrThrow({ where: { id } });
+    for (const scope of [{ entity }, { area: "PRICES" as const }]) {
+      const { entries } = await read(t, scope);
+      expect(entries.map((e) => [e.action, e.after, e.refs[0].label])).toEqual([
+        ["customer.price-tier-changed", { pricingTier: 3 }, businessName],
+      ]);
+    }
+    expect((await read(other, { entity })).entries).toEqual([]);
   });
 });

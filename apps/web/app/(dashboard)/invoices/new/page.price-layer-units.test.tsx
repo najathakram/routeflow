@@ -35,7 +35,10 @@ let mockLadderGate: Promise<void> | null = null;
 let mockLadderFail = false;
 let mockBarcodeProduct: Record<string, unknown> | undefined;
 let flagOn = true;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => flagOn }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => flagOn,
+  usePricesV2Pending: () => false,
+}));
 let layerResponder: () => Promise<unknown> = () => Promise.resolve({ data: {} });
 const mockGet = jest.fn(async (url: string) => {
   if (url === "/customers/cust-1/price-layer") return layerResponder();
@@ -337,6 +340,6 @@ describe("S19b: Piece off a layered pack, and the SPECIAL judgement of a layered
     const price = screen.getByLabelText("Unit price");
     await user.clear(price);
     await user.type(price, "20");
-    expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
   });
 });

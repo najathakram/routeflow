@@ -39,6 +39,7 @@ import {
   isTender,
   type InvoiceRow,
 } from "./counter-sale-readback";
+import { readReceiptProductTotals } from "../../documents/receipt-product-totals";
 import {
   FULFILMENT_CAPABILITY_READER,
   type FulfilmentCapabilityReader,
@@ -336,6 +337,7 @@ export class CounterSaleService {
       planError,
       duplicate,
       split: await this.tenderSplit(orderId, invoices, replayed),
+      totals: await readReceiptProductTotals(this.prisma.forTenant(), orderId), // W-2719
     });
     return creditOverLimit ? { ...response, creditOverLimit } : response;
   }
@@ -547,7 +549,7 @@ export class CounterSaleService {
               invoices.flatMap((i) => (i.payments ?? []).filter(isTender).map((p) => p.id)),
             ),
           };
-          for (const { invoiceId, due } of writes) {
+          for (const [i, { invoiceId, due }] of writes.entries()) {
             // SA-750r3: the shared close lock is already held on the pinned connection (tillLockHeld)
             await this.invoices.recordPayment(
               invoiceId,
@@ -562,6 +564,8 @@ export class CounterSaleService {
                 tillLockHeld: TILL_LOCK_HELD,
                 paymentAttempt,
                 refDedupe: tenderRefDedupe(user, dto.payment),
+                // the ROW stays ungrouped: that is how the sale's own tender is recognised (counter-tender-row.ts)
+                ...(writes.length > 1 && { lineGroupId: orderId, laterPart: i > 0 }),
               },
             );
           }
@@ -649,6 +653,7 @@ export class CounterSaleService {
       replayed: true,
       configuredTaxPercent: await configuredTaxRatePercent(this.prisma),
       split: await this.tenderSplit(order.id, invoices, true),
+      totals: await readReceiptProductTotals(this.prisma.forTenant(), order.id), // W-2719
     });
     // W-736 (SA-876 LOW 2): the same credit line the POST answered, READ-ONLY (no log line, no audit row). Only with the
     // till's method: without it the tender, and so what the gate netted, is unknown.

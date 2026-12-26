@@ -1,4 +1,5 @@
 import { fmtPdfMoney } from "../common/pdf-money";
+import { movedToCreditWords } from "@routeflow/pricing";
 import type { AccountStatement, PaymentMethod } from "@routeflow/types";
 import { refundHow } from "../refunds/refund-how";
 import { fmtPdfDate } from "../common/pdf-date";
@@ -21,15 +22,12 @@ const METHOD_WORDS: Record<PaymentMethod, string> = {
   ZELLE: "Zelle",
   ACH: "Bank transfer",
   CREDIT_CARD: "Credit card",
-  OTHER: "Payment",
-  CREDIT_NOTE: "Credit note",
+  OTHER: "Other",
+  CREDIT_NOTE: "Credit memo",
   ADVANCE: "Advance",
 };
 export const methodWords = (method: string): string =>
   METHOD_WORDS[method as PaymentMethod] ?? "Payment";
-/** The house tender labels (the statement's words), where an OTHER row reads "Other", not "Payment". */
-export const tenderWords = (method: string): string =>
-  method === "OTHER" ? "Other" : methodWords(method);
 
 export const daysLateWords = (days: number): string =>
   `${days} ${days === 1 ? "day" : "days"} late`;
@@ -157,7 +155,13 @@ const ledgerWords = (e: LedgerEvent): string => {
     case "overpaid":
       return `Overpaid on ${e.invoiceNumber}`;
     default:
-      return `${LEDGER_WORDS[e.kind](e)} · ${e.invoiceNumber}`;
+      return [
+        LEDGER_WORDS[e.kind](e),
+        e.invoiceNumber,
+        e.kind === "payment" && movedToCreditWords({ amount: e.signed }),
+      ]
+        .filter(Boolean)
+        .join(" · ");
   }
 };
 const signedMoney = (n: number): string => (n < 0 ? `-${fmtMoney(n)}` : fmtMoney(n));
@@ -284,7 +288,12 @@ export function buildAccountStatementPdfModel(
     payments: (past || activity ? [] : s.recentPayments).map((p, idx) => ({
       key: `${p.date}-${p.invoiceNumber}-${idx}`,
       date: fmtPdfDate(p.date),
-      what: [methodWords(p.method), p.reference, `Invoice ${p.invoiceNumber}`]
+      what: [
+        methodWords(p.method),
+        p.reference,
+        `Invoice ${p.invoiceNumber}`,
+        movedToCreditWords(p),
+      ]
         .filter(Boolean)
         .join(" · "),
       amount: fmtMoney(p.amount),
@@ -306,7 +315,7 @@ export function buildAccountStatementPdfModel(
       what: c.label
         ? `${c.label}, ${fmtPdfDate(c.date)}`
         : [
-            c.kind === "ADVANCE" ? "Advance" : "Credit note",
+            c.kind === "ADVANCE" ? "Advance" : "Credit memo",
             c.number,
             c.reason,
             c.expiresAt ? `Expires ${fmtPdfDate(c.expiresAt)}` : null,

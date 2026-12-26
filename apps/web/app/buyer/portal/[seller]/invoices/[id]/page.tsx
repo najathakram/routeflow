@@ -31,8 +31,9 @@ import { buyerApiClient } from "@/lib/buyer-api-client";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { paymentRowBadge } from "@/lib/check-badge";
 import { invoiceStatusVariant } from "@/lib/buyer-invoice-status";
-import { fmtCalendarDate } from "@/lib/formatting";
+import { fmtCalendarDate, fmtPaymentDay } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { isPaymentTermsText } from "@/lib/invoice-sale-terms";
 import { InvoiceAccountRows } from "@/components/InvoiceAccountRows";
 import { InvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
@@ -90,21 +91,6 @@ function invoiceDepositFields(invoice: {
     depositDueDate: v.depositDueDate ?? null,
     depositAmount: Number(v.depositAmount ?? 0),
   };
-}
-
-/**
- * Payment `paidAt`/`createdAt` are real timestamps (default `now()`, meaningful
- * time-of-day) rather than UTC-midnight calendar dates, so displaying them in the
- * viewer's local timezone is correct as-is — unlike `invoice.issueDate`/`dueDate`
- * below, which go through the UTC-safe `fmtCalendarDate` from "@/lib/formatting".
- */
-function formatDate(d: string | null) {
-  if (!d) return "N/A";
-  return new Date(d).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
 }
 
 // Payable = the open statuses (isOpenInvoiceStatus), the ones the payments API will allocate against
@@ -514,13 +500,14 @@ export default function BuyerInvoiceDetailPage() {
                 return (
                   <tr key={p.id} className="hover:bg-surface-raised/50">
                     <td className="px-4 py-3 text-sm text-navy">
-                      {formatDate(p.paidAt ?? p.createdAt ?? null)}
+                      {fmtPaymentDay(p.day, p.paidAt ?? p.createdAt ?? null)}
                     </td>
                     <td className="px-4 py-3 text-sm text-navy/70">
                       {paymentMethodLabel(p.method)}
                     </td>
                     <td className="px-4 py-3 text-sm">
-                      {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}
+                      {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}{" "}
+                      <MovedToCredit payment={p} />
                     </td>
                     <td
                       className={`px-4 py-3 text-right text-sm font-medium ${

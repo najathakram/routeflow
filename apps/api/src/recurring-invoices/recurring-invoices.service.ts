@@ -1,7 +1,8 @@
-import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -31,9 +32,10 @@ import {
 } from "../orders/staff-override";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
 
+export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
-export const RUN_STATUS_SUCCESS = "SUCCESS";
 export const RUN_STATUS_FAILED = "FAILED";
 /** F-05: the `lastError` prefix a selling-restriction suspension records (reactivation clears exactly that notice). */
 export const SUSPENDED_ERROR_PREFIX = "Suspended:";
@@ -42,10 +44,10 @@ export const RUN_INTERRUPTED_ERROR = "Generation was interrupted before the invo
 /**
  * REG-B106 / B1251: the two "already billed" lastError prefixes (finalize failed, auto-send failed). The cycle is ALREADY
  * BILLED, so the schedule is never given back and operator surfaces must not offer a re-run. The api never value-imports
- * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals; the single-source
+ * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals (the send one in
+ * ./recurring-run-issued.ts); the single-source
  * spec pins them equal to `RUN_SEND_FAILED_PREFIX` / `RUN_UNFINALIZED_PREFIX` in `packages/types/api/finance.ts`.
  */
-export const RUN_SEND_FAILED_ERROR = "The invoice was created but could not be emailed";
 export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
 
 /** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */
@@ -71,6 +73,14 @@ function withArchivedProducts<R extends { items: any[] }>(row: R) {
   };
 }
 
+/** W-2594: the period the person saw is no longer the one due. Thrown with nothing claimed or written. */
+const periodChanged = (nextRunAt: Date) =>
+  new ConflictException({
+    code: API_ERROR_CODES.RECURRING_PERIOD_CHANGED,
+    message: "The schedule changed. Nothing was billed now.",
+    nextRunAt: nextRunAt.toISOString(),
+  });
+
 @Injectable()
 export class RecurringInvoicesService {
   private readonly logger = new Logger(RecurringInvoicesService.name);
@@ -95,8 +105,9 @@ export class RecurringInvoicesService {
     dayOfWeek?: number | null,
     dayOfMonth?: number | null,
     from: Date = new Date(),
+    billedFor?: Date,
   ): Date {
-    return calcNextRunAt(frequency, dayOfWeek, dayOfMonth, from);
+    return calcNextRunAt(frequency, dayOfWeek, dayOfMonth, from, billedFor);
   }
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
@@ -393,14 +404,20 @@ export class RecurringInvoicesService {
     });
   }
 
-  /** `actor` + `ack`: the clicker and the acknowledgement of a prior 409 RESTRICTION_WARNING (row 510). */
-  async runNow(id: string, actor?: JwtPayload, ack?: RestrictionAck) {
+  /**
+   * `actor` + `ack`: the clicker and the acknowledgement of a prior 409 RESTRICTION_WARNING (row 510). `body.nextRunAt`
+   * (W-2594): the period the clicker saw; it never travels on with the ack.
+   */
+  async runNow(id: string, actor?: JwtPayload, body?: RestrictionAck & { nextRunAt?: string }) {
+    const { nextRunAt: seen, ...ack } = body ?? {};
     const ri = await this.prisma.forTenant().recurringInvoice.findUnique({
       where: { id },
       include: { items: true, customer: true },
     });
     if (!ri) throw new NotFoundException("Recurring invoice not found");
-    return this.generateInvoiceFromTemplate(ri, false, actor ? { actor, ack } : undefined);
+    if (seen && new Date(seen).getTime() !== ri.nextRunAt.getTime())
+      throw periodChanged(ri.nextRunAt);
+    return this.generateInvoiceFromTemplate(ri, false, actor ? { actor, ack } : undefined, !!seen);
   }
 
   // ─── Core generation logic ────────────────────────────────────────────────
@@ -496,6 +513,8 @@ export class RecurringInvoicesService {
     unattended = true,
     /** Row 510, "Run now" only: who clicked and what they acknowledged (stamps are written by THAT user). */
     run?: { actor: JwtPayload; ack?: RestrictionAck },
+    /** W-2594: the press named its period, so losing the claim is the same 409 as a stale date. */
+    namedPeriod = false,
   ) {
     // #2656 / SA-549e: "Run now" is an operator deciding — a template whose NSF line carries a rate is
     // refused (400 NSF_LINE_UNTAXED) before the cycle is claimed, so nothing is issued or written.
@@ -543,7 +562,13 @@ export class RecurringInvoicesService {
     const now = new Date();
     const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : now;
     const advanceFrom = dueAt.getTime() > now.getTime() ? dueAt : now;
-    const nextRunAt = this.calcNextRunAt(ri.frequency, ri.dayOfWeek, ri.dayOfMonth, advanceFrom);
+    const nextRunAt = this.calcNextRunAt(
+      ri.frequency,
+      ri.dayOfWeek,
+      ri.dayOfMonth,
+      advanceFrom,
+      dueAt,
+    );
     const claimedAt = new Date(); // IF-1S.R PR 3: ONE instant, the claim's lastRunAt and the sale's replay key (never nextRunAt)
     const claimed = await this.prisma.forTenant().recurringInvoice.updateMany({
       where: { id: ri.id, nextRunAt: ri.nextRunAt },
@@ -556,6 +581,13 @@ export class RecurringInvoicesService {
     });
     if (claimed.count === 0) {
       this.logger.warn(`Recurring invoice ${ri.id}: cycle already claimed, skipping`);
+      if (namedPeriod) {
+        const row = await this.prisma.forTenant().recurringInvoice.findUnique({
+          where: { id: ri.id },
+          select: { nextRunAt: true },
+        });
+        throw periodChanged(row?.nextRunAt ?? nextRunAt);
+      }
       return null;
     }
 

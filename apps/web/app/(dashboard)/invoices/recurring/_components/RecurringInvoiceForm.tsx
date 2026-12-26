@@ -14,7 +14,8 @@ import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
 import { noCustomersText } from "@/lib/customer-search-copy";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useProduct, useProducts } from "@/lib/api/products";
-import { customerTierFor } from "@routeflow/pricing";
+import { addDays, customerTierFor } from "@routeflow/pricing";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
@@ -335,12 +336,17 @@ export function RecurringInvoiceForm({
   const [dayOfWeek, setDayOfWeek] = React.useState(initial?.dayOfWeek ?? 1); // Monday
   const [dayOfMonth, setDayOfMonth] = React.useState(initial?.dayOfMonth ?? 1);
   const [autoSend, setAutoSend] = React.useState(initial?.autoSend ?? false);
-  const [nextRunAt, setNextRunAt] = React.useState(() => {
-    if (initial) return initial.nextRunAt.slice(0, 10);
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().slice(0, 10);
-  });
+  const zone = useTenantTimeZone();
+  // a stored date does not depend on the zone, so an edit form never moves
+  const firstRun = React.useCallback(
+    (z: string | undefined) =>
+      initial ? initial.nextRunAt.slice(0, 10) : addDays(tenantTodayIso(z), 1),
+    [initial],
+  );
+  const [nextRunAt, setNextRunAt] = React.useState(() => firstRun(zone));
+  useResyncOnZone(zone, firstRun, nextRunAt, setNextRunAt);
+  // W-2622: the date the form opened with (a later re-read of `initial` doesn't move it)
+  const [openedNextRunAt] = React.useState(nextRunAt);
   const [notes, setNotes] = React.useState(initial?.notes ?? "");
   const [terms, setTerms] = React.useState(initial?.terms ?? "");
   const [discount, setDiscount] = React.useState(String(initial?.discount ?? 0));
@@ -462,6 +468,10 @@ export function RecurringInvoiceForm({
         discount: Number(it.discount) || undefined,
       })),
     };
+
+    // W-2622: an edit that didn't touch the date must not write it back: the period may have been billed since.
+    if (isEdit && nextRunAt === openedNextRunAt)
+      delete (dto as Partial<CreateRecurringInvoiceDto>).nextRunAt;
 
     onSubmit(dto);
   }

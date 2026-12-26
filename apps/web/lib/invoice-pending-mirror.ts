@@ -4,7 +4,7 @@ import { roundMoney } from "@routeflow/pricing";
 /**
  * The order-linked DRAFT that mirrors an un-delivered order: it auto-syncs to the order and the API
  * refuses to send it, or edit its lines or money, until delivery (assertOrderInvoiceUnlocked). Shared by the
- * invoice detail page (hides Edit) and the edit route (redirects to the order) so they cannot drift (#2791).
+ * invoice detail page and the edit route (lines open only through the order, W-2593) so they cannot drift (#2791).
  */
 export function isPendingMirrorInvoice(inv: {
   /** The server's own answer (it knows the tenant's fulfilment mode; clients cannot). Wins when present. */
@@ -47,11 +47,13 @@ export function pendingMirrorCopy(storeOnly: boolean | null): { note: string } {
  * Beta O-06: what follows the order link in the pending-mirror banner ("This invoice follows order #n" + this). It must never
  * claim the invoice updates itself: it does not whenever the order is out of step, and the clerk's fix is Update from order.
  * `null` (the business's fulfilment is not known yet) names neither moment, as `pendingMirrorCopy` does.
+ * `linesHere` (W-2593): this person may change the lines from the invoice, so the way there is Edit.
  */
-export function pendingMirrorBannerTail(storeOnly: boolean | null): string {
+export function pendingMirrorBannerTail(storeOnly: boolean | null, linesHere = false): string {
   const moment =
     storeOnly === null ? "handed over or delivered" : storeOnly ? "handed over" : "delivered";
-  return ` until it's ${moment}. To change what's billed, edit the order. If the invoice doesn't match the order, choose Update from order.`;
+  const how = linesHere ? "choose Edit" : "edit the order";
+  return ` until it's ${moment}. To change what's billed, ${how}. If the invoice doesn't match the order, choose Update from order.`;
 }
 
 /**
