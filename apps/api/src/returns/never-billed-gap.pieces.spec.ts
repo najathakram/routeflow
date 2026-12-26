@@ -121,17 +121,17 @@ function fakeTx(o: {
     deliveryMutation: { findMany: async () => [] },
     returnItem: {
       findMany: async (args?: any) =>
-        args?.where?.sourceOrderItemId
-          ? (o.named ?? []).map((r) => ({
-              productId: "P",
-              qty: r.qty,
-              sourceOrderItemId: "L",
-              return: { kind: r.kind },
-            }))
-          : (o.frozen ?? []).map((r) => ({
+        args?.where?.neverBilledQty
+          ? (o.frozen ?? []).map((r) => ({
               productId: "P",
               neverBilledQty: r.nb,
               sourceOrderItemId: null,
+              return: { kind: r.kind },
+            }))
+          : (o.named ?? []).map((r) => ({
+              productId: "P",
+              qty: r.qty,
+              sourceOrderItemId: "L",
               return: { kind: r.kind },
             })),
     },

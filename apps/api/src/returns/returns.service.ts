@@ -1136,7 +1136,7 @@ export class ReturnsService {
       gap.basis,
     );
     // W-3157: more coming back than is still billed: the unbilled pieces come first
-    const first = droppedOnly ? await unbilledFirstItems(tx, orderId, gap, ret) : new Set<string>();
+    const first = droppedOnly ? unbilledFirstItems(gap, ret.items) : new Set<string>();
     const scope = droppedOnly
       ? ret.items.filter(
           (it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0 || first.has(it.id),

@@ -72,6 +72,8 @@ export interface NeverBilledGap {
   clearedLeft: Map<string, number>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
+  /** The other live returns' items on this order, both kinds, named line or not. */
+  earlier: any[];
   /** The creditable invoices' rows, as `billedPiecesReturned` reads them; empty on an order with no live invoice. */
   billedRows: BilledRow[];
 }
@@ -189,11 +191,10 @@ export async function readNeverBilledGap(
     }),
     tx.order.findUnique({ where: { id: orderId }, select: GAP_ORDER_SELECT }),
     bookedOutByProduct(tx, orderId),
-    // R-920 MINOR 1: what other live returns already named on each line (both doors)
+    // R-920 MINOR 1: what other live returns already took, line by line (both doors); W-3157 reads the unnamed ones too
     tx.returnItem.findMany({
       where: {
         ...notOwn,
-        sourceOrderItemId: { not: null },
         OR: [
           { return: { orderId, kind: "STANDARD", status: { notIn: DEAD } } },
           { sourceOrderId: orderId, return: { kind: "INLINE", status: { notIn: DEAD } } },
@@ -203,7 +204,8 @@ export async function readNeverBilledGap(
         productId: true,
         qty: true,
         sourceOrderItemId: true,
-        return: { select: { kind: true } },
+        neverBilledQty: true,
+        return: { select: { kind: true, status: true } },
       },
     }),
   ]);
@@ -228,6 +230,7 @@ export async function readNeverBilledGap(
     gone: noLiveLineProducts((lines as any[]) ?? []),
     priorOnLine: new Map(),
     clearedLeft: new Map(),
+    earlier: (named as any[]) ?? [],
     billedRows: creditable
       .flatMap((inv) => (inv.items ?? []) as any[])
       .map((it) => ({
@@ -245,7 +248,7 @@ export async function readNeverBilledGap(
       gap.offLine.set(productId, g.pieces);
       gap.shelfFactor.set(productId, g.factor);
     }
-  for (const o of (named as any[]) ?? []) {
+  for (const o of gap.earlier) {
     if (!o.sourceOrderItemId) continue;
     const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
     const pieces =
@@ -402,36 +405,17 @@ const ARRIVED = ["RECEIVED", "REFUNDED", "PROCESSED"];
  * line (when the product has several), else on the product. Still billed = what live invoices charged less the billed pieces
  * earlier returns took. No live invoice, a dropped product, or a pack that is cleared or unknown: none, as before.
  */
-export async function unbilledFirstItems(
-  tx: any,
-  orderId: string,
-  gap: NeverBilledGap,
-  ret: { id: string; items: FreezeItem[] },
-): Promise<Set<string>> {
+export function unbilledFirstItems(gap: NeverBilledGap, items: FreezeItem[]): Set<string> {
   const factors = new Map<string, number>();
-  for (const { productId } of ret.items) {
+  for (const { productId } of items) {
     const f = gapFactorOf(gap, productId);
     if (f != null && !gap.gone.has(productId) && !packCleared(gap.packBases, productId))
       factors.set(productId, f);
   }
   if (factors.size === 0 || gap.billedRows.length === 0) return new Set();
-  const earlier: any[] = await tx.returnItem.findMany({
-    where: {
-      returnId: { not: ret.id },
-      productId: { in: [...factors.keys()] },
-      OR: [
-        { return: { orderId, kind: "STANDARD", status: { in: ARRIVED } } },
-        { sourceOrderId: orderId, return: { kind: "INLINE", status: { notIn: DEAD } } },
-      ],
-    },
-    select: {
-      productId: true,
-      qty: true,
-      neverBilledQty: true,
-      sourceOrderItemId: true,
-      return: { select: { kind: true } },
-    },
-  });
+  const earlier = gap.earlier.filter(
+    (o) => o.return?.kind === "INLINE" || ARRIVED.includes(o.return?.status),
+  );
   /** The order line an item is judged on; null = the whole product. */
   const lineOf = (productId: string, lineId?: string | null) =>
     lineId &&
@@ -440,13 +424,13 @@ export async function unbilledFirstItems(
       ? lineId
       : null;
   const out = new Set<string>();
-  for (const it of ret.items) {
+  for (const it of items) {
     const f = factors.get(it.productId);
     if (f == null) continue;
     const line = lineOf(it.productId, it.sourceOrderItemId);
     const same = (o: { productId: string; sourceOrderItemId?: string | null }) =>
       o.productId === it.productId && (!line || o.sourceOrderItemId === line);
-    const back = ret.items.filter(same).reduce((n, o) => n + Number(o.qty ?? 0) * f, 0);
+    const back = items.filter(same).reduce((n, o) => n + Number(o.qty ?? 0) * f, 0);
     const charged = line
       ? (gap.invoiced.byLine.get(line) ?? 0) * f
       : (gap.invoiced.chargedByProduct?.get(it.productId) ?? 0);

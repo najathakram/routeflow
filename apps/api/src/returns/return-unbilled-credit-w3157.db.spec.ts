@@ -100,7 +100,14 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     const taxAmount = Math.round(subtotal * taxRate * 100) / 100;
     const money = { subtotal, taxAmount, total: subtotal + taxAmount };
     const order = await prisma.order.create({
-      data: { customerId: customer.id, status: "DELIVERED", tenantId, ...money },
+      data: {
+        customerId: customer.id,
+        status: "DELIVERED",
+        tenantId,
+        subtotal,
+        tax: taxAmount,
+        total: subtotal + taxAmount,
+      },
     });
     const product = await prisma.product.create({
       data: { name: `P ${slug}`, unit: "ea", pricePerUnit: 2, currentStock: 100, tenantId },
