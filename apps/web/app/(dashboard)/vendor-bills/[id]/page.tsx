@@ -55,6 +55,7 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
 import { isSpentPaymentKey } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -108,7 +109,8 @@ function RecordPaymentModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onRecord: (data: PaymentFormState) => void;
+  /** Resolves to true when the answer was lost: the form then stays as sent. */
+  onRecord: (data: PaymentFormState) => Promise<boolean | void>;
   balance: number;
   isPending: boolean;
   defaultMethod?: PaymentFormState["method"];
@@ -121,12 +123,12 @@ function RecordPaymentModal({
   });
   const [amountError, setAmountError] = React.useState("");
 
-  // Follows the bill and the usual method until the person types or presses Record payment; from then on
-  // nothing changes until the form is opened again.
+  // Follows the bill and the usual method until the person types, or a press loses its answer: then it
+  // stays until the form is opened again. A refused press changes nothing.
   const touched = React.useRef(false);
   React.useEffect(() => {
     if (!isOpen) touched.current = false;
-    else if (!touched.current) {
+    else if (!touched.current && !isPending) {
       setForm({
         method: defaultMethod ?? "ACH",
         amount: balance > 0 ? balance.toFixed(2) : "",
@@ -135,18 +137,19 @@ function RecordPaymentModal({
       });
       setAmountError("");
     }
-  }, [isOpen, balance, defaultMethod]);
+  }, [isOpen, balance, defaultMethod, isPending]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    touched.current = true;
     const amt = parseFloat(form.amount);
     if (!form.amount || isNaN(amt) || amt <= 0) {
       setAmountError("Enter an amount greater than 0.");
       return;
     }
     setAmountError("");
-    onRecord(form);
+    void onRecord(form).then((lost) => {
+      if (lost) touched.current = true;
+    });
   }
 
   return (
@@ -1231,6 +1234,7 @@ export default function VendorBillDetailPage() {
           bill.billNumber,
         ),
       );
+      return outcomeUnknown(err);
     }
   };
 

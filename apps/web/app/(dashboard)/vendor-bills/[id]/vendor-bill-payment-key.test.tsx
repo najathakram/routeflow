@@ -83,9 +83,12 @@ beforeEach(() => {
   mockPost.mockImplementation(() => Promise.resolve({ data: {} }));
 });
 
-async function openForm(queryClient: QueryClient = createTestQueryClient()) {
+async function openForm(
+  queryClient: QueryClient = createTestQueryClient(),
+  reactStrictMode = false,
+) {
   const user = userEvent.setup();
-  const view = renderWithProviders(<VendorBillDetailPage />, { queryClient });
+  const view = renderWithProviders(<VendorBillDetailPage />, { queryClient, reactStrictMode });
   const open = async () => {
     const [button] = await screen.findAllByRole("button", { name: "Record payment" });
     await user.click(button);
@@ -434,14 +437,64 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(method().value).toBe("CHECK");
   });
 
-  it("a form pressed without typing and refused stays as it was", async () => {
-    mockPost.mockImplementationOnce(refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE"));
-    const f = await openForm();
+  it.each([
+    ["before", true],
+    ["after", false],
+  ])(
+    "an untouched form refused, re-read %s the refusal, follows and the next press saves",
+    async (_, first) => {
+      let finish = () => {};
+      mockPost.mockImplementationOnce(
+        () =>
+          new Promise(
+            (resolve, reject) =>
+              (finish = () =>
+                void refused(400, "SUPPLIER_PAYMENT_OVER_BALANCE")().then(resolve, reject)),
+          ),
+      );
+      const client = createTestQueryClient();
+      const f = await openForm(client);
+      paid = 40; // someone else
+      await f.press();
+      await waitFor(() => expect(payments()).toHaveLength(1));
+      if (first) {
+        await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+        await waitFor(() => expect(screen.getAllByText("$60.00").length).toBeGreaterThan(0));
+      }
+      finish();
+      await f.sent(1);
+      await waitFor(() => expect(f.amount()).toHaveValue(60));
+      await f.press();
+      await f.sent(2);
+      expect(payments()[1][1]).toMatchObject({ amount: 60 });
+    },
+  );
+
+  it("a lost press keeps the form as sent, though the bill was re-read while it was out", async () => {
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (finish = () => void lost().then(resolve, reject))),
+    );
+    const client = createTestQueryClient();
+    const f = await openForm(client);
     paid = 40;
     await f.press();
-    await f.sent(1);
+    await waitFor(() => expect(payments()).toHaveLength(1));
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
     await waitFor(() => expect(screen.getAllByText("$60.00").length).toBeGreaterThan(0));
+    finish();
+    await f.sent(1);
+    await new Promise((r) => setTimeout(r, 0));
     expect(f.amount()).toHaveValue(100);
+  });
+
+  it("in strict mode a saved message read on the page does not name the bill", async () => {
+    const f = await openForm(createTestQueryClient(), true);
+    await f.press();
+    await f.sent(1);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Payment recorded" }),
+    );
   });
 
   it.each([

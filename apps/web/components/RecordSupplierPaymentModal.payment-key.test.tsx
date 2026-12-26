@@ -355,6 +355,70 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     await waitFor(() => expect(split()).toEqual(["80"]));
   });
 
+  const overBalance = () =>
+    Promise.reject({ response: { status: 400, data: { code: "SUPPLIER_PAYMENT_OVER_BALANCE" } } });
+
+  it("an untouched split refused before the re-read moves to the open bill, and saves", async () => {
+    two();
+    let release = () => {};
+    const client = createTestQueryClient();
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 0, gcTime: 60_000 } });
+    const w = await openWindow(client);
+    await screen.findByText("BILL-A");
+    openBills = [
+      ["A", "100.00"],
+      ["B", "0.00"],
+    ];
+    slow = new Promise((resolve) => (release = () => resolve()));
+    w.reopen();
+    await w.fill("80");
+    mockPost.mockImplementationOnce(overBalance);
+    await w.press();
+    await w.sent(1);
+    release();
+    await waitFor(() => expect(split()).toEqual(["80"]));
+    await w.press();
+    await w.sent(2);
+    expect(mockPost.mock.calls[1][1]).toMatchObject({
+      allocations: [{ vendorBillId: "b-2", amount: 80 }],
+    });
+  });
+
+  it("a total refused before any bill has loaded is planned when they arrive", async () => {
+    let release = () => {};
+    slow = new Promise((resolve) => (release = () => resolve()));
+    mockPost.mockImplementationOnce(overBalance);
+    const w = await openWindow();
+    await w.user.type(screen.getByPlaceholderText("0.00"), "40");
+    await w.press();
+    await w.sent(1);
+    release();
+    await waitFor(() => expect(split()).toEqual(["40"]));
+  });
+
+  it("a lost press keeps the split as sent, though the bills were re-read while it was out", async () => {
+    two();
+    let finish = () => {};
+    mockPost.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (finish = () => void lost().then(resolve, reject))),
+    );
+    const client = createTestQueryClient();
+    const w = await openWindow(client);
+    await w.fill("150");
+    openBills = [
+      ["A", "30.00"],
+      ["B", "0.00"],
+    ];
+    await w.press();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    await reread(client);
+    await waitFor(() => expect(rowOf("BILL-A")).toHaveTextContent("$70.00"));
+    finish();
+    await w.sent(1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(split()).toEqual(["100", "50"]);
+  });
+
   it("bills that arrive after the total was typed are planned", async () => {
     let release = () => {};
     slow = new Promise((resolve) => (release = () => resolve()));
