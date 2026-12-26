@@ -161,3 +161,36 @@ describe("qa- saved draft bill: the pack box", () => {
     expect(await save()).toMatchObject({ packSize: 2 });
   });
 });
+
+describe("qa- saved draft bill: a new line's case size typed over before the tap", () => {
+  it.each([
+    ["12", "30", 30],
+    ["3", "30", 30],
+    ["6", "12", 12],
+    ["12", "12", 12],
+  ])("%s, pieces, then %s", async (before, after, cost) => {
+    COLA.pricePerUnit = "36";
+    await edit({ unitCost: 30, packSize: 30 });
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    const pickers = screen.getAllByPlaceholderText(/Search products/);
+    fireEvent.focus(pickers[pickers.length - 1]);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Cola/ }));
+    const type = (label: string, value: string) => {
+      const all = screen.getAllByText(label, { selector: "label" });
+      fireEvent.change(all[all.length - 1].parentElement!.querySelector("input")!, {
+        target: { value },
+      });
+    };
+    type("Qty", "10");
+    type("Pcs/case", before);
+    await tap("10 pieces");
+    type("Pcs/case", after);
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1].items[1]).toMatchObject({
+      qty: 10,
+      unitCost: cost,
+      packSize: Number(after),
+    });
+  });
+});

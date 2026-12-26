@@ -19,7 +19,8 @@ export interface CaseRow {
   /** The purchase order's agreed price: never replaced by the product's last cost. */
   orderCost?: boolean;
   /** The case line as it stood before "n pieces", for the way back. */
-  casesWas?: { packSize: number; unitCost: string; packTapped?: boolean; suspectCost?: boolean };
+  /** `piece`: the unrounded cost of one, set when the tap converted a filled cost. */
+  casesWas?: { packSize: number; packTapped?: boolean; suspectCost?: boolean; piece?: number };
 }
 
 type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {
@@ -64,13 +65,11 @@ export const tappedPackLeaves = <Blank,>(
   blank: Blank,
 ) => {
   if (patch.productId === undefined) {
-    // A cost the tap converted follows Pcs/case from then on, typed or tapped (blank is 1).
-    const was = row.casesWas;
-    if (!("packSize" in patch) || "unitCost" in patch || row.costTyped || row.orderCost) return {};
-    if (!was?.unitCost) return {};
+    // A cost the tap converted is priced from its piece cost for any Pcs/case, typed or tapped (blank is 1).
+    const piece = row.casesWas?.piece;
+    if (!("packSize" in patch) || "unitCost" in patch || row.costTyped || !piece) return {};
     const n = Math.max(Math.trunc(Number(patch.packSize) || 0), 1);
-    if (n === was.packSize) return { unitCost: was.unitCost };
-    return { unitCost: costPerSellingUnit(Number(was.unitCost) / was.packSize, n).toFixed(4) };
+    return { unitCost: costPerSellingUnit(piece, n).toFixed(4) };
   }
   const swapped = patch.productId !== row.productId;
   return {
@@ -80,6 +79,8 @@ export const tappedPackLeaves = <Blank,>(
         ? { costTyped: true, orderCost: false }
         : {}),
     ...(swapped ? { casesWas: undefined } : {}),
+    // A pick that fills Pcs/case is not the tap: "n pieces" comes with it.
+    ...("packSize" in patch ? { packTapped: false } : {}),
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
   };
 };
@@ -150,7 +151,12 @@ export function CasePackHint({
         packTapped: true,
         unitCost: keep ? unitCost : pieceCost(product),
         suspectCost: false,
-        casesWas: { packSize: pack, unitCost, packTapped, suspectCost: row.suspectCost },
+        casesWas: {
+          packSize: pack,
+          packTapped,
+          suspectCost: row.suspectCost,
+          piece: keep ? undefined : Number(product.averageCost ?? product.standardCost ?? 0),
+        },
       });
   } else if (pack === 1 && packTapped && casesWas) {
     said = "Booking by the piece.";
@@ -158,11 +164,12 @@ export function CasePackHint({
       detail = count(n, "piece");
       button = count(n, "case");
     }
+    // No cost here: a converted one is re-priced for the pack, any other was never changed.
     tap = () =>
       onUse({
-        ...casesWas,
-        unitCost: row.costTyped ? unitCost : casesWas.unitCost,
-        casesWas: undefined,
+        packSize: casesWas.packSize,
+        packTapped: casesWas.packTapped,
+        suspectCost: casesWas.suspectCost,
       });
   } else {
     // A typed 1 is an answer too: sold by the piece.

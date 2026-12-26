@@ -371,3 +371,67 @@ describe("qa- New supplier bill: a filled cost follows Pcs/case after the tap", 
     expect(words()).toHaveLength(3);
   });
 });
+
+describe("qa- New supplier bill: every case size after the tap, by what is sent", () => {
+  // Acme Tonic: 30 a case at 30.00 (1.00 a piece), no selling price, so the emptied box asks.
+  const rows = ["none", "3", "12", "30"].flatMap((before) =>
+    ["30", "12", "24", "", "use"].flatMap((after) =>
+      ["filled", "typed"].map((cost) => [before, after, cost]),
+    ),
+  );
+
+  it.each(rows)("before %s, after '%s', cost %s", async (before, after, cost) => {
+    const d = await open();
+    await pick(d, "Acme Tonic");
+    qty(d, "15");
+    if (cost === "typed") typeCost(d, "31");
+    if (before === "none") {
+      // No Pcs/case, so the only tap is the ask; it converts no cost.
+      pack(d, "");
+      await tap(d, "Use cases of 30");
+    } else {
+      pack(d, before);
+      await tap(d, "15 pieces");
+    }
+    if (after === "use") {
+      pack(d, "");
+      await tap(d, "Use cases of 30");
+    } else pack(d, after);
+
+    const size = after === "use" ? 30 : Number(after) || 1;
+    const unitCost = cost === "typed" ? 31 : before === "none" ? 30 : size;
+    const line = sent(d)[0];
+    expect([line.unitCost, line.packSize ?? 1]).toEqual([unitCost, size]);
+  });
+
+  it("12 typed before the tap, then the way back by button: 12.00 for 12", async () => {
+    const d = await fifteen();
+    pack(d, "12");
+    await tap(d, "15 pieces");
+    await tap(d, "15 cases");
+    expect(sent(d)[0]).toMatchObject({ unitCost: 12, packSize: 12 });
+    pack(d, "30");
+    expect(sent(d)[0]).toMatchObject({ unitCost: 30, packSize: 30 });
+  });
+
+  it("the same product picked again after the tap keeps the one tap to pieces", async () => {
+    const d = await fifteen();
+    await tap(d, "15 pieces");
+    await pick(d, "Acme Cola");
+    await tap(d, "15 pieces");
+    expect(sent(d)[0]).toMatchObject({ unitCost: 1, packSize: 1 });
+  });
+
+  it("case lines keep their words when a new product's read fails", async () => {
+    const d = await open();
+    await pick(d, "Acme Cola");
+    const words = () => within(d).queryAllByText("Booking by the case.");
+    await waitFor(() => expect(words()).toHaveLength(1));
+    mockGet.mockImplementation(() => Promise.reject(new Error("offline")));
+    fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+    fireEvent.focus(within(d).getAllByPlaceholderText(/Search product/)[1]);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(words()).toHaveLength(1);
+  });
+});
