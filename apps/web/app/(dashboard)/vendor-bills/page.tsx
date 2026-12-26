@@ -62,6 +62,7 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
+import { CasePackHint, tappedPackLeaves } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
@@ -73,7 +74,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { useProducts } from "@/lib/api/products";
+import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import {
@@ -174,6 +175,8 @@ interface LineItemRow {
   packSize?: number;
   unitLabel?: string;
   suspectCost?: boolean;
+  /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
+  packTapped?: boolean;
 }
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
@@ -233,6 +236,8 @@ function CreateBillModal({
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
+  // One read for every line: the case hint needs each product's pieces per box.
+  const { data: lineProducts } = useProductsByIds(lineItems.map((r) => r.productId));
   const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.
@@ -393,6 +398,7 @@ function CreateBillModal({
         return {
           ...row,
           ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...tappedPackLeaves(row, updates, undefined),
           ...updates,
         };
       }),
@@ -847,6 +853,7 @@ function CreateBillModal({
                         onChange={(e) =>
                           updateLineItem(i, {
                             touched: true,
+                            packTapped: false,
                             packSize:
                               Number(e.target.value) >= 1
                                 ? Math.trunc(Number(e.target.value))
@@ -893,6 +900,12 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+                  <CasePackHint
+                    row={row}
+                    products={lineProducts}
+                    inputId={`vb-pack-${i}`}
+                    onUse={(packSize) => updateLineItem(i, { packSize, packTapped: true })}
+                  />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&

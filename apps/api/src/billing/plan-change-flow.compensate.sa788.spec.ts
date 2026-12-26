@@ -131,7 +131,13 @@ function rig(opts: { emitThrows?: boolean } = {}) {
 const args = () =>
   planChangeArgs({
     tenantId: "t1",
-    sub: { stripeSubId: "sub_1", planKey: "SCALE" },
+    sub: {
+      stripeSubId: "sub_1",
+      planKey: "SCALE",
+      priceOverrideMonthly: null,
+      priceOverrideAnnual: null,
+      priceOverridePlanKey: null,
+    },
     version: { id: "v8", addonSkus: [] },
     def: { planKey: "GROWTH", name: "Growth", monthlyPrice: 249, annualPrice: null },
     proration: "none",

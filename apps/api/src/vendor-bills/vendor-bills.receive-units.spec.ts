@@ -335,6 +335,18 @@ describe("VendorBillsService — receive-path denomination equivalence (WP6)", (
     });
   });
 
+  describe("W-2347: the line the bill form sends after the case hint is tapped", () => {
+    it("15 cases of 30 at 30.00 books 450 pieces at 1.00 a piece", async () => {
+      const r = await receiveLine(
+        { qty: D(15), unitCost: D(30), packSize: 30 },
+        { currentStock: D(0), averageCost: null },
+      );
+      expect(r.movementQty).toBe("450");
+      expect(r.movementUnitCost).toBe("1");
+      expect(r.productStockAfter).toBe("450");
+    });
+  });
+
   describe("revertToDraft()", () => {
     it("reverses each denomination by the exact same stock + AVCO delta receive() applied", async () => {
       // Both lines were received as 24 pieces @ $1.25/piece from empty stock

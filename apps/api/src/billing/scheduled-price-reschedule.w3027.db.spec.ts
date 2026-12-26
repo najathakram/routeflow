@@ -17,6 +17,7 @@ import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { BillingEventService } from "./billing-event.service";
 import { MrrService } from "./mrr.service";
+import { PlatformPricingService } from "./platform-pricing.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { ProrationService } from "./proration.service";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -119,7 +120,7 @@ describeDb("W-3027: a scheduled change altered while its price is being pushed",
       none, // config
       none, // emailService
       none, // billingService
-      none, // platformPricingService
+      new PlatformPricingService(prisma as any, catalog, stripe),
       catalog,
       new ProrationService(prisma as any, catalog),
       none, // entitlementsService

@@ -317,7 +317,7 @@
 - `apps/web/lib/tier-one-label.ts`: `TIER_ONE_DEFAULT_LABEL`, `tierOneLabel(labels)`, `productTierLabel(labels, n)`
 - `apps/web/lib/timezones.ts`: `SUGGESTED_TIME_ZONE`, `TIME_ZONE_REQUIRED_COPY`, `listTimeZones()`, `canonicalTimeZone(value)`, `isValidTimeZone(value)`
 - `apps/web/lib/totals-product.ts`: `type TotalsProduct`, `totalsProduct(p)`
-- `apps/web/lib/touch-first.ts`: `TOUCH_FIRST_QUERY`, `isTouchFirst()`
+- `apps/web/lib/touch-first.ts`: `TOUCH_FIRST_QUERY`, `isTouchFirst()`, `keyboardWouldCover(cameraOpen)`
 - `apps/web/lib/trip-draft.ts`: `interface TripDraft`, `saveTripDraft(orderIds)`, `loadTripDraft()`, `clearTripDraft()`
 - `apps/web/lib/umami-tag.ts`: `UMAMI_SCRIPT_SRC`, `STATIC_SITE_PATHS`, `UMAMI_OWN_DOMAIN`, `umamiAllowedPath(pathname)`, `umamiScriptProps(websiteId, pathname)`
 - `apps/web/lib/undo.ts`: `interface UndoableAction`, `useUndo()`
