@@ -325,6 +325,17 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     expect(await shelf()).toBe(-34);
   });
 
+  it("a 0.00 return closed as cash is undone: no money moved", async () => {
+    const s = await sale();
+    const before = await s.now();
+    const id = await s.receive(34);
+    await s.as(() =>
+      h.module.get(ReturnsService).processRefund(id, { method: "EXTERNAL_REFUND" }, s.admin),
+    );
+    await s.as(() => s.undo.undo(id, s.admin));
+    expect(await s.now()).toEqual({ ...before, return: "CANCELLED" });
+  });
+
   it.each(["DRAFT", "SENT"] as const)(
     "T1: 34 unbilled pieces back, invoice %s: no credit, the invoice still owes 12.00",
     async (kind) => {

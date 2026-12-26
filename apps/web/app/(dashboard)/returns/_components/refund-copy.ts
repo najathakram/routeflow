@@ -161,6 +161,7 @@ export function creditOutcomeLine(
   return `${base}.`;
 }
 /** W-712: the confirm button names the action and the amount. */
+export const NO_CREDIT_MEMO = "No credit memo is made.";
 export function takeBackCreditLabel(amount: string): string {
   return `Take back items and give ${amount} store credit`;
 }

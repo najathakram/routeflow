@@ -93,7 +93,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
   });
 
   it.each(["INLINE", "STANDARD"] as const)(
-    "W-3157: a %s return with no memo says there is no credit and how many pieces leave the shelf",
+    "W-3157: a %s return with no memo says there is no credit and names what leaves the shelf",
     async (kind) => {
       mockReturn = inlineReturn({
         kind,
@@ -108,9 +108,8 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       });
       renderWithProviders(<UndoReturnSheet open onClose={jest.fn()} returnId="r1" kind={kind} />);
       const sheet = within(await screen.findByRole("dialog"));
-      expect(
-        await sheet.findByText("No credit to take back. 34 pieces leave the shelf again."),
-      ).toBeInTheDocument();
+      expect(await sheet.findByText("No credit to take back.")).toBeInTheDocument();
+      expect(sheet.getByText(/^34 .+ of .+ go back out of stock$/)).toBeInTheDocument();
     },
   );
 

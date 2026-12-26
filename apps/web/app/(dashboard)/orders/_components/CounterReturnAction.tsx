@@ -22,6 +22,7 @@ import {
   REFUND_COPY,
   refundedLine,
   creditResultLine,
+  NO_CREDIT_MEMO,
 } from "@/app/(dashboard)/returns/_components/refund-copy";
 import { orderActionAccess } from "../[id]/order-action-access";
 
@@ -65,6 +66,7 @@ function recordedLine(recorded: RecordedInfo, customer: string | null | undefine
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";
     return `Return recorded. ${refundedLine(recorded.tender, money(recorded.amount))}${hand}`;
   }
+  if (recorded.amount === 0) return `Return recorded. ${NO_CREDIT_MEMO}`;
   return storeCreditLine(recorded.amount, customer);
 }
 

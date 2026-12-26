@@ -1387,3 +1387,32 @@ describe("a voided sale ends the refund (R-4275, R-4276)", () => {
     await expectEnded();
   });
 });
+
+describe("W-3157: a return of never-billed pieces only", () => {
+  const nothing = (walkIn: boolean) =>
+    quote({
+      chunks: [{ ...quote().chunks[0], neverBilled: true, subtotal: 0, taxAmount: 0 }],
+      subtotal: 0,
+      taxAmount: 0,
+      total: 0,
+      canRefund: false,
+      customerIsWalkIn: walkIn,
+    });
+
+  it.each([
+    ["a customer", false, undefined],
+    ["a walk-in", true, "REFUND"],
+  ])("%s: records it with no credit and hands back no money", async (_who, walkIn, sent) => {
+    await openAndAsk();
+    act(() => lastCall(quoteMutate)[1].onSuccess(nothing(walkIn)));
+    const button = await screen.findByRole("button", { name: "Record the return, no credit" });
+    expect(screen.getByText("No credit memo is made.")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(lastCall(captureMutate)[0].resolution).toBe(sent);
+    captureOk({ ...RECORD, status: "RECEIVED", refundAmount: 0 });
+    expect(refundReturn).not.toHaveBeenCalled();
+    expect(screen.getByText("No credit memo is made.")).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.00 store credit/)).not.toBeInTheDocument();
+  });
+});

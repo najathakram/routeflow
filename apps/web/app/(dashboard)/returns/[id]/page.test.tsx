@@ -338,6 +338,40 @@ describe("ReturnDetailPage (#2406)", () => {
     renderWithProviders(<ReturnDetailPage />);
     fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
     expect(await screen.findByText("34 not billed · no credit")).toBeInTheDocument();
+    expect(
+      screen.getByText("No credit memo is made. The goods stay in stock."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Mints a/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /refund \(cash/i }));
+    expect(screen.queryByText(/was returned to the customer/)).not.toBeInTheDocument();
+  });
+
+  it("W-3157: at 0.00 with nothing restocked the dialog claims no stock", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "RECEIVED",
+      refundEstimate: 0,
+      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: false }],
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
+    expect(await screen.findByText("No credit memo is made.")).toBeInTheDocument();
+  });
+
+  it("W-3157: a 0.00 return closed as cash offers Undo and never says it was paid back", async () => {
+    mockReturn = {
+      ...baseReturn,
+      kind: "STANDARD",
+      status: "REFUNDED",
+      refundMethod: "EXTERNAL_REFUND",
+      refundAmount: 0,
+      refundedAt: "2026-12-01T10:00:00.000Z",
+    } as unknown as Return;
+    renderWithProviders(<ReturnDetailPage />);
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
+    expect(screen.queryByText(/paid back|Refunded \(cash/)).not.toBeInTheDocument();
+    expect(screen.getByText("No money moved")).toBeInTheDocument();
   });
 });
 

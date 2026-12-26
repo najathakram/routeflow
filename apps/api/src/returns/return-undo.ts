@@ -59,13 +59,15 @@ function undoableNote(row: UndoRow): string | null {
   if (row.status === "CANCELLED") throw new ConflictException("This return is already cancelled.");
   if (row.status !== "REFUNDED")
     throw new BadRequestException("Only a refunded return can be undone. Cancel this one instead.");
-  if (row.refundMethod === EXTERNAL_REFUND_METHOD)
+  // W-3157: a recorded 0.00 cash, card or check refund moved no money, so it can be undone
+  const external = row.refundMethod === EXTERNAL_REFUND_METHOD;
+  if (external && !(row.refundAmount != null && Number(row.refundAmount) <= 0.001))
     throw refuse(
       API_ERROR_CODES.RETURN_REFUNDED_CASH,
       "This return was refunded in cash, card or check and can't be undone.",
     );
   const amount = Number(row.refundAmount ?? 0);
-  if (row.refundMethod !== "CREDIT_NOTE" && (row.creditNoteId || amount > 0.001))
+  if (!external && row.refundMethod !== "CREDIT_NOTE" && (row.creditNoteId || amount > 0.001))
     throw refuse(
       API_ERROR_CODES.RETURN_UNDO_LEGACY,
       "This return is too old to undo here: how it was refunded isn't on file.",
@@ -75,7 +77,7 @@ function undoableNote(row: UndoRow): string | null {
       API_ERROR_CODES.RETURN_UNDO_CREDIT_PENDING,
       "The credit memo for this return is still being made. Try again in a moment.",
     );
-  if (!row.creditNoteId && row.refundMethod !== "CREDIT_NOTE")
+  if (!external && !row.creditNoteId && row.refundMethod !== "CREDIT_NOTE")
     throw refuse(
       API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED,
       "Nothing was billed for this return, so there's no credit to undo. To fix the count, adjust stock in Inventory.",
@@ -205,7 +207,7 @@ export class ReturnUndoService {
       const plan = await planReturnUndo(tx, fresh, this.returns);
 
       const claimed = await tx.return.updateMany({
-        where: { id, status: "REFUNDED", refundMethod: "CREDIT_NOTE", creditNoteId },
+        where: { id, status: "REFUNDED", refundMethod: fresh.refundMethod as never, creditNoteId },
         data: { status: "CANCELLED" },
       });
       if (claimed.count === 0) throw new ConflictException("This return is already cancelled.");

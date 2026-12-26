@@ -37,3 +37,9 @@ it.each([
   act(() => recorded({ creditNoteId: "cn1" }, { resolution: "STORE_CREDIT", amount: 25 }));
   expect(screen.getByRole("status")).toHaveTextContent(line);
 });
+
+it("W-3157: a return that credits nothing says so", () => {
+  renderWithProviders(<CounterReturnAction orderId="o1" />);
+  act(() => recorded({ creditNoteId: null }, { resolution: "STORE_CREDIT", amount: 0 }));
+  expect(screen.getByRole("status")).toHaveTextContent("Return recorded. No credit memo is made.");
+});

@@ -19,6 +19,7 @@ jest.mock("@/lib/api-client", () => ({
 const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
 jest.mock("@/lib/api/credit-memos", () => ({
+  ...jest.requireActual("@/lib/api/credit-memos"),
   useCreditMemoQuote: () => ({ mutate: jest.fn(), isPending: false }),
   useCreateCreditMemo: () => ({ mutate: jest.fn(), isPending: false }),
 }));
