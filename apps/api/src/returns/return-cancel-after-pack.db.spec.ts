@@ -1266,12 +1266,11 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           expect(await through(w, both)).toEqual([30, 98]);
         });
 
-        /** The driver of the run this order is on. */
         /** Record return of `pieces`: [line, pieces, credit] by row; what it showed first is what it saved. */
-        const recordAsShown = async (w: Bills, pieces: number, driver = false) => {
+        const recordAsShown = async (w: Bills, pieces: number, driver = false, sale?: object) => {
           const { actor, ...stop } = driver ? await onRun(w) : { actor: staff(w) };
           const items = [{ productId: w.productId, qty: 1, ...pcs(pieces), restock: true }];
-          const dto = { customerId: w.customerId, items, ...stop };
+          const dto = { customerId: w.customerId, items, ...stop, ...sale };
           const shown = await inTenant(w, () => door.quoteInline(dto as any, actor));
           const returnKey = `retbills-${RUN}-${++keySeq}`;
           await inTenant(w, () =>
@@ -1283,11 +1282,13 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             include: { items: true },
           });
           expect(shown.total).toBe(last.items.reduce((sum, i) => sum + Number(i.subtotal), 0));
-          return last.items.map((i) => [
+          // the line it names first: the database gives the rows in no set order
+          const rows = last.items.map((i) => [
             w.names[i.sourceOrderItemId ?? ""] ?? null,
             Number(i.qty),
             Number(i.subtotal),
           ]);
+          return rows.sort((a, b) => Number(a[0] === null) - Number(b[0] === null));
         };
         it.each(["older", "newer"])(
           "a pack of 1, then none, the %s bill written off: all 6 back are 30.00",
@@ -1304,6 +1305,69 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             ]);
           },
         );
+
+        const asked = { response: { code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED" } };
+        describe("the pack emptied, a bill void or written off", () => {
+          const emptied = async (dead: Array<"VOID" | "WRITTEN_OFF" | null>) => {
+            const w = await onTwoBills(24, null);
+            const where = { orderItemId: lineOf(w, "new") };
+            const stored = { boxes: 0, pieces: 2, unitsPerBox: 24 };
+            await prisma.orderItem.update({ where: { id: where.orderItemId }, data: stored });
+            await prisma.invoiceItem.updateMany({ where, data: stored });
+            await prisma.order.update({ where: { id: w.orderId }, data: { total: 30 } });
+            for (const [n, id] of [w.invoiceId, w.secondId].entries())
+              if (dead[n])
+                await prisma.invoice.update({ where: { id }, data: { status: dead[n] } });
+            return w;
+          };
+          const credit = (rows: any[][]) => rows.reduce((n, [, , paid]) => n + paid, 0);
+
+          describe.each([
+            ["the older void", ["VOID", null]],
+            ["the older written off", ["WRITTEN_OFF", null]],
+            ["the newer void", [null, "VOID"]],
+            ["the newer written off", [null, "WRITTEN_OFF"]],
+          ] as Array<[string, Array<"VOID" | "WRITTEN_OFF" | null>]>)("%s", (_, dead) => {
+            it.each([
+              [false, [96, 2]], // the last step asked for a reason, a driver's was held
+              [false, [24, 24, 50]],
+              [false, [2, 96]],
+              [true, [96, 2]],
+              [true, [24, 24, 50]],
+              [true, [2, 96]],
+            ])("by a driver %s, %j back: no reason asked, 30.00 in all", async (by, parts) => {
+              const w = await emptied(dead);
+              let all = 0;
+              for (const n of parts) all += credit(await recordAsShown(w, n, by));
+              expect(roundMoney(all)).toBe(30);
+              const held = { orderId: w.orderId, holdReason: { not: null } };
+              expect(await prisma.return.count({ where: held })).toBe(0);
+              expect(await shelf(w)).toBe(98);
+              await expect(recordAsShown(w, 2)).rejects.toMatchObject(asked); // all of it is back
+            });
+          });
+
+          it.each(["VOID", "WRITTEN_OFF"] as const)(
+            "the older %s, 24 back, then rows of 74 and 2: asked, 2 are too many",
+            async (status) => {
+              const w = await emptied([status, null]);
+              await recordAsShown(w, 24);
+              const row = (n: number) => ({ productId: w.productId, qty: 1, ...pcs(n) });
+              const dto = { customerId: w.customerId, items: [row(74), row(2)] };
+              const returnKey = `retrows-${RUN}-${++keySeq}`;
+              const more = { ...dto, orderId: w.orderId, returnKey } as any;
+              await expect(inTenant(w, () => inline.capture(more, staff(w)))).rejects.toMatchObject(
+                asked,
+              );
+            },
+          );
+
+          it.each([24, 96])("every bill void, %i back: no credit, on the shelf", async (n) => {
+            const w = await emptied(["VOID", "VOID"]); // 24: 7.35 and nothing on the shelf before
+            const rows = await recordAsShown(w, n, false, { sourceOrderId: w.orderId });
+            expect([credit(rows), await shelf(w)]).toEqual([0, n]);
+          });
+        });
 
         describe.each([
           ["written off, nothing paid", "WRITTEN_OFF", 0],
@@ -1350,14 +1414,10 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             expect(await recordAsShown(w, 98)).toEqual([newer, [null, 96, 20]]);
           });
 
-          it("96 back, then 2 more: both ask for the reason", async () => {
-            for (const pack of [24, null]) {
-              const w = await dead(pack);
-              expect(await recordAsShown(w, 96)).toEqual([newer, [null, 94, 19.58]]);
-              await expect(recordAsShown(w, 2)).rejects.toMatchObject({
-                response: { code: "INLINE_RETURN_ALREADY_RETURNED_REASON_REQUIRED" },
-              });
-            }
+          it("96 back, then 2 more: with the pack kept it asks for the reason, as before", async () => {
+            const w = await dead(24);
+            expect(await recordAsShown(w, 96)).toEqual([newer, [null, 94, 19.58]]);
+            await expect(recordAsShown(w, 2)).rejects.toMatchObject(asked);
           });
 
           it("Create Return of all 6: the same", async () => {

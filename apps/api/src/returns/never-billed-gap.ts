@@ -77,6 +77,8 @@ export interface NeverBilledGap {
   clearedLeft: Map<string, number>;
   /** W-3008: such a product's rows on voided and written-off invoices: with its pack gone, they alone tell the goods' price. */
   deadRows: Map<string, string[]>;
+  /** W-3008, in PIECES: what of such a product the customer still has, by the returns that name this order. */
+  stillOut: Map<string, number>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
   /** The other live returns' items on this order, both kinds, named line or not. */
@@ -238,13 +240,16 @@ export async function readNeverBilledGap(
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
   );
-  // W-3008: a voided or written-off invoice billed its goods too, unless its line is all billed again: never "never billed"
+  // W-3008: a voided or written-off invoice billed its goods too, unless its line is all billed again: never "never billed".
+  // A void one only beside a live bill of the product: with none, the goods go by what was delivered, as they always did.
   const live = creditable.flatMap((inv) => (inv.items ?? []) as any[]);
   const left = new Map<string, number>(((lines as any[]) ?? []).map((l) => [l.id, Number(l.qty)]));
   for (const it of live) left.set(it.orderItemId, left.get(it.orderItemId)! - Number(it.qty));
-  const open = (it: any) => !(left.get(it.orderItemId)! <= 0);
+  const open = (it: any, inv: any) =>
+    !(left.get(it.orderItemId)! <= 0) &&
+    (inv.status === "WRITTEN_OFF" || live.some((l) => l.productId === it.productId));
   const others = invoices.filter((inv) => !creditable.includes(inv));
-  const dead = others.flatMap((inv) => ((inv.items ?? []) as any[]).filter(open));
+  const dead = others.flatMap((inv) => ((inv.items ?? []) as any[]).filter((it) => open(it, inv)));
   for (const it of dead) {
     const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
     if (own && "size" in own) it.unitsPerBox = own.size;
@@ -274,6 +279,7 @@ export async function readNeverBilledGap(
       await refundPackBases(tx, order),
     ).byLine,
     deadRows: new Map(),
+    stillOut: new Map(),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -332,6 +338,7 @@ export async function readNeverBilledGap(
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
     const deadRows = dead.filter((it) => it.productId === id).map((it) => it.id);
     gap.deadRows.set(id, deadRows);
+    gap.stillOut.set(id, booked - back);
   }
   return gap;
 }
