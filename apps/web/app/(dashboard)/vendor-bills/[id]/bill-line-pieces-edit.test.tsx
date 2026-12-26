@@ -66,7 +66,7 @@ const order = (qtyOrdered: string) => () =>
   Promise.resolve({ data: { id: "po1", items: [{ productId: "p30", qtyOrdered }] } });
 
 describe("qa- saved draft bill: the line says what it books", () => {
-  it("e: a saved case line taps to 15 pieces at the saved cost, and back", async () => {
+  it("e: with no order, a saved case line taps to 15 pieces at the saved cost, and back", async () => {
     await edit({ qty: 15, unitCost: 30, packSize: 30 });
     await tap("15 pieces");
     await tap("15 cases");
@@ -97,7 +97,24 @@ describe("qa- saved draft bill: the line says what it books", () => {
 
   it("d: the case line's own words need no order", async () => {
     await edit({ unitCost: 30, packSize: 30 }, () => new Promise(() => {}));
-    expect(await screen.findByRole("button", { name: "15 pieces" })).toBeInTheDocument();
+    expect(await screen.findByText("15 cases = 450 pieces", { exact: false })).toBeVisible();
+  });
+
+  it("d: an order's case line has no pieces button until a cost is typed, then there and back", async () => {
+    await edit({ qty: 2, unitCost: 30, packSize: 30 }, order("60"));
+    expect(await screen.findByText("2 cases = 60 pieces", { exact: false })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "2 pieces" })).not.toBeInTheDocument();
+    // The pack box reads 30 too: the cost box is the one with 4-decimal steps.
+    const boxes = screen.getAllByDisplayValue("30");
+    fireEvent.change(
+      boxes.find((el) => el.getAttribute("step") === "0.0001")!,
+      {
+        target: { value: "1" },
+      },
+    );
+    await tap("2 pieces");
+    await tap("2 cases");
+    expect(await save()).toMatchObject({ qty: 2, unitCost: 1, packSize: 30 });
   });
 
   it.each([{ unitLabel: "lot" }, { familyGroupId: "g1" }])(

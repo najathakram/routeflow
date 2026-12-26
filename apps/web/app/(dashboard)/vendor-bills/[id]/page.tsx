@@ -905,7 +905,8 @@ export default function VendorBillDetailPage() {
         productId: item.productId ?? "",
         description: item.description,
         touched: true,
-        costTyped: true,
+        // On an order's bill the saved cost is the order's price: no "pieces" button until the person types one.
+        ...(bill.purchaseOrder ? { orderCost: true } : { costTyped: true }),
         qty: String(item.qty),
         unitCost: String(item.unitCost),
         // A saved 1 is the "by the piece" answer: keep it, or the reopened line asks again and saves none.
