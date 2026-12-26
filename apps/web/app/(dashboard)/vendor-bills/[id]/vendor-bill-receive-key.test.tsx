@@ -234,6 +234,34 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     await new Promise((r) => setTimeout(r, 0));
     expect(box()).toHaveValue(4);
   });
+
+  it.each([
+    ["a window nobody has typed in takes the new outstanding quantity", "", 6],
+    ["a typed quantity stays when a new bill arrives", "4", 4],
+  ])("%s", async (_, typed, shown) => {
+    const client = createTestQueryClient();
+    const f = await page(client);
+    if (typed) await f.type(typed);
+    expect(box()).toHaveValue(typed ? Number(typed) : 10);
+    qtyReceived = 4; // received elsewhere
+    const before = reads.mock.calls.length;
+    await client.invalidateQueries({ queryKey: ["vendor-bills"] });
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(box()).toHaveValue(shown));
+  });
+
+  it("a window pressed without typing and refused stays as it was", async () => {
+    mockPost.mockImplementationOnce(refused(400, "SOMETHING_ELSE"));
+    const f = await page(appClient());
+    qtyReceived = 4; // someone else
+    const before = reads.mock.calls.length;
+    await f.press();
+    await f.sent(1);
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(box()).toHaveValue(10);
+  });
 });
 
 /** The app's own wiring: the app-wide error toast, unless the mutation says it owns it. */

@@ -451,12 +451,15 @@ function ReceiveBillModal({
   const unlinkedCount = (bill.items ?? []).length - linked.length;
   const [qtys, setQtys] = React.useState<Record<string, string>>({});
 
-  // Primed to "everything outstanding" each time the modal opens, and left as typed while it is open.
+  // "Everything outstanding", following the bill until the person types or presses Receive; from then on
+  // the window stays as it is until it is opened again.
+  const touched = React.useRef(false);
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) touched.current = false;
+    if (!isOpen || touched.current) return;
     setQtys(Object.fromEntries(linked.map((i) => [i.id, String(lineRemaining(bill, i))])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, bill]);
 
   const parsed = linked.map((item) => {
     const remaining = lineRemaining(bill, item);
@@ -481,13 +484,14 @@ function ReceiveBillModal({
             Cancel
           </Button>
           <Button
-            onClick={() =>
+            onClick={() => {
+              touched.current = true;
               onConfirm(
                 linked.length === 0
                   ? undefined
                   : parsed.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty })),
-              )
-            }
+              );
+            }}
             loading={isPending}
             disabled={anyInvalid || (linked.length > 0 && totalEntered <= 0)}
             data-testid="receive-confirm"
@@ -526,7 +530,10 @@ function ReceiveBillModal({
                     max={remaining}
                     step="0.001"
                     value={qtys[item.id] ?? ""}
-                    onChange={(e) => setQtys((q) => ({ ...q, [item.id]: e.target.value }))}
+                    onChange={(e) => {
+                      touched.current = true;
+                      setQtys((q) => ({ ...q, [item.id]: e.target.value }));
+                    }}
                     className={cn(
                       "h-9 w-24 shrink-0 rounded border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
                       invalid ? "border-red-400" : "border-surface-border",
@@ -838,18 +845,13 @@ export default function VendorBillDetailPage() {
   const tenantToday = useTenantToday(); // SA-964 §4
   const { data: bill, isLoading, error: readError } = useVendorBill(id);
   const receiveBill = useReceiveVendorBill(true);
-  const onPage = React.useRef(true); // a refusal's dialog needs the page; after it, a toast
+  const onPage = React.useRef(true); // after it is left: toasts, no dialogs, the bill named
   React.useEffect(() => {
     onPage.current = true;
     return () => void (onPage.current = false);
   }, []);
   const voidBill = useVoidVendorBill();
   const recordPayment = useRecordVendorBillPayment();
-  const onPage = React.useRef(true); // a saved message read elsewhere names the bill
-  React.useEffect(() => {
-    onPage.current = true;
-    return () => void (onPage.current = false);
-  }, []);
   const revertToDraft = useRevertVendorBillToDraft();
   const movePaymentToCredit = useMoveVendorBillPaymentToCredit();
   const updateBill = useUpdateVendorBill();
