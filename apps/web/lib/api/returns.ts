@@ -239,7 +239,7 @@ export interface ProcessRefundDto {
   method?: RefundMethod;
   /** SA-740r2: how a recorded refund (EXTERNAL_REFUND) was paid out. Optional; never sent with store credit (the server 400s). */
   tender?: InlineRefundTender;
-  /** W-3198: the amount the person sees; another one is answered with 409 REFUND_AMOUNT_CHANGED and the new amount. */
+  /** W-3198: the cash the person sees; when less is left, the answer is 409 REFUND_AMOUNT_CHANGED with that amount. */
   expectedAmount?: number;
 }
 

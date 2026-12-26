@@ -125,7 +125,7 @@ export async function cashLeftOfSales(
 
 /**
  * Throws 409 REFUND_EXCEEDS_CASH_PAID when a CASH refund asks for more than a sale's cash room. No-op for any other tender.
- * W-3198: with `offerLeft` (the person saw an amount) a sale with some cash left answers with that instead.
+ * W-3198: with `offerLeft` a sale with some cash left answers with that instead.
  */
 export async function assertCashRefundWithinCap(
   tx: any,

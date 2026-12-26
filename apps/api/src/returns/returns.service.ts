@@ -53,6 +53,7 @@ import {
   loadOrderRefundRoom,
   piecesPerQtyOf,
   pooledRefundRefusal,
+  withoutMemoPieces,
   type RefundGroup,
   type HeadroomLine,
   type LineCredit,
@@ -1374,7 +1375,7 @@ export class ReturnsService {
     let refundItems: RefundItem[] | undefined;
     let effectiveSplit = split;
     if (creditable.length === 1 && source) {
-      const itemised = await this.itemiseRefund(items, source, packBases, credited);
+      const itemised = await this.itemiseRefund(items, source, packBases, credited, db);
       if (itemised.length > 0) {
         refundItems = itemised;
         effectiveSplit = splitOfItems(itemised);
@@ -1391,13 +1392,15 @@ export class ReturnsService {
     let pooledRefund: Array<RefundGroup & { qty: number; net?: number }> | undefined;
     if (creditable.length >= 2 && pool) {
       pooledRefund = [];
+      // W-3198: a credit memo takes money, not pieces: the price above already stops at the money it left
+      const goods = { ...pool, credited: await withoutMemoPieces(db, pool.credited) };
       for (const group of refundGroups(items, creditable, packBases, credited).values()) {
         // priced only when billed (qty > 0) on the group's own lines: an unbilled line group was priced 0 (B959), nothing to check
         if (!groupInvoiceItems<HeadroomLine>(group, pool.lines).some((l) => Number(l.qty) > 0))
           continue;
         // B967: the pool and the mint count in PIECES; a standard qty is in the line's unit, so it is converted here, once.
         const qty = this.poolPieces(packBases, pool, group);
-        const refused = pooledRefundRefusal(pool, group, qty);
+        const refused = pooledRefundRefusal(goods, group, qty);
         if (refused)
           throw new ConflictException({
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1596,6 +1599,7 @@ export class ReturnsService {
     packBases: Map<string, ProductPackBasis>,
     // what the invoice's lines already carry (`creditsForPricing`: the same read the price used)
     creditedBefore: ReadonlyMap<string, LineCredit>,
+    db: any = this.prisma.forTenant(),
   ): Promise<RefundItem[]> {
     const lines: HeadroomLine[] = (invoice?.items ?? []).map(toHeadroomLine);
     if (lines.length === 0 || lines.some((l) => !l.id)) return [];
@@ -1613,15 +1617,12 @@ export class ReturnsService {
       const axis = returnPricingAxis(packBases, key, returnedQty, billed);
       if ("unresolved" in axis) throw this.mixedUnitRefusal(productId);
       // SA-840: the qty FILL and its refusals are planProductRefund's; every figure paid out is refundableLineShare's
-      const { items, refusal } = priceProductSlice({
-        lines: mine,
-        invoiceOf: () => refundable,
-        credited,
-        productId,
-        axis,
-        mode: "refund",
-      });
+      const slice = { lines: mine, invoiceOf: () => refundable, credited, productId, axis };
+      const { items, refusal } = priceProductSlice({ ...slice, mode: "refund" });
       if (refusal) {
+        // W-3198: only a credit memo took the pieces: no rows, so what is left is given as one lump
+        const goods = await withoutMemoPieces(db, new Map(credited));
+        if (!priceProductSlice({ ...slice, credited: goods, mode: "refund" }).refusal) return [];
         throw new ConflictException({
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
           message:
@@ -2147,9 +2148,18 @@ export class ReturnsService {
                 tender,
                 counterOrder: registerKey != null,
                 perOrder: new Map([[orderId, refundAmount]]),
-                offerLeft: expectedAmount != null,
+                // a pickup with no tender recorded saves the cash left at once; a counter order must name its tender
+                offerLeft: expectedAmount != null || (!tender && !ret.order?.counterSale),
               });
               refundAmount = cashLeft ?? refundAmount;
+              // W-3198: cut to less cash than the person saw: they see that amount before they hand it over
+              if (cashLeft != null && expectedAmount != null && expectedAmount !== cashLeft)
+                throw new ConflictException({
+                  code: API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
+                  message: "The refund amount changed. Review the new amount and confirm again.",
+                  amount: refundAmount,
+                  expectedAmount,
+                });
             }
             // A WRITE, not just a lock: a lump credit note's Serializable transaction took its snapshot before it waited on these
             // invoices, and only a new row version makes it re-read (40001, then its bounded retry) and see this refund.
@@ -2157,14 +2167,6 @@ export class ReturnsService {
               await tx.$executeRaw`UPDATE "Invoice" SET "updatedAt" = now() WHERE id IN (${Prisma.join(resolved.invoiceIds)}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId})`;
           }
 
-          // W-3198: not the amount the person saw (a credit memo or a refund came in between): they see the new one first
-          if (expectedAmount != null && expectedAmount !== refundAmount)
-            throw new ConflictException({
-              code: API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
-              message: "The refund amount changed. Review the new amount and confirm again.",
-              amount: refundAmount,
-              expectedAmount,
-            });
           const split = basis.split && scaleFrozenSplit(basis.split, refundAmount);
 
           // SA-758 CR-2: a recorded refund's refundedAt is the DATABASE clock, read after the close lock

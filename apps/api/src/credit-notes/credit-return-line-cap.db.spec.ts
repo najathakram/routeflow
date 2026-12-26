@@ -336,20 +336,19 @@ describeDb(
       expect(await creditedOnLine(s, s.lineA, s.pA.id)).toBe(100);
     });
 
-    it("3b. credit note first ($60), then a return of 4 pieces is allowed and a return of 5 is REFUSED 409 RETURN_REFUND_OVER_LINE_HEADROOM", async () => {
+    it("3b. credit note first ($60), then a return of 5 pieces gives the $40 left (W-3198; was refused)", async () => {
       const s = await seed("partial2", 0, 10);
       await creditNoteItem(s, s.lineA, 60);
-      const over = await refund(s, (await receivedReturn(s, s.pA.id, 5)).id).catch((e) => e);
-      expect(over?.getResponse?.()).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
-      await expect(refund(s, (await receivedReturn(s, s.pA.id, 4)).id)).resolves.toBeDefined();
-      expect(await creditedOnLine(s, s.lineA, s.pA.id)).toBe(100);
+      const ret = await receivedReturn(s, s.pA.id, 5);
+      await refund(s, ret.id);
+      const row = await prisma.return.findUniqueOrThrow({ where: { id: ret.id } });
+      expect(Number(row.refundAmount)).toBe(40);
     });
 
-    it("6. VOID frees the headroom: a refused refund succeeds after the blocking credit note is voided", async () => {
+    it("6. VOID frees the headroom: a refund gives the whole line once the credit note on it is voided", async () => {
       const s = await seed("void");
       const cn = await creditNoteItem(s, s.lineA, 100);
       const ret = await receivedReturn(s, s.pA.id);
-      await expect(refund(s, ret.id)).rejects.toBeDefined();
       await inTenant(s, () => creditNotes.voidWithReversal(cn.id, null));
       await expect(refund(s, ret.id)).resolves.toBeDefined();
       expect(await creditedOnLine(s, s.lineA, s.pA.id)).toBe(100);

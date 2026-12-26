@@ -236,19 +236,18 @@ async function buildHarness() {
   }
   const shownOf = async (s: Seed, id: string) =>
     Number(((await inTenant(s, () => returns.findOne(id))) as any).refundEstimate);
-  /** What the return page sends on the first press: the choice and the amount it shows (with less cash left, that). */
+  /** What the return page sends on the first press: the choice, and in cash the amount it shows (with less left, that). */
   async function windowOf(s: Seed, id: string, tender?: Tender) {
     const ret = (await inTenant(s, () => returns.findOne(id, actor(s)))) as any;
-    const short = tender === "CASH" && ret.cashLeft > 0 && ret.cashLeft < ret.refundEstimate;
+    if (tender !== "CASH") return tender ? { method: "EXTERNAL_REFUND", tender } : {};
+    const short = ret.cashLeft > 0 && ret.cashLeft < ret.refundEstimate;
     const expectedAmount = Number(short ? ret.cashLeft : ret.refundEstimate);
-    return tender
-      ? { method: "EXTERNAL_REFUND", tender, expectedAmount }
-      : { method: "CREDIT_NOTE", expectedAmount };
+    return { method: "EXTERNAL_REFUND", tender, expectedAmount };
   }
   const refund = (s: Seed, id: string, dto: object) =>
     inTenant(s, () => returns.processRefund(id, dto as any, actor(s)));
   /** A credit memo by hand: without lines, or on one line of invoice `n`. */
-  async function memo(s: Seed, n: number, amount: number, line?: string) {
+  async function memo(s: Seed, n: number, amount: number, line?: string, qty?: number) {
     const invoiceId = s.invIds[n];
     const on = line && { invoiceId, orderItemId: s.lines[line] };
     const item = on && (await prisma.invoiceItem.findFirstOrThrow({ where: on }));
@@ -257,7 +256,7 @@ async function buildHarness() {
       invoiceId,
       amount,
       reason: "by hand",
-      ...(item ? { items: [{ invoiceItemId: item.id, amount }] } : {}),
+      ...(item ? { items: [{ invoiceItemId: item.id, amount, qty }] } : {}),
     };
     return inTenant(s, () => creditNotes.create(dto as any));
   }
@@ -265,7 +264,7 @@ async function buildHarness() {
   async function back(s: Seed, step: Step, tender?: Tender) {
     const id = await received(s, step);
     const press = await windowOf(s, id, tender);
-    const shown = press.expectedAmount;
+    const shown = "expectedAmount" in press ? press.expectedAmount : await shownOf(s, id);
     await refund(s, id, press);
     const row = await prisma.return.findUniqueOrThrow({ where: { id } });
     const amount = Number(row.refundAmount);
@@ -497,13 +496,10 @@ describeDb(
         expect([Number(row.refundAmount), sum(split)]).toEqual([1.38, 1.38]);
       });
 
-      it("the fifth by card: all 5.20; an amount confirmed for cash doesn't pass for it", async () => {
+      it("the fifth by card: all 5.20", async () => {
         const { s, id } = await last();
         const card = { ...cash, tender: "CARD" };
-        await expect(h.refund(s, id, { ...card, expectedAmount: 1.38 })).rejects.toMatchObject({
-          response: { code: "REFUND_AMOUNT_CHANGED", amount: 5.2 },
-        });
-        await h.refund(s, id, card);
+        await h.refund(s, id, { ...card, expectedAmount: 1.38 }); // only cash is asked again
         const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
         expect(Number(row.refundAmount)).toBe(5.2);
       });
@@ -559,20 +555,40 @@ describeDb(
       });
     });
 
+    it("a pickup rung at a till, tender not recorded: the cash left is saved on the first press", async () => {
+      const s = await h.seed([{ ...one, paid: 42, card: 23.82 }]);
+      const till = { fulfillPath: "PICKUP", registerKey: "till-1" } as any;
+      await h.prisma.order.update({ where: { id: s.orderId }, data: till });
+      await h.back(s, [["A", 4]], "CASH");
+      const id = await h.received(s, [["A", 6]]);
+      await h.refund(s, id, { method: "EXTERNAL_REFUND" });
+      const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
+      expect(Number(row.refundAmount)).toBe(24.68);
+    });
+
+    it("two returns open at once, no discount: the second saves at the new amount, a cent more or not", async () => {
+      const s = await h.seed([
+        { lines: [{ p: "A", qty: 7, price: 0.99 }], taxRate: 0.0825, paid: 7.5 },
+      ]);
+      const [first, second] = [await h.received(s, [["A", 3]]), await h.received(s, [["A", 2]])];
+      const press = await h.windowOf(s, second, "CASH");
+      await h.refund(s, first, await h.windowOf(s, first, "CASH"));
+      await h.refund(s, second, press);
+      const row = await h.prisma.return.findUniqueOrThrow({ where: { id: second } });
+      expect([press.expectedAmount, Number(row.refundAmount)]).toEqual([2.14, 2.15]);
+    });
+
     describe("a credit memo on the order", () => {
       it.each([undefined, "CASH", "CARD"] as const)(
-        "given for this sale while the window shows 5.20 (%s): asked again, then 0.20",
+        "given for this sale while the window shows 5.20 (%s): 0.20 on the first press",
         async (tender) => {
           const s = await h.seed([tender ? fivePaid : one]);
           await inParts(s, five.slice(0, 4), tender);
           const id = await h.received(s, five[4]);
+          expect(await h.shownOf(s, id)).toBe(5.2);
           const press = await h.windowOf(s, id, tender);
-          expect(press.expectedAmount).toBe(5.2);
           await h.memo(s, 0, 5);
-          await expect(h.refund(s, id, press)).rejects.toMatchObject({
-            response: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 },
-          });
-          await h.refund(s, id, { ...press, expectedAmount: 0.2 });
+          await h.refund(s, id, press);
           const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
           expect(Number(row.refundAmount)).toBe(0.2);
         },
@@ -593,6 +609,67 @@ describeDb(
         const t = await h.seed(bill);
         await h.olderMemo(t, 20);
         expect(await inParts(t, [[["A", 4]], [["A", 6]]], tender)).toEqual([20, 30]);
+      });
+    });
+
+    describe("a credit memo typed on the line takes pieces of it: the last store credit is what is left", () => {
+      const ten = (qty: number, discount: number) => ({
+        lines: [{ p: "A", qty, price: 10 }],
+        discount,
+      });
+      const bills = [
+        ["two invoices", [ten(5, 10), ten(1, 2)]],
+        ["one invoice", [ten(6, 12)]],
+      ] as const;
+      it.each(bills)("%s: 24.00, 8.00, a memo of 6.00, 8.00, 2.00 = 48.00", async (_n, bill) => {
+        const s = await h.seed([...bill]);
+        expect(await inParts(s, [[["A", 3]], [["A", 1]]])).toEqual([24, 8]);
+        await h.memo(s, bill.length - 1, 6, "A");
+        expect((await h.back(s, [["A", 1]])).amount).toBe(8);
+        const last = await h.back(s, [["A", 1]]);
+        expect(last.amount).toBe(2);
+        await h.undo(s, last.id);
+        expect((await h.back(s, [["A", 1]])).amount).toBe(2);
+        await expect(h.memo(s, 0, 1, "A")).rejects.toMatchObject({
+          response: { code: "CREDIT_NOTE_OVER_HEADROOM" },
+        });
+      });
+
+      it("no discount: 30.00, 10.00, a memo of 6.00, 10.00, 4.00 = 60.00", async () => {
+        const s = await h.seed([ten(5, 0), ten(1, 0)]);
+        expect(await inParts(s, [[["A", 3]], [["A", 1]]])).toEqual([30, 10]);
+        await h.memo(s, 1, 6, "A");
+        expect(await inParts(s, [[["A", 1]], [["A", 1]]])).toEqual([10, 4]);
+      });
+
+      it.each(bills)("%s: cash first, then store credit", async (_n, bill) => {
+        const s = await h.seed(bill.map((b) => ({ ...b, paid: 999 })));
+        expect(await inParts(s, [[["A", 3]], [["A", 1]]], "CASH")).toEqual([24, 8]);
+        await h.memo(s, bill.length - 1, 6, "A");
+        expect(await inParts(s, [[["A", 1]], [["A", 1]]])).toEqual([8, 2]);
+      });
+
+      it.each(bills)("%s: nothing left closes at 0.00", async (_n, bill) => {
+        const s = await h.seed([...bill]);
+        expect(await inParts(s, [[["A", 3]], [["A", 1]]])).toEqual([24, 8]);
+        await h.memo(s, bill.length - 1, 8, "A");
+        expect((await h.back(s, [["A", 1]])).amount).toBe(8);
+        expect((await h.back(s, [["A", 1]])).amount).toBe(0);
+      });
+
+      it("a memo of 15.00: all 48.00 is given, the last closes at 0.00", async () => {
+        const s = await h.seed([ten(5, 10), ten(1, 2)]);
+        expect(await inParts(s, [[["A", 3]]])).toEqual([24]);
+        await h.memo(s, 0, 15, "A", 1);
+        expect(await inParts(s, [[["A", 1]], [["A", 1]], [["A", 1]]])).toEqual([1, 8, 0]);
+      });
+
+      it("a memo typed by hand is still held to the line (SA-628)", async () => {
+        const s = await h.seed([ten(5, 10), ten(1, 2)]);
+        expect(await inParts(s, [[["A", 5]]])).toEqual([40]);
+        await expect(h.memo(s, 0, 9, "A")).rejects.toMatchObject({
+          response: { code: "CREDIT_NOTE_OVER_HEADROOM" },
+        });
       });
     });
 

@@ -230,7 +230,7 @@ describeDb(
       });
     });
 
-    it("1c. BOX-SPLIT: a $50 credit note item first (10 pieces), then a return of 14 pieces = $70.00 and 15 is refused", async () => {
+    it("1c. BOX-SPLIT: a $50 credit note item first (10 pieces), then a return of 15 pieces gives the $70.00 left (W-3198; was refused)", async () => {
       const s = await seed("split-cn", splitLine);
       const item = await prisma.invoiceItem.findFirstOrThrow({
         where: { tenantId: s.tenantId },
@@ -243,13 +243,7 @@ describeDb(
           items: [{ invoiceItemId: item.id, amount: 50 }],
         } as any),
       );
-      const over = await receivedReturn(s, 15);
-      await expect(
-        tenantCtx.run(s.tenantId, () => returns.processRefund(over.id)),
-      ).rejects.toMatchObject({
-        response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
-      });
-      const ok = await receivedReturn(s, 14);
+      const ok = await receivedReturn(s, 15);
       const minted: any = await tenantCtx.run(s.tenantId, () => returns.processRefund(ok.id));
       expect(Number(minted.refundAmount)).toBe(70);
     });

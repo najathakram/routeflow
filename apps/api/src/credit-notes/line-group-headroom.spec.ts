@@ -136,8 +136,8 @@ describe("one replay, one group-shaped refusal", () => {
     );
     expect(sig?.[1]).toMatch(/group: RefundGroup & \{ net\?: number \},/);
     expect(code("credit-notes/credit-notes.service.ts")).toMatch(
-      /pooledRefundRefusal\(pool, group, r\.qty\)/,
+      /pooledRefundRefusal\(goods, group, r\.qty\)/,
     );
-    expect(code("returns/returns.service.ts")).toMatch(/pooledRefundRefusal\(pool, group, qty\)/);
+    expect(code("returns/returns.service.ts")).toMatch(/pooledRefundRefusal\(goods, group, qty\)/);
   });
 });

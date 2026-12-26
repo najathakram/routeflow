@@ -259,19 +259,14 @@ describe("ReturnsService.processRefund — the order pool in PIECES (B967)", () 
         : [],
     );
 
-  it("12 per box, a credit note took 6 pieces: a standard return of 2 boxes (24 pieces) is REFUSED, room is 18 pieces", async () => {
+  it("12 per box, a credit note took 6 pieces: a standard return of 2 boxes (24 pieces) gives the 180.00 it left (W-3198; was refused)", async () => {
     poolRead();
     creditNoteItems();
     withReturn(2);
-    const err = await service.processRefund("ret-1").catch((e) => e);
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({
-      code: "RETURN_REFUND_OVER_LINE_HEADROOM",
-      qtyUnit: "pieces",
-      remainingQty: 18,
-    });
-    expect(prisma.return.updateMany).not.toHaveBeenCalled();
-    expect(creditNotesCreate).not.toHaveBeenCalled();
+    await service.processRefund("ret-1");
+    const [dto, opts] = creditNotesCreate.mock.calls[0];
+    expect(dto.amount).toBe(180);
+    expect(opts.pooledRefund).toEqual([{ productId: "pp", orderItemId: null, qty: 24, net: 180 }]);
   });
 
   it("1.5 boxes (18 pieces) fits exactly, and the mint is handed PIECES (preview = mint)", async () => {

@@ -76,7 +76,6 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
       id: "ret-1",
       method: "EXTERNAL_REFUND",
       tender: "CARD",
-      expectedAmount: 24,
     });
   });
 
@@ -87,7 +86,6 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
     expect(processMutate.mock.calls[0][0]).toEqual({
       id: "ret-1",
       method: "EXTERNAL_REFUND",
-      expectedAmount: 24,
     });
   });
 
@@ -100,7 +98,6 @@ describe("Resolve Return: the refund tender (SA-740r2)", () => {
     expect(processMutate.mock.calls[0][0]).toEqual({
       id: "ret-1",
       method: "CREDIT_NOTE",
-      expectedAmount: 24,
     });
   });
 });
@@ -121,7 +118,6 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
       id: "ret-1",
       method: "EXTERNAL_REFUND",
       tender: "CARD",
-      expectedAmount: 24,
     });
   });
 
@@ -138,7 +134,7 @@ describe("Resolve Return on a COUNTER order: the tender is required (the cash ca
   });
 });
 
-describe("W-3198: the press sends the amount the window shows", () => {
+describe("W-3198: a cash refund sends the amount the window shows", () => {
   const press = (dialog: HTMLElement, name: string) =>
     fireEvent.click(within(dialog).getByRole("button", { name }));
   const by = (dialog: HTMLElement, tender: string) => {
@@ -160,7 +156,7 @@ describe("W-3198: the press sends the amount the window shows", () => {
     by(dialog, "CARD");
     expect(status).toBeEmptyDOMElement();
     press(dialog, "Resolve Return");
-    expect(sent()).toMatchObject({ tender: "CARD", expectedAmount: 24 });
+    expect(sent()).toEqual({ id: "ret-1", method: "EXTERNAL_REFUND", tender: "CARD" });
   });
 
   it.each([24, 0])("%d in cash left: nothing is offered, all of it is sent", async (cashLeft) => {
@@ -171,30 +167,23 @@ describe("W-3198: the press sends the amount the window shows", () => {
     expect(sent()).toMatchObject({ tender: "CASH", expectedAmount: 24 });
   });
 
-  it.each([
-    ["CASH", "Refund $0.20"],
-    ["CARD", "Refund $0.20"],
-    [undefined, "Credit $0.20"],
-  ])(
-    "a credit memo came in between (%s): the new amount is said, then sent",
-    async (tender, name) => {
-      const dialog = await openResolve();
-      if (tender) by(dialog, tender);
-      press(dialog, "Resolve Return");
-      act(() => {
-        mockReturn = { ...mockReturn!, refundEstimate: 0.2 }; // read again before the page answers
-        processMutate.mock.lastCall[1].onError({
-          response: { status: 409, data: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 } },
-        });
+  it("a credit memo came in between: the new amount is said, then sent", async () => {
+    const dialog = await openResolve();
+    by(dialog, "CASH");
+    press(dialog, "Resolve Return");
+    act(() => {
+      mockReturn = { ...mockReturn!, refundEstimate: 0.2 }; // read again before the page answers
+      processMutate.mock.lastCall[1].onError({
+        response: { status: 409, data: { code: "REFUND_AMOUNT_CHANGED", amount: 0.2 } },
       });
-      expect(within(dialog).getByRole("status")).toHaveTextContent(
-        /^The amount changed\. It is now \$0\.20\.$/,
-      );
-      expect(screen.queryByText("Failed to resolve return")).toBeNull();
-      press(dialog, name);
-      expect(sent()).toMatchObject({ expectedAmount: 0.2 });
-    },
-  );
+    });
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      /^The amount changed\. It is now \$0\.20\.$/,
+    );
+    expect(screen.queryByText("Failed to resolve return")).toBeNull();
+    press(dialog, "Refund $0.20");
+    expect(sent()).toMatchObject({ expectedAmount: 0.2 });
+  });
 });
 
 // REG-B1: the return actions are staff-only on the web, so these suites run as an operator.

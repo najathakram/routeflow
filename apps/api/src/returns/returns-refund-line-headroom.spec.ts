@@ -1,7 +1,7 @@
 /**
  * SA-628 / B946: processRefund mints an ITEMISED credit note (CreditNoteItem rows, no trackedCategoryId on them) counted by the
  * SAME per-line headroom credit notes use, so a credit note and a return refund can never together exceed a line's value.
- * REFUSES (409 RETURN_REFUND_OVER_LINE_HEADROOM), never clips. 2+ creditable invoices keep the lump sum (v1).
+ * W-3198: a credit memo takes money, not pieces: the refund gives what it left, as one lump. Goods back twice are REFUSED (409). 2+ creditable invoices keep the lump sum (v1).
  * The real-Postgres proof is credit-notes/credit-return-line-cap.db.spec.ts.
  */
 import { Test, TestingModule } from "@nestjs/testing";
@@ -87,25 +87,27 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     );
   });
 
-  it("RED REPRO (B946): $33.33 already credited on line A by a credit note => a full return of A is REFUSED 409 and nothing is minted", async () => {
+  it("RED REPRO (B946): $33.33 already credited on line A by a credit note => a full return of A gives the 66.67 left, as one lump (W-3198; was refused)", async () => {
     prisma.creditNoteItem.findMany.mockResolvedValue([
       { invoiceItemId: "line-a", amount: 33.33, qty: 0.333 },
     ]);
     withReturn(order([invoice("inv-1")]));
-    const err = await service.processRefund("ret-1").catch((e) => e);
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
-    expect(creditNotesCreate).not.toHaveBeenCalled();
-    expect(prisma.return.updateMany).not.toHaveBeenCalled(); // refused BEFORE the RECEIVED->REFUNDED claim
+    await service.processRefund("ret-1");
+    expect(creditNotesCreate).toHaveBeenCalledTimes(1);
+    expect(creditNotesCreate.mock.calls[0][0]).toMatchObject({ invoiceId: "inv-1", amount: 66.67 });
+    expect(creditNotesCreate.mock.calls[0][0].items).toBeUndefined();
   });
 
-  it("A cannot borrow B's slack: A fully credited, a return of A is refused even though the invoice total has room", async () => {
+  it("A cannot borrow B's slack: A fully credited, a return of A closes at 0.00 even though the invoice total has room (W-3198; was refused)", async () => {
     prisma.creditNoteItem.findMany.mockResolvedValue([
       { invoiceItemId: "line-a", amount: 100, qty: 1 },
     ]);
     withReturn(order([invoice("inv-1")]));
-    await expect(service.processRefund("ret-1")).rejects.toMatchObject({
-      response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
+    await service.processRefund("ret-1");
+    expect(creditNotesCreate).not.toHaveBeenCalled();
+    expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({
+      status: "REFUNDED",
+      refundAmount: 0,
     });
   });
 
@@ -113,7 +115,15 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     prisma.creditNote.findMany.mockResolvedValue([{ id: "cn-old" }]);
     prisma.return.findMany.mockResolvedValue([{ items: [{ productId: "pa", qty: 1 }] }]);
     withReturn(order([invoice("inv-1")]));
-    await expect(service.processRefund("ret-1")).rejects.toBeInstanceOf(ConflictException);
+    // SA-628a: the 409 carries {productId, requested, remaining} in money and qty
+    await expect(service.processRefund("ret-1")).rejects.toMatchObject({
+      response: {
+        code: "RETURN_REFUND_OVER_LINE_HEADROOM",
+        productId: "pa",
+        requested: 100,
+        remaining: 0,
+      },
+    });
   });
 
   it("a partial return of 1 of 2 pieces refunds exactly half the line and leaves the rest creditable", async () => {
@@ -148,7 +158,7 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     expect(creditNotesCreate.mock.calls[0][0].invoiceId).toBe("inv-2");
   });
 
-  it("B947: 2+ creditable invoices: a refund whose product line on the OLDER invoice is already credited is REFUSED 409 before the claim, and nothing is minted", async () => {
+  it("B947: 2+ creditable invoices: a refund whose product line on the OLDER invoice is already credited closes at 0.00, and nothing is minted (W-3198; was refused)", async () => {
     // pool read: X (older) carries A and B, Y (latest) carries C; A on X is fully credited by a credit note item
     prisma.invoice.findMany.mockResolvedValue([
       { id: "inv-1", items: [LINE_A, LINE_B] },
@@ -160,11 +170,12 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
     withReturn(
       order([invoice("inv-1"), { ...invoice("inv-2"), createdAt: new Date("2026-02-01") }]),
     );
-    const err = await service.processRefund("ret-1").catch((e) => e);
-    expect(err).toBeInstanceOf(ConflictException);
-    expect(err.getResponse()).toMatchObject({ code: "RETURN_REFUND_OVER_LINE_HEADROOM" });
+    await service.processRefund("ret-1");
     expect(creditNotesCreate).not.toHaveBeenCalled();
-    expect(prisma.return.updateMany).not.toHaveBeenCalled(); // before the RECEIVED->REFUNDED claim
+    expect(prisma.return.updateMany.mock.calls[0][0].data).toMatchObject({
+      status: "REFUNDED",
+      refundAmount: 0,
+    });
   });
 
   it("B947: a 2+ invoice refund that fits still mints the SAME lump sum (now on the invoice the fill touched, SA-1051), and hands create() the returned products to re-check under its locks", async () => {
@@ -264,20 +275,6 @@ describe("ReturnsService.processRefund: itemised refund under the shared per-lin
       response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
     });
     expect(prisma.return.updateMany).toHaveBeenCalledTimes(2); // the claim, then the B68 compensation back to RECEIVED
-  });
-
-  it("SA-628a: the 409 carries {productId, requested, remaining} in money and qty", async () => {
-    prisma.creditNoteItem.findMany.mockResolvedValue([
-      { invoiceItemId: "line-a", amount: 33.33, qty: 0.333 },
-    ]);
-    withReturn(order([invoice("inv-1")]));
-    const err = await service.processRefund("ret-1").catch((e) => e);
-    expect(err.getResponse()).toMatchObject({
-      code: "RETURN_REFUND_OVER_LINE_HEADROOM",
-      productId: "pa",
-      requested: 100,
-      remaining: 66.67,
-    });
   });
 
   it("SA-628a: qty room is left but the money is short => the refund gives what is left (W-3198; was refused)", async () => {

@@ -66,6 +66,7 @@ import {
   lockOrderPoolRows,
   orderRoomRefusal,
   pooledRefundRefusal,
+  withoutMemoPieces,
   type RefundGroup,
   pinnedTakeRefusal,
   pooledTakeRefusal,
@@ -288,10 +289,12 @@ export class CreditNotesService {
         atList,
       });
     }
-    if (pool)
-      for (const r of opts.pooledRefund ?? []) {
+    if (pool && opts.pooledRefund) {
+      // W-3198: as the return counted them: a credit memo takes money, not pieces
+      const goods = { ...pool, credited: await withoutMemoPieces(db, pool.credited) };
+      for (const r of opts.pooledRefund) {
         const group = { productId: r.productId, orderItemId: r.orderItemId, net: r.net };
-        const refusal = pooledRefundRefusal(pool, group, r.qty);
+        const refusal = pooledRefundRefusal(goods, group, r.qty);
         if (refusal)
           // `pooled`: the refund path maps ONLY this refusal (not the invoice-total cap) to its own 409 wording
           throw new BadRequestException({
@@ -300,6 +303,7 @@ export class CreditNotesService {
             message: `Refund of ${refusal.requestedQty} would exceed what this order's invoices still allow to be credited for the product (${refusal.remainingQty} left).`,
           });
       }
+    }
 
     if (!lineItems) return [];
 

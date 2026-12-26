@@ -14,7 +14,6 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import { API_ERROR_CODES } from "../common/api-error-codes";
 import { returnGroupKey } from "./return-line-items";
 import { NO_PRIOR_BILLED, type PriorBilled } from "./prior-billed";
 
@@ -194,6 +193,7 @@ describe("itemiseRefund: the credit note item lands on the line's own invoice it
       findMany: jest.fn().mockResolvedValue([]),
       aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
     },
+    return: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const invoice = inv("inv-1", [iiA, iiB]);
   // SA-840 A-2: the mint prices against what `creditsForPricing` read, and passes it to the itemiser
@@ -218,15 +218,11 @@ describe("itemiseRefund: the credit note item lands on the line's own invoice it
     );
     expect(items.reduce((t: number, i: any) => t + i.amount, 0)).toBeCloseTo(46, 2);
   });
-  it("G-r17: line A's own headroom is the cap: 1 Case off a line with only 40.00 left refuses RETURN_REFUND_OVER_LINE_HEADROOM", async () => {
-    db.creditNoteItem.findMany.mockResolvedValueOnce([
-      { invoiceItemId: "iA", amount: 50, qty: 222.222 },
-    ]);
-    const err = await service
-      .itemiseRefund([lineItem("A", 200)], invoice, bases, await creditedOf())
-      .catch((e: any) => e);
-    expect(err.getResponse()).toMatchObject({
-      code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
-    });
+  it("G-r17: line A's own headroom is the cap: 1 Case off a line with only 40.00 left has no rows, so the refund is a lump of what is left (W-3198)", async () => {
+    const memo = [{ invoiceItemId: "iA", amount: 50, qty: 222.222 }];
+    db.creditNoteItem.findMany.mockResolvedValueOnce(memo).mockResolvedValueOnce(memo);
+    expect(
+      await service.itemiseRefund([lineItem("A", 200)], invoice, bases, await creditedOf(), db),
+    ).toEqual([]);
   });
 });

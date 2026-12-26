@@ -126,7 +126,7 @@ function ResolveReturnModal({
   /** SA-740r2: a COUNTER order's recorded refund must say how it was paid (the cash cap treats none as cash). */
   tenderRequired?: boolean;
   onClose: () => void;
-  /** W-3198: the press sends the amount shown; `onChanged` gets the server's amount when that is no longer right. */
+  /** W-3198: a cash refund sends the amount shown; `onChanged` gets the server's amount when that is no longer right. */
   onConfirm: (
     choice: { method: RefundMethod; tender?: InlineRefundTender; expectedAmount?: number },
     onChanged: (amount: number) => void,
@@ -153,10 +153,9 @@ function ResolveReturnModal({
 
   const inCash = method === "EXTERNAL_REFUND" && tender === "CASH";
   // no cash left at all: the full amount is sent, and the server says why it can't go back in cash
-  const amount =
-    changedTo ??
-    (inCash && cashLeft && refundEstimate ? Math.min(cashLeft, refundEstimate) : refundEstimate);
-  const lessCash = inCash && !!amount && amount === cashLeft && amount < (refundEstimate ?? 0);
+  const enough = cashLeft && refundEstimate ? Math.min(cashLeft, refundEstimate) : refundEstimate;
+  const amount = inCash ? (changedTo ?? enough) : undefined;
+  const lessCash = !!amount && amount === cashLeft && amount < (refundEstimate ?? 0);
   const amountLabel = fmtMoney(refundEstimate);
   // The server reports 0 WITH a reason when the basis is not creditable (nothing
   // billed / no headroom left). Showing it here is the difference between a genuine
@@ -193,7 +192,7 @@ function ResolveReturnModal({
             {lessCash
               ? `Refund ${fmtMoney(amount)} in cash`
               : changedTo != null
-                ? `${method === "CREDIT_NOTE" ? "Credit" : "Refund"} ${fmtMoney(changedTo)}`
+                ? `Refund ${fmtMoney(changedTo)}`
                 : "Resolve Return"}
           </Button>
         </>

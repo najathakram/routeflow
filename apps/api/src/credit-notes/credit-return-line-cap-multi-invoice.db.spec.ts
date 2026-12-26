@@ -245,20 +245,20 @@ describeDb(
       inTenant(s, () => returns.processRefund(returnId));
     const status = async (returnId: string) =>
       (await prisma.return.findUnique({ where: { id: returnId } }))!.status;
+    const paid = async (id: string) =>
+      Number((await prisma.return.findUniqueOrThrow({ where: { id } })).refundAmount);
     const mintedNotes = (s: Seed) =>
       prisma.creditNote.findMany({
         where: { tenantId: s.tenantId, status: { not: "VOID" } },
         select: { amount: true, invoiceId: true, items: { select: { id: true } } },
       });
 
-    it("1. RED REPRO: a $100 credit note item on X's line A, then a FULL return refund of A (it would be a lump sum on X, where A is billed) is REFUSED 409 and nothing is minted", async () => {
+    it("1. RED REPRO: a $100 credit note item on X's line A, then a FULL return refund of A (it would be a lump sum on X, where A is billed) closes at 0.00 and mints nothing (W-3198; was refused)", async () => {
       const s = await seed("cn-then-return");
       await creditItemOnX(s, s.lineA, 100);
       const ret = await receivedReturn(s, s.pA.id);
-      await expect(refund(s, ret.id)).rejects.toMatchObject({
-        response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
-      });
-      expect(await status(ret.id)).toBe("RECEIVED"); // refused BEFORE the RECEIVED->REFUNDED claim
+      await refund(s, ret.id);
+      expect(await paid(ret.id)).toBe(0);
       expect(await mintedNotes(s)).toHaveLength(1); // only the credit note item; the refund minted nothing
     }, 60_000);
 
@@ -289,16 +289,19 @@ describeDb(
       expect(await status(r2.id)).toBe("RECEIVED");
     }, 60_000);
 
-    it("4. boundary: $60 credited on A (of $100), a return of A is REFUSED; after the credit note is VOIDED it succeeds", async () => {
+    it("4. boundary: $60 credited on A (of $100), a return of A gives the $40 left (W-3198; was refused); with the credit note VOIDED it gives $100", async () => {
       const s = await seed("void-frees");
-      const cn: any = await creditItemOnX(s, s.lineA, 60);
+      await creditItemOnX(s, s.lineA, 60);
       const ret = await receivedReturn(s, s.pA.id);
-      await expect(refund(s, ret.id)).rejects.toMatchObject({
-        response: { code: "RETURN_REFUND_OVER_LINE_HEADROOM" },
-      });
-      await inTenant(s, () => creditNotes.voidWithReversal(cn.id, null as any));
       await refund(s, ret.id);
-      expect(await status(ret.id)).toBe("REFUNDED");
+      expect(await paid(ret.id)).toBe(40);
+
+      const t = await seed("void-frees-2");
+      const cn: any = await creditItemOnX(t, t.lineA, 60);
+      const whole = await receivedReturn(t, t.pA.id);
+      await inTenant(t, () => creditNotes.voidWithReversal(cn.id, null as any));
+      await refund(t, whole.id);
+      expect(await paid(whole.id)).toBe(100);
     }, 60_000);
 
     it("5. a product on the order but on NO creditable invoice line is REFUSED 400 RETURN_NOTHING_BILLED (B959: it used to price $0, resolve REFUNDED and mint nothing); the return stays RECEIVED", async () => {
@@ -496,7 +499,7 @@ describeDb(
         },
         select: { amount: true },
       });
-      const refunded = (await status(ret.id)) === "REFUNDED" ? 100 : 0;
+      const refunded = await paid(ret.id); // 0.00 when the credit note came first (W-3198)
       expect(items.reduce((n, i) => n + Number(i.amount), 0) + refunded).toBeLessThanOrEqual(
         100.01,
       );
