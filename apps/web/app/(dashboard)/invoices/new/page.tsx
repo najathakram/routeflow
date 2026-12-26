@@ -945,8 +945,12 @@ export default function NewInvoicePage() {
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
   const totalQty = goodsCount(goods);
-  const toScan = (now?: boolean) =>
-    now ? scanInputRef.current?.focus() : scheduleScannerRefocus(scanInputRef, 30);
+  // drops half-typed search text, so a second Enter adds nothing; no scroll: the Undo stays in view
+  const toScan = (now?: boolean) => {
+    setScanQuery("");
+    if (now) scanInputRef.current?.focus({ preventScroll: true });
+    else scheduleScannerRefocus(scanInputRef, 30, { preventScroll: true });
+  };
   const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate, toScan };
   const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps

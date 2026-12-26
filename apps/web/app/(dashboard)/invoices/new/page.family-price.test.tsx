@@ -258,11 +258,7 @@ describe("W-3138 New sale: one price for all flavors", () => {
       return Promise.resolve({ data: {} });
     });
     await user.keyboard(`${code}{Enter}`);
-    await waitFor(() =>
-      expect(apiClient.get).toHaveBeenCalledWith(
-        expect.stringContaining(`/products/barcode/${code}`),
-      ),
-    );
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith(`/products/barcode/${code}`));
   };
 
   it.each([
@@ -341,6 +337,52 @@ describe("W-3138 New sale: one price for all flavors", () => {
     await wedge(user);
     expect(values()).toEqual(["12.00", "12.00"]);
     expect(screen.getByRole("button", { name: /^Undo/ })).toBeInTheDocument();
+  });
+
+  /** Half-typed text left in the scan box, its list open; then a keyboard press on `name`. */
+  const leftover = async (user: User, name: RegExp) => {
+    await user.type(scanBox(), "kiw");
+    await screen.findByRole("option", { name: /Kiwi/ });
+    await press(user, name, "{Enter}");
+  };
+  const inputs = () => Array.from(document.querySelectorAll("input"), (i) => i.value);
+
+  it.each([
+    ["accept", /^Make /],
+    ["Undo", /^Undo/],
+  ])("%s by Enter twice with text left in the scan box adds nothing", async (_n, name) => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    if (name.source.includes("Undo")) await tap(user, "Make it $12.00 too");
+    await leftover(user, name);
+    const before = inputs();
+    await user.keyboard("{Enter}");
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(inputs()).toEqual(before);
+  });
+
+  it("a scan after half-typed text reads only the scanned code", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await leftover(user, /^Make /);
+    await wedge(user);
+  });
+
+  it("accept and Undo take the cursor to the scan field without scrolling the page", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    for (const name of [/^Make /, /^Undo/]) {
+      act(() => scanBox().blur());
+      const focus = jest.spyOn(scanBox(), "focus");
+      clock += 700;
+      await tap(user, name);
+      await waitFor(() => expect(scanBox()).toHaveFocus());
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      focus.mockRestore();
+    }
   });
 
   it("after a keyboard accept, Tab reaches Undo and a held Enter there is stopped", async () => {
