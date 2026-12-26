@@ -764,6 +764,7 @@ export class InlineReturnsQuoteService {
       return found;
     };
 
+    const askedByProduct = new Map<string, number>(); // in pieces, by the items so far
     for (const item of dto.items) {
       const product = productMap.get(item.productId);
 
@@ -789,6 +790,8 @@ export class InlineReturnsQuoteService {
         { qty: item.qty ?? 0, boxes: item.boxes ?? null, pieces: item.pieces ?? null },
         product?.unitsPerBox ?? null,
       );
+      const askedPieces = (askedByProduct.get(item.productId) ?? 0) + requestedPieces;
+      askedByProduct.set(item.productId, askedPieces);
       const productName = product?.name ?? "This product";
       // SA-159: a prior STANDARD return of THIS product whose basis cannot be classified refuses only
       // this product's line; other products on the same source order still quote.
@@ -967,9 +970,28 @@ export class InlineReturnsQuoteService {
       const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
       // W-3008: goods of a voided or written-off invoice, the pack since gone: today's price is a single's, so that invoice's is used
       const dead: string[] = [];
+      let stillOut = 0;
       if (allocated.some((c) => !c.line))
-        for (const id of gapOrders)
-          dead.push(...((await gapOf(id)).deadRows.get(item.productId) ?? []));
+        for (const id of gapOrders) {
+          const gap = await gapOf(id);
+          const rows = gap.deadRows.get(item.productId) ?? [];
+          dead.push(...rows);
+          if (rows.length > 0) stillOut += gap.stillOut.get(item.productId) ?? 0;
+        }
+      // the ones that came back name no order: with them taken off, goods the customer still has are no second return
+      if (hasPriorReturns && stillOut > 0) {
+        const by = { customerId: dto.customerId, status: { notIn: DEAD_RETURN_STATUSES } };
+        const { _sum } = await db.returnItem.aggregate({
+          where: {
+            productId: item.productId,
+            sourceOrderId: null,
+            return: { ...by, kind: "INLINE" },
+          },
+          _sum: { qty: true },
+        });
+        stillOut -= Number(_sum.qty ?? 0);
+      }
+      const secondReturn = hasPriorReturns && askedPieces > stillOut + 0.001;
       const where = { items: { some: { id: { in: dead } } } };
       const deadBills =
         dead.length > 0 && (await db.invoice.findMany({ where, select: LAST_SALE_BILL }));
@@ -1006,7 +1028,7 @@ export class InlineReturnsQuoteService {
         // B961: the unreferenced chunk of a product the customer DID buy AND already has prior returns of is "already returned
         // or credited", not "not on any invoice"; flagged AFTER pricing so an override keeps it.
         const flag = (c: PricedChunk): PricedChunk =>
-          !chunk.line && hasPriorReturns ? { ...c, alreadyReturned: true } : c;
+          !chunk.line && secondReturn ? { ...c, alreadyReturned: true } : c;
         if (!override) {
           if (chunk.line) noteChunkTaken(chunk.line, priced);
           return flag(priced);
