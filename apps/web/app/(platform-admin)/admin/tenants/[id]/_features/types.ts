@@ -37,5 +37,7 @@ export type FeatureBadge =
 export interface FeatureConfigWriteRequest {
   mode: string;
   reason: string;
+  /** W-2589: go on although the business has open orders or repeating invoices. */
+  acknowledged?: boolean;
 }
 export type FeatureConfigWriteResponse = import("@routeflow/types").FeatureModeState;

@@ -1432,12 +1432,6 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["invoice edit", "stock", "invoice-led", "sent invoice"],
-    incomplete: {
-      missing:
-        "Turn on only after IF-1S PRs 0-5 and PR 8 are on master; the owner decides per business.",
-      plain: "We're still finishing how stock follows these invoices.",
-      refuse: true,
-    },
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
       "Changing a sent invoice no longer changes the order or the stock, so staff fix both by hand.",

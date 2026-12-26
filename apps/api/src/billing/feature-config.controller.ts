@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsOptional, IsString, MinLength } from "class-validator";
+import { IsBoolean, IsOptional, IsString, MinLength } from "class-validator";
 import { ReviewedWriteDto } from "../platform-admin/dto/reviewed-write.dto";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
@@ -24,6 +24,8 @@ export class SetFeatureConfigDto extends ReviewedWriteDto {
   @IsString() @MinLength(1) mode: string;
   /** W-1954 A5-api: the mode the admin saw (null = not set); a different stored mode = 409 CHANGED. Absent = no check. */
   @IsOptional() @IsString() expectedValue?: string | null;
+  /** W-2589: go on although the business has open orders or repeating invoices (the invoice switch). */
+  @IsOptional() @IsBoolean() acknowledged?: boolean;
 }
 
 /**
@@ -72,9 +74,13 @@ export class FeatureConfigController {
     }
     await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
     // expectedValue is compared inside the write (one statement), not here: two admins cannot both pass.
-    const compare: [] | [string | null] =
-      dto.expectedValue === undefined ? [] : [dto.expectedValue];
-    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...compare);
+    // trailing arguments only when sent: absent means "no check" / "not acknowledged"
+    const extra: [expected?: string | null, acknowledged?: boolean] = dto.acknowledged
+      ? [dto.expectedValue, true]
+      : dto.expectedValue === undefined
+        ? []
+        : [dto.expectedValue];
+    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...extra);
     return this.featureConfig.getState(id, key);
   }
 

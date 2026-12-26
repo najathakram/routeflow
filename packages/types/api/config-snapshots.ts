@@ -35,6 +35,8 @@ export type ConfigSnapshotSkipReason =
   | "CARRIER_IN_TRANSIT"
   /** BO-13: the delivery method is held — own delivery (`delivery`/`both`) needs Routes or Order delivery, and the account has neither. */
   | typeof API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET
+  /** W-2589: the invoice switch is held — the business has open orders or repeating invoices, and a restore cannot ask. */
+  | typeof API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK
   /** Row 640: a restored non-COMP GRANT on a billable add-on that nothing covers (no billed row, not in the plan). */
   | "ADDON_NOT_PAID"
   /** Row 640: a restored GRANT whose registry `requires` is not satisfied. */
@@ -56,6 +58,17 @@ export interface ConfigSnapshotHeldFulfilment {
   count?: number;
 }
 
+/** W-2589: the invoice switch row the restore HELD back (it is also in `skipped`): the snapshot stays restorable. */
+export interface ConfigSnapshotHeldInvoiceSwitch {
+  kind: "invoice_switch";
+  featureKey: string;
+  from: string;
+  to: string;
+  reason: typeof API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK;
+  openOrders: number;
+  repeatingInvoices: number;
+}
+
 /** Row 640 (SA-834): a GRANT override the restore HELD back (it is also in `skipped`): the snapshot stays restorable. */
 export interface ConfigSnapshotHeldOverride {
   kind: "override";
@@ -66,7 +79,8 @@ export interface ConfigSnapshotHeldOverride {
 }
 
 /** What a restore held back: ONE list for preview, apply and the admin copy (discriminated on `kind`). */
-export type ConfigSnapshotHeld = ConfigSnapshotHeldFulfilment | ConfigSnapshotHeldOverride;
+export type ConfigSnapshotHeld =
+  ConfigSnapshotHeldFulfilment | ConfigSnapshotHeldOverride | ConfigSnapshotHeldInvoiceSwitch;
 
 /** `GET …/config-snapshots/:snapshotId/preview` — what "Restore now" would do right now. */
 export interface ConfigSnapshotPreview {

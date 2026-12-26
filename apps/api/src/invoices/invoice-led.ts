@@ -8,9 +8,8 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   (`getEffectiveMode` answers "unset") or a read error is off.
  * - Read by a closed caller list and by no stock writer (`invoice-led.census.spec.ts`): the switch decides what a line
  *   edit may do (`deliveredLineEditMode`); it never reaches `applyStockMovements`.
- * - The key is the registered mode-only row `invoice_edit_moves_stock` (billing/feature-registry.ts, off/on). The row stays
- *   marked unfinished until W-2545 R2a (saved drafts always finish), R2b (the open-orders check) and R2c (the repeating
- *   invoice's strict read) are on master; turning it on for a business after that is the owner's decision.
+ * - The key is the registered mode-only row `invoice_edit_moves_stock` (billing/feature-registry.ts, off/on). Turning it
+ *   on for a business is the owner's decision.
  */
 export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoice_edit_moves_stock";
 

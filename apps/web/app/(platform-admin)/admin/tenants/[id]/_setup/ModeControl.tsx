@@ -21,6 +21,8 @@ interface Props {
 export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Props) {
   const [picked, setPicked] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  // W-2589: what the server says is still open; non-null turns the confirm line into "go on anyway"
+  const [openWork, setOpenWork] = React.useState<string | null>(null);
   const [error, setError] = React.useState("");
   const radios = selectableOptions(mode.options);
   const isMixed = mode.state.effective === "mixed";
@@ -34,7 +36,12 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       : "Not available for this business";
   };
 
-  async function confirm() {
+  const pick = (next: string | null) => {
+    setPicked(next);
+    setOpenWork(null);
+  };
+
+  async function confirm(acknowledged?: boolean) {
     if (!picked || busy) return;
     setBusy(true);
     setError("");
@@ -42,16 +49,30 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       await writeTenantFeatureConfig(tenantId, featureKey, {
         mode: picked,
         reason: `Mode set to "${picked}" in Setup: How it works.`,
+        ...(acknowledged ? { acknowledged } : {}),
       });
-      setPicked(null);
+      pick(null);
       onChanged(
         mode.refused && picked === mode.fallback
           ? "Turned off. You can turn it on again when it's ready."
           : undefined,
       );
     } catch (err) {
-      const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data
-        ?.code;
+      const data = (
+        err as {
+          response?: {
+            data?: { code?: unknown; openOrders?: number; repeatingInvoices?: number };
+          };
+        } | null
+      )?.response?.data;
+      const code = data?.code;
+      if (code === API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK) {
+        const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+        setOpenWork(
+          `This business has ${n(data?.openOrders ?? 0, "open order")} and ${n(data?.repeatingInvoices ?? 0, "repeating invoice")} that ${data?.repeatingInvoices === 1 ? "sells" : "sell"} products. Turn it on?`,
+        );
+        return;
+      }
       if (code === API_ERROR_CODES.FEATURE_NOT_READY) {
         // said by the tab: the re-read may fold this row and take an inline message with it
         setPicked(null);
@@ -93,7 +114,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
                   checked={checked}
                   disabled={blocked || busy}
                   aria-describedby={why ? whyId : undefined}
-                  onChange={() => setPicked(o.key === mode.state.effective ? null : o.key)}
+                  onChange={() => pick(o.key === mode.state.effective ? null : o.key)}
                 />{" "}
                 {nameOf(o)}
               </label>
@@ -109,11 +130,20 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       </div>
       {picked ? (
         <p>
-          {`Change ${label} to ${nameOf(mode.options.find((o) => o.key === picked) ?? { key: picked, label: "the new setting" })}? `}
-          <button type="button" className="su-btn su-primary" disabled={busy} onClick={confirm}>
-            {busy ? "Saving…" : "Confirm"}
+          {openWork ? (
+            <span role="alert">{openWork} </span>
+          ) : (
+            `Change ${label} to ${nameOf(mode.options.find((o) => o.key === picked) ?? { key: picked, label: "the new setting" })}? `
+          )}
+          <button
+            type="button"
+            className="su-btn su-primary"
+            disabled={busy}
+            onClick={() => confirm(openWork !== null)}
+          >
+            {busy ? "Saving…" : openWork ? "Turn on anyway" : "Confirm"}
           </button>{" "}
-          <button type="button" className="su-lnk" disabled={busy} onClick={() => setPicked(null)}>
+          <button type="button" className="su-lnk" disabled={busy} onClick={() => pick(null)}>
             Cancel
           </button>
         </p>

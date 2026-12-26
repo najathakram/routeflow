@@ -45,6 +45,7 @@ function fakeTx(
   const id = (p: string) => `${p}${++state.seq}`;
   const tx = {
     order: { count: jest.fn(async () => state.inTransit) },
+    recurringInvoice: { count: jest.fn(async () => 0) },
     tenantAddon: {
       findMany: jest.fn(async () =>
         state.addons.map((a) =>
@@ -799,6 +800,30 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
     expect(t.state.snapshots[0].restoredAt).toBeNull();
     expect(t.state.snapshots[0].restoredToPlanKey).toBeNull();
     expect(res!.supersededSnapshots).toBe(0);
+  });
+
+  it("W-2589: the invoice switch row is held while orders are open, and the rest is restored", async () => {
+    const SWITCH = "invoice_edit_moves_stock";
+    const sw = (mode: string) => cfgRow({ id: "c-sw", featureKey: SWITCH, mode, settings: null });
+    const t = fakeTx({ configs: [sw("off"), cfgRow({ settings: { stale: 1 } })], inTransit: 2 });
+    const id = await seedSnapshot(t, [sw("on"), cfgRow()]);
+
+    const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(res!.held).toEqual([
+      {
+        kind: "invoice_switch",
+        featureKey: SWITCH,
+        from: "off",
+        to: "on",
+        reason: "INVOICE_SWITCH_OPEN_WORK",
+        openOrders: 2,
+        repeatingInvoices: 0,
+      },
+    ]);
+    expect(t.state.configs.find((c) => c.featureKey === SWITCH)!.mode).toBe("off");
+    expect(res!.report).toMatchObject({ restored: 1, skipped: 1 });
+    expect(t.state.snapshots[0].restoredAt).toBeNull();
   });
 
   it("a held snapshot supersedes NO older snapshot (it is still claimable, the older ones wait behind it)", async () => {
