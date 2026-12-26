@@ -29,7 +29,6 @@ import { assertNoNetWriteOff } from "../written-off-rule";
 
 const logger = new Logger("RestoreSale");
 
-/** The sale can be brought back whole: it was voided with Void sale, or the business is invoice-led today. */
 const newestMeta = async (db: any, action: string, entityId: string) =>
   (
     await db.auditLog.findFirst({
@@ -81,6 +80,7 @@ async function openRestore(db: any, orderId: string, invoiceId: string): Promise
   return voided && voided.id !== mine.meta.voidRowId ? null : (mine.meta as Plan);
 }
 
+/** The sale can be brought back whole: it was voided with Void sale, or the business is invoice-led today. */
 export async function restoreOffered(
   featureConfig: InvoiceLedConfig | undefined,
   db: any,
@@ -206,7 +206,7 @@ export interface RestoreSaleDeps {
 /**
  * W-2697: undo a Void sale with one press: Reopen order, Unvoid, Mark delivered, Send and apply the credit, each the
  * function a person would run, each its own transaction and skipped when already done. Nothing is rolled back: a stop
- * after the reopen leaves a state the pages can finish (`leftAsDraft`).
+ * after the reopen is finished by the same press (`unfinished`).
  */
 export function restoreSale(
   deps: RestoreSaleDeps,

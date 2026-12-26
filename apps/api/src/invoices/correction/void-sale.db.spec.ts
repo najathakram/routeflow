@@ -18,6 +18,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { recorderOf } from "../payment-row-writer";
 import { recordPackChange } from "../../products/pack-history";
 import {
   BadRequestException,
@@ -1998,6 +1999,59 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           select: { creditNoteId: true },
         }),
       ).toEqual([{ creditNoteId: memo.id }]);
+    }, 120_000);
+
+    it("a credit memo on the invoice: owed less open credit is the same before the void and after", async () => {
+      const s = await delivered();
+      const real: any = (await returnsServices()).inline["creditNotes"];
+      const holders = [h.orders as any, h.invoicesService as any];
+      const stubs = holders.map((x) => x.creditNotes);
+      holders.forEach((x) => (x.creditNotes = real));
+      try {
+        const memo = await h.prisma.creditNote.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            creditNoteNumber: `CM-${s.order.id}`,
+            amount: 5,
+            status: "ISSUED",
+          } as any,
+        });
+        await h.tenantCtx.run(s.tenantId, () =>
+          real.applyToInvoice(memo.id, s.invoice.id, recorderOf(s.principal, "STAFF")),
+        );
+        const net = async () => {
+          const m = await h.prisma.creditNote.findUniqueOrThrow({ where: { id: memo.id } });
+          return (await picture(s)).due - (Number(m.amount) - Number(m.amountUsed));
+        };
+        const before = await net();
+        await voided(s, "CAME_BACK", { expectedUpdatedAt: await token(s) });
+        const out = await restore(s);
+        expect(out.creditMemoNotApplied).toBe(5);
+        expect(await net()).toBe(before);
+      } finally {
+        holders.forEach((x, i) => (x.creditNotes = stubs[i]));
+      }
+    }, 120_000);
+
+    it("a payment recorded while the restore runs: kept, never paid twice over", async () => {
+      const { s } = await paidSale();
+      const customers = (voider as any).customers;
+      const real = customers.applyAdvancePaymentToInvoice.bind(customers);
+      const spy = jest
+        .spyOn(customers, "applyAdvancePaymentToInvoice")
+        .mockImplementationOnce(async (...a: any[]) => {
+          await h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.recordPayment(s.invoice.id, { amount: 10, method: "CASH" } as any, {
+              by: recorderOf(s.principal, "STAFF"),
+            }),
+          );
+          return real(...a);
+        });
+      const out = await restore(s);
+      spy.mockRestore();
+      expect(out.status).toBe("PAID");
+      expect(await picture(s)).toMatchObject({ invoice: "PAID", due: 0, credit: 10 });
     }, 120_000);
 
     it("the old page: reopened by hand, its plain Unvoid gives a draft and moves nothing else", async () => {
