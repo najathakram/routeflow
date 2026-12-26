@@ -25,6 +25,11 @@ const GUARDED: Record<string, { calls: number; sites: number; why: string }> = {
     sites: 8,
     why: "create(); updateOrderItems: replace-all (x2 load sites), the diff edit-add, the substitute line; approveChangeRequestAtStop ADD_ITEM",
   },
+  "orders/buyer-edit-preview.ts": {
+    calls: 1,
+    sites: 0,
+    why: "the preview of a customer's order edit runs the save's own guard on the products it prices; it writes no line",
+  },
   "orders/change-requests.service.ts": {
     calls: 1,
     sites: 0,

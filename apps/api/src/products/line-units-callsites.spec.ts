@@ -29,7 +29,10 @@ const BASELINE: Record<string, number> = {
   // SA-1097: updateOrderItems' stored-line pack comes from resolveStoredLinePack, the live pack a candidate read
   // through live-pack-map.ts (a listed non-writer); the at-door CHANGE_QTY took the same helper — two direct reads fewer.
   // SA-1162: the customer merge pair moved verbatim to order-merge-fold.ts and took two of these reads with it (13 -> 11).
-  "orders/orders.service.ts": 11,
+  // W-3129: the replaced line's pricing, with one of these reads, moved to buyer-replace-line.ts (11 -> 10)
+  "orders/orders.service.ts": 10,
+  // W-3129: the moved read: the line's own pack first, the product's only as fallback
+  "orders/buyer-replace-line.ts": 1,
   "orders/order-merge-fold.ts": 2,
   // W-3008: heldMergeTarget took updateOrderItems' at-door read of today's pack (the pack the add was filed at) to tell which
   // held lines were sold in another size. It decides no line's factor.
