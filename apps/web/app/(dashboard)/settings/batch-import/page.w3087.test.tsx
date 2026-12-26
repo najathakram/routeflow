@@ -63,3 +63,11 @@ it("names the bill on a closed row too", () => {
   render(<BatchImportPage />);
   expect(screen.getByText(/matches bill BILL-7/)).toBeInTheDocument();
 });
+
+it("says on a Clean row why its last post did not go through", () => {
+  mockItems = [
+    { ...row("A-1"), status: "CLEAN", errorMessage: "Post it again to make a new one." },
+  ];
+  render(<BatchImportPage />);
+  expect(screen.getByText(/Post it again to make a new one\./)).toBeInTheDocument();
+});

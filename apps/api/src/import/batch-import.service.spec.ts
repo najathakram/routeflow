@@ -267,7 +267,9 @@ describe("BatchImportService", () => {
         undefined, // dated: the stock moves on the bill's date
       );
       expect(prisma.importQueueItem.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "POSTED", vendorBillId: "bill1" } }),
+        expect.objectContaining({
+          data: { status: "POSTED", vendorBillId: "bill1", errorMessage: null },
+        }),
       );
       expect(res.posted).toBe(1);
     });
@@ -405,6 +407,7 @@ describe("BatchImportService", () => {
             data: {
               status: "POSTED",
               vendorBillId: "vb-existing",
+              errorMessage: null,
               duplicateOfInvoiceId: "vb-existing",
             },
           }),
@@ -446,6 +449,7 @@ describe("BatchImportService", () => {
           "vb-existing",
           { acknowledgeUnlinked: true },
           "user-1",
+          undefined,
         );
       });
 

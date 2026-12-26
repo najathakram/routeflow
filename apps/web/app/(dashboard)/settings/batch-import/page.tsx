@@ -325,7 +325,9 @@ function QueueRow({
           {onlyAGuess
             ? ` · looks like ${bill}. If it is a separate one, choose Not a duplicate, then post it.`
             : ""}
-          {item.status === "FAILED" && item.errorMessage ? ` · ${item.errorMessage}` : ""}
+          {(item.status === "FAILED" || item.status === "CLEAN") && item.errorMessage
+            ? ` · ${item.errorMessage}`
+            : ""}
         </p>
       </div>
       {needsAttention && (

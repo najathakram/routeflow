@@ -153,8 +153,13 @@ describe.each(CLOCKS)("W-3087 batch post at %s", (_name, zone, now, day) => {
       }),
     );
     await post({}, { invoiceNumber: "A-1" }); // a number match needs a number
-    expect(vendorBills.receive).toHaveBeenCalledWith("vb9", { acknowledgeUnlinked: true }, "u1");
-    expect(vendorBills.receive.mock.calls[0]).toHaveLength(3);
+    expect(vendorBills.receive).toHaveBeenCalledTimes(1);
+    expect(vendorBills.receive.mock.calls[0]).toEqual([
+      "vb9",
+      { acknowledgeUnlinked: true },
+      "u1",
+      undefined,
+    ]);
   });
 });
 

@@ -135,6 +135,16 @@ function isAlreadyReceived(err: unknown): boolean {
   return typeof message === "string" && message.toLowerCase().includes("already received");
 }
 
+const BILL_GONE_MESSAGE =
+  "This row's bill was voided or deleted while it was being posted. Post it again to make a new one.";
+
+/** receive()'s answer for a bill voided, or deleted, since this post made or found it. */
+function isBillGone(err: unknown): boolean {
+  if (err instanceof NotFoundException) return err.message === "Bill not found";
+  const response = err instanceof ConflictException && (err.getResponse() as { code?: string });
+  return !!response && response.code === API_ERROR_CODES.BILL_VOID;
+}
+
 /**
  * Batch invoice import (spec §4): upload many files, process them into a queue
  * with per-file status (CLEAN / NEEDS_REVIEW / DUPLICATE), then "Finish: post N
@@ -623,14 +633,25 @@ export class BatchImportService {
         );
       }
 
-      if (!existing) {
-        const stockMoment = extractedDate ? undefined : now;
+      if (!existing || existing.resumable) {
+        const stockMoment = existing || extractedDate ? undefined : now;
         const ack = { acknowledgeUnlinked: true };
-        await this.vendorBills.receive(billId, ack, performedById, stockMoment);
-      } else if (existing.resumable) {
+        const receive = () => this.vendorBills.receive(billId, ack, performedById, stockMoment);
+        // Another post can move the bill mid-receive: go again, once, on it as it is now (W-3087).
         try {
-          await this.vendorBills.receive(billId, { acknowledgeUnlinked: true }, performedById);
+          await receive().catch((err) => {
+            if (err?.response?.code !== API_ERROR_CODES.BILL_STATE_CHANGED) throw err;
+            return receive();
+          });
         } catch (err) {
+          if (isBillGone(err)) {
+            // The row stays Clean, so the next post makes a new bill.
+            await this.prisma.forTenant().importQueueItem.update({
+              where: { id: item.id },
+              data: { errorMessage: BILL_GONE_MESSAGE },
+            });
+            continue;
+          }
           if (!isAlreadyReceived(err)) throw err;
         }
       }
@@ -640,6 +661,7 @@ export class BatchImportService {
         data: {
           status: "POSTED",
           vendorBillId: billId,
+          errorMessage: null,
           ...(existing ? { duplicateOfInvoiceId: existing.billId } : {}),
         },
       });

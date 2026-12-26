@@ -3,7 +3,7 @@
  * again after a failure, with and without an invoice number. The real `create`, its key and the real
  * duplicate matcher run over an in-memory bill table; only `receive` is stood in for.
  */
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { BatchImportService } from "./batch-import.service";
@@ -28,7 +28,7 @@ function keys() {
   };
 }
 
-function world(invoiceNumber: string | null) {
+function world(invoiceNumber: string | null, secondRow = false) {
   const prisma = createMockPrisma();
   const row: Record<string, any> = {
     id: "i1",
@@ -40,6 +40,9 @@ function world(invoiceNumber: string | null) {
     vendorBillId: null,
     extractedPayload: { items: [{ confidence: "high", reviewed: true, qty: 1, unitCost: 10 }] },
   };
+  const rows = [row];
+  if (secondRow)
+    rows.push({ ...row, id: "i2", invoiceNumber: invoiceNumber && "B-2", total: "20.00" });
   const bills: any[] = [];
   const stock: string[] = [];
   let made = 0;
@@ -58,10 +61,13 @@ function world(invoiceNumber: string | null) {
   }
   prisma.importBatch.findFirst.mockResolvedValue({ id: "b1" });
   prisma.importQueueItem.findMany.mockImplementation(async () =>
-    row.status === "CLEAN" ? [{ ...row }] : [],
+    rows.filter((r) => r.status === "CLEAN").map((r) => ({ ...r })),
   );
-  prisma.importQueueItem.update.mockImplementation(async ({ data }: any) => ({
-    ...Object.assign(row, data),
+  prisma.importQueueItem.update.mockImplementation(async ({ where, data }: any) => ({
+    ...Object.assign(
+      rows.find((r) => r.id === where.id)!,
+      data,
+    ),
   }));
   prisma.vendorBill.findFirst.mockImplementation(async ({ where }: any) =>
     where.id ? (live(where)[0] ?? null) : null,
@@ -97,6 +103,9 @@ function world(invoiceNumber: string | null) {
   const create = jest.spyOn(vendorBills, "create");
   const receive = jest.spyOn(vendorBills, "receive").mockImplementation(async (id: string) => {
     const bill = bills.find((b) => b.id === id);
+    if (!bill) throw new NotFoundException("Bill not found");
+    if (bill.status === "VOID")
+      throw new ConflictException({ code: "BILL_VOID", message: "This bill is void." });
     if (bill.status === "RECEIVED") throw new ConflictException("Bill already received");
     bill.status = "RECEIVED";
     stock.push(id);
@@ -106,6 +115,7 @@ function world(invoiceNumber: string | null) {
   return {
     prisma,
     row,
+    rows,
     bills,
     stock,
     create,
@@ -161,7 +171,7 @@ describe.each([
     await expect(w.post()).rejects.toThrow("db down");
     await w.post();
     oneBill(w);
-    expect(w.receive.mock.calls[1]).toHaveLength(3);
+    expect(w.receive.mock.calls[1][3]).toBeUndefined();
   });
 
   it.each(["deleted", "voided"] as const)(
@@ -231,4 +241,85 @@ describe.each([
     await Promise.all([w.post(), w.post()]);
     oneBill(w);
   });
+});
+
+/** What receive() throws when another writer moved the bill between its read and its row lock. */
+const stateChanged = () =>
+  new ConflictException({ code: "BILL_STATE_CHANGED", message: "This bill was just changed" });
+
+describe.each([
+  ["without an invoice number", null],
+  ["with an invoice number", "A-1"],
+])("W-3087 two people post the batch at once, %s", (_name, number) => {
+  /**
+   * The creator's receive is held until the second person's whole post is done, then behaves as
+   * `late` (default: the real receive, which by then finds the bill received).
+   */
+  async function race(w: ReturnType<typeof world>, late?: () => Promise<never>) {
+    const real = w.receive.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    w.receive.mockImplementationOnce(async (...args) => {
+      await gate;
+      return late ? late() : real(...args);
+    });
+    const creator = w.post();
+    while (!w.receive.mock.calls.length) await new Promise(setImmediate);
+    const second = await w.post();
+    release();
+    return [await creator, second];
+  }
+
+  it.each([
+    ["the second receive finished first", undefined],
+    ["the loser is told the bill changed", () => Promise.reject(stateChanged())],
+  ])("%s: neither errs, stock once", async (_case, late) => {
+    const w = world(number);
+    const [creator, second] = await race(w, late);
+    expect(creator.posted + creator.adopted).toBe(1);
+    expect(second.posted + second.adopted).toBe(1);
+    expect(w.bills).toHaveLength(1);
+    expect(w.stock).toEqual(["bill1"]);
+    expect(w.row.status).toBe("POSTED");
+  });
+
+  it("the bill was only edited: received on the second try, once, at the same moment", async () => {
+    const w = world(number);
+    w.receive.mockImplementationOnce(async () => Promise.reject(stateChanged()));
+    await expect(w.post()).resolves.toMatchObject({ posted: 1 });
+    expect(w.stock).toEqual(["bill1"]);
+    expect(w.receive).toHaveBeenCalledTimes(2);
+    expect(w.receive.mock.calls[1][3]).toBe(w.receive.mock.calls[0][3]);
+    expect(w.receive.mock.calls[1][3]).toBeInstanceOf(Date);
+  });
+
+  it("a second row in the batch is still posted", async () => {
+    const w = world(number, true);
+    const [creator, second] = await race(w);
+    expect(w.rows.map((r) => r.status)).toEqual(["POSTED", "POSTED"]);
+    expect(w.stock.sort()).toEqual(["bill1", "bill2"]);
+    expect(creator.posted + creator.adopted).toBe(2);
+    expect(second.posted + second.adopted).toBe(2);
+  });
+
+  it.each(["voided", "deleted"] as const)(
+    "the bill was %s mid-post: said on its row, the rest posts, posting again makes a new one",
+    async (how) => {
+      const w = world(number, true);
+      w.receive.mockImplementationOnce(async () => {
+        w.remove("bill1", how);
+        throw stateChanged();
+      });
+      await expect(w.post()).resolves.toMatchObject({ posted: 1, adopted: 0 });
+      expect(w.row).toMatchObject({
+        status: "CLEAN",
+        errorMessage:
+          "This row's bill was voided or deleted while it was being posted. Post it again to make a new one.",
+      });
+      expect(w.rows[1].status).toBe("POSTED");
+      await expect(w.post()).resolves.toMatchObject({ posted: 1, adopted: 0 });
+      expect(w.row).toMatchObject({ status: "POSTED", errorMessage: null, vendorBillId: "bill3" });
+      expect(w.stock.sort()).toEqual(["bill2", "bill3"]);
+    },
+  );
 });
