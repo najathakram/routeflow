@@ -192,6 +192,16 @@ export function creditResultLine(
   const came = `${fmt(used)} came off ${on || "invoices"}.`;
   return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
 }
+/** W-3184: the return's last screen, from the save's own answer; "store credit" is never a guess. */
+export function returnCreditLine(
+  amount: string,
+  line?: { used: number; left: number; on: string[] },
+): string {
+  if (!line) return `${amount} credited.`;
+  if (!(line.used > 0)) return storeCreditAddedLine(amount);
+  const came = `${fmt(line.used)} came off ${line.on.join(", ") || "invoices"}.`;
+  return line.left > 0 ? `${came} ${storeCreditAddedLine(fmt(line.left))}` : came;
+}
 /** The hand-over instruction that follows `refundedLine` (the amount is already stated there). */
 export function handOverLine(tender: InlineRefundTender): string {
   return tender === "CARD"

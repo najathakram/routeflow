@@ -11,14 +11,6 @@ jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useOptionalAuth: () => ({ user: { role: "OPERATOR" } }),
 }));
-let mockUsed = 20;
-jest.mock("@/lib/api/credit-notes", () => ({
-  ...jest.requireActual("@/lib/api/credit-notes"),
-  useCreditNote: () => ({
-    data: { amount: 25, amountUsed: mockUsed, status: "OPEN" },
-    isLoading: false,
-  }),
-}));
 let recorded: (r: unknown, info: unknown) => void;
 jest.mock("@/app/(dashboard)/returns/_components/RecordInlineReturnDialog", () => ({
   RecordInlineReturnDialog: (p: { onRecorded: typeof recorded }) => {
@@ -28,12 +20,14 @@ jest.mock("@/app/(dashboard)/returns/_components/RecordInlineReturnDialog", () =
 }));
 
 it.each([
-  [20, "Return recorded. $20.00 came off invoices. $5.00 given as store credit for Jo."],
-  [25, "Return recorded. $25.00 came off invoices for Jo."],
-  [0, "Return recorded. $25.00 given as store credit for Jo."],
-])("used %p", (used, line) => {
-  mockUsed = used;
+  [{ used: 20, left: 5, on: [] }, "$20.00 came off invoices. $5.00 given as store credit for Jo."],
+  [{ used: 25, left: 0, on: ["INV-1"] }, "$25.00 came off INV-1 for Jo."],
+  [{ used: 0, left: 25, on: [] }, "$25.00 given as store credit for Jo."],
+  [undefined, "$25.00 credited for Jo."],
+])("the answer says %p", (creditLine, line) => {
   renderWithProviders(<CounterReturnAction orderId="o1" />);
-  act(() => recorded({ creditNoteId: "cn1" }, { resolution: "STORE_CREDIT", amount: 25 }));
-  expect(screen.getByRole("status")).toHaveTextContent(line);
+  act(() =>
+    recorded({ creditNoteId: "cn1" }, { resolution: "STORE_CREDIT", amount: 25, creditLine }),
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(`Return recorded. ${line}`);
 });

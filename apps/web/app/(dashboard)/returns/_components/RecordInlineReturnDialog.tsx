@@ -24,7 +24,6 @@ import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import { useInvoices } from "@/lib/api/invoices";
-import { useCreditNote } from "@/lib/api/credit-notes";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { returnPickerOptions } from "./return-picker";
 import {
@@ -59,7 +58,8 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
-  creditResultLine,
+  returnCreditLine,
+  storeCreditAddedLine,
   handBackLine,
   handOverLine,
   refundedLine,
@@ -134,6 +134,7 @@ export interface RecordedInfo {
   pending?: boolean;
   /** Pending because the sale's invoice was voided or written off: no refund is coming. */
   saleVoided?: boolean;
+  creditLine?: InlineReturnRecord["creditLine"];
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
@@ -144,7 +145,7 @@ function recordedFromServer(ret: InlineReturnRecord, fallbackAmount: number): Re
   if (ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt) {
     return { resolution: "REFUND", amount };
   }
-  return { resolution: "STORE_CREDIT", amount };
+  return { resolution: "STORE_CREDIT", amount, creditLine: ret.creditLine };
 }
 
 type DialogPhase = "capture" | "success" | "refused";
@@ -209,8 +210,6 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
-  // W-2861: the saved memo says how much came off invoices (the server applies the credit on capture)
-  const { data: savedMemo, isLoading: memoLoading } = useCreditNote(result?.creditNoteId ?? "");
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -721,9 +720,9 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+                : result.creditNoteId
+                  ? returnCreditLine(money(outcome.amount ?? 0), result.creditLine)
+                  : storeCreditAddedLine(money(outcome.amount ?? 0))}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

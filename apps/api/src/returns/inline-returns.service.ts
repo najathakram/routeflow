@@ -38,6 +38,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { MovementType, Prisma, UserRole } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
@@ -80,6 +81,7 @@ const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQ
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { creditOverrideAuditItems } from "./inline-returns-pricing";
 import { assertWalkInCaptureRefused } from "./walk-in-return-guard";
 import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
@@ -197,6 +199,7 @@ export class InlineReturnsService {
     private readonly addonService: AddonService,
     private readonly quoteService: InlineReturnsQuoteService,
     private readonly idempotency: IdempotencyService,
+    @Optional() private readonly permissions?: OperatorPermissionsService,
   ) {}
 
   /** design.md §8: fail-closed regardless of the registry's dark/enforced state. A
@@ -1132,6 +1135,7 @@ export class InlineReturnsService {
     door: InlineReturnDoor = "inline",
   ): Promise<any> {
     const out = await this.captureCore(dto, user, door);
+    if (door === "inline") return this.withCreditLine(out, user);
     if (door !== "credit-memo" || !out?.creditNoteId) return out;
     return {
       ...out,
@@ -1865,7 +1869,7 @@ export class InlineReturnsService {
     // other way (a refund, a plain credit, a conversion with no audit row) still refuses
     if (isResolvedReturn(pre)) {
       if (await this.isStoreCreditReplay(this.prisma.forTenant(), pre)) {
-        return this.storeCreditResult(this.prisma.forTenant(), id);
+        return this.withCreditLine(await this.storeCreditResult(this.prisma.forTenant(), id), user);
       }
       throw this.alreadyResolved();
     }
@@ -1964,7 +1968,7 @@ export class InlineReturnsService {
     });
 
     if (minted) this.emitCreditNoteCreated(tenantId, minted);
-    return this.storeCreditResult(this.prisma.forTenant(), id);
+    return this.withCreditLine(await this.storeCreditResult(this.prisma.forTenant(), id), user);
   }
 
   /** F3: true when the return was converted to store credit by `storeCreditInstead` (REFUNDED via CREDIT_NOTE AND its awaited audit row exists). */
@@ -1978,6 +1982,38 @@ export class InlineReturnsService {
       select: { id: true },
     });
     return !!audit;
+  }
+
+  /** W-3184: where the saved return's credit went. A driver, a voided memo or a failed read gets none. */
+  private async withCreditLine(ret: any, user: JwtPayload): Promise<any> {
+    if (!ret?.creditNoteId || user.role === UserRole.DRIVER) return ret;
+    try {
+      const db = this.prisma.forTenant();
+      const note = await db.creditNote.findUnique({
+        where: { id: ret.creditNoteId },
+        select: { amount: true, amountUsed: true, status: true },
+      });
+      if (!note || note.status === "VOID") return ret;
+      const uses = await db.invoicePayment.findMany({
+        where: { creditNoteId: ret.creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
+        orderBy: [{ paidAt: "asc" }, { id: "asc" }],
+        select: { invoice: { select: { invoiceNumber: true, orderId: true } } },
+      });
+      // Invoice numbers only for who may read the memo; others learn whether it is this order's.
+      const sees =
+        user.role !== UserRole.OPERATOR || !!(await this.permissions?.hasAny(user, ["FINANCE"]));
+      const own = new Set((ret.items ?? []).map((i: any) => i.sourceOrderId).concat(ret.orderId));
+      const on = uses.map((u: any) => {
+        if (sees) return u.invoice.invoiceNumber;
+        return own.has(u.invoice.orderId) ? "this order's invoice" : "another invoice";
+      });
+      const used = Number(note.amountUsed);
+      const left = roundMoney(Number(note.amount) - used);
+      return { ...ret, creditLine: { used, left, on: [...new Set(on)] } };
+    } catch (err) {
+      this.logger.warn(`W-3184: credit read failed for return ${ret.id}: ${String(err)}`);
+      return ret;
+    }
   }
 
   /** The row `storeCreditInstead` answers with (the same read-back for a fresh conversion and a replay). */

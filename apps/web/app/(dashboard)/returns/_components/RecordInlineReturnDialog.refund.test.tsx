@@ -1161,7 +1161,12 @@ describe("SA-929: the words after submit come from the server's answer", () => {
     const { onRecorded } = await toQuote(quote());
     fireEvent.click(confirmBtn(/^take back items and give \$12\.40 store credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
-    captureOk({ ...RECORD, creditNoteId: "cn-1", refundAmount: "10.0000" });
+    captureOk({
+      ...RECORD,
+      creditNoteId: "cn-1",
+      refundAmount: "10.0000",
+      creditLine: { used: 0, left: 10, on: [] },
+    });
     await screen.findByText("$10.00 given as store credit.");
     expect(onRecorded).toHaveBeenCalledWith(
       expect.anything(),

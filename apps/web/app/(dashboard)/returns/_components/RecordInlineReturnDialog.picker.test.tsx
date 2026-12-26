@@ -84,8 +84,8 @@ describe("the picker (W-2861)", () => {
 });
 
 describe("the result line (W-2861)", () => {
-  async function record(memo: Record<string, unknown> | undefined) {
-    mockMemo = memo;
+  // W-3184: the line comes from the save's own answer
+  async function record(creditLine: unknown) {
     open();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "order-1" } });
     act(() =>
@@ -103,6 +103,7 @@ describe("the result line (W-2861)", () => {
         id: "ret-1",
         orderId: "order-1",
         creditNoteId: "cn-1",
+        creditLine,
         refundAmount: "25.00",
         items: [],
       }),
@@ -110,19 +111,24 @@ describe("the result line (W-2861)", () => {
   }
 
   it("says what came off invoices, and store credit only for what is left", async () => {
-    await record({ amount: 25, amountUsed: 20, status: "ISSUED" });
+    await record({ used: 20, left: 5, on: [] });
     expect(screen.getByRole("status")).toHaveTextContent(
       "$20.00 came off invoices. $5.00 given as store credit.",
     );
   });
 
   it("all of it came off invoices: no store credit is claimed", async () => {
-    await record({ amount: 25, amountUsed: 25, status: "USED" });
+    await record({ used: 25, left: 0, on: [] });
     expect(screen.getByRole("status")).toHaveTextContent(/^\$25\.00 came off invoices\.$/);
   });
 
   it("nothing came off: store credit, as before", async () => {
-    await record({ amount: 25, amountUsed: 0, status: "ISSUED" });
+    await record({ used: 0, left: 25, on: [] });
     expect(screen.getByRole("status")).toHaveTextContent("$25.00 given as store credit.");
+  });
+
+  it("the save could not read it: credited, never store credit by guess", async () => {
+    await record(undefined);
+    expect(screen.getByRole("status")).toHaveTextContent(/^\$25\.00 credited\.$/);
   });
 });
