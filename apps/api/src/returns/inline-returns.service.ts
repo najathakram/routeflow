@@ -602,6 +602,8 @@ export class InlineReturnsService {
         ...(refundIntent
           ? { refundMethod: EXTERNAL_REFUND_METHOD, refundedAt: null, refundAmount: null }
           : {}),
+        // W-3157: nothing is owed on it, and a null amount would read "Return pending" for good
+        ...(nothingBilled ? { refundAmount: 0 } : {}),
         returnKey: dto.returnKey,
         // #2424: what a replay must match (F6: items AND resolution, a REFUND capture says so)
         capturePayload: inlineReturnItemsFingerprint(

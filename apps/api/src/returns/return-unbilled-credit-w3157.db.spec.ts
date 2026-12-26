@@ -26,6 +26,11 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { ReturnUndoService } from "./return-undo";
 import { ReturnsService } from "./returns.service";
 import { IdempotencyService } from "../common/idempotency.service";
+import {
+  counterReturnSplit,
+  pageQuery,
+  toTodaysSaleRow,
+} from "../orders/counter-sale/counter-sale-today";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
@@ -284,7 +289,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       idempotency: new IdempotencyService(),
     });
     /** A Record return of `qty`: what it credited. */
-    const record = async (qty: number) => {
+    const record = async (qty: number, resolution = "STORE_CREDIT") => {
       const before = await credited();
       await as(() =>
         inline.capture(
@@ -293,7 +298,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
             orderId: s.order.id,
             items: [{ productId: s.product.id, qty, boxes: 0, pieces: qty }],
             returnKey: `w3157-${randomUUID()}`,
-            resolution: "STORE_CREDIT",
+            resolution,
           },
           s.admin,
         ),
@@ -386,6 +391,32 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       ),
     );
     expect([quote.total, await s.record(1)]).toEqual([0, 0]);
+  });
+
+  // R-4741-B3: read the SAVED row, never a hand-made one
+  it.each([
+    ["a named customer", false, "STORE_CREDIT"],
+    ["a walk-in", true, "REFUND"],
+  ])("a 0.00 Record return reads as done for %s", async (_, isWalkIn, resolution) => {
+    const s = await sale();
+    await h.prisma.customer.update({ where: { id: s.order.customerId }, data: { isWalkIn } });
+    expect(await s.record(34, resolution)).toBe(0);
+    const o = await h.prisma.order.findUniqueOrThrow({
+      where: { id: s.order.id },
+      select: pageQuery(s.tenantId, { start: new Date(), end: new Date() } as any, 1, 1).select,
+    });
+    expect(Number(o.returns[0].refundAmount)).toBe(0);
+    expect(o.returns[0].refundAmount).not.toBeNull();
+    expect(toTodaysSaleRow(o).returned.state).toBe("NO_CREDIT");
+    const receipt = counterReturnSplit({
+      orderId: o.id,
+      invoiceIds: o.invoices.map((i) => i.id),
+      payments: o.invoices.flatMap((i) => i.payments),
+      returns: o.returns,
+      carriedReturns: [],
+      creditNotes: new Map(),
+    });
+    expect(receipt.returnLines.pending).toBe(false);
   });
 
   it.each([

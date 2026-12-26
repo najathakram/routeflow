@@ -1416,6 +1416,14 @@ describe("W-3157: a return of never-billed pieces only", () => {
     expect(screen.queryByText(/\$0\.00 store credit/)).not.toBeInTheDocument();
   });
 
+  it("the bill drops between the quote and the press: no store credit is claimed", async () => {
+    await toQuote(quote({ canRefund: false }));
+    fireEvent.click(confirmBtn(/take back items/i));
+    captureOk({ ...RECORD, status: "RECEIVED", refundAmount: "0" });
+    expect(screen.getByText("No credit memo is made.")).toBeInTheDocument();
+    expect(screen.queryByText(/given as store credit/)).not.toBeInTheDocument();
+  });
+
   it("billed between the quote and the press: the saved pending refund is still paid", async () => {
     refundReturn.mockReturnValue(new Promise(() => {}));
     await openAndAsk();
