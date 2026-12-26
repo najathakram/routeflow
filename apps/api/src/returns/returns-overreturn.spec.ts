@@ -138,7 +138,7 @@ describe("ReturnsService.create → cumulative over-return / double-refund race 
         kind: "STANDARD",
         status: { notIn: ["REJECTED", "CANCELLED"] },
       },
-      include: { items: { select: { productId: true, qty: true } } },
+      include: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
     });
     expect(txReturn.create).toHaveBeenCalled();
   });
@@ -466,6 +466,7 @@ describe("ReturnsService.create → cumulative over-return / double-refund race 
       lineItems: [
         {
           productId: "p1",
+          name: "Widget",
           qty: 30,
           boxes: 2,
           pieces: 6,
@@ -484,7 +485,7 @@ describe("ReturnsService.create → cumulative over-return / double-refund race 
         "user-1",
       ),
     ).rejects.toThrow(
-      "Return qty (31) exceeds remaining returnable qty (30) for product p1. Already returned: 0 of 30.",
+      "Return qty (31) exceeds remaining returnable qty (30) for Widget. Already returned: 0 of 30.",
     );
   });
 

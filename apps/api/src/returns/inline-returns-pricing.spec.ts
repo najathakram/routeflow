@@ -6,6 +6,7 @@ import {
   allocateReturnedPieces,
   applyCreditOverride,
   CREDIT_OVERRIDE_EQUAL_TOLERANCE,
+  cutChunksTo,
   priceMatchedChunk,
   priceUnreferencedChunk,
   resolveReturnPackFactor,
@@ -252,6 +253,19 @@ describe("allocateReturnedPieces", () => {
     expect(chunks).toEqual([{ line: only, pieces: 10 }]);
   });
 
+  it("W-3008: a line already credited is passed over; past all room its pieces stay on the lines, never unallocated", () => {
+    const newer = line({ sourceInvoiceItemId: "n", qty: 2, creditedPieces: 2 });
+    const older = line({ sourceInvoiceItemId: "o", qty: 4, creditedPieces: 3 });
+    const supply = [{ sourceOrderId: "order-1", productId: "prod-1", remainingPieces: 6 }];
+    const take = (pieces: number) =>
+      allocateReturnedPieces([newer, older], supply, "prod-1", pieces);
+    expect(take(1)).toEqual([{ line: older, pieces: 1 }]); // was the newer line: refused at the save
+    expect(take(4)).toEqual([
+      { line: older, pieces: 2 },
+      { line: newer, pieces: 2 },
+    ]);
+  });
+
   it("Opus fix-round BLOCKER: caps on piecesQty, never a selling-unit line's own qty (revert: caps at 2 instead of 24)", () => {
     // qty 2 (boxes, selling-unit line, boxes:null), upb 12 -> piecesQty 24.
     const sellingUnit = line({
@@ -466,6 +480,20 @@ describe("applyCreditOverride (#2695, SA-557: lower-only staff credit price)", (
       overCap: false,
       chunk: net,
     });
+  });
+});
+
+describe("cutChunksTo (W-3008)", () => {
+  it.each([
+    [{ remainingAmount: 20 }, false, 10], // it never raises a credit
+    [{ remainingAmount: 10 }, false, 10],
+    [{ remainingAmount: 4 }, true, 4],
+    [{ remainingAmount: 4, requestedQty: 2, remainingQty: 1 }, false, 10],
+    [{ remainingAmount: 0 }, false, 10],
+  ])("a credit of 10.00 with %j: %s, %d", (left, cut, subtotal) => {
+    const chunk = { subtotal: 10, taxAmount: 0, categoryTax: 0, unitPrice: 5 };
+    expect(cutChunksTo([chunk], left)).toBe(cut);
+    expect(chunk.subtotal).toBe(subtotal);
   });
 });
 

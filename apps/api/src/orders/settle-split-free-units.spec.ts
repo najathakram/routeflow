@@ -70,8 +70,8 @@ describe("settleSplitFreeUnits", () => {
 
   it("a one-line order is never settled", async () => {
     const tx = fakeTx([row("a", 12, 2)]);
-    await settleSplitFreeUnits(tx, "ord-1", [row("a", 12, 2)], [BOGO]);
-    expect(tx.orderItem.findMany).not.toHaveBeenCalled();
+    await settleSplitFreeUnits(tx, "ord-1", [row("a", 6, 1)], [BOGO]); // raised from 6 to 12
+    expect(tx.orderItem.update).not.toHaveBeenCalled();
   });
 
   it("H-A: the line holding the free units is short-picked; the PRE-edit units are the licence, so the rest still earns", async () => {

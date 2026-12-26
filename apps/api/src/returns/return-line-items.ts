@@ -9,14 +9,26 @@ import { BadRequestException } from "@nestjs/common";
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  compareInvoiceFillOrder,
+  piecesPerQtyOf,
+  type LineCredit,
+} from "../credit-notes/line-credit-headroom";
+import {
   capBasis,
+  returnPricingAxis,
   shelfPiecesOf,
   shippedQtyOf,
   type OrderForPieces,
   type OrderLineForPieces,
   type ShelfGap,
 } from "./returns-pieces.util";
-import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
+import {
+  basisKeyOf,
+  isLive,
+  lineBasisKey,
+  noLiveLineProducts,
+  type ProductPackBasis,
+} from "./returns-restock-pieces";
 
 export interface LineItemInput {
   productId: string;
@@ -92,7 +104,8 @@ export function resolveLineItems(
         API_ERROR_CODES.RETURN_LINE_NOT_ON_ORDER,
         "That order line is not on this order, or is not for this product.",
       );
-    const cap = capBasis(packBases, item.productId);
+    const key = basisKeyOf(packBases, item.productId, item.orderItemId);
+    const cap = capBasis(packBases, key);
     const hasSplit = item.boxes != null || item.pieces != null;
     const countShape = (message: string) => bad(API_ERROR_CODES.RETURN_LINE_COUNT_SHAPE, message);
     if (item.qty != null && hasSplit)
@@ -104,7 +117,7 @@ export function resolveLineItems(
         throw countShape("This line is counted in its own unit: send qty.");
       out.push({
         index,
-        orderItemId: null,
+        orderItemId: key === item.productId ? null : line.id!, // W-3008: a line that counts by itself keeps its key
         productId: item.productId,
         pieces: null,
         qty: Number(item.qty),
@@ -146,6 +159,46 @@ export function resolveLineItems(
 }
 
 /**
+ * W-3008: a count that names no line, of a product whose lines each count by themselves: it goes to the oldest line that can
+ * still take all of it (`leftOn`, in the line's own unit), else over the lines in whole units, oldest first. The lines on a live
+ * invoice (`billed`) come before the others: a voided, written-off or missing one has nothing to refund. The rest stays on
+ * the last one, whose cap refuses it. Every other item is untouched, and so is a product with a line of unknown size
+ * (SA-158: it is refused until a line is named).
+ */
+export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
+  items: readonly T[],
+  lines: ReadonlyArray<OrderLineForPieces & { createdAt?: Date }>,
+  packBases: Map<string, ProductPackBasis>,
+  leftOn: (line: OrderLineForPieces) => number,
+  billed: ReadonlySet<unknown> = new Set(),
+): T[] {
+  const used = new Map<string, number>();
+  return items.flatMap((item) => {
+    const mine = lines
+      .filter((l) => l.productId === item.productId && isLive(l))
+      .filter((l) => packBases.has(lineBasisKey(item.productId, l.id!)))
+      .sort((a, b) => Number(a.createdAt) - Number(b.createdAt))
+      .sort((a, b) => +billed.has(b.id) - +billed.has(a.id));
+    const named = items.some((i) => i.productId === item.productId && isLineItem(i));
+    let rest = Number(item.qty);
+    const sizeless = mine.some((l) => {
+      const cap = capBasis(packBases, lineBasisKey(item.productId, l.id!));
+      return cap.mode === "lineUnit" && cap.size == null;
+    });
+    if (mine.length < 2 || sizeless || named || item.unit != null || !(rest > 0)) return [item];
+    const left = (l: OrderLineForPieces) => Math.max(0, leftOn(l) - (used.get(l.id!) ?? 0));
+    const holds = mine.find((l) => left(l) >= rest);
+    const last = mine[mine.length - 1];
+    return (holds ? [holds] : mine).flatMap((l) => {
+      const qty = l === holds || l === last ? rest : Math.min(rest, Math.floor(left(l) + 1e-9));
+      rest -= qty;
+      used.set(l.id!, (used.get(l.id!) ?? 0) + qty);
+      return qty > 0 ? [{ ...item, orderItemId: l.id!, qty }] : [];
+    });
+  });
+}
+
+/**
  * What is left on a line, in the text the form shows (SA-1042 A-8), words from the line's snapshot: a split line "100 pcs
  * (10 boxes)", a factor-1 unit line "5 Cases", a legacy line the bare count in its own unit, as the invoice prints it.
  * `factor` turns the pieces back into the line's unit.
@@ -182,18 +235,21 @@ export function assertLineCaps(
   priorByLine: Map<string, number>,
   packBases: Map<string, ProductPackBasis>,
   shelf: ReadonlyMap<string, ShelfGap> = new Map(),
+  /** W-3008: `leftAtTheDoor`, before this payload */
+  door: (productId: string, lineId: string, sold: number) => number = () => 0,
 ): void {
   const used = new Map<string, number>();
   for (const r of resolved) {
     if (r.lineUnit || r.pieces == null || r.orderItemId == null) continue;
-    const cap = capBasis(packBases, r.productId);
+    const cap = capBasis(packBases, basisKeyOf(packBases, r.productId, r.orderItemId));
     const factor = cap.mode === "pieces" ? cap.factor : 1;
     const line = (order.lineItems ?? []).find((l) => l.id === r.orderItemId) ?? r.line;
     // IF-1S PR 2 amendment: what left on the line (`shippedQtyOf`), never only what is billed; B1531: plus the product's
     // shelf gap, which is measured against that same figure, so a piece is never counted twice.
     const total = shippedQtyOf(line) * factor + shelfPiecesOf(shelf, r.productId);
-    const taken = (priorByLine.get(r.orderItemId) ?? 0) + (used.get(r.orderItemId) ?? 0);
-    const left = Math.max(0, total - taken);
+    const before = priorByLine.get(r.orderItemId) ?? 0;
+    const open = Math.max(total - before, door(r.productId, r.orderItemId, total));
+    const left = Math.max(0, open - (used.get(r.orderItemId) ?? 0));
     if (r.pieces > left + 1e-9)
       throw new BadRequestException(
         `Return qty exceeds what is left on this line: ${lineLeftText(line, left, factor)}.`,
@@ -256,6 +312,58 @@ export function groupInvoiceItems<T>(
       (group.orderItemId == null || row.orderItemId === group.orderItemId)
     );
   });
+}
+
+/**
+ * W-3008: the groups a refund is priced, checked and minted on. Record return counts pieces and may have credited one line for
+ * the goods of another, so a line that counts by itself can have less left on its bills than comes back on it. What it has no
+ * room for moves to the product's other lines, oldest bill first. The goods are in: more than all of them have left is refunded at
+ * what is left, 0.00 when that is nothing.
+ */
+export function refundGroups(
+  items: GroupableItem[],
+  invoices: ReadonlyArray<{ id?: string; createdAt?: Date | string | null; items?: any[] | null }>,
+  packBases: Map<string, ProductPackBasis>,
+  credited: ReadonlyMap<string, LineCredit>,
+): Map<string, ReturnGroup> {
+  const out = groupReturnItems(items);
+  const billed = [...invoices].sort(compareInvoiceFillOrder).flatMap((inv) => inv.items ?? []);
+  for (const productId of new Set([...out.values()].map((g) => g.productId))) {
+    const rows = billed.filter((it) => it.productId === productId && Number(it.qty) > 0);
+    const lines = [...new Set(rows.map((it) => it.orderItemId as string | null))].map((id) => {
+      const key = lineBasisKey(productId, id ?? "");
+      const own = rows.filter((it) => it.orderItemId === id);
+      const packs = new Set(own.map(piecesPerQtyOf));
+      const [pack] = packs;
+      const axis = returnPricingAxis(packBases, key, 1, own);
+      if (!packBases.has(key) || packs.size > 1 || "unresolved" in axis) return null;
+      const unit = axis.pieces ? axis.returned : axis.returned * pack; // pieces in one of the line's own unit
+      const left = own.reduce((t, it) => t + Number(it.qty) - (credited.get(it.id)?.qty ?? 0), 0);
+      const back = (out.get(key)?.qty ?? 0) * unit;
+      return { id, key, unit, back, room: Math.max(0, left * pack), tol: 0.001 * pack };
+    });
+    const known = lines.flatMap((l) => (l ? [l] : []));
+    const tol = known.reduce((t, l) => t + l.tol, 0);
+    let over = known.reduce((t, l) => t + Math.max(0, l.back - l.room), 0);
+    if (!known.length || known.length < lines.length) continue;
+    // a line on no live bill (written off, voided, not billed yet) counts as so many units of the lines that are, as on master
+    const basis = packBases.get(productId);
+    const pooled = basis && "unknown" in basis && basis.singleUnit && !basis.cleared;
+    for (const { key, orderItemId, qty, ...g } of pooled ? [...out.values()] : []) {
+      if (!orderItemId || g.productId !== productId || known.some((l) => l.key === key)) continue;
+      over += qty * known[0].unit;
+      out.delete(key);
+    }
+    if (over <= tol) continue;
+    for (const { id, key, unit, back, room } of known) {
+      const more = Math.min(over, Math.max(0, room - back));
+      const qty = (Math.min(back, room) + more) / unit;
+      over -= more;
+      if (qty > 0) out.set(key, { key, productId, orderItemId: id, qty });
+      else out.delete(key);
+    }
+  }
+  return out;
 }
 
 /** The order line a standard item names, as the wire shows it (a snapshot of the line, never the live product), or null. */

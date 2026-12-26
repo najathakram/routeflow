@@ -31,6 +31,9 @@ const BASELINE: Record<string, number> = {
   // SA-1162: the customer merge pair moved verbatim to order-merge-fold.ts and took two of these reads with it (13 -> 11).
   "orders/orders.service.ts": 11,
   "orders/order-merge-fold.ts": 2,
+  // W-3008: heldMergeTarget took updateOrderItems' at-door read of today's pack (the pack the add was filed at) to tell which
+  // held lines were sold in another size. It decides no line's factor.
+  "orders/stored-line-merge.ts": 1,
   // Round-4 prefactor (SA-124h): buildReplaceAllLineData, moved verbatim out of
   // orders.service.ts's replaceAll rebuild (see that file's own comment above) — same 5 reads,
   // same behavior, only relocated.
@@ -41,7 +44,7 @@ const BASELINE: Record<string, number> = {
   // a new place a line's factor is decided; the count may only go down.
   "orders/buyer-edit-lines.ts": 2,
   "orders/recompute-line-category-taxes.ts": 1,
-  "orders/settle-split-free-units.ts": 2,
+  "orders/settle-split-free-units.ts": 1, // W-3008: one map of the packs, read once
   "orders/split-promo-group.ts": 1,
   // #2717 M3: ONE read of a COMPONENT product's pack (`p.unitsPerBox`) in buildComponentSnapshots,
   // feeding synthesizeLegacyBarcodes for a held tenant's legacy unit barcode. It is a barcode
@@ -116,6 +119,8 @@ const BASELINE: Record<string, number> = {
 
 // Files that legitimately read a product's pack and are not line writers.
 const NON_WRITERS = new Set([
+  // W-3008: the order read compares a plain line's own size with today's pack, to send `ownPack` for display only
+  "orders/order-find-one.ts",
   // B562 D2 (row 635, SA-902 MUST 4): reads `p.unitsPerBox` only as order-stock's `toPieces` live-pack fallback for a
   // LEGACY line with no own snapshot (and marks the product APPROX); it writes no line.
   "inventory/b562-repair/d2-repair.ts",
@@ -177,6 +182,9 @@ const NON_WRITERS = new Set([
   // SA-1093 A-3: reads the live pack ONLY to compare it with a line's own snapshot, to say the line is already in
   // today's unit. The pack it restocks at still comes from the line (SA-158). It builds no line and writes nothing.
   "returns/returns-restock-pieces.ts",
+  // W-3008: the credit check counts a boxed bill row in packs, to share one cut between two lines of a product. The live pack is
+  // only the fallback for a row that stored none. It answers yes or no: no line, no write.
+  "orders/edit-overpay-judge.ts",
   // W-1478 MINOR-1: the PO stock line's Reserved figure reads the live pack ONLY as the `toPieces` fallback for a
   // LEGACY boxed order line with no own split (qty stored in boxes). It is a read-only figure: no line, no write.
   "inventory/stock-position.ts",

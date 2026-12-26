@@ -185,6 +185,9 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
+/** W-3008: the staff merge reads the stored lines' pack history; these products never changed pack. */
+const NO_PACK_HISTORY = { forTenant: () => ({ auditLog: { findMany: async () => [] } }) };
+
 let stock!: ReturnType<typeof wireStockHelper>;
 
 const operatorPayload = {
@@ -735,6 +738,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       }),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
       findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -790,6 +794,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
         }),
         liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
         liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map([["prod-1", 12]])), // a 12-pack, $10/box
+        prisma: NO_PACK_HISTORY,
         updateOrderItems: jest.fn().mockResolvedValue(undefined),
         mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
         findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -906,6 +911,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       }),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
       findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -956,6 +962,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       })),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn(async (_orderId: string, dto: any) => {
         const line = dto.items.find((i: any) => i.productId === "prod-1");
         if (line) storeQty = Number(line.qty);
@@ -1052,6 +1059,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       }),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn(async (orderId: string, dto: any) => {
         capturedOrderId = orderId;
         capturedDto = dto;
@@ -1170,6 +1178,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       })),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn(async (_orderId: string, dto: any) => {
         // Marker on the SHARED ledger: the fold's write must land between an
         // `enter:` and its matching `exit:` — i.e. INSIDE the critical section.
@@ -1281,6 +1290,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
         }),
         liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
         liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+        prisma: NO_PACK_HISTORY,
         updateOrderItems: jest.fn().mockResolvedValue(undefined),
         mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
         findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -1342,6 +1352,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
         }),
         liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
         liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+        prisma: NO_PACK_HISTORY,
         updateOrderItems: jest.fn().mockResolvedValue(undefined),
         mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
         findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -1412,6 +1423,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       findActiveOrder: jest.fn().mockResolvedValue(activeOrderFixture),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       // The fold inside the lock has ALREADY committed at this point.
       mergeAllPendingForCustomer: jest.fn().mockRejectedValue(mergeInProgress()),
@@ -1445,6 +1457,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       mergeAllPendingForCustomer: jest.fn().mockRejectedValue(mergeInProgress()),
       // B1386: a CUSTOMER create reads the live packs for its piece cap before create()
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()),
+      prisma: NO_PACK_HISTORY,
     };
     const controller = buildController(ordersService);
     const warn = jest.spyOn((controller as any).logger, "warn").mockImplementation(() => undefined);
@@ -1469,6 +1482,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       findActiveOrder: jest.fn().mockResolvedValue(activeOrderFixture),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       mergeAllPendingForCustomer: jest.fn().mockRejectedValue(new Error("boom")),
       findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -1498,6 +1512,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       findActiveOrder: jest.fn().mockResolvedValue(activeOrderFixture),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
       findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -1548,6 +1563,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
         .mockResolvedValueOnce(null),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),
       findOne: jest.fn().mockResolvedValue({ id: "ord-active" }),
@@ -1583,6 +1599,7 @@ describe("OrdersController.create — staff merge is denomination-aware (T-B199 
       findOrderIdByIdempotencyKey: jest.fn().mockResolvedValue(null),
       liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
       liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+      prisma: NO_PACK_HISTORY,
       updateOrderItems: jest.fn().mockResolvedValue(undefined),
       recordIdempotencyKey: jest.fn().mockRejectedValue(new Error("unique violation")),
       mergeAllPendingForCustomer: jest.fn().mockResolvedValue(null),

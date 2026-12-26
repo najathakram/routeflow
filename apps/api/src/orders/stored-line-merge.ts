@@ -9,6 +9,7 @@
  * boxes/pieces/pack (never qty x unitPrice on a boxed line), plus `rescaleBogoFreeUnits` on whole units.
  */
 import { normalizeBoxesPieces, packFromOwnSplit } from "@routeflow/pricing";
+import { markOwnPack } from "../products/pack-history";
 import { resolveLinePack } from "./merge-pack-resolve";
 
 export interface StoredLineShape {
@@ -149,6 +150,37 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   return { ok: true, ...s, unitsPerBox: pack, pack, addInLineUnit: addPieces, usedLivePack };
 }
 
+const isEmptySplit = (add: StoredLineAdd): boolean =>
+  (add.boxes != null || add.pieces != null) && int(add.boxes) === 0 && int(add.pieces) === 0;
+
+/**
+ * The at-stop add's target: `pickHeldMergeTarget` over the held lines of the size this add is sold in. W-3008: a plain line
+ * sold before the product's pack changed is of another size, so the add opens its own line; also when such a line was set
+ * aside and the one left can't take the add. A count with 0 boxes and 0 pieces is refused as before. `product` was read
+ * before this.
+ */
+export async function heldMergeTarget(
+  tx: any,
+  held: readonly any[],
+  product: { id: string; unitsPerBox: unknown },
+  add: StoredLineAdd,
+): Promise<{ id: string } | undefined> {
+  const livePack = Number(product.unitsPerBox ?? 0);
+  const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
+  await markOwnPack(tx, lines, new Map([[product.id, livePack]]));
+  const sameSize = lines.filter((h) => h.ownPack == null || (isEmptySplit(add) && livePack > 1));
+  const target = pickHeldMergeTarget(sameSize, product.id, add, livePack);
+  if (!target || sameSize.length === lines.length) return target;
+  const { ok } = mergeIntoStoredLine({
+    line: target,
+    add,
+    bare: "sellingUnits",
+    output: "keep",
+    livePack,
+  });
+  return ok ? target : undefined;
+}
+
 /**
  * SA-841 §2 P1 / SA-124b: which held line an at-stop add merges into. Candidates are the product's live, undelivered
  * lines; the target is picked by unit (a plain add prefers a line with no unit label), then by resolved pack (the line
@@ -183,8 +215,6 @@ export function pickHeldMergeTarget<
   const packOfLine = (h: H) => packOf(resolveLinePack(h, int(livePack)).pack);
   const boxes = int(add.boxes);
   const loose = boxes === 0 && int(add.pieces) > 0;
-  const emptySplit =
-    (add.boxes != null || add.pieces != null) && boxes === 0 && int(add.pieces) === 0;
   if (loose) {
     // a line that only counts boxes takes whole boxes only: other loose pieces go to a line that knows its boxes
     const target = pool.find((h) => packOfLine(h) === today) ?? pool[0];
@@ -194,6 +224,6 @@ export function pickHeldMergeTarget<
   }
   return (
     pool.find((h) => packOfLine(h) === (filed ?? today)) ??
-    ((emptySplit && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
+    ((isEmptySplit(add) && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
   );
 }

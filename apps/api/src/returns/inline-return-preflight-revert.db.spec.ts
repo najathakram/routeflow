@@ -402,7 +402,7 @@ describeDb(
 
     it("(c) B948 (B215 class): an inline return over a source line's remaining headroom refuses 409 IN THE PREFLIGHT: the edited order's SENT invoice stays SENT and no credit-note number is burned", async () => {
       const productId = await product("headroom", null, "10.00");
-      // An OLDER delivered order's SENT invoice: 5 x $10 = $50, of which a credit note item already took $40 (4 pcs).
+      // An OLDER delivered order's SENT invoice: 5 x $10 = $50, all of it already credited by a credit note item (W-3008: with some left, the return credits that).
       const older = await invoicedOrder({
         productId,
         status: "DELIVERED",
@@ -416,8 +416,8 @@ describeDb(
         creditNotesSvc.create({
           customerId,
           invoiceId: older.invoiceId,
-          amount: 40,
-          items: [{ invoiceItemId: oldLine.id, amount: 40, qty: 4 }],
+          amount: 50,
+          items: [{ invoiceItemId: oldLine.id, amount: 50, qty: 5 }],
         }),
       );
       const current = await invoicedOrder({
@@ -426,7 +426,7 @@ describeDb(
         line: { qty: 5, unitPrice: "10.00", subtotal: "50.00" },
       });
 
-      // post-revert the return prices from the older line (5 pcs = $50 > the $10 left on it)
+      // post-revert the return prices from the older line (5 pcs = $50, nothing left on it)
       await expect(
         tenantCtx.run(tenantId, () =>
           orders.updateOrderItems(
