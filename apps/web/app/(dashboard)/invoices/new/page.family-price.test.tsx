@@ -1,0 +1,233 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import NewInvoicePage from "./page";
+
+/** W-3138: type a price; the form asks once to use it for the other flavors; nothing moves by itself. */
+
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+let mockCustomerPrices: Array<Record<string, unknown>> = [];
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({
+    data: {
+      data: [
+        { id: "cust-1", businessName: "Acme Co" },
+        { id: "cust-2", businessName: "Beta Co" },
+      ],
+    },
+  }),
+  useCustomerPrices: () => ({ data: mockCustomerPrices }),
+}));
+let mockSearchProducts: Array<Record<string, unknown>> = [];
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({ data: { data: mockSearchProducts } }),
+  useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  ...jest.requireActual("@/lib/api/invoices"),
+  useCreateInvoice: () => ({ mutate: jest.fn(), isPending: false }),
+  useUpdateInvoice: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
+  useInvoiceSettings: () => ({ data: undefined }),
+}));
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useCreateSale: () => ({ mutate: jest.fn(), isPending: false }),
+  useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
+}));
+jest.mock("@/lib/api/margin", () => ({
+  useMarginConfig: () => ({ data: undefined }),
+  floorForCategory: () => null,
+}));
+jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
+let mockPriceRight = true;
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockPriceRight,
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: jest.fn().mockResolvedValue({ data: {} }),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: () => null,
+}));
+
+const flavor = (name: string, price = "13.00", o: Record<string, unknown> = {}) => ({
+  id: `p-${name}`,
+  name,
+  variantName: name,
+  kind: "VARIANT",
+  parentProductId: "fam",
+  parent: { id: "fam", name: "Cola" },
+  unit: "Box",
+  unitsPerBox: 10,
+  pricePerUnit: price,
+  ...o,
+});
+
+type User = ReturnType<typeof userEvent.setup>;
+const rates = () => screen.getAllByLabelText("Unit price") as HTMLInputElement[];
+const values = () => rates().map((r) => r.value);
+const offer = () => screen.queryByRole("button", { name: /^Make / });
+let clock = 1_000_000;
+
+async function open(customer = "Acme Co") {
+  const user = userEvent.setup();
+  renderWithProviders(<NewInvoicePage />);
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+  await user.click(screen.getByPlaceholderText(/search customers/i));
+  await user.click(await screen.findByText(customer));
+  return user;
+}
+async function add(user: User, ...names: string[]) {
+  for (const name of names) {
+    let inputs = screen.getAllByPlaceholderText("Description / product…") as HTMLInputElement[];
+    if (inputs[inputs.length - 1].value) {
+      await user.click(screen.getByRole("button", { name: /add line item/i }));
+      inputs = screen.getAllByPlaceholderText("Description / product…") as HTMLInputElement[];
+    }
+    const input = inputs[inputs.length - 1];
+    await user.click(input);
+    await user.type(input, name.toLowerCase().slice(0, 3));
+    await user.click(await screen.findByRole("button", { name: new RegExp(`Cola - ${name}`) }));
+  }
+}
+async function type(user: User, row: number, price: string) {
+  await user.click(rates()[row]);
+  await user.keyboard(price);
+  await user.tab();
+}
+const tap = async (user: User, name: string | RegExp) =>
+  user.click(screen.getByRole("button", { name }));
+
+beforeEach(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+  localStorage.clear();
+  mockCustomerPrices = [];
+  mockPriceRight = true;
+  mockSearchProducts = ["Lime", "Mango", "Peach", "Grape", "Plum"].map((n) => flavor(n, "12.50"));
+  jest.spyOn(Date, "now").mockImplementation(() => clock);
+});
+afterEach(() => jest.restoreAllMocks());
+
+describe("W-3138 New sale: one price for all flavors", () => {
+  it("asks on leaving the box, moves nothing by itself, then one tap moves the other flavors", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango", "Peach", "Grape", "Plum");
+    await user.click(rates()[0]);
+    await user.keyboard("12");
+    expect(offer()).not.toBeInTheDocument(); // not per key
+    await user.tab();
+    expect(screen.getByText("The other 4 flavors are still $12.50.")).toBeInTheDocument();
+    expect(values()).toEqual(["12.00", "12.50", "12.50", "12.50", "12.50"]);
+    await tap(user, "Make the other 4 $12.00");
+    expect(values()).toEqual(["12.00", "12.00", "12.00", "12.00", "12.00"]);
+    expect(screen.getByText("The other 4 flavors are now $12.00.")).toBeInTheDocument();
+  });
+
+  it("Undo ignores a double tap, puts the prices back and offers again", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    await tap(user, "Undo");
+    expect(values()).toEqual(["12.00", "12.00"]);
+    clock += 700;
+    await tap(user, "Undo");
+    expect(values()).toEqual(["12.00", "12.50"]);
+    expect(screen.getByRole("button", { name: "Make it $12.00 too" })).toBeInTheDocument();
+  });
+
+  it("price first, add after: the added flavors are offered and one tap covers all", async () => {
+    mockSearchProducts = ["Lime", "Mango", "Peach"].map((n) => flavor(n));
+    const user = await open();
+    await add(user, "Lime");
+    await type(user, 0, "12");
+    await add(user, "Mango", "Peach");
+    expect(
+      screen.getByText("You set $12.00 here. 2 flavors are still $13.00."),
+    ).toBeInTheDocument();
+    await tap(user, "Make the 2 $12.00");
+    expect(values()).toEqual(["12.00", "12.00", "12.00"]);
+  });
+
+  it("a cleared box then a new price still offers the flavors at the old price", async () => {
+    mockSearchProducts = ["Lime", "Mango"].map((n) => flavor(n, "13.50"));
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "13.50");
+    await type(user, 1, "13.50");
+    await user.clear(rates()[0]);
+    await user.tab();
+    expect(offer()).not.toBeInTheDocument(); // T is 0
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00"]);
+  });
+
+  it("a special price stays and is named", async () => {
+    mockSearchProducts = [
+      flavor("Lime"),
+      flavor("Mango"),
+      flavor("Peach", "13.00", { priceTier2: "9.00" }),
+    ];
+    mockCustomerPrices = [{ productId: "p-Peach", pricingTier: 2, product: mockSearchProducts[2] }];
+    const user = await open();
+    await add(user, "Lime", "Mango", "Peach");
+    await type(user, 0, "12");
+    expect(screen.getByText(/Peach stays at \$9\.00\./)).toBeInTheDocument();
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "9.00"]);
+  });
+
+  it("another pack size stays, and says so", async () => {
+    mockSearchProducts = [
+      flavor("Lime"),
+      flavor("Mango"),
+      flavor("Plum", "25.00", { unitsPerBox: 20 }),
+    ];
+    const user = await open();
+    await add(user, "Lime", "Mango", "Plum");
+    await type(user, 0, "12");
+    expect(screen.getByText(/The boxes of 20 stay as they are\./)).toBeInTheDocument();
+    await tap(user, "Make it $12.00 too");
+    expect(values()).toEqual(["12.00", "12.00", "25.00"]);
+  });
+
+  it("no offer for staff without the right to change prices", async () => {
+    mockPriceRight = false;
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    expect(offer()).not.toBeInTheDocument();
+  });
+
+  it("Enter in the price box asks, and never presses the button", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await user.click(rates()[0]);
+    await user.keyboard("12{Enter}{Enter}");
+    expect(offer()).toBeInTheDocument();
+    expect(offer()).not.toHaveFocus();
+    expect(values()).toEqual(["12.00", "12.50"]);
+  });
+
+  it("a customer change keeps the typed prices and says which", async () => {
+    const user = await open();
+    await add(user, "Lime", "Mango");
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    await user.click(screen.getByTitle("Remove customer"));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Beta Co"));
+    await waitFor(() => expect(screen.getByText("2 flavors keep $12.00.")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+});

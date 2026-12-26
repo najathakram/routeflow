@@ -147,6 +147,7 @@ import { useInvoiceCreateAnswer } from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
+import { useFamilyPrice } from "./use-family-price";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -944,6 +945,7 @@ export default function NewInvoicePage() {
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
   const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
   const totalQty = goodsCount(goods);
+  const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, layerLineFor });
   const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
 
   // ── Item helpers ────────────────────────────────────────────────────────────
@@ -2351,6 +2353,7 @@ export default function NewInvoicePage() {
                       {/* Unit price */}
                       <div
                         data-rate-cell
+                        onBlur={fam.leave}
                         className={isSale ? "max-md:contents" : "max-md:col-span-2"}
                       >
                         <div className={isSale ? "max-md:col-span-2" : undefined}>
@@ -2358,7 +2361,7 @@ export default function NewInvoicePage() {
                           <MoneyInput
                             min={0}
                             value={item.unitPrice}
-                            onChange={(v) => setLinePrice(item.key, v ?? 0)}
+                            onChange={(v) => fam.typed(item.key, v ?? 0)}
                             readOnly={!!pendingUnitOf(item)}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
@@ -2375,9 +2378,9 @@ export default function NewInvoicePage() {
                             customer={customer}
                             summary={priceSummary}
                             locked={!!pendingUnitOf(item)}
-                            onUsePrice={setLinePrice}
+                            onUsePrice={fam.used}
                             started={startedView(item)}
-                            onBackToTier={setLinePrice}
+                            onBackToTier={fam.back}
                             avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                           />
                           {saleLineStaffPriced(item) && (
@@ -2407,6 +2410,7 @@ export default function NewInvoicePage() {
                         </div>
                       </div>
 
+                      {fam.under(item.key)}
                       {/* Discount (not on a sale line, C-7) */}
                       {!isSale && (
                         <div className="max-md:col-span-2 md:contents">

@@ -1,0 +1,252 @@
+import * as React from "react";
+import {
+  familyPriceOffer,
+  familySizeKey,
+  pluralize,
+  productFamily,
+  unitWords,
+  type FamilyPriceLine,
+} from "@routeflow/pricing";
+import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
+import type { Customer, CustomerPrice } from "@/lib/api/customers";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
+import { isPendingDefaultUnit } from "@/lib/default-unit-line";
+import type { LineItemState } from "./_components/use-sale-submit";
+import { toUnitLine, withTypedPrice } from "./invoice-line-unit-adapter";
+
+/** W-3138: New sale's side of the family price: which line asks, the tap and its Undo. */
+
+type Goods = LineItemState & { product?: any };
+type Line = FamilyPriceLine & { name: string; item: Goods };
+type Anchor = { key: string; before: number | null };
+/** Undo puts back exactly these; the quantity stays. */
+const PRICE_FIELDS = [
+  "unitPrice",
+  "priceEdited",
+  "priceType",
+  "startedFrom",
+  "isSpecialPrice",
+  "overrideReason",
+  "startOnDefaultUnit",
+  "pendingTaps",
+] as const;
+/** A second tap of a double tap is not an Undo. */
+const UNDO_GUARD_MS = 600;
+
+const money = (n: number) => `$${n.toFixed(2)}`;
+const nouns = (n: number, byLine: boolean) => `${byLine ? "line" : "flavor"}${n === 1 ? "" : "s"}`;
+const theOther = (n: number, byLine: boolean) =>
+  n === 1 ? `The other ${nouns(n, byLine)}` : `The other ${n} ${nouns(n, byLine)}`;
+
+function stayWords(stayers: Line[]): string {
+  if (!stayers.length) return "";
+  const [first] = stayers;
+  if (stayers.every((l) => l.productId === first.productId && l.price === first.price))
+    return ` ${first.name} stays at ${money(first.price)}.`;
+  const n = new Set(stayers.map((l) => l.productId)).size;
+  return ` ${n} flavors keep their own prices.`;
+}
+
+function sizeWords(others: Line[]): string {
+  const words = new Set(
+    others.map(({ item }) => {
+      if (item.unitLabel) return pluralize(item.unitLabel).toLowerCase();
+      const w = unitWords(item.product ?? {});
+      const pack = Number(item.unitsPerBox ?? item.product?.unitsPerBox ?? 1);
+      return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
+    }),
+  );
+  if (!words.size) return "";
+  return words.size === 1
+    ? ` The ${[...words][0]} stay as they are.`
+    : " Other sizes stay as they are.";
+}
+
+export function useFamilyPrice({
+  goods,
+  setItems,
+  customer,
+  customerPricesData,
+  layerLineFor,
+}: {
+  goods: Goods[];
+  setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
+  customer: Customer | null;
+  customerPricesData: unknown;
+  layerLineFor: (product: any) => unknown;
+}) {
+  const allowed = usePriceEditAllowed();
+  const [anchor, setAnchor] = React.useState<Anchor | null>(null);
+  const [editing, setEditing] = React.useState(false);
+  const [done, setDone] = React.useState<{
+    anchor: Anchor;
+    target: number;
+    text: string;
+    at: number;
+    lines: Array<{ key: string; productId?: string; size?: string; item: Goods }>;
+  } | null>(null);
+  const [changed, setChanged] = React.useState(false);
+
+  const ownRows = (customerPricesData ?? []) as CustomerPrice[];
+  const lines: Line[] = goods.map((g) => ({
+    key: g.key,
+    productId: g.productId,
+    family: productFamily(g.product)?.key,
+    size: g.product
+      ? familySizeKey({ ...g, productUnitsPerBox: g.product.unitsPerBox })
+      : undefined,
+    price: Number(g.unitPrice),
+    typed: !!g.priceEdited,
+    special:
+      !!g.product &&
+      (!!layerLineFor(g.product) ||
+        ownRows.some((c) => c.productId === g.productId && c.pricingTier != null)),
+    locked: isPendingDefaultUnit(toUnitLine(g)),
+    name: g.product?.name ?? g.description,
+    item: g,
+  }));
+
+  const forget = () => {
+    setEditing(false);
+    setDone(null);
+    setChanged(false);
+  };
+
+  // One line added (a pick, a scan) takes the offer; many at once (a restored draft) do not.
+  const seen = React.useRef(new Set<string>());
+  const picked = goods.filter((g) => g.productId).map((g) => `${g.key} ${g.productId}`);
+  React.useEffect(() => {
+    const added = picked.filter((id) => !seen.current.has(id));
+    seen.current = new Set(picked);
+    if (added.length !== 1) return;
+    setAnchor({ key: added[0].split(" ")[0], before: null });
+    forget();
+  }, [picked.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A customer change (removing one counts) ends the offer; the note waits for the next customer.
+  // A customer change (removing one counts) ends the offer; the note waits for the next customer.
+  const customerId = customer?.id;
+  const lastCustomer = React.useRef<string>(undefined);
+  React.useEffect(() => {
+    const last = lastCustomer.current;
+    if (customerId) lastCustomer.current = customerId;
+    if (!last || last === customerId) return;
+    setAnchor(null);
+    setDone(null);
+    if (customerId) setChanged(true);
+  }, [customerId]);
+
+  /** The screen's typed price, remembering the price before the first keystroke of this change. */
+  function typed(key: string, unitPrice: number) {
+    const before = Number(goods.find((g) => g.key === key)?.unitPrice ?? 0);
+    forget();
+    setEditing(true);
+    setAnchor((a) => (a?.key === key && a.before !== null ? a : { key, before }));
+    setItems((prev) => prev.map((it) => (it.key === key ? withTypedPrice(it, unitPrice) : it)));
+  }
+
+  const offer = allowed && !editing && !done && anchor ? familyPriceOffer(lines, anchor) : null;
+
+  function apply() {
+    if (!offer || !anchor) return;
+    const movers = new Set(offer.movers);
+    const n = movers.size;
+    setDone({
+      anchor,
+      target: offer.target,
+      text: `${theOther(n, offer.byLine)} ${n === 1 ? "is" : "are"} now ${money(offer.target)}.`,
+      at: Date.now(),
+      lines: lines.filter((l) => movers.has(l.key)),
+    });
+    setAnchor({ key: anchor.key, before: offer.target });
+    setItems((prev) =>
+      prev.map((it) =>
+        movers.has(it.key)
+          ? { ...withTypedPrice(it, offer.target), overrideReason: undefined }
+          : it,
+      ),
+    );
+  }
+
+  function undo() {
+    if (!done || Date.now() - done.at < UNDO_GUARD_MS) return;
+    // only a line that is still the product, unit and price the tap left behind
+    const back = new Map(
+      done.lines
+        .filter((was) =>
+          lines.some(
+            (l) =>
+              l.key === was.key &&
+              l.productId === was.productId &&
+              l.size === was.size &&
+              l.price === done.target,
+          ),
+        )
+        .map((was) => [was.key, was.item]),
+    );
+    setItems((prev) =>
+      prev.map((it) => {
+        const was = back.get(it.key);
+        if (!was) return it;
+        return { ...it, ...Object.fromEntries(PRICE_FIELDS.map((f) => [f, was[f]])) };
+      }),
+    );
+    setAnchor(done.anchor);
+    setDone(null);
+  }
+
+  /** After a customer change: the typed prices that stayed, said once under each family's last line. */
+  function keptNote(key: string): string | null {
+    const me = lines.find((l) => l.key === key);
+    if (!changed || !me?.typed || !me.family) return null;
+    const same = lines.filter(
+      (l) => l.typed && l.family === me.family && l.size === me.size && l.price === me.price,
+    );
+    const n = new Set(same.map((l) => l.productId)).size;
+    return n > 1 && same[same.length - 1] === me ? `${n} flavors keep ${money(me.price)}.` : null;
+  }
+
+  function under(key: string): React.ReactNode {
+    const note = keptNote(key);
+    if (note) return <FamilyPriceOffer text={note} />;
+    if (anchor?.key !== key) return null;
+    if (done) return <FamilyPriceOffer text={done.text} action="Undo" onAction={undo} />;
+    if (!offer) return null;
+    const n = offer.movers.length;
+    const at = money(offer.target);
+    const added = anchor.before === null;
+    const range =
+      offer.min === offer.max ? money(offer.min) : `${money(offer.min)} to ${money(offer.max)}`;
+    const still = offer.min === offer.max ? "still " : "";
+    const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine);
+    return (
+      <FamilyPriceOffer
+        text={
+          (added ? `You set ${at} here. ` : "") +
+          `${who} ${n === 1 ? "is" : "are"} ${still}${range}.` +
+          stayWords(offer.stayers) +
+          sizeWords(offer.otherSizes)
+        }
+        action={n === 1 ? `Make it ${at} too` : `Make the ${added ? "" : "other "}${n} ${at}`}
+        onAction={apply}
+      />
+    );
+  }
+
+  return {
+    under,
+    typed,
+    /** "Use this price" from the history: typing and leaving the box in one. */
+    used: (key: string, unitPrice: number) => {
+      typed(key, unitPrice);
+      setEditing(false);
+    },
+    /** "Back to $tier": the line is no longer a typed price. */
+    back: (key: string, unitPrice: number) => {
+      typed(key, unitPrice);
+      setEditing(false);
+      setItems((prev) => prev.map((it) => (it.key === key ? { ...it, priceEdited: false } : it)));
+    },
+    leave: () => setEditing(false),
+  };
+}
