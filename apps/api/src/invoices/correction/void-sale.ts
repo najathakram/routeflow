@@ -40,7 +40,7 @@ import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
 import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
-import { restoreOffered, restoreSale } from "./restore-sale";
+import { restoreAsDraft, restoreOffered, restoreSale } from "./restore-sale";
 import { CustomersService } from "../../customers/customers.service";
 import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
@@ -188,7 +188,7 @@ export async function assertVoidSaleAcceptable(
   judgeVoidSale(invoiceId, orderId, first.live, first.order, first.lines, answers);
 }
 
-export { restoreOffered };
+export { restoreAsDraft, restoreOffered };
 
 /**
  * The Void sale menu item's flag: true when the route would take this invoice, asking it for its answers if any shipped
