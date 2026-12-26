@@ -614,8 +614,9 @@ export class BatchImportService {
           (existing.matchedBy !== "number" || (await asks(existing.billId)))
         ) {
           const document = existing.billNumber ?? existing.billId;
-          await this.prisma.forTenant().importQueueItem.update({
-            where: { id: item.id },
+          // Only while it waits: another post may just have posted the row with this very bill (W-3087).
+          const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+            where: { id: item.id, status: "CLEAN" },
             data: {
               status: "DUPLICATE",
               duplicateOfInvoiceId: existing.billId,
@@ -624,7 +625,7 @@ export class BatchImportService {
                 "invoice number — confirm this is a separate delivery before posting it.",
             },
           });
-          duplicates++;
+          duplicates += count;
           continue;
         }
         billId = existing.billId;

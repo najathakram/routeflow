@@ -417,12 +417,13 @@ describe("BatchImportService", () => {
       it("leaves a FUZZY match unposted for review rather than discarding its lines", async () => {
         queueItems();
         vendorBills.create.mockRejectedValue(duplicateConflict({ matchedBy: "fuzzy" }));
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
 
         const res = await service.postBatch("b1", "user-1");
 
         expect(res).toMatchObject({ posted: 0, adopted: 0, duplicates: 1 });
         expect(vendorBills.receive).not.toHaveBeenCalled();
-        const data = prisma.importQueueItem.update.mock.calls[0][0].data;
+        const data = prisma.importQueueItem.updateMany.mock.calls[0][0].data;
         expect(data.status).toBe("DUPLICATE");
         expect(data.vendorBillId).toBeUndefined();
         expect(data.duplicateOfInvoiceId).toBe("vb-existing");
@@ -432,6 +433,7 @@ describe("BatchImportService", () => {
       it("does not adopt a 409 that never says what matched", async () => {
         queueItems();
         vendorBills.create.mockRejectedValue(duplicateConflict({ matchedBy: undefined }));
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
 
         const res = await service.postBatch("b1", "user-1");
 

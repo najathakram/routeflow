@@ -838,6 +838,8 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
         await Promise.all([post(a, batchId), post(a, batchId)]);
         expect(await prisma.vendorBill.count({ where: { tenantId: a.tenantId } })).toBe(2);
         expect(await lotsOf(a.tenantId)).toHaveLength(2);
+        const rows = await prisma.importQueueItem.findMany({ where: { batchId } });
+        expect(rows.map((r) => r.status)).toEqual(["POSTED", "POSTED"]);
       },
       30_000,
     );

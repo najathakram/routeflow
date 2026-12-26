@@ -69,6 +69,11 @@ function world(invoiceNumber: string | null, secondRow = false) {
       data,
     ),
   }));
+  prisma.importQueueItem.updateMany.mockImplementation(async ({ where, data }: any) => {
+    const hits = rows.filter((r) => r.id === where.id && r.status === where.status);
+    hits.forEach((r) => Object.assign(r, data));
+    return { count: hits.length };
+  });
   prisma.vendorBill.findFirst.mockImplementation(async ({ where }: any) =>
     where.id ? (live(where)[0] ?? null) : null,
   );
@@ -291,6 +296,18 @@ describe.each([
     expect(w.receive).toHaveBeenCalledTimes(2);
     expect(w.receive.mock.calls[1][3]).toBe(w.receive.mock.calls[0][3]);
     expect(w.receive.mock.calls[1][3]).toBeInstanceOf(Date);
+  });
+
+  it("the second one's duplicate check sees the bill just made: the posted row stays posted", async () => {
+    const w = world(number);
+    w.create.mockImplementationOnce(async () => {
+      await w.post(); // the other person's whole post
+      const duplicate = { billId: "bill1", resumable: false, matchedBy: "fuzzy" };
+      throw new ConflictException({ code: "DUPLICATE_VENDOR_BILL", duplicate });
+    });
+    await expect(w.post()).resolves.toMatchObject({ posted: 0, duplicates: 0 });
+    expect(w.row).toMatchObject({ status: "POSTED", vendorBillId: "bill1" });
+    expect(w.stock).toEqual(["bill1"]);
   });
 
   it("a second row in the batch is still posted", async () => {

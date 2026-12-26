@@ -269,6 +269,7 @@ describe("W-3087 a number read from a bill's notes is a reading, not a stored fa
       }),
     );
     prisma.importQueueItem.findMany.mockResolvedValue([queue({}, { invoiceNumber: "A-1" })]);
+    prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
     expect(await service.postBatch("b1", "u1")).toMatchObject({ adopted: 0, duplicates: 1 });
     expect(vendorBills.receive).not.toHaveBeenCalled();
   });
