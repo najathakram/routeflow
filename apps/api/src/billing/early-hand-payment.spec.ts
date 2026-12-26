@@ -168,9 +168,12 @@ describe("a payment recorded before the paid time ends", () => {
 
   it("a lower package with it: the add-ons it no longer includes are owed from today, not from January 20", async () => {
     const b = await paidThroughJan20();
-    const owed = jest.spyOn(inclusion, "repriceAddonsLeavingInclusionTx").mockResolvedValue([]);
+    const owed = jest
+      .spyOn(inclusion, "repriceAddonsLeavingInclusionTx")
+      .mockResolvedValue({ repriced: [], toBill: [] });
     await b.pay("2027-01-10T15:00:00Z", 30, { plan: "LITE" });
     expect(owed.mock.calls[0][2]).toMatchObject({ dateLabel: "January 10, 2027" });
+    owed.mockRestore();
   });
 
   it("the rest of an open month recorded after its paid days ran out: it is closed, no month stays open", async () => {
