@@ -761,8 +761,9 @@ function EditLineItems({
                 // The lookup replaced the row Enter picked at once: never counted, only if still that pick.
                 update(i, (r) => {
                   if (r.productId !== row.productId) return {};
-                  const next = linePrefillFor(product, { touched: !!r.id && r.touched });
-                  if (r.costTyped) {
+                  // The second product decides pieces per case; only a cost that is the person's own stays.
+                  const next = linePrefillFor(product, {});
+                  if (r.costTyped || r.orderCost) {
                     delete next.unitCost;
                     delete next.suspectCost;
                   }

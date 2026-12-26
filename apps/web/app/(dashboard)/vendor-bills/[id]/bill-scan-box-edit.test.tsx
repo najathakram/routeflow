@@ -307,8 +307,8 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "field hold" })[line]);
   const drop = (line: number) =>
     fireEvent.click(screen.getAllByRole("button", { name: /remove line/i })[line]);
-  const answerLate = async (how: true | "swap" = true) => {
-    act(() => mockHeld("p1", BAG, how));
+  const answerLate = async (how: true | "swap" = true, p: { id: string; name: string } = BAG) => {
+    act(() => mockHeld(p.id, p, how));
     await settle();
   };
 
@@ -391,6 +391,57 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     const line = (await sent())[1];
     expect(line).toMatchObject({ productId: "p1", description: "Acme Bag", qty: 1, unitCost });
     expect(line.packSize).toBeUndefined();
+  });
+
+  const costBox = () => screen.getAllByRole("spinbutton").at(-1) as HTMLElement;
+  const freight = { ...LINE, productId: null, description: "Acme freight", qty: 1 };
+  /** Add item, pick `first` by name, type, then the lookup swaps in `second`. */
+  async function pickThenSwap(first: typeof BAG, second: typeof BAG, type: () => void) {
+    await edit(freight);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    mockScanned = first;
+    await inField("pick", 1);
+    type();
+    hold(1);
+    await answerLate("swap", second);
+    return (await sent())[1];
+  }
+
+  it("a swap keeps a typed quantity", async () => {
+    const line = await pickThenSwap(COLA as never, BAG, () =>
+      fireEvent.change(screen.getAllByRole("spinbutton").at(-3) as HTMLElement, {
+        target: { value: "7" },
+      }),
+    );
+    expect(line).toMatchObject({ productId: "p1", qty: 7 });
+  });
+
+  it("a swap takes pieces per case from the second product, also over a typed cost", async () => {
+    const line = await pickThenSwap(BAG, COLA as never, () =>
+      fireEvent.change(costBox(), { target: { value: "40" } }),
+    );
+    expect(line).toMatchObject({ productId: "p5", packSize: 5, unitCost: 40 });
+  });
+
+  it("a swap on a saved line drops the saved case size and keeps the saved cost", async () => {
+    await edit(CASE);
+    hold(0);
+    await answerLate("swap");
+    const [line] = await sent();
+    expect(line).toMatchObject({ id: "i1", productId: "p1", qty: 2, unitCost: 40 });
+    expect(line.packSize).toBeUndefined();
+  });
+
+  it("a product picked by hand in the same render as the swap stays", async () => {
+    await edit(CASE);
+    hold(0);
+    mockScanned = { id: "p9", name: "Acme Tea", unit: "piece" };
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "field pick" }));
+      mockHeld("p1", BAG, "swap");
+    });
+    await settle();
+    expect(await sent()).toMatchObject([{ productId: "p9", qty: 2 }]);
   });
 
   it("a swap to a product on another line neither merges nor adds up", async () => {
