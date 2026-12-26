@@ -16,6 +16,10 @@ import { join, relative, sep } from "path";
 const API_RESOLVE_CALLERS = ["invoices/invoice-line-override.ts", "orders/unit-line-build.ts"];
 
 const WEB_LADDER_READERS = [
+  // W-3149: a line new to a sent sale. Nothing is held on it yet.
+  "app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx",
+  // W-3151: a stored line of a sent sale. The sold unit is offered "(as ordered)" and picking it puts the row back.
+  "app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx",
   // I-214: the LevelCount moved verbatim out of invoices/new/page.tsx (commit 1); the same caller, not a new one.
   "app/(dashboard)/invoices/new/_components/LevelCount.tsx",
   // W-1870 PR-10 (SA-065): the per-line picker's hook moved verbatim from page.tsx; the same caller, not a new one.
