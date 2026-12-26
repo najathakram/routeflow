@@ -656,6 +656,35 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  describe("three boxes back after two were bought: the third at the 36.00 one box was billed for", () => {
+    // R-4700: the extra box took its price per piece from the stored pack [508.80; 504.00; 936.00; 144.00]
+    it.each([
+      ["cleared, then 12 as boxes", 288, "before", 2.4],
+      ["cleared, then 12 as boxes", 288, "before", 0],
+      ["cleared, then 12 as boxes", 288, "after", 2.4],
+      ["cleared, then 12 as boxes", 288, "after", 0],
+      ["24 to 12 as pieces", 24, "before", 2.4],
+      ["24 to 12 as pieces", 24, "before", 0],
+      ["24 to 12 as pieces", 24, "after", 2.4],
+      ["24 to 12 as pieces", 24, "after", 0],
+    ] as const)("%s (%i a box), billed %s the change, tax %f", async (_name, box, billed, tax) => {
+      const w = await worlds.world(B);
+      const none = { trackedCategoryId: null };
+      if (!tax) await w.p.product.update({ where: { id: w.product.id }, data: none });
+      if (billed === "before") await w.sent(2);
+      else await w.generate(2);
+      if (box === 288) await w.setPack(null, "piece");
+      await w.setPack(12, box === 288 ? "box" : "piece");
+      if (billed === "after") {
+        await w.deliver();
+        await w.send();
+      }
+      expect(Number((await w.invoice()).total)).toBe(72 + 2 * tax);
+      const back = { boxes: 0, pieces: 3 * box };
+      expect(await w.takeBack(back)).toEqual({ credit: 108 + 2 * tax, shelf: 3 * box });
+    });
+  });
+
   it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
     const w = await worlds.world({ ...B, to: 12, reading: "piece" });
     await w.invoiceAlone();
