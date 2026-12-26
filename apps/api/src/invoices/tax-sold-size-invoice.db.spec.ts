@@ -344,7 +344,7 @@ describeDb("W-3068: the invoice doors", () => {
         subtotal: 10,
       },
     });
-    const data = { subtotal: 46, total: 48.4, status: "SENT" };
+    const data = { subtotal: 46, total: 48.4, status: "SENT" as const };
     await w.p.invoice.update({ where: { id: src.id }, data });
     await w.repack();
     const totals = async () => (await w.invoices()).map((i) => Number(i.total));

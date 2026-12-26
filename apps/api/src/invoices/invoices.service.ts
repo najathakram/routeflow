@@ -4087,16 +4087,11 @@ export class InvoicesService {
         assertRaiseKeyCurrent(creditFor, live.customerId);
         const tenantRate = await tenantPreferredRate(tx); // the tenant rate wins the inference when it reproduces the tax
         const { restampRate } = priceAdjustmentTaxState(live, isTaxExempt, tenantRate); // SA-814 R5-2 (409 if unverifiable)
-        const { categoriesById, unitsPerBoxByProduct } = await loadPriceAdjustmentReference(
-          tx,
-          live.items,
-          localPriceMap,
-        );
+        const reference = await loadPriceAdjustmentReference(tx, live.items, localPriceMap);
         const itemUpdates = buildPriceAdjustmentUpdates({
           items: live.items,
           localPriceMap,
-          categoriesById,
-          unitsPerBoxByProduct,
+          ...reference,
           isTaxExempt,
           invoiceStatus: live.status,
           warn: (m) => this.logger.warn(m),
@@ -4119,9 +4114,7 @@ export class InvoicesService {
           isTaxExempt,
           recomputeStatus: (p, t, d, st) => statusFromPayments(p, t, d, st, tz, "NOT_PAID"),
           ledger: this.ledger,
-          resync: async (...a) => {
-            await this.resyncInvoiceLedger(...a);
-          },
+          resync: async (...a) => void (await this.resyncInvoiceLedger(...a)),
           creditCheck: creditOn,
           run,
         });
