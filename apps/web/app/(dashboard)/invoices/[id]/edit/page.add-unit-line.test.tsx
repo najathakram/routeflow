@@ -16,6 +16,8 @@ const push = jest.fn();
 let mockPriceAllowed = true;
 let mockUnitsOn = true;
 let mockDefaultSelling = false;
+/** null = a Case with no price of its own: 12 times the each. */
+let mockCasePrice: number | null = 30;
 /** "ok" answers at once; "slow" answers when `answerLadder()` runs; "failed" never does. */
 let mockLadder: "ok" | "slow" | "failed" = "ok";
 const mockListeners = new Set<() => void>();
@@ -57,7 +59,7 @@ jest.mock("@/lib/api/product-units", () => ({
                 id: "u-case",
                 label: "Case",
                 factorToBase: 12,
-                price: 30,
+                price: mockCasePrice,
                 isDefaultSelling: mockDefaultSelling,
                 sortOrder: 0,
               },
@@ -158,6 +160,7 @@ beforeEach(() => {
   mockPriceAllowed = true;
   mockUnitsOn = true;
   mockDefaultSelling = false;
+  mockCasePrice = 30;
   mockLadder = "ok";
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
@@ -212,17 +215,92 @@ describe("W-3149 a unit on a line added to a sent sale", () => {
     expect(picker()).toBeNull();
   });
 
-  it("a slow ladder: Save waits, then saves with the default unit", async () => {
+  /** The added lines two Saves in a row send: the same, and what the row showed at the first. */
+  const savedTwice = async () => {
+    const first = (await review()).items.filter((l: any) => !l.id);
+    expect((await review()).items.filter((l: any) => !l.id)).toEqual(first);
+    return first;
+  };
+
+  it("Save before the list arrives sends the line as shown; a late default never changes it", async () => {
     mockDefaultSelling = true;
     mockLadder = "slow";
-    const user = await addMint();
+    await addMint();
     expect(screen.getByRole("status")).toHaveTextContent("Billed by the unit. Loading");
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    expect(previewMutate).not.toHaveBeenCalled();
+    const [added] = await savedTwice();
+    expect(added).toMatchObject({ qty: 1, unitPrice: 3 });
+    expect(added).not.toHaveProperty("unitLabel");
     await answerLadder();
-    expect(previewMutate).toHaveBeenCalledTimes(1);
-    const added = previewMutate.mock.calls[0][0].items[1];
-    expect(added).toMatchObject({ qty: 1, unitLabel: "Case", unitPrice: 30 });
+    expect(picker()).toHaveValue("");
+    const [after] = await savedTwice();
+    expect(after).toEqual(added);
+  });
+
+  it("a default that arrives before Save, on an untouched line, is used", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    await addMint();
+    await answerLadder();
+    expect((await savedTwice())[0]).toMatchObject({ qty: 1, unitLabel: "Case", unitPrice: 30 });
+  });
+
+  it("2 Cases: the stock words and the review step count Cases, not pieces", async () => {
+    const user = await addMint();
+    await user.selectOptions(picker()!, "Case");
+    await user.clear(screen.getAllByLabelText("Qty").at(-1)!);
+    await user.type(screen.getAllByLabelText("Qty").at(-1)!, "2");
+    expect(screen.getByText("24 pcs")).toBeInTheDocument();
+    const answer = {
+      route: "in_place",
+      wouldRefuse: null,
+      retryable: false,
+      statusAfter: "SENT",
+      totalAfter: 130,
+      subtotalAfter: 130,
+      taxAfter: 0,
+      balanceAfter: 130,
+      stock: [{ productId: "p-mint", pieces: -24 }],
+    };
+    previewMutate.mockImplementation((_body: unknown, opts: any) =>
+      opts.onSuccess({
+        ...answer,
+        orderId: "o1",
+        periodKey: null,
+        stockOwner: "order",
+        statusBefore: "SENT",
+        totalBefore: 100,
+        taxBefore: 0,
+        taxDifference: 0,
+        paid: 0,
+        excess: 0,
+        resyncs: { commission: false, ledger: false },
+        stockEffect: [],
+        saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } },
+      }),
+    );
+    updateMutate.mockImplementation((_body: unknown, opts: any) =>
+      opts.onSuccess({ status: "SENT" }),
+    );
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByText("Stock goes out: 2 Cases.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(toast.mock.calls.at(-1)![0].description).toContain("2 Cases left stock.");
+  });
+
+  it("a line whose product was changed gets the Case price, not 0.00", async () => {
+    mockInvoice = invoice({
+      items: [{ ...caseLine, unitLabel: null, productId: "p-oj", qty: 1 }],
+    });
+    mockCasePrice = null;
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const search = screen.getAllByPlaceholderText(/search for a product/i)[0]!;
+    await user.clear(search);
+    await user.type(search, "Mint");
+    await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+    await user.selectOptions(picker()!, "Case");
+    expect(screen.getByLabelText("Unit price")).toHaveValue("36.00");
+    expect((await savedTwice())[0]).toMatchObject({ unitLabel: "Case", unitPrice: 36 });
   });
 
   it("a slow ladder: a quantity typed meanwhile keeps the unit it was typed against", async () => {

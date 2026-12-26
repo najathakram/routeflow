@@ -790,7 +790,13 @@ export default function EditInvoicePage() {
   }, [invoice, initialized, orderLines, setTitle]);
 
   // W-2602: the sale's lines as sold, plus products added here.
-  const soldLines: SoldLine[] = [...(invoice?.items ?? []), ...items.filter((it) => !it.id)];
+  const soldLines: SoldLine[] = [
+    ...(invoice?.items ?? []),
+    // W-3149: an added unit line's pack is its unit's size, so stock reads "2 Cases", not the pieces.
+    ...items
+      .filter((it) => !it.id)
+      .map((it) => (it.unitLabel ? { ...it, unitsPerBox: it.unitFactor } : it)),
+  ];
   // The server bills a line added here like the rest of the sale, so the footer does too (when one rate is on record).
   const billedRates = new Set(
     (invoice?.items ?? []).filter((it) => !isNsfLine(it)).map((it) => Number(it.taxRate ?? 0)),
@@ -855,9 +861,12 @@ export default function EditInvoicePage() {
   function updateItem(key: string, patch: Partial<LineItemState>) {
     // W-3149, as New sale: a typed quantity or price keeps the unit it was typed against.
     const typed = "qty" in patch || "unitPrice" in patch;
-    const next = typed ? { startOnDefaultUnit: false, ...patch } : patch;
     setItems((prev) =>
-      prev.map((it) => (it.key === key ? carryReason(it, { ...it, ...next }) : it)),
+      prev.map((it) => {
+        if (it.key !== key) return it;
+        const kept = typed && it.startOnDefaultUnit ? { startOnDefaultUnit: false } : {};
+        return carryReason(it, { ...it, ...kept, ...patch });
+      }),
     );
   }
 
@@ -954,22 +963,13 @@ export default function EditInvoicePage() {
   const [termsInvalid, setTermsInvalid] = React.useState(false);
 
   /** `again`: this Review follows a re-read, so a refusal does not read once more. */
-  // W-3149: Save waits for the unit ladder of an added line, then goes on by itself.
-  const [loadingUnits, setLoadingUnits] = React.useState<readonly string[]>([]);
-  const [saveQueued, setSaveQueued] = React.useState(false);
-  const onUnitsPending = React.useCallback((key: string, pending: boolean) => {
-    setLoadingUnits((keys) =>
-      keys.includes(key) === pending
-        ? keys
-        : pending
-          ? [...keys, key]
-          : keys.filter((k) => k !== key),
-    );
-  }, []);
-
   function handleSubmit(again = false) {
     if (priceBlocked || termsInvalid) return;
-    if (loadingUnits.length > 0) return setSaveQueued(true);
+    // W-3149: what the row shows is what is saved: a default unit that arrives from here on changes nothing.
+    if (items.some((it) => it.startOnDefaultUnit))
+      setItems((prev) =>
+        prev.map((it) => (it.startOnDefaultUnit ? { ...it, startOnDefaultUnit: false } : it)),
+      );
     if (!validate()) return;
 
     const dto = editBody({
@@ -1345,12 +1345,6 @@ export default function EditInvoicePage() {
     setReviewAgain(false);
     if (saleEdit) submitRef.current(true); // a draft would SAVE from here
   }, [reviewAgain, saleEdit]);
-
-  React.useEffect(() => {
-    if (!saveQueued || loadingUnits.length > 0) return;
-    setSaveQueued(false);
-    submitRef.current();
-  }, [saveQueued, loadingUnits]);
 
   // W-2602: saved from here, not inside the preview's onSuccess, whose error handler could not see `review`.
   const saveRef = React.useRef(saveDto);
@@ -1735,7 +1729,7 @@ export default function EditInvoicePage() {
                               : null;
                           updateItem(item.key, {
                             startedFrom: begin?.startedFrom,
-                            ...(swapped && !item.id ? pickedUnitFields(picked, scanQty) : {}),
+                            ...(swapped ? pickedUnitFields(picked, scanQty) : {}),
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
@@ -1771,8 +1765,6 @@ export default function EditInvoicePage() {
                           item={item}
                           tier={tierOfProduct(item.productId)}
                           layer={priceLayer.layerOf(item.productId)}
-                          onPending={onUnitsPending}
-                          onGaveUp={() => updateItem(item.key, { startOnDefaultUnit: false })}
                           onChoose={(key, option, refresh) => {
                             const tier = tierOfProduct(item.productId!);
                             setItems((prev) =>
@@ -1988,9 +1980,7 @@ export default function EditInvoicePage() {
               setEmptiedBy(null);
               handleSubmit();
             }}
-            primaryLoading={
-              updateInvoice.isPending || previewEdit.isPending || !!checking || quiet || saveQueued
-            }
+            primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
             primaryDisabled={
               updateInvoice.isPending ||
               previewEdit.isPending ||
@@ -1998,8 +1988,7 @@ export default function EditInvoicePage() {
               priceBlocked ||
               termsInvalid ||
               emptied ||
-              quiet ||
-              saveQueued
+              quiet
             }
             cancelHref={`/invoices/${id}`}
             cancelDisabled={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
@@ -2190,6 +2179,7 @@ export default function EditInvoicePage() {
                 i === createProductTargetIdx
                   ? {
                       ...item,
+                      ...pickedUnitFields(product),
                       description: displayProductName(product),
                       productId: product.id,
                       unitPrice: tierPriceFor(product),
