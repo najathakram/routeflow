@@ -674,6 +674,29 @@ describeDb("W-3068: the invoice doors", () => {
     },
   );
 
+  // the added packs are a line of boxes; the singles' row stores no pack, as one billed before the change does
+  it.each([[[98]], [[1, 97]]])(
+    "4 singles, then 2 packs of 24 added at the door, the pack cleared, %j back: the bill, no question",
+    async (parts) => {
+      const w = await worlds.world({ ...A, reading: "piece" });
+      const where = { tenantId: w.tenantId };
+      await w.p.product.updateMany({ where, data: { trackedCategoryId: null } });
+      await w.generate(4);
+      await w.repack();
+      await w.atDoor("ADD_ITEM", 2);
+      await w.p.routeRunStop.updateMany({ where, data: { status: "COMPLETED" } });
+      await w.deliver();
+      await w.setPack(null, "piece");
+      await w.p.invoiceItem.updateMany({
+        where: { ...where, boxes: null },
+        data: { unitsPerBox: null },
+      });
+      let back = 0;
+      for (const pieces of parts) back += (await w.takeBack({ boxes: 0, pieces })).credit;
+      expect(back).toBeCloseTo(Number((await w.invoice()).total), 2);
+    },
+  );
+
   describe("4 packs of 24 on two invoices, all back, then one more", () => {
     const pcs = (pieces: number) => ({ boxes: 0, pieces });
     type State = "VOID" | "WRITTEN_OFF" | null;

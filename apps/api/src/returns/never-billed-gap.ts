@@ -34,6 +34,7 @@ import {
   noLiveLineProducts,
   packCleared,
   packEmptied,
+  packGone,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
 import {
@@ -306,6 +307,7 @@ export async function readNeverBilledGap(
         boxes: it.boxes,
         qty: Number(it.qty),
         piecesQty: Number(it.qty) * piecesPerQtyOf(it),
+        units: it.boxes == null ? Number(it.qty) : it.boxes + Number(it.pieces ?? 0),
       }));
     const billedBack = mine.reduce(
       (n, c) =>
@@ -321,7 +323,9 @@ export async function readNeverBilledGap(
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
     const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
     gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
-    if (emptied(id)) past(id, booked - rows.reduce((n, r) => n + r.qty, 0));
+    // singles beside a line of boxes too
+    if (packGone(packBases, id) && live.some((it) => it.productId === id))
+      past(id, booked - rows.reduce((n, r) => n + r.units, 0));
   }
   return gap;
 }
