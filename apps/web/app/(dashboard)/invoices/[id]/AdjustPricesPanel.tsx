@@ -14,6 +14,7 @@ import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
+import { usePlanFlag } from "@/lib/api/plan-flags";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
@@ -151,9 +152,19 @@ export function AdjustPricesPanel({
   // W-3138: one price for a family. Unread customer prices: who is special is unknown, so no offer.
   const priceEditAllowed = usePriceEditAllowed();
   const customerQuery = useCustomer(invoice.customerId);
-  const customerPricesQuery = useCustomerPrices(invoice.customerId);
+  // without price tiers in the plan the read is refused with a plan message: no read, no own prices
+  const tiers = usePlanFlag("flag.pricing_tiers");
+  const pricesRead = useCustomerPrices(
+    tiers.enabled && (tiers.resolved || tiers.failed) ? invoice.customerId : undefined,
+  );
+  const customerPricesQuery = tiers.enabled ? pricesRead : { data: [] };
   const priceLayer = useCustomerPriceLayer(invoice.customerId);
-  const gate = customerPricingGate({ customerQuery, customerPricesQuery, priceLayer });
+  const gate = customerPricingGate({
+    customerQuery,
+    customerPricesQuery,
+    priceLayer,
+    productIds: items.map((i) => i.productId),
+  });
   const fam = useFamilyPriceOffer<string>({
     lines: items.map((item) => {
       const raw = prices[item.id] ?? "";
@@ -175,7 +186,7 @@ export function AdjustPricesPanel({
         item: raw,
       });
     }),
-    hold: !priceEditAllowed || gate.blockPick,
+    hold: !priceEditAllowed || gate.blockPick || gate.blockSave,
     customerId: invoice.customerId,
     write: {
       typed: () => {}, // the box keeps its raw text, written beside the call

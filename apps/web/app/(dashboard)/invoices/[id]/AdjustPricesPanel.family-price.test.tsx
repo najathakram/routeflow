@@ -7,10 +7,13 @@ import { AdjustPricesPanel } from "./AdjustPricesPanel";
 /** W-3138: the same one question on Adjust prices; what Apply sends is exactly the changed lines. */
 
 let mockPrices: Record<string, unknown>;
+let mockAsked: (string | undefined)[] = [];
 jest.mock("@/lib/api/customers", () => ({
   useCustomer: () => ({ data: { id: "c1" }, isLoading: false }),
-  useCustomerPrices: () => mockPrices,
+  useCustomerPrices: (id?: string) => (mockAsked.push(id), mockPrices),
 }));
+let mockTiers = { enabled: true, resolved: true, failed: false };
+jest.mock("@/lib/api/plan-flags", () => ({ usePlanFlag: () => mockTiers }));
 let mockRight = true;
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -54,6 +57,8 @@ beforeEach(() => {
   jest.mocked(apiClient.post).mockClear();
   mockPrices = { data: [], isLoading: false };
   mockRight = true;
+  mockAsked = [];
+  mockTiers = { enabled: true, resolved: true, failed: false };
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -169,4 +174,28 @@ it("Escape on the offer's sentence still closes the panel", async () => {
   await tap(user, "Make it $12.00 too");
   await user.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalled();
+});
+
+it("Undo with nothing left to ask keeps the cursor on a sentence, so Escape still closes", async () => {
+  const onClose = jest.fn();
+  const invoice: any = { id: "inv-1", customerId: "c1", items: [line("Lime"), line("Mango")] };
+  const user = userEvent.setup();
+  renderWithProviders(<AdjustPricesPanel invoice={invoice} onClose={onClose} />);
+  await type(user, 0, "12");
+  await tap(user, "Make it $12.00 too");
+  await type(user, 0, "13");
+  await tap(user, /^Undo/);
+  expect(values()).toEqual(["13", "13.00"]);
+  expect(screen.getByText("The earlier prices are back.")).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("a plan without price tiers: the customer's prices are never asked for, the question still shows", async () => {
+  mockTiers = { enabled: false, resolved: true, failed: false };
+  mockPrices = { data: undefined, isPending: true };
+  const user = open([line("Lime"), line("Mango")]);
+  await type(user, 0, "12");
+  expect(offer()).toHaveTextContent("Make it $12.00 too");
+  expect(mockAsked.filter(Boolean)).toEqual([]);
 });

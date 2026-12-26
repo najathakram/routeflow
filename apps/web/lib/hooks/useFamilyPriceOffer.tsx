@@ -140,12 +140,15 @@ export function useFamilyPriceOffer<T>({
   const [editing, setEditing] = React.useState(false);
   const [done, setDone] = React.useState<Done<T> | null>(null);
   const [changed, setChanged] = React.useState(false);
+  /** The line of an Undo with nothing left to ask: its sentence stays, for the cursor is on it. */
+  const [undone, setUndone] = React.useState<string>();
   // Keys the offer (seq + 1) and its Undo (seq), so a tap and an Undo keep the element with the cursor.
   const [seq, setSeq] = React.useState(0);
 
   const forget = () => {
     setEditing(false);
     setChanged(false);
+    setUndone(undefined);
   };
 
   const sizeOf = (key?: string) => {
@@ -252,6 +255,7 @@ export function useFamilyPriceOffer<T>({
     offButton(e);
     write.restore(new Map([...back].map(([key, was]) => [key, was.item])));
     if (!offer) setAnchor(done.anchor); // a newer offer stands
+    setUndone(doneAt || undefined);
     setSeq(seq - 1);
     setDone(null);
   }
@@ -271,7 +275,11 @@ export function useFamilyPriceOffer<T>({
     const note = keptNote(key);
     if (note) return <FamilyPriceOffer text={note} />;
     const undoHere = done && key === doneAt && back.size > 0 && undoAt(done);
-    const offerHere = anchor?.key === key && offer && offerAt(anchor, offer);
+    const offerHere =
+      anchor?.key === key && offer
+        ? offerAt(anchor, offer)
+        : undone === key &&
+          !offer && <FamilyPriceOffer key={seq + 1} text="The earlier prices are back." />;
     // The new offer first, the Undo under it.
     return (
       <>
