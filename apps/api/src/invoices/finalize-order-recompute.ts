@@ -324,11 +324,15 @@ export async function finalizeOrderRecompute(params: {
     total?: unknown;
     shippingFee?: unknown;
     discountAmount?: unknown;
+    status?: string;
   } & DiscountModeDoc;
   deliveredBasis: DeliveredBasis;
   /** Order lines no invoice line resolved to (the caller's existing-line loop already removed
    *  every line it matched). */
-  unbilled: Map<string, { id: string; status?: string; invoicedQty?: unknown }>;
+  unbilled: Map<
+    string,
+    { id: string; status?: string; invoicedQty?: unknown; deliveredQty?: unknown }
+  >;
   subtotal: number;
   categoryTaxSum: number;
   invoices: any[];
@@ -347,9 +351,16 @@ export async function finalizeOrderRecompute(params: {
     const deliveredForLine = deliveredBasis.byLineId.get(orphan.id);
     const refused = deliveredForLine !== undefined && deliveredForLine <= QTY_EPSILON;
     if (!wasBilled && !alreadyCancelled && !refused) continue;
+    // W-2170: a stamped pickup line nobody counted stays live at 0, so staff are still asked where the goods are.
+    const staysLive =
+      wasBilled &&
+      !alreadyCancelled &&
+      deliveredForLine === undefined &&
+      order.status === "DELIVERED" &&
+      Number(orphan.deliveredQty ?? 0) > QTY_EPSILON;
     // SA-235: a line that already holds exactly these values is not written (no updatedAt churn).
     const cancelled: Array<[string, unknown]> = [
-      ["status", "CANCELLED"],
+      ["status", staysLive ? orphan.status : "CANCELLED"],
       ["qty", 0],
       ["subtotal", 0],
       ["boxes", null],
@@ -359,7 +370,14 @@ export async function finalizeOrderRecompute(params: {
     if (holdsValues(orphan, cancelled)) continue;
     await db.orderItem.update({
       where: { id: orphan.id },
-      data: { status: "CANCELLED", qty: 0, subtotal: 0, boxes: null, pieces: null, invoicedQty: 0 },
+      data: {
+        ...(staysLive ? {} : { status: "CANCELLED" }),
+        qty: 0,
+        subtotal: 0,
+        boxes: null,
+        pieces: null,
+        invoicedQty: 0,
+      },
     });
     if (params.touched && !alreadyCancelled) params.touched.lines = true; // stale numbers on a cancelled line are not a sale change
   }

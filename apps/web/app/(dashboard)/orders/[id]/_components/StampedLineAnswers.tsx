@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button, Textarea } from "@routeflow/ui/web";
 import type { LineEditModeFields } from "@routeflow/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useUpdateOrderItems } from "@/lib/api/orders";
 import { formatQty } from "@/lib/format";
 import { orderLineName } from "@/lib/product-display";
@@ -13,11 +14,19 @@ import type { FlagLine } from "./OrderStaffFlags";
  * basis NONE). Staff say what happened to the pieces above the quantity, once, with a note: "Customer has them" writes one
  * office delivery row; "Never left, put back in stock" lowers the delivered figure and restocks. No money moves. Each answer
  * keeps its Undo on screen until the page is left. The server judges everything (L-072); this only asks and sends.
+ * W-2170: on a line at quantity 0 the server takes no answer back after "Never left", so that tap asks first and offers no Undo.
  */
 type StampedLine = FlagLine & Partial<LineEditModeFields>;
 
 const EPS = 0.0005;
-type Answered = { id: string; name: string; kind: "HAS" | "BACK"; extra: number; figure: number };
+type Answered = {
+  id: string;
+  name: string;
+  kind: "HAS" | "BACK";
+  extra: number;
+  figure: number;
+  final: boolean;
+};
 
 export function stampedLinesOf(lines?: ReadonlyArray<StampedLine> | null) {
   return (lines ?? [])
@@ -98,9 +107,11 @@ function Panel({
 
   const send = (item: Record<string, unknown>, done: () => void) =>
     update.mutateAsync({ id: orderId, items: [item] }).then(done, () => undefined);
-  const answer = (l: (typeof open)[number], kind: Answered["kind"]) => {
+  const [confirmZero, setConfirmZero] = React.useState<(typeof open)[number] | null>(null);
+  const answer = (l: (typeof open)[number], kind: Answered["kind"], sure = false) => {
     const note = (notes[l.id] ?? "").trim();
     if (!note) return;
+    if (kind === "BACK" && l.qty === 0 && !sure) return setConfirmZero(l);
     const item =
       kind === "HAS"
         ? { id: l.id, customerHas: true, deliveredReason: note }
@@ -108,7 +119,14 @@ function Panel({
     void send(item, () =>
       setAnswered((a) => [
         ...a,
-        { id: l.id, name: l.name, kind, extra: l.figure - l.qty, figure: l.figure },
+        {
+          id: l.id,
+          name: l.name,
+          kind,
+          extra: l.figure - l.qty,
+          figure: l.figure,
+          final: kind === "BACK" && l.qty === 0,
+        },
       ]),
     );
   };
@@ -178,24 +196,39 @@ function Panel({
               ? `Saved: the customer has ${formatQty(a.extra)} ${a.name}.`
               : `Saved: ${formatQty(a.extra)} ${a.name} put back in stock.`}
           </span>
-          <Textarea
-            aria-label={`Why undo, for ${a.name}`}
-            placeholder="Note (required)"
-            maxLength={200}
-            rows={2}
-            value={notes[`undo-${a.id}`] ?? ""}
-            onChange={(e) => setNotes((n) => ({ ...n, [`undo-${a.id}`]: e.target.value }))}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={update.isPending || !undoNote(a)}
-            onClick={() => undo(a)}
-          >
-            Undo
-          </Button>
+          {!a.final && (
+            <>
+              <Textarea
+                aria-label={`Why undo, for ${a.name}`}
+                placeholder="Note (required)"
+                maxLength={200}
+                rows={2}
+                value={notes[`undo-${a.id}`] ?? ""}
+                onChange={(e) => setNotes((n) => ({ ...n, [`undo-${a.id}`]: e.target.value }))}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={update.isPending || !undoNote(a)}
+                onClick={() => undo(a)}
+              >
+                Undo
+              </Button>
+            </>
+          )}
         </div>
       ))}
+      <ConfirmDialog
+        open={confirmZero != null}
+        onClose={() => setConfirmZero(null)}
+        onConfirm={() => {
+          if (confirmZero) answer(confirmZero, "BACK", true);
+          setConfirmZero(null);
+        }}
+        title={`Put all ${formatQty(confirmZero?.figure ?? 0)} back in stock? You can't undo this here.`}
+        description=""
+        confirmLabel="Put back"
+      />
     </>
   );
 }

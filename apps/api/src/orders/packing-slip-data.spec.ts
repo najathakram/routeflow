@@ -92,6 +92,12 @@ describe("buildPackingSlipPages", () => {
     expect(p.lines.map((l) => l.name)).toEqual(["Widget", "Cased"]);
     expect(p.lines[1].qtyText).toMatch(/3\s*Case/i);
   });
+  it("W-2170: a live line at quantity 0 does not print", () => {
+    const o = order();
+    o.items.push({ ...o.items[0], id: "i4", name: "Taken off", qty: 0, boxes: 0 });
+    const [p] = buildPackingSlipPages([o], seller);
+    expect(p.lines.map((l) => l.name)).toEqual(["Widget", "Cased"]);
+  });
   it("carries carrier, tracking and the ship-to block", () => {
     const [p] = buildPackingSlipPages([order()], seller);
     expect(p.carrier).toBe("UPS");

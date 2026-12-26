@@ -115,3 +115,46 @@ describe("StampedLineAnswers", () => {
     );
   });
 });
+
+describe("W-2170: a line at quantity 0", () => {
+  beforeEach(() => {
+    mutateAsync.mockReset().mockResolvedValue({});
+  });
+  const BACK = "Never left, put back in stock";
+  const tap = (over: Record<string, unknown>) => {
+    render(<StampedLineAnswers orderId="o1" lines={[stamped(over)]} />);
+    fireEvent.change(screen.getByLabelText("Why, for Cola"), { target: { value: "Shelf" } });
+    fireEvent.click(screen.getByRole("button", { name: BACK }));
+  };
+  const zero = { qty: 0, deliveredQty: 40 };
+
+  it("asks first, and Cancel sends nothing", () => {
+    tap(zero);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Put all 40 back in stock? You can't undo this here.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: BACK })).toBeEnabled();
+  });
+
+  it("Put back sends once and leaves no button to send again or undo", async () => {
+    tap(zero);
+    fireEvent.click(screen.getByRole("button", { name: "Put back" }));
+    expect(await screen.findByTestId("stamped-line-answered")).toHaveTextContent(
+      "40 Cola put back",
+    );
+    expect(mutateAsync.mock.calls).toEqual([
+      [{ id: "o1", items: [{ id: "L1", deliveredTo: 0, deliveredReason: "Shelf" }] }],
+    ]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("any other quantity is not asked and keeps its Undo", async () => {
+    tap({ qty: 6, deliveredQty: 40 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeInTheDocument();
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+});

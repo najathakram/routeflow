@@ -238,7 +238,7 @@ export function packLinesFor(
   }
   const o = doc.order;
   return o.items
-    .filter((i) => i.status !== "CANCELLED")
+    .filter((i) => i.status !== "CANCELLED" && num(i.qty) !== 0) // W-2170: 0 = nothing to pack
     .map((i) => ({
       name: lineDisplayName(i) ?? "Item",
       sku: i.product?.unitSku ?? i.product?.sku ?? null,

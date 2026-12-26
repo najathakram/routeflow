@@ -232,6 +232,10 @@ export interface CustomerOrderOptions {
   backorderVisibility?: BackorderVisibility;
 }
 
+/** W-2170: a live line at 0 is a staff question (where did the goods go?); the customer's line was taken off. */
+const asCustomerSees = (line: Row): Row =>
+  line.status !== "CANCELLED" && Number(line.qty) === 0 ? { ...line, status: "CANCELLED" } : line;
+
 function customerOrderItem(line: Row, opts: CustomerOrderOptions = {}): Row {
   const out = pick(line, CUSTOMER_ORDER_ITEM_FIELDS);
   const backordered = derivedBackordered(opts.backorderVisibility ?? "hide", line);
@@ -374,7 +378,7 @@ export function pickCustomerOrderFields<T>(order: T, opts: CustomerOrderOptions 
     out.customer = shape(order.customer, (c) => pick(c, ["id", "businessName"]));
   }
   if ("lineItems" in order) {
-    out.lineItems = shape(order.lineItems, (line) => customerOrderItem(line, opts));
+    out.lineItems = shape(order.lineItems, (line) => customerOrderItem(asCustomerSees(line), opts));
   }
   if ("changeRequests" in order) {
     out.changeRequests = shape(order.changeRequests, (c) =>

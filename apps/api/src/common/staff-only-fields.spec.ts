@@ -75,6 +75,23 @@ describe("pickCustomerOrderFields", () => {
     expect(out.lineItems[0].product).toEqual({ id: "p-1", name: "Widget", unit: "ea" });
   });
 
+  it("W-2170: a live line at quantity 0 reads as cancelled to the customer", () => {
+    const line = (id: string, qty: number, status: string) => ({ id, qty, status });
+    const out = pickCustomerOrderFields({
+      ...leakyOrder(),
+      lineItems: [
+        line("zero", 0, "DELIVERED"),
+        line("gone", 0, "CANCELLED"),
+        line("live", 2, "DELIVERED"),
+      ],
+    }) as Row;
+    expect(out.lineItems.map((l: Row) => l.status)).toEqual([
+      "CANCELLED",
+      "CANCELLED",
+      "DELIVERED",
+    ]);
+  });
+
   it("R-token: keeps updatedAt, the token a buyer's line reorder sends back (W-1187 PR-2c)", () => {
     const out = pickCustomerOrderFields({
       ...leakyOrder(),
