@@ -560,12 +560,12 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-/** B890: a line field with its own label below sm (the column header row is sm+ only). The input
- *  carries the same name as its aria-label, so it is named at every width. */
 /** W-3149: a boxed product sold by the piece: its price is still per box, so both fields say so (as New sale). */
 const byPiece = (it: LineItemState) =>
   it.sellBy === "unit" && Number(it.unitsPerBox) > 1 && !it.unitLabel;
 
+/** B890: a line field with its own label below sm (the column header row is sm+ only). The input
+ *  carries the same name as its aria-label, so it is named at every width. */
 function MobileField({
   label,
   children,
@@ -1914,7 +1914,9 @@ export default function EditInvoicePage() {
                         >
                           <MoneyInput
                             aria-label="Unit price"
-                            aria-describedby={byPiece(item) ? `${item.key}-each` : undefined}
+                            aria-describedby={
+                              byPiece(item) && item.unitPrice > 0 ? `${item.key}-each` : undefined
+                            }
                             disabled={orderLines && isNsfLine(item)}
                             min={0}
                             value={item.unitPrice}

@@ -93,7 +93,11 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: (ids: string[]) => ({
-    data: ids.includes("p-mint") ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3 }] : [],
+    data: ids.includes("p-mint")
+      ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3 }]
+      : ids.includes("p-box")
+        ? [{ id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 }]
+        : [],
   }),
   useProducts: () => ({
     data: {
@@ -556,6 +560,20 @@ describe("W-3151 the unit of a stored line", () => {
         ? "Sold by: Case. Loading other units\u2026"
         : "Sold by: Case. Other units couldn\u2019t be loaded.",
     );
+  });
+
+  it("a stored line changed to Piece shows the captions; an empty price names none", async () => {
+    mockInvoice = invoice({
+      items: [{ ...mint, productId: "p-box", description: "Cola box", unitPrice: 30 }],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByRole("combobox", { name: /sell cola box by/i }), "Piece");
+    const price = screen.getByLabelText("Unit price");
+    expect(screen.getByLabelText("Qty")).toHaveAccessibleDescription("pcs");
+    expect(price).toHaveAccessibleDescription("$2.00/pc");
+    await user.clear(price);
+    expect(price).not.toHaveAttribute("aria-describedby");
   });
 
   it("R-4758 1: rows rewritten by a save never crash the page", async () => {
