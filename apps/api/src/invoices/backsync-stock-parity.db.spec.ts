@@ -50,6 +50,7 @@ import { NumberingService } from "../import/numbering.service";
 import { ReturnsService } from "../returns/returns.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { recordPackChange } from "../products/pack-history";
 import { orderStockReference, settleStockForEdit } from "../orders/order-stock";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
@@ -611,5 +612,50 @@ describeDb("B1530: an invoice back-sync settles the order's stock, real Postgres
     // Before the fix: 400 "Return qty exceeds what is left on this line: 0." and on-hand stayed at 90.
     await receivedReturn(s, 10);
     expect(await stockOf(s.order.id, s.pA.id)).toMatchObject({ onHand: 100 });
+  });
+
+  describe("W-3008: the product's pack changed after the sale", () => {
+    /** 10 sold at pack `from`; the pack is now `to`; the draft invoice's line holds `billed`. */
+    async function packMoved(from: number | null, to: number | null, billed: number) {
+      const s = await seedDeliveredWithDraft("pack");
+      await prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: from } });
+      await tenantCtx.run(s.tenantId, () =>
+        prisma.$transaction(async (tx) => {
+          await recordPackChange(tx, { tenantId: s.tenantId, productId: s.pA.id, to });
+          await tx.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: to } });
+        }),
+      );
+      await prisma.invoiceItem.update({ where: { id: s.item.id }, data: { unitsPerBox: billed } });
+      return s;
+    }
+    const byEdit = (s: Seeded, qty = 10) =>
+      edit(s, [{ id: s.item.id, productId: s.pA.id, description: "A", qty, unitPrice: 6 }]);
+    const byBulkPrice = (s: Seeded) =>
+      tenantCtx.run(s.tenantId, () =>
+        invoicesService.applyPriceAdjustment(s.invoice.id, {
+          items: [{ itemId: s.item.id, newUnitPrice: 6 }],
+          scope: "SINGLE",
+        }),
+      );
+    const onHand = async (s: Seeded) => (await stockOf(s.order.id, s.pA.id)).onHand;
+
+    it.each([
+      ["packs of 24, now singles, the invoice edit [-140]", 24, null, byEdit],
+      ["packs of 24, now singles, the bulk price [-140]", 24, null, byBulkPrice],
+      ["singles, now a pack of 24, the invoice edit", null, 24, byEdit],
+      ["singles, now a pack of 24, the bulk price", null, 24, byBulkPrice],
+    ])("only a price change moves no stock: %s", async (_name, from, to, change) => {
+      const s = await packMoved(from, to, 24);
+      await change(s);
+      const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } });
+      expect([Number(line.unitPrice), Number(line.subtotal)]).toEqual([6, 60]);
+      expect(await onHand(s)).toBe(90);
+    });
+
+    it("singles, now a pack of 24: a raise of 2 on the invoice takes 2 [42]", async () => {
+      const s = await packMoved(null, 24, 24);
+      await byEdit(s, 12);
+      expect(await onHand(s)).toBe(88);
+    });
   });
 });

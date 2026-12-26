@@ -1,7 +1,10 @@
 import { linePromoUnits, type PromotionRule } from "@routeflow/pricing";
+import { markOwnPack } from "../products/pack-history";
 import {
+  lineSizeOf,
   reallocateFreeUnits,
-  type FreeUnitBaseline,
+  soldInTwoSizes,
+  type FreeUnitChange,
   type FreeUnitLine,
 } from "./product-free-units";
 
@@ -16,8 +19,8 @@ import {
  *  - The licence is the PRE-edit state (`held`: the lines read under the order's row lock): a per-line
  *    rescale may already have zeroed the line that held the units, and a product that was split is settled
  *    even when the edit left one line.
- *  - `promos` empty is a strict no-op with no query. `canEarnNew` is false: an edit never gives a product a
- *    promo it had not earned.
+ *  - `promos` empty is a strict no-op with no query. `canEarnNew` only for a second size: an edit never gives a
+ *    product a promo it had not earned.
  */
 export async function settleSplitFreeUnits(
   tx: any,
@@ -29,7 +32,7 @@ export async function settleSplitFreeUnits(
   if (promos.length === 0) return;
   const pre = held;
   const preLive = pre.filter((l) => l.productId && l.status !== "CANCELLED");
-  if (preLive.length < 2) return; // nothing can have been split
+  if (preLive.length < 2 && !preLive.some((l) => Number(l.promoFreeUnits ?? 0) > 0)) return;
   const lines: any[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, productId: { not: null } },
     orderBy: [{ createdAt: "asc" }, { position: "asc" }, { id: "asc" }],
@@ -47,57 +50,65 @@ export async function settleSplitFreeUnits(
   }
   for (const l of lines) if (!preIds.has(l.id)) touched.add(l.productId);
   const preProducts = new Set(preLive.map((l) => l.productId as string));
-  const settle = [...touched].filter((id) => preProducts.has(id));
-  if (settle.length === 0) return;
+  const shared = [...touched].filter((id) => preProducts.has(id));
+  if (shared.length === 0) return;
 
   const products: any[] = await tx.product.findMany({
-    where: { id: { in: settle } },
+    where: { id: { in: shared } },
     select: { id: true, category: true, unitsPerBox: true },
   });
   const byProduct = new Map(products.map((p) => [p.id as string, p]));
-  const upbOf = (l: any) => Number(l.unitsPerBox ?? byProduct.get(l.productId)?.unitsPerBox ?? 0);
+  const livePacks = new Map<string, any>(products.map((p) => [p.id, p.unitsPerBox]));
+  // Copies: the caller goes on with its own rows.
+  const sized = (ls: readonly any[]): any[] =>
+    ls.filter((l) => shared.includes(l.productId)).map((l) => ({ ...l, pack: l.unitsPerBox }));
+  const before = sized(preLive);
+  const after = sized(lines);
+  await markOwnPack(tx, [...before, ...after], livePacks);
+  const freeOf = (ls: any[]) => ls.reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0);
 
-  const baseline = new Map<string, FreeUnitBaseline>();
-  for (const id of settle) {
-    const own = preLive.filter((l) => l.productId === id);
-    // Units a line CREATED by this edit was just priced with count too (an at-door ADD_ITEM mints its own).
-    const minted = lines
-      .filter((l) => l.productId === id && !preIds.has(l.id))
-      .reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0);
-    baseline.set(id, {
-      free: own.reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0) + minted,
-      units: own.reduce(
+  const changes: FreeUnitChange[] = [];
+  for (const id of shared) {
+    const live = livePacks.get(id);
+    const unitsOf = (ls: any[]) =>
+      ls.reduce(
         (n, l) =>
-          n + linePromoUnits({ qty: Number(l.qty), boxes: l.boxes, pieces: l.pieces }, upbOf(l)),
+          n +
+          linePromoUnits(
+            { qty: Number(l.qty), boxes: l.boxes, pieces: l.pieces },
+            Number(l.unitsPerBox ?? live ?? 0),
+          ),
         0,
-      ),
-      lines: own.length,
-    });
+      );
+    const own = before.filter((l) => l.productId === id);
+    const now = after.filter((l) => l.productId === id);
+    // W-3008: each size this edit touched is measured by itself. The product's own free goods are the licence, as when it is
+    // one line, so a new size earns the same added in steps or at once.
+    const two = soldInTwoSizes([...own, ...now], live);
+    if (!two && preLive.length < 2) continue; // nothing can have been split
+    for (const size of new Set([...own, ...now].map((l) => (two ? lineSizeOf(l, live) : 0)))) {
+      const [was, is] = [own, now].map((ls) =>
+        ls.filter((l) => !two || lineSizeOf(l, live) === size),
+      );
+      if (two && was.map(sig).sort().join() === is.map(sig).sort().join()) continue;
+      // Units a line CREATED by this edit was just priced with count too (an at-door ADD_ITEM mints its own).
+      const minted = freeOf(is.filter((l) => !preIds.has(l.id)));
+      const baseline = {
+        free: freeOf(was) + minted,
+        units: unitsOf(was),
+        lines: two ? 2 : was.length,
+      };
+      changes.push(
+        ...reallocateFreeUnits(is.map(freeUnitLineOf), {
+          promos,
+          canEarnNew: two && freeOf(own) > 0,
+          categoryFor: () => byProduct.get(id)?.category ?? null,
+          liveUnitsPerBoxFor: () => Number(live ?? 0),
+          baseline: new Map([[id, baseline]]),
+        }),
+      );
+    }
   }
-
-  const input: FreeUnitLine[] = lines
-    .filter((l) => settle.includes(l.productId))
-    .map((l) => ({
-      key: l.id,
-      productId: l.productId,
-      qty: Number(l.qty),
-      boxes: l.boxes,
-      pieces: l.pieces,
-      pack: Number(l.unitsPerBox ?? 0),
-      unitPrice: Number(l.unitPrice),
-      free: Number(l.promoFreeUnits ?? 0),
-      priceType: l.priceType,
-      originalPrice: l.originalPrice != null ? Number(l.originalPrice) : null,
-      overriddenBy: l.overriddenBy,
-      unitLabel: l.unitLabel ?? null,
-    }));
-  const changes = reallocateFreeUnits(input, {
-    promos,
-    canEarnNew: false,
-    categoryFor: (id) => byProduct.get(id)?.category ?? null,
-    liveUnitsPerBoxFor: (id) => Number(byProduct.get(id)?.unitsPerBox ?? 0),
-    baseline,
-  });
   for (const c of changes) {
     await tx.orderItem.update({
       where: { id: c.key },
@@ -105,3 +116,18 @@ export async function settleSplitFreeUnits(
     });
   }
 }
+
+const freeUnitLineOf = (l: any): FreeUnitLine => ({
+  key: l.id,
+  productId: l.productId,
+  qty: Number(l.qty),
+  boxes: l.boxes,
+  pieces: l.pieces,
+  pack: Number(l.unitsPerBox ?? 0),
+  unitPrice: Number(l.unitPrice),
+  free: Number(l.promoFreeUnits ?? 0),
+  priceType: l.priceType,
+  originalPrice: l.originalPrice != null ? Number(l.originalPrice) : null,
+  overriddenBy: l.overriddenBy,
+  unitLabel: l.unitLabel ?? null,
+});

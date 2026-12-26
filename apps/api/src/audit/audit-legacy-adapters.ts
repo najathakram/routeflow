@@ -271,6 +271,15 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
       after: snap(m, { packSize: "to", stock: "stockAfter", cost: "costAfter" }),
     }),
   },
+  "product.pack_changed": {
+    entityType: "Product",
+    area: "STOCK",
+    label: "Pack size changed",
+    map: (m) => ({
+      before: snap(m, { packSize: "from" }),
+      after: snap(m, { packSize: "to" }),
+    }),
+  },
   "tracked-category.created": {
     entityType: "TrackedCategory",
     area: "SETTINGS",

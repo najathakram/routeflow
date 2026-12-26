@@ -703,6 +703,25 @@ describe("RegulatedLedgerService", () => {
       });
     });
 
+    it("W-3008: a count that names an order line reverses that line's own sale, not the oldest", async () => {
+      arrange({
+        sales: [
+          saleRow({ orderItemId: "old", invoiceItemId: "ii-1" }),
+          saleRow({ orderItemId: "new", invoiceItemId: "ii-2", netSales: 90, categoryTax: 9 }),
+        ],
+        items: ["ii-1", "ii-2"].map((id) => ({ id, productId: "p1" })),
+      });
+      await service.reverseReturnEntries({
+        returnId: "ret-1",
+        orderId: "ord-1",
+        returnedByProduct: new Map([["p1|new", 1]]),
+        returnedUnit: "LINE_UNIT",
+        db: prisma,
+      });
+      expect(written()).toHaveLength(1);
+      expect(written()[0]).toMatchObject({ invoiceItemId: "ii-2", qty: -1, netSales: -30 });
+    });
+
     // B662 (Opus R2): a price correction restates the held money on the SALE (a SALE-typed row with
     // correctsEntryId). A partial return pro-rates the sale's CURRENT held net/tax: the base row alone
     // under-reversed (a $240 sale corrected to $300, 12 of 72 pieces back booked -$40, not -$50), leaving

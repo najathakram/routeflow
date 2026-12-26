@@ -138,7 +138,7 @@ describe("ReturnsService.create → cumulative over-return / double-refund race 
         kind: "STANDARD",
         status: { notIn: ["REJECTED", "CANCELLED"] },
       },
-      include: { items: { select: { productId: true, qty: true } } },
+      include: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
     });
     expect(txReturn.create).toHaveBeenCalled();
   });

@@ -7,6 +7,7 @@ import { effectiveCostingMethod } from "../inventory/costing-method-policy";
 import { roundMoney } from "@routeflow/pricing";
 import { assertSafeProductCategory } from "../common/text-cell-guards";
 import { isFormulaLedText } from "../common/safe-text-cell";
+import { recordPackChange } from "../products/pack-history";
 import { assertPackKeepsLevelsValid } from "../products/unit-pack-rules";
 import { lockProductPack } from "../units/tenant-units-lock";
 import { lockBarcodeCodes, syncProductBarcodesFromLegacy } from "../products/product-catalog-sync";
@@ -181,6 +182,8 @@ export class VariantResolutionService {
       if (dto.category !== undefined)
         assertSafeProductCategory(dto.category, product.category ?? null);
       await lockBarcodeCodes(tx, tenantId, [product.barcode]);
+      if (dto.unitsPerBox !== undefined)
+        await recordPackChange(tx, { tenantId, productId: id, to: dto.unitsPerBox });
       const row = await tx.product.update({
         where: { id },
         data: {

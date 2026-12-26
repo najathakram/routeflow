@@ -1,0 +1,185 @@
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { lockProductsForStock } from "../common/product-locks";
+import type { StockLineUnits } from "@routeflow/pricing";
+
+/**
+ * W-3008: the size a PLAIN order line was sold in, read from its product's pack history.
+ *
+ * A plain line (no split, no snapshot, no unit) stores only a quantity, and its size used to be read off TODAY's pack: 4
+ * singles came back as 96 pieces once the product became a pack of 24. Every pack change of an existing product now leaves
+ * one audit row, `product.pack_introduced` (pack-intro-apply.ts) or `product.pack_changed` (here), written in the change's
+ * own transaction under the product lock. A line's size is today's pack, unless the pack changed after the line was
+ * written: then it is the pack from BEFORE the first change after it, times every later "these were boxes" answer (that
+ * answer counts the goods the line holds in new, smaller pieces). `pack-history-writers.census.spec.ts` pins every writer.
+ */
+const PACK_ACTIONS = [
+  AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+  AUDIT_ACTIONS.PRODUCT_PACK_CHANGED,
+] as string[];
+
+/** A blank, 0 or 1 pack all mean "sold singly". */
+export const packSizeOf = (pack: unknown): number => Math.max(Number(pack ?? 1) || 1, 1);
+
+/** A line with nothing of its own to size it by: only the product's pack can. */
+export const isPlainLine = (li: StockLineUnits): boolean =>
+  li.unitsPerBox == null &&
+  li.boxes == null &&
+  li.pieces == null &&
+  !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+
+export interface PackChange {
+  at: Date;
+  /** The newest line of the product when the pack changed; null on a row from before W-3008 (its own date decides). */
+  linesUntil: Date | null;
+  from: number;
+  to: number;
+  /** What the answer multiplies the goods already sold by: the new pack when they "were boxes", else 1. */
+  factor: number;
+}
+
+/**
+ * When a pack row is written, by the clock of the LINES and not of this server: two servers' clocks differ by some
+ * milliseconds, so a sale just before the change could carry a later date than the change itself. Read under the product
+ * lock, which a line insert also needs, so every line of the old pack is here. No tenant filter on purpose: an old line's
+ * tenant may be null, and the caller locked this product by tenant. The row's own date never goes before the last pack row.
+ */
+export async function packRowClock(
+  tx: any,
+  productId: string,
+): Promise<{ createdAt: Date; linesUntil: string }> {
+  const [newest]: { at: Date | null }[] =
+    await tx.$queryRaw`SELECT max("createdAt") AS at FROM "OrderItem" WHERE "productId" = ${productId}`;
+  const last = await tx.auditLog.findFirst({
+    where: { entityType: "Product", entityId: productId, action: { in: PACK_ACTIONS } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  return {
+    createdAt: new Date(Math.max(Date.now(), last ? last.createdAt.getTime() + 1 : 0)),
+    linesUntil: (newest?.at ?? new Date(0)).toISOString(),
+  };
+}
+
+/**
+ * Call BEFORE the write, in its transaction, at every door that changes an existing product's pack and does not go through
+ * `applyPackIntroduction`. Takes the product's stock lock, reads the pack it replaces, and writes one row when it moves.
+ */
+export async function recordPackChange(
+  tx: any,
+  input: { tenantId: string; productId: string; to: unknown; actorId?: string | null },
+): Promise<void> {
+  const { tenantId, productId } = input;
+  // FOR UPDATE: a sale still being saved must be in `linesUntil` (W-2949 lets its line past the weaker lock)
+  await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
+  const stored = await tx.product.findUnique({
+    where: { id: productId },
+    select: { unitsPerBox: true },
+  });
+  const from = packSizeOf(stored?.unitsPerBox);
+  const to = packSizeOf(input.to);
+  if (!stored || from === to) return;
+  const { createdAt, linesUntil } = await packRowClock(tx, productId);
+  await tx.auditLog.create({
+    data: {
+      tenantId,
+      userId: input.actorId ?? null,
+      action: AUDIT_ACTIONS.PRODUCT_PACK_CHANGED,
+      entityType: "Product",
+      entityId: productId,
+      meta: { from, to, linesUntil },
+      createdAt,
+    },
+  });
+}
+
+/** Every pack change of these products, oldest first. One query, on `(entityType, entityId)`. */
+export async function packHistoryOf(
+  db: any,
+  productIds: readonly string[],
+): Promise<Map<string, PackChange[]>> {
+  const history = new Map<string, PackChange[]>();
+  const ids = [...new Set(productIds)];
+  if (ids.length === 0) return history;
+  const rows: {
+    entityId: string;
+    createdAt: Date;
+    meta: { from?: unknown; to?: unknown; reading?: unknown; linesUntil?: string } | null;
+  }[] = await db.auditLog.findMany({
+    where: { entityType: "Product", entityId: { in: ids }, action: { in: PACK_ACTIONS } },
+    orderBy: { createdAt: "asc" },
+    select: { entityId: true, createdAt: true, meta: true },
+  });
+  for (const r of rows) {
+    const change: PackChange = {
+      at: r.createdAt,
+      linesUntil: r.meta?.linesUntil ? new Date(r.meta.linesUntil) : null,
+      from: packSizeOf(r.meta?.from),
+      to: packSizeOf(r.meta?.to),
+      factor: r.meta?.reading === "box" ? packSizeOf(r.meta?.to) : 1,
+    };
+    history.set(r.entityId, [...(history.get(r.entityId) ?? []), change]);
+  }
+  return history;
+}
+
+/**
+ * The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size.
+ * Before W-3008 clearing a pack left no row. So a row that doesn't start where the row before it ended has an unseen change
+ * ahead of it, and can't say what the line was sold in: it is passed over for the next row.
+ */
+export function ownPackAt(
+  history: readonly PackChange[] | undefined,
+  lineAt: Date | string,
+): number | null {
+  const at = new Date(lineAt).getTime();
+  const first = (history ?? []).findIndex(
+    (c, i) =>
+      (c.linesUntil ? at <= c.linesUntil.getTime() : at < c.at.getTime()) &&
+      (i === 0 || history![i - 1].to === c.from),
+  );
+  if (first < 0) return null;
+  return history!.slice(first).reduce((size, c) => size * c.factor, history![first].from);
+}
+
+type DatedLine = StockLineUnits & { productId?: string | null; createdAt?: Date | string | null };
+
+/**
+ * The lines whose size is NOT today's pack, each with its own size. Only a plain, dated line can be one (a line not
+ * stored yet has no date: it is sold at today's pack). No plain dated line, no query.
+ * Read today's pack BEFORE this call: a change between the two reads then still finds its row, never the new pack alone.
+ */
+export async function ownPacksOf<L extends DatedLine>(
+  db: any,
+  lines: readonly L[],
+): Promise<Map<L, number>> {
+  const dated = lines.filter((li) => li.productId && li.createdAt && isPlainLine(li));
+  const history = await packHistoryOf(
+    db,
+    dated.map((li) => li.productId as string),
+  );
+  const own = new Map<L, number>();
+  for (const li of dated) {
+    const size = ownPackAt(history.get(li.productId as string), li.createdAt as Date);
+    if (size != null) own.set(li, size);
+  }
+  return own;
+}
+
+/** `lines` with each own size written where the piece conversion looks first (`unitsPerBox`). In memory only, never stored. */
+export const atOwnPack = <L extends StockLineUnits>(
+  lines: readonly L[],
+  own: ReadonlyMap<L, number>,
+): L[] => lines.map((li) => (own.has(li) ? { ...li, unitsPerBox: own.get(li) } : li));
+
+/**
+ * Puts `ownPack` on the lines whose size is not today's pack (`livePacks`, read BEFORE this call), so a step that folds a
+ * quantity into a line can tell them apart. In place: the readers pass their own freshly read rows.
+ */
+export async function markOwnPack(
+  db: any,
+  lines: readonly (DatedLine & { ownPack?: number })[],
+  livePacks: ReadonlyMap<string, unknown>,
+): Promise<void> {
+  for (const [li, size] of await ownPacksOf(db, lines))
+    if (size !== packSizeOf(livePacks.get(li.productId as string))) li.ownPack = size;
+}

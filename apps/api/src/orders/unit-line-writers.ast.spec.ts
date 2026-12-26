@@ -135,6 +135,10 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "position only: fills NULL and duplicate slots to dense 0..n-1 in the order the lines already read; never reorders",
   },
+  "orders/line-rebuild-carry.ts::captureLineCarry": {
+    kind: "FIELD_ONLY",
+    why: "date only (W-3008): a boxed or unit line a full list writes again as a plain one is dated after the last pack change",
+  },
   "orders/line-position.ts::restampKeptLines": {
     kind: "FIELD_ONLY",
     why: "position only: a buyer or driver replace re-stamps the rows it never deleted to the slot the plan gives them",
@@ -452,6 +456,7 @@ function classMethods(sf: ts.SourceFile): Map<string, ts.MethodDeclaration> {
 const FREE_WRITER_FILES = [
   "orders/order-cancel-tx.ts",
   "orders/line-position.ts",
+  "orders/line-rebuild-carry.ts",
   "orders/order-line-order.ts",
   "orders/delivered-stamp.ts",
   "orders/office-evidence-completion.ts",
@@ -561,6 +566,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
   "orders/line-position.ts::restampKeptLines": ["position"],
+  "orders/line-rebuild-carry.ts::captureLineCarry": ["createdAt"],
   "orders/order-line-order.ts::reorderOrderLines": ["position"],
   // SA-1162: GUARDED rows of a listed file declare their full measured set (a new column they write fails the build)
   "orders/order-merge-fold.ts::mergeAllPendingForCustomerImpl": [
@@ -571,6 +577,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "createdAt", // W-3008: the oldest date of the lines it folds, which sizes a plain line
     "notes",
     "orderId",
     "originalPrice",
@@ -600,6 +607,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
     "categoryPriceIncludesTax",
     "categoryTaxRate",
     "categoryTaxType",
+    "createdAt", // W-3008: the oldest date of the lines it folds, which sizes a plain line
     "notes",
     "orderId",
     "originalPrice",
@@ -1279,6 +1287,10 @@ const REVISIONS: Record<string, RevisionRow> = {
   ),
   "orders/order-edit-composition.ts::restoreCarriedComposition": statusOnly(
     "derived recipe/composition stamp",
+  ),
+  "orders/line-rebuild-carry.ts::captureLineCarry": covered(
+    UPDATE_ITEMS,
+    "W-3008: dates a re-created line, which decides its size; runs only inside the full list save",
   ),
   "orders/line-position.ts::densifyOrderLines": statusOnly(
     "W-1187: display position only (called inside the edit or merge that already moved the revision)",
