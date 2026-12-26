@@ -60,10 +60,11 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
-import { useProduct } from "@/lib/api/products";
+import { useProduct, useProductsByIds } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { CasePackHint, tappedPackLeaves } from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -593,6 +594,8 @@ interface EditLineItemRow {
   touched?: boolean;
   /** The 2x box-price rule left the case cost blank (CaseCostHint). */
   suspectCost?: boolean;
+  /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
+  packTapped?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -636,9 +639,15 @@ function EditLineItems({
 }) {
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
+  // One read for every line: the case hint needs each product's pieces per box.
+  const { data: lineProducts } = useProductsByIds(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange(items.map((row, idx) => (idx === i ? { ...row, ...patch } : row)));
+    onChange(
+      items.map((row, idx) =>
+        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
+      ),
+    );
   };
 
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
@@ -696,12 +705,15 @@ function EditLineItems({
           <div>
             <label className="mb-0.5 block text-[10px] text-navy/70">Pcs/case</label>
             <input
+              id={`vb-edit-pack-${i}`}
               type="number"
               min="1"
               step="1"
               value={row.packSize}
               disabled={row.locked}
-              onChange={(e) => update(i, { packSize: e.target.value, touched: true })}
+              onChange={(e) =>
+                update(i, { packSize: e.target.value, touched: true, packTapped: false })
+              }
               placeholder="—"
               title="Units per case. Leave blank when the line is priced per unit."
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy placeholder:text-navy/30 focus:outline-none focus:ring-1 focus:ring-brand-500"
@@ -745,6 +757,13 @@ function EditLineItems({
           >
             <Trash2 className="h-4 w-4" />
           </button>
+          <CasePackHint
+            row={row}
+            products={lineProducts}
+            inputId={`vb-edit-pack-${i}`}
+            onUse={(n) => update(i, { packSize: String(n), packTapped: true })}
+            className="sm:col-span-5"
+          />
         </div>
       ))}
       <button

@@ -1,6 +1,7 @@
 // Team board fix round (W-1309, #4430 read A): read state by event id, not by time; the own-comment
 // filter; masking before the clip; the prompt hook printing each comment once even when it arrives
 // late; comment text scrubbed before it is stored and masked when rf item show prints it.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

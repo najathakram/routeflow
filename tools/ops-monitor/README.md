@@ -72,6 +72,11 @@ list goes to `<opsHome>/selfcheck.json`.
 
 ## The CLI
 
+`rf` typed in any checkout runs the program in the current ops tree (the one the hooks use);
+`RF_OPS_TREE=local` keeps the checkout's own. A read never waits for a writer. A write waits up to
+100 s for the lock, says so every 15 s, and if it gives up says that nothing was saved.
+`rf doctor` warns when the running copy is behind origin/master.
+
 `node tools/ops-monitor/bin/rf.mjs <command>` (alias it as `rf`). See [LANE-HOWTO.md](LANE-HOWTO.md)
 for the lane version; `rf --help` for every flag.
 
