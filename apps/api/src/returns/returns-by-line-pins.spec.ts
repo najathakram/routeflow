@@ -15,9 +15,10 @@ const body = (name: string) => {
 };
 
 describe("one grouping (rule 7)", () => {
-  it("priceReturn and itemiseRefund both group through groupReturnItems (no second grouping)", () => {
-    expect(body("priceReturn")).toContain("groupReturnItems(");
-    expect(body("itemiseRefund")).toContain("groupReturnItems(");
+  it("priceReturn and itemiseRefund both group through refundGroups (no second grouping)", () => {
+    expect(body("priceReturn")).toContain("refundGroups(");
+    expect(body("itemiseRefund")).toContain("refundGroups(");
+    expect(src).not.toContain("groupReturnItems("); // refundGroups starts from it (W-3008)
   });
   it("neither groups by productId alone any more", () => {
     expect(body("priceReturn")).not.toMatch(/billedItemsByProduct|returned\.set\(item\.productId/);
