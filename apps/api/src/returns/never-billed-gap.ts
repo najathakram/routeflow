@@ -81,6 +81,8 @@ export interface NeverBilledGap {
   stillOut: Map<string, number>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
+  /** W-3157, in PIECES: of `offLine`, what a line taken off and added again booked out twice (one delivery). */
+  twice?: Map<string, number>;
   /** The other live returns' items on this order, both kinds, named line or not. */
   earlier: any[];
   /** The creditable invoices' rows, as `billedPiecesReturned` reads them; empty on an order with no live invoice. */
@@ -105,6 +107,22 @@ const toBilledRows = (items: any[]): BilledRow[] =>
     qty: Number(it.qty),
     piecesQty: Number(it.qty) * piecesPerQtyOf(it),
   }));
+
+/** The shelf gap less what was handed over on a cancelled line beyond what the line added after it took over. */
+function bookedTwice(gap: NeverBilledGap): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [productId, off] of gap.offLine) {
+    const mine: any[] = gap.lines.filter((l) => l.productId === productId);
+    const gone = mine.filter((l) => !isLive(l));
+    const first = Math.min(...gone.map((l) => +l.createdAt));
+    const later = mine.filter((l) => isLive(l) && +l.createdAt > first);
+    const again = later.reduce((n, l) => n + shippedQtyOf(l), 0);
+    if (!again) continue;
+    const beyond = Math.max(0, Math.max(...gone.map(shippedQtyOf)) - again);
+    out.set(productId, Math.max(0, off - beyond * (gapFactorOf(gap, productId) ?? 1)));
+  }
+  return out;
+}
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
 export function gapFactorOf(
@@ -288,6 +306,7 @@ export async function readNeverBilledGap(
       gap.offLine.set(productId, g.pieces);
       gap.shelfFactor.set(productId, g.factor);
     }
+  gap.twice = bookedTwice(gap);
   for (const o of gap.earlier) {
     if (!o.sourceOrderItemId) continue;
     const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
@@ -368,6 +387,7 @@ export function takeNeverBilledPieces(
   overDeliveryOnly = false,
   // W-2663: leave the pieces a delivery count says were never handed over (ordered minus counted, counted lines only)
   handedOverOnly = false,
+  beforeBilled = false,
 ): number {
   if (!(pieces > EPS)) return 0;
   const cleared = gap.clearedLeft.get(productId);
@@ -396,6 +416,7 @@ export function takeNeverBilledPieces(
     );
   if (handedOverOnly)
     avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f, gap.invoiced.byLine));
+  if (beforeBilled) avail = r3(avail - (gap.twice?.get(productId) ?? 0));
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
@@ -438,6 +459,7 @@ export function freezeFromGap(
     (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
     overDeliveryOnly,
     unbilledFirstIds,
+    gap.twice,
   );
 }
 

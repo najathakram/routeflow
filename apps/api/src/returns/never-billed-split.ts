@@ -294,6 +294,7 @@ export function freezeNeverBilled(
   overDeliveryOnly = false,
   // W-3157: these items take any handed-over unbilled piece first, not only the over-delivery
   unbilledFirstIds: ReadonlySet<string> = new Set(),
+  twice: ReadonlyMap<string, number> = new Map(),
 ): Map<string, number> {
   const overLeft = overDeliveryOnly
     ? overDeliveryLeft(lines, frozenElsewhere, factorOf, basis)
@@ -322,7 +323,8 @@ export function freezeNeverBilled(
       ? Math.max(
           0,
           (productPool.get(it.productId) ?? 0) -
-            neverLeftPieces(lines, basis, it.productId, f, invoiced.byLine),
+            neverLeftPieces(lines, basis, it.productId, f, invoiced.byLine) -
+            (twice.get(it.productId) ?? 0),
         )
       : overLeft?.get(it.productId);
     if (cap != null) take = Math.min(take, cap);

@@ -198,24 +198,26 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     const undo = new ReturnUndoService(h.prisma, returns, credits, gateway);
     const s = await seed(rest);
     const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
-    await as(() =>
-      h.invoicesService.update(
-        s.invoice.id,
-        {
-          expectedUpdatedAt: s.invoice.updatedAt.toISOString(),
-          items: s.invoice.items.map((it: any, i: number) => ({
-            id: it.id,
-            productId: s.product.id,
-            description: "P",
-            qty: i === 0 ? billed : Number(it.qty),
-            unitPrice: 2,
-            taxRate: s.taxRate,
-          })),
-        } as any,
-        s.admin,
-      ),
-    );
-    if (send) await as(() => h.invoicesService.send(s.invoice.id));
+    if (rest.offAndAgain) await rest.offAndAgain(s);
+    else
+      await as(() =>
+        h.invoicesService.update(
+          s.invoice.id,
+          {
+            expectedUpdatedAt: s.invoice.updatedAt.toISOString(),
+            items: s.invoice.items.map((it: any, i: number) => ({
+              id: it.id,
+              productId: s.product.id,
+              description: "P",
+              qty: i === 0 ? billed : Number(it.qty),
+              unitPrice: 2,
+              taxRate: s.taxRate,
+            })),
+          } as any,
+          s.admin,
+        ),
+      );
+    if (send && !rest.offAndAgain) await as(() => h.invoicesService.send(s.invoice.id));
     const where = { tenantId: s.tenantId };
     const notes = () => h.prisma.creditNote.findMany({ where });
     const credited = async () => (await notes()).reduce((n, c) => n + Number(c.amount), 0);
@@ -307,6 +309,121 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     };
     return { ...s, as, now, receive, refund, back, record, counted, notes, undo, credited, inline };
   }
+
+  /**
+   * A second sale by the real doors: delivered on a draft, then the line taken off that draft and added again (`cancels` times),
+   * which books one delivery out again each time. Leaves the sale on `s`.
+   */
+  const offAndAgain =
+    ({ qty = 40, price = 2, pack = 1, again = 40, cancels = 1, sent = false, on = false }) =>
+    async (s: any) => {
+      const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
+      const where = { tenantId: s.tenantId };
+      if (on) h.switchOn.add(s.tenantId);
+      const make = (name: string, pricePerUnit: number, unitsPerBox: number | null) =>
+        h.prisma.product.create({
+          data: { name, unit: "ea", pricePerUnit, unitsPerBox, currentStock: 500, ...where },
+        });
+      const product = await make(`Off ${s.tenantId}`, price, pack > 1 ? pack : null);
+      const filler = await make(`Filler ${s.tenantId}`, 2, null);
+      const item = (n: number) =>
+        pack > 1
+          ? { productId: product.id, qty: n, boxes: n / pack, pieces: 0 }
+          : { productId: product.id, qty: n };
+      const items = [item(qty), { productId: filler.id, qty: 5 }];
+      const dto: any = { customerId: s.order.customerId, items, deliveredNow: false };
+      await as(() => h.orders.createSale(dto, s.admin));
+      const order = await h.prisma.order.findFirstOrThrow({
+        where: { ...where, id: { not: s.order.id } },
+      });
+      for (const status of ["CONFIRMED", "OUT_FOR_DELIVERY", "DELIVERED"])
+        await as(() => h.orders.changeStatus(order.id, { status } as any, s.admin));
+      const invoice = () =>
+        h.prisma.invoice.findFirstOrThrow({
+          where: { orderId: order.id },
+          include: { items: true },
+        });
+      const put = async (change: (rows: any[]) => any[]) => {
+        const inv: any = await invoice();
+        const rows = inv.items.map((it: any) => ({
+          id: it.id,
+          productId: it.productId,
+          description: it.description,
+          qty: Number(it.qty),
+          ...(it.boxes == null ? {} : { boxes: it.boxes, pieces: it.pieces ?? 0 }),
+          unitPrice: Number(it.unitPrice),
+          taxRate: 0,
+        }));
+        const next: any = {
+          expectedUpdatedAt: inv.updatedAt.toISOString(),
+          items: change(rows),
+        };
+        await as(() => h.invoicesService.update(inv.id, next, s.admin));
+      };
+      for (let i = 0; i < cancels; i++) {
+        await put((rows) => rows.filter((r) => r.productId !== product.id));
+        await put((rows) => [
+          ...rows,
+          { ...item(again), description: "P", unitPrice: price, taxRate: 0 },
+        ]);
+      }
+      if (sent) await as(async () => h.invoicesService.send((await invoice()).id));
+      const line = await h.prisma.orderItem.findFirstOrThrow({
+        where: { orderId: order.id, productId: product.id, status: { not: "CANCELLED" } },
+      });
+      Object.assign(s, { product, order, lines: [line] });
+    };
+
+  /** Returns each part, the first through `door` and the rest by Record return (a second truck return is refused, as on master). */
+  const inParts = async (make: any, door: string, parts: number[]) => {
+    const s = await sale({ offAndAgain: offAndAgain(make) });
+    const out: number[] = [];
+    for (const n of parts)
+      out.push(
+        door === "Create Return" && !out.length ? (await s.back(n)).credit : await s.record(n),
+      );
+    return out;
+  };
+
+  it.each([{}, { on: true }])("an unsent bill, 41 of 40 by Record return (%o)", async (make) => {
+    expect(await inParts(make, "Record return", [41])).toEqual([80]);
+  });
+
+  describe.each(["Create Return", "Record return"])(
+    "a line taken off the draft and added again is one delivery (%s)",
+    (door) => {
+      // [sold, price, pack, back, the bill, what the first pieces past a part are worth]
+      it.each([
+        [40, 2, 1, 41, 80, 2],
+        [40, 2, 1, 80, 80, 80],
+        [4, 5, 1, 5, 20, 5],
+        [24, 12, 12, 25, 24, 1],
+      ])(
+        "%i sold at %i (pack %i), %i back: the bill, %i",
+        async (qty, price, pack, back, bill, one) => {
+          const make = { qty, again: qty, price, pack, sent: true };
+          expect(await inParts(make, door, [back])).toEqual([bill]);
+          expect(await inParts(make, door, [qty, back - qty])).toEqual([bill, 0]);
+          expect(await inParts(make, door, [back - qty, qty])).toEqual([one, bill - one]);
+        },
+        120_000,
+      );
+
+      it.each([
+        ["switch on", { on: true, sent: true }],
+        ["two cancelled lines", { cancels: 2, sent: true }],
+      ])("41 of 40, %s", async (_, make) => {
+        expect(await inParts(make, door, [41])).toEqual([80]);
+      });
+
+      // an unsent bill: Record return saves as above; Create Return is refused here as on master, so it is not asked
+      it("added again larger or smaller: only what is beyond the larger one is unbilled", async () => {
+        expect(await inParts({ again: 50, sent: true }, door, [51])).toEqual([100]);
+        // 40 handed over, 30 billed: the other 10 were on no bill, so they still come first at 0.00
+        expect(await inParts({ again: 30, sent: true }, door, [31])).toEqual([42]);
+      });
+    },
+  );
 
   it("a mistyped 0.00 return is undone and recorded again, also after the goods were sold on", async () => {
     const s = await sale();

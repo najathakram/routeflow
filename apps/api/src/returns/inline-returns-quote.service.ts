@@ -891,6 +891,7 @@ export class InlineReturnsQuoteService {
             left,
             overDelivery && !wide,
             handedOverOnly || wide,
+            wide,
           );
           if (t > 0) {
             const had = neverBilledTaken.find(
