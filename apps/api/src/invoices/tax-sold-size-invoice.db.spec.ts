@@ -526,7 +526,7 @@ describeDb("W-3068: the invoice doors", () => {
   describe("billed while the pack was empty, then a pack of 12: the bill's own pieces come back for its own money", () => {
     const pcs = (pieces: number) => ({ boxes: 0, pieces });
     /** 4 packs of 24 for 20.00, the pack cleared, 2 singles for 10.00; no tax. */
-    async function sold(reading = "piece", empty: number | null = null) {
+    async function sold(reading = "piece", empty: number | null = null, bills = 1) {
       const w = await worlds.world({ ...B, price: 5 });
       const none = { trackedCategoryId: null };
       await w.p.product.update({ where: { id: w.product.id }, data: none });
@@ -535,10 +535,15 @@ describeDb("W-3068: the invoice doors", () => {
       await w.setPack(empty, "piece");
       await w.pending(0, 2, bare);
       await w.merge();
+      if (bills === 2) await w.billPart(Number((await w.line()).qty));
       await w.deliver();
-      await w.send();
-      const { items, total } = await w.invoice();
-      expect([Number(total), items.map((i) => i.unitsPerBox)]).toEqual([30, [empty, empty]]);
+      if (bills === 2) await w.bill();
+      const live = { tenantId: w.tenantId };
+      await w.p.invoice.updateMany({ where: live, data: { status: "SENT" } });
+      const billed = await w.invoices();
+      expect(billed.map((i) => i.items.length)).toEqual(bills === 2 ? [1, 1] : [2]);
+      expect(billed.reduce((sum, i) => sum + Number(i.total), 0)).toBe(30);
+      expect(billed.flatMap((i) => i.items.map((l) => l.unitsPerBox))).toEqual([empty, empty]);
       await w.setPack(12, reading);
       return w;
     }
@@ -564,6 +569,15 @@ describeDb("W-3068: the invoice doors", () => {
       expect(await w.takeBack({ boxes, pieces: 0 })).toEqual({ credit, shelf: 24 * boxes });
       expect(await w.takeBack(pcs(98 - 24 * boxes))).toMatchObject({ credit: 30 - credit });
     });
+
+    it.each([1, 2])(
+      "on %i invoices: 96 and 2 are left to credit, all back 30.00",
+      async (bills) => {
+        const w = await sold("piece", null, bills);
+        expect(await w.leftToCredit(98)).toEqual([96, 2]);
+        expect(await w.takeBack(pcs(98))).toEqual({ credit: 30, shelf: 98 });
+      },
+    );
 
     it("one came back while it was empty: the rest is the other 25.00", async () => {
       const w = await sold();

@@ -299,6 +299,15 @@ export async function buildSoldPackWorlds(specFile: string) {
       await run(() => returns.receive(r.id, admin.sub, { restock: true } as any));
       await run(() => returns.processRefund(r.id));
     }
+    /** What the credit memo form says is left on each invoice line the count comes off, in pieces. */
+    async function leftToCredit(pieces: number) {
+      const items = [{ productId: product.id, qty: pieces, boxes: 0, pieces }];
+      const dto: any = { customerId: customer.id, orderId: (await order()).id, items };
+      const { chunks } = await run<any>(() =>
+        inlineReturns.quoteService.quote(dto, admin, { memoFields: true }),
+      );
+      return chunks.map((c: any) => c.leftToCredit).sort((x: number, y: number) => y - x);
+    }
     /** Record return, or a credit memo with goods: what it credits, tax included, and what the shelf gets. */
     async function takeBack(count: { boxes: number; pieces: number }, door?: "credit-memo") {
       const shelf = async () =>
@@ -514,6 +523,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       memo,
       goodsBack,
       takeBack,
+      leftToCredit,
       limit,
       voidAndBillAgain,
       bulkPrice,
