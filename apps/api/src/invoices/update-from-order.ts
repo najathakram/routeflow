@@ -19,6 +19,8 @@ import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-b
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
+import { moreGiven, orderDiscountShare, shiftDiscount } from "./order-discount-share";
+import { loadResyncInputs } from "./resync-plan";
 import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
 import { priorUnitsPerBoxMap } from "./pack-at-sale";
@@ -33,6 +35,9 @@ import {
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
+
+/** W-3086, of the order edit it runs in: `unbilledDiscount` before it, and the invoice-first switch. */
+type OrderEdit = { unbilled?: number; invoiceLed?: boolean };
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
 export interface UpdateFromOrderDeps {
@@ -71,7 +76,7 @@ export class UpdateFromOrderService {
   async preview(id: string, choices: Record<string, UpdateFromOrderChoice> = {}) {
     try {
       return await this.inLock(id, async (tx) => {
-        const built = await this.build(tx, id, choices, null);
+        const built = await this.build(tx, id, choices, null, {});
         if (built.write) await built.write();
         throw new DryRun(await built.preview());
       });
@@ -83,7 +88,7 @@ export class UpdateFromOrderService {
 
   async apply(id: string, body: UpdateFromOrderApply, actor: string | null, tx?: any) {
     const run = async (db: any): Promise<UpdateFromOrderResult> => {
-      const built = await this.build(db, id, body.choices ?? {}, actor);
+      const built = await this.build(db, id, body.choices ?? {}, actor, {});
       if (built.refusal) throw notAllowed(built.refusal);
       if (built.plan.missing.length) throw choiceMissing(built.plan.missing);
       if (built.updatedAt !== new Date(body.expectedUpdatedAt).toISOString()) throw staleUpdate();
@@ -113,8 +118,14 @@ export class UpdateFromOrderService {
    * preview after the write and lets the caller roll back; the confirm refuses like the standalone apply and a stale
    * figure is a 409 carrying a FRESH preview, so the sheet refreshes in place.
    */
-  async inEdit(tx: any, orderId: string, block: UpdateFromOrderInvoiceBlock, actor: string | null) {
-    const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor);
+  async inEdit(
+    tx: any,
+    orderId: string,
+    block: UpdateFromOrderInvoiceBlock,
+    actor: string | null,
+    edit: OrderEdit,
+  ) {
+    const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor, edit);
     if (built.orderId !== orderId) throw notAllowed("NO_ORDER"); // the block names this order's own invoice
     const dry = block.dryRun === true;
     if (!dry && built.refusal) throw notAllowed(built.refusal);
@@ -142,8 +153,8 @@ export class UpdateFromOrderService {
   }
 
   /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
-  async refusalPlan(tx: any, invoiceId: string) {
-    const built = await this.build(tx, invoiceId, {}, null);
+  async refusalPlan(tx: any, invoiceId: string, edit: OrderEdit) {
+    const built = await this.build(tx, invoiceId, {}, null, edit);
     if (built.write) await built.write();
     return built.preview();
   }
@@ -169,6 +180,7 @@ export class UpdateFromOrderService {
     id: string,
     choices: Record<string, UpdateFromOrderChoice>,
     actor: string | null,
+    edit: OrderEdit,
   ) {
     const deps = this.invoices.fromOrderDeps();
     const invoice = await tx.invoice.findUnique({
@@ -308,7 +320,8 @@ export class UpdateFromOrderService {
     // W-2635: the totals only exist inside the write, so it may answer with a refusal before its first write
     const write = ready
       ? async () => {
-          refusal = await this.write(tx, deps, { invoice, order, siblings, plan, built, actor });
+          const s = { invoice, order, siblings, plan, built, actor, edit };
+          refusal = await this.write(tx, deps, s);
           wrote = !refusal;
           return refusal;
         }
@@ -333,6 +346,7 @@ export class UpdateFromOrderService {
       plan: UpdateFromOrderPlan;
       built: Map<string, any>;
       actor: string | null;
+      edit: OrderEdit;
     },
   ): Promise<UpdateFromOrderRefusal | null> {
     const { invoice, order } = s;
@@ -379,14 +393,23 @@ export class UpdateFromOrderService {
     stampFromOrder([...keptData, ...create], order.lineItems); // W-1187: the order's order, kept rows included
     const otherFee = s.siblings.reduce((t, x) => t + num(x.shippingFee), 0);
     const fee = Math.max(0, roundMoney(num(order.shippingFee) - otherFee));
+    const rows: any[] = [...keptData, ...create];
+    const goodsOf = (its: any[]) => roundMoney(its.reduce((t, it) => t + num(it.subtotal), 0));
+    const billed = rows.filter((it) => it.orderItemId);
+    const qty = new Map<string, number>();
+    for (const it of billed) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + num(it.qty));
+    const goods = goodsOf(billed);
+    const part = { id: invoice.id, goods, kept: roundMoney(goodsOf(rows) - goods), qty };
+    const share = await orderDiscountShare(tx, order, [part], undefined, s.edit.unbilled); // W-3086
     const totals = editedItemsTotals(
-      [...keptData, ...create],
+      rows,
       invoice,
-      { shippingFee: fee },
+      { shippingFee: fee, discount: share.discounts[0] },
       exempt,
     );
     // W-2635: beside a credit memo tied to no line the total may not go down (a tied memo is CITED already)
-    if (totals.total < roundMoney(num(invoice.total))) {
+    const given = moreGiven(invoice, totals.discount, totals.tax) ?? 0; // W-3086: the order's discount may
+    if (roundMoney(totals.total + given) < roundMoney(num(invoice.total))) {
       const credit = await creditByLineOf(
         tx,
         invoice.id,
@@ -412,6 +435,7 @@ export class UpdateFromOrderService {
       where: { id: invoice.id },
       data: {
         subtotal: totals.subtotal,
+        discount: totals.discount,
         taxAmount: totals.tax,
         shippingFee: totals.shipping,
         total: totals.total,
@@ -421,6 +445,7 @@ export class UpdateFromOrderService {
       include: { items: true, payments: true },
     });
     await deps.ledger(invoice.id, order.id, updated.items, tx);
+    await shiftDiscount(tx, order.id, [invoice.id], { cut: share.over });
     await auditRestatement(tx, {
       orderId: order.id,
       actor: s.actor,
@@ -429,7 +454,10 @@ export class UpdateFromOrderService {
       paid: 0, // a draft with any payment row is refused
     });
     await setInvoicedQty(tx, order);
-    await deps.backSync(order.id, tx, s.actor); // SR-4: under this tx's held Order row; no advisory inside
+    // W-3086: the switch brings the others in step with the order next, so their old lines don't go back onto it
+    const next = s.edit.invoiceLed && (await loadResyncInputs(tx, order.id, invoice.id));
+    // SR-4: under this tx's held Order row; no advisory inside
+    if (!next || !next.pairs.length) await deps.backSync(order.id, tx, s.actor);
     await deps.settleCredits(tx, order.id);
     return null;
   }

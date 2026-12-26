@@ -1166,7 +1166,7 @@ export default function EditInvoicePage() {
               ? undefined
               : issued
                 ? said.filter(Boolean).join(" ")
-                : "Draft invoice has been saved.",
+                : ["Draft invoice has been saved.", saved?.notice].filter(Boolean).join(" "),
             variant: "success" as const,
           };
           // W-2604: the one success path of a quiet and a reviewed save.

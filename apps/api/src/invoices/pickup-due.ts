@@ -1,5 +1,6 @@
 import { confirmedRemaining, roundMoney } from "@routeflow/pricing";
 import { invoicesNeedReview } from "./invoice-partition";
+import type { PlannedInvoice } from "./order-discount-share";
 import {
   leftDrafts,
   reconcileSplitOrderDrafts,
@@ -22,19 +23,20 @@ export async function pickupDueOf(
     handOver: true;
     planOnly: true;
     skip: ReadonlySet<string>;
+    planned?: PlannedInvoice[];
   }) => Promise<Array<{ total: unknown }>>,
 ): Promise<number | undefined> {
   const stale = (await leftDrafts(db, orderId)).length > 0;
-  const planned = await reconcileSplitOrderDrafts(
+  const planned = (await reconcileSplitOrderDrafts(
     deps,
     orderId,
     { basis: "order", shortDraftIsPartial: !stale, planOnly: true },
     db,
-  );
+  )) as Array<PlannedInvoice & { total: number }> | null;
   if (!planned && (stale || (await invoicesNeedReview(db, orderId)))) return undefined;
   const totals = new Map<string, unknown>(planned?.map((p) => [p.id, p.total]));
   const skip = new Set<string>(planned?.flatMap((p) => p.lines).map((line) => line.orderItemId));
-  const rest = await remainder({ handOver: true, planOnly: true, skip });
+  const rest = await remainder({ handOver: true, planOnly: true, skip, planned: planned ?? [] });
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { notIn: ["VOID", "WRITTEN_OFF"] } },
     include: { payments: true },

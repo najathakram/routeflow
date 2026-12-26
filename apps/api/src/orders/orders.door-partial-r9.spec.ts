@@ -80,6 +80,7 @@ describe("approveChangeRequestAtStop: reconcile call after commit (B1659 R9)", (
       basis: "order",
       shortDraftIsPartial: undefined, // W-2667: hand-split drafts stay as they are
       owed: true, // W-2846
+      unbilled: 0, // W-3086
     });
   });
 
@@ -89,6 +90,7 @@ describe("approveChangeRequestAtStop: reconcile call after commit (B1659 R9)", (
       basis: "order",
       shortDraftIsPartial: true,
       owed: true, // W-2846
+      unbilled: 0,
     });
   });
 });

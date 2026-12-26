@@ -130,6 +130,7 @@ import {
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
+import { unbilledDiscount } from "../invoices/order-discount-share";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -3850,7 +3851,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const { subtotal, tax, total, shippingFee, held, left } = await this.stockTx(
+    const { subtotal, tax, total, shippingFee, held, left, unbilled } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
         // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
@@ -3912,6 +3913,7 @@ export class OrdersService implements OnApplicationBootstrap {
 
         restrictionPlan?.assertHeld(heldItems);
         const partsBefore = await readPartLines(tx, order.id); // W-2646
+        const unbilled = await unbilledDiscount(tx, order.id); // W-3086
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
         const claimed = await tx.changeRequest.updateMany({
@@ -4348,7 +4350,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role, this.featureConfig);
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
@@ -4365,16 +4367,14 @@ export class OrdersService implements OnApplicationBootstrap {
         );
         const by = { orderId: order.id, tenantId: this.prisma.getTenantId(), userId: resolver.sub };
         const held = await noteLineWrites(tx, by, heldItems); // W-2846
-        return { subtotal, tax, total, shippingFee, held, left };
+        return { subtotal, tax, total, shippingFee, held, left, unbilled };
       },
       { timeout: 15_000 },
     );
 
-    await followAtStop(this.invoicesService, order, held);
-
-    // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
-    // (Order lock first, Serializable, retried). The change request is already committed: a settle failure is logged at
-    // ERROR and never fails the door; the issuing send's settle catches up at delivery.
+    await followAtStop(this.invoicesService, order, held, unbilled);
+    // SA-1156 section 0: the door apply re-synced the DRAFT, so run the office edit's credit settle (Order lock first,
+    // Serializable, retried). The request is committed: a settle failure is logged, never fails the door.
     try {
       await this.syncAndSettleOrderCredits(order.id, order.customerId, undefined);
     } catch (err) {

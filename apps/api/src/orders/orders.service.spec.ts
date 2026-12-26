@@ -8858,6 +8858,7 @@ describe("OrdersService", () => {
         basis: "order",
         shortDraftIsPartial: undefined, // B1659 (R9) SA-923: a short mirror is rebuilt; W-2667: never `false` here
         owed: true, // W-2846
+        unbilled: 0, // W-3086
       });
       expect(prisma.orderRevision.create).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -95,7 +95,9 @@ const OVERPAY_MESSAGE =
   "record a return instead of cutting the order.";
 
 /** B1595: `lines` = the rows the re-sync would write; absent for a DRAFT partial. */
-type Projected = { invoiceId: string; projectedTotal: number; lines?: OrderLine[] };
+/** `given`: how far the total falls only by more of the order's discount (W-3086). */
+type Plan = { invoiceId: string; projectedTotal: number };
+type Projected = Plan & { lines?: OrderLine[]; given?: number };
 
 export async function assertEditCannotOverpay(
   deps: {
@@ -286,7 +288,7 @@ export async function judgeEditTail(
       await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
     ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
   );
-  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, edit);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
@@ -306,7 +308,7 @@ export async function judgeEditTail(
   if (iu.block.dryRun !== true) {
     await judgeOrLeaveSplit(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(iu.block.invoiceId, rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
@@ -361,7 +363,7 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   try {
     return new ConflictException({
       ...body,
-      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId),
+      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId, edit),
     });
   } catch {
     return e; // the refusal itself still stands without a plan
@@ -384,7 +386,7 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: (heldCounts?: HeldCounts) => void;
+  markRestated?: (invoiceId: string, heldCounts?: HeldCounts) => void;
   /** W-2846: the lines billed short before the edit (`heldCountsAfter`). */
   heldCounts?: HeldCounts;
   /** W-2846: `heldItems` with what the last saves still owe the invoice counted as billed (invoice-owed.ts). */
@@ -398,6 +400,7 @@ export type EditTailInput = {
   markFullyBilled?: () => void;
   /** W-2646: the part check the real save runs after this judge; the dry run asks it before it stops. */
   checkParts?: (tx: any) => Promise<void>;
+  unbilled?: number; // W-3086: `unbilledDiscount` before the edit, for `invoiceUpdate`
   /** W-2635: the invoice-first switch is on, so `restateInvoices` rewrites every live invoice. */
   invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
@@ -439,8 +442,7 @@ async function judgeOrLeaveSplit(
   return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
     const { keepInvoices } = edit;
     if (!keepInvoices || edit.sale || !isOutOfStepRefusal(e)) throw e;
-    const before = edit.preEdit ?? edit.heldItems;
-    const second = await splitAfterEdit(tx, orderId, !!edit.invoiceLed, before);
+    const second = await splitAfterEdit(tx, orderId, !!edit.invoiceLed);
     if (!second) throw e;
     edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
     await keepInvoices(tx, [], second);
@@ -580,11 +582,9 @@ async function relinkFullList(
   floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
 ) {
   const { held } = floor;
-  // a discount too big for what is left: links only, and none with the switch on, where a linked draft is restated
-  if (!(await handSplitDrafts(tx, orderId, !floor.restates))) return held;
+  if (!(await handSplitDrafts(tx, orderId))) return held;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
   if (left === held.length) return held; // nothing replaced
-  const follow = await handSplitDrafts(tx, orderId);
   await withOrderBillingLock(tx, deps.tenantId, orderId);
   const refusal = await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     ...floor,
@@ -600,7 +600,7 @@ async function relinkFullList(
   const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
   const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
   const rows = off.map((row) => row.id);
-  if (rows.length && follow) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
+  if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
   if (refusal && !(await partsFollow(tx, orderId, floor))) throw refusal;
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
@@ -793,7 +793,8 @@ async function judgeCreditFloor(
       (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find(
         (p) => p.invoiceId === inv.id,
       ) ?? projection;
-    const newTotal = figured && roundMoney(figured.projectedTotal);
+    // W-3086: the order's discount coming to a draft is no cut into its credit memo
+    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0));
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

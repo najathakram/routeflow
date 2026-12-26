@@ -18,17 +18,23 @@ export type MergedAtStop = { merged: true; subtotal: number; tax: number; total:
 };
 
 /** After a change request approved at the stop: the draft follows in lockstep, never by a new money formula. */
-export const followAtStop = (
-  invoices: Pick<InvoicesService, "reconcileOrderDraftInvoice">,
+export const followAtStop = async (
+  invoices: Pick<InvoicesService, "reconcileOrderDraftInvoice" | "followPartialPrices">,
   order: { id: string; lineItems: Parameters<typeof shortDraftOf>[0] },
   held: HeldCounts | undefined,
-) =>
-  invoices.reconcileOrderDraftInvoice(order.id, {
+  unbilled?: number,
+) => {
+  const synced = await invoices.reconcileOrderDraftInvoice(order.id, {
     basis: "order",
     shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
     held,
     owed: true,
+    unbilled,
   });
+  if (unbilled && (!synced || synced === RECONCILE_PARTIALS))
+    await invoices.followPartialPrices(order.id, undefined, [], unbilled);
+  return synced;
+};
 
 /** W-2846: the marker for an invoice a door left as it is. */
 export const leftInvoice = (invoiceId?: string): { invoiceOutOfStep?: InvoiceOutOfStep } =>
@@ -45,21 +51,24 @@ export interface InvoiceSyncResult {
  * W-1763: the restated rows (from `rebuildSiblingDrafts`, carrying the non-persisted `restatedFrom`) whose stored total
  * changed. A status-only change (every rebuild recomputes status: SENT to OVERDUE, an overpaid PAID to SENT) leaves the
  * customer's total as it was, so it is not reported (unless its money moved). Stored numbers only, no new arithmetic.
+ * `behind` (W-3086): the invoices that did not match the order before the edit; of the drafts only these are reported.
  */
-export function restatedOf(rows: ReadonlyArray<any> | null | undefined): InvoiceRestated[] {
+export function restatedOf(rows?: any[] | null, behind: any[] = []): InvoiceRestated[] {
   const out: InvoiceRestated[] = [];
   for (const r of rows ?? []) {
-    const from = r?.restatedFrom;
+    const from = r?.restatedFrom ?? behind.find((p) => p.draft.id === r?.id)?.draft;
     if (!from) continue;
+    const totalBefore = Number(from.total);
     const totalAfter = Number(r.total);
     // W-2591: an invoice can keep its total and still have money move (extra into credit, a picked memo paying): reported too
-    if (from.total === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed) continue;
+    if (totalBefore === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed)
+      continue;
     out.push({
       invoiceId: r.id,
       invoiceNumber: r.invoiceNumber ?? null,
       fromStatus: from.status,
       toStatus: r.status,
-      totalBefore: from.total,
+      totalBefore,
       totalAfter,
       ...(r.creditCreated ? { creditCreated: r.creditCreated } : {}), // W-1900
       ...(r.creditReturned ? { creditReturned: r.creditReturned } : {}), // W-2591
@@ -104,14 +113,19 @@ export async function syncInvoicesAfterEdit(
     heldCounts?: HeldCounts;
     /** W-2846: the edit was saved and this invoice left as it was; it no longer matches the order. */
     keptInvoiceId?: string;
+    linesBefore?: any[]; // W-2938: the order lines before this edit
+    split?: boolean; // W-2938: kept because the order was split after an edit
     /** W-2846: this edit asked more of the invoices than they bill; said when the part drafts below stay as they are. */
     owedInvoiceId?: string;
+    unbilled?: number; // W-3086: `unbilledDiscount` before the edit
+    behind?: any[]; // W-3086: what did not match the order before it
   },
   actor: string | null,
   staffEdit: boolean,
   report?: InvoiceSyncReport,
 ): Promise<InvoiceSyncResult> {
   if (routing.skipInvoiceSync) return { issuedPartialsUnchanged: [] };
+  const { unbilled } = routing;
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
   let invoiceOutOfStep: InvoiceOutOfStep | undefined;
   let invoicesRestated: InvoiceRestated[] = [];
@@ -128,16 +142,16 @@ export async function syncInvoicesAfterEdit(
     // SA-1544 (ar) / A9 9.3 item 10: the edit transaction already restated every invoice (a correction), and queued the
     // emits: neither the post-commit resync nor the price follow runs for it.
     rebuilt = true;
-    invoicesRestated = restatedOf(routing.restatedRows);
+    invoicesRestated = restatedOf(routing.restatedRows, routing.behind);
     if (routing.keptInvoiceId)
       invoiceOutOfStep = { invoiceId: routing.keptInvoiceId, reason: "RESYNC_BAILED" };
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor
-        ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor)
-        : invoices.resyncOrderInvoicesForEdit(orderId));
+        ? invoices.resyncOrderInvoicesForEdit(orderId, unbilled, undefined, undefined, actor)
+        : invoices.resyncOrderInvoicesForEdit(orderId, unbilled));
       rebuilt = resynced !== null; // null: nothing linked, or an unclean partition (bailed)
-      invoicesRestated = restatedOf(resynced);
+      invoicesRestated = restatedOf(resynced, routing.behind);
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
     } else {
       rebuilt = false; // partially invoiced and in step (the judge's PART_IN_STEP): the in-place re-sync is skipped
@@ -151,6 +165,7 @@ export async function syncInvoicesAfterEdit(
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
       ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
       owed: true, // W-2846: with what an earlier save could not bill
+      unbilled,
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     if (res === RECONCILE_KEPT) invoiceOutOfStep = await reportBail(orderId, report);
@@ -158,8 +173,18 @@ export async function syncInvoicesAfterEdit(
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
-  const followed = staffEdit && !rebuilt ? await invoices.followPartialPrices(orderId) : null;
+  // W-3086: whoever edits, goods that left unbilled give their discount to the drafts (an empty `drop` re-prices nothing)
+  const gives = [undefined, staffEdit ? undefined : [], routing.unbilled] as const;
+  // W-2938: drafts the save left as they are still take a price this save changed, each at its own quantity
+  const only = routing.keptInvoiceId
+    ? await repriced(report!.db, orderId, routing.linesBefore)
+    : undefined;
+  const follows = only ? staffEdit && only.length > 0 : !rebuilt && (staffEdit || routing.unbilled);
+  const followed = follows ? await invoices.followPartialPrices(orderId, ...gives, only) : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
+  invoicesRestated.push(...restatedOf(followed?.rows, routing.behind));
+  if (routing.keptInvoiceId && followed?.rows.length)
+    invoiceOutOfStep = await reportStale(orderId, !!routing.fullyBilledBefore, report);
   // after the price follow, so a price it just wrote doesn't read as missed
   // W-2667: a hand-split draft left behind is named, whichever path left it
   // advisory and after the commit: a failed read never fails a saved order
@@ -175,6 +200,14 @@ export async function syncInvoicesAfterEdit(
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(invoicesRestated.length > 0 ? { invoicesRestated } : {}),
   };
+}
+
+/** W-2938: the order lines whose price (or product) is not one the order had before the edit. */
+async function repriced(db: any, orderId: string, before: any[] = []): Promise<string[]> {
+  const key = (l: any) => `${l.productId ?? l.name}:${Number(l.unitPrice)}`;
+  const was = new Set(before.map(key));
+  const now: any[] = await db.orderItem.findMany({ where: { orderId } });
+  return now.filter((l) => !was.has(key(l))).map((l) => l.id);
 }
 
 /** A null resync on an order that HAS a live invoice: logged once at ERROR, returned as the marker. */

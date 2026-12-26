@@ -22,6 +22,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { latestEditRevisionNumber } from "./order-revisions";
 import { randomUUID } from "crypto";
 import type { OrderItem } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -68,6 +69,7 @@ interface Seed {
   lines?: Line[];
   tax?: number;
   fee?: number;
+  orderDiscount?: number;
   discount?: number;
   deposit?: number;
   /** Which lines (and how many) each invoice bills; one invoice of every billed count by default. */
@@ -171,7 +173,8 @@ describeDb(
           subtotal,
           tax,
           shippingFee: o.fee ?? 0,
-          total: subtotal + tax + levies + (o.fee ?? 0),
+          discountAmount: o.orderDiscount ?? 0,
+          total: subtotal + tax + levies + (o.fee ?? 0) - (o.orderDiscount ?? 0),
           tenantId,
         },
       });
@@ -309,6 +312,7 @@ describeDb(
     type Seeded = Awaited<ReturnType<typeof seed>>;
 
     let marker: unknown; // the last save's `invoiceOutOfStep`: "Saved. The invoice was not updated."
+    let said: any[] = [];
 
     /** What the customer's page sends: products, counts and the lines it names. */
     const buyerList = (dto: Record<string, unknown>): any => ({
@@ -342,6 +346,7 @@ describeDb(
         .then(
           (edited: any) => {
             marker = edited.invoiceOutOfStep;
+            said = edited.invoicesRestated ?? [];
             return "saved";
           },
           (e: any) => {
@@ -374,6 +379,53 @@ describeDb(
           .map((it) => `${Number(it.qty)}@${Number(it.unitPrice)}=${Number(it.subtotal)}`),
       }));
     }
+    const ids = async (s: Seeded) =>
+      (
+        await h.prisma.invoice.findMany({
+          where: { orderId: s.orderId },
+          orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
+        })
+      ).map((i) => i.id);
+    /** The invoice's own editor: its rows as stored, `change` naming what each becomes (null: taken off). */
+    const onInvoice = async (
+      s: Seeded,
+      nth: number,
+      change: (row: any) => Record<string, unknown> | null,
+    ) => {
+      const id = (await ids(s))[nth];
+      const inv: any = await h.prisma.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { items: { orderBy: { position: "asc" } } },
+      });
+      const items = inv.items.flatMap((r: any) => {
+        const c = change(r);
+        if (c === null) return [];
+        return [
+          {
+            id: r.id,
+            orderItemId: r.orderItemId,
+            productId: r.productId,
+            description: r.description,
+            qty: Number(r.qty),
+            unitPrice: Number(r.unitPrice),
+            ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
+            ...(r.unitsPerBox ? { unitsPerBox: r.unitsPerBox } : {}),
+            ...c,
+          },
+        ];
+      });
+      await h.tenantCtx.run(s.tenantId, async () =>
+        h.invoicesService.update(
+          id,
+          {
+            items,
+            expectedUpdatedAt: inv.updatedAt.toISOString(),
+            expectedOrderRevisionNumber: await latestEditRevisionNumber(h.prisma as any, s.orderId),
+          } as any,
+          s.principal("TENANT_ADMIN") as any,
+        ),
+      );
+    };
     const billed = async (s: Seeded) =>
       (
         await h.prisma.orderItem.findMany({
@@ -984,40 +1036,93 @@ describeDb(
         expect(page.lineItems.map((l: any) => l.toBill)).toEqual([0, 0]);
       }, 120_000);
 
-      it.each<[string, Line, (s: Seeded) => Promise<Record<string, unknown>>]>([
-        ["a new price", B, async (s) => ({ id: s.a.id, unitPrice: 33, overrideReason: "deal" })],
-        ["another product", B, async (s) => ({ id: s.b.id, substituteProductId: s.a.productId })],
-      ])(
-        "delivered, split after an edit: %s is refused as before, a note is saved",
-        async (_n, other, change) => {
-          const s = await seed({ status: "CONFIRMED", on: false, lines: [A, other] });
-          await save(s, { items: [{ id: s.b.id, qty: other.qty + 1 }] });
-          const rest = (await h.prisma.orderItem.findMany({ where: { orderId: s.orderId } }))
-            .map((l) => ({ orderItemId: l.id, qty: Number(l.qty) - Number(l.invoicedQty) }))
-            .filter((l) => l.qty > 0);
+      // a delivered order whose bill an edit and a split left on two drafts
+      const onTwo = async (invoice: "DRAFT" | "SENT") => {
+        const s = await seed({ status: "CONFIRMED", on: false, lines: [A, B], invoice });
+        await save(s, { items: [{ id: s.b.id, qty: B.qty + 1 }] });
+        const rest = (await h.prisma.orderItem.findMany({ where: { orderId: s.orderId } }))
+          .map((l) => ({ orderItemId: l.id, qty: Number(l.qty) - Number(l.invoicedQty) }))
+          .filter((l) => l.qty > 0);
+        await h.tenantCtx.run(s.tenantId, () =>
+          h.invoicesService.createPartialFromOrder(s.orderId, { items: rest } as any, {}),
+        );
+        const admin = s.principal("TENANT_ADMIN") as any;
+        // the split can leave the order waiting for its confirmation
+        const { status } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+        for (const to of status === "PENDING" ? ["CONFIRMED", "DELIVERED"] : ["DELIVERED"])
           await h.tenantCtx.run(s.tenantId, () =>
-            h.invoicesService.createPartialFromOrder(s.orderId, { items: rest } as any, {}),
+            h.orders.changeStatus(s.orderId, { status: to } as any, admin),
           );
-          const admin = s.principal("TENANT_ADMIN") as any;
-          // the split can leave the order waiting for its confirmation
-          const { status } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
-          if (status === "PENDING")
-            await h.tenantCtx.run(s.tenantId, () =>
-              h.orders.changeStatus(s.orderId, { status: "CONFIRMED" } as any, admin),
-            );
-          await h.tenantCtx.run(s.tenantId, () =>
-            h.orders.changeStatus(s.orderId, { status: "DELIVERED" } as any, admin),
-          );
-          expect(await save(s, orderNote())).toBe("saved");
-          const before = [await total(s), await billed(s)];
-          // swapping a delivered product is refused earlier, by the delivered line's own rule
-          await expect(save(s, { items: [await change(s)] })).resolves.toMatch(
-            /ORDER_INVOICES_NEED_REVIEW|LINE_ALREADY_DELIVERED/,
-          );
-          expect([await total(s), await billed(s)]).toEqual(before);
-        },
-        120_000,
-      );
+        expect(await save(s, orderNote())).toBe("saved");
+        return s;
+      };
+      const owed = async (s: Seeded) =>
+        Number((await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } })).total);
+      const sum = async (s: Seeded) => (await total(s)).reduce((n, v) => n + v, 0);
+
+      it("delivered, split after an edit: a new price saves and both drafts take it", async () => {
+        const s = await onTwo("DRAFT");
+        const units = await billed(s);
+        expect(
+          await save(s, { items: [{ id: s.a.id, unitPrice: 33, overrideReason: "deal" }] }),
+        ).toBe("saved");
+        expect(await sum(s)).toBe(await owed(s));
+        expect(await billed(s)).toEqual(units);
+        const after = await total(s);
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual(after);
+      }, 120_000);
+
+      it("delivered, split after an edit: a new price never reprices a sent invoice", async () => {
+        const s = await onTwo("DRAFT");
+        const [first] = await ids(s); // the edits inside onTwo reopen a sent one, so it is sent after them
+        const data = { status: "SENT" as const, sentAt: new Date() };
+        await h.prisma.invoice.update({ where: { id: first }, data });
+        const [sent] = await bills(s);
+        await save(s, aAt(s, 33));
+        expect((await bills(s))[0]).toEqual(sent); // rows, total and status
+      }, 120_000);
+
+      /** Draft 2's A set to 28 in the invoice's own editor. */
+      const handPriced = async () => {
+        const s = await onTwo("DRAFT");
+        await onInvoice(s, 1, (r) => (r.orderItemId === s.a.id ? { unitPrice: 28 } : {}));
+        return { s, draft2: (await bills(s))[1] };
+      };
+      const bAt = (s: Seeded, unitPrice: number) => ({
+        items: [{ id: s.b.id, unitPrice, overrideReason: "deal" }],
+      });
+
+      it("a price typed on a kept draft stays on a note", async () => {
+        const { s, draft2 } = await handPriced();
+        expect(await save(s, orderNote())).toBe("saved");
+        expect((await bills(s))[1]).toEqual(draft2);
+      }, 120_000);
+
+      it("a price typed on a kept draft stays on another product's price", async () => {
+        const { s, draft2 } = await handPriced();
+        const [draft1] = await bills(s);
+        expect(await save(s, bAt(s, 6))).toBe("saved");
+        const now = await bills(s);
+        expect(now[1]).toEqual(draft2);
+        expect(now[0].total).toBe(draft1.total + 3); // B 3 pcs, 5.00 to 6.00
+      }, 120_000);
+
+      it("a new price on that line moves both drafts and names them", async () => {
+        const { s } = await handPriced();
+        expect(await save(s, aAt(s, 33))).toBe("saved");
+        expect((await bills(s)).map((i) => i.lines[0])).toEqual(["44@33=121", "4@33=11"]);
+        expect(said.map((r) => r.totalAfter).sort()).toEqual((await total(s)).sort());
+        const after = await bills(s);
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await bills(s)).toEqual(after);
+      }, 120_000);
+
+      it("delivered, split after an edit: another product is refused as before", async () => {
+        const s = await onTwo("DRAFT");
+        const change = { id: s.b.id, substituteProductId: s.a.productId };
+        expect(await save(s, { items: [change] })).toContain("LINE_ALREADY_DELIVERED");
+      }, 120_000);
 
       it("A short on purpose, C pending: the next save bills C and holds A", async () => {
         const s = await seed({ status: "CONFIRMED", on: false });
@@ -1823,9 +1928,8 @@ describeDb(
                 says(s);
                 expect(await total(s)).toEqual([120, 10]);
               }
-              // a new price on the delivered split bill: refused, as before W-2846
-              expect(await save(s, aAt(s, 36))).toContain("ORDER_INVOICES_NEED_REVIEW");
-              expect(await total(s)).toEqual([120, 10]);
+              // a new price is saved as well
+              expect(await save(s, aAt(s, 36))).toBe("saved");
               expect(await billed(s)).toEqual(["48 of 48", "2 of 3"]);
             },
             120_000,
@@ -1975,5 +2079,204 @@ describeDb(
       expect(await save(draft, otherQty(draft))).toBe("saved");
       expect((await bills(draft))[0].total).toBe(142);
     }, 120_000);
+    describe("W-3225: lowered on one of several invoices", () => {
+      const L = (qty: number, price: number): Line => ({ qty, billed: qty, price });
+      const three = (o: Seed = {}) =>
+        seed({
+          lines: [L(10, 5), L(5, 4), L(2, 3)],
+          split: [
+            [10, 0, 0],
+            [0, 5, 2],
+          ],
+          invoice: "DRAFT",
+          ...o,
+        });
+      const cutA = (s: Seeded, qty = 8) =>
+        onInvoice(s, 0, (r) => (r.orderItemId === s.a.id ? { qty } : {}));
+      const item = (s: Seeded, id: string, more: object) =>
+        save(s, { items: [{ id, correctDelivered: true, ...more }] });
+      const price = (s: Seeded, unitPrice: number) =>
+        save(s, { items: [{ id: s.a.id, unitPrice, overrideReason: "deal" }] });
+      const note = (s: Seeded) => save(s, orderNote());
+      const void_ = (s: Seeded, nth: number) =>
+        h.tenantCtx.run(s.tenantId, async () =>
+          h.invoicesService.voidInvoice((await ids(s))[nth], s.principal("TENANT_ADMIN") as any),
+        );
+      /** Live invoice totals after `steps`, every one of which saves. */
+      const after = async (
+        name: string,
+        s: Seeded,
+        ...steps: Array<(s: Seeded) => Promise<unknown>>
+      ) => {
+        for (const step of steps) expect((await step(s)) ?? "saved").toBe("saved");
+        const out = (await bills(s)).map((i) => i.total);
+        process.stdout.write(
+          `W3225 ${name} ${JSON.stringify(out)} ${JSON.stringify(await billed(s))}\n`,
+        );
+        return out;
+      };
+      const t = (name: string, run: () => Promise<void>) => it(name, run, 120_000);
+
+      // an edit of a sent invoice on a split sale is made from the sale, so the cut comes first
+      const send = async (s: Seeded) =>
+        h.prisma.invoice.update({
+          where: { id: (await ids(s))[0] },
+          data: { status: "SENT", sentAt: new Date() },
+        });
+      t("T1 two drafts, A cut to 8 on one, then an order note", async () => {
+        const s = await three();
+        expect(await after("T1", s, cutA, note, note)).toEqual([40, 26]);
+        expect((await billed(s))[0]).toBe("8 of 10");
+      });
+      t("T2 the cut invoice is sent, then an order note", async () => {
+        const s = await three();
+        await cutA(s);
+        await send(s);
+        expect((await after("T2", s, note))[0]).toBe(40);
+      });
+      t("T3 the cut invoice is sent and paid 40.00, then an order note", async () => {
+        const s = await three();
+        await cutA(s);
+        await send(s);
+        const [first] = await ids(s);
+        await h.prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: first,
+            amount: "40.00",
+            method: "CASH",
+            status: "PAID",
+          } as any,
+        });
+        await h.prisma.invoice.update({ where: { id: first }, data: { status: "PAID" } });
+        expect((await after("T3", s, note))[0]).toBe(40);
+      });
+      t("T4 10% tax", async () => {
+        const s = await three({ tax: 0.1 });
+        expect(await after("T4", s, cutA, note)).toEqual([44, 28.6]);
+      });
+      t("T5 15.20 order discount, 10% tax", async () => {
+        const s = await three({ tax: 0.1, orderDiscount: 15.2 });
+        expect(await after("T5", s, cutA, note)).toEqual([33, 22.88]);
+      });
+      t("T6 A at 6.00 on the order after the cut", async () => {
+        const s = await three();
+        expect(await after("T6", s, cutA, (x) => price(x, 6))).toEqual([48, 26]);
+      });
+      t("T7 A raised to 12 on the order after the cut", async () => {
+        const s = await three();
+        expect(await after("T7", s, cutA, (x) => item(x, x.a.id, { qty: 12 }))).toEqual([40, 26]);
+      });
+      t("T8 B raised to 6 on the order after the cut", async () => {
+        const s = await three();
+        expect(await after("T8", s, cutA, (x) => item(x, x.rows[1].id, { qty: 6 }))).toEqual([
+          40, 30,
+        ]);
+      });
+      t("T9 A cut to 8, then C taken off invoice 2, then a note", async () => {
+        const s = await three();
+        const off = (x: Seeded) =>
+          onInvoice(x, 1, (r) => (r.orderItemId === x.rows[2].id ? null : {}));
+        expect(await after("T9", s, cutA, off, note)).toEqual([40, 20]);
+      });
+      t("T10 boxed, cut to 44, then 36.00 a Case", async () => {
+        const s = await three({
+          lines: [{ qty: 48, billed: 48, price: 30, pack: 12 }, L(2, 5)],
+          split: [
+            [48, 0],
+            [0, 2],
+          ],
+        });
+        const cut = (x: Seeded) => onInvoice(x, 0, () => ({ qty: 44, boxes: 3, pieces: 8 }));
+        expect(await after("T10", s, cut, (x) => price(x, 36))).toEqual([132, 10]);
+      });
+      // no door reaches it: before delivery the invoice cannot be edited, after it the customer cannot send a list
+      it.todo("T11 a customer's list opened before the cut, sent after it");
+      it.each([0, 1])(
+        "T12 a draft voided (%s), then a note",
+        async (nth) => {
+          const s = await three();
+          const out = await after(
+            `T12-${nth}`,
+            s,
+            cutA,
+            (x) => void_(x, nth).then(() => "saved"),
+            note,
+          );
+          expect(out.reduce((n, v) => n + v, 0)).toBe(66);
+        },
+        120_000,
+      );
+      t("T13 Update invoice and save on invoice 2 after the cut on invoice 1", async () => {
+        const s = await three();
+        await cutA(s);
+        const invoiceId = (await ids(s))[1];
+        const ask = async (more: object) => {
+          const dto = {
+            replaceAll: false,
+            ackSentRevert: true,
+            items: [{ id: s.rows[1].id, qty: 6, correctDelivered: true }],
+            invoiceUpdate: { invoiceId, choices: {}, ...more },
+          };
+          return h.tenantCtx
+            .run(s.tenantId, () =>
+              h.orders.updateOrderItems(s.orderId, dto as any, s.principal("TENANT_ADMIN") as any),
+            )
+            .catch((e: any) => e.result ?? Promise.reject(e)) as Promise<any>;
+        };
+        const first = await ask({ dryRun: true }).catch((e: any) => e.getResponse());
+        // master refuses this too (same words); the cut stays either way
+        if (!first.invoicePreview) return expect(first.code).toBe("ORDER_INVOICES_NEED_REVIEW");
+        const { rows } = first.invoicePreview;
+        const choices = Object.fromEntries(
+          rows.filter((r: any) => r.allowed.length).map((r: any) => [r.key, r.allowed[0]]),
+        );
+        const box = (await ask({ dryRun: true, choices })).invoicePreview;
+        await ask({
+          choices,
+          expectedUpdatedAt: box.updatedAt,
+          expectedNewTotal: box.newInvoiceTotal,
+          expectedOrderTotal: box.orderTotalAfter,
+        });
+        expect((await after("T13", s))[0]).toBe(40);
+      });
+      t("G1 switch off", async () => {
+        const s = await three({ on: false });
+        expect(await after("G1", s, cutA, note)).toEqual([40, 26]);
+      });
+      t("G2 A back to 10 on the invoice, then a note", async () => {
+        const s = await three();
+        expect(await after("G2", s, cutA, (x) => cutA(x, 10), note)).toEqual([50, 26]);
+      });
+      t("G3 A to 6 on the order after the cut", async () => {
+        const s = await three();
+        expect(await after("G3", s, cutA, (x) => item(x, x.a.id, { qty: 6 }))).toEqual([30, 26]);
+      });
+      t("G4 only a raise on invoice 1, then a note", async () => {
+        const s = await three();
+        expect(await after("G4", s, (x) => cutA(x, 12), note)).toEqual([60, 26]);
+      });
+      t("G5 only C taken off, then a note", async () => {
+        const s = await three();
+        const off = (x: Seeded) =>
+          onInvoice(x, 1, (r) => (r.orderItemId === x.rows[2].id ? null : {}));
+        expect(await after("G5", s, off, note)).toEqual([50, 20]);
+      });
+      t("G6 stock stays at what left", async () => {
+        const s = await three();
+        const moved = async () =>
+          (
+            await h.prisma.stockMovement.findMany({
+              where: { tenantId: s.tenantId, productId: s.a.productId! },
+            })
+          ).map((m: any) => `${m.type} ${Number(m.quantity)}`);
+        const before = await moved();
+        await after("G6", s, cutA, note);
+        process.stdout.write(
+          `W3225 G6 stock ${JSON.stringify(before)} -> ${JSON.stringify(await moved())}\n`,
+        );
+        expect(await moved()).toEqual(before);
+      });
+    });
   },
 );

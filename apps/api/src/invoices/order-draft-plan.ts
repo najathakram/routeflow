@@ -80,7 +80,7 @@ export async function planOrderDraft(
   orderId: string,
   db: any,
   held?: HeldCounts,
-): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
+): Promise<Array<{ invoiceId: string; projectedTotal: number; given?: number }>> {
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
   if (!plan) {
@@ -107,5 +107,5 @@ export async function planOrderDraft(
     db,
     { preserveStatus: true, planOnly: true, held },
   );
-  return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total }));
+  return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total, given: p.given }));
 }

@@ -116,6 +116,7 @@ export async function voidInvoiceAndAuditInTx(
   });
   assertNotWrittenOff(early?.status, why.door, early?.invoiceNumber);
   const before = await invoiceAuditSnapshot(tx, id);
+  const others: any[] = orderId ? await tx.invoice.findMany({ where: { orderId } }) : [];
   await releaseWalletApplicationsInTx(deps, tx, id);
   const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
   const lines = orderId && why.door !== "order-cancel" ? await linesNow(tx, orderId) : [];
@@ -149,6 +150,8 @@ export async function voidInvoiceAndAuditInTx(
         ...before.creditNoteIds.map((c) => ({ type: "CreditNote", id: c })),
         ...sourced.map((n) => ({ type: "CreditNote", id: n.id, label: n.outcome })),
       ],
+      // W-3086: what each of the order's invoices has of its discount now, for an un-void
+      extra: { discounts: Object.fromEntries(others.map((i) => [i.id, Number(i.discount)])) },
     });
   return invoice;
 }
