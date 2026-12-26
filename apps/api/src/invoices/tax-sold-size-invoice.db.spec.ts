@@ -656,6 +656,25 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  it.each([
+    [2, 0.1, "piece", 2], // [48]
+    [4, 0.1, "piece", 4], // [96]
+    [2, 0, "piece", 2],
+    [4, 0, "piece", 4],
+    [2, 0.1, "box", 48],
+    [4, 0, "box", 96],
+  ] as const)(
+    "%i singles billed with %f tax each, then a pack of 24 (%s): up to %i are offered to credit",
+    async (qty, tax, reading, offered) => {
+      const w = await worlds.world({ ...A, reading });
+      const none = { trackedCategoryId: null };
+      if (!tax) await w.p.product.update({ where: { id: w.product.id }, data: none });
+      await w.sent(qty);
+      await w.repack();
+      expect(await w.leftToCredit(offered)).toEqual([offered]);
+    },
+  );
+
   describe("three boxes back after two were bought: the third at the 36.00 one box was billed for", () => {
     // R-4700: the extra box took its price per piece from the stored pack [508.80; 504.00; 936.00; 144.00]
     it.each([
