@@ -308,6 +308,19 @@ describeDb("W-3068: the invoice doors", () => {
     });
   });
 
+  it("24 to 12, one more case on the invoice: judged at the 72.20 this page billed, stored 76.80", async () => {
+    const w = await worlds.world({ ...B, to: 12, reading: "piece" });
+    await w.invoiceAlone();
+    await w.send();
+    await w.repack();
+    await w.limit(72.1);
+    const refused = { response: { code: "CREDIT_LIMIT_REFUSED" } };
+    await expect(w.editInvoice({ qty: 2 })).rejects.toMatchObject(refused);
+    await w.limit(72.3);
+    await w.editInvoice({ qty: 2 });
+    expect(await w.figures()).toMatchObject({ invTotal: 76.8 });
+  });
+
   it("credit limit 73, one bulk price over two invoices: both 39.40 [37.10]", async () => {
     const w = await worlds.world(B);
     await w.invoiceAlone();

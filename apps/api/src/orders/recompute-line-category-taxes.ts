@@ -110,11 +110,7 @@ export async function recomputeLineCategoryTaxes(
  * W-3068: the total a credit limit refusal is judged on: `total`, or lower where today's pack gives `lines` a lower tax. Putting
  * a wrong tax right is no raise by the person who saves, so it never causes the refusal. The document stores `total`.
  */
-export async function creditTotalOf(
-  db: any,
-  lines: readonly any[],
-  total: number,
-): Promise<number> {
+export async function creditTotalOf(db: any, lines: readonly any[], total: number) {
   const today = lines.map((li) => ({ ...li }));
   await recomputeLineCategoryTaxes(db, today, undefined, false, "today");
   const taxOf = (ls: readonly any[]) =>

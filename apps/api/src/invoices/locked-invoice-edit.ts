@@ -19,7 +19,7 @@ import {
 import { issuedEditVerdict, lineChangesOf } from "./issued-edit-verdict";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import type { CreditCheck } from "../orders/credit-sites";
-import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
+import { assertIssuedRaiseCredit, creditLineOf } from "./invoice-credit-gate";
 import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
@@ -366,7 +366,7 @@ export async function assertEditableUnderLock(
   const { invoice: inv } = locked;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
-  const lines = change.lines?.map((l) => l.data);
+  const lines = change.lines?.map(creditLineOf);
   await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true, lines); // C-2: a raise vs the limit
 }
 

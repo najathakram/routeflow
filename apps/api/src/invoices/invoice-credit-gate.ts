@@ -4,6 +4,7 @@ import { roundMoney } from "@routeflow/pricing";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { CreditEnforcementDeps } from "../orders/credit-limit-guard";
 import { creditTotalOf } from "../orders/recompute-line-category-taxes";
+import type { EditedLine } from "./invoice-edit-plan";
 import {
   creditSiteActs,
   judgeCreditAt,
@@ -180,6 +181,12 @@ export function judgeInvoiceRaise(
     { customerId, projectedTotal: raise, entity, preview },
   );
 }
+
+/** W-3068: an edited line as `creditTotalOf` reads it: this page billed a kept row that stored no pack per single piece. */
+export const creditLineOf = ({ rowId, data }: EditedLine) => ({
+  ...data,
+  unitsPerBox: data.unitsPerBox ?? (rowId ? 1 : null),
+});
 
 /**
  * Judge an issued plain invoice's raise, inside the edit's transaction, under the invoice row lock. The issued invoice is
