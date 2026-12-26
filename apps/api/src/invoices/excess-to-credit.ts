@@ -165,7 +165,7 @@ export async function moveInvoiceExcessToCreditInTx(
   ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
   move: PlannedExcessMove,
   opts: { wholePayment?: boolean } = {},
-): Promise<{ credit: number; status: string }> {
+): Promise<{ credit: number; status: string; creditId?: string }> {
   const inv = await tx.invoice.findUnique({
     where: { id: move.invoiceId },
     select: { ...MONEY_SELECT, invoiceNumber: true, order: { select: ORDER_SELECT } },
@@ -187,36 +187,39 @@ export async function moveInvoiceExcessToCreditInTx(
       code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
       message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: inv?.invoiceNumber }),
     });
+  let creditId: string | undefined; // the last share's: the only one with `wholePayment`
   for (const { row, amount } of plan.shares) {
     const left = roundMoney(Number(row.amount) - amount);
     await lowerPaymentAmountInTx(tx, ctx.tenantId, paymentAuditActor(ctx.user), row, left, {
       wholePayment: left === 0,
     });
-    await createAdvanceInTx(
-      tx,
-      {
-        customerId: inv.customerId,
-        amount,
-        balance: amount,
-        method: row.method,
-        reference: row.reference,
-        notes: null,
-        receivedAt: row.paidAt, // the money arrived then, not when the order was cut
-        sourcePaymentId: row.id,
-      },
-      recorderOf(ctx.user, "STAFF"),
-      {
-        refs: [
-          { type: "InvoicePayment", id: row.id },
-          { type: "Invoice", id: inv.id },
-          // only an order cut names the order: `own-credit.ts` reads it
-          ...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []),
-        ],
-        ...(inv.orderId ? {} : { reason: LOWERED_CREDIT_REASON }),
-      },
-    );
+    creditId = (
+      await createAdvanceInTx(
+        tx,
+        {
+          customerId: inv.customerId,
+          amount,
+          balance: amount,
+          method: row.method,
+          reference: row.reference,
+          notes: null,
+          receivedAt: row.paidAt, // the money arrived then, not when the order was cut
+          sourcePaymentId: row.id,
+        },
+        recorderOf(ctx.user, "STAFF"),
+        {
+          refs: [
+            { type: "InvoicePayment", id: row.id },
+            { type: "Invoice", id: inv.id },
+            // only an order cut names the order: `own-credit.ts` reads it
+            ...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []),
+          ],
+          ...(inv.orderId ? {} : { reason: LOWERED_CREDIT_REASON }),
+        },
+      )
+    )?.id;
   }
-  return { credit: move.excess, status: await restatusInTx(tx, inv, ctx.timeZone) };
+  return { creditId, credit: move.excess, status: await restatusInTx(tx, inv, ctx.timeZone) };
 }
 
 /** The invoice's status and paid day from its confirmed rows, after its money moved. */

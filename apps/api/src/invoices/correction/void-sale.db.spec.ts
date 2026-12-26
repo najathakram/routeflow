@@ -1684,4 +1684,251 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect([Number(again.total), Number(sold.total)]).toEqual([65, 65]);
       expect([100 - afterReopened, afterReopened - (await onHand(s.pA.id))]).toEqual([10, 10]);
     }, 120_000);
+
+  describe("W-2697 the void's own record on its order.cancelled row", () => {
+    const rows = (s: Seeded) =>
+      h.prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, entityId: s.order.id, action: "order.cancelled" },
+      });
+    const record = async (s: Seeded) => {
+      const all = await rows(s);
+      expect(all).toHaveLength(1);
+      return (all[0].meta as any).voidSale;
+    };
+    const figures = (lines: any[]) =>
+      lines.map(({ id, deliveredQty, qty }) => ({ id, deliveredQty, qty }));
+    const back = (s: Seeded) => [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }];
+    const takingBack = async (s: Seeded, shippedLines: unknown) => ({
+      takeBack: true,
+      expectedUpdatedAt: (
+        await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } })
+      ).updatedAt.toISOString(),
+      shippedLines,
+    });
+
+    const all = async (s: Seeded) =>
+      (
+        await h.prisma.auditLog.findMany({
+          where: { tenantId: s.tenantId, entityId: s.order.id, action: "order.cancelled" },
+          orderBy: { createdAt: "asc" },
+        })
+      ).map((r) => (r.meta as any).voidSale);
+    const credits = async (s: Seeded) =>
+      h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+
+    it("cut first: the payment names the credit this void made, not the older one of the same payment", async () => {
+      const s = await seed({ paid: 50 });
+      const row = await h.prisma.invoicePayment.findFirstOrThrow({
+        where: { invoiceId: s.invoice.id },
+      });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { total: 40, subtotal: 40, status: "PAID" },
+      });
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.prisma.tenantTransaction((tx: any) =>
+          moveInvoiceExcessToCreditInTx(
+            tx,
+            { user: s.principal, tenantId: s.tenantId, timeZone: null },
+            { invoiceId: s.invoice.id, rowId: row.id, excess: 10, body: {} },
+          ),
+        ),
+      );
+      await run(s, await takingBack(s, back(s)));
+      const made = (await record(s)).payments[0];
+      expect(made.amount).toBe(40);
+      expect(Number((await credits(s)).find((c) => c.id === made.creditId)!.amount)).toBe(40);
+    });
+
+    it("void, put back, void again, twice: a payment already at 0.00 names no credit; choices and office records are kept", async () => {
+      const s = await seed({ paid: 50 });
+      const first = await h.prisma.deliveryMutation.findFirstOrThrow({
+        where: { orderId: s.order.id },
+      });
+      await h.prisma.deliveryMutation.update({
+        where: { id: first.id },
+        data: { quantityDelivered: 4 },
+      });
+      const { id: _id, createdAt: _at, ...rest } = first as any;
+      await h.prisma.deliveryMutation.create({ data: { ...rest, quantityDelivered: 6 } });
+      const memo = await h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          creditNoteNumber: `CM-${s.order.id}`,
+          amount: 5,
+          status: "ISSUED",
+        } as any,
+      });
+      await h.prisma.orderCreditNote.create({
+        data: { tenantId: s.tenantId, orderId: s.order.id, creditNoteId: memo.id, amount: 5 },
+      });
+      await run(s, await takingBack(s, back(s)));
+      const [one] = await all(s);
+      expect(one.orderCredits).toEqual([{ creditNoteId: memo.id, amount: 5 }]);
+      expect(one.officeRows.map((r: any) => r.quantity).sort()).toEqual([4, 6]);
+      const made = one.payments[0].creditId;
+      expect(made).toBeDefined();
+
+      // by hand: reopened and unvoided, then the credit goes back onto the invoice
+      for (let round = 0; round < 2; round++) {
+        await h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+        await h.tenantCtx.run(s.tenantId, () =>
+          h.invoicesService.unvoidInvoice(s.invoice.id, s.principal),
+        );
+        await h.prisma.advancePayment.update({ where: { id: made }, data: { balance: 0 } });
+        await h.prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: s.invoice.id,
+            amount: "50.00",
+            method: "ADVANCE",
+            status: "PAID",
+            advancePaymentId: made,
+          } as any,
+        });
+        await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PAID" } });
+        await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "DELIVERED" } });
+        await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { deliveredQty: 10 } });
+        await run(s, await takingBack(s, back(s)));
+      }
+      const last = (await all(s)).at(-1);
+      expect(last.payments.map((p: any) => [p.method, p.amount, p.creditId]).sort()).toEqual([
+        ["ADVANCE", 50, undefined],
+        ["CASH", 0, undefined],
+      ]);
+      expect(await credits(s)).toHaveLength(1);
+    });
+
+    it("two payments of 40.00 get two different credits", async () => {
+      const s = await seed({ pays: [{ amount: 40 }, { amount: 40 }] });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { total: 80, subtotal: 80, status: "PAID" },
+      });
+      await run(s, await takingBack(s, back(s)));
+      const { payments } = await record(s);
+      expect(new Set(payments.map((p: any) => p.creditId)).size).toBe(2);
+      for (const p of payments)
+        expect((await credits(s)).find((c) => c.id === p.creditId)!.sourcePaymentId).toBe(p.id);
+    });
+
+    it("two cash payments: the invoice as it was before the take-back, each payment with its credit", async () => {
+      const s = await seed({ pays: [{ amount: 30 }, { amount: 20 }] });
+      const sentAt = new Date("2026-01-02T03:04:05.000Z");
+      const paidAt = new Date("2026-01-03T03:04:05.000Z");
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { status: "PAID", sentAt, paidAt },
+      });
+      await run(s, await takingBack(s, back(s)));
+      const r = await record(s);
+      expect(r.invoice).toEqual({
+        id: s.invoice.id,
+        status: "PAID",
+        sentAt: sentAt.toISOString(),
+        paidAt: paidAt.toISOString(),
+      });
+      expect(figures(r.lines)).toEqual([{ id: s.lineA.id, deliveredQty: 10, qty: 10 }]);
+      const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+      expect(r.payments).toHaveLength(2);
+      for (const p of r.payments) {
+        expect(p).toMatchObject({ method: "CASH", status: "PAID" });
+        expect(p.creditId).toBe(credits.find((c) => c.sourcePaymentId === p.id)!.id);
+        expect(Number(credits.find((c) => c.id === p.creditId)!.amount)).toBe(p.amount);
+      }
+      // what master does, unchanged
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+      expect(await onHand(s.pA.id)).toBe(100);
+    });
+
+    it("a customer credit already on the invoice is named with its amount, and goes back as before", async () => {
+      const s = await seed({ pays: [{ amount: 10 }] });
+      const advance = await h.prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          amount: 15,
+          balance: 0,
+          method: "CASH",
+        } as any,
+      });
+      await h.prisma.invoicePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          amount: "15.00",
+          method: "ADVANCE",
+          status: "PAID",
+          advancePaymentId: advance.id,
+        } as any,
+      });
+      await run(s, await takingBack(s, back(s)));
+      const r = await record(s);
+      expect(r.payments.map((p: any) => [p.method, p.amount, p.advancePaymentId]).sort()).toEqual([
+        ["ADVANCE", 15, advance.id],
+        ["CASH", 10, null],
+      ]);
+      const after = await h.prisma.advancePayment.findUniqueOrThrow({ where: { id: advance.id } });
+      expect(Number(after.balance)).toBe(15);
+    });
+
+    it("the order's total and what each line was sold as, as before the void", async () => {
+      const s = await seed({});
+      const before = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      await run(s, { shippedLines: back(s) });
+      const r = await record(s);
+      const sold = {
+        unitPrice: 5,
+        productId: s.pA.id,
+        unitLabel: null,
+        unitsPerBox: null,
+        boxes: null,
+      };
+      expect([r.total, r.lines]).toEqual([Number(before.total), [expect.objectContaining(sold)]]);
+      expect(r.total).toBeGreaterThan(0);
+    });
+
+    it("goods kept, after an earlier cut: the delivered figure is the one before the void (10 of a line of 8)", async () => {
+      const s = await seed({ cutTo: 8 });
+      await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
+      expect(figures((await record(s)).lines)).toEqual([
+        { id: s.lineA.id, deliveredQty: 10, qty: 8 },
+      ]);
+    });
+
+    it("two invoices on the order, B's voided earlier: every line's delivered figure", async () => {
+      const s = await seed({ siblings: true });
+      await h.prisma.invoice.updateMany({
+        where: { tenantId: s.tenantId, id: { not: s.invoice.id } },
+        data: { status: "VOID" },
+      });
+      await run(s, {
+        shippedLines: [...back(s), { orderItemId: s.lineB.id, answer: "CAME_BACK" }],
+      });
+      const r = await record(s);
+      expect(figures(r.lines).sort((a: any, b: any) => a.deliveredQty - b.deliveredQty)).toEqual([
+        { id: s.lineB.id, deliveredQty: 5, qty: 5 },
+        { id: s.lineA.id, deliveredQty: 10, qty: 10 },
+      ]);
+    });
+
+    it("a till sale writes it too", async () => {
+      const s = await seed();
+      await h.prisma.order.update({ where: { id: s.order.id }, data: { counterSale: true } });
+      await run(s, { shippedLines: back(s) });
+      expect((await record(s)).invoice.id).toBe(s.invoice.id);
+    });
+
+    it("a void that fails after its first write leaves no record; a plain office cancel writes none", async () => {
+      const s = await seed({ paid: 50 });
+      await expect(run(s, { shippedLines: back(s) })).rejects.toThrow();
+      expect(await rows(s)).toHaveLength(0);
+      const c = await seed({ shipped: false });
+      await h.tenantCtx.run(c.tenantId, () =>
+        h.orders.changeStatus(c.order.id, { status: "CANCELLED" } as any, c.principal),
+      );
+      expect((await rows(c))[0].meta).toEqual({ fromStatus: "CONFIRMED" });
+    });
+  });
 });
