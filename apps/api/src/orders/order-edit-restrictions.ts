@@ -74,7 +74,8 @@ export const HELD_LINE_SELECT = {
   ...STORED_UNIT_LINE_SELECT, // the stored unit snapshot the diff branch reads (master, units_v1)
   deliveredQty: true,
   invoicedQty: true,
-  name: true, // W-2915: a renamed line changes what a sent invoice says
+  name: true, // W-2915: name and notes are what a sent invoice says
+  notes: true,
   unitPrice: true,
   subtotal: true, // SA-1097: the stored money that vouches for a split line's pack when the line can't say
   promoFreeUnits: true,

@@ -22,10 +22,14 @@ export function useMyPermissions(userId: string | undefined, options?: { enabled
 }
 
 /** The groups switched OFF: every group minus the ones held. Feed it to `staffMay(role, action, denied)`. */
-export function deniedGroupsOf(perms: Pick<MyPermissions, "groups"> | null | undefined): string[] {
+export function deniedGroupsOf(
+  perms: Pick<MyPermissions, "groups" | "issuedEditOff"> | null | undefined,
+): string[] {
   if (!perms) return [];
   const held = new Set<string>(perms.groups);
-  return allPermissionGroups().filter((g) => !held.has(g));
+  return allPermissionGroups().filter(
+    (g) => !held.has(g) && (g !== "ISSUED_EDIT" || perms.issuedEditOff),
+  );
 }
 
 /**

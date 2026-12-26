@@ -119,6 +119,15 @@ describe("W-2915 invoice page, the switch", () => {
     expect(screen.queryByText("Reopen invoice") !== null).toBe(offered);
   });
 
+  it.each([
+    ["switched off, had been sent", ["ISSUED_EDIT"], "2026-09-02T00:00:00.000Z", false],
+    ["switched off, a voided draft", ["ISSUED_EDIT"], null, true],
+    ["not switched off", [], "2026-09-02T00:00:00.000Z", true],
+  ])("Unvoid: %s", (_name, denied, sentAt, offered) => {
+    show(denied as string[], { status: "VOID", sentAt, editBlocked: null });
+    expect(screen.queryAllByRole("button", { name: /unvoid/i }).length > 0).toBe(offered);
+  });
+
   it("guard: switched off, a draft keeps Adjust prices", () => {
     show(["ISSUED_EDIT"], { status: "DRAFT", editBlocked: null });
     expect(button("Adjust prices")).not.toBeNull();

@@ -151,16 +151,17 @@ describeDb("IF-2c: who may edit an issued invoice - real Postgres (PR 12c)", () 
     expect((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.status).toBe("DRAFT");
   });
 
-  it("W-2915: switched off: no reopen of a paid invoice, so no edit through a draft", async () => {
-    const s = await seed("reopen-off", { status: "PAID", lines: [TEN] });
+  it("W-2915: switched off: no unvoid of an invoice that had been sent; a voided draft unvoids", async () => {
+    const s = await seed("unvoid-off", { status: "VOID", lines: [TEN] });
+    await prisma.invoice.update({ where: { id: s.inv.id }, data: { sentAt: new Date() } });
     const before = await snapshot(s.inv.id);
     const actor = await staff(s, "OPERATOR", ["ISSUED_EDIT"]);
     await expect(
-      run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, actor)),
+      run(s.tenantId, () => invoicesService.unvoidInvoice(s.inv.id, actor)),
     ).rejects.toMatchObject({ status: 409, response: notAdmin });
     expect(await snapshot(s.inv.id)).toBe(before);
-    const colleague = await staff(s, "OPERATOR");
-    await run(s.tenantId, () => invoicesService.reopenInvoice(s.inv.id, colleague));
+    await prisma.invoice.update({ where: { id: s.inv.id }, data: { sentAt: null } });
+    await run(s.tenantId, () => invoicesService.unvoidInvoice(s.inv.id, actor));
     expect((await prisma.invoice.findUnique({ where: { id: s.inv.id } }))!.status).toBe("DRAFT");
   });
 

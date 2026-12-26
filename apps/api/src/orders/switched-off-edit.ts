@@ -1,7 +1,10 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { INVOICE_EDIT_REFUSAL_MESSAGES, invoiceEditRefusal } from "../invoices/invoice-edit-policy";
+import { carryProductCategoryLabels } from "../invoices/invoice-line-grouping";
+import { LINE_NAME_PRODUCT_SELECT } from "../invoices/invoice-line-name";
 import { issuedEditSwitchedOff } from "../invoices/issued-edit-permission";
+import { splitKeptItems } from "../invoices/kept-invoice-lines";
 import { selectEditRevertedInvoices } from "../invoices/order-edit-revert-set";
 import { soleDraftTarget } from "../invoices/order-draft-plan";
 import { roundMoney } from "@routeflow/pricing";
@@ -16,6 +19,7 @@ export function switchedOffOrderEdit(
   prisma: Parameters<typeof issuedEditSwitchedOff>[0],
   user: Parameters<typeof issuedEditSwitchedOff>[1],
   orderId: string,
+  invoices?: { projectEditedInvoiceTotals(...args: any[]): Promise<any[]> },
 ) {
   let off: Promise<boolean> | undefined;
   const isOff = () => (off ??= issuedEditSwitchedOff(prisma, user, prisma.getTenantId()));
@@ -28,11 +32,44 @@ export function switchedOffOrderEdit(
       where: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
       select: { id: true },
     }));
-  /** Do the lines bill the same after the edit's writes? `only`: judge just the lines already on the invoice. */
-  const billsTheSame = async (tx: any, heldItems: readonly any[], only: boolean) => {
+  /** Would a colleague's save leave every issued invoice's rows and total as they are? Unknown counts as no. */
+  const wouldStay = async (tx: any) => {
+    const sent = await tx.invoice.findMany({
+      where: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
+      include: { items: { include: { product: { select: LINE_NAME_PRODUCT_SELECT } } } },
+    });
+    const scope = { resync: true, partials: false };
+    const plans = (await invoices?.projectEditedInvoiceTotals(tx, orderId, scope)) ?? [];
+    return sent.every((inv: any) => {
+      const plan = plans.find((p) => p.invoiceId === inv.id);
+      if (!plan?.lines || roundMoney(plan.projectedTotal) !== roundMoney(Number(inv.total)))
+        return false;
+      const rows = inv.items.filter((i: any) => i.orderItemId); // a hand-added fee row is kept as it is
+      const lines = plan.lines.map(({ position: _, ...l }: any) => l); // where a line sits is not what it says
+      const next = splitKeptItems(rows, carryProductCategoryLabels(lines, rows));
+      return !next.create.length && !next.updates.length && next.keepIds.length === rows.length;
+    });
+  };
+  /** The order lines the issued invoices bill; by invoiced count where an issued line carries no link. */
+  const sentLines = async (tx: any, heldItems: readonly any[]) => {
+    const rows = await tx.invoiceItem.findMany({
+      where: { invoice: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } } },
+      select: { orderItemId: true },
+    });
+    const linked = rows.every((r: any) => r.orderItemId);
+    const counted = heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id);
+    return new Set<string>(linked ? rows.map((r: any) => r.orderItemId) : counted);
+  };
+  /** Do the lines in `on` (null: all) bill the same after the edit's writes? `words`: compare what they say too. */
+  const billsTheSame = async (
+    tx: any,
+    heldItems: readonly any[],
+    on: Set<string> | null,
+    words: boolean,
+  ) => {
     const after = await tx.orderItem.findMany(heldLinesOf(orderId));
-    const on = new Set(heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
-    const bills = (rows: readonly any[]) => billed(only ? rows.filter((l) => on.has(l.id)) : rows);
+    const bills = (rows: readonly any[]) =>
+      billed(on ? rows.filter((l) => on.has(l.id)) : rows, words);
     return bills(after) === bills(heldItems);
   };
   return {
@@ -52,14 +89,16 @@ export function switchedOffOrderEdit(
         message: AT_STOP_REFUSAL,
       });
     },
-    /** Partly invoiced where the invoice leads: billed lines the same leaves the sent invoice (true), else refused. */
-    async keepsPart(tx: any, heldItems: readonly any[]) {
-      if (!shouldSkipInPlaceResync(heldItems)) return false;
+    isOff,
+    /** For the in-transaction restatement: true = write no invoice (partly invoiced), "drafts" = no issued one. */
+    async keeps(tx: any, heldItems: readonly any[]): Promise<boolean | "drafts"> {
       if (!(await isOff()) || !(await issued(tx))) return false;
-      if (!(await billsTheSame(tx, heldItems, true))) throw refusal();
+      if (!shouldSkipInPlaceResync(heldItems)) return "drafts";
+      const on = await sentLines(tx, heldItems);
+      if (!(await billsTheSame(tx, heldItems, on, false)) && !(await wouldStay(tx)))
+        throw refusal();
       return true;
     },
-    /** Call after the edit's line and total writes. */
     async assertSentUnchanged(
       tx: any,
       heldItems: readonly any[],
@@ -76,10 +115,16 @@ export function switchedOffOrderEdit(
         ? await issued(tx)
         : mirror || (await selectEditRevertedInvoices(tx, orderId)).length > 0;
       if (!reached) return;
-      const only = part && !mirror; // a deposit invoice is rebuilt from every live line
+      // Delivered: only what the issued invoices bill counts. Before delivery a deposit invoice takes every line.
+      const sent = postDeliveryEdit ? await sentLines(tx, heldItems) : null;
+      const counted = new Set(heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
+      const on = sent ?? (part && !mirror ? (counted as Set<string>) : null);
+      const only = !!on && heldItems.some((l) => l.status !== "CANCELLED" && !on.has(l.id));
       const money = (v: unknown) => roundMoney(Number(v ?? 0));
       const sameTotal = only || money(totalAfter) === money(totalBefore);
-      if (sameTotal && (await billsTheSame(tx, heldItems, only))) return;
+      // Delivered, the sent invoice is not restated, so a note cannot reach it; before delivery it can.
+      if (sameTotal && (await billsTheSame(tx, heldItems, on, !postDeliveryEdit))) return;
+      if (postDeliveryEdit && (await wouldStay(tx))) return;
       throw refusal();
     },
   };
@@ -115,12 +160,21 @@ export function assertBulkRepriceAllowed(
   });
 }
 
-/** What the lines bill, in no order: a save that only restates them leaves this as it was. */
-const billed = (lines: readonly any[]): string =>
+/** What the lines bill (`words`: and say), in no order: a save that only restates them leaves this as it was. */
+const billed = (lines: readonly any[], words: boolean): string =>
   lines
     .filter((l) => l.status !== "CANCELLED")
-    .map((l) =>
-      [l.productId, l.name, Number(l.qty), l.boxes ?? 0, l.pieces ?? 0, Number(l.unitPrice)].join(),
-    )
+    .map((l) => {
+      const said = words ? [l.notes, l.unitLabel] : [];
+      return [
+        l.productId,
+        l.name,
+        Number(l.qty),
+        l.boxes ?? 0,
+        l.pieces ?? 0,
+        Number(l.unitPrice),
+        ...said,
+      ].join();
+    })
     .sort()
     .join(";");

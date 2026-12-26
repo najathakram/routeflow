@@ -99,6 +99,10 @@ export class OperatorPermissionsService {
       version,
       mode: PERMISSIONS_MODE,
       priceEditAllowed: priceEditReported(user.role, groups, ALL_PERMISSION_GROUPS),
+      // W-2915: said outright, so a web that is ahead of this API never reads a missing group as switched off
+      ...(user.role === UserRole.OPERATOR && !groups.includes("ISSUED_EDIT")
+        ? { issuedEditOff: true as const }
+        : {}),
     };
   }
 }

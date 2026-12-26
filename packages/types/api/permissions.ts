@@ -160,6 +160,8 @@ export interface MyPermissions {
    * role and the deny list. The web reads this, never a role, to enable or disable "Add custom item".
    */
   priceEditAllowed: boolean;
+  /** Present only for an operator switched off "Change sent invoices" (W-2915). Absent = allowed. */
+  issuedEditOff?: true;
 }
 
 /** Body of `PUT /users/:id/permissions`. `drawn` is the groups the client showed; `granted` is the ones ON among them. */

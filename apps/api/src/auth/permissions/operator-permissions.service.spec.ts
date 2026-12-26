@@ -203,6 +203,15 @@ describe("OperatorPermissionsService.mine (the /me payload)", () => {
     expect(out.groups).toEqual(HELD.filter((g) => g !== "DISPATCH"));
   });
 
+  it("W-2915: says `issuedEditOff` only for an operator switched off", async () => {
+    const mine = async (deniedPermissionGroups: string[]) => {
+      prisma.user.findFirst.mockResolvedValue({ deniedPermissionGroups, permissionsVersion: 1 });
+      return service.mine({ sub: "op1", tenantId: "t1", role: UserRole.OPERATOR });
+    };
+    expect((await mine(["ISSUED_EDIT"])).issuedEditOff).toBe(true);
+    expect(await mine([])).not.toHaveProperty("issuedEditOff");
+  });
+
   it("driver: no groups, isAccountAdmin false", async () => {
     const out = await service.mine({ sub: "d1", tenantId: "t1", role: UserRole.DRIVER });
     expect(out).toEqual({

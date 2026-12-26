@@ -150,12 +150,12 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     const ask = issuedEditAsker(prisma, user, "t1");
     expect([await ask(), await ask()]).toEqual([true, true]);
     expect(policy).toHaveBeenCalledTimes(1);
-    expect(policy).toHaveBeenCalledWith(prisma, user, "t1");
+    expect(policy).toHaveBeenCalledWith(prisma, user, "t1", true); // W-2915: the order door
     // no user id, or a role that is not a UserRole: asked as no one (fail closed)
     for (const bad of [{ role: "OPERATOR" }, { role: "NOT_A_ROLE", sub: "u1" }, undefined]) {
       policy.mockClear();
       await issuedEditAsker(prisma, bad, "t1")();
-      expect(policy).toHaveBeenCalledWith(prisma, undefined, "t1");
+      expect(policy).toHaveBeenCalledWith(prisma, undefined, "t1", true);
     }
   });
 

@@ -833,6 +833,237 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       .map((l) => [l.orderItemId, Number(l.qty), Number(l.unitPrice)].join())
       .sort();
 
+  /** The sent invoice's own lines, notes and total. */
+  const sentNow = async (s: Seeded) => {
+    const inv = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoice!.id },
+      include: { items: true },
+    });
+    const rows = inv.items.map((l) => [l.orderItemId, Number(l.qty), Number(l.unitPrice), l.notes]);
+    return [inv.status, Number(inv.total), rows.map((r) => r.join()).sort()];
+  };
+  /** Line A's sent invoice line priced 4.50 under the order's 5.00. */
+  const pricedUnder = async (s: Seeded) => {
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice!.id, orderItemId: s.lineA.id },
+      data: { unitPrice: 4.5, subtotal: 45 },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { subtotal: 65, total: 65 },
+    });
+  };
+  const note = (s: Seeded) =>
+    tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [], notes: "leave at the door" },
+        s.principal("OPERATOR"),
+      ),
+    );
+
+  it("W-2915: switched off: an order note leaves the sent invoice as it was", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await pricedUnder(s);
+    await deny(s, ["ISSUED_EDIT"]);
+    const before = await sentNow(s);
+    await note(s);
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off: a line note on a delivered line leaves the sent invoice as it was", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await deny(s, ["ISSUED_EDIT"]);
+    const before = await sentNow(s);
+    await edit(s, [{ id: s.lineA.id, notes: "side door" }], "OPERATOR");
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off, before delivery: a line note that would reach the sent deposit invoice is not saved", async () => {
+    const s = await sentPending(["ISSUED_EDIT"]);
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: { depositPercent: 50 } });
+    const before = await sentNow(s);
+    await expect(
+      editWith(s, { items: [{ id: s.lineA.id, notes: "side door" }] }),
+    ).rejects.toMatchObject({ message: SWITCHED_OFF });
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off, before delivery: a note leaves a sent deposit invoice priced under the order", async () => {
+    const s = await sentPending(["ISSUED_EDIT"]);
+    switchOn.delete(s.tenantId); // the order-led path: the invoice is rewritten after the commit
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice!.id },
+      data: { unitPrice: 4.5, subtotal: 45 },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { depositPercent: 50, subtotal: 45, total: 45 },
+    });
+    const before = await sentNow(s);
+    await note(s);
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off: a line billed only on a draft invoice saves", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const draft = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV-D-${s.order.id.slice(0, 8)}`,
+        status: "DRAFT",
+        dueDate: new Date(),
+        subtotal: 20,
+        total: 20,
+      },
+    });
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice!.id, orderItemId: s.lineB.id },
+      data: { invoiceId: draft.id },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { subtotal: 50, total: 50 },
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    const before = await sentNow(s);
+    await edit(s, [{ id: s.lineB.id, qty: 7, correctDelivered: true }], "OPERATOR");
+    expect(await sentNow(s)).toEqual(before);
+    const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineB.id } });
+    const drafted = await prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: draft.id } });
+    expect([Number(line.qty), Number(drafted.qty)]).toEqual([7, 7]);
+  }, 90_000);
+
+  /** Line A's 10 pieces: 6 on the sent invoice at 4.50 (order price 5.00), 4 on a draft. */
+  const splitLine = async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const draft = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV-S-${s.order.id.slice(0, 8)}`,
+        status: "DRAFT",
+        dueDate: new Date(),
+        subtotal: 20,
+        total: 20,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              orderItemId: s.lineA.id,
+              productId: s.pA.id,
+              description: "A",
+              qty: 4,
+              unitPrice: 5,
+              subtotal: 20,
+            },
+          ],
+        } as never,
+      },
+    });
+    await prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice!.id, orderItemId: s.lineA.id },
+      data: { qty: 6, unitPrice: 4.5, subtotal: 27 },
+    });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { subtotal: 47, total: 47 },
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    return { s, draft };
+  };
+
+  it.each([
+    ["a note", null],
+    ["more of the line", 12],
+    ["less of the line", 8],
+  ])(
+    "W-2915: switched off, a line shared by a sent and a draft invoice: %s",
+    async (_name, qty) => {
+      const { s, draft } = await splitLine();
+      const before = await sentNow(s);
+      const result = await (
+        qty === null
+          ? note(s)
+          : edit(s, [{ id: s.lineA.id, qty, correctDelivered: true }], "OPERATOR")
+      ).then(
+        () => "saved",
+        (e) => e.message,
+      );
+      expect(await sentNow(s)).toEqual(before);
+      const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: draft.id } });
+      const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineA.id } });
+      const pieces = rows.reduce((n, r) => n + Number(r.qty), 0);
+      // a line shared by two invoices reaches neither, for anyone: a colleague's note gets the same answer
+      if (qty === null) {
+        await deny(s, []);
+        expect(result).toMatch(/can't reach its invoices/);
+        await expect(note(s)).rejects.toMatchObject({ message: result });
+      }
+      expect(rows.map((r) => Number(r.unitPrice))).toEqual([5]);
+      expect(6 + pieces).toBeLessThanOrEqual(Number(line.qty));
+    },
+    90_000,
+  );
+
+  it.each(["a delivery fee not on the invoice", "an invoice priced under the order"])(
+    "W-2915: staff: two delivered lines, the short one lowered saves (%s)",
+    async (shape) => {
+      const s = await seed({ withB: { d: 5 } });
+      await prisma.orderItem.update({
+        where: { id: s.lineA.id },
+        data: { deliveredQty: 6, invoicedQty: 6 },
+      });
+      const unitPrice = shape.startsWith("an invoice") ? 4 : 5;
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoice!.id, orderItemId: s.lineA.id },
+        data: { qty: 6, unitPrice, subtotal: 6 * unitPrice },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice!.id },
+        data: { subtotal: 20 + 6 * unitPrice, total: 20 + 6 * unitPrice },
+      });
+      if (unitPrice === 5)
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { shippingFee: 7, total: 77 },
+        });
+      await edit(s, [{ id: s.lineA.id, qty: 6 }], "OPERATOR");
+    },
+    90_000,
+  );
+
+  const cutA = (s: Seeded, qty: number) =>
+    edit(s, [{ id: s.lineA.id, qty, correctDelivered: true }], "OPERATOR");
+
+  it("W-2915: switched off: a delivered line cut to what the sent invoice bills saves, the invoice as it was", async () => {
+    const s = await partlyBilled();
+    const before = await sentNow(s);
+    await cutA(s, 6);
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off: a cut below what the sent invoice bills is refused, the invoice as it was", async () => {
+    const s = await partlyBilled();
+    const before = await sentNow(s);
+    await expect(cutA(s, 5)).rejects.toMatchObject({ message: SWITCHED_OFF });
+    expect(await sentNow(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2915: switched off: with only a draft invoice a delivered line is corrected as a colleague does", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { status: "DRAFT", sentAt: null },
+    });
+    await deny(s, ["ISSUED_EDIT"]);
+    await cutA(s, 8);
+    expect(await invoiceNow(s)).toEqual([60, "DRAFT"]);
+  }, 90_000);
+
   it("W-2915: switched off, partly invoiced sale: an added line saves and the sent invoice is as it was", async () => {
     const s = await partlyBilled();
     const before = [await invoiceNow(s), await billedRows(s)];

@@ -61,6 +61,7 @@ const NOT_SHOWN: Record<string, string> = {
   "orders/delivered-line-projection.ts":
     "reads invoice line ids to find a credit standing on the order; shows no list (W-1726)",
   "orders/edit-overpay-judge.ts": "matches lines by id for the credit floor (B1595)",
+  "orders/switched-off-edit.ts": "reads which order lines a sent invoice bills; nothing is shown",
   "orders/open-order-lines.ts": "sums",
   "returns/inline-returns-pricing.ts": "caps a return credit at the last paid price (W-1316)",
   "returns/inline-returns-quote.service.ts": "matches lines for a return",

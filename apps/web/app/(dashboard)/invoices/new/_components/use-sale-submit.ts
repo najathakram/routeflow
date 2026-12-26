@@ -12,6 +12,7 @@ import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { saleUndoAction } from "../sale-undo";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import {
   saleUnitPriceField,
@@ -153,6 +154,7 @@ export function useSaleSubmit({
 }: SaleSubmitDeps) {
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
+  const undoOff = useDeniedGroups().includes("ISSUED_EDIT"); // W-2915: the server refuses it
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
   function saleBodyOf(lines: LineItemState[], send: boolean, asDraft?: boolean) {
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
@@ -255,7 +257,7 @@ export function useSaleSubmit({
               : {
                   title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
                   variant: "success",
-                  ...(invoiceLed
+                  ...(invoiceLed || undoOff
                     ? {}
                     : saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push)),
                 },

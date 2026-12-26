@@ -95,6 +95,7 @@ export async function syncInvoicesAfterEdit(
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
+    leaveIssued?: boolean; // W-2915: a switched-off person's edit writes drafts only
   },
   actor: string | null,
   staffEdit: boolean,
@@ -119,9 +120,11 @@ export async function syncInvoicesAfterEdit(
     invoicesRestated = restatedOf(routing.restatedRows);
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
-      const resynced = await (actor
-        ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor)
-        : invoices.resyncOrderInvoicesForEdit(orderId));
+      const resynced = await (routing.leaveIssued
+        ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor, undefined, true)
+        : actor
+          ? invoices.resyncOrderInvoicesForEdit(orderId, undefined, undefined, actor)
+          : invoices.resyncOrderInvoicesForEdit(orderId));
       rebuilt = resynced !== null; // null: nothing linked, or an unclean partition (bailed)
       invoicesRestated = restatedOf(resynced);
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
@@ -132,6 +135,7 @@ export async function syncInvoicesAfterEdit(
     const res = await invoices.reconcileOrderDraftInvoice(orderId, {
       basis: "order",
       ...(actor ? { actor } : {}),
+      ...(routing.leaveIssued ? { leaveIssued: true } : {}),
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
   }

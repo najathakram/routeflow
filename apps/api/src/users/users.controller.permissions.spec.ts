@@ -63,8 +63,8 @@ describe("GET /users/me/permissions", () => {
       mode: "shadow",
       priceEditAllowed: true,
     });
-    // 12 groups (+ BAD_DEBT, COUNTER T3a, PAYMENT_SPLIT H-4a); PAYMENT_SPLIT needs a grant record (R-559), so 11 held
-    expect(res.body.groups).toHaveLength(11);
+    // 13 groups (+ ISSUED_EDIT, W-2915); PAYMENT_SPLIT needs a grant record (R-559), so 12 held
+    expect(res.body.groups).toHaveLength(12);
   });
 
   it("an operator whose token carries a legacy isAdmin flag is still not an account admin", async () => {

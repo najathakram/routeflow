@@ -80,7 +80,7 @@ export function issuedEditAsker(
   const actor: Pick<JwtPayload, "sub" | "role"> | undefined =
     user?.sub && isUserRole(user.role) ? { sub: user.sub, role: user.role } : undefined;
   let answer: Promise<boolean> | undefined;
-  return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId));
+  return () => (answer ??= mayEditIssuedInvoice(prisma, actor, tenantId, true));
 }
 
 export type DeliveredModes = Map<string, LineEditDecision>;

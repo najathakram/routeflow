@@ -33,6 +33,7 @@ export async function mayEditIssuedInvoice(
   prisma: { forTenant(): unknown; getTenantId(): string | null | undefined },
   actor: Pick<JwtPayload, "sub" | "role"> | null | undefined,
   requestTenantId: string | null | undefined,
+  onOrder?: boolean, // W-2915: the order door ignores the switch; it judges by what a sent invoice becomes
 ): Promise<boolean> {
   if (isAdminInTenant(actor, requestTenantId)) return true;
   if (!actor?.sub || actor.role !== UserRole.OPERATOR || !requestTenantId) return false;
@@ -46,7 +47,8 @@ export async function mayEditIssuedInvoice(
     role: UserRole.OPERATOR,
     tenantId: requestTenantId,
   });
-  return issuedEditAllowed(actor.role, requestTenantId, setting, denied);
+  const held = onOrder ? denied.filter((g) => g !== "ISSUED_EDIT") : denied;
+  return issuedEditAllowed(actor.role, requestTenantId, setting, held);
 }
 
 /** The pure rule behind `mayEditIssuedInvoice`, for one role, tenant, setting and set of denied groups. */

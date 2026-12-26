@@ -837,7 +837,9 @@ export default function InvoiceDetailPage() {
     (!invoiceFirst || isPendingMirror) &&
     (!saleUi.issuable || saleUi.deliver) &&
     !!(invoice as any).orderId;
-  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
+  // W-2857, W-2915: not offered where the server refuses it
+  const unvoidOff = invoice.order?.status === "CANCELLED" || (switchedOff && !!invoice.sentAt);
+  const canUnvoid = status === "VOID" && !unvoidOff;
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.

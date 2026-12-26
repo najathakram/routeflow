@@ -181,8 +181,8 @@ export interface DeliveredLineEdit {
     corrected: Map<string, number> | undefined,
     /** The after-save resync will run: it rebuilds an emptied draft to 0.00 (W-2646). */
     resyncFollows?: boolean,
-    /** W-2915: asked only where the invoice leads; true leaves a switched-off person's sent invoice alone. */
-    keepsSent?: () => Promise<boolean>,
+    /** W-2915, a switched-off person: true restates nothing, "drafts" leaves every issued invoice alone. */
+    keepsSent?: () => Promise<boolean | "drafts">,
   ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
@@ -373,7 +373,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
         return ended(tx);
       }
-      if (led && (await keepsSent?.())) return ended(tx); // W-2915: a switched-off person, billed lines untouched
+      const keep = await keepsSent?.();
+      if (keep === true) return ended(tx); // W-2915: a switched-off person, billed lines untouched
       const live: Array<{
         id: string;
         invoiceNumber: string | null;
@@ -430,6 +431,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             after,
             i.user?.sub ?? null,
             sale,
+            keep === "drafts",
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
@@ -510,7 +512,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ),
       );
       const modes = await modesOn(tx, held, lockedStatus);
-      projectedPass = projectedNow != null && [...modes.values()].some((d) => d.mode === "CORRECT");
+      // W-2915: staff only for a correction their save carries, never for a line it doesn't name
+      projectedPass =
+        projectedNow != null &&
+        (i.user?.role === "OPERATOR"
+          ? correctEntryOf(i.dto.items, held, modes)
+          : [...modes.values()].some((d) => d.mode === "CORRECT"));
       await assertFigures(held, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written

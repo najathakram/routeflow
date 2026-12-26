@@ -2087,7 +2087,7 @@ export class OrdersService implements OnApplicationBootstrap {
       sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
       correction: opts?.correction, // W-1726 PR1b
     });
-    const switchedOff = switchedOffOrderEdit(this.prisma, user, orderId); // W-2915
+    const switchedOff = switchedOffOrderEdit(this.prisma, user, orderId, this.invoicesService); // W-2915
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
     // Lane R: a banned product added by this edit warns / refuses BEFORE the invoice revert and any write; a draft is
@@ -3424,7 +3424,7 @@ export class OrdersService implements OnApplicationBootstrap {
           },
         );
         await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync, () =>
-          switchedOff.keepsPart(tx, heldItems),
+          switchedOff.keeps(tx, heldItems),
         ); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         await switchedOff.assertSentUnchanged(
           tx,
@@ -3499,7 +3499,12 @@ export class OrdersService implements OnApplicationBootstrap {
       orderId,
       order.customerId,
       isStaffCreditEdit ? dto.appliedCreditNotes : undefined,
-      { postDeliveryEdit, skipInPlaceResync, ...dl.restatement() }, // SA-1544 (ar); W-1763
+      {
+        postDeliveryEdit,
+        skipInPlaceResync,
+        ...dl.restatement(),
+        leaveIssued: await switchedOff.isOff(), // W-2915
+      }, // SA-1544 (ar); W-1763
       user?.sub ?? null,
       isStaffCreditEdit,
     );

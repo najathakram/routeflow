@@ -42,6 +42,11 @@ jest.mock("@/lib/api/products", () => ({
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
 const mockRevert = jest.fn();
+let mockDenied: string[] = [];
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
@@ -107,6 +112,13 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
     jest.clearAllMocks();
     mockRevert.mockResolvedValue({});
     mockLed = false;
+    mockDenied = [];
+  });
+
+  it("W-2915: switched off: no Undo, which the server would refuse", async () => {
+    mockDenied = ["ISSUED_EDIT"];
+    const toast = await recordSale({ status: "SENT" });
+    expect(toast.action).toBeUndefined();
   });
 
   it("W-2616: an invoice-led sale offers no Undo (a sale is edited as it stands)", async () => {

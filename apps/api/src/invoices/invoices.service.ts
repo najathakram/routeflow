@@ -303,7 +303,7 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
-import { readCorrectIssued } from "./invoice-edit-policy";
+import { invoiceEditRefusal, readCorrectIssued } from "./invoice-edit-policy";
 import { issuedEditSwitchedOff, mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertBulkRepriceAllowed, assertRepriceAllowed } from "../orders/switched-off-edit";
 import {
@@ -1376,6 +1376,7 @@ export class InvoicesService {
       shortDraftIsPartial?: boolean;
       /** The editing user's id, for the revision audit rows (null: a system caller). */
       actor?: string | null;
+      leaveIssued?: boolean;
     },
   ) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
@@ -1460,6 +1461,7 @@ export class InvoicesService {
       after?: AfterCommit;
       shortDraftIsPartial?: boolean;
       actor?: string | null;
+      leaveIssued?: boolean;
     },
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -1468,7 +1470,7 @@ export class InvoicesService {
     if (split) return split;
 
     const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
-    if (!target) return null;
+    if (!target || (opts.leaveIssued && target.isDepositMirror)) return null;
     const { draft, isDepositMirror } = target;
     if (target.partial) return RECONCILE_PARTIALS; // SA-681
     const priorItems = await db.invoiceItem.findMany({
@@ -1888,6 +1890,7 @@ export class InvoicesService {
       actor?: string | null;
       planOnly?: boolean;
       sale?: SaleRevision;
+      leaveIssued?: boolean;
     },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -1990,6 +1993,7 @@ export class InvoicesService {
       return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
     for (const pd of perDraft) {
+      if (opts?.leaveIssued && pd.draft.status !== InvoiceStatus.DRAFT) continue;
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new
@@ -2104,6 +2108,7 @@ export class InvoicesService {
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
+    leaveIssued?: boolean, // W-2915: a switched-off person's edit writes drafts only
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
@@ -2120,6 +2125,7 @@ export class InvoicesService {
         preserveStatus: true,
         actor,
         sale,
+        leaveIssued,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled
@@ -3428,6 +3434,8 @@ export class InvoicesService {
         `Only VOID invoices can be unvoided. Current status: ${inv.status}`,
       );
     }
+    if (inv.sentAt && (await issuedEditSwitchedOff(this.prisma, actor, this.prisma.getTenantId())))
+      throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
     // Row 460 (SA-272): unvoid is a new sale of the whole invoice: every line judged (STAFF) before any write.
     const gate = await uGate.unvoidParams(this.prisma, inv, actor, ack);
     const restriction = await this.sellingRestrictions.assertLinesSellable({
