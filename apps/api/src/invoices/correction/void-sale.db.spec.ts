@@ -1964,7 +1964,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
   it("W-3171 switch off and not voided with Void sale: a cancelled sale's invoice still refuses, as before", async () => {
     const s = await delivered();
-    await h.tenantCtx.run(s.tenantId, () => h.invoicesService.voidInvoice(s.invoice.id));
+    await h.tenantCtx.run(s.tenantId, () =>
+      h.invoicesService.voidInvoice(s.invoice.id, s.principal),
+    );
     await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "CANCELLED" } });
     h.switchOn.delete(s.tenantId);
     expect(await refusal(restore(s))).toEqual({ status: 409, code: "UNVOID_ORDER_CANCELLED" });
