@@ -89,6 +89,7 @@ import {
 } from "./bill-line-identity";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { calendarFieldStamp } from "../common/calendar-date";
+import { periodBucketOf } from "../regulated/period";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
 import { buildTokenWeights, composedProductName, matchLine } from "./product-matcher";
@@ -1711,7 +1712,6 @@ export class VendorBillsService {
       // INVENTORY denomination: lineInventoryDelta converts a case-priced line
       // (packSize > 1) to pieces + per-piece cost so Product.averageCost keeps
       // its per-PIECE contract (margins previously inflated by unitsPerBox²).
-      const effectiveDate = stockMoment ?? bill.billDate ?? new Date();
       const restockedIds: string[] = [];
       // B285: row-lock the products BEFORE the per-line read below. currentStock is written as
       // an increment, but averageCost and the movement's stockAfter are derived from that read,
@@ -1725,6 +1725,11 @@ export class VendorBillsService {
       // back into the filed period (a re-receive would otherwise add Q' to a month that was filed on Q).
       const stockDates =
         bill.purchaseOrderId == null
+      // Read after the lock. Ahead of now in this UTC month: book now. A later month stays (W-3087).
+      const now = new Date();
+      const dated = stockMoment ?? bill.billDate ?? now;
+      const effectiveDate =
+        dated > now && periodBucketOf(dated) === periodBucketOf(now) ? now : dated;
           ? await documentStockDate(tx, {
               tenantId: this.prisma.getTenantId(),
               productIds: plan.flatMap((p) => (p.item.productId ? [p.item.productId] : [])),

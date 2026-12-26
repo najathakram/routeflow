@@ -467,3 +467,8 @@ export function addCalendarDays(date: Date, days: number): Date {
   out.setUTCDate(out.getUTCDate() + days);
   return out;
 }
+
+/** An undated bill's day; "now" when that day is ahead of it in another UTC month (W-3087). */
+export function undatedDay(day: Date, now = new Date()): Date {
+  return day > now && day.toISOString().slice(0, 7) !== now.toISOString().slice(0, 7) ? now : day;
+}

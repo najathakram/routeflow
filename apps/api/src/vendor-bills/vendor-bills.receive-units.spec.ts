@@ -312,6 +312,29 @@ describe("VendorBillsService — receive-path denomination equivalence (WP6)", (
     });
   });
 
+  describe("W-3087 a bill dated ahead of now", () => {
+    afterEach(() => jest.useRealTimers());
+
+    it.each([
+      ["later this UTC month: booked now", "2026-12-27", "2026-12-25T02:00:00.000Z"],
+      ["in a later month: the bill's day, as before", "2027-01-02", "2027-01-02T00:00:00.000Z"],
+      ["already past: the bill's day", "2026-12-01", "2026-12-01T00:00:00.000Z"],
+    ])("%s", async (_name, day, booked) => {
+      jest.useFakeTimers({ now: new Date("2026-12-25T02:00:00.000Z"), advanceTimers: true });
+      const { service, prisma } = await makeService();
+      const billDate = new Date(`${day}T00:00:00.000Z`);
+      prisma.vendorBill.findUnique.mockResolvedValueOnce({ ...bill(), billDate });
+      prisma.product.findFirst.mockResolvedValue({ currentStock: D(0), costingMethod: "AVCO" });
+      stock.setState((ids) => ids.map((id) => ({ id, currentStock: D(0), averageCost: null })));
+
+      await service.receive("bill-1", undefined, "user-1");
+
+      const at = new Date(booked);
+      expect(prisma.stockLot.create.mock.calls[0][0].data.purchaseDate).toEqual(at);
+      expect(prisma.stockMovement.create.mock.calls[0][0].data.effectiveAt).toEqual(at);
+    });
+  });
+
   describe("revertToDraft()", () => {
     it("reverses each denomination by the exact same stock + AVCO delta receive() applied", async () => {
       // Both lines were received as 24 pieces @ $1.25/piece from empty stock

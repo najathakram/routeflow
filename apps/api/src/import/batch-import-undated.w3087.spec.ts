@@ -107,6 +107,19 @@ const billRow = (billDate: Date) => ({
 
 afterEach(() => jest.useRealTimers());
 
+/** East of UTC on the 1st the business's day is in the month after UTC's: the bill keeps "now". */
+it.each([
+  ["UTC+10, the 1st at 8 AM", "Australia/Brisbane", "2026-11-30T22:00:00.000Z", null],
+  ["UTC+10, the 2nd at 8 AM", "Australia/Brisbane", "2026-12-01T22:00:00.000Z", "2026-12-02"],
+  ["just west of UTC, the 1st", "Atlantic/Azores", "2026-12-01T00:30:00.000Z", "2026-11-30"],
+  ["UTC, the 1st", "UTC", "2026-12-01T00:30:00.000Z", "2026-12-01"],
+])("W-3087 the undated day, %s", async (_name, zone, now, day) => {
+  setClock(now);
+  const { vendorBills, post } = await setup(zone);
+  await post({});
+  expect(vendorBills.create.mock.calls[0][0].billDate).toEqual(day ? stamp(day) : new Date(now));
+});
+
 describe.each(CLOCKS)("W-3087 batch post at %s", (_name, zone, now, day) => {
   beforeEach(() => setClock(now));
 

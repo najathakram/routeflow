@@ -18,7 +18,7 @@ import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
-import { startOfCalendarDay } from "../common/calendar-date";
+import { startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
@@ -230,7 +230,7 @@ export class BatchImportService {
     const total = Number(extracted.total ?? 0);
     const issueDate =
       invoiceDateOf(extracted.invoiceDate) ??
-      startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma)); // W-3087
+      undatedDay(startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma)));
     const lines = extracted.items ?? [];
 
     // A line is unmatched if the scanner found no product for it (confidence "none").
@@ -548,7 +548,7 @@ export class BatchImportService {
       // day, and its stock still moves at this moment (W-3087).
       const extractedDate = invoiceDateOf(payload.invoiceDate);
       const now = new Date();
-      const billDate = extractedDate ?? startOfCalendarDay(now, zone);
+      const billDate = extractedDate ?? undatedDay(startOfCalendarDay(now, zone), now);
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
