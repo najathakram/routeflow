@@ -962,7 +962,8 @@ export class InlineReturnsQuoteService {
       // SA-1244 A2: a sold-before chunk never credits more than the product's pooled price on its newest invoice.
       const lastPaid = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
       const noPack = packSizeOf(unreferencedUpb) === 1;
-      const sold = lastSale && noPack ? await orderAtSoldSize(db, lastSale, item.productId) : null;
+      const bills = (noPack && lastSale?.invoice?.order?.invoices) || [lastSale?.invoice];
+      const sold = lastSale ? await billsAtSoldSize(db, lastSale, bills, item.productId) : null;
       const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
       const capOf = (pieces: number) => {
         const caps = [lastPaid?.(pieces), soldCap?.(pieces)].filter((c) => c != null);
@@ -1450,22 +1451,24 @@ export class InlineReturnsQuoteService {
 }
 
 /**
- * W-3008: the last sale's whole order as one bill, each row at the size it was sold in and net of its own bill's discount, when
- * a row sold by the pack and the product has none today (else null). 4 packs of 24 and 2 singles for 30.00 are 98 pieces, not 6
- * or the singles' bill alone, which credited every piece past the sale 5.00. A second cap: it only lowers the first.
+ * W-3008: the last sale's bills as one, each row at the size it was sold in and net of its own bill's discount; null when no
+ * row was sold by the pack or none has a size of its own. With a pack today it is the newest invoice alone: 2 boxes of 24 for
+ * 72.00, billed at a pack of 12, are 48 pieces at 1.50, not 24 at 3.00. With none it is the whole order: 4 packs of 24 and 2
+ * singles for 30.00 are 98 pieces, not 6 or the singles' bill alone. A second cap: it only lowers the first.
  */
-async function orderAtSoldSize(
+async function billsAtSoldSize(
   db: any,
   sale: LastSale,
+  bills: ReadonlyArray<LastSale["invoice"] | undefined>,
   productId: string,
 ): Promise<LastSale | null> {
-  const items = (sale.invoice?.order?.invoices ?? []).flatMap((bill) =>
-    (bill.items ?? [])
+  const items = bills.flatMap((bill) =>
+    (bill?.items ?? [])
       .filter((it) => it.productId === productId)
       .map((it) => {
         const whole = { lineId: it.id ?? "", returnedQty: Number(it.qty) };
         const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
-        const invoice = refundableInvoiceOf(bill);
+        const invoice = refundableInvoiceOf(bill!);
         return { ...it, subtotal: refundableLineShare({ invoice, ...whole, prior }).net };
       }),
   );

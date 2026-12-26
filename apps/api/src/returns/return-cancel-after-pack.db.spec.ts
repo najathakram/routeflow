@@ -28,6 +28,7 @@ import {
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
+import { assertNoCutBelowCredit } from "../orders/edit-overpay-judge";
 import { OrdersService } from "../orders/orders.service";
 import { INVOICE_EDIT_STUBS } from "../orders/testing/invoice-edit-stubs";
 import { PrismaService } from "../prisma/prisma.service";
@@ -1250,6 +1251,63 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           await prisma.invoiceItem.updateMany({ ...added, data: { invoiceId: second.id } });
           expect(await unsold(w, 4 * 24 + 12 + 12)).toEqual([[null, 12, 5]]); // was 2.78
         });
+
+        it.each([
+          ["changed to 12", "before", 12, 24],
+          ["changed to 12", "after", 12, 24],
+          ["cleared, then 12 answered Boxes", "before", null, 288],
+          ["cleared, then 12 answered Boxes", "after", null, 288],
+        ])("one box of 24 more than sold, the pack %s, billed %s", async (_, when, to, size) => {
+          const w = await onlyOld(24, to); // 4 boxes at 5.00
+          if (to == null) await boxes(w, 12);
+          const bill = { where: { invoiceId: w.invoiceId } };
+          if (when === "after")
+            await prisma.invoiceItem.updateMany({ ...bill, data: { unitsPerBox: 12 } });
+          await prisma.invoiceItem.updateMany({ ...bill, data: { taxRate: 0.1 } });
+          await prisma.invoice.update({
+            where: { id: w.invoiceId },
+            data: { taxAmount: 2, total: 22 },
+          });
+          expect(await record(w, { boxes: 5, pieces: 0 })).toEqual([
+            ["old", 4 * size, 20],
+            [null, size, 5],
+          ]);
+        });
+
+        it.each([
+          ["changed to 12", 12, 12],
+          ["cleared, then 12 answered Boxes", null, 24],
+          ["cleared, then 12 answered Boxes", null, 12],
+        ])(
+          "one of 4 boxes back, the pack %s: a driver may lower the line to 1, not to 0.5",
+          async (_, to, billed) => {
+            const w = await onlyOld(24, to);
+            if (to == null) await boxes(w, 12);
+            const bill = { where: { invoiceId: w.invoiceId } };
+            await prisma.invoiceItem.updateMany({ ...bill, data: { unitsPerBox: billed } });
+            await record(w, { boxes: 1, pieces: 0 });
+            await prisma.invoice.update({ where: { id: w.invoiceId }, data: { status: "DRAFT" } });
+            const lowered = async (qty: number) => {
+              const held = await prisma.orderItem.findMany({ where: { orderId: w.orderId } });
+              const at = {
+                projected: [],
+                held,
+                postDelivery: false,
+                locked: false,
+                staffEdit: false,
+              };
+              const data = { qty, subtotal: 5 }; // the returned box's own money stays on the line
+              return inTenant(w, () =>
+                prisma.tenantTransaction(async (tx: any) => {
+                  await tx.orderItem.updateMany({ where: { orderId: w.orderId }, data });
+                  await assertNoCutBelowCredit(tx, w.tenantId, w.orderId, at as any);
+                }),
+              );
+            };
+            await expect(lowered(0.5)).rejects.toMatchObject({ response: { by: "qty" } });
+            await expect(lowered(1)).resolves.toBeUndefined();
+          },
+        );
 
         it("more back than sold after the pack is gone: another product's discount stays on its own invoice", async () => {
           const w = await withAnotherProduct(await onTwoBills());
