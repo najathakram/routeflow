@@ -49,6 +49,8 @@ interface Plan {
   invoice: { status?: string; sentAt?: Date | string | null; paidAt?: Date | string | null };
   lines: Array<{ id: string; deliveredQty: number; qty?: number }>;
   payments: Array<{ creditId: string; amount: number }>;
+  orderCredits?: Array<{ creditNoteId: string; amount: number | null }>;
+  officeRows?: Array<{ id: string; orderItemId: string; quantity: number }>;
   /** false: voided before the void kept a record, so these are today's sources, not what was. */
   exact: boolean;
 }
@@ -132,6 +134,26 @@ export async function restoreAsDraft(db: any, orderId: string, invoiceId: string
   return { undelivered, credit: balanceOf(await takenBackCredits(db, invoiceId)) };
 }
 
+/**
+ * This sale's own money, by credit: what the take-back turned into credit, and such a credit applied back on (an
+ * earlier void and restore). Any other credit used stays the customer's.
+ */
+async function saleMoney(db: any, payments: any[]): Promise<Plan["payments"]> {
+  const own: Array<{ id: string }> = await db.advancePayment.findMany({
+    where: {
+      id: { in: payments.map((p) => p.advancePaymentId).filter(Boolean) },
+      sourcePaymentId: { in: payments.map((p) => p.id) },
+    },
+    select: { id: true },
+  });
+  const owed = new Map<string, number>();
+  for (const p of payments) {
+    const id = p.creditId ?? own.find((c) => c.id === p.advancePaymentId)?.id;
+    if (id) owed.set(id, roundMoney((owed.get(id) ?? 0) + p.amount));
+  }
+  return [...owed].map(([creditId, amount]) => ({ creditId, amount }));
+}
+
 async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<Plan> {
   const row = await voidRowOf(db, orderId, invoiceId);
   if (row) {
@@ -145,10 +167,9 @@ async function buildPlan(db: any, orderId: string, invoiceId: string): Promise<P
       fromStatus: row.meta.fromStatus,
       invoice,
       lines,
-      // only what the take-back turned into credit; other credit used stays the customer's
-      payments: payments
-        .filter((p: any) => p.creditId)
-        .map((p: any) => ({ creditId: p.creditId, amount: p.amount })),
+      payments: await saleMoney(db, payments),
+      orderCredits: row.meta.voidSale.orderCredits,
+      officeRows: row.meta.voidSale.officeRows,
       exact: true,
     };
   }
@@ -337,6 +358,7 @@ async function finish(
     order = await readOrder();
   }
   if (changed || (wasDelivered && order.status !== OrderStatus.DELIVERED)) return none;
+  await chooseCredits(db, orderId, plan);
   if (!plan.exact && !wasDelivered) return none; // no record: the credit stays the customer's
   const { status } = plan.invoice;
   if (!status || status === InvoiceStatus.DRAFT) return none;
@@ -502,6 +524,22 @@ async function assertRestorable(
   }
 }
 
+/** The credit memos chosen on the order: the cancel deleted the choices. */
+async function chooseCredits(db: any, orderId: string, plan: Plan) {
+  if (!plan.orderCredits?.length) return;
+  const live: Array<{ id: string; tenantId: string | null }> = await db.creditNote.findMany({
+    where: { id: { in: plan.orderCredits.map((c) => c.creditNoteId) } },
+    select: { id: true, tenantId: true },
+  });
+  await db.orderCreditNote.createMany({
+    data: plan.orderCredits.flatMap((c) => {
+      const memo = live.find((m) => m.id === c.creditNoteId);
+      return memo ? [{ ...c, orderId, tenantId: memo.tenantId }] : [];
+    }),
+    skipDuplicates: true,
+  });
+}
+
 /**
  * The delivered figures go back AFTER the reopen took the stock (written first, a cut line would take none), in one
  * transaction with the Delivered status: an order that moved on has nothing raised.
@@ -512,6 +550,12 @@ async function raiseAndDeliver(prisma: PrismaService, orderId: string, plan: Pla
       await tx.orderItem.findMany({
         where: { orderId, productId: { not: null } },
         select: { id: true, productId: true, tenantId: true, deliveredQty: true },
+      });
+    // each office record gets its own figure back (4 and 6, not one 10)
+    for (const row of plan.officeRows ?? [])
+      await tx.deliveryMutation.updateMany({
+        where: { id: row.id, orderId, quantityDelivered: { lt: row.quantity } },
+        data: { quantityDelivered: row.quantity },
       });
     const basis = await deliveredBasisByLine(tx, orderId);
     for (const li of lines) {
