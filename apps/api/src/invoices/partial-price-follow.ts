@@ -233,10 +233,9 @@ export async function planPartialPriceFollow(
           };
         });
         const priceAt = (discount: number) => {
-          const shipping = Number(inv.shippingFee ?? 0);
-          const how = { discount, shipping, isTaxExempt, discountBase: orderMode };
-          const { subtotal, tax: taxAmount, total } = sumInvoiceTotalsStrict(priced, how);
-          return { subtotal, discount, taxAmount, total };
+          const at = { discount, shipping: Number(inv.shippingFee ?? 0), isTaxExempt };
+          const sums = sumInvoiceTotalsStrict(priced, { ...at, discountBase: orderMode });
+          return { subtotal: sums.subtotal, discount, taxAmount: sums.tax, total: sums.total };
         };
         plan.drafts.push({
           invoiceId: inv.id,
