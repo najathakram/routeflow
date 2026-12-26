@@ -922,9 +922,9 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       });
 
       /** One recorded payment, its audit rows dated by the test's clock (the planner tells payments apart by time). */
-      const paid = async (id: string, billingPeriodDays: number, paymentRef: string) => {
+      const paid = async (id: string, billingPeriodDays: number, paymentRef: string, page = {}) => {
         const before = await activationRows(id);
-        await record(id, { billingPeriodDays, paymentRef });
+        await record(id, { billingPeriodDays, paymentRef, ...page });
         const mine = (await activationRows(id)).filter((r) => !before.some((o) => o.id === r.id));
         await prisma.auditLog.updateMany({
           where: { id: { in: mine.map((r) => r.id) } },
@@ -1386,6 +1386,20 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           nextDay();
           await paid(b.id, 30, "CHK-SHORT");
           await voidPayment(b.id, voidsMarkerId);
+          expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
+        });
+      });
+
+      it("W-3061: the 30-day check names the 90-day one: both count, first charge May 1; the 90 voided: February 1", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          const long = await paid(b.id, 90, "CHK-LONG", { lastPaymentId: null });
+          nextDay();
+          await paid(b.id, 30, "CHK-SHORT", { lastPaymentId: long });
+          expect((await row(b.id)).periodEnd!.toISOString()).toBe("2027-04-22T08:00:00.000Z");
+          expectNothingBefore(await pressCreateLink(b.id), "2027-05-01T12:00:00.000Z");
+
+          await voidPayment(b.id, long);
           expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
         });
       });

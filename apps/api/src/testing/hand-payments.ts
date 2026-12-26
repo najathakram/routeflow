@@ -1,9 +1,13 @@
 import { annualPrice } from "../billing/billing-math";
-import { nextBillingWindow, effectiveCycle } from "../billing/rf-invoice/calendar-windows";
-import { readCatchupMarkers } from "../billing/catchup-markers";
-import { planCatchup } from "../billing/catchup-plan";
+import {
+  effectiveCycle,
+  nextBillingWindow,
+  snapToBoundary,
+} from "../billing/rf-invoice/calendar-windows";
+import { coveredFromNow, readCatchupMarkers } from "../billing/catchup-markers";
+import { planCatchup, trialEndFor } from "../billing/catchup-plan";
 import { RfInvoiceBuilder } from "../billing/rf-invoice/rf-invoice-builder";
-import { RfInvoiceIssuerService } from "../billing/rf-invoice/rf-invoice-issuer.service";
+import { isStale, RfInvoiceIssuerService } from "../billing/rf-invoice/rf-invoice-issuer.service";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { pinWallClock } from "./pin-clock";
 
@@ -140,15 +144,19 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
     {} as any,
   );
 
-  /** One night: the roll of an ended period (`rollCycles`), then the invoices that are due. */
-  const night = async () => {
+  /**
+   * One night: the roll of an ended period (`rollCycles`, one step), then the invoices that are due (`runIssueDue`, which
+   * skips a business whose period ended over a day ago). `every`: the nights left out since the last one roll too.
+   */
+  const night = async (every: number) => {
     const [sub] = subs;
     const now = new Date();
     if (!sub) return;
-    if (sub.periodEnd < now) {
+    for (let i = 0; i < every && sub.periodEnd < now; i++) {
       const cycle = effectiveCycle(sub.cycle, sub.periodStart, sub.periodEnd);
       Object.assign(sub, nextBillingWindow(sub.periodEnd, cycle));
     }
+    if (isStale(sub as any, now)) return;
     for (const w of await issuer.windowsFor(sub as any, now)) {
       await issuer.issuePeriod(sub as any, w, now);
     }
@@ -177,7 +185,7 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
       for (let t = first; t <= end; t += every * DAY) {
         if (t <= clock) continue;
         at(new Date(t));
-        await night();
+        await night(every);
       }
       at(iso);
     },
@@ -221,6 +229,11 @@ export function handPayments(seed: { trialEndsAt?: string; monthly?: number } = 
             firstCharge: plan.anchorAt.toISOString(),
           }
         : plan;
+    },
+    /** The ordinary link: the day it first charges what is paid by hand, null when nothing covers today. */
+    async link() {
+      const { until } = await coveredFromNow(db as any, TENANT);
+      return until && trialEndFor({ start: snapToBoundary(until), now: new Date() }).toISOString();
     },
   };
 }

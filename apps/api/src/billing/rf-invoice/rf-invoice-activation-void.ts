@@ -1,10 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../../platform-admin/audit-actions.constant";
-import type { PaidTime, PaidWindow, RecordedPayment } from "../catchup-markers";
+import type { PaidTime, RecordedPayment } from "../catchup-markers";
 import { paidEndFrom, type CoverageWindow } from "../catchup-plan";
 import { writeAdminNotice } from "../manual-invoice-notice";
-import { snapToBoundary } from "./calendar-windows";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,6 +12,8 @@ export interface ActivationWindow {
   windowEnd: Date;
   /** The OLDEST open invoice with a period that anchored the window; null when the window starts at now. */
   blocking: { number: string; periodStart: Date; periodEnd: Date } | null;
+  /** Where the unbroken paid time before the window begins, when that counts (W-3061). */
+  paidFrom?: Date;
 }
 
 interface PaymentPlace {
@@ -25,32 +26,33 @@ interface PaymentPlace {
 }
 
 /**
- * W-3061: the days a recorded payment covers. From `from` (the oldest open invoice, or now) it walks on over what is
- * already paid and starts at the unrounded end. If the later window would run over a paid invoice, the payment starts at
- * `from`, as it did before this rule, so nothing is refused that was accepted then.
- * A payment that replaces another starts where that one did. Its days that fall on an invoice paid since go behind it.
+ * W-3061: the days a recorded payment covers. It starts at the oldest open invoice from which it reaches today without
+ * running over time that is paid already (an invoice or another payment); if there is none, today. A start that is paid
+ * already moves to the end of that time. Nothing is refused: an older invoice it doesn't reach stays open (`staysOpen`).
+ * A payment that replaces another starts where that one did. Days that fall on paid time go behind it.
  */
-export function placePayment(paid: PaidTime, from: Date, i: PaymentPlace) {
-  const length = i.days * DAY_MS;
-  const invoices = paid.invoices.filter((w) => w.status === "PAID");
-  if (i.replaces?.periodStart) {
-    const windowStart = new Date(i.replaces.periodStart);
-    let end = windowStart.getTime() + length;
-    for (const w of invoices) {
-      if (w.periodStart < windowStart) continue;
-      if (snapToBoundary(w.periodStart) > snapToBoundary(new Date(end))) break;
-      end = w.periodEnd.getTime() + Math.max(0, end - w.periodStart.getTime());
-    }
-    return { windowStart, windowEnd: new Date(end) };
+export function placePayment(paid: PaidTime, i: PaymentPlace) {
+  const open = paid.invoices.filter((w) => w.status === "OPEN");
+  const covered: CoverageWindow[] = paid.windows
+    .filter((w) => w.status === "PAID" && (!i.replaces || w.id !== i.replaces.id))
+    .concat(i.trialEnd ? { status: "PAID", periodStart: i.now, periodEnd: i.trialEnd } : [])
+    .sort((a, b) => a.periodStart.getTime() - b.periodStart.getTime());
+  const later = (at: Date, ms = i.days * DAY_MS) => new Date(at.getTime() + ms);
+  const over = (at: Date, end: Date) =>
+    covered.find((w) => w.periodStart < end && w.periodEnd > at);
+  const fits = (at: Date) => later(at) > i.now && !over(at, later(at));
+  const windowStart = i.replaces?.periodStart
+    ? new Date(i.replaces.periodStart)
+    : (open.map((w) => paidEndFrom(w.periodStart, covered)).find(fits) ??
+      paidEndFrom(i.now, covered));
+  let [at, windowEnd] = [windowStart, later(windowStart)];
+  for (let w = over(at, windowEnd); w; w = over(at, windowEnd)) {
+    const left = windowEnd.getTime() - Math.max(at.getTime(), w.periodStart.getTime());
+    [at, windowEnd] = [w.periodEnd, later(w.periodEnd, left)];
   }
-  const covered: CoverageWindow[] = paid.windows.filter((w) => w.status === "PAID");
-  if (i.trialEnd) covered.push({ periodStart: i.now, periodEnd: i.trialEnd });
-  const later = paidEndFrom(from, covered);
-  const over = invoices.some(
-    (w) => w.periodStart.getTime() < later.getTime() + length && w.periodEnd > later,
-  );
-  const windowStart = over ? from : later;
-  return { windowStart, windowEnd: new Date(windowStart.getTime() + length) };
+  const paidFrom = startOfRun(windowStart, covered);
+  const staysOpen = open.filter((w) => w.periodStart < paidFrom);
+  return { windowStart, windowEnd, paidFrom, staysOpen };
 }
 
 /** The recorded payment a new one may replace: the last one, while it counts. */
@@ -64,25 +66,23 @@ export function describePayment(p: RecordedPayment | null | undefined) {
   if (!p) return null;
   const length = Date.parse(p.periodEnd ?? "") - Date.parse(p.periodStart ?? "");
   const days = Number(p.meta.billingPeriodDays ?? Math.round(length / DAY_MS));
-  return { recordedAt: p.at, days: days || null };
+  return { id: p.id, recordedAt: p.at, days: days || null };
 }
-
-/** The lengths the back office offers (BILLING_PERIODS in @routeflow/types). */
-const OFFERED_DAYS = [30, 90, 180, 365];
 
 /** What the Billing tab shows before Record: the last payment, and the days a new one would cover, added or in its place. */
 export function previewPayments(paid: PaidTime, now: Date, trialEnd: Date | null) {
   const last = replaceablePayment(paid);
-  const from = paid.invoices.find((w) => w.status === "OPEN")?.periodStart ?? now;
-  const covers = (days: number, replaces: RecordedPayment | null) => {
-    const w = placePayment(paid, from, { now, days, trialEnd, replaces });
-    return { from: w.windowStart, to: w.windowEnd };
-  };
+  const covers = (days: number, replaces: RecordedPayment | null) =>
+    placePayment(paid, { now, days, trialEnd, replaces });
   return {
     lastPaymentId: paid.lastPayment,
     last: describePayment(last),
     covers: Object.fromEntries(
-      OFFERED_DAYS.map((d) => [d, { add: covers(d, null), replace: last && covers(d, last) }]),
+      // the lengths the back office offers (BILLING_PERIODS in @routeflow/types)
+      [30, 90, 180, 365].map((d) => [
+        d,
+        { add: covers(d, null), replace: last && covers(d, last) },
+      ]),
     ),
   };
 }
@@ -142,17 +142,19 @@ export async function undoPayment(
 
 /**
  * Owner ruling (option A): the prepaid window a Manual Activation records starts where the tenant's unpaid
- * RouteFlow billing starts, not at the click: at the EARLIEST OPEN invoice that has a period, else now, and from there
- * after what is already paid ({@link placePayment}, W-3061). The subscription period (and so the renewal the invoice
- * issuer reads) is written from that window. PAID / VOID rows and rows with no period never anchor.
- * The invoice issuer bills ahead (a 7-day lead), so the oldest OPEN invoice can start in the FUTURE: windowStart is then
- * in the future too and the window is not "ended" (nothing is refused); the activation records a prepaid period that
- * starts later than today, exactly the period that invoice asked for.
+ * RouteFlow billing starts, not at the click. With at least one OPEN invoice that has a period, windowStart is
+ * the EARLIEST such invoice's periodStart and windowEnd = windowStart + the activation length; the subscription
+ * period (and so the renewal the invoice issuer reads) is written from that window. With no OPEN invoice there
+ * is nothing to anchor to, so windowStart = now (today's behaviour). PAID / VOID rows and rows with no period
+ * never anchor. The invoice issuer bills ahead (a 7-day lead), so the oldest OPEN invoice can start in the
+ * FUTURE: windowStart is then in the future too and the window is not "ended" (nothing is refused); the
+ * activation records a prepaid period that starts later than today, exactly the period that invoice asked for.
  * Call it inside the activation transaction, after the Tenant row lock.
+ * W-3061: only for a request that doesn't name the last payment; the Billing tab's go through {@link placePayment}.
  */
 export async function resolveActivationWindow(
   tx: any,
-  input: PaymentPlace & { tenantId: string; paid: PaidTime },
+  input: { tenantId: string; now: Date; days: number },
 ): Promise<ActivationWindow> {
   const earliest: { number: string; periodStart: Date; periodEnd: Date | null } | null =
     await tx.rfInvoice.findFirst({
@@ -160,8 +162,10 @@ export async function resolveActivationWindow(
       orderBy: { periodStart: "asc" },
       select: { number: true, periodStart: true, periodEnd: true },
     });
+  const windowStart = earliest?.periodStart ?? input.now;
   return {
-    ...placePayment(input.paid, earliest?.periodStart ?? input.now, input),
+    windowStart,
+    windowEnd: new Date(windowStart.getTime() + input.days * DAY_MS),
     blocking: earliest
       ? {
           number: earliest.number,
@@ -321,8 +325,8 @@ export interface VoidCoveredInput {
   /** The activation's prepaid window: [windowStart, windowEnd). */
   windowStart: Date;
   windowEnd: Date;
-  /** What was paid before (W-3061): an invoice this window and those cover together is settled too. */
-  paid?: readonly PaidWindow[];
+  /** Where the paid time before it begins (W-3061): an invoice that time and the window cover together is settled too. */
+  paidFrom?: Date;
   actorId: string | null;
   now: Date;
 }
@@ -357,8 +361,7 @@ export async function voidCoveredRfInvoices(
   tx: any,
   input: VoidCoveredInput,
 ): Promise<{ voided: string[]; flagged: string[] }> {
-  const { tenantId, windowStart, windowEnd, actorId, now } = input;
-  const paidFrom = startOfRun(windowStart, input.paid ?? []);
+  const { tenantId, windowStart, windowEnd, actorId, now, paidFrom = windowStart } = input;
   const overlapping: Array<{
     id: string;
     number: string;
@@ -435,10 +438,8 @@ export async function voidCoveredRfInvoices(
 }
 
 /** Where the unbroken paid time that ends in `start` begins. */
-function startOfRun(start: Date, paid: readonly PaidWindow[]): Date {
-  const before = paid.find(
-    (w) => w.status === "PAID" && w.periodStart < start && w.periodEnd >= start,
-  );
+function startOfRun(start: Date, paid: readonly CoverageWindow[]): Date {
+  const before = paid.find((w) => w.periodStart < start && w.periodEnd >= start);
   return before ? startOfRun(before.periodStart, paid) : start;
 }
 

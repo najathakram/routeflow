@@ -1794,11 +1794,12 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     const day = (d: string) => `${new Date().getFullYear()}-${d}T15:00:00.000Z`;
     const hand = (id: string, date: string, days: number) => ({
       lastPaymentId: id,
-      last: { recordedAt: day(date), days },
+      last: { id, recordedAt: day(date), days },
+      refused: null as string | null,
       covers: {
         30: {
-          add: { from: day("06-20"), to: day("07-20") },
-          replace: { from: day("01-20"), to: day("02-19") },
+          add: { windowStart: day("06-20"), windowEnd: day("07-20"), staysOpen: [] as unknown[] },
+          replace: { windowStart: day("01-20"), windowEnd: day("02-19"), staysOpen: [] },
         },
       },
     });
@@ -1893,7 +1894,11 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     });
 
     it("the days in the old payment's place are shown also when they are all past", async () => {
-      const past = { from: "2025-01-10T15:00:00.000Z", to: "2025-02-09T15:00:00.000Z" };
+      const past = {
+        windowStart: "2025-01-10T15:00:00.000Z",
+        windowEnd: "2025-02-09T15:00:00.000Z",
+        staysOpen: [],
+      };
       const covers = { 30: { add: hand("m1", "01-10", 365).covers[30].add, replace: past } };
       mockFetchPricing.mockResolvedValue({
         ...PRICING,
@@ -1905,6 +1910,46 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(
         screen.getByText(/^Covers January 10, 2025 to February 9, 2025\. After/),
       ).toBeInTheDocument();
+    });
+
+    it.each([
+      [["05"], "May stays open."],
+      [["04", "05"], "April and May stay open."],
+    ])("names the open invoices the payment leaves behind (%j)", async (months, line) => {
+      const first = (m: string) => `${new Date().getFullYear()}-${m}-01T12:00:00.000Z`;
+      const next = (m: string) => first(`0${+m + 1}`);
+      const hands = hand("m1", "01-10", 30);
+      hands.covers[30].add = {
+        windowStart: first("06"),
+        windowEnd: first("07"),
+        staysOpen: months.map((m) => ({ periodStart: first(m), periodEnd: next(m) })),
+      };
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hands });
+      await open();
+      expect(await screen.findByText(/^Covers/)).toHaveTextContent(
+        `Covers June 1 to June 30. ${line} After`,
+      );
+    });
+
+    it("an open invoice for a part of a month is named by its days", async () => {
+      const hands = hand("m1", "01-10", 30);
+      hands.covers[30].add.staysOpen = [{ periodStart: day("05-22"), periodEnd: day("06-01") }];
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hands });
+      await open();
+      expect(await screen.findByText(/^Covers/)).toHaveTextContent(
+        "Covers June 20 to July 20. May 22 to May 31 stays open. After",
+      );
+    });
+
+    it("says why nothing can be recorded now, and no days", async () => {
+      const refused = "A card checkout is open for this tenant.";
+      mockFetchPricing.mockResolvedValue({
+        ...PRICING,
+        handPayments: { ...hand("m1", "01-10", 30), refused },
+      });
+      await open();
+      expect(await screen.findByText(/^A card checkout is open/)).toBeVisible();
+      expect(screen.queryByText(/Covers/)).toBeNull();
     });
 
     it("no payment recorded yet: no tick, and the page says it saw none", async () => {

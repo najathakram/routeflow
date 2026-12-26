@@ -5,7 +5,7 @@
 // (`PlatformPricingService` + `platform-admin.controller.ts`).
 import { API_ERROR_CODES } from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
-import type { HandPayment } from "@/lib/activation-error-copy";
+import type { CoveredDays, HandPayment } from "@/lib/activation-error-copy";
 
 export type BillingInterval = "month" | "year";
 
@@ -19,8 +19,6 @@ export interface TenantPricingResolution {
   currency: string;
 }
 
-type CoveredDays = { from: string; to: string };
-
 /**
  * `GET /platform-admin/tenants/:id/billing/pricing` — resolution + live-subscription
  * context. The resolved figures are NULL (`resolvable: false`) for a plan the catalog
@@ -33,6 +31,8 @@ export interface TenantPricingResponse {
     lastPaymentId: string | null;
     last: HandPayment | null;
     covers: Record<string, { add: CoveredDays; replace: CoveredDays | null }>;
+    /** Why Record would refuse any payment now, null when it wouldn't. */
+    refused: string | null;
   };
   resolvable: boolean;
   planKey: string | null;

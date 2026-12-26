@@ -6,6 +6,7 @@ import {
   type ActivationRecord,
   type CoverageWindow,
 } from "./catchup-plan";
+import { snapToBoundary } from "./rf-invoice/calendar-windows";
 
 /**
  * SA-733r11 + r12 (row 385): the AuditLog markers the catch-up reads. ONE query loads all of them
@@ -23,9 +24,9 @@ import {
  * practically unreachable (billing-correct-activation refuses a void and a restore of one marker in one run).
  *
  * W-3061: a payment recorded with the tick box voids the one it replaced and names it (`replaces`; null = it adds its
- * days). Before the box existed a wrong length was corrected by recording again, so among payments without `replaces`
- * a later one that starts inside an older one and ends before it took its place: the older one reads as voided and
- * counts only until the later one starts.
+ * days). Before the box existed a wrong length was corrected by recording again, so for the next payment by hand and
+ * the invoices (`byHand`) a later payment without `replaces` that starts inside an older one and ends before it took its
+ * place: the older one reads as voided and counts only until the later one starts. A card waits for the longer one.
  */
 
 /**
@@ -158,34 +159,56 @@ export function voidedMarkerIds(rows: readonly MarkerAuditRow[]): Set<string> {
   return voided;
 }
 
+const isMarker = (r: MarkerAuditRow) =>
+  r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER;
+const endOf = (r: MarkerAuditRow) => asDate(r.meta?.periodEnd)?.getTime();
+const startOf = (r: MarkerAuditRow) => (asDate(r.meta?.periodStart) ?? r.createdAt).getTime();
+
+/**
+ * A payment the correction script voided leaves its days free: the payments that were placed ahead, behind it, count
+ * from where it started, one after the other. Not for one the tick box replaced: the new payment has its place.
+ */
+function closeUp(raw: readonly MarkerAuditRow[], voided: Set<string>, replaced: Set<unknown>) {
+  const rows = raw.map((r) => ({ ...r })).sort(byTime);
+  const ahead = rows.filter((r) => r.meta?.replaces !== undefined && startOf(r) > +r.createdAt);
+  for (const gone of rows.filter((r) => voided.has(String(r.id)) && !replaced.has(r.id))) {
+    let [at, end] = [startOf(gone), endOf(gone) ?? 0];
+    for (const r of ahead.filter((r) => startOf(r) >= (endOf(gone) ?? 0))) {
+      if (snapToBoundary(new Date(startOf(r))) > snapToBoundary(new Date(end))) break;
+      end = endOf(r)!;
+      if (voided.has(String(r.id))) continue;
+      const periodStart = new Date(at).toISOString();
+      at += Number(r.meta!.billingPeriodDays) * 86_400_000;
+      r.meta = { ...r.meta, periodStart, periodEnd: new Date(at).toISOString() };
+    }
+  }
+  return rows;
+}
+
 /** Turn the rows ONE query returned into the planner's inputs. */
-export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMarkers {
-  const voided = voidedMarkerIds(rows);
-  const states = correctionStates(rows);
-  const isMarker = (r: MarkerAuditRow) =>
-    r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER;
-  const endOf = (r: MarkerAuditRow) => asDate(r.meta?.periodEnd)?.getTime();
-  const startOf = (r: MarkerAuditRow) => (asDate(r.meta?.periodStart) ?? r.createdAt).getTime();
-  const markerEnds = new Set(rows.filter(isMarker).map(endOf));
+export function readCatchupMarkers(raw: readonly MarkerAuditRow[], byHand = false): CatchupMarkers {
+  const voided = voidedMarkerIds(raw);
+  const states = correctionStates(raw);
+  const replaced = new Set(raw.map((r) => r.meta?.replaces));
+  const rows = closeUp(raw, voided, replaced);
+  const markerEnds = new Set(raw.filter(isMarker).map(endOf));
   // a trail row speaks only for a payment whose marker did not record that end
   const recorded = rows.filter(
     (r) =>
       isMarker(r) ||
       (r.action === AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED && !markerEnds.has(endOf(r))),
   );
-  const replaced = new Set(rows.map((r) => r.meta?.replaces));
   const corrections = recorded.filter(
-    (r) => r.meta?.replaces === undefined && (!voided.has(String(r.id)) || replaced.has(r.id)),
+    (r) =>
+      byHand && r.meta?.replaces === undefined && (!voided.has(String(r.id)) || replaced.has(r.id)),
   );
-  const endsAt = new Map<MarkerAuditRow, Date>();
   for (const old of recorded) {
     const [start, end] = [startOf(old), endOf(old) ?? 0];
     const takenOver = corrections
-      .filter((r) => r.createdAt > old.createdAt && (endOf(r) ?? end) < end)
-      .map(startOf)
-      .filter((at) => at >= start && at < end);
+      .filter((r) => r.createdAt > old.createdAt && startOf(r) >= start && (endOf(r) ?? end) < end)
+      .map(startOf);
     if (!takenOver.length || states.get(String(old.id)) === "restored") continue;
-    endsAt.set(old, new Date(Math.min(...takenOver)));
+    old.meta = { ...old.meta, periodEnd: new Date(Math.min(...takenOver)).toISOString() };
     states.set(String(old.id), "voided");
   }
   const markers: MarkerView[] = rows
@@ -203,7 +226,7 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
     ...(r.id ? { id: r.id } : {}),
     ...(r.id && voided.has(r.id) ? { voided: true } : {}),
     periodStart: asDate(r.meta?.periodStart),
-    periodEnd: endsAt.get(r) ?? asDate(r.meta?.periodEnd),
+    periodEnd: asDate(r.meta?.periodEnd),
   }));
   const overrides = rows
     .filter((r) => r.action === AdminAuditAction.TENANT_BILLING_START_OVERRIDE)
@@ -228,6 +251,8 @@ export async function coveredFromNow(
   tenantId: string,
   /** Invoices that ended after this count; the walk itself starts now. */
   from = new Date(),
+  /** For the next payment by hand and the invoices: see the W-3061 note at the top. */
+  byHand = false,
 ) {
   const rows: MarkerAuditRow[] = await db.auditLog.findMany({
     where: {
@@ -248,7 +273,7 @@ export async function coveredFromNow(
     orderBy: { periodStart: "asc" },
     select: { status: true, periodStart: true, periodEnd: true },
   });
-  const { markers, activations } = readCatchupMarkers(rows);
+  const { markers, activations } = readCatchupMarkers(rows, byHand);
   const paid = activations.flatMap((a) =>
     !a.periodEnd || a.voided
       ? []

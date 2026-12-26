@@ -233,7 +233,7 @@ export class RfInvoiceIssuerService {
   ): Promise<IssueWindow[]> {
     const due = await this.uninvoicedWindows(sub, now, leadDays);
     if (due.length === 0) return due;
-    const { windows } = await coveredFromNow(this.prisma, sub.tenantId, new Date(0));
+    const { windows } = await coveredFromNow(this.prisma, sub.tenantId, new Date(0), true);
     const paid = windows.filter((w) => w.status === "PAID");
     return due.flatMap((w) => {
       const [from, to] = [snapToBoundary(w.periodStart), snapToBoundary(w.periodEnd)];

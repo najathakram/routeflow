@@ -62,6 +62,7 @@ export function activationOverlapsPaidSentence(body: Record<string, unknown>): s
 
 /** A payment recorded by hand, as the API names it. */
 export interface HandPayment {
+  id: string;
   recordedAt: string;
   days: number | null;
 }
@@ -71,6 +72,29 @@ export function monthDay(iso: string): string {
   const d = new Date(iso);
   const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year });
+}
+
+/** The days a payment would cover, and the open invoices it leaves behind (W-3061). */
+export interface CoveredDays {
+  windowStart: string;
+  windowEnd: string;
+  staysOpen: { periodStart: string; periodEnd: string }[];
+}
+
+/** "January 20 to February 19"; an end on the 1st is the day before. */
+function dayRange(from: string, to: string): string {
+  const last = new Date(to);
+  if (last.getDate() === 1) last.setDate(0);
+  return `${monthDay(from)} to ${monthDay(last.toISOString())}`;
+}
+
+/** "Covers June 1 to June 30. May stays open. " */
+export function coversLine(c: CoveredDays): string {
+  const open = c.staysOpen.map(({ periodStart, periodEnd }) =>
+    dayRange(periodStart, periodEnd).replace(/^(\w+) 1 to \1 (28|29|30|31)$/, "$1"),
+  );
+  const left = new Intl.ListFormat("en").format(open);
+  return `Covers ${dayRange(c.windowStart, c.windowEnd)}. ${left && `${left} ${open[1] ? "stay" : "stays"} open. `}`;
 }
 
 /** "the payment recorded January 10 (365 days)" */
