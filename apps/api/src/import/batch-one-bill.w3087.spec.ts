@@ -82,12 +82,14 @@ function world(invoiceNumber: string | null, secondRow = false) {
   );
   prisma.vendorBill.count.mockImplementation(async ({ where }: any) => live(where).length);
   prisma.vendorBill.findMany.mockImplementation(async ({ where }: any) =>
-    bills.filter(
-      (b) =>
-        b.status !== "VOID" &&
-        where.supplierInvoiceNumber &&
-        b.supplierInvoiceNumber === where.supplierInvoiceNumber,
-    ),
+    bills.filter((b) => {
+      if (where.id?.in) return where.id.in.includes(b.id);
+      if (b.status === "VOID") return false;
+      if (where.supplierInvoiceNumber)
+        return b.supplierInvoiceNumber === where.supplierInvoiceNumber;
+      const { gte, lte } = where.billDate ?? {};
+      return !!gte && b.billDate >= gte && b.billDate <= lte;
+    }),
   );
   prisma.vendorBill.create.mockImplementation(async ({ data }: any) => {
     const bill = { ...data, id: `bill${++made}`, totalPaid: 0 };
@@ -120,6 +122,7 @@ function world(invoiceNumber: string | null, secondRow = false) {
   const service = new BatchImportService(prisma as any, vendorBills, dup);
   return {
     prisma,
+    dup,
     row,
     rows,
     bills,
@@ -359,4 +362,59 @@ describe.each([
       expect(w.stock.sort()).toEqual(["bill2", "bill3"]);
     },
   );
+});
+
+/**
+ * The border at posting, on the real create. "Master" is the same search around the moment of posting (or
+ * the invoice's own date). It finds the old bill: linked. Only the business's day finds it: asked. Else new.
+ */
+describe.each([
+  ["2 PM UTC", "UTC", "2026-12-25T14:00:00.000Z"],
+  ["2 PM Central", "America/Chicago", "2026-12-24T20:00:00.000Z"],
+  ["8 PM Central", "America/Chicago", "2026-12-25T02:00:00.000Z"],
+  ["3 AM Dhaka", "Asia/Dhaka", "2026-12-24T21:00:00.000Z"],
+  ["9 AM Sydney", "Australia/Sydney", "2026-12-24T22:00:00.000Z"],
+])("W-3087 an old bill met first at posting, %s", (_name, zone, now) => {
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ["number in its notes, undated", null, null, ["asked", "linked", "new"]],
+    ["number in its notes, dated", null, "2026-12-25", ["linked", "new"]],
+    ["number saved on it, undated", "A-1", null, ["linked"]],
+    ["number saved on it, dated", "A-1", "2026-12-25", ["linked"]],
+  ])("%s", async (_kind, stored, invoiceDate, outcomes) => {
+    jest.useFakeTimers({ now: new Date(now), doNotFake: ["nextTick", "setImmediate"] });
+    const seen = new Set<string>();
+    const days = ["22", "23", "24", "25", "26", "27", "28"].map(
+      (d) => `2026-12-${d}T00:00:00.000Z`,
+    );
+    for (const at of [...days, "2026-12-23T23:00:00.000Z", "2026-12-25T01:00:00.000Z"]) {
+      const w = world("A-1");
+      w.prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: zone });
+      w.row.extractedPayload.invoiceDate = invoiceDate;
+      w.bills.push({
+        id: "old",
+        billNumber: "BILL-0",
+        status: "DRAFT",
+        totalOwed: 10,
+        supplierId: null,
+        billDate: new Date(at),
+        supplierInvoiceNumber: stored,
+        notes: "Supplier invoice #A-1",
+      });
+      const around = (issueDate: Date) =>
+        w.dup.findVendorBillDuplicate({ number: "A-1", total: 10, issueDate });
+      const master = await around(new Date(invoiceDate ?? now));
+
+      const answer = await w.post();
+      const got = answer.adopted ? "linked" : answer.duplicates ? "asked" : "new";
+      w.bills.splice(1); // without the bill just made
+      const ours = await around(w.create.mock.calls[0][0].billDate);
+      const due = master ? "linked" : ours ? "asked" : "new";
+      expect({ at, got }).toEqual({ at, got: due });
+      expect(w.stock).toEqual({ linked: ["old"], asked: [], new: ["bill1"] }[got]);
+      seen.add(got);
+    }
+    expect([...seen].sort()).toEqual(outcomes);
+  });
 });
