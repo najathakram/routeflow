@@ -752,6 +752,31 @@ describeDb("W-3068: the invoice doors", () => {
       },
     );
 
+    it.each([
+      ["VOID", [2, 2]],
+      ["WRITTEN_OFF", [2, 2]],
+      ["VOID", [2, 1, 1]],
+    ] as const)(
+      "Create Return, the older bill %s, billed %j: packs 3 and 4 back at 0.00, on the shelf",
+      async (status, parts) => {
+        for (const role of ["TENANT_ADMIN", "DRIVER"]) {
+          const w = await worlds.world(B);
+          await w.generate(4);
+          for (const qty of parts) await w.billPart(qty);
+          await w.deliver();
+          await w.setPack(null, "piece");
+          const where = { tenantId: w.tenantId };
+          await w.p.invoice.updateMany({ where, data: { status: "SENT" } });
+          await w.p.invoice.update({ where: { id: (await w.invoice()).id }, data: { status } });
+          for (let i = 0; i < 4; i++) await w.goodsBack(role);
+          expect(await w.refunds()).toEqual([38.4, 38.4, 0, 0]); // the last two were refused
+          expect(await w.p.product.findUnique({ where: { id: w.product.id } })).toMatchObject({
+            currentStock: w.product.currentStock,
+          });
+        }
+      },
+    );
+
     it.each(cases)("a pack of 12, taxed %s, %s %i: asks, as before", async (...sale) => {
       const w = await allBack(...sale, 12);
       await expect(w.takeBack(pcs(24))).rejects.toMatchObject({

@@ -151,6 +151,7 @@ import {
   noLiveLineProducts,
   standardRestockResolver,
   type ProductPackBasis,
+  packEmptied,
 } from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
@@ -1398,8 +1399,13 @@ export class ReturnsService {
     let refundItems: RefundItem[] | undefined;
     let effectiveAmount = amount;
     let effectiveSplit = split;
+    // W-3068: the pack emptied, a dead invoice's goods credit what is left on the live ones, 0.00 too: no refusal, as on master
+    const dead: any[] = (order.invoices ?? []).filter((inv: any) => !creditable.includes(inv));
+    const upToRoom = (id: string) =>
+      packEmptied(packBases, id) &&
+      dead.some((inv) => (inv.items ?? []).some((it: any) => it.productId === id));
     if (creditable.length === 1 && source) {
-      const itemised = await this.itemiseRefund(items, source, packBases, credited);
+      const itemised = await this.itemiseRefund(items, source, packBases, credited, upToRoom);
       if (itemised.length > 0) {
         refundItems = itemised;
         effectiveSplit = splitOfItems(itemised);
@@ -1422,7 +1428,7 @@ export class ReturnsService {
         // B967: the pool and the mint count in PIECES; a standard qty is in the line's unit, so it is converted here, once.
         const qty = this.poolPieces(packBases, pool, group);
         const refused = pooledRefundRefusal(pool, group, qty);
-        if (refused)
+        if (refused && !upToRoom(group.productId))
           throw new ConflictException({
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
@@ -1436,7 +1442,11 @@ export class ReturnsService {
             remainingQty: refused.remainingQty,
             qtyUnit: refused.qtyUnit,
           });
-        pooledRefund.push({ productId: group.productId, orderItemId: group.orderItemId, qty });
+        pooledRefund.push({
+          productId: group.productId,
+          orderItemId: group.orderItemId,
+          qty: refused?.remainingQty ?? qty,
+        });
       }
     }
 
@@ -1639,6 +1649,7 @@ export class ReturnsService {
     packBases: Map<string, ProductPackBasis>,
     // what the invoice's lines already carry (`creditsForPricing`: the same read the price used)
     creditedBefore: ReadonlyMap<string, LineCredit>,
+    upToRoom: (productId: string) => boolean,
   ): Promise<RefundItem[]> {
     const lines: HeadroomLine[] = (invoice?.items ?? []).map(toHeadroomLine);
     if (lines.length === 0 || lines.some((l) => !l.id)) return [];
@@ -1662,7 +1673,7 @@ export class ReturnsService {
         credited,
         productId,
         axis,
-        mode: "refund",
+        mode: upToRoom(productId) ? "count" : "refund",
       });
       if (refusal) {
         throw new ConflictException({
