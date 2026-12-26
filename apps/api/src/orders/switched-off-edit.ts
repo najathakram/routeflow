@@ -11,18 +11,24 @@ import { heldLinesOf } from "./order-edit-restrictions";
  * saves unless it would change a sent invoice; asked in the edit's own transaction, so a refusal rolls all of it back.
  */
 export function switchedOffOrderEdit(
-  prisma: Parameters<typeof issuedEditSwitchedOff>[0],
+  deps: {
+    prisma: Parameters<typeof issuedEditSwitchedOff>[0];
+    invoicesService?: {
+      revertLinkedInvoicesForOrderEdit(id: string, tx: any, opts: any): Promise<unknown>;
+    };
+  },
   user: Parameters<typeof issuedEditSwitchedOff>[1],
   orderId: string,
 ) {
+  const { prisma } = deps;
   let off: Promise<boolean> | undefined;
   const isOff = () => (off ??= issuedEditSwitchedOff(prisma, user, prisma.getTenantId()));
   const refusal = () => invoiceEditRefusal({ reason: "NOT_ADMIN", orderId, orderNumber: null });
   return {
     /** The revert of a sent invoice to draft is itself a change of it: not run for a switched-off person. */
-    async revert(tx: any, run: () => Promise<unknown>): Promise<void> {
+    async revert(tx: any, opts: unknown): Promise<void> {
       if ((await selectEditRevertedInvoices(tx, orderId)).length > 0 && (await isOff())) return;
-      await run();
+      await deps.invoicesService!.revertLinkedInvoicesForOrderEdit(orderId, tx, opts);
     },
     /** For a door that always adds or removes (the at-stop approval): call before its revert. */
     async assertNothingToRevert(tx: any): Promise<void> {
@@ -32,16 +38,15 @@ export function switchedOffOrderEdit(
     /** Call after the edit's line and total writes. */
     async assertSentUnchanged(
       tx: any,
-      p: {
-        heldItems: readonly any[];
-        totalBefore: unknown;
-        totalAfter: unknown;
-        postDeliveryEdit: boolean;
-        skipInPlaceResync: boolean;
-      },
+      heldItems: readonly any[],
+      totalBefore: unknown,
+      totalAfter: unknown,
+      postDeliveryEdit: boolean,
     ): Promise<void> {
-      if (p.postDeliveryEdit && p.skipInPlaceResync) return; // the invoices are left as they are
-      const reached = p.postDeliveryEdit
+      // Partly invoiced: only the billed lines are on the invoice, and the order's total is not its total.
+      const part = shouldSkipInPlaceResync(heldItems);
+      if (postDeliveryEdit && part) return; // the invoices are left as they are
+      const reached = postDeliveryEdit
         ? await tx.invoice.findFirst({
             where: { orderId, status: { notIn: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
             select: { id: true },
@@ -49,20 +54,21 @@ export function switchedOffOrderEdit(
         : (await selectEditRevertedInvoices(tx, orderId))[0];
       if (!reached || !(await isOff())) return;
       const after = await tx.orderItem.findMany(heldLinesOf(orderId));
-      // Partly invoiced: only the billed lines are on the invoice, and the order's total is not its total.
-      const part = shouldSkipInPlaceResync(p.heldItems);
-      const on = new Set(p.heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
+      const on = new Set(heldItems.filter((l) => Number(l.invoicedQty) > 0).map((l) => l.id));
       const bills = (rows: readonly any[]) =>
         billed(part ? rows.filter((l) => on.has(l.id)) : rows);
       const money = (v: unknown) => roundMoney(Number(v ?? 0));
-      if (
-        bills(after) === bills(p.heldItems) &&
-        (part || money(p.totalAfter) === money(p.totalBefore))
-      )
+      if (bills(after) === bills(heldItems) && (part || money(totalAfter) === money(totalBefore)))
         return;
       throw refusal();
     },
   };
+}
+
+/** W-2915: a bulk price change by a switched-off person leaves a sent invoice alone. */
+export function assertRepriceAllowed(off: boolean, status: string, changedLines: number): void {
+  if (off && status !== InvoiceStatus.DRAFT && changedLines > 0)
+    throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
 }
 
 /** What the lines bill, in no order: a save that only restates them leaves this as it was. */

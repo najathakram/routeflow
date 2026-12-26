@@ -207,6 +207,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { isNsfLine, notNsfLineWhere } from "./nsf-line";
+import { assertNoNsfReprice, assertRepriceableStatus } from "./price-adjustment-guards";
 import { keptLines, NO_KEPT, restatedTaxOf, type KeptLines } from "./nsf-preserve";
 import { rederiveInvoicedQty } from "./invoiced-qty-derive";
 import type { UpdateFromOrderDeps } from "./update-from-order";
@@ -302,8 +303,9 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
-import { invoiceEditRefusal, readCorrectIssued } from "./invoice-edit-policy";
+import { readCorrectIssued } from "./invoice-edit-policy";
 import { issuedEditSwitchedOff, mayEditIssuedInvoice } from "./issued-edit-permission";
+import { assertRepriceAllowed } from "../orders/switched-off-edit";
 import {
   reopenInvoiceFlow,
   revertInvoiceToDraftFlow,
@@ -4023,28 +4025,13 @@ export class InvoicesService {
     });
     if (!invoice) throw new NotFoundException("Invoice not found");
 
-    // Block adjustments on fully PAID invoices — create a credit note instead
-    if (
-      invoice.status === InvoiceStatus.PAID ||
-      invoice.status === InvoiceStatus.WRITTEN_OFF ||
-      invoice.status === InvoiceStatus.VOID
-    ) {
-      throw new BadRequestException(
-        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit memo instead.`,
-      );
-    }
+    assertRepriceableStatus(invoice.status);
     // units_v1: a bulk price is keyed by productId (a Case price would land on pack lines). The
     // SINGLE scope only re-prices this invoice's own lines in place, off each line's own numbers.
     if (dto.scope !== "SINGLE") {
       unitAware.assertNoUnitAwareLines(invoice.items, "re-priced across invoices");
     }
-    // #2392 (d) / SA-478: the NSF bounce-fee line is a system charge, never re-priced by hand.
-    const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
-    if (dto.items.some((i) => nsfIds.has(i.itemId))) {
-      throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
-      );
-    }
+    assertNoNsfReprice(invoice.items, dto.items);
 
     // F03/R3: category (excise) tax follows the customer's exemption exactly like
     // the regular sales tax — foldCategoryTax zeroes every line's snapshot at creation
@@ -4103,8 +4090,7 @@ export class InvoicesService {
           warn: (m) => this.logger.warn(m),
         });
         if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
-        if (off && live.status !== InvoiceStatus.DRAFT && itemUpdates.length > 0)
-          throw invoiceEditRefusal({ reason: "NOT_ADMIN" });
+        assertRepriceAllowed(off, live.status, itemUpdates.length);
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
