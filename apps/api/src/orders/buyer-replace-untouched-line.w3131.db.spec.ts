@@ -249,6 +249,12 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
       async () => 0,
       "3 @8 free 1 DISCOUNTED =16",
     ],
+    [
+      "a line kept in packs, no boxes or pieces on the row",
+      boxes(3, { qty: 3, boxes: null, pieces: null, unitsPerBox: null, unitPrice: 60 }),
+      (x) => product(x, { pricePerUnit: 75 }),
+      "null @60 STANDARD =180",
+    ],
   ];
 
   it.each(CASES)(
@@ -324,7 +330,7 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     },
   );
 
-  it("a changed quantity: the added boxes cost today's price, the free box stays", async () => {
+  it("a changed quantity: every box costs today's price, the free box stays", async () => {
     const x = await ENDED();
     await product(x, { pricePerUnit: 15 });
     await page(x, { qtys: [4] });
