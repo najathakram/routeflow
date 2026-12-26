@@ -645,16 +645,23 @@ describeDb(
       );
 
       it.each([
-        ["raised to 6, its line named", 6, true],
-        ["set to 3, no line named", 3, false],
+        ["raised to 6, its line named", 6, true, 2, {}],
+        ["set to 3, no line named", 3, false, 2, {}],
+        // as an add at the stop stores it: its pieces beside its boxes
+        ["raised to 6, its line named, 2 boxes", 6, true, 24, { boxes: 2, pieces: 0 }],
+        ["set to 3, no line named, 2 boxes", 3, false, 24, { boxes: 2, pieces: 0 }],
       ])(
         "1 back, 2 added since: a customer's list without them, %s, saves",
-        async (_t, qty, named) => {
+        async (_t, qty, named, count, split) => {
           const s = await sold();
-          const two = { tenantId: s.tenantId, productId: s.productId, qty: 2, unitPrice: 10 };
-          const more = { ...two, subtotal: 20 };
+          const two = { tenantId: s.tenantId, productId: s.productId, unitPrice: 10 };
+          const more = { ...two, ...split, qty: count, subtotal: 20 };
+          const unitsPerBox = count === 2 ? null : 12;
           const { id: orderItemId } = await prisma.orderItem.create({
-            data: { ...more, orderId: s.order.id, name: "added", invoicedQty: 2 } as any,
+            data: {
+              ...{ ...more, unitsPerBox, orderId: s.order.id, name: "added" },
+              invoicedQty: count,
+            } as any,
           });
           const row = { ...more, invoiceId: s.invoice.id, orderItemId, description: "added" };
           await prisma.invoiceItem.create({ data: { ...row, unitsPerBox: 12 } as any });
