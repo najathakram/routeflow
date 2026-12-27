@@ -27,7 +27,13 @@ import { ConflictException } from "@nestjs/common";
 import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-line-lock";
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { LIVE_RETURN_STATUS_WHERE } from "../credit-notes/return-backed-note";
+import {
+  deliveredBasisByLine,
+  RAISED_ON_INVOICE_NOTE,
+  type DeliveredBasis,
+} from "../invoices/delivered-basis-by-line";
+import type { StockLineUnits } from "./order-stock";
 import { assertRevisionCurrent } from "./locked-edit-guards";
 import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -145,9 +151,15 @@ export async function stampDeliveredInFull(
     recreatedTargets(arg as RecreatedCarry, lines, active, targets);
   }
   let raised = 0;
+  // W-3234 S1: a part typed on the invoice after delivery can be put back; a new DELIVERED write says it left for good
+  if (mode === "entry" && basis.raisedFrom)
+    await tx.deliveryMutation.deleteMany({
+      where: { orderItemId: { in: active.map((li) => li.id) }, note: RAISED_ON_INVOICE_NOTE },
+    });
   for (const li of active) {
-    const target = targets.get(li.id);
-    if (target === undefined || target <= Number(li.deliveredQty) + EPS) continue; // never lowers
+    const cap = mode === "edit" ? (basis.raisedFrom?.get(li.id) ?? Infinity) : Infinity;
+    const target = Math.min(targets.get(li.id) ?? 0, cap);
+    if (target <= Number(li.deliveredQty) + EPS) continue; // never lowers
     await tx.orderItem.update({ where: { id: li.id }, data: { deliveredQty: target } });
     raised += 1;
   }
@@ -265,12 +277,52 @@ export async function captureRecreatedCarry(
   };
 }
 
+type CountedLine = StockLineUnits & { id: string; productId?: string | null; qty?: unknown };
+
+/** Each live held line with its row now, where both count in the same unit: only then do their counts compare. */
+export function sameLines<H extends CountedLine & { status?: unknown }, L extends CountedLine>(
+  held: readonly H[],
+  lines: readonly L[],
+): Array<{ h: H; l: L }> {
+  const now = new Map(lines.map((l) => [l.id, l]));
+  return held.flatMap((h) => {
+    const l = h.status === "CANCELLED" ? undefined : now.get(h.id);
+    const same =
+      l &&
+      (h.unitLabel ?? null) === (l.unitLabel ?? null) &&
+      (h.boxes == null) === (l.boxes == null) &&
+      Number(h.unitsPerBox ?? 0) === Number(l.unitsPerBox ?? 0);
+    return same ? [{ h, l }] : [];
+  });
+}
+
+/** W-3234 S1: a line of a DELIVERED order raised by an edit keeps its count before the raise, once (`RAISED_ON_INVOICE_NOTE`). */
+export async function markRaised(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  tenantId: string | null | undefined,
+  pairs: ReadonlyArray<{ h: CountedLine & { deliveredQty?: unknown }; l: CountedLine }>,
+  from: ReadonlyMap<string, number> | undefined,
+): Promise<void> {
+  const rows = pairs.flatMap(({ h, l }) => {
+    const count = Math.max(Number(h.deliveredQty ?? 0), Number(h.qty));
+    if (from?.has(h.id) || Number(l.qty) <= count + EPS) return [];
+    const { id: orderItemId, productId } = l;
+    const note = RAISED_ON_INVOICE_NOTE;
+    return [
+      { orderId, tenantId, orderItemId, productId, type: "ADD_ON" as const, qty: count, note },
+    ];
+  });
+  if (rows.length) await tx.deliveryMutation.createMany({ data: rows });
+}
+
 /**
  * The pre-edit lines AS THE STOCK SETTLE MUST SEE THEM (an input to `settleStockForEdit` only; no row is written
  * here). On a DELIVERED, non-route order, a held line with no delivery record has `deliveredQty = max(d, qty)`:
  * the units that left. A legacy line (never stamped, d 0) cut from 12 to 10 would otherwise book `max(10, 0)` and
  * put 2 back on the shelf, which the stamp then undoes (d := 12): a later void would credit those 2 again. The
  * same booked-floor pattern as the void's `bookedFloor`. Any other order: `held` unchanged (one head read).
+ * W-3234: a count raised after delivery floors at the count before the raise, unless a live return counts goods back.
  */
 export async function heldAtBookedFloor<T extends HeldLine>(
   tx: Prisma.TransactionClient,
@@ -283,10 +335,17 @@ export async function heldAtBookedFloor<T extends HeldLine>(
   });
   if (!head || head.status !== OrderStatus.DELIVERED || head.routeRunStopId) return held;
   const basis = await deliveredBasisByLine(tx, orderId);
+  const where = { orderId, status: LIVE_RETURN_STATUS_WHERE };
+  const from =
+    basis.raisedFrom && !(await tx.return.findFirst({ where, select: { id: true } }))
+      ? basis.raisedFrom
+      : undefined;
+  const floorOf = (h: T) =>
+    Math.max(Number(h.deliveredQty ?? 0), Math.min(Number(h.qty), from?.get(h.id) ?? Infinity));
   return held.map((h) =>
     hasDeliveryEvidence(basis, h.id) || h.status === "CANCELLED"
       ? h
-      : { ...h, deliveredQty: Math.max(Number(h.deliveredQty ?? 0), Number(h.qty)) },
+      : { ...h, deliveredQty: floorOf(h) },
   );
 }
 

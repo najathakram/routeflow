@@ -224,7 +224,12 @@ export async function checkOrderCoverage(params: {
   const { db, orderId, order, byTarget, invoices, deliveredBasis, ambiguousLineIds } = params;
   const skippedAmbiguousLineIds: string[] = [];
   const activeLines = (order.lineItems as any[]).filter((li) => li.status !== "CANCELLED");
-  const billableQtyOf = (li: any) => billableQtyFromBasis(li, deliveredBasis);
+  // W-3234 S1: a count raised on the invoice and put back there is covered at the count before the raise
+  const billableQtyOf = (li: any) =>
+    Math.min(
+      billableQtyFromBasis(li, deliveredBasis),
+      deliveredBasis.raisedFrom?.get(li.id) ?? Infinity,
+    );
   // Reuse merge-idempotency.ts's shouldSkipInPlaceResync tolerance/zero-qty rule exactly: `qty`
   // is Decimal(10,3), and Node's float math (0.7 + 0.1 === 0.7999999999999999) means a strict
   // `>=` never counts a fully-billed line as covered. A zero-billable-qty line (never billable
@@ -332,6 +337,8 @@ export async function finalizeOrderRecompute(params: {
   subtotal: number;
   categoryTaxSum: number;
   invoices: any[];
+  /** W-3234: the order's own discount, where its invoices bill only part of it. */
+  discount?: number;
   /** Out-param (row 372 MF2): set when an orphan line was written, so the caller bumps the revision. */
   touched?: { lines: boolean };
 }): Promise<OrderRecomputeTotals> {
@@ -386,9 +393,9 @@ export async function finalizeOrderRecompute(params: {
   // stays in step with what the invoices actually charged. The ONE formula (`sumInvoiceTotals`).
   // W-762 / SA-918: the order's discount, as its invoices carry it (generation allocates Order.discountAmount across
   // them exactly), read the way the fee is read above.
-  const discountSum = roundMoney(
-    invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0),
-  );
+  const discountSum =
+    params.discount ??
+    roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
   const { regularTax: tax, total } = orderTotalsOfSums(
     { subtotal, levy: categoryTaxSum },
     { taxRate: effectiveTaxRate, shipping: shippingFeeSum, discount: discountSum, discountBase },

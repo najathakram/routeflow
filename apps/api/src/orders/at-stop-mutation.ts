@@ -27,6 +27,10 @@ export function assertAtStopKeepsCredit(
           partials: false,
           draft: true,
         })),
+    // W-2667: drafts split by hand, planned as the rebuild after the save writes them
+    parts:
+      invoices &&
+      (() => invoices.projectEditedInvoiceTotals(tx, orderId, { resync: true, partials: false })),
     held,
     postDelivery: false,
     locked: true,

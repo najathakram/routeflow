@@ -117,6 +117,28 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
   });
 
+  const draft = { ...one, invoiceId: "inv-5", invoiceNumber: "INV-5", fromStatus: "DRAFT" };
+
+  it("W-3086: a draft that changed too: its own words, and Open invoice", () => {
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: [draft] }, { push }) as any;
+    expect(t.title).toBe("Saved. The draft invoice changed too.");
+    expect(t.description).toBe("INV-5 changed from $41.50 to $44.50.");
+    expect(t.action?.label).toBe("Open invoice");
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-5");
+  });
+
+  it("W-3086: beside a sent invoice the draft is named too, and the sent one keeps the title and the control", () => {
+    const saved = { invoicesRestated: [draft, one] };
+    const t = orderEditSavedToast("Order updated", saved, { push }) as any;
+    expect(t.title).toBe("Saved. The customer still has the earlier invoice.");
+    expect(t.description).toBe(
+      "INV-5 changed from $41.50 to $44.50. INV-3 changed from $41.50 to $44.50.",
+    );
+    t.action?.onClick();
+    expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
+  });
+
   it("W-2591: says where the money went, in one short sentence each", () => {
     const say = (rows: any[]) =>
       (orderEditSavedToast("Order updated", { invoicesRestated: rows }, { push }) as any)
@@ -181,4 +203,27 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
       variant: "success",
     });
   });
+});
+
+const INVOICE_NOT_UPDATED = "Saved. The invoice was not updated. Open the invoice.";
+it("W-2938: a moved draft is named beside one that was not updated", () => {
+  const toast = orderEditSavedToast(
+    "Saved",
+    {
+      invoiceOutOfStep: { invoiceId: "inv-9", reason: "RESYNC_BAILED" },
+      invoicesRestated: [
+        {
+          invoiceId: "inv-1",
+          invoiceNumber: "INV-1",
+          fromStatus: "DRAFT",
+          toStatus: "DRAFT",
+          totalBefore: 125,
+          totalAfter: 136,
+        },
+      ],
+    },
+    { push: () => {} },
+  );
+  expect(toast.title).toBe(INVOICE_NOT_UPDATED);
+  expect(toast.description).toBe("INV-1 changed from $125.00 to $136.00.");
 });

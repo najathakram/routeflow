@@ -84,13 +84,14 @@ import {
   deliveredBasisByLine,
   deliveredQtyFromBasis,
 } from "./delivered-basis-by-line";
-import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
+import { assertDeliveryLeft, readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
+import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import {
@@ -184,8 +185,9 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
-import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
-import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
+import { giveBackTaken, rebuildOwed } from "../orders/invoice-owed";
+import * as drafts from "./split-draft-reconcile";
+import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
@@ -198,6 +200,7 @@ import {
   noFollow,
   planPartialPriceFollow,
   type FollowDeps,
+  type FollowArgs,
 } from "./partial-price-follow";
 import {
   assertNoUnspentSourcedCredits,
@@ -217,7 +220,19 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
+import {
+  editedDraftTotals,
+  orderDiscountShare,
+  partTax,
+  rebuiltTaxes,
+  auditDiscount,
+  moreGiven,
+  moveCut,
+  shiftDiscount,
+  type PlannedInvoice,
+} from "./order-discount-share";
 import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
+import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -280,7 +295,6 @@ import { resolveLineUnits } from "../products/line-units";
 import {
   assertNoUnitLineOnIssuedEdit,
   clampLineFreeUnits,
-  editedItemsTotals,
   planEditedLines,
 } from "./invoice-edit-figures";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
@@ -618,7 +632,6 @@ export class InvoicesService {
   ) {
     const db = txClient ?? this.prisma;
 
-    // Fetch order with non-cancelled line items
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -996,13 +1009,17 @@ export class InvoicesService {
     tenantId: string | null;
     extraInvoiceData: Record<string, any>;
     include: any;
+    planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
+    planned?: ReadonlyArray<PlannedInvoice>; // W-3086: the order's drafts as that plan leaves them
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
 
     // F2: billing a DRAFT order SELLS its lines. Refuse a banned one (the standard 409) BEFORE the
     // license guard, the split flag + its audit, the number reservation and the deposit-mirror send.
     const productIds = remainingItems.map(({ li }: any) => li.productId);
-    const judged = await judgeDraftOrderSale(this, tenantId, order, productIds);
+    const judged = params.planOnly
+      ? undefined!
+      : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
     // W6b backstop: re-run the license guard at invoice time. Catches a regulated
     // line added to the order after its create-time guard (buyer merge) or a license
@@ -1010,26 +1027,20 @@ export class InvoicesService {
     // is written (inside the tx), so a block never half-creates. Category resolves
     // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
     // orderId is passed so ORDER-scoped §8 overrides apply.
-    await this.authGuard.assertAuthorizedOrThrow({
-      customerId: order.customerId,
-      lines: remainingItems.map(({ li }) => ({
-        trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
-      })),
-      orderId: order.id,
-    });
+    const lines = remainingItems.map(({ li }) => ({
+      trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
+    }));
+    const { id: orderId, customerId } = order;
+    if (!params.planOnly)
+      await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
 
     // F-05 #2093: flag (never block) + ONE audit row outside any tx; children inherit the flags.
-    const flagged = await flagSplitRestrictedLines(
-      this.sellingRestrictions,
-      this.prisma,
-      this.logger,
-      {
-        ...{ tenantId, order, remainingItems },
-      },
-    );
-    const orderSubtotal = Number(order.subtotal) || 1;
+    const sold = { tenantId, order, remainingItems };
+    const flagged = params.planOnly
+      ? []
+      : await flagSplitRestrictedLines(this.sellingRestrictions, this.prisma, this.logger, sold);
 
     const groupData = groups.map((g) => {
       const pids = new Set(g.items.map(({ li }: any) => li.productId));
@@ -1056,7 +1067,6 @@ export class InvoicesService {
         itemsData,
         subtotal,
         categoryTax,
-        regularTax: 0,
         discount: 0,
         taxAmount: 0,
         shippingFee: 0,
@@ -1070,76 +1080,32 @@ export class InvoicesService {
       await this.applyMsrpSnapshots(db, order.customerId, gd.itemsData);
     }
 
-    const totalSubtotal = roundMoney(groupData.reduce((s, gd) => s + gd.subtotal, 0));
-    // Allocate the order's regular tax proportionally by subtotal; the rounding remainder goes to the
-    // LARGEST-subtotal group (allocateOrderRegularTax, the one allocator).
-    const regularTaxes = allocateOrderRegularTax(
-      order,
-      groupData.map((gd) => gd.subtotal),
-      isTaxExempt,
-    );
-    groupData.forEach((gd, i) => {
-      gd.regularTax = regularTaxes[i];
-    });
-    // Order-level discount: allocate proportionally by subtotal — SAME shape as
-    // the regular-tax allocator above (never invent a new scheme) — so a fully
-    // discounted order zeroes its invoice(s) and a split order's sibling
-    // discounts sum to the order's discountAmount exactly. Largest-subtotal
-    // group absorbs the rounding remainder, same recipient rule as the tax
-    // remainder. A zero/null discountAmount leaves every group at 0, so the
-    // create payload stays byte-identical to before this allocator existed.
-    const orderDiscount = roundMoney(Number((order as any).discountAmount ?? 0));
-    if (orderDiscount > 0 && groupData.length > 0) {
-      // The remainder is measured against the discount owed on the portion being
-      // BILLED (totalSubtotal / orderSubtotal), exactly like the regular tax above —
-      // never against the full order discount. A second-pass generation bills only
-      // `qty − invoicedQty`, so an unscaled target would force the entire order
-      // discount onto that invoice (double-counted across siblings, and a total
-      // that can go negative).
-      const totalDiscount = roundMoney(orderDiscount * (totalSubtotal / orderSubtotal));
-      let allocatedDiscount = 0;
-      groupData.forEach((gd) => {
-        gd.discount = roundMoney(orderDiscount * (gd.subtotal / orderSubtotal));
-        allocatedDiscount = roundMoney(allocatedDiscount + gd.discount);
+    // W-3086: the order's discount, regular tax and fee, read under the order's lock: what its other invoices left of them.
+    // The WHOLE remaining fee rides on the largest-subtotal group, never prorated, so Σ(sibling totals) is the order total.
+    const price = async (reader: any) => {
+      const parts = groupData.map((gd) => ({
+        goods: gd.subtotal,
+        qty: new Map<string, number>(gd.g.items.map((x: any) => [x.li.id, x.remainingQty])),
+      }));
+      const share = await orderDiscountShare(reader, order, parts, params.planned);
+      const goods = parts.map((p) => p.goods);
+      const taxes = allocateOrderRegularTax(share.taxed, goods, isTaxExempt);
+      const fee = await shippingLeft(reader, order, []);
+      const feeIdx = goods.indexOf(Math.max(...goods));
+      groupData.forEach((gd, i) => {
+        gd.shippingFee = i === feeIdx ? fee : 0;
+        gd.discount = share.discounts[i];
+        gd.taxAmount = partTax(order, gd.itemsData, {
+          tax: taxes[i] + gd.categoryTax,
+          discount: gd.discount,
+          isTaxExempt,
+          siblings: share.siblings,
+        });
+        gd.total = roundMoney(gd.subtotal + gd.taxAmount + gd.shippingFee - gd.discount);
       });
-      const discountRemainder = roundMoney(totalDiscount - allocatedDiscount);
-      if (discountRemainder !== 0) {
-        let maxDiscountIdx = 0;
-        for (let i = 1; i < groupData.length; i++)
-          if (groupData[i].subtotal > groupData[maxDiscountIdx].subtotal) maxDiscountIdx = i;
-        groupData[maxDiscountIdx].discount = roundMoney(
-          groupData[maxDiscountIdx].discount + discountRemainder,
-        );
-      }
-    }
-    // Order-level shipping fee: the WHOLE remaining fee rides on exactly ONE
-    // sibling — the largest-subtotal group (same recipient rule as the tax
-    // rounding remainder). Never prorated, so Σ(sibling totals) still equals the
-    // order total to the cent. "Remaining" defends against re-entry when some
-    // non-void invoice for this order already carries fee dollars.
-    const orderFee = roundMoney(Number((order as any).shippingFee ?? 0));
-    if (orderFee > 0 && groupData.length > 0) {
-      const priorFeeAgg = await db.invoice.aggregate({
-        where: { orderId: order.id, status: { not: InvoiceStatus.VOID } },
-        _sum: { shippingFee: true },
-      });
-      const feeRemaining = Math.max(
-        0,
-        roundMoney(orderFee - Number(priorFeeAgg._sum.shippingFee ?? 0)),
-      );
-      if (feeRemaining > 0) {
-        let feeIdx = 0;
-        for (let i = 1; i < groupData.length; i++)
-          if (groupData[i].subtotal > groupData[feeIdx].subtotal) feeIdx = i;
-        groupData[feeIdx].shippingFee = feeRemaining;
-      }
-    }
-    groupData.forEach((gd) => {
-      gd.taxAmount = roundMoney(gd.regularTax + gd.categoryTax);
-      // subtotal + taxes − discount, same composition as the single-invoice
-      // and reconcileOrderDraftInvoice totals.
-      gd.total = roundMoney(gd.subtotal + gd.taxAmount + gd.shippingFee - gd.discount);
-    });
+      return groupData;
+    };
+    if (params.planOnly) return price(db);
 
     const multi = groupData.length > 1;
     const invoiceGroupId = multi ? randomUUID() : null;
@@ -1179,6 +1145,7 @@ export class InvoicesService {
       if (!callerTx) await lockOrderRow(tx, tenantId, order.id); // SA-706: before the first insert
       const ids = remainingItems.map(({ li }: any) => li.id); // F2b: re-judge before the first insert
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
+      await price(tx);
       // Right before the first insert — never above the caller's transaction.
       const baseNumber =
         (await nextSplitNumber(tx, tenantId, order.id)) ??
@@ -1365,20 +1332,12 @@ export class InvoicesService {
    * invoice keeps this OUT of split/partial territory — never fold every order line
    * onto just one of several sibling/partial invoices.
    */
-  async reconcileOrderDraftInvoice(
-    orderId: string,
-    opts: {
-      basis: "order" | "delivered";
-      tx?: any;
-      after?: AfterCommit;
-      shortDraftIsPartial?: boolean;
-      /** The editing user's id, for the revision audit rows (null: a system caller). */
-      actor?: string | null;
-    },
-  ) {
+  async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after }),
+      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
+        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
+      ),
     );
   }
 
@@ -1392,15 +1351,18 @@ export class InvoicesService {
   }
 
   /**
-   * SA-760 Q-760-1: DRAFT partials follow a staff order edit's PRICE changes; issued partials never do and
-   * are returned for the edit response. Under the R-1 lock order (own tx unless one is passed). B1461: the
-   * ledger funnel is bound HERE, under the locks, for the apply only (plan mode never gets a writer).
+   * SA-760 Q-760-1: DRAFT partials follow a staff order edit's PRICE changes; issued partials never do and are
+   * returned. R-1 lock order. B1461: the ledger funnel is bound HERE, under the locks, for the apply only.
    */
-  async followPartialPrices(orderId: string, tx?: any) {
+  async followPartialPrices(...args: FollowArgs) {
+    const [orderId, tx, drop, unbilled, only] = args;
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
-      applyPartialPriceFollow(this.followDeps(), db, orderId, (id, items) =>
-        this.resyncInvoiceLedger(id, orderId, items, db),
+      applyPartialPriceFollow(
+        { ...this.followDeps(), drop, unbilled, only },
+        db,
+        orderId,
+        (id, items) => this.resyncInvoiceLedger(id, orderId, items, db),
       ),
     );
   }
@@ -1412,8 +1374,8 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
-  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+    scope: { resync: boolean; partials: boolean; draft?: boolean; held?: HeldCounts }, // draft: W-2635; held: W-2846
+  ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[]; given?: number }>> {
     if (scope.draft)
       return planOrderDraft(
         {
@@ -1422,8 +1384,9 @@ export class InvoicesService {
         },
         orderId,
         tx,
+        scope.held,
       );
-    const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
+    const out: Awaited<ReturnType<typeof this.projectEditedInvoiceTotals>> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
       const loaded = await loadResyncInputs(tx, orderId);
@@ -1432,8 +1395,9 @@ export class InvoicesService {
         for (const p of await this.rebuildSiblingDrafts(loaded.order, loaded.pairs, "order", tx, {
           preserveStatus: true,
           planOnly: true,
+          held: scope.held,
         }))
-          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }); // B1595: the floor's lines
+          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines, given: p.given }); // B1595: the floor's lines
       }
     }
     if (scope.partials && !rebuilt)
@@ -1442,27 +1406,27 @@ export class InvoicesService {
     return out;
   }
 
-  private splitDeps(): SplitReconcileDeps {
+  /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
+  async pickupDue(orderId: string) {
+    return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, (opts) =>
+      this.createInvoiceFromOrderWithTenant(orderId, this.prisma.getTenantId(), undefined, opts),
+    );
+  }
+
+  private splitDeps(): drafts.SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
-        this.rebuildSiblingDrafts(order, pairs, basis, db, opts),
+      rebuildSiblingDrafts: (...args) => this.rebuildSiblingDrafts(...args),
     };
   }
 
   private async reconcileOrderDraftInvoiceLocked(
     orderId: string,
-    opts: {
-      basis: "order" | "delivered";
-      tx: any;
-      after?: AfterCommit;
-      shortDraftIsPartial?: boolean;
-      actor?: string | null;
-    },
+    opts: drafts.DraftReconcileOpts & { tx: any },
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
-    const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts.basis, db);
+    const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
     const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
@@ -1492,11 +1456,13 @@ export class InvoicesService {
       },
     });
     if (!order) return null;
+    const tenantId = this.prisma.getTenantId();
+    let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
-      return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
+      held = await finishedCounts(db, order, priorItems, opts.finish); // W-2846
+      if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
-    const tenantId = this.prisma.getTenantId();
     // SA-113a/B785: "delivered" bills the evidence-keyed basis (DeliveryMutation rows); a line
     // with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
     const evidenceBasis =
@@ -1504,7 +1470,7 @@ export class InvoicesService {
     const billable = order.lineItems
       .map((li: any) => ({
         li,
-        billQty: evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty),
+        billQty: evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : billedCountOf(li, held),
       }))
       .filter((x: any) => x.billQty > 0.001);
 
@@ -1521,25 +1487,29 @@ export class InvoicesService {
       select: { isTaxExempt: true },
     });
     const isTaxExempt = !!customer?.isTaxExempt;
-    const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
-    // later applyPriceAdjustment recompute reproduces `regularTax` instead of 0.
+    // later applyPriceAdjustment recompute reproduces its regular tax instead of 0.
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
     // RF-4: fold the per-line category tax into the draft's tax (exempt → 0 for both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
-    const baseTax = roundMoney(regularTax + categoryTax);
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
     const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
+    const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
+    const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
+    const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
+    const share = await orderDiscountShare(db, order, [part], undefined, opts.unbilled); // W-3086
+    const discount = share.discounts[0];
     const taxAmount =
-      restatedTaxOf(itemsData, nsf, { discount: draft.discount, isTaxExempt, discountBase }) ??
-      roundMoney(baseTax + nsf.keptTax);
+      restatedTaxOf(itemsData, nsf, { discount, isTaxExempt, discountBase }) ??
+      rebuiltTaxes(order, [part], share, isTaxExempt)[0];
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
-    const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
+    const total = roundMoney(invSubtotal - discount + draftFee + taxAmount);
+    if (opts.finish && total < 0) return RECONCILE_PARTIALS; // W-2846: the discount is larger than the goods
 
     // WP-D1: a plain pending-mirror DRAFT keeps forcing DRAFT (byte-identical to
     // before). A deposit mirror already ISSUED (SENT/VIEWED/PARTIAL/OVERDUE) instead
@@ -1569,6 +1539,7 @@ export class InvoicesService {
       where: { id: draft.id },
       data: {
         subtotal: invSubtotal,
+        discount,
         taxAmount,
         shippingFee: draftFee,
         total,
@@ -1582,6 +1553,8 @@ export class InvoicesService {
         payments: true,
       },
     });
+    await auditDiscount(db, share.stored[0], updated);
+    await shiftDiscount(db, orderId, [draft.id], share.shift);
 
     // S2: an ISSUED deposit mirror just had its MONEY rewritten, so it must re-sync
     // commission and tell the UI — exactly what rebuildSiblingDrafts does for a
@@ -1885,7 +1858,9 @@ export class InvoicesService {
       preserveStatus?: boolean;
       actor?: string | null;
       planOnly?: boolean;
+      unbilled?: number;
       sale?: SaleRevision;
+      held?: HeldCounts;
     },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -1899,7 +1874,7 @@ export class InvoicesService {
     // derivation. Fetched once per order, not per draft/line.
     const evidenceBasis = basis === "delivered" ? await deliveredBasisByLine(db, order.id) : null;
     const billQtyOf = (li: any) =>
-      evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
+      evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : billedCountOf(li, opts?.held);
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
@@ -1924,12 +1899,13 @@ export class InvoicesService {
         itemsData,
         subtotal,
         categoryTax,
-        regularTax: 0,
+        discount: 0,
         taxAmount: 0,
         shippingFee: 0,
         total: 0,
         feeIds: feeIds ?? [], // B1659 PR-K: hand-added fee rows kept with their tax
         nsf: NO_KEPT as KeptLines, // #2242: set per draft below
+        given: undefined as number | undefined, // W-3086: how far the total falls only by more discount
       };
     });
     // Snapshot MSRP on every sibling draft's rebuilt lines.
@@ -1937,14 +1913,6 @@ export class InvoicesService {
       await this.applyMsrpSnapshots(db, order.customerId, pd.itemsData);
     }
 
-    const draftTaxes = allocateOrderRegularTax(
-      order,
-      perDraft.map((pd) => pd.subtotal),
-      isTaxExempt,
-    );
-    perDraft.forEach((pd, i) => {
-      pd.regularTax = draftTaxes[i];
-    });
     // Sibling fee placement. If the current sibling fees already sum to the order
     // fee, keep each sibling's own placement (an operator may have moved the fee
     // to a specific sibling via an invoice edit — that edit back-synced the order,
@@ -1968,26 +1936,39 @@ export class InvoicesService {
         pd.shippingFee = i === maxIdx ? orderFee : 0;
       });
     }
-    for (const pd of perDraft) {
-      // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
+    for (const pd of perDraft)
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
+    const parts = perDraft.map((pd) => ({
+      id: pd.draft.id,
+      draft: pd.draft,
+      goods: pd.subtotal,
+      kept: pd.nsf.keptSubtotal,
+      qty: new Map<string, number>(pd.billable.map((b: any) => [b.li.id, b.billQty])),
+      own: {
+        lines: [...pd.itemsData, ...pd.nsf.keptRows],
+        tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
+      },
+    }));
+    const share = await orderDiscountShare(db, order, parts, undefined, opts?.unbilled); // W-3086
+    const taxes = rebuiltTaxes(order, parts, share, isTaxExempt);
+    for (const [i, pd] of perDraft.entries()) {
+      pd.discount = share.discounts[i];
       pd.taxAmount =
         restatedTaxOf(pd.itemsData, pd.nsf, {
-          discount: pd.draft.discount,
+          discount: pd.discount,
           isTaxExempt,
           discountBase,
-        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
+        }) ?? taxes[i];
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
-      pd.total = roundMoney(
-        pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,
-      );
+      pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
+      pd.given = moreGiven(pd.draft, pd.discount, pd.taxAmount);
     }
 
     // SA-763r P-3: the overpay judge asks "what would this re-sync write?", never writing (one builder).
     if (opts?.planOnly)
-      return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
+      return perDraft.map((pd) => ({ ...pd, id: pd.draft.id, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of perDraft) {
+    for (const [i, pd] of perDraft.entries()) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new
@@ -2016,6 +1997,7 @@ export class InvoicesService {
         where: { id: pd.draft.id },
         data: {
           subtotal: pd.subtotal,
+          discount: pd.discount,
           taxAmount: pd.taxAmount,
           shippingFee: pd.shippingFee,
           total: pd.total,
@@ -2041,7 +2023,8 @@ export class InvoicesService {
           ...revisionSides(pd.draft, pd.draft.items, inv), // IF-2b: full before/after values
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
-          extra: opts?.sale?.auditExtra(pd.draft.id),
+          extra: { ...opts?.sale?.auditExtra(pd.draft.id), moved: share.stored[i]?.moved },
+          skipUnchanged: !!opts?.held,
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
@@ -2064,6 +2047,8 @@ export class InvoicesService {
         });
       }
     }
+    for (const [i, inv] of updated.entries()) await auditDiscount(db, share.stored[i], inv);
+    await shiftDiscount(db, order.id, ids, share.shift);
     return updated;
   }
 
@@ -2088,20 +2073,18 @@ export class InvoicesService {
    * BAILS rather than risk a double-bill, leaving the invoices as-is. Runs in its own
    * transaction when none is supplied (mirrors the post-commit reconcile call site).
    *
-   * PRECONDITION (caller-enforced): the order must be either wholly un-invoiced OR
-   * wholly invoiced (EVERY billable line's cumulative invoicedQty == its qty) — never
-   * partially invoiced, whether that's a line billed for only part of its qty OR a
-   * subset of lines billed at full qty while others are un-invoiced. `updateOrderItems`
-   * gates this on the pre-edit invoicedQty (`anyInvoiced && !allFullyInvoiced` → skip),
-   * because this method rebuilds each invoice at the full current line qty and would
-   * otherwise expand an already-issued invoice to cover units/lines it never billed.
+   * PRECONDITION (caller-enforced): the order is wholly un-invoiced or wholly invoiced, or `held` names the lines billed
+   * short before the edit (W-2846). Else this rebuilds at full line qty and bills units an issued invoice never billed.
    */
   async resyncOrderInvoicesForEdit(
     orderId: string,
+    unbilled: number | undefined, // W-3086: `unbilledDiscount` before the edit; no caller may leave it out
     tx?: any,
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
+    written?: string, // W-3086: the invoice "Update invoice and save" just wrote; then only the others the edit changed
+    held?: HeldCounts,
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
@@ -2110,7 +2093,7 @@ export class InvoicesService {
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await bailOnWrittenOff(db, orderId, this.logger)) return null; // logged, ids only
       await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
-      const loaded = await loadResyncInputs(db, orderId);
+      const loaded = await loadResyncInputs(db, orderId, written);
       if (!loaded) return null;
       const { order, pairs } = loaded;
 
@@ -2118,6 +2101,8 @@ export class InvoicesService {
         preserveStatus: true,
         actor,
         sale,
+        held,
+        unbilled,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled
@@ -2189,8 +2174,13 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
-    opts: { handOver?: boolean } = {},
-  ) {
+    opts: {
+      handOver?: boolean;
+      skip?: ReadonlySet<string>; // W-2667: line, product ids
+      planOnly?: boolean;
+      planned?: ReadonlyArray<PlannedInvoice>;
+    } = {},
+  ): Promise<any[]> {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
       include: {
@@ -2205,9 +2195,11 @@ export class InvoicesService {
         li,
         remainingQty: remainingToBill(li, held.basis, "routeHeld", held.routeLines),
       }))
-      .filter((x: any) => x.remainingQty > 0.001);
+      .filter((x: any) => x.remainingQty > 0.001)
+      .filter(({ li }: any) => !opts.skip?.has(li.id) && !opts.skip?.has(li.productId));
 
     if (remainingItems.length === 0) {
+      if (opts.planOnly) return [];
       // Nothing left to invoice — return the order's existing invoice(s). (W4: array.)
       return this.prisma.invoice.findMany({
         where: { orderId, ...(tenantId ? { tenantId } : {}) },
@@ -2313,6 +2305,8 @@ export class InvoicesService {
       db: this.prisma,
       tenantId,
       extraInvoiceData,
+      planOnly: opts.planOnly,
+      planned: opts.planned,
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -2321,6 +2315,7 @@ export class InvoicesService {
         payments: true,
       },
     });
+    if (opts.planOnly) return created;
 
     // Issuance at order placement for the REGULAR-order path (buyer portal + operator
     // create), gated identically to createInvoiceFromOrder: a deposit actually applies,
@@ -2410,6 +2405,7 @@ export class InvoicesService {
     const deliveredBasis = await deliveredBasisByLine(this.prisma.forTenant(), orderId);
     const itemsData: any[] = [];
     let subtotal = 0;
+    await assertDeliveryLeft(order, deliveredBasis, this.featureConfig);
     for (const req of dto.items) {
       const li: any = itemById.get(req.orderItemId);
       if (!li) {
@@ -2420,7 +2416,6 @@ export class InvoicesService {
       const billable = billableQtyFromBasis(li, deliveredBasis);
       const remaining = remainingToBill(li, deliveredBasis, "evidence");
       if (req.qty > remaining + 0.001) {
-        // SA-106: when the delivered basis is what caps the line, say so.
         const delivered = billable < Number(li.qty) ? ` (delivered ${billable})` : "";
         throw new BadRequestException(
           `Requested qty ${req.qty} exceeds remaining ${Math.max(0, remaining)} for ${li.product?.name ?? li.productId}${delivered}`,
@@ -2448,24 +2443,11 @@ export class InvoicesService {
       .forTenant()
       .customer.findFirst({ where: { id: order.customerId }, select: { isTaxExempt: true } });
     const isTaxExempt = !!(customer as any)?.isTaxExempt;
-    const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
     // later applyPriceAdjustment recompute reproduces this partial's regular tax.
     applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountModeOf(order)); // SA-1141 R4: the ORDER's mode
     // RF-4: fold each partial's share of the per-line category tax (exempt → 0 both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
-    const taxAmount = roundMoney(regularTax + categoryTax);
-    // First partial carries the whole remaining order fee; later partials get 0.
-    const orderFee = roundMoney(Number((order as any).shippingFee ?? 0));
-    let feeRemaining = 0;
-    if (orderFee > 0) {
-      const priorFeeAgg = await this.prisma.forTenant().invoice.aggregate({
-        where: { orderId: order.id, status: { not: InvoiceStatus.VOID } },
-        _sum: { shippingFee: true },
-      });
-      feeRemaining = Math.max(0, roundMoney(orderFee - Number(priorFeeAgg._sum.shippingFee ?? 0)));
-    }
-    const total = roundMoney(subtotal + taxAmount + feeRemaining);
 
     // Resolve due date: explicit dto.dueDate wins, then a caller-supplied override,
     // else default term from the issue date. Customer-aware: the customer's own
@@ -2531,6 +2513,21 @@ export class InvoicesService {
         (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
+      const qty = new Map(dto.items.map((r) => [r.orderItemId, r.qty]));
+      const share = await orderDiscountShare(tx, order, [{ goods: subtotal, qty }]); // W-3086: under the lock
+      const discount = share.discounts[0];
+      const taxAmount = partTax(order, itemsData, {
+        tax: regularTaxShare(share.taxed, subtotal, isTaxExempt) + categoryTax,
+        discount,
+        isTaxExempt,
+        siblings: share.siblings,
+      });
+      const shippingFee = await shippingLeft(tx, order, []); // the first partial carries the whole order fee
+      const { total } = sumInvoiceTotalsStrict([{ subtotal }], {
+        discount,
+        shipping: shippingFee + taxAmount, // the tax is worked out above: an amount, like the fee
+        discountBase: discountModeOf(order),
+      });
       let created: any;
       try {
         created = await tx.invoice.create({
@@ -2541,8 +2538,8 @@ export class InvoicesService {
             status: InvoiceStatus.DRAFT,
             subtotal,
             taxAmount,
-            discount: 0,
-            shippingFee: feeRemaining,
+            discount,
+            shippingFee,
             total,
             dueDate,
             terms: newInvoiceText(dto.terms, overrideTerms ?? tenantDefaults.terms ?? defaultTerms), // B1579
@@ -2812,7 +2809,8 @@ export class InvoicesService {
           subtotal,
           tax: taxTotal,
           total,
-        } = editedItemsTotals(itemsData as any[], cur, dto, isTaxExempt); // IF-2p: one body with the preview
+          cut,
+        } = await editedDraftTotals(tx, itemsData as any[], cur, dto, isTaxExempt); // IF-2p: one body with the preview; W-3086
         assertInvoiceTotalsSane(
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),
@@ -2878,12 +2876,14 @@ export class InvoicesService {
           },
         });
         await overridden?.stamp(tx, id);
+        const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
         // A save that changed no line leaves the ledger alone too (no reverse-and-rewrite churn).
         if (syncLines?.length)
           await this.resyncInvoiceLedger(id, inv.orderId ?? null, u.items ?? [], tx);
         const deps = { commissionEngine: this.commissionEngine };
-        return { updated: await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }) }; // SA-1508
+        const saved = await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }); // SA-1508
+        return { updated: { ...saved, ...said } };
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
@@ -3448,6 +3448,7 @@ export class InvoicesService {
       await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
+      const invoicesRestated = await giveBackTaken(tx, inv, this, this.featureConfig); // W-2938
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);
@@ -3457,6 +3458,7 @@ export class InvoicesService {
       });
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
       await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
+      if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], undefined, "invoice-edit"); // W-3086
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
       // SA-839 F2 (B706): re-book from the items read in this tx, in the UNVOID's period (§3); the void's
       // rows stay. `amendedPeriod` (never a refusal): the void sat in a FILED month (SA-182 shape).
@@ -3464,7 +3466,7 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
-      return { ...restored, amendedPeriod };
+      return { ...restored, amendedPeriod, invoicesRestated };
     });
   }
 
@@ -3922,7 +3924,6 @@ export class InvoicesService {
         this.prisma.getTenantId(),
       );
 
-      // Delete line items
       await tx.invoiceItem.deleteMany({ where: { invoiceId: id } });
 
       // Sales agents & commissions: throws ConflictException (409) if any
@@ -4055,7 +4056,6 @@ export class InvoicesService {
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
-    // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
     // Helper: update items on a single invoice and recalculate totals
@@ -4162,7 +4162,6 @@ export class InvoicesService {
 
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
-        // Build itemId → newUnitPrice for items whose productId matches
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
           if (

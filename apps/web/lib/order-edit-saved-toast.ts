@@ -9,12 +9,15 @@ import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
  * The control opens the invoice's update-from-order sheet when that invoice is a DRAFT (R-1544 note 4), else the invoice.
  * W-1763: else, when the edit restated a sent or paid invoice (`invoicesRestated`), a warning that says the customer still
  * holds the earlier one, with Review and resend to the invoice's saved=issued prompt (nothing is sent from the edit).
+ * W-3086: a draft that did not match the order before this save, and that the save changed, is named with its totals.
  * W-2591: and where the invoice's money went, when the edit moved any (`creditMovedWords`).
  * Without either field it is today's success toast.
  */
 export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Open the invoice.";
 
 export const INVOICE_RESTATED_TITLE = "Saved. The customer still has the earlier invoice.";
+
+export const DRAFT_FOLLOWS_TITLE = "Saved. The draft invoice changed too.";
 
 export function orderEditSavedToast(
   title: string,
@@ -25,21 +28,25 @@ export function orderEditSavedToast(
   const out = saved?.invoiceOutOfStep;
   const moved = creditMovedWords(saved?.invoicesRestated ?? []);
   const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
+  const line = (r: NonNullable<typeof restated>[number]) =>
+    `${r.invoiceNumber ?? "The invoice"} changed from ${formatMoney(r.totalBefore)} to ${formatMoney(r.totalAfter)}.`;
   if (!out && restated && restated.length > 0) {
-    const first = restated[0];
+    const sent = restated.filter((r) => r.fromStatus !== "DRAFT");
+    const first = sent[0] ?? restated[0];
+    const named = sent.length > 1 ? restated.filter((r) => r.fromStatus === "DRAFT") : restated;
     return {
-      title: INVOICE_RESTATED_TITLE,
+      title: sent.length ? INVOICE_RESTATED_TITLE : DRAFT_FOLLOWS_TITLE,
       description: [
-        restated.length === 1
-          ? `${first.invoiceNumber ?? "The invoice"} changed from ${formatMoney(first.totalBefore)} to ${formatMoney(first.totalAfter)}.`
-          : `${restated.length} sent invoices changed.`,
+        ...(sent.length > 1 ? [`${sent.length} sent invoices changed.`] : []),
+        ...named.map(line),
         ...(moved ? [moved] : []),
       ].join(" "),
       variant: "warning" as const,
       duration: 15000,
       action: {
-        label: "Review and resend",
-        onClick: () => router.push(`/invoices/${first.invoiceId}?saved=issued`),
+        label: sent.length ? "Review and resend" : "Open invoice",
+        onClick: () =>
+          router.push(`/invoices/${first.invoiceId}${sent.length ? "?saved=issued" : ""}`),
       },
     };
   }
@@ -48,6 +55,8 @@ export function orderEditSavedToast(
   const href = isDraft ? invoiceUpdateFromOrderHref(out.invoiceId) : `/invoices/${out.invoiceId}`;
   return {
     title: INVOICE_NOT_UPDATED_TITLE,
+    // W-2938: one draft can move while another stays; the moved ones are still named
+    description: restated?.length ? restated.map(line).join(" ") : undefined,
     variant: "warning" as const,
     duration: 15000, // it asks for a next step, so it stays longer than a success
     action: { label: "Open invoice", onClick: () => router.push(href) },

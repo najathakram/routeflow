@@ -16,14 +16,29 @@ import {
   creditRefusalOf,
   cutsOf,
 } from "../invoices/invoice-edit-policy";
-import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
+import {
+  assertEditReachesInvoices,
+  isOutOfStepRefusal,
+  splitAfterEdit,
+} from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
+import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
-import { shouldSkipInPlaceResync } from "./merge-idempotency";
+import {
+  heldShortCounts,
+  isFullyBilled,
+  shouldSkipInPlaceResync,
+  type HeldCounts,
+} from "./merge-idempotency";
+import { countStanding } from "../invoices/resync-plan";
+import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
+import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
+import { creditHoldsRow, handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
+import { keptOnRecord } from "./invoice-owed";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -59,6 +74,8 @@ export interface OverpayJudgeScope {
   partials: boolean;
   /** W-2635: the pre-delivery reconcile's own plan (the credit floor asks it). */
   draft?: boolean;
+  /** W-2846: the lines billed short before the edit, as the writer gets them. */
+  held?: HeldCounts;
   /** SA-956: the Order row's total before this edit wrote, read in-tx under the Order lock (the fallback judges a CUT only). */
   priorOrderTotal?: number;
   /**
@@ -67,6 +84,8 @@ export interface OverpayJudgeScope {
    * this transaction: the restatement bails after commit otherwise, with stock already moved.
    */
   requireFullProjection?: boolean;
+  /** W-2667: may drafts split by hand stay as they are (`handSplitDrafts`)? Read beside `requireFullProjection`. */
+  handSplit?: boolean;
   /** SA-1506 PR-1a: the words of the overpay refusal when an admin correction is the edit (SA-C change 3). */
   overpayMessage?: string;
   /** W-1900: a staff correction or sale edit that restates in its own tx may move an excess to customer credit instead of refusing. */
@@ -78,7 +97,9 @@ const OVERPAY_MESSAGE =
   "record a return instead of cutting the order.";
 
 /** B1595: `lines` = the rows the re-sync would write; absent for a DRAFT partial. */
-type Projected = { invoiceId: string; projectedTotal: number; lines?: OrderLine[] };
+/** `given`: how far the total falls only by more of the order's discount (W-3086). */
+type Plan = { invoiceId: string; projectedTotal: number };
+type Projected = Plan & { lines?: OrderLine[]; given?: number };
 
 export async function assertEditCannotOverpay(
   deps: {
@@ -88,6 +109,7 @@ export async function assertEditCannotOverpay(
         orderId: string,
         scope: OverpayJudgeScope,
       ): Promise<Projected[]>;
+      followPartialPrices?(orderId: string, tx?: any, drop?: string[]): Promise<unknown>;
     };
     tenantId: string | null;
   },
@@ -190,7 +212,7 @@ async function assertOrderTotalCoversUnprojected(
   orderId: string,
   projected: ReadonlyArray<{ invoiceId: string }>,
   priorOrderTotal: number | undefined,
-  scope: Pick<OverpayJudgeScope, "requireFullProjection" | "overpayMessage"> = {},
+  scope: Pick<OverpayJudgeScope, "requireFullProjection" | "handSplit" | "overpayMessage"> = {},
 ): Promise<void> {
   const live: Array<{ id: string; invoiceNumber?: string }> = await tx.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
@@ -199,7 +221,8 @@ async function assertOrderTotalCoversUnprojected(
   });
   const covered = new Set(projected.map((p) => p.invoiceId));
   if (live.every((i) => covered.has(i.id))) return;
-  if (scope.requireFullProjection) {
+  // W-2667: hand-split drafts that can't be projected stay as they are, with the notice
+  if (scope.requireFullProjection && !(await handSplitDrafts(tx, orderId, scope.handSplit))) {
     // SA-1415 table: the sentence follows the direction of the edit (adding vs cutting what is billed).
     const now = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
     const adding =
@@ -257,7 +280,7 @@ export async function judgeEditTail(
   edit: EditTailInput,
 ): Promise<boolean> {
   const iu = edit.invoiceUpdate;
-  if (!iu?.block) return judgeTail(deps, tx, orderId, edit);
+  if (!iu?.block) return judgeOrLeaveSplit(deps, tx, orderId, edit);
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
@@ -267,34 +290,40 @@ export async function judgeEditTail(
       await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
     ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
   );
-  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, edit);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, invoicedQty: true },
+    select: { id: true, qty: true, invoicedQty: true, name: true, productId: true },
   });
   // B1595: the credit floor still judges the lines as they stood BEFORE the edit (`preEdit`), not the re-read above
   const rest = {
     ...edit,
     heldItems,
+    heldCounts: edit.invoiceLed
+      ? heldShortCounts(await countStanding(tx, orderId, heldItems))
+      : undefined, // W-2846: what the update billed is kept
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
-    await judgeTail(deps, tx, orderId, rest);
+    await judgeOrLeaveSplit(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(iu.block.invoiceId, rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
   let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
   if (!wouldRefuse)
-    await judgeTail(deps, tx, orderId, rest).catch((e) => {
-      const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
-      if (!code) throw e;
-      wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
-    });
+    await judgeOrLeaveSplit(deps, tx, orderId, rest)
+      .then(() => edit.checkParts?.(tx))
+      .catch((e) => {
+        const code =
+          e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
+        if (!code) throw e;
+        wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
+      });
   if (done.blocked) wouldRefuse ??= API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED;
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
 }
@@ -336,7 +365,7 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   try {
     return new ConflictException({
       ...body,
-      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId),
+      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId, edit),
     });
   } catch {
     return e; // the refusal itself still stands without a plan
@@ -359,14 +388,113 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: () => void;
+  markRestated?: (invoiceId: string, heldCounts?: HeldCounts) => void;
+  /** W-2846: the lines billed short before the edit (`heldCountsAfter`). */
+  heldCounts?: HeldCounts;
+  /** W-2846: `heldItems` with what the last saves still owe the invoice counted as billed (invoice-owed.ts). */
+  asIfBilled?: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
+  noPriceFollow?: boolean; // W-2846: `judgeOrKeepInvoices`' second look
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-2846: this edit is saved with its invoices left as they are; `asked` are the totals they would have got. */
+  keepInvoices?: (tx: any, asked: Projected[], leftId?: string) => Promise<void>;
+  /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
+  markFullyBilled?: () => void;
+  /** W-2646: the part check the real save runs after this judge; the dry run asks it before it stops. */
+  checkParts?: (tx: any) => Promise<void>;
+  unbilled?: number; // W-3086: `unbilledDiscount` before the edit, for `invoiceUpdate`
   /** W-2635: the invoice-first switch is on, so `restateInvoices` rewrites every live invoice. */
   invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
 };
+
+/** What this edit's rebuild will bill, by the writer's own branch. */
+const projectRebuild = (
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+) =>
+  deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
+    resync: !!edit.invoiceLed,
+    partials: false,
+    draft: !edit.invoiceLed,
+    held: edit.heldCounts,
+  });
+
+const isMoneyRefusal = (e: unknown): boolean => {
+  const code = e instanceof ConflictException && (e.getResponse() as { code?: string })?.code;
+  return (
+    code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY ||
+    code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
+  );
+};
+
+/**
+ * W-2938: with the switch on, an order split after an edit takes its saves. Where the invoice rule would turn one away, the order is saved,
+ * the invoices stay as they are and the save says so. A save of the invoice itself can't leave it.
+ */
+async function judgeOrLeaveSplit(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+): Promise<boolean> {
+  return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
+    const { keepInvoices } = edit;
+    if (!keepInvoices || !edit.invoiceLed || edit.sale || !isOutOfStepRefusal(e)) throw e;
+    const second = await splitAfterEdit(tx, orderId);
+    if (!second) throw e;
+    edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
+    await keepInvoices(tx, [], second);
+    return edit.postDeliveryEdit && shouldSkipInPlaceResync(edit.heldItems);
+  });
+}
+
+/**
+ * W-2846: holding a short line's count never turns a save away and never takes a bill below 0. Where money, a credit
+ * memo or a discount on the invoice stands above the held total, the edit is saved, the invoices stay as they are and the
+ * save says so. What the first look, on the order's own counts, refuses is refused as before.
+ */
+async function judgeOrKeepInvoices(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+): Promise<boolean> {
+  // an invoice the last save left as it was stays left while the money still stands above it
+  const { keepInvoices } = edit;
+  const wasKept =
+    keepInvoices && edit.invoiceLed && !edit.sale ? await keptOnRecord(tx, orderId) : undefined;
+  if (!keepInvoices || !(edit.heldCounts || wasKept)) return judgeTail(deps, tx, orderId, edit);
+  let refused = false;
+  const orKeep = (e: unknown): boolean => {
+    if (!isMoneyRefusal(e)) throw e;
+    return (refused = true);
+  };
+  // the order's own counts; no price follow: it writes the billed counts, and nothing is written when the invoices stay
+  const unheld = { ...edit, heldCounts: undefined, noPriceFollow: true };
+  const skip = await judgeTail(deps, tx, orderId, unheld).catch((e) => {
+    if (wasKept) return orKeep(e);
+    throw e;
+  });
+  edit.excessToCredit?.pending.splice(0);
+  if (edit.invoiceLed) {
+    // as the restatement will, or a re-sent list has no total to look at; after the first look, which master asks unlinked
+    await withOrderBillingLock(tx, deps.tenantId, orderId);
+    await relinkExactPairs(tx, orderId);
+  }
+  const asked = await projectRebuild(deps, tx, orderId, edit);
+  // a rebuilt draft takes no price follow either (the writer's rule), so what the follow would bill says nothing
+  const look = { ...edit, noPriceFollow: asked.length > 0 };
+  await judgeTail(deps, tx, orderId, look).catch(orKeep);
+  if (refused || asked.some((p) => p.projectedTotal < 0)) {
+    edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
+    await keepInvoices(tx, asked, wasKept);
+  }
+  return skip;
+}
 
 async function judgeTail(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
@@ -378,26 +506,53 @@ async function judgeTail(
   const staffEdit = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
   // B1659: EVERY post-delivery edit (routed by status, the carrier or a held line; skipped or not) must reach the
   // order's invoices or is refused here, before the overpay judge: a skipped edit never reaches its `resync` scope.
-  if (edit.postDeliveryEdit)
-    await assertEditReachesInvoices(tx, deps.tenantId, orderId, edit.heldItems, edit.role).catch(
+  const led = edit.sale ? undefined : !!edit.invoiceLed; // a save of the invoice itself can't leave it as it is
+  const { heldItems, role } = edit;
+  const at =
+    edit.postDeliveryEdit &&
+    !(edit.invoiceLed && (await handSplitDrafts(tx, orderId))) && // switch off: refused as before W-2667
+    (await assertEditReachesInvoices(tx, deps.tenantId, orderId, heldItems, role, led).catch(
       async (e) => {
         throw await refusalWithPlan(e, tx, edit);
       },
-    );
+    ));
+  // W-2846: two invoices bill a line whose count an edit kept: the order is saved, its invoices stay as they are
+  const left = !!at && !!at.reason;
+  if (left) await edit.keepInvoices?.(tx, [], at.invoiceId);
+  // W-2667: only tells the after-save sync; the judge itself refuses nothing it did not refuse before
+  if (!edit.postDeliveryEdit && isFullyBilled(edit.asIfBilled ?? edit.heldItems))
+    edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
-  const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
+  const resync =
+    !left && ((edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true);
+  const floor = {
+    held: edit.preEdit ?? edit.heldItems,
+    feesBefore: edit.feesBefore,
+    restates: edit.invoiceLed,
+    postDelivery: edit.postDeliveryEdit,
+    locked: true, // by the overpay judge or the relink
+    // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
+    staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
+    parts: () =>
+      deps.invoices.projectEditedInvoiceTotals(tx, orderId, { ...REBUILD, held: edit.heldCounts }),
+  };
+  if (resync) floor.held = await relinkFullList(deps, tx, orderId, floor);
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
     // re-sync bails on an unclean partition). Whether it does is decided by projectEditedInvoiceTotals with
     // the SAME predicate the writer uses (reconcileOrderAfterEdit's `rebuilt`), so the scope is a superset.
-    partials: staffEdit,
+    partials: staffEdit && !edit.noPriceFollow && !left,
+    held: edit.heldCounts,
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.
     ...(edit.routedByHeldLines === true || edit.hasCorrectEntry === true
-      ? { requireFullProjection: true }
+      ? {
+          requireFullProjection: true,
+          handSplit: edit.invoiceLed || !shouldSkipInPlaceResync(floor.held),
+        }
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
@@ -405,28 +560,64 @@ async function judgeTail(
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });
+  // after the judge: before delivery it never projected a full list, so it must not start to refuse one
+  if (!resync) floor.held = await relinkFullList(deps, tx, orderId, floor);
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+    ...floor,
     projected,
-    held: edit.preEdit ?? edit.heldItems,
-    feesBefore: edit.feesBefore,
-    restates: edit.invoiceLed,
     // By the writer's own branch: a resync already asked (at.projected); after delivery nothing else is rebuilt
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
         ? undefined
-        : () =>
-            deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
-              resync: !!edit.invoiceLed,
-              partials: false,
-              draft: !edit.invoiceLed,
-            }),
-    postDelivery: edit.postDeliveryEdit,
+        : () => projectRebuild(deps, tx, orderId, edit),
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
-    // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
-    staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
   return skip;
+}
+
+/**
+ * W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. A list
+ * the credit floor refuses as it came passes only when the drafts then follow the order.
+ * Answers the held lines under the ids their rows now name, for the floor that follows.
+ */
+async function relinkFullList(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
+) {
+  const { held } = floor;
+  const may = floor.restates || !shouldSkipInPlaceResync(held);
+  if (!(await handSplitDrafts(tx, orderId, may))) return held;
+  const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
+  if (left === held.length) return held; // nothing replaced
+  await withOrderBillingLock(tx, deps.tenantId, orderId);
+  const refusal = await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+    ...floor,
+    projected: [], // rows without a link are in no plan
+  }).catch((e: unknown) => {
+    if (e instanceof HttpException) return e;
+    throw e;
+  });
+  const linked = held.flatMap((l) => l.invoiceItems ?? []).map((row) => row.id);
+  await relinkExactPairs(tx, orderId, linked);
+  // goods the list left out go off their draft
+  const goodsOf = (l: OrderLine) => l.productId ?? l.name;
+  const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
+  const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
+  const rows = off.map((row) => row.id);
+  if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
+  if (refusal && !(await partsFollow(tx, orderId, floor))) throw refusal;
+  const lineItems = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
+    ...CLAIM_LINE_QUERY,
+  });
+  await setInvoicedQty(tx, { id: orderId, lineItems }); // a row left unlinked counts nowhere, as before
+  const rowsNow = await tx.invoiceItem.findMany({ where: { id: { in: linked } } });
+  const lineOf = new Map<string, string | null>(rowsNow.map((r: any) => [r.id, r.orderItemId]));
+  const lineNow = (l: OrderLine) => lineOf.get(l.invoiceItems?.[0]?.id ?? "") ?? l.id;
+  return held.map((l) => ({ ...l, id: lineNow(l) }));
 }
 
 type OrderLine = {
@@ -442,6 +633,9 @@ type OrderLine = {
   pieces?: number | null;
   unitsPerBox?: number | null;
   promoFreeUnits?: number | null;
+  // W-2667: what taking the line's goods off their draft needs
+  name?: string | null;
+  invoiceItems?: ReadonlyArray<{ id: string; invoiceId: string; invoice?: { status: string } }>;
 };
 type Stored = OrderLine & { id: string; description: string };
 const freeUnitsOf = (lines: ReadonlyArray<OrderLine>) =>
@@ -452,13 +646,52 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
   productId: lines[0]?.productId ?? null,
 });
 
+const REBUILD = { resync: true, partials: false };
+
+/**
+ * W-2667: drafts split by hand follow the order (a partly billed one only with the invoice-first switch on, `restates`);
+ * `parts` plans them. Do they after this save? Not where one was sent or paid when the save began.
+ */
+async function partsFollow(tx: any, orderId: string, at: Omit<FloorAt, "projected">) {
+  const { parts } = at;
+  if (!parts || !(at.restates || isFullyBilled(at.held))) return false;
+  const status = at.held.flatMap((l) => l.invoiceItems ?? []).map((row) => row.invoice?.status);
+  if (status.some((s) => s && s !== InvoiceStatus.DRAFT && s !== InvoiceStatus.VOID)) return false;
+  if (!(await handSplitDrafts(tx, orderId))) return false;
+  const next = (await parts()).map((p) => ({
+    id: p.invoiceId,
+    lines: [...(p.lines ?? [])],
+  }));
+  return next.length > 0 && !(await creditHoldsRow(tx, next));
+}
+
+type FloorAt = Parameters<typeof judgeCreditFloor>[3] & {
+  parts?: () => Promise<Projected[]>;
+};
+
+/**
+ * The credit floor (below). W-2667: hand-split drafts that follow the order take any cut, also below what a credit memo
+ * took; the rest of the memo stays the customer's credit.
+ */
+export async function assertNoCutBelowCredit(
+  tx: any,
+  tenantId: string | null,
+  orderId: string,
+  at: FloorAt,
+): Promise<void> {
+  await judgeCreditFloor(tx, tenantId, orderId, at).catch(async (refusal) => {
+    const may = refusal instanceof HttpException && !at.feesBefore; // set: this save already rewrote an invoice
+    if (!may || !(await partsFollow(tx, orderId, at))) throw refusal;
+  });
+}
+
 /**
  * B1595 (B1593 decision R2 + addendum): no order-door edit may cut an invoice line below what a live credit note or
  * return took from it (`creditRefusalOf`; W-2579: a staff edit may not cut it at all); increases pass (`cutsOf`). Judged under the billing lock, before any
  * restatement. A projected invoice is judged on the re-sync's planned rows; an unprojected one only when a writer still
  * rewrites it after commit (a DRAFT, or before delivery the issued deposit mirror), on its own order line's cut.
  */
-export async function assertNoCutBelowCredit(
+async function judgeCreditFloor(
   tx: any,
   tenantId: string | null,
   orderId: string,
@@ -567,7 +800,8 @@ export async function assertNoCutBelowCredit(
       (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find(
         (p) => p.invoiceId === inv.id,
       ) ?? projection;
-    const newTotal = figured && roundMoney(figured.projectedTotal);
+    // W-3086: the order's discount coming to a draft is no cut into its credit memo
+    const newTotal = figured && roundMoney(figured.projectedTotal + (figured.given ?? 0));
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
     // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.

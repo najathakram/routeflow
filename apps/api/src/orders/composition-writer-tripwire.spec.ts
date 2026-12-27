@@ -26,6 +26,16 @@ const REGISTRY: Record<string, Entry> = {
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
   "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
+  "invoices/order-backsync-lines.ts::repriceShortLine": {
+    kind: "exempt",
+    reason:
+      "W-3234: writes only OrderItem.unitPrice and subtotal of a line billed short - no qty, pack or composition column",
+  },
+  "invoices/order-backsync-lines.ts::putBackRaise": {
+    kind: "exempt",
+    reason:
+      "W-3234: its one caller, recomputeOrderFromInvoices, syncs the order's compositions after it in the same tx",
+  },
   "invoices/invoice-customer-move.ts::restampMsrp": {
     kind: "exempt",
     reason:
@@ -112,6 +122,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason:
       "W-2653: writes only OrderItem.deliveredQty, on product-less charge lines, which have no components",
+  },
+  "orders/held-short-counts.ts::carryBilledCounts": {
+    kind: "exempt",
+    reason: "W-2846: invoicedQty only",
   },
   "orders/delivered-line-correction.ts::applyLineCorrections": {
     kind: "exempt",

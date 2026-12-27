@@ -36,6 +36,9 @@ import type { MergePush, MergeWarnOpts } from "./merge-restriction-warning";
 import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unlisted-lines";
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
+import { noteLineWrites, shortLinesOf } from "./invoice-owed";
+import type { LineBeforeEdit } from "./held-short-counts";
+import { heldLinesOf } from "./order-edit-restrictions";
 import type { OrdersService } from "./orders.service";
 
 /**
@@ -437,6 +440,9 @@ export async function forceConsolidateCustomerImpl(
 
         await withAfterCommit(self.prisma, async (tx, after) => {
           await lockAndRecheckMergeInputs(tx, { customerId, kind: "force", pre: orders });
+          const before = await tx.orderItem.findMany(heldLinesOf(winner.id));
+          const joined: LineBeforeEdit[] = [];
+          for (const loser of losers) joined.push(...(await shortLinesOf(tx, loser.id)));
           for (const write of mergeWrites) {
             if (write.kind === "update") {
               await tx.orderItem.update({ where: { id: write.lineId }, data: write.data });
@@ -544,10 +550,14 @@ export async function forceConsolidateCustomerImpl(
           });
           await appendMergeRevisionInTx(tx, self.prisma.getTenantId(), winner.id); // row 372 MF2
           // If the winner carries a pending mirror draft, re-sync it to the merged lines.
+          const by = { orderId: winner.id, tenantId: self.prisma.getTenantId() };
+          const held = await noteLineWrites(tx, by, before, joined); // W-2846
           await self.invoicesService.reconcileOrderDraftInvoice(winner.id, {
             basis: "order",
             tx,
             after,
+            held,
+            owed: true,
           });
         });
 

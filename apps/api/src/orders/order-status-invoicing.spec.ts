@@ -96,6 +96,8 @@ describe("settleOrderInvoice", () => {
     expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       shortDraftIsPartial: true,
+      owed: true, // W-2846: what the edits owe is billed now
+      finish: { handOver: false },
     });
     expect(invoicesService.createInvoiceFromOrderWithTenant).not.toHaveBeenCalled();
   });

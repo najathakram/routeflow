@@ -207,6 +207,13 @@ export function planResyncPairs(
   return invoices.map((inv) => ({ draft: inv, lines: linesByInvoice.get(inv.id) ?? [] }));
 }
 
+/** Does this invoice bill other pieces or another amount than its order lines now have? */
+function isBehind({ draft, lines }: { draft: any; lines: any[] }): boolean {
+  const billed = (draft.items ?? []).filter((it: any) => it.orderItemId);
+  const sum = (rows: any[], of: string) => rows.reduce((t, r) => t + Number(r[of]), 0);
+  return ["qty", "subtotal"].some((of) => Math.abs(sum(billed, of) - sum(lines, of)) > 0.005);
+}
+
 /**
  * The reads of a post-delivery re-sync (moved out of `InvoicesService.resyncOrderInvoicesForEdit`, SA-763r
  * P-3, so the overpay judge's projection and the writer plan from ONE read): the order's live invoices
@@ -217,6 +224,7 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
+  written?: string, // W-3086: leave out this invoice ("": none), and the others that already match
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -261,8 +269,29 @@ export async function loadResyncInputs(
   const kept = keptFeeLines(invoices, facts);
   const feeIdsOf = (inv: any): string[] =>
     (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
-  const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine);
+  const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine).filter(
+    (p) => written === undefined || (p.draft.id !== written && isBehind(p)),
+  );
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
+}
+
+/** W-2846: `lines` with what a loose invoice row stands for counted as billed, by the rebuild's own pairing. */
+export async function countStanding<T extends Omit<KeepFacts["lines"][number], "status">>(
+  db: any,
+  orderId: string,
+  lines: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T>> {
+  if (lines.every((l) => l.productId || !l.name)) return lines;
+  const live = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    select: { id: true, items: { select: { ...RESYNC_ITEM_SELECT, productId: true } } },
+  });
+  const drafts = live.map((i: ResyncInvoice) => ({ ...i, status: InvoiceStatus.DRAFT }));
+  const rows = new Map([...feeRule(drafts, { lines }, true).standsFor].map(([r, id]) => [id, r]));
+  return lines.map((l) => {
+    const row = rows.get(l.id ?? "");
+    return row ? { ...l, invoicedQty: Number(row.qty) } : l;
+  });
 }
 
 /**

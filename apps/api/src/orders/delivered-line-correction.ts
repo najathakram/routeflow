@@ -6,8 +6,14 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
+import {
+  basisFromRows,
+  deliveredBasisByLine,
+  evidenceOrigin,
+  isEvidenceRow,
+} from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
+import { editCopyFor, splitAfterEdit } from "../invoices/invoice-order-match";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
 import { newExcessMoves, type ExcessMoves } from "../invoices/excess-to-credit";
 import { settleRestatedMoneyInTx, type RestatedMoneyDeps } from "../invoices/restated-money";
@@ -40,7 +46,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
-import { stampAddedCharges } from "./delivered-stamp";
+import { markRaised, sameLines, stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
@@ -57,7 +63,12 @@ import {
   type SaleRevisionInput,
 } from "../invoices/correction/sale-revision";
 import { lockInlineReturnCustomer } from "./order-inline-return";
-import { routedByHeldLines, routingUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
+import {
+  POST_DELIVERY_EDIT_STATUSES,
+  routedByHeldLines,
+  routingUnderLock,
+  type CarrierEditGuard,
+} from "./order-carrier-guard";
 import {
   EMPTIES_INVOICE_MESSAGE,
   FILED_MONTH_MESSAGE,
@@ -71,12 +82,24 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
-import { bookedPieces } from "./order-stock";
+import { editReplacesLines } from "./order-edit-payload";
+import { bookedPieces, STOCK_LINE_UNIT_SELECT, type StockLineUnits } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
+import {
+  carryBilledCounts,
+  heldCountsAfter,
+  invoiceLeftBehind,
+  writtenOrder,
+} from "./held-short-counts";
+import { asIfBilled, noteOwed } from "./invoice-owed";
+import { shouldSkipInPlaceResync, type HeldCounts } from "./merge-idempotency";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+import { handSplitDrafts } from "../invoices/split-draft-reconcile";
+import { unbilledDiscount } from "../invoices/order-discount-share";
+import { loadResyncInputs } from "../invoices/resync-plan";
 
 /**
  * SA-1506 PR-1a (Amendment 1, C1-C2, B2-B5, B8): the edit-side glue of a delivered-line correction, kept out of
@@ -128,6 +151,8 @@ export interface DeliveredLineEditInput {
   sale?: SaleRevisionInput;
   /** W-1726 PR1b: the runner's void-and-cut (never a request body). */
   correction?: CorrectionInput;
+  /** W-2846: a new cart folded into this open order (staff's or the customer's), not a person's edit of its lines. */
+  mergesCart?: boolean;
 }
 
 export interface DeliveredLineEdit {
@@ -160,7 +185,12 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     invoiceLed: boolean;
-    markRestated: () => void;
+    unbilled: number;
+    markRestated: (invoiceId: string, heldCounts?: HeldCounts) => void;
+    heldCounts?: HeldCounts;
+    asIfBilled?: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
+    markFullyBilled: () => void;
+    checkParts: (tx: any) => Promise<void>;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
   };
@@ -168,10 +198,11 @@ export interface DeliveredLineEdit {
     tx: any,
     modes: DeliveredModes,
     held: ReadonlyArray<CorrectionHeldLine>,
+    lineIdentity?: "stable" | "recreated",
   ): Promise<Map<string, number> | undefined>;
   /**
    * SA-1536 (ab), §8.4 item 3: an edit whose correction map is not empty restates every live invoice of the order IN the
-   * edit transaction (`resyncOrderInvoicesForEdit(orderId, tx, after, actor)`), under the billing lock the edit already
+   * edit transaction (`resyncOrderInvoicesForEdit(orderId, unbilled, tx, after, actor)`), under the billing lock the edit already
    * holds (no second lock, no new lock order). A null answer while a live invoice exists is the typed 409
    * ORDER_INVOICES_NEED_REVIEW; EVERY throw propagates untouched (SA-1544 (aq)), so a lock or timeout error
    * (40P01, 40001, P2034, P2028) reaches `retryStockTx`. Sets `restatedInTx()` when it restated.
@@ -187,7 +218,17 @@ export interface DeliveredLineEdit {
   /** W-1763: the rows the restating attempt rebuilt (carrying `restatedFrom`), for the edit response's notice; [] otherwise. */
   restatedRows(): any[];
   /** The post-commit routing's view of this attempt's in-tx restatement: `restatedInTx` with `restatedRows`. */
-  restatement(): { restatedInTx: boolean; restatedRows: any[]; skipInvoiceSync: boolean };
+  restatement(): {
+    restatedInTx: boolean;
+    restatedRows: any[];
+    skipInvoiceSync: boolean;
+    fullyBilledBefore: boolean;
+    heldCounts?: HeldCounts;
+    keptInvoiceId?: string;
+    owedInvoiceId?: string;
+    unbilled: number;
+    behind: any[];
+  };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
@@ -199,7 +240,7 @@ export type CorrectionHeldLine = DeliveredLockLine & {
   qty?: unknown;
   boxes?: number | null;
   pieces?: number | null;
-  unitsPerBox?: unknown;
+  unitsPerBox?: number | null;
   unitPrice?: unknown;
   productId?: string | null;
   countFromInvoice?: true; // W-2598
@@ -290,7 +331,18 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
-  let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
+  let restatedByEdit: string | undefined; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
+  let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
+  let heldCounts: HeldCounts | undefined; // W-2846: set after this attempt's line writes; the judge and the restatement read it
+  let recreatedCounts: HeldCounts | undefined; // W-2846: what each line a full-list save re-created had billed
+  let rebuilds = false; // W-2846: this edit's invoices follow it (per attempt)
+  let laterHeld: HeldCounts | undefined; // W-2846: they don't, so what the edit adds is owed (delivered, switch off)
+  let billedLines: ReadonlyArray<CorrectionHeldLine> | undefined; // W-2846: the held lines, what is owed counted as billed
+  let kept = false; // W-2846: the judge left the invoices as they are (per attempt)
+  let keptInvoiceId: string | undefined;
+  let owedInvoiceId: string | undefined; // W-2846: set at the end of every attempt that rebuilds
+  let unbilled = 0; // W-3086: read under the Order lock, before the line writes
+  let behind: any[] = []; // the same: a draft of these that the edit changes is named
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
@@ -319,12 +371,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if ((!i.sale || i.sale.mirror) && !isStampedAnswerOnly(i.dto)) await ledRead(); // a mirror too
       return modes;
     },
-    restatedInTx: () => restated || restatedByEdit,
+    restatedInTx: () => restated || !!restatedByEdit,
     restatedRows: () => restatedRows,
     restatement: () => ({
-      restatedInTx: restated || restatedByEdit,
+      restatedInTx: restated || !!restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      fullyBilledBefore,
+      heldCounts,
+      keptInvoiceId,
+      linesBefore: i.order.lineItems,
+      owedInvoiceId: rebuilds ? owedInvoiceId : undefined, // switch off: as silent as before W-2846
+      unbilled,
+      behind,
     }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
@@ -345,8 +404,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // W-1900: a collected move the restate did not consume refuses the edit with the judge's own answer, on every exit
         if (excess.pending.length > 0) throw new ConflictException(excess.pending[0].body);
         if (i.correction)
-          await endCorrection(db, i.correction, i.order.id, cutLine, restated, saleBefore);
-        return dryRunStop(db);
+          await endCorrection(db, i.correction, i.order.id, cutLine, restated || kept, saleBefore);
+        await dryRunStop(db);
+        if (!(rebuilds || laterHeld || kept) || isStampedAnswerOnly(i.dto)) return;
+        owedInvoiceId = await noteOwed(
+          db,
+          { orderId: i.order.id, tenantId, userId: i.user?.sub },
+          { held: heldCounts ?? laterHeld, kept, settled: (restated || !!restatedByEdit) && !kept },
+        );
+        if (kept) keptInvoiceId ??= owedInvoiceId;
       };
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
@@ -397,10 +463,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const mirror = !!i.sale?.mirror; // W-2592: `restateMirrorInTx` judges a draft by the lines it will bill
       if (i.sale && !mirror) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led && !mirror) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
+      if (kept) return ended(tx); // W-2846
       const needReview = (why: string) =>
         new ConflictException({
           code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
-          message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
+          // W-2667: a buyer or driver gets their own sentence; "added on the invoice" isn't the only cause
+          message:
+            i.user?.role === UserRole.CUSTOMER || i.user?.role === UserRole.DRIVER
+              ? editCopyFor(i.user.role)
+              : fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
           ...(i.correction ? { why } : {}), // W-1726 PR1b: the runner reads the reason
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
@@ -423,14 +494,28 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           })
         : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
             i.order.id,
+            unbilled,
             tx,
             after,
             i.user?.sub ?? null,
             sale,
+            restatedByEdit, // W-3086: what its box showed is what is stored
+            heldCounts,
           ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
-      if (rebuilt === null) {
+      // W-2667: hand-split drafts that cannot be restated stay, and the answer names them
+      if (
+        rebuilt === null &&
+        !(await handSplitDrafts(tx, i.order.id, led || !partsBefore?.short))
+      ) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
-        throw needReview("the invoices cannot be restated"); // an unclean partition
+        // W-2938: split after an edit that kept a count: saved, the invoices stay as they are and the answer says so
+        const second = led && !i.sale && !i.correction && (await splitAfterEdit(tx, i.order.id));
+        if (!second) throw needReview("the invoices cannot be restated"); // an unclean partition
+        kept = true;
+        restatedByEdit = second;
+        if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);
+        keptInvoiceId = second;
+        return ended(tx);
       }
       if (projectedPass) {
         // R1: a cut changes no issued invoice upward; a rise (price drift, a moved discount or tax) rolls the edit back
@@ -445,8 +530,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
           throw needReview("an issued invoice would cost more");
       }
+      // W-2667: a full list that left a draft without a row gets the answer it gets with the switch off
+      const emptied = {
+        id: { in: partsBefore?.parts.map((p) => p.id) ?? [] },
+        items: { none: {} },
+      };
+      if (editReplacesLines(i.dto, i.user?.role) && (await tx.invoice.count({ where: emptied })))
+        await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role, led);
       restated = true;
-      restatedRows = rebuilt;
+      restatedRows = rebuilt ?? [];
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
       // mirror, a draft that isn't a sent sale yet: its picked credit is settled after the commit, as on the order page, and a
       // cash move the judge collected (invoice-led, W-2628) stays pending, so `ended` refuses the save.
@@ -458,7 +550,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           sale: !!i.sale,
           user: i.user,
           excess,
-          rebuilt,
+          rebuilt: rebuilt ?? [],
         });
       await ended(tx);
     },
@@ -493,6 +585,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       });
       lockedStatus = locked?.status ?? i.order.status;
       partsBefore = await readPartLines(tx, i.order.id);
+      unbilled = await unbilledDiscount(tx, i.order.id);
+      behind = (await loadResyncInputs(tx, i.order.id, ""))?.pairs ?? [];
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
       const counted = await countsOf(tx, held, lockedStatus);
@@ -519,25 +613,62 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
-      restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
+      restatedByEdit = undefined; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
+      fullyBilledBefore = false;
+      kept = false;
+      keptInvoiceId = undefined;
       return {
         excessToCredit: excess,
+        unbilled,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
-        markRestated: () => {
-          restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+        heldCounts,
+        asIfBilled: billedLines,
+        markRestated: (invoiceId, now) => {
+          restatedByEdit = invoiceId; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+          unbilled = 0; // W-3086: handed on by that write
+          heldCounts = now;
         },
+        markFullyBilled: () => {
+          fullyBilledBefore = true;
+        },
+        keepInvoices: async (tx, asked, leftId) => {
+          kept = true;
+          restatedByEdit = leftId ?? i.order.id; // nor does the post-commit tail touch them
+          if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);
+          keptInvoiceId = leftId ?? (await invoiceLeftBehind(tx, i.order.id, asked));
+        },
+        checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role, ledOn),
       };
     },
-    async applyCorrections(tx, modes, held) {
+    async applyCorrections(tx, modes, held, lineIdentity) {
+      // W-2846: only with the switch on. Off, a draft rebuilt before delivery bills the whole order; a delivered one stays.
+      rebuilds = await ledRead();
+      const delivered = POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) || preHolds;
+      const recreated = lineIdentity === "recreated";
+      billedLines = rebuilds ? await asIfBilled(tx, i.order.id, held) : undefined;
+      const list = recreated ? writtenOrder(named, held, i.user?.role) : undefined;
+      const placed =
+        rebuilds || (delivered && shouldSkipInPlaceResync(held))
+          ? await heldCountsAfter(tx, i.order.id, held, {
+              asked: billedLines ?? (await asIfBilled(tx, i.order.id, held)),
+              recreated: list,
+              joined: i.mergesCart ? [] : undefined,
+            })
+          : undefined;
+      heldCounts = rebuilds ? placed?.held : undefined;
+      laterHeld = rebuilds ? undefined : placed?.held;
+      recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);
+      // W-3234: beside a line billed short no count is corrected here, so a raise keeps the count it can be put back to
+      if (rebuilds && lockedStatus === "DELIVERED") await markRaisedBesideShort(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)
       return new Map([
@@ -546,6 +677,27 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       ]);
     },
   };
+}
+
+/** W-3234: the lines without delivery rows that this edit raised while part of the order is not billed (SPLIT_BILL). */
+async function markRaisedBesideShort(
+  tx: any,
+  i: DeliveredLineEditInput,
+  modes: DeliveredModes,
+  held: ReadonlyArray<CorrectionHeldLine & StockLineUnits>,
+): Promise<void> {
+  const basis = await deliveredBasisByLine(tx, i.order.id);
+  const lines = held.filter((h) => {
+    const d = modes.get(h.id);
+    return d?.mode === "LOCKED" && d.reason === "SPLIT_BILL" && !basis.byLineId.has(h.id);
+  });
+  if (!lines.length) return;
+  const now = await tx.orderItem.findMany({
+    where: { id: { in: lines.map((l) => l.id) }, status: { not: "CANCELLED" } },
+    select: { id: true, productId: true, qty: true, ...STOCK_LINE_UNIT_SELECT },
+  });
+  const pairs = sameLines(lines, now as Array<StockLineUnits & { id: string }>);
+  await markRaised(tx, i.order.id, i.prisma.getTenantId(), pairs, basis.raisedFrom);
 }
 
 /** The `deliveredTo` the edit sent for one line (the DTO allows 0 only, with a take-off). */

@@ -1,12 +1,20 @@
 import { OrderStatus, type Prisma } from "@prisma/client";
+import { LIVE_RETURN_STATUS_WHERE } from "../credit-notes/return-backed-note";
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
-import { stampDeliveredAfterEdit, type HeldLine } from "../orders/delivered-stamp";
+import {
+  markRaised,
+  sameLines,
+  stampDeliveredAfterEdit,
+  type HeldLine,
+} from "../orders/delivered-stamp";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
 import {
   settleStockForEdit,
   STOCK_LINE_UNIT_SELECT,
   type OrderStockDeps,
   type StockLineUnits,
 } from "../orders/order-stock";
+import { deliveredBasisByLine } from "./delivered-basis-by-line";
 
 /**
  * B1530: the invoice-to-order back-sync (`recomputeOrderFromInvoices`) rewrites a non-draft order's lines from its
@@ -33,7 +41,10 @@ import {
  *    and the invoice editor as their actor (`performedById`, null when the recompute has none);
  *  - then the order edit's delivered stamp (R-611, B692; `updateOrderItems` stamps after its settle the same way): on an
  *    office-DELIVERED order with no evidence row, a raised or added line books what left as delivered, so a later cut
- *    after a demotion can't credit pieces the customer holds.
+ *    after a demotion can't credit pieces the customer holds;
+ *  - W-3234 S1, invoice-led switch on: a line raised here keeps its count before the raise in a marker row (`RAISED_ON_INVOICE_NOTE`): the raised
+ *    part is billed by Update from order, and lowered on the invoice it comes back to the shelf, down to that count. Typing
+ *    on an invoice is no delivery, so nothing else reads it. A live return already counts goods back: then a cut moves nothing.
  * A DRAFT order never booked stock, and a CANCELLED one gave its stock back at cancel (an uncancel re-books from its
  * lines), so neither settles here. Lock order: the caller already holds the order lock; the settle takes product locks
  * after it, the order edit's own order (L-340: products are not row-lock classes before Order).
@@ -44,6 +55,8 @@ export async function settleBackSyncStock(
   order: { id: string; status: string },
   held: Array<HeldLine & StockLineUnits>,
   actorId: string | null = null,
+  /** `partly`: the order is billed short, so only a line typed on the invoice is stamped. `led`: the switch; off = no marker. */
+  { partly = false, led = false } = {},
 ): Promise<void> {
   if (order.status === OrderStatus.DRAFT || order.status === OrderStatus.CANCELLED) return;
   const heldFloored = isPostDeliveryOrderStatus(order.status)
@@ -57,6 +70,16 @@ export async function settleBackSyncStock(
     where: { orderId: order.id, status: { not: "CANCELLED" } },
     select: { id: true, productId: true, qty: true, ...STOCK_LINE_UNIT_SELECT },
   });
+  const from = (await deliveredBasisByLine(db, order.id)).raisedFrom ?? new Map<string, number>();
+  const lowered = sameLines(heldFloored, finalActive).filter(
+    ({ h, l }) => from.has(h.id) && Number(l.qty) < Number(h.qty) - QTY_EPSILON,
+  );
+  const returned = { orderId: order.id, status: LIVE_RETURN_STATUS_WHERE };
+  const putBack = new Map<string, number>(
+    lowered.length && !(await db.return.findFirst({ where: returned, select: { id: true } }))
+      ? lowered.map(({ h, l }) => [h.id, Math.max(from.get(h.id)!, Number(l.qty))])
+      : [],
+  );
   await settleStockForEdit(
     deps,
     db,
@@ -65,7 +88,10 @@ export async function settleBackSyncStock(
     finalActive,
     undefined,
     { notes: "EDIT", performedById: actorId },
-    { allowOversell: true },
+    { allowOversell: true, correctedDelivered: putBack },
   );
-  await stampDeliveredAfterEdit(db, order.id, held, "stable"); // DELIVERED only, evidence-safe, never lowers
+  if (led && order.status === OrderStatus.DELIVERED)
+    await markRaised(db, order.id, deps.tenantId, sameLines(heldFloored, finalActive), from);
+  const others = new Map(partly ? held.map((h) => [h.id, 0]) : putBack);
+  await stampDeliveredAfterEdit(db, order.id, held, "stable", others); // DELIVERED only, evidence-safe, never lowers
 }

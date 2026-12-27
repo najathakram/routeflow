@@ -15,6 +15,7 @@ import { returnBackingNotesWhere } from "../credit-notes/return-backed-note";
 import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { assertNotWrittenOff, writtenOffLocked, type WrittenOffDoor } from "./written-off-rule";
+import { linesNow, noteVoided } from "../orders/invoice-owed";
 
 // W-2620: the operator's plain void asks this on its locked row; the order cancel's void never does.
 export { lockedVoidRefusal } from "./invoice-sale-void-guard";
@@ -115,8 +116,10 @@ export async function voidInvoiceAndAuditInTx(
   });
   assertNotWrittenOff(early?.status, why.door, early?.invoiceNumber);
   const before = await invoiceAuditSnapshot(tx, id);
+  const others: any[] = orderId ? await tx.invoice.findMany({ where: { orderId } }) : [];
   await releaseWalletApplicationsInTx(deps, tx, id);
   const sourcedNotes = await assertNoLiveReturnCreditCut(tx, id);
+  const lines = orderId && why.door !== "order-cancel" ? await linesNow(tx, orderId) : [];
   const { invoice, sourced } = await voidInvoiceCoreInTx(
     deps,
     tx,
@@ -125,6 +128,13 @@ export async function voidInvoiceAndAuditInTx(
     sourcedNotes,
     why.door,
   );
+  if (orderId && lines.length > 0)
+    await noteVoided(
+      tx,
+      { orderId, tenantId: before?.tenantId ?? null, userId: why.actor.userId },
+      lines,
+      id,
+    ); // W-2846
   if (before)
     await writeAuditEvent(tx, {
       tenantId: before.tenantId,
@@ -140,6 +150,8 @@ export async function voidInvoiceAndAuditInTx(
         ...before.creditNoteIds.map((c) => ({ type: "CreditNote", id: c })),
         ...sourced.map((n) => ({ type: "CreditNote", id: n.id, label: n.outcome })),
       ],
+      // W-3086: what each of the order's invoices has of its discount now, for an un-void
+      extra: { discounts: Object.fromEntries(others.map((i) => [i.id, Number(i.discount)])) },
     });
   return invoice;
 }
