@@ -736,7 +736,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
     describe("every state a line can be in when the box places a scan", () => {
       afterEach(() => void delete CODES["CASE-1"]);
       const [A, B, D] = ["AC-100", "AC-200", "AC-400"];
-      const letters: Record<string, string> = { p5: "A", p1: "B", p9: "D", p3: "Lime" };
+      const letters: Record<string, string> = { p5: "A", p1: "B", p9: "D", p3: "Lime", p7: "C" };
       const add = (d: HTMLElement) =>
         fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
       const remove = (d: HTMLElement, line: number) =>
@@ -751,8 +751,8 @@ describe("W-3266 New supplier bill: the scan box", () => {
         }
       };
       /** A scanner in the line's own field, its lookup on its way. */
-      const slow = async (d: HTMLElement, line: number, code: string) => {
-        answerIn(400);
+      const slow = async (d: HTMLElement, line: number, code: string, ms = 400) => {
+        answerIn(ms);
         act(() => field(d, line).focus());
         wedge(code);
         await wait(20);
@@ -786,7 +786,93 @@ describe("W-3266 New supplier bill: the scan box", () => {
           await slow(d, line, "AC-999");
           await boxScan(d, ...codes);
         };
+      const count = (d: HTMLElement, line: number, value: string) =>
+        fireEvent.change(within(d).getAllByLabelText(/^Qty/)[line], { target: { value } });
+      const pack = (d: HTMLElement, value: string) => type(d, /^Pcs\/case/, value);
+      /** Line 1 is A, an unknown code slow in its field, A in the box. */
+      const counted = (steps: Steps) =>
+        withA(async (d) => {
+          await slow(d, 0, "AC-999");
+          await boxScan(d, A);
+          await steps(d);
+        });
+      /** The same, with the cost typed while the box looks A up. */
+      const typing = (first: string, ...then: string[]) =>
+        withA(async (d) => {
+          await slow(d, 0, "AC-999", 700);
+          answerIn(150);
+          press(d, A);
+          cost(d, 0, first);
+          await wait(300);
+          for (const value of then) cost(d, 0, value);
+        });
       it.each<[string, Steps, string]>([
+        ["counted up, then 5 typed", counted(async (d) => count(d, 0, "5")), "A5 = 206.25"],
+        [
+          "counted up, 5 typed after the unknown code's answer",
+          counted(async (d) => (await wait(600), count(d, 0, "5"))),
+          "A5 = 206.25",
+        ],
+        [
+          "counted up, the 1 of 12 typed at the unknown code's answer",
+          counted(async (d) => (count(d, 0, "1"), await wait(600), count(d, 0, "12"))),
+          "A12 = 495",
+        ],
+        ["counted up, then case size 6", counted(async (d) => pack(d, "6")), "A2 = 82.5"],
+        [
+          "its cost cleared, counted up, then 7 typed",
+          withA(
+            async (d) => (
+              cost(d, 0, ""),
+              await slow(d, 0, "AC-999"),
+              await boxScan(d, A),
+              cost(d, 0, "7")
+            ),
+          ),
+          "A2 = 14",
+        ],
+        ["counted up while its cost is cleared, then 7.50", typing("", "7.50"), "A2 = 15"],
+        ["counted up at the 7 of 7.50", typing("7", "7.", "7.5", "7.50"), "A2 = 15"],
+        ["counted up at the 1 of 12.50", typing("1", "12", "12.", "12.5", "12.50"), "A2 = 25"],
+        [
+          "a product without a cost, counted up, then 5 as its cost",
+          withA(async (d) => {
+            await inBox(d, "AC-300");
+            await slow(d, 1, "AC-999");
+            await boxScan(d, "AC-300");
+            cost(d, 1, "5");
+          }),
+          "A1 C2 = 51.25",
+        ],
+        [
+          "PIN: a product without a cost, its field looks up B, then it in the box",
+          withA(async (d) => {
+            await inBox(d, "AC-300");
+            await slow(d, 1, B);
+            await boxScan(d, "AC-300");
+          }),
+          "A1 B2 = 46.25",
+        ],
+        [
+          "PIN: count 0, its field looks up B, A in the box 3 times before the answer",
+          withA(async (d) => {
+            count(d, 0, "0");
+            await slow(d, 0, B, 2000);
+            await boxScan(d, A, A, A);
+            await wait(2000);
+          }),
+          "B3 = 7.5",
+        ],
+        [
+          "its field looks up B, A in the box 3 times",
+          withA(async (d) => (await slow(d, 0, B), boxScan(d, A, A, A))),
+          "B1 A3 = 126.25",
+        ],
+        [
+          "7 typed, its field looks up B, A in the box",
+          withA(async (d) => (cost(d, 0, "7"), await slow(d, 0, B), boxScan(d, A))),
+          "B1 A1 = 14",
+        ],
         ["filled with it", withA((d) => boxScan(d, A)), "A2 = 82.5"],
         ["filled with another", withA((d) => boxScan(d, D)), "A1 D1 = 53.25"],
         ["its cost typed", withA(async (d) => (cost(d, 0, "7"), boxScan(d, A))), "A2 = 14"],
@@ -855,7 +941,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
         [
           "the only one, its camera looks up an unknown code, D twice",
           async (d) => (await camera(d, 0), boxScan(d, D, D)),
-          "D1 D1 = 24",
+          "D2 = 24",
         ],
         [
           "A, its field looks up B, D in the box",
@@ -922,8 +1008,8 @@ describe("W-3266 New supplier bill: the scan box", () => {
           }),
           "A2 B1 D1 = 97",
         ],
-        ["two of A at 7.00 and 41.25, the first looks up", twoA(0, A), "A1 A1 A1 = 55.25"],
-        ["the same, 3 times", twoA(0, A, A, A), "A1 A1 A3 = 69.25"],
+        ["two of A at 7.00 and 41.25, the first looks up", twoA(0, A), "A2 A1 = 55.25"],
+        ["the same, 3 times", twoA(0, A, A, A), "A4 A1 = 69.25"],
         ["the same, the second looks up", twoA(1, A), "A2 A1 = 55.25"],
       ])("%s", async (_name, steps, expected) => {
         const d = await openDialog();
@@ -985,7 +1071,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
           await userEvent.click(box(d));
           wedge("AC-100");
         },
-        [A1, A1, B1],
+        [{ ...A1, qty: 2 }, B1],
       ],
       [
         "a click in the box: 43.75",

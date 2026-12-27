@@ -68,6 +68,7 @@ import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { displayProductName } from "@/lib/product-display";
 import {
+  editLine,
   nextLineKey,
   packText,
   placeScan,
@@ -678,6 +679,8 @@ interface EditLineItemRow extends CaseRow {
   key?: string;
   /** Codes its own field is looking up. */
   scanning?: number;
+  /** What the scan box counted on it meanwhile. */
+  boxed?: number;
   /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
   filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
@@ -708,6 +711,15 @@ const costMissing = (row: EditLineItemRow) =>
   row.description.trim() !== "" &&
   parseFloat(row.qty) > 0 &&
   (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
+
+/** The stored line total is sent back on save, so it follows the new count. */
+const withQty = (row: EditLineItemRow, qty: string): EditLineItemRow => ({
+  ...row,
+  qty,
+  ...(row.lineTotal != null && row.unitCost !== ""
+    ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
+    : {}),
+});
 
 function EditLineItems({
   items,
@@ -745,8 +757,11 @@ function EditLineItems({
   ) => {
     const key = items[i]?.key;
     onChange((prev) =>
-      prev.map((row) =>
-        row.key === key ? patched(row, typeof patch === "function" ? patch(row) : patch) : row,
+      editLine(
+        prev,
+        key,
+        (row) => patched(row, typeof patch === "function" ? patch(row) : patch),
+        withQty,
       ),
     );
   };
@@ -766,15 +781,7 @@ function EditLineItems({
         ...fresh,
         packSize: packText(fresh),
       };
-      // The stored line total is sent back on save, so it follows the new count.
-      const countUp = (row: EditLineItemRow, qty: string) => ({
-        ...row,
-        qty,
-        ...(row.lineTotal != null && row.unitCost !== ""
-          ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
-          : {}),
-      });
-      const placed = placeScan(prev, existing, line, countUp);
+      const placed = placeScan(prev, existing, line, withQty);
       scannedAt.current = placed.at;
       return placed.rows;
     });
