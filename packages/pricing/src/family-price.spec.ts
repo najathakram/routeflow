@@ -100,6 +100,29 @@ describe("familyPriceOffer", () => {
   });
 });
 
+describe("a price typed on a line that holds no size (its product's box size may have changed)", () => {
+  const lime = typed("lime", 12, { unsized: true, list: 13 });
+  const added = { key: "kiwi", before: null, open: { key: "lime", before: 13 } };
+
+  it("is not offered to a flavor added at another list price", () => {
+    expect(familyPriceOffer([lime, line("kiwi", 26, { list: 26 })], added)).toBeNull();
+  });
+
+  it("still moves a saved line at the old price, and names the added one", () => {
+    const saved = line("mango", 13, { unsized: true, list: 13, special: true });
+    const o = familyPriceOffer([lime, saved, line("kiwi", 26, { list: 26 })], added)!;
+    expect(o.movers).toEqual(["mango"]);
+    expect(o.stayers.map((l) => l.key)).toEqual(["kiwi"]);
+  });
+
+  it("moves an added flavor at the same list price, and any one when the typed line holds its size", () => {
+    const same = [lime, line("kiwi", 13, { list: 13 })];
+    expect(familyPriceOffer(same, added)!.movers).toEqual(["kiwi"]);
+    const sized = [{ ...lime, unsized: false }, line("kiwi", 14, { list: 14 })];
+    expect(familyPriceOffer(sized, added)!.movers).toEqual(["kiwi"]);
+  });
+});
+
 describe("familySizeKey", () => {
   it("a unit line needs its label and factor; a pack line its own or its product's pack", () => {
     expect(familySizeKey({ unitLabel: "Case", unitFactor: 40 })).not.toBe(

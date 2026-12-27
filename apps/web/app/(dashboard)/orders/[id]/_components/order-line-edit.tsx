@@ -74,6 +74,7 @@ import { derivedUnitPatch } from "@/lib/edit-line-derived-unit";
 import type { UnitOption } from "@/lib/unit-options";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
+import { useOrderFamilyPrice } from "./use-order-family-price";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -230,13 +231,13 @@ function boxedDtoFields(it: { qty: number; unitsPerBox?: number | null; boxSplit
  * DISCOUNTED and above-base to MANUAL, so dropping an upsell here would silently
  * bill the substitute's list price.
  */
-function substituteDtoUpdate(it: EditItemState): ItemUpdate {
+function substituteDtoUpdate(it: EditItemState, priceEditAllowed: boolean): ItemUpdate {
   return {
     id: it.id,
     substituteProductId: it.substituteProductId,
     qty: it.qty,
     ...boxedDtoFields(it),
-    ...(isPriceOverridden(it)
+    ...(sendsPrice(it, priceEditAllowed)
       ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason }
       : {}),
   };
@@ -269,6 +270,13 @@ export function addedLineStartPrice(
 function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolean {
   return Math.abs(it.unitPrice - it.basePrice) > 0.0001;
 }
+
+/**
+ * A new or substitute line sends a typed price even at list: without one the server takes the customer's own. Not for
+ * someone without the price right: the server would refuse the whole save.
+ */
+const sendsPrice = (it: EditItemState, priceEditAllowed: boolean) =>
+  (priceEditAllowed && !!it.priceEdited) || isPriceOverridden(it);
 
 type PriceMove = Pick<
   EditItemState,
@@ -458,13 +466,14 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
  * against the STORED line's own count (`unitLineCount(orig)`) for a unit line, never its
  * base-piece `qty`.
  */
-export function buildItemUpdates(items: EditItemState[], original: OrderItem[]): ItemUpdate[] {
+export function buildItemUpdates(
+  items: EditItemState[],
+  original: OrderItem[],
+  priceEditAllowed = true,
+): ItemUpdate[] {
   const updates: ItemUpdate[] = [];
 
   for (const edited of items) {
-    // A line is overridden when its net unit price diverges from the list/base
-    // price in EITHER direction (discount or upsell) — see isPriceOverridden.
-    const overridden = isPriceOverridden(edited);
     const newNote = edited.notes?.trim() ? { notes: edited.notes.trim() } : {};
     if (edited.isNew) {
       if (edited.isUnlisted) {
@@ -482,7 +491,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
           qty: edited.qty,
           ...boxedDtoFields(edited),
           ...(edited.unitLabel ? { unitLabel: edited.unitLabel } : {}),
-          ...(overridden
+          ...(sendsPrice(edited, priceEditAllowed)
             ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
             : {}),
           ...newNote,
@@ -500,7 +509,10 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
     const qtyChanged = Math.abs(edited.qty - origQty) > 0.0001;
-    const priceChanged = Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001;
+    const priceChanged =
+      Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
+      // the stored price was for another unit, so the same figure typed here is a new price
+      (priceEditAllowed && !!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
@@ -512,7 +524,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     if (edited.cancelled) {
       updates.push({ id: edited.id, action: "CANCEL", ...takeOffFields(orig) });
     } else if (edited.substituteProductId) {
-      updates.push(substituteDtoUpdate(edited));
+      updates.push(substituteDtoUpdate(edited, priceEditAllowed));
     } else if (edited.isUnlisted && (qtyChanged || priceChanged || nameChanged || noteChanged)) {
       // Rename / reprice an existing unlisted line: { id, name?, qty, unitPrice? }.
       updates.push({
@@ -826,7 +838,14 @@ export function EditableLineItems({
   lockedLineIds,
   orderStatus,
   focusFirstQty = false,
+  savedLines,
+  creditedLineIds,
+  customerPrices,
 }: {
+  /** W-3138: the stored lines this edit is judged against, those with a credit or a return, and the customer's own rows. */
+  savedLines?: OrderItem[];
+  creditedLineIds?: string[];
+  customerPrices?: unknown;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
   items: EditItemState[];
@@ -897,6 +916,16 @@ export function EditableLineItems({
   const addRef = React.useRef<HTMLDivElement>(null);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
+  const fam = useOrderFamilyPrice({
+    ...{ items, onChange, savedLines, creditedLineIds, customerPrices, layerOf, lockedLineIds },
+    customerId: customer?.id,
+    hold: !canEditPrice || !pricingReady,
+    toScan: (now) => {
+      setAddSearch("");
+      if (now) addInputRef.current?.focus({ preventScroll: true });
+      else scheduleScannerRefocus(addInputRef, 30, { preventScroll: true });
+    },
+  });
   // Digit runs that look like a scanned code query the candidate-aware
   // `scanCode` search — a suffix-less wedge scan lands here via the dropdown,
   // and the raw decode contains-misses when the camera's digit count differs
@@ -955,6 +984,7 @@ export function EditableLineItems({
     // W-745 (#3670 review MUST-1): every add path lands here (a scan, the picker, a created product): no price is suggested
     // until the customer's prices are confirmed (a failed or pending read would price at tier 1, LIST).
     if (!pricingReady) return;
+    fam.picked(p);
     const existing = items.find((it) => it.productId === p.id && !it.cancelled);
     const unitScan = scan.isUnitScanOnBoxed(p, level ?? "BOX");
     if (existing) {
@@ -1148,6 +1178,7 @@ export function EditableLineItems({
         <div
           key={item.id}
           data-line-id={item.id}
+          onBlur={fam.leave}
           ref={(el) => {
             if (el) rowRefs.current.set(item.id, el);
             else rowRefs.current.delete(item.id);
@@ -1431,14 +1462,13 @@ export function EditableLineItems({
             !isLocked(item.id) && (
               <PriceEditRow
                 basePrice={item.basePrice}
+                ownPrice={item.reasonBaselinePrice}
                 listReference={lineFarFromListReference(item)}
                 unitPrice={item.unitPrice}
                 unitWord={priceFieldUnitWord(item)}
                 overrideReason={item.overrideReason}
                 showReason={offersReason(item)}
-                onPriceChange={(net) =>
-                  update(item.id, { ...priceWrite(item, net), priceEdited: true })
-                }
+                onPriceChange={(net, done) => (done ? fam.used : fam.typed)(item.id, net)}
                 refusedOff={item.refusedOff}
                 // W-1764: ONE update writes the pre-edit price and the refusal (never basePrice first).
                 onAmountOffRefused={(typed) =>
@@ -1468,6 +1498,8 @@ export function EditableLineItems({
                 }
               />
             )}
+
+          {fam.under(item.id)}
 
           {isLocked(item.id) && !item.cancelled && <DeliveredLockedHint text={item.lockedHint} />}
           {item.correctable && !item.cancelled && (
@@ -1502,6 +1534,7 @@ export function EditableLineItems({
           {substituteOpenId === item.id && (
             <SubstitutePicker
               onSelect={(p) => {
+                fam.picked(p);
                 // Re-denominate the line against the SUBSTITUTE's case size, the
                 // same way mobile's buildSubstituteLine does: the ordered PIECE
                 // count carries across the swap and boxes/pieces are re-derived

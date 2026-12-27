@@ -21,6 +21,7 @@ export function PriceEditRow({
   unitPrice,
   overrideReason,
   showReason,
+  ownPrice,
   onPriceChange,
   onAmountOffRefused,
   refusedOff,
@@ -41,7 +42,10 @@ export function PriceEditRow({
   showReason?: boolean;
   /** SA-1069 U-2, REQUIRED so the compiler finds every site: the word this price is quoted per ("Case"). */
   unitWord: string;
-  onPriceChange: (netPrice: number) => void;
+  /** The customer's own price the line started at, where `basePrice` is list: an emptied price box goes back to it. */
+  ownPrice?: number;
+  /** `done`: set by a press (the history, the floor), so there is no box to leave. */
+  onPriceChange: (netPrice: number, done?: boolean) => void;
   /** W-1764, REQUIRED so there is no fallback that writes a price: the typed amount off was above the price. The
    *  caller puts the line back to its pre-edit price and keeps the figure as `refusedOff`. */
   onAmountOffRefused: (typedOff: number) => void;
@@ -75,12 +79,12 @@ export function PriceEditRow({
   // the parent's unitPrice.
   const offValue = unitPrice < basePrice ? roundMoney(basePrice - unitPrice) : null;
 
-  const commitPrice = (v: number | null) => {
+  const commitPrice = (v: number | null, done?: boolean) => {
     if (v == null) {
-      onPriceChange(basePrice); // empty → clear override
+      onPriceChange(ownPrice ?? basePrice); // empty → clear override
       return;
     }
-    onPriceChange(roundMoney(Math.max(0, v)));
+    onPriceChange(roundMoney(Math.max(0, v)), done);
   };
 
   const commitOff = (v: number | null) => {
@@ -98,6 +102,8 @@ export function PriceEditRow({
       ? amountOverPriceText(refusal.max)
       : null;
   const refusalId = React.useId();
+  /** A box's name for a screen reader: every line has the same two. */
+  const named = (box: string) => [box, history?.productName].filter(Boolean).join(", ");
 
   const overridden = Math.abs(unitPrice - basePrice) > 0.0001;
   const isUpsell = unitPrice > basePrice + 0.0001;
@@ -119,13 +125,14 @@ export function PriceEditRow({
           <span className="text-navy/40">$</span>
           <MoneyInput
             value={unitPrice}
-            onChange={commitPrice}
+            onChange={(v) => commitPrice(v)}
+            aria-label={named(priceFieldLabel(unitWord))}
             className="h-full w-16 rounded-none border-0 bg-transparent px-0 py-0 text-right text-sm focus:ring-0"
           />
         </span>
         {/* "Use this price" is the SAME path as typing: commitPrice -> onPriceChange (the reason
             and margin-floor rules key off the price that results). */}
-        {history && <PriceHistoryButton {...history} onUsePrice={commitPrice} />}
+        {history && <PriceHistoryButton {...history} onUsePrice={(p) => commitPrice(p, true)} />}
       </label>
       {farFromList && (
         <span data-testid="price-far-from-list" className="text-amber-700">
@@ -144,6 +151,7 @@ export function PriceEditRow({
           <MoneyInput
             value={refusedOff ?? offValue}
             onChange={commitOff}
+            aria-label={named("$ off / unit")}
             placeholder="0.00"
             aria-invalid={refusalText ? true : undefined}
             aria-describedby={refusalText ? refusalId : undefined}
@@ -184,7 +192,7 @@ export function PriceEditRow({
             unitsPerBox={unitsPerBox}
             floor={floor}
             acked={floorAcked}
-            onSetToFloor={(floorPrice) => onPriceChange(floorPrice)}
+            onSetToFloor={(floorPrice) => onPriceChange(floorPrice, true)}
             onSellAnyway={() => {
               setFloorAcked(true);
               if (!overrideReason) onReasonChange("Below margin floor - approved");

@@ -210,6 +210,20 @@ it("no question without the right to change prices", async () => {
   expect(offer()).not.toBeInTheDocument();
 });
 
+it("a credited line and one with no box size are named, also beside the Undo", async () => {
+  const user = open([line("Lime"), line("Mango"), line("Peach"), piece("Kiwi")], {
+    creditedLineIds: ["li-Mango"],
+  });
+  await type(user, 0, "11");
+  const why =
+    " Mango was credited or returned, so it stays at $13.00." +
+    " Kiwi has no box size here, so it stays at $13.00.";
+  const said = () => screen.getAllByRole("status").map((el) => el.textContent);
+  expect(said()).toContain(`One other flavor is still $13.00.${why}`);
+  await tap(user, "Make it $11.00 too");
+  expect(said()).toContain(`You set 1 Cola flavor to $11.00.${why}`);
+});
+
 it.each([[""], ["12.355"]])("no question for a box holding '%s'", async (price) => {
   const user = open([line("Lime"), line("Mango")]);
   await type(user, 0, price);

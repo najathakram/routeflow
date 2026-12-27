@@ -7,6 +7,7 @@ import {
   creditRefusalOf,
   creditByLineOf,
   creditedLineIdsOf,
+  creditedOrderLineIdsOf,
   cutsOf,
   invoiceEditDecision,
   wasReopenedAfterDelivery,
@@ -670,6 +671,49 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
       [],
     );
     expect(db.creditNote.findMany).not.toHaveBeenCalled();
+  });
+
+  it("W-3138: names an order's lines credited on any of its invoices, or returned, beside their family only", async () => {
+    const credit: Record<string, string> = { "inv-1": "i1", "inv-2": "i2", "inv-3": "i3" };
+    const invoiceItem = {
+      findMany: jest.fn(async ({ where }: any) =>
+        where.OR
+          ? [
+              { id: "i1", invoiceId: "inv-1", orderItemId: "l1", productId: "p1" },
+              { id: "i2", invoiceId: "inv-2", orderItemId: "l2", productId: "p2" },
+              { id: "i3", invoiceId: "inv-3", orderItemId: null, productId: "p3" }, // an old row, no line named
+              { id: "i5", invoiceId: "inv-1", orderItemId: "l5", productId: "p5" },
+            ]
+          : [],
+      ),
+    };
+    const db = {
+      invoiceItem,
+      creditNote: {
+        findMany: async ({ where }: any) => [
+          { amount: 5, items: [{ invoiceItemId: credit[where.invoiceId], qty: 1, amount: 5 }] },
+        ],
+      },
+      returnItem: { findMany: async () => [] },
+      return: { findMany: async () => [{ items: [{ productId: "p4", qty: 1 }] }] },
+    };
+    const line = (n: number, parentProductId: string | null = "fam") => ({
+      id: `l${n}`,
+      productId: `p${n}`,
+      product: { id: `p${n}`, name: `F${n}`, parentProductId, parent: { name: "Cola" } },
+    });
+    const lineItems = [1, 2, 3, 4, 5].map((n) => line(n));
+    expect(await creditedOrderLineIdsOf(db, { id: "o1", lineItems })).toEqual([
+      "l1",
+      "l2",
+      "l3",
+      "l4",
+    ]);
+    invoiceItem.findMany.mockClear();
+    expect(
+      await creditedOrderLineIdsOf(db, { id: "o1", lineItems: [line(1), line(2, "other")] }),
+    ).toEqual([]);
+    expect(invoiceItem.findMany).not.toHaveBeenCalled();
   });
 
   it("a boxed line is compared in pieces: 2 x 12 with 6 pieces back can't drop to 23", async () => {

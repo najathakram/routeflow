@@ -605,6 +605,15 @@ export async function creditByLineOf(
   return { creditByLine, uncitedCredit, creditedSum };
 }
 
+type FamilyMember = { productId?: string | null; product?: Parameters<typeof productFamily>[0] };
+/** Only a line beside another of its family is ever offered a price, so only those are read. */
+function besideFamily<L extends FamilyMember>(items: readonly L[]): L[] {
+  const families = items.map((l) => productFamily(l.product)?.key);
+  return items.filter(
+    (_, i) => families[i] && families.indexOf(families[i]) !== families.lastIndexOf(families[i]),
+  );
+}
+
 /** W-3138: the lines something was credited or returned on, a line's own or its sale's return of that product. */
 export async function creditedLineIdsOf(
   db: any,
@@ -618,11 +627,7 @@ export async function creditedLineIdsOf(
     }>;
   },
 ): Promise<string[]> {
-  // only a line beside another of its family is ever offered a price, so only those are read
-  const families = (inv.items ?? []).map((l) => productFamily(l.product)?.key);
-  const lines = (inv.items ?? []).filter(
-    (_, i) => families[i] && families.indexOf(families[i]) !== families.lastIndexOf(families[i]),
-  );
+  const lines = besideFamily(inv.items ?? []);
   if (lines.length === 0) return [];
   const { creditByLine = {} } = await creditByLineOf(
     db,
@@ -633,6 +638,46 @@ export async function creditedLineIdsOf(
   const returned = inv.orderId ? await returnedPiecesByProduct(db, inv.orderId, new Map()) : {};
   return lines
     .filter((l) => creditByLine[l.id] || (l.productId && returned[l.productId]))
+    .map((l) => l.id);
+}
+
+/** W-3138: `creditedLineIdsOf` for an order's own lines, over every invoice that bills them. */
+export async function creditedOrderLineIdsOf(
+  db: any,
+  order: { id: string; lineItems?: ReadonlyArray<FamilyMember & { id: string }> },
+): Promise<string[]> {
+  const lines = besideFamily(order.lineItems ?? []);
+  if (lines.length === 0) return [];
+  const billed: Array<{
+    id: string;
+    invoiceId: string;
+    orderItemId: string | null;
+    productId: string | null;
+  }> = await db.invoiceItem.findMany({
+    where: {
+      OR: [
+        { orderItemId: { in: lines.map((l) => l.id) } },
+        { orderItemId: null, invoice: { orderId: order.id } }, // an old row names no line: by its product
+      ],
+    },
+    select: { id: true, invoiceId: true, orderItemId: true, productId: true },
+  });
+  const credited: typeof billed = [];
+  for (const invoiceId of new Set(billed.map((b) => b.invoiceId))) {
+    const rows = billed.filter((b) => b.invoiceId === invoiceId);
+    const ids = rows.map((b) => b.id);
+    const { creditByLine = {} } = await creditByLineOf(db, invoiceId, ids);
+    credited.push(...rows.filter((b) => creditByLine[b.id]));
+  }
+  const returned = await returnedPiecesByProduct(db, order.id, new Map());
+  return lines
+    .filter(
+      (l) =>
+        (l.productId && returned[l.productId]) ||
+        credited.some((b) =>
+          b.orderItemId ? b.orderItemId === l.id : b.productId && b.productId === l.productId,
+        ),
+    )
     .map((l) => l.id);
 }
 

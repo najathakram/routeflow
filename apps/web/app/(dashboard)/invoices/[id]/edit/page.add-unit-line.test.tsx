@@ -662,8 +662,8 @@ describe("a family price beside a line just added", () => {
     unitPrice: 3,
     product: { id: "p-oj", name: "Lime", ...mockCola },
   };
-  const typeLime = async () => {
-    mockInvoice = invoice({ items: [lime] });
+  const typeLime = async (items = [lime]) => {
+    mockInvoice = invoice({ items });
     const user = await addMint();
     const price = screen.getAllByLabelText("Unit price")[0];
     await user.clear(price);
@@ -688,6 +688,17 @@ describe("a family price beside a line just added", () => {
       ["", 4, 2.5],
       ["Case", 1, 30],
     ]);
+  });
+
+  it("the question on the other flavors names the line that is waiting for its unit", async () => {
+    mockLadder = "slow";
+    await typeLime([
+      lime,
+      { ...lime, id: "li-2", orderItemId: "oi-2", productId: "p-kiwi", description: "Kiwi" },
+    ]);
+    expect(screen.getAllByRole("status").map((el) => el.textContent)).toContain(
+      "One other flavor is still $3.00. Mint is waiting for its unit, so it isn't included yet.",
+    );
   });
 
   it("the question comes once the units are here and it stays a single", async () => {
