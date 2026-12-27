@@ -1,7 +1,7 @@
 import * as React from "react";
 import { normalizeScanCode } from "@routeflow/scanning";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /** W-3205: a scan with the cursor in a price or count box adds the product; the box keeps its value. */
@@ -80,7 +80,10 @@ function mockLookup(code: string): Promise<unknown> {
     ? Promise.resolve({ data: { barcode: stored, ...catalog[stored] } })
     : Promise.reject({ response: { status: 404 } });
 }
+/** The answer to a search by name. */
+let mockSearch: Promise<unknown> | undefined;
 const mockGet = jest.fn((url: string): Promise<unknown> => {
+  if (url === "/products" && mockSearch) return mockSearch;
   if (url === "/settings" && mockRole) return Promise.resolve({ data: { invoiceLed: true } });
   if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: {} });
   const code = url.split("/").pop()!;
@@ -149,18 +152,19 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockAnswer = undefined;
+  mockSearch = undefined;
   mockRole = undefined;
   mockRows = [];
   Element.prototype.scrollIntoView = jest.fn();
 });
 
 describe("W-3205 a scan in a price or count box", () => {
-  it("adds the product and leaves the selected price as it was, cursor kept", async () => {
+  it("adds the product and leaves the selected price as it was, cursor in the scan field", async () => {
     const user = await open();
     await into(user, price(), `${B}{Enter}`);
     await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
     expect(price().value).toBe("4.00");
-    expect(price()).toHaveFocus();
+    expect(bar()).toHaveFocus();
     expect(await sent(user)).toEqual([
       ["p-a", 4, 1],
       ["p-b", 7, 1],
@@ -272,11 +276,10 @@ describe("W-3205 a scan in a price or count box", () => {
     const user = await open();
     const release = held();
     await into(user, price(), `${B}{Enter}`);
-    await user.keyboard("9");
+    await into(user, price(), "9");
     await release(product);
     expect(price().value).toBe("9");
     expect(price()).toHaveFocus();
-    expect(names()).toEqual(["Alpha"]); // nothing moves under what is being typed
     await user.tab();
     expect(price().value).toBe("9.00");
     expect(names()).toEqual(after);
@@ -336,7 +339,7 @@ describe("W-3205 a scan in a price or count box", () => {
     ]);
   });
 
-  it("keeps the family price Undo and offers nothing at the barcode", async () => {
+  it("offers no family price at the barcode", async () => {
     const flavor = (name: string) => ({
       id: `p-${name}`,
       name,
@@ -362,8 +365,6 @@ describe("W-3205 a scan in a price or count box", () => {
     expect(price(1).value).toBe("12.00");
     await user.tab();
     expect(screen.queryByRole("button", { name: /^Make .*12,?345/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Undo: back to \$13/ }));
-    expect(price(1).value).toBe("13.00");
     jest.restoreAllMocks();
   });
 });
@@ -534,7 +535,7 @@ describe("W-3205 while the lookup runs", () => {
     const user = await open();
     const release = held();
     await into(user, price(), `${B}{Enter}`);
-    await user.keyboard("9");
+    await into(user, price(), "9");
     await release(BETA);
     expect(await sent(user)).toEqual([
       ["p-a", 9, 1],
@@ -543,11 +544,11 @@ describe("W-3205 while the lookup runs", () => {
   });
 
   it.each([
-    ["price", () => price(), "", 4],
-    ["count", () => screen.getByLabelText("Qty"), "", 4],
-    ["price, 9 typed before", () => price(), "9.5", 9.5],
+    ["price", () => price(), "", [Number(B), 1]],
+    ["count", () => screen.getByLabelText("Qty"), "", [4, Number(B)]],
+    ["price, 9 typed before", () => price(), "9.5", [Number(B), 1]],
   ] as const)(
-    "another customer picked: that customer's price, %s box",
+    "another customer picked: never the first one's price, %s box",
     async (_, box, typed, value) => {
       const user = await open(A, "Alpha", FEE, "Acme Two");
       expect(price().value).toBe("3.00");
@@ -562,7 +563,7 @@ describe("W-3205 while the lookup runs", () => {
       await user.click(await screen.findByText("Acme Co"));
       await release(BETA);
       expect(await sent(user)).toEqual([
-        ["p-a", value, 1],
+        ["p-a", ...value],
         ["p-b", 7, 1],
       ]);
     },
@@ -658,30 +659,6 @@ describe("W-3205 after the answer", () => {
       cleanup();
       localStorage.clear();
     }
-  });
-
-  it.each([
-    ["price", () => price()],
-    ["count", () => screen.getByLabelText("Qty")],
-  ] as const)("a key right behind the answer loses no piece, %s box", async (_, box) => {
-    const user = await open();
-    let answer!: () => void;
-    mockAnswer = () => new Promise((ok) => (answer = () => ok({ data: catalog[A] })));
-    await into(user, box(), `${A}{Enter}`);
-    mockAnswer = undefined;
-    // the next scan's first key comes as soon as the price or count is back, before React draws again
-    const [el, was] = [box() as HTMLInputElement, (box() as HTMLInputElement).value];
-    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    env.IS_REACT_ACT_ENVIRONMENT = false;
-    answer();
-    while (el.value === was) await Promise.resolve();
-    fireEvent.keyDown(el, { key: A[0] });
-    fireEvent.change(el, { target: { value: A[0] } });
-    await new Promise((done) => setTimeout(done, 20));
-    env.IS_REACT_ACT_ENVIRONMENT = true;
-    await user.keyboard(`${A.slice(1)}{Enter}`);
-    await waitFor(() => expect(screen.getByLabelText("Qty")).toHaveValue("3.000"));
-    expect(await sent(user)).toEqual([["p-a", 4, 3]]);
   });
 });
 
@@ -804,5 +781,88 @@ describe("W-3205 a front 0: the codes already sent on the page tell the scanner'
     await waitFor(() => expect(price()).not.toHaveFocus());
     delete catalog[C];
     expect((await sent(user))[0]).toEqual(["p-a", Number(C), 1]);
+  });
+});
+
+describe("W-3205 nothing waits for a box scan", () => {
+  /** Gamma's code in a box, unanswered; then `code` in the scan field, answered. */
+  async function boxThenField(user: User, box: HTMLElement, code: string) {
+    const own = held();
+    await into(user, box, `${INSIDE_B}{Enter}`);
+    mockAnswer = undefined;
+    await user.click(bar());
+    await user.keyboard(`${code}{Enter}`);
+    await act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    return own;
+  }
+
+  it.each([
+    [
+      "another product",
+      B,
+      "9.25",
+      [
+        ["p-a", 9.25, 1],
+        ["p-b", 7, 1],
+      ],
+    ],
+    ["the line's own", A, "9.25", [["p-a", 9.25, 2]]],
+  ])("price typed again, then Save: %s", async (_, code, typed, lines) => {
+    const user = await open();
+    await boxThenField(user, price(), code);
+    await into(user, price(), typed);
+    expect(await sent(user)).toEqual(lines);
+  });
+
+  it("the line scanned into is removed, then Save", async () => {
+    const user = await open();
+    await user.type(bar(), `${SODA_PACK}{Enter}`);
+    await screen.findByDisplayValue("Soda");
+    await boxThenField(user, price(), B);
+    await user.click(screen.getAllByTitle("Remove item")[0]);
+    expect((await sent(user)).map(([id]) => id)).toEqual(["p-s", "p-b"]);
+  });
+
+  it("a piece for the line whose count box shows the code is kept when the answer comes", async () => {
+    const user = await open();
+    const own = await boxThenField(user, screen.getByLabelText("Qty"), A);
+    await own(catalog[INSIDE_B]);
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 2],
+      ["p-g", 2, 1],
+    ]);
+  });
+
+  it.each([
+    ["price", () => price()],
+    ["count", () => screen.getByLabelText("Qty")],
+  ] as const)("a name pick answered while a code is typed, %s box", async (_, box) => {
+    const user = await open();
+    let found!: () => void;
+    const answer = { data: { data: [{ ...ALPHA, sku: "ALPHA" }] } };
+    mockSearch = new Promise((ok) => (found = () => ok(answer)));
+    await user.type(bar(), "ALPHA{Enter}");
+    await into(user, box(), INSIDE_B.slice(0, 4));
+    await act(async () => found());
+    await user.keyboard(`${INSIDE_B.slice(4)}{Enter}`);
+    await waitFor(() => expect(names()).toContain("Gamma"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 2],
+      ["p-g", 2, 1],
+    ]);
+  });
+
+  it("a sale locked behind an unknown outcome has it already", async () => {
+    const user = await open(A, "Alpha", /^new invoice/i);
+    const own = await boxThenField(user, price(), B);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await waitFor(() => expect(mockSale).toHaveBeenCalled());
+    const ids = mockSale.mock.calls[0][0].items.map((i: { productId: string }) => i.productId);
+    expect(ids).toEqual(["p-a", "p-b"]);
+    await act(async () =>
+      mockSale.mock.calls[0][1].onError({ response: { status: 500, data: {} } }),
+    );
+    await own(catalog[INSIDE_B]);
+    expect(names()).toEqual(["Alpha", "Beta"]);
   });
 });

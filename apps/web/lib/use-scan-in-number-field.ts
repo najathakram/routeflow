@@ -1,25 +1,19 @@
 import * as React from "react";
-import { flushSync } from "react-dom";
 import { productByBarcode, SCAN_LOOKUP_TIMEOUT_MS } from "./barcode-resolve";
 
 /**
  * W-3205: a wedge scan while the cursor is in a price or count box. The KEYS are read (no clock): digits typed one after
- * the other up to Enter that are, or END in, a product's barcode are a scan (see findScan). What was typed stays while
- * the barcode is looked up; on a hit the box gets its earlier value back and the product is added, but never while the
- * next number is being typed: then at its Enter, or when the box is left. Anything else stays typed.
+ * the other up to Enter that are, or END in, a product's barcode are a scan (see findScan). At Enter the cursor goes to
+ * the scan field, so the next scan lands there. What was typed stays until the answer: on a hit the box gets its earlier
+ * value back and the product is added; anything else stays typed. Nothing waits for that answer.
  */
 
-/** `before[i]` is the lines as they were before `digits[i]` was typed; `cents`: they follow a decimal point. */
-type Run<L> = { el: EventTarget; digits: string; before: L[][]; cents: boolean };
+type Change<L> = (lines: L[]) => L[];
+/** The lines, and how many products had been placed on them. */
+type Moment<L> = { lines: L[]; placed: number };
+/** `before[i]` is the moment before `digits[i]` was typed; `cents`: they follow a decimal point. */
+type Run<L> = { el: EventTarget; digits: string; before: Moment<L>[]; cents: boolean };
 type Hit = { i: number; code: string; product: any };
-type Job<L> = {
-  el: Element;
-  key?: string;
-  who?: string;
-  typed: L[];
-  before: L[][];
-  hit: Promise<Hit | null>;
-};
 
 /** GS1 check digit, as the API's hasValidGs1CheckDigit: weights 1, 3, 1, 3 from the last digit. */
 const gs1Valid = (digits: string) =>
@@ -81,23 +75,23 @@ async function findScan(digits: string, cents: boolean, seen: Set<number>): Prom
   return null;
 }
 
-/** `lines` with what was typed (`from` against `to`) undone on the line `key`, where all of it is still there. */
-function undo<L extends { key: string }>(lines: L[], from: L[], to: L[], key?: string): L[] {
-  return lines.map((line: any) => {
-    if (line.key !== key) return line;
-    const a: any = from.find((l) => l.key === line.key);
-    const b: any = to.find((l) => l.key === line.key);
-    if (!a || !b) return line;
-    const keys = Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]);
-    if (keys.some((k) => line[k] !== a[k])) return line;
-    return { ...line, ...Object.fromEntries(keys.map((k) => [k, b[k]])) };
-  });
+/** Takes back on the line `key` what differs between `typed` and `before`, where all of it is still there. */
+function undo<L extends { key: string }>(typed: L[], before: L[], key?: string): Change<L> {
+  const a: any = typed.find((l) => l.key === key);
+  const b: any = before.find((l) => l.key === key);
+  if (!a || !b) return (lines) => lines;
+  const keys = Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]);
+  const back = Object.fromEntries(keys.map((k) => [k, b[k]]));
+  return (lines) =>
+    lines.map((l: any) =>
+      l.key === key && keys.every((k) => l[k] === a[k]) ? { ...l, ...back } : l,
+    );
 }
 
 /**
- * Returns the handlers for an element around the boxes, and `add` for the scan field: it waits while a box is scanned
- * into, so neither takes the other's piece. `byHand`: a typed code, which tells nothing about the scanner. `lines` hold
- * what the boxes show, `rows` their elements. `reprice` runs when a value came back after `who` (the customer) changed.
+ * Returns the handlers for an element around the boxes, `add` for the scan field and `place`, through which every product
+ * reaches the lines: a piece added while a code is typed or looked up is then added to the value before the code too.
+ * `byHand`: a typed code, which tells nothing about the scanner. `rows` are the lines' elements.
  */
 export function useScanInNumberField<L extends { key: string }>(
   lines: L[],
@@ -105,112 +99,58 @@ export function useScanInNumberField<L extends { key: string }>(
   add: (code: string, product: any) => void,
   more: {
     rows: React.RefObject<Map<string, HTMLElement>>;
-    off?: boolean;
     who?: string;
-    reprice?: () => void;
+    off: boolean;
+    toScan: () => void;
   },
 ) {
-  const latest = React.useRef({ lines, add, ...more });
-  latest.current = { lines, add, ...more };
+  const changes = React.useRef<Change<L>[]>([]);
+  const latest = React.useRef({ lines, placed: 0, add, ...more });
+  latest.current = { lines, placed: changes.current.length, add, ...more };
   const run = React.useRef<Run<L> | null>(null);
-  const jobs = React.useRef<Job<L>[]>([]);
-  /** The answered scans, held while the next number is being typed. */
-  const held = React.useRef<() => void>(undefined);
-  /** What is still to be added; the scan field's answers stay here while a box is scanned into. */
-  const waiting = React.useRef<[string, any][]>([]);
   const seen = React.useRef(new Set<number>());
-  /** The box that got the cursor back, until the next key or click. */
-  const kept = React.useRef<EventTarget | null>(null);
 
-  function queue(code: string, product: any, byHand = false) {
+  function place(change: Change<L>) {
+    changes.current.push(change);
+    setLines(change);
+  }
+  const since = ({ lines, placed }: Moment<L>) =>
+    changes.current.slice(placed).reduce((ls, change) => change(ls), lines);
+
+  function addScanned(code: string, product: any, byHand = false) {
     if (!byHand) seen.current.add(shape(code));
-    waiting.current.push([code, product]);
+    latest.current.add(code, product);
   }
 
-  function fieldAdd(code: string, product: any, byHand?: boolean) {
-    queue(code, product, byHand);
-    addWaiting();
-  }
-
-  /** Drawn at once: a key pressed before React draws would save the lines without the added piece. */
-  function addWaiting() {
-    if (run.current || jobs.current.length) return;
-    for (const [code, product] of waiting.current.splice(0))
-      flushSync(() => latest.current.add(code, product));
-  }
-
-  async function resolve(el: HTMLInputElement, { digits, before, cents }: Run<L>) {
-    const { lines: typed, who, rows } = latest.current;
-    const key = [...rows.current].find(([, row]) => row.contains(el))?.[0];
-    const job = { el, key, who, typed, before, hit: findScan(digits, cents, seen.current) };
-    const text = el.value;
-    el.select(); // the next scan replaces these digits
-    jobs.current.push(job);
-    held.current = undefined; // they go with this one
-    const hits = await Promise.all(jobs.current.map((j) => j.hit));
-    // the newest scan applies every one still waiting: newest first, so two in one box unwind
-    if (jobs.current[jobs.current.length - 1] !== job) return;
-    held.current = () => apply(el, text, hits);
-    if (!run.current) flush();
-  }
-
-  function flush() {
-    const go = held.current;
-    held.current = undefined;
-    go?.();
-    addWaiting();
-  }
-
-  function apply(el: HTMLInputElement, text: string, hits: (Hit | null)[]) {
-    const done = jobs.current.splice(0);
-    if (latest.current.off) return;
-    const field = waiting.current.splice(0); // they come after the box has its value back
-    const untouched = el === document.activeElement && el.value === text;
-    // Enter leaves a text box; left and re-entered, it also shows a restored value
-    if (untouched && (el.type === "text" || hits.some(Boolean))) el.blur();
-    const restore = (from: L[]) =>
-      done.reduceRight((acc, j, n) => {
-        const hit = hits[n];
-        return hit ? undo(acc, j.typed, j.before[hit.i], j.key) : acc;
-      }, from);
-    flushSync(() => setLines(restore));
-    if (done.some((j, n) => hits[n] && j.who !== latest.current.who))
-      flushSync(() => latest.current.reprice?.());
-    if (untouched && hits.some(Boolean)) {
-      el.focus();
-      el.select();
-      kept.current = el;
-    }
-    waiting.current = field;
-    for (const hit of hits) if (hit) queue(hit.code, hit.product);
+  async function resolve(el: HTMLElement, { digits, before, cents }: Run<L>) {
+    const typed = latest.current;
+    const key = [...typed.rows.current].find(([, row]) => row.contains(el))?.[0];
+    typed.toScan();
+    const hit = await findScan(digits, cents, seen.current);
+    if (!hit || latest.current.off) return;
+    // another customer picked meanwhile: the earlier price was not theirs, so the digits stay in sight
+    if (latest.current.who === typed.who) place(undo(since(typed), since(before[hit.i]), key));
+    addScanned(hit.code, hit.product);
   }
 
   const leave = () => {
     run.current = null;
-    flush();
   };
   const box = {
     onBlurCapture: leave,
-    onMouseDownCapture(e: React.MouseEvent) {
-      leave();
-      const el = e.target;
-      const scanned = el === kept.current || jobs.current.some((j) => j.el === el);
-      kept.current = null;
-      // a click into a box just scanned into starts it anew, as after any Enter: the next digits replace, not join
-      if (scanned && el === document.activeElement) (el as HTMLElement).blur();
-    },
+    onMouseDownCapture: leave,
     onKeyDownCapture(e: React.KeyboardEvent) {
       if (e.key === "Shift" || e.key === "CapsLock") return;
-      kept.current = null;
       const el = e.target as HTMLInputElement;
       const last = run.current?.el === el ? run.current : null;
       const box = el.type === "number" || el.getAttribute("inputmode") === "decimal";
       const plain = box && !more.off && !e.ctrlKey && !e.metaKey && !e.altKey;
+      run.current = null;
       if (plain && /^\d$/.test(e.key)) {
         run.current = {
           el,
           digits: (last?.digits ?? "") + e.key,
-          before: [...(last?.before ?? []), latest.current.lines],
+          before: [...(last?.before ?? []), latest.current],
           cents: !!last?.cents,
         };
       } else if (plain && /^[.,]$/.test(e.key)) {
@@ -218,10 +158,9 @@ export function useScanInNumberField<L extends { key: string }>(
       } else if (plain && e.key === "Enter" && last && last.digits.length >= 8) {
         e.preventDefault();
         e.stopPropagation();
-        run.current = null;
         void resolve(el, last);
-      } else leave();
+      }
     },
   };
-  return [box, fieldAdd] as const;
+  return [box, addScanned, place] as const;
 }

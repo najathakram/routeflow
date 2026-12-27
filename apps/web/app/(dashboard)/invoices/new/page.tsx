@@ -529,7 +529,7 @@ export default function NewInvoicePage() {
   const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
   // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
   // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
-  const resuggestPrices = () => {
+  React.useEffect(() => {
     if (!customer || pricingGate.blockPick) return;
     setItems((prev) => {
       let changed = false;
@@ -561,9 +561,8 @@ export default function NewInvoicePage() {
       });
       return changed ? next : prev;
     });
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
-  React.useEffect(resuggestPrices, [customer?.id, pricingGate.blockPick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
+  }, [customer?.id, pricingGate.blockPick]);
 
   // ── Selling units (VU-4a, B1218) ────────────────────────────────────────────
   // Staff only, and only under flag.units_v1: everyone else keeps today's row byte for byte.
@@ -1078,7 +1077,7 @@ export default function NewInvoicePage() {
       toast({ title: UNITS_LOADING_SCAN_MESSAGE, variant: "info" });
       return;
     }
-    setItems((prev) => {
+    placeItems((prev) => {
       // If product is already on the invoice, increment its qty instead of duplicating.
       const existingIdx = prev.findIndex(matches);
       if (existingIdx >= 0) {
@@ -1154,9 +1153,10 @@ export default function NewInvoicePage() {
     addProductFromCatalog(product, scanLevelForHit(code, product), {
       startOnDefaultUnit: scanCodeIsShared(code, product),
     });
-  const boxScanOff = saleLocked || (ledOn && basis === "standalone"); // such a fee takes no products
-  const more = { rows: rowRefs, who: customer?.id, reprice: resuggestPrices, off: boxScanOff };
-  const [boxScan, addScanned] = useScanInNumberField(items, setItems, addByCode, more); // W-3205
+  // W-3205: a locked sale, prices still loading, or a fee that takes no products
+  const boxOff = saleLocked || pricingGate.blockPick || (ledOn && basis === "standalone");
+  const more = { rows: rowRefs, who: customer?.id, off: boxOff, toScan: () => toScan(true) };
+  const [boxScan, addScanned, placeItems] = useScanInNumberField(items, setItems, addByCode, more);
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.

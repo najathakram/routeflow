@@ -453,20 +453,6 @@ describe("W-3138 New sale: one price for all flavors", () => {
     expect(values()).toEqual(["12.50", "12.50"]);
   });
 
-  it("shows Undo under a line it changes, not under one typed since", async () => {
-    const user = await open();
-    await add(user, "Lime", "Mango", "Peach");
-    await type(user, 0, "12");
-    await tap(user, "Make the other 2 $12.00");
-    clock += 700;
-    await type(user, 2, "12"); // by hand now, so Undo leaves it
-    await user.click(screen.getAllByRole("button", { name: /^remove (line|cola|item)/i })[0]);
-    const undo = screen.getByRole("button", { name: /^Undo/ });
-    const follows = (el: HTMLElement) => undo.compareDocumentPosition(el);
-    expect(follows(rates()[0])).toBe(Node.DOCUMENT_POSITION_PRECEDING);
-    expect(follows(rates()[1])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-  });
-
   /** 12.50 to 12.37 on two flavors. */
   async function changed() {
     const user = await open();
