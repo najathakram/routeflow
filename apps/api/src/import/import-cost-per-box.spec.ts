@@ -446,7 +446,7 @@ describe("products import: Cost per box column (W-2407)", () => {
         ["Cost,Cost per box", "47,", same(47)],
         // the piece column alone: master doesn't read it
         ["Cost per piece", "3.92", ["none", 3.92]],
-        ["Cost per piece", "47", ["none", 47]],
+        ["Cost per piece", "47", same("none")], // too high for a piece, and nobody answered
         ["Cost per piece", "0.00", same("none")],
         ["Cost per piece", "", same("none")],
         ["Cost per piece", "n/a", same("none")],
@@ -470,7 +470,7 @@ describe("products import: Cost per box column (W-2407)", () => {
         ["Cost,Cost per box,Cost per piece", "3.9167,47,3", same(3.9167)],
         // the piece column beside an empty one
         ["Cost per box,Cost per piece", ",3.92", ["none", 3.92]],
-        ["Cost per box,Cost per piece", ",47", ["none", 47]],
+        ["Cost per box,Cost per piece", ",47", same("none")],
         ["Cost per box,Cost per piece", ",0.00", same("none")],
         ["Cost,Piece Cost", ",3.92", ["none", 3.92]],
         ["Cost,Piece Cost", ",0", same("none")],
@@ -522,6 +522,28 @@ describe("products import: Cost per box column (W-2407)", () => {
           }
         },
       );
+
+      it("a piece column's 47 with no answer isn't saved: the rest is, and the row says what to do", async () => {
+        const note =
+          "Row 1 (acme-cola): The cost of one piece, 47, was not saved: it looks like the cost of a box of 12, which sells for 48.00. Answer the question about the cost in the preview, or correct the cost in the file, and import again.";
+        const file = "Name,Rate,Units Per Box,Cost per piece\nacme-cola,48,12,47\nacme-b,30,,2\n";
+        stubProductCatalog(prisma, []);
+        const out = await apply(file);
+        expect(out).toMatchObject({ created: 2, skipped: 0 });
+        expect(out.warnings).toEqual([note]);
+        const costs = productsService.create.mock.calls.map(([dto]) => dto.standardCost);
+        expect(costs).toEqual([undefined, 2]);
+
+        // nothing else on the row: the product stays as it is, and the result still says why
+        stubProductCatalog(prisma, stored({ standardCost: "4.0000" }));
+        const kept = await apply("Name,Cost per piece\nacme-cola,47\n");
+        expect(kept).toMatchObject({ unchanged: 1, skipped: 0 });
+        expect(kept.warnings).toEqual([note]);
+        expect(productsService.update).not.toHaveBeenCalled();
+
+        await apply("Name,Cost per piece\nacme-cola,47\n", "piece");
+        expect(productsService.update.mock.calls[0][1].standardCost).toBe(47);
+      });
 
       it("says so when its figure is left out, and only then", async () => {
         stubProductCatalog(prisma, []);
