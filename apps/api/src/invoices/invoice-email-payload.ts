@@ -203,6 +203,7 @@ export function buildReminderEmailPayload(inv: any, x: EmailPayloadParts) {
       productCategoryLabel: it.productCategoryLabel ?? null,
     })),
     ...emailGroupingFields(inv),
+    ...emailChargeRows(inv),
     pdfUrl,
     attachment,
     isReminder: true,
