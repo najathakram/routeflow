@@ -2,6 +2,7 @@ import { ConflictException, Logger } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { OrderEditNextStep } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { owesGoods } from "../orders/invoice-owed";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
 import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 import { withOrderBillingLock } from "./order-billing-lock";
@@ -364,6 +365,8 @@ export type InStepRule =
       lock?: boolean;
       /** The status the caller writes FROM: an order that moved on while it waited is the write's own CAS to settle, not this gate's. */
       whileStatus?: string;
+      /** W-2904: Send of an invoice-led business: a count a person left short goes out as it is; the order keeps its flag. */
+      led?: boolean;
     };
 
 /** W-2667: the first of these drafts that bills products the order doesn't have, or more of one, to name them in the refusal. */
@@ -407,6 +410,8 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
+  const onlyShort = verdict.reasons.every((r) => r === "DELIVERED_UNBILLED");
+  if (opts.led && onlyShort && !(await owesGoods(db, orderId))) return;
   const loose = await looseGoods(db, await leftDrafts(db, orderId));
   throw outOfStepError(
     loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
@@ -466,12 +471,14 @@ export async function assertSendInStep(
   db: any,
   inv: { orderId?: string | null; status: string; tenantId?: string | null },
   emailSent = false,
+  featureConfig?: InvoiceLedConfig,
 ): Promise<void> {
   if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
     await assertInvoicesInStep(db, inv.orderId, {
       rule: "issue",
       tenantId: inv.tenantId ?? null,
       message: emailSent ? OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE : OUT_OF_STEP_SEND_MESSAGE,
+      led: await isInvoiceLed(featureConfig, inv.tenantId),
     });
 }
 

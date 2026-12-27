@@ -18,16 +18,21 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { Logger } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import type { OrderItem } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
+import { attachInvoicesNeedReview } from "../orders/order-invoices-review";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
 import {
   buildInvoiceLedHarness,
   deleteTestTenants,
 } from "./correction/testing/invoice-led-db-harness";
+import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
+import { settleOrderInvoice } from "../orders/order-status-invoicing";
 import { UpdateFromOrderService } from "./update-from-order";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1026,6 +1031,393 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       });
       expect(await type(s, at(10))).toBe("saved");
       expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-12, -5, -2] });
+    });
+  });
+
+  /** Send takes a count a person left short; the order keeps "7 of 10". What nobody chose is still refused. */
+  describe("W-2904: an invoice goes out with a count a person left short", () => {
+    const REVIEW = "409 ORDER_INVOICES_NEED_REVIEW";
+    const FAILED = "409 ORDER_INVOICE_SETTLE_FAILED";
+    const WHOLE_TWO: Sale = { lines: WHOLE, split: SPLIT };
+    const MOVED = [-10, -5, -2];
+    const cut = (s: Sold) => type(s, { 0: { qty: 7 } });
+    const fee = (s: Sold) => save(s, { shippingFee: 5 });
+    const as = <T>(s: Sold, go: () => Promise<T>) => h.tenantCtx.run(s.tenantId, go);
+    const sendNth = (s: Sold, n: number) =>
+      said(as(s, () => h.invoicesService.send(s.invoices[n], {} as any)));
+    const deliver = (s: Sold) =>
+      said(as(s, () => h.orders.changeStatus(s.orderId, { status: "DELIVERED" }, s.actor)));
+    const billMore = async (s: Sold, line: number, qty: number) => {
+      const items = [{ orderItemId: s.rows[line].id, qty }];
+      const made: any = await as(s, () =>
+        h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+      );
+      s.invoices.push((made.invoice ?? made).id);
+    };
+    const flagged = async (s: Sold) => {
+      const order: any = { id: s.orderId, tenantId: s.tenantId, status: "DELIVERED" };
+      await as(s, () =>
+        attachInvoicesNeedReview(h.prisma.forTenant() as any, order, { role: "TENANT_ADMIN" }),
+      );
+      return !!order.invoicesNeedReview?.flagged;
+    };
+    /** `go` while these methods of the invoice service fail. */
+    const failing = async (
+      go: () => Promise<string>,
+      how: Record<string, (...a: any[]) => any>,
+    ) => {
+      const spies = Object.entries(how).map(([name, fn]) =>
+        jest.spyOn(h.invoicesService as any, name).mockImplementation(fn),
+      );
+      try {
+        return await go();
+      } finally {
+        spies.forEach((x) => x.mockRestore());
+      }
+    };
+    const dies = () => Promise.reject(new Error("planted"));
+
+    const cutTo7 = "A 7 of 10@5, B 5 of 5@4, C 2 of 2@3";
+    const bc = "26: B 5@4, C 2@3";
+    const less: Sale = { ...WHOLE_TWO, discount: 7.6 };
+    const shortB = "76: A 10 of 10@5, B 3 of 5@4, C 2 of 2@3";
+    const one = ["68: A 10@5, B 3@4, C 2@3"];
+    const both = ["50: A 10@5", "18: B 3@4, C 2@3"];
+    const driver: Sale = { by: "driver" };
+    type Step = (s: Sold) => Promise<string>;
+    it.each<[string, Sale, Step[], number, string[], string]>([
+      ["A cut to 7", WHOLE_TWO, [cut], 0, ["35: A 7@5", bc], `76: ${cutTo7}`],
+      ["A cut to 7, a note", WHOLE_TWO, [cut, note], 0, ["35: A 7@5", bc], `76: ${cutTo7}`],
+      ["A cut to 7, a fee", WHOLE_TWO, [cut, fee], 0, ["40: A 7@5", bc], `81: ${cutTo7}`],
+      [
+        "A cut to 7, 7.60 off, a note",
+        less,
+        [cut, note],
+        0,
+        ["30: A 7@5", "23.4: B 5@4, C 2@3"],
+        `68.4: ${cutTo7}`,
+      ],
+      ["B 3 of 5, one draft, office", {}, [note], 0, one, shortB],
+      ["B 3 of 5, one draft, driver", driver, [note], 0, one, shortB],
+      ["B 3 of 5, the first of two, office", { split: TWO }, [note], 0, both, shortB],
+      ["B 3 of 5, the second of two, office", { split: TWO }, [note], 1, both, shortB],
+      ["B 3 of 5, the first of two, driver", { ...driver, split: TWO }, [note], 0, both, shortB],
+      ["B 3 of 5, the second of two, driver", { ...driver, split: TWO }, [note], 1, both, shortB],
+    ])("%s: sent as typed, the order keeps its flag", async (_, sale, steps, n, bills, order) => {
+      const s = await sell(sale);
+      for (const step of steps) expect(await step(s)).toBe("saved");
+      expect(await sendNth(s, n)).toBe("saved");
+      const now = await state(s);
+      expect([now.invoices, now.order, now.stock]).toEqual([bills, order, MOVED]);
+      const sent = await h.prisma.invoice.findMany({
+        where: { orderId: s.orderId, status: "SENT" },
+        select: { id: true },
+      });
+      expect(sent).toEqual([{ id: s.invoices[n] }]);
+      expect(await flagged(s)).toBe(true);
+    });
+
+    it("sent and paid at 35.00, a note leaves it paid; the 3 missing are billed as 15.00", async () => {
+      const s = await sell(WHOLE_TWO);
+      expect([await cut(s), await note(s), await send(s)]).toEqual(["saved", "saved", "saved"]);
+      const [id] = s.invoices;
+      const cash = { amount: 35, method: "CASH" } as any;
+      await as(s, () => h.invoicesService.recordPayment(id, cash, { by: TEST_RECORDER }));
+      expect(await note(s)).toBe("saved");
+      const paid = await h.prisma.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { payments: true },
+      });
+      const received = paid.payments.reduce((n, p) => n + Number(p.amount), 0);
+      expect([Number(paid.total), received, paid.status]).toEqual([35, 35, "PAID"]);
+      await billMore(s, 0, 3);
+      const now = await state(s);
+      expect([now.invoices, now.stock]).toEqual([["35: A 7@5", bc, "15: A 3@5"], MOVED]);
+      expect(await flagged(s)).toBe(false);
+    });
+
+    describe("a bill the delivery left short is refused", () => {
+      /** Writes on the draft inside the bill's own transaction, then fails: that write rolls back. */
+      const halfWay = async (orderId: string, { tx }: any) => {
+        await tx.invoice.updateMany({ where: { orderId }, data: { notes: "half written" } });
+        throw new Error("planted");
+      };
+      it.each<[string, number[][] | undefined, number, Record<string, any>, string]>([
+        ["rolled back", undefined, 0, { reconcileOrderDraftInvoiceLocked: halfWay }, FAILED],
+        ["failed, two drafts", TWO, 1, { createInvoiceFromOrderWithTenant: dies }, FAILED],
+        // nothing after the status write runs
+        ["never ran", undefined, 0, { findOpenOrderDraft: dies }, "planted"],
+        ["never ran, two drafts", TWO, 1, { findOpenOrderDraft: dies }, "planted"],
+      ])("%s", async (_, split, n, how, answer) => {
+        const s = await sell({ pending: true, split });
+        const go = () => failing(() => deliver(s).catch((e) => e.message), how);
+        expect(await go()).toBe(answer);
+        expect(
+          await h.prisma.invoice.count({ where: { orderId: s.orderId, notes: "half written" } }),
+        ).toBe(0);
+        expect((await state(s)).billed).toBe(68);
+        expect(await sendNth(s, n)).toBe(REVIEW);
+        // the next save bills what the delivery could not, and it goes out in full
+        expect(await note(s)).toBe("saved");
+        expect((await state(s)).billed).toBe(76);
+        expect(await sendNth(s, n)).toBe("saved");
+      });
+
+      it("failed, and failed again on the retry", async () => {
+        const s = await sell({ pending: true });
+        const how = { reconcileOrderDraftInvoiceLocked: dies };
+        expect(await failing(() => deliver(s), how)).toBe(FAILED);
+        const again = () =>
+          as(s, () => settleOrderInvoice(h.orders, s.orderId, new Logger("w2904"), "delivered"));
+        expect(await failing(async () => ((await again()) ? "failed" : "billed"), how)).toBe(
+          "failed",
+        );
+        expect(await send(s)).toBe(REVIEW);
+      });
+
+      it.each([
+        ["one draft", undefined],
+        ["two drafts", TWO],
+      ])("failed as the counter handed it over, %s; the retry asks too", async (_, split) => {
+        const s = await sell({ pending: true, split });
+        await h.prisma.order.update({
+          where: { id: s.orderId },
+          data: { status: "OUT_FOR_DELIVERY", fulfillPath: "PICKUP" },
+        });
+        const all = { get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }) };
+        const counter = new PickupCompleteService(
+          h.orders,
+          h.invoicesService,
+          h.prisma,
+          all as never,
+        );
+        const dto = { payment: { method: "ON_ACCOUNT" } } as any;
+        const handOver = () => said(as(s, () => counter.complete(s.orderId, dto, s.actor, "k")));
+        const how = {
+          reconcileOrderDraftInvoiceLocked: dies,
+          createInvoiceFromOrderWithTenant: dies,
+        };
+        expect(await failing(handOver, how)).toBe(REVIEW);
+        expect(await handOver()).toBe(REVIEW);
+        const drafts = { orderId: s.orderId, status: "DRAFT" as const };
+        expect(await h.prisma.invoice.count({ where: drafts })).toBe(s.invoices.length);
+      });
+
+      const fails = (s: Sold) =>
+        failing(() => deliver(s), { reconcileOrderDraftInvoiceLocked: dies });
+      it.each<[string, Step[]]>([
+        ["the delivery billed it", [deliver]],
+        ["the delivery failed, the next save billed it", [fails, note]],
+        ["the delivery failed, Update from order billed it", [fails, updateFromOrder]],
+      ])("%s: a person cuts B back to the same 3, it stays and goes out", async (_, steps) => {
+        const s = await sell({ pending: true });
+        for (const step of steps) expect(await step(s)).toBe(step === fails ? FAILED : "saved");
+        expect((await state(s)).billed).toBe(76);
+        expect([await type(s, { 1: { qty: 3 } }), await note(s)]).toEqual(["saved", "saved"]);
+        expect((await state(s)).invoices).toEqual(one);
+        expect(await send(s)).toBe("saved");
+        expect((await state(s)).invoices).toEqual(one);
+      });
+
+      const restByHand = async (s: Sold) => {
+        await billMore(s, 1, 2);
+        return "saved";
+      };
+      const thirdBill = async (s: Sold) => {
+        const { id } = await h.prisma.invoice.findFirstOrThrow({
+          where: { orderId: s.orderId, id: { notIn: s.invoices } },
+        });
+        s.invoices.push(id);
+        return "saved";
+      };
+      const secondFromOrder = (s: Sold) => updateFromOrder({ ...s, invoices: [s.invoices[1]] });
+      it.each<[string, Step[], number | null]>([
+        ["the delivery billed the 2 on a third draft", [deliver, thirdBill], null],
+        ["the delivery failed, a person billed the 2", [fails, restByHand], null],
+        ["the delivery failed, Update from order billed them", [fails, secondFromOrder], 3],
+        ["the delivery failed, the next save billed them", [fails, note], 3],
+      ])("two drafts, %s: a person takes the 2 off again, they stay off", async (_, steps, to) => {
+        const s = await sell({ pending: true, split: TWO });
+        for (const step of steps) expect(await step(s)).toBe(step === fails ? FAILED : "saved");
+        expect((await state(s)).billed).toBe(76);
+        const off = to === null ? null : { qty: to };
+        expect([await type(s, { 1: off }), await note(s)]).toEqual(["saved", "saved"]);
+        const empty = to === null ? ["0: "] : [];
+        expect((await state(s)).invoices).toEqual([...both, ...empty]);
+        expect(await sendNth(s, 1)).toBe("saved");
+        const said = await h.prisma.auditLog.findMany({
+          where: { entityId: s.orderId, action: "order.invoice-owed" },
+        });
+        const order = said.map((r) => (r.meta as any).n);
+        expect(new Set(order).size).toBe(order.length); // the newest record is the one that counts
+      });
+
+      it.each<[string, Step[], string]>([
+        ["", [], "76: A 10@5, B 5@4, C 2@3"],
+        ["A cut to 7 before, ", [cut], "61: A 7@5, B 5@4, C 2@3"],
+      ])("%sthe goods of a deleted draft; the next save bills them", async (_, steps, bill) => {
+        const s = await sell(WHOLE_TWO);
+        for (const step of steps) expect(await step(s)).toBe("saved");
+        await as(s, () => h.invoicesService.deleteInvoice(s.invoices[1], s.actor));
+        expect(await send(s)).toBe(REVIEW);
+        expect(await note(s)).toBe("saved");
+        expect((await state(s)).invoices).toEqual([bill]);
+        expect(await send(s)).toBe("saved");
+      });
+
+      const pay = async (s: Sold, amount: number) => {
+        const cash = { amount, method: "CASH" } as any;
+        await as(s, () =>
+          h.invoicesService.recordPayment(s.invoices[0], cash, { by: TEST_RECORDER }),
+        );
+      };
+      const removeLast = (s: Sold) =>
+        said(as(s, () => h.invoicesService.deleteInvoice(s.invoices.at(-1)!, s.actor)));
+      const mixed = [
+        [10, 3, 0],
+        [0, 0, 2],
+      ];
+      describe.each([
+        ["sent", false],
+        ["paid", true],
+      ])("the first invoice is %s", (_, paid) => {
+        const how = { createInvoiceFromOrderWithTenant: dies };
+        const noteAnswer = (s: Sold): Promise<any> =>
+          as(s, () =>
+            h.orders.updateOrderItems(
+              s.orderId,
+              { replaceAll: false, items: [], orderNotes: "call first" },
+              s.actor,
+            ),
+          );
+        const first = async (s: Sold) => {
+          const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoices[0] } });
+          return [Number(inv.total), inv.status];
+        };
+        it.each<[string, Sale, Step, string]>([
+          ["the draft deleted", { ...WHOLE_TWO }, removeLast, "saved"],
+          ["the bill failed", { pending: true, split: TWO }, fails, FAILED],
+          ["the bill failed, no draft", { pending: true, split: [[10, 0, 0]] }, fails, FAILED],
+        ])("%s, then a note: it stays at 50.00", async (_, sale, step, answer) => {
+          const s = await sell({ ...sale, sent: 0 });
+          if (paid) await pay(s, 50);
+          expect(await failing(() => step(s), step === fails ? how : {})).toBe(answer);
+          expect((await noteAnswer(s)).invoicesRestated ?? []).not.toContainEqual(
+            expect.objectContaining({ invoiceId: s.invoices[0] }),
+          );
+          expect(await first(s)).toEqual([50, paid ? "PAID" : "SENT"]);
+        });
+
+        it("B short on it, the bill failed: a note bills the 2 on it, as on master, and says so", async () => {
+          const s = await sell({ pending: true, split: mixed, sent: 0 });
+          if (paid) await pay(s, 62);
+          expect(await failing(() => fails(s), how)).toBe(FAILED);
+          expect((await noteAnswer(s)).invoicesRestated).toEqual([
+            expect.objectContaining({
+              invoiceId: s.invoices[0],
+              totalBefore: 62,
+              totalAfter: 70,
+            }),
+          ]);
+          expect(await first(s)).toEqual([70, paid ? "PARTIAL" : "SENT"]);
+        });
+      });
+
+      it("a delivery that failed, and then its other draft deleted: all of it is still owed", async () => {
+        const s = await sell({ pending: true, split: TWO });
+        expect(await fails(s)).toBe(FAILED);
+        await as(s, () => h.invoicesService.deleteInvoice(s.invoices[0], s.actor));
+        expect(await sendNth(s, 1)).toBe(REVIEW);
+        expect(await note(s)).toBe("saved");
+        expect((await state(s)).billed).toBe(76);
+      });
+
+      it("the driver ends a stop with an order the office delivered: A cut to 7 stays and goes out", async () => {
+        const s = await sell(WHOLE_TWO);
+        expect(await cut(s)).toBe("saved");
+        await as(s, () =>
+          h.prisma.tenantTransaction((tx: any) =>
+            h.invoicesService.reconcileDeliveredOrdersInTx(tx, [s.orderId], []),
+          ),
+        );
+        expect([await note(s), await send(s)]).toEqual(["saved", "saved"]);
+        expect((await state(s)).invoices).toEqual(["35: A 7@5", bc]);
+      });
+
+      it("a counter sale whose billing failed has no invoice to send short; the retry bills it all", async () => {
+        const s = await sell({ pending: true });
+        const { customerId } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+        const items = s.rows.map((r) => ({ productId: r.productId!, qty: Number(r.qty) }));
+        const sale = { customerId, items, deliveredNow: true, idempotencyKey: randomUUID() } as any;
+        const ring = () => as(s, () => h.orders.createSale(sale, s.actor));
+        const failed = () =>
+          ring().then(
+            () => "sold",
+            () => "failed",
+          );
+        expect(await failing(failed, { createInvoiceFromOrder: dies })).toBe("failed");
+        const made = { tenantId: s.tenantId, id: { not: s.orderId } };
+        const order = await h.prisma.order.findFirstOrThrow({ where: made });
+        const invoices = { where: { orderId: order.id } };
+        expect([order.status, await h.prisma.invoice.count(invoices)]).toEqual(["DELIVERED", 0]);
+        await ring();
+        const [bill] = await h.prisma.invoice.findMany(invoices);
+        expect([Number(bill.total), bill.status]).toEqual([76, "SENT"]);
+      });
+
+      it("a line a driver's stop left off both drafts; the next save bills it", async () => {
+        const split = [
+          [10, 0, 0],
+          [0, 0, 2],
+        ];
+        const s = await sell({ pending: true, split });
+        await as(s, () =>
+          h.prisma.tenantTransaction(async (tx: any) => {
+            for (const { id, qty } of s.rows)
+              await tx.orderItem.update({
+                where: { id },
+                data: { deliveredQty: qty, status: "DELIVERED" },
+              });
+            await tx.order.update({ where: { id: s.orderId }, data: { status: "DELIVERED" } });
+            await h.invoicesService.reconcileDeliveredOrdersInTx(tx, [s.orderId]);
+          }),
+        );
+        expect((await state(s)).billed).toBe(56);
+        expect(await send(s)).toBe(REVIEW);
+        await billMore(s, 1, 5);
+        expect(await send(s)).toBe("saved");
+      });
+
+      it("the goods of a voided invoice", async () => {
+        const s = await sell(WHOLE_TWO);
+        await as(s, () => h.invoicesService.voidInvoice(s.invoices[1], s.actor as any));
+        expect(await send(s)).toBe(REVIEW);
+      });
+    });
+
+    it.each([
+      [
+        "BROKEN_LINK",
+        "invoiceItem",
+        (id: string) => ({ where: { orderItemId: id } }),
+        { orderItemId: null },
+      ],
+      ["COUNTER_DRIFT", "orderItem", (id: string) => ({ where: { id } }), { invoicedQty: 1 }],
+      ["OVER_BILLED", "orderItem", (id: string) => ({ where: { id } }), { qty: 1 }],
+    ])("beside a short count, %s is refused", async (_, table, where, data) => {
+      const s = await sell();
+      await (h.prisma as any)[table].updateMany({ ...where(s.rows[2].id), data });
+      expect(await send(s)).toBe(REVIEW);
+    });
+
+    it.each<[string, Sale, Step[]]>([
+      ["A cut to 7", WHOLE_TWO, [cut]],
+      ["A cut to 7, a note", WHOLE_TWO, [cut, note]],
+      ["B 3 of 5", {}, []],
+    ])("switch off, %s: refused as before", async (_, sale, steps) => {
+      const s = await sell({ ...sale, on: false });
+      for (const step of steps) expect(await step(s)).toBe("saved");
+      expect(await send(s)).toBe(REVIEW);
     });
   });
 });

@@ -1690,7 +1690,7 @@ describeDb(
       it.each([
         ["bills all that was handed over", true, false, [135]],
         ["the rest on its own invoice, as before W-2846", false, false, [120, 15]],
-        ["its invoice step fails, a later save bills B", true, true, [125]],
+        ["its invoice step fails, a later save bills the same", true, true, [135]], // as on master (W-2904)
       ])(
         "an approved change, off the run, then the office marks it delivered: %s (switch on: %s)",
         async (_n, on, dies, right) => {

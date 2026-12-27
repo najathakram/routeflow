@@ -185,7 +185,7 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
-import { giveBackTaken, rebuildOwed } from "../orders/invoice-owed";
+import * as owed from "../orders/invoice-owed";
 import * as drafts from "./split-draft-reconcile";
 import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
@@ -1335,7 +1335,7 @@ export class InvoicesService {
   async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
+      owed.rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
         this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
       ),
     );
@@ -2753,6 +2753,7 @@ export class InvoicesService {
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
         // SA-816: a NaN sibling refuses BEFORE any write; A's own surviving columns are guarded in buildEditedLines.
         await preflightOrderSiblings(tx, inv.orderId, id);
+        await owed.dropBilled(tx, inv, actor?.sub); // W-2904
         // SA-674b / SA-689 a: with the carrier, the shipment invoice keeps its lines and quantities. Read
         // UNDER the row locks (an order shipped since the pre-reads is refused), never before the tx.
         const carrierLocked = await invoiceOrderWithCarrier(
@@ -3052,7 +3053,7 @@ export class InvoicesService {
           if (orderId) await assertRevisionCurrent(tx, orderId, rev); // W-2706: under the order lock
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
-          await assertSendInStep(tx, locked, emailSent); // B1659: the one gate on the locked row, every caller
+          await assertSendInStep(tx, locked, emailSent, this.featureConfig); // B1659: the one gate on the locked row, every caller
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
           // oldest-first sweep; a re-send (Email again) of an issued invoice is a copy and moves no money.
@@ -3151,7 +3152,13 @@ export class InvoicesService {
     }
 
     // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
-    const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, inv.orderId);
+    const { snapshot } = await readSendSnapshot(
+      this.prisma,
+      this.creditNotes,
+      id,
+      inv.orderId,
+      this.featureConfig,
+    );
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
       this.prisma.getTenantId(),
@@ -3448,7 +3455,7 @@ export class InvoicesService {
       await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
-      const invoicesRestated = await giveBackTaken(tx, inv, this, this.featureConfig); // W-2938
+      const invoicesRestated = await owed.giveBackTaken(tx, inv, this, this.featureConfig); // W-2938
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);
@@ -3732,18 +3739,10 @@ export class InvoicesService {
     reconcileOrderIds?: string[],
     userId?: string,
   ): Promise<void> {
-    return reconcileDeliveredOrdersInTxImpl(
-      {
-        findOpenOrderDraft: this.findOpenOrderDraft.bind(this),
-        createInvoiceFromOrder: this.createInvoiceFromOrder.bind(this),
-        rebuildIssuedDepositMirrorOnDelivery: this.rebuildIssuedDepositMirrorOnDelivery.bind(this),
-        reconcileOrderDeliveredInvoices: this.reconcileOrderDeliveredInvoices.bind(this),
-      },
-      tx,
-      orderIds,
-      reconcileOrderIds,
-      userId,
-    );
+    await reconcileDeliveredOrdersInTxImpl(this as any, tx, orderIds, reconcileOrderIds, userId);
+    // W-2904: only what this stop delivered; an order the office delivered before may be left short on purpose
+    for (const orderId of reconcileOrderIds ?? orderIds)
+      await owed.noteUnbilled(tx, { orderId, tenantId: this.prisma.getTenantId(), userId });
   }
 
   /** SA-827 / SA-967: the pre-tx half of the delivery freeze; routes loads it once before its tx (see recordDeliveryPaymentInTx). */
@@ -3911,6 +3910,7 @@ export class InvoicesService {
       assertInvoiceDeletable(inv); // W-1504 PR-6 R15: only a DRAFT (409 INVOICE_ISSUED_USE_VOID), then the payment-history 400
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
+      const before = inv.orderId ? await owed.linesNow(tx, inv.orderId) : [];
       // F2 (F-4): re-derive from the invoices left, BEFORE its lines go (only a DRAFT reaches here; a VOID is kept, R-1572 m1)
       await rederiveInvoicedQty(tx, inv.orderId, id);
       // W5: reverse this invoice's regulated ledger rows before the invoice + its
@@ -3935,6 +3935,7 @@ export class InvoicesService {
       await detachInvoiceCollectionsRows(tx, inv.tenantId, [id]); // W-2358
       // Delete the invoice (also detaches orderId reference)
       await tx.invoice.delete({ where: { id } });
+      await owed.noteDeleted(tx, inv, before, user?.sub); // W-2904
 
       // #2142 W1: a deleted DRAFT was never issued, so its number and total stay on the
       // operators' feed; the customer's room (the buyer portal) never hears of it (W-1504 PR-6: only a DRAFT is deleted).

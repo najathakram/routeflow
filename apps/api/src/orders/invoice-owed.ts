@@ -40,6 +40,8 @@ export interface OwedBy {
   userId?: string | null;
 }
 
+type OfOrder = { orderId: string | null; tenantId: string | null };
+
 async function newestOwed(tx: OwedTx, orderId: string): Promise<Owed | undefined> {
   const rows = await tx.auditLog.findMany({
     where: { entityType: "Order", entityId: orderId, action: AUDIT_ACTIONS.ORDER_INVOICE_OWED },
@@ -115,6 +117,46 @@ export async function asIfBilled<T extends Line>(
   return countStanding(tx, orderId, due);
 }
 
+/** W-2904: is a line of this order billed short though nobody chose that (a voided invoice, a step that failed)? */
+export async function owesGoods(tx: OwedTx, orderId: string): Promise<boolean> {
+  const lines = await linesNow(tx, orderId);
+  const due = await asIfBilled(tx, orderId, lines);
+  return due.some((l, i) => Number(l.invoicedQty) > Number(lines[i].invoicedQty) + QTY_EPSILON);
+}
+
+/** W-2904: is there a draft to bill what is owed? The next save rebuilds sent invoices too: with none, it would raise those. */
+const draftLeft = (tx: OwedTx, orderId: string) =>
+  tx.invoice.findFirst({ where: { orderId, status: "DRAFT" }, select: { id: true } });
+
+/** W-2904: goods handed over and not billed are owed: written with the delivery, so a bill that fails or never runs still asks. */
+export async function noteUnbilled(tx: OwedTx, by: OwedBy): Promise<void> {
+  if (!(await draftLeft(tx, by.orderId))) return;
+  const held = new Map((await linesNow(tx, by.orderId)).map((l) => [l.id, Number(l.deliveredQty)]));
+  await noteOwed(tx, by, { held, kept: !!(await keptOnRecord(tx, by.orderId)) });
+}
+
+/** W-2904: before a person types on an invoice, what was billed since is off the record: a count they lower now is theirs. */
+export async function dropBilled(tx: OwedTx, inv: OfOrder, userId?: string): Promise<void> {
+  const { orderId, tenantId } = inv;
+  const last = orderId ? await newestOwed(tx, orderId) : undefined;
+  if (!orderId || !last?.lines.length) return;
+  const now = new Map((await linesNow(tx, orderId)).map((l) => [l.id, Number(l.invoicedQty)]));
+  const lines = last.lines.filter((o) => (now.get(o.id) ?? 0) <= o.billed + QTY_EPSILON);
+  await write(tx, { orderId, tenantId, userId }, { ...last, lines });
+}
+
+/** W-2904: a deleted draft's goods are owed to the drafts left, as after a void (`noteVoided`). */
+export async function noteDeleted(
+  tx: OwedTx,
+  inv: OfOrder & { id: string },
+  before: ReadonlyArray<Line>,
+  userId?: string,
+): Promise<void> {
+  const { orderId, tenantId } = inv;
+  if (orderId && (await draftLeft(tx, orderId)))
+    await noteVoided(tx, { orderId, tenantId, userId }, before, inv.id);
+}
+
 /**
  * Writes what this save leaves for its invoice step, or for the next save when `kept`; nothing when the record already
  * says so. `settled`: the invoices were written in this transaction. Returns a live invoice still owed something.
@@ -176,7 +218,7 @@ export async function noteVoided(
     }));
     return write(tx, by, { kept: false, invoices: [voidedId], lines: [], left });
   }
-  const last = standing(await newestOwed(tx, by.orderId), live);
+  const last = standing(await newestOwed(tx, by.orderId), [...live, voidedId]);
   const held = new Map<string, number>();
   for (const l of [...asked(before, last), ...asked(await linesNow(tx, by.orderId), last)])
     held.set(l.id, Math.max(held.get(l.id) ?? 0, Number(l.invoicedQty)));
@@ -287,7 +329,7 @@ async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void
       action: AUDIT_ACTIONS.ORDER_INVOICE_OWED,
       entityType: "Order",
       entityId: by.orderId,
-      meta: { n: (last?.n ?? 0) + 1, ...now },
+      meta: { ...now, n: (last?.n ?? 0) + 1 },
     },
   });
 }
