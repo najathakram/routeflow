@@ -24,8 +24,6 @@ export interface AuthUser {
   tenantSlug?: string | null;
   /** From the JWT (`tenantId`): the tenant segment of the local unsent-order copy key (SA-817). */
   tenantId?: string | null;
-  /** From a support session's JWT: the platform admin acting as this user. */
-  impersonatedBy?: string;
 }
 
 export interface AuthResponse {
@@ -68,7 +66,6 @@ export function getStoredUser(): AuthUser | null {
     canActAsDriver: (payload.canActAsDriver as boolean) ?? false,
     tenantSlug: (payload.tenantSlug as string) ?? (imp && !imp.expired ? imp.slug : null),
     tenantId: (payload.tenantId as string | null | undefined) ?? null,
-    impersonatedBy: payload.impersonatedBy as string | undefined,
   };
 }
 

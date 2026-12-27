@@ -4,6 +4,7 @@ import { tappedPackLeaves, type CaseRow } from "./CasePackHint";
 /** One line of the New supplier bill form. */
 export interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
+  packTyped?: boolean; // Pcs/case typed: kept with the bill (W-2995)
   key?: string; // screen-only
   scanning?: number; // screen-only: codes its own field is looking up
   description: string;

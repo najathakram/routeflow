@@ -48,19 +48,15 @@ export interface ProductCreateDraft {
  * is deliberately no shared fallback key, or one staff member's draft could be offered to another on
  * the same browser.
  */
-export function userDraftKey(base: string): string | null {
+export function draftKey(): string | null {
   try {
     const u = getStoredUser();
-    // A support session carries the user's own id: it keeps its copy apart from theirs.
-    const by = u?.impersonatedBy ? `:support:${u.impersonatedBy}` : "";
-    if (u?.id) return `${base}:${u.tenantSlug ?? "-"}:${u.id}${by}`;
+    if (u?.id) return `${KEY_BASE}:${u.tenantSlug ?? "-"}:${u.id}`;
   } catch {
     /* no account, no draft */
   }
   return null;
 }
-
-export const draftKey = () => userDraftKey(KEY_BASE);
 
 export function draftHasInput(fields: DraftFields): boolean {
   return FIELD_KEYS.some((k) => fields[k].trim() !== EMPTY_DRAFT_FORM[k]);

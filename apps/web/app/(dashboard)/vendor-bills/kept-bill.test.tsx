@@ -1,6 +1,6 @@
 import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
-import { OP_KEYS } from "@/lib/auth-keys";
+import { clearImpersonation, setImpersonation } from "@/lib/impersonation";
 import VendorBillsPage from "./page";
 
 /** W-2995: a half-filled New supplier bill is kept. W-3048: after Create bill, say stock isn't in yet. */
@@ -163,7 +163,8 @@ describe("New supplier bill keeps what was typed (W-2995)", () => {
     // the last supplier may come back from preferences; nothing typed does
     expect(numberBox(d)).toHaveValue("");
     expect(within(d).queryByRole("button", { name: "Start empty" })).toBeNull();
-    expect(Object.keys(localStorage).filter((k) => k.includes("supplier-bill"))).toEqual([]);
+    const left = Object.entries({ ...localStorage }).filter(([k]) => k.includes("supplier-bill"));
+    for (const [, v] of left) expect(v).not.toContain("INV-1");
   });
 
   it("Start empty clears it in one step", async () => {
@@ -179,33 +180,30 @@ describe("New supplier bill keeps what was typed (W-2995)", () => {
   });
 
   it("another person, another business and a signed-out reader never see it", async () => {
-    renderWithProviders(<VendorBillsPage />);
-    let d = await open();
-    await fill(d);
-    await close(d);
-    for (const who of [{ id: "u2", tenantSlug: "acme" }, { id: "u1", tenantSlug: "other" }, null]) {
+    let page = renderWithProviders(<VendorBillsPage />);
+    await fill(await open());
+    const visit = async (who: typeof mockUser) => {
+      page.unmount();
       mockUser = who;
-      d = await open();
-      expectBlank(d);
-      await close(d);
-    }
-    mockUser = { id: "u1", tenantSlug: "acme" };
-    expectKept(await open());
+      page = renderWithProviders(<VendorBillsPage />);
+      return open();
+    };
+    for (const who of [{ id: "u2", tenantSlug: "acme" }, { id: "u1", tenantSlug: "other" }, null])
+      expectBlank(await visit(who));
+    expectKept(await visit({ id: "u1", tenantSlug: "acme" }));
   });
 
-  it("a support session on the same browser never sees it, and the person never sees support's", async () => {
+  it("a support session neither sees the person's kept bill nor leaves its own", async () => {
     renderWithProviders(<VendorBillsPage />);
     let d = await open();
     await fill(d);
     await close(d);
-    const claims = { sub: "u1", tenantSlug: "acme", impersonatedBy: "sa1" };
-    localStorage.setItem(OP_KEYS.accessToken, `x.${btoa(JSON.stringify(claims))}.y`);
-    mockUser = jest.requireActual("@/lib/auth").getStoredUser();
+    setImpersonation("x.e30.y", "acme");
     d = await open();
     expectBlank(d);
     set(numberBox(d), "SUPPORT");
     await close(d);
-    mockUser = { id: "u1", tenantSlug: "acme" };
+    clearImpersonation();
     expectKept(await open());
   });
 
@@ -276,5 +274,18 @@ describe("After Create bill (W-3048)", () => {
     expect(
       await screen.findByText("Bill saved. Its purchase order moves the stock, not this bill."),
     ).toBeInTheDocument();
+  });
+  it("a key once sent is not offered after 23 hours: the server has forgotten it", async () => {
+    answer(() => Promise.reject(new Error("Network Error")));
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    await create(d);
+    page.unmount();
+    const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 23.5 * 60 * 60 * 1000);
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    expectBlank(d);
+    clock.mockRestore();
   });
 });

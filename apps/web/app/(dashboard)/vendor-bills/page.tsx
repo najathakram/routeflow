@@ -68,7 +68,14 @@ import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bi
 import { addDaysIso } from "@/lib/invoice-terms";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
-import { billSavedToast, KeptBillNotice, useKeptBill } from "./_components/kept-bill";
+import {
+  billSavedToast,
+  KeptBillNotice,
+  keptRows,
+  refillKept,
+  useBillDraft,
+  type KeptBill,
+} from "./_components/kept-bill";
 import { emptyLineItem, patchLine, type LineItemRow } from "./_components/bill-line";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
@@ -258,72 +265,68 @@ function CreateBillModal({
     billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
-  // A kept bill's purchase order, put back after its supplier.
   const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
-  const standardSupplierId: string = prefs?.[PREF.billLastSupplierId] ?? "";
-  const restoredPoRef = React.useRef<{ id: string; poNumber: string } | null>(null);
-  const linkedPo = purchaseOrders.find((p) => p.id === purchaseOrderId);
-  const kept = useKeptBill<LineItemRow>(
+  const kept = useBillDraft(
     isOpen && !fromPo,
+    prefs?.[PREF.billLastSupplierId] ?? "",
     {
       supplierId,
-      po: purchaseOrderId
-        ? {
-            id: purchaseOrderId,
-            poNumber:
-              linkedPo?.poNumber ??
-              (restoredPoRef.current?.id === purchaseOrderId ? restoredPoRef.current.poNumber : ""),
-          }
-        : null,
+      poId: purchaseOrderId,
+      orders: purchaseOrders,
       billDate: billDateEditedRef.current ? billDate : undefined,
-      dueDate: dueDateEditedRef.current ? dueDate : undefined,
-      termsLabel,
-      termsPicked: termsPickedRef.current,
+      // A date left on screen by terms since set to none is the person's too.
+      dueDate:
+        dueDateEditedRef.current ||
+        (termsPickedRef.current && getDaysForBillTerms(termsLabel) === null && dueDate)
+          ? dueDate
+          : undefined,
+      terms: termsPickedRef.current ? termsLabel : undefined,
       invoiceNumber: supplierInvoiceNumber,
       notes,
       lines: lineItems,
     },
-    standardSupplierId,
+    startForm,
   );
 
   /** A new form: empty, or as it was left (W-2995). */
-  function startForm() {
-    const { kept: was, bill } = fromPo
-      ? { kept: null, bill: newCreateKeys() }
-      : kept.open(standardSupplierId);
-    const today = tenantTodayIso(zone);
-    const date = was?.billDate ?? today;
-    const terms = was?.termsLabel ?? "";
+  function startForm(was: KeptBill | null) {
+    let sid: string = was ? was.supplierId : (prefs?.[PREF.billLastSupplierId] ?? "");
+    // A kept supplier deleted since: the form asks for one.
+    if (was && suppliers.length > 0 && !suppliers.some((s) => s.id === sid)) sid = "";
+    const preset = fromPo ? undefined : suppliers.find((s) => s.id === sid)?.defaultTerms;
+    const terms = was?.terms ?? (preset && getDaysForBillTerms(preset) !== null ? preset : "");
+    const date = was?.billDate ?? tenantTodayIso(zone);
     const days = getDaysForBillTerms(terms);
     billDateEditedRef.current = was?.billDate !== undefined;
     dueDateEditedRef.current = was?.dueDate !== undefined;
-    termsPickedRef.current = !!was?.termsPicked;
-    seededSupplierRef.current = was?.supplierId || null;
-    keptPoRef.current = was?.po ? { supplierId: was.supplierId, id: was.po.id } : null;
-    restoredPoRef.current = was?.po ?? null;
-    setSupplierId(was ? was.supplierId : standardSupplierId);
-    setPurchaseOrderId(was?.po?.id ?? "");
+    termsPickedRef.current = was?.terms !== undefined;
+    seededSupplierRef.current = !fromPo && suppliers.length > 0 ? sid || null : null;
+    keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
+    const rows = was ? keptRows(was) : [emptyLineItem()];
+    setSupplierId(sid);
+    setPurchaseOrderId(keptPoRef.current?.id ?? "");
     setBillDate(date);
     setDueDate(was?.dueDate ?? (days !== null && date ? addDaysIso(date, days) : ""));
     setTermsLabel(terms);
     setNotes(was?.notes ?? "");
     setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
-    setLineItems(was ? was.lines.map((l) => ({ ...l, key: nextLineKey() })) : [emptyLineItem()]);
+    setLineItems(rows);
     setErrors({});
     setDuplicate(null);
     setPoRefusal(null);
     setSaved(null);
-    keys.current = { ...newKeySet(), bill };
+    keys.current = newKeySet();
+    if (was) refillKept(was, rows, setLineItems);
   }
 
   function startEmpty() {
-    kept.forget();
-    startForm();
+    kept.discard();
+    startForm(null);
     document.getElementById("bill-supplier")?.focus();
   }
 
   React.useEffect(() => {
-    if (isOpen) startForm();
+    if (isOpen) startForm(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -437,22 +440,27 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
-        keys: keys.current[allowDuplicate ? "anyway" : "bill"],
+        keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: (bill) => {
-          kept.forget();
+          kept.clear();
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast(billSavedToast(!!purchaseOrderId, bill?.id, router.push));
+          toast(billSavedToast(purchaseOrderId, items, bill, router.push));
           onClose();
         },
         onError: (err: unknown) => {
           const first = savedTry(err);
           setSaved(first);
+          // The bill this key saved was removed: a new key, or nothing could ever be saved.
+          if (first && !first.link && !allowDuplicate && !fromPo) kept.discard();
           if (first) {
             showWhy();
             // That second bill is saved too: the next "Create anyway" is a further one.
-            if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
+            if (first.link && allowDuplicate) {
+              keys.current.anyway = newCreateKeys();
+              kept.anywaySaved();
+            }
             return;
           }
           // A match against an existing bill is recoverable in the form (open that
@@ -682,7 +690,7 @@ function CreateBillModal({
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
             >
               <option value="">No linked PO</option>
-              {[fromPo, kept.restored?.po]
+              {[fromPo, kept.restored?.po?.supplierId === supplierId && kept.restored.po]
                 .reduce<Array<{ id: string; poNumber: string }>>(
                   (all, po) => (po && !all.some((p) => p.id === po.id) ? [po, ...all] : all),
                   purchaseOrders,
@@ -841,6 +849,7 @@ function CreateBillModal({
                         onChange={(e) =>
                           updateLineItem(i, {
                             touched: true,
+                            packTyped: true,
                             packTapped: false,
                             packSize:
                               Number(e.target.value) >= 1

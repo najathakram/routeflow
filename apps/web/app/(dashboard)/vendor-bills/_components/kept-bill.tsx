@@ -1,144 +1,281 @@
 import * as React from "react";
-import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
-import { userDraftKey } from "@/components/product-create/product-create-draft";
+import { useAuth } from "@/lib/auth-context";
+import { apiClient } from "@/lib/api-client";
+import type { CreateKeys } from "@/lib/create-key";
+import { getTenantCookie } from "@/lib/tenant-cookie";
+import { pickLineUpdate, toPieces } from "@/lib/bill-case-prefill";
+import { impersonating, INVOICE_DRAFT_MAX_AGE_MS } from "@/lib/invoice-draft-storage";
+import { useInvoiceDraft, type DraftKind } from "../../invoices/new/use-invoice-draft";
+import { nextLineKey } from "./bill-scan";
+import type { LineItemRow } from "./bill-line";
 
 /**
- * W-2995: a half-filled New supplier bill is kept on this device, per business and person. Only what a
- * person entered counts as input; the same storage rules as the New product draft.
+ * W-2995: what a half-filled New supplier bill keeps, for `useInvoiceDraft`. Only what a person entered: a filled cost,
+ * pack or supplier term is filled in again. A support session keeps nothing, as on New invoice.
  */
-const KEY_BASE = "routeflow:supplier-bill-draft:v1";
-
-export interface KeptLine {
-  productId: string;
-  description: string;
-  unit: string;
-  qty: string;
-  unitCost: string;
-  packSize?: number | string;
-  key?: string;
-  scanning?: number;
+export function billDraftKey(tenant?: string | null, userId?: string | null): string | null {
+  return tenant && userId ? `routeflow:supplier-bill-draft:v1:${tenant}:${userId}` : null;
 }
 
-export interface KeptBill<L extends KeptLine = KeptLine> {
+/** The server forgets a create key after 24 h: past this a sent copy is not offered. */
+const SENT_MAX_AGE_MS = 23 * 60 * 60 * 1000;
+
+export type KeptLine = Pick<
+  LineItemRow,
+  "productId" | "description" | "unit" | "qty" | "touched" | "costTyped" | "packTapped" | "casesWas"
+> & { unitCost: string; packSize?: LineItemRow["packSize"]; packTyped?: boolean; byCase?: boolean };
+
+export interface KeptBill {
   supplierId: string;
-  po: { id: string; poNumber: string } | null;
-  /** Both dates are kept only when typed: an untouched date is worked out again. */
+  po: { id: string; poNumber: string; supplierId: string } | null;
+  /** Dates and terms are present only when the person set them. */
   billDate?: string;
   dueDate?: string;
-  termsLabel: string;
-  termsPicked: boolean;
+  terms?: string;
   invoiceNumber: string;
   notes: string;
-  lines: L[];
-  /** The Idempotency-Key last sent, so a reload during a save cannot record the bill twice. */
-  sentKey?: string;
+  lines: KeptLine[];
+  submitKey?: string;
+  /** When the key was first sent: the outcome may be a saved bill. */
+  sentAt?: number;
 }
 
-const hasInput = (b: KeptBill, standardSupplierId: string) =>
-  b.supplierId !== standardSupplierId ||
-  !!b.po ||
-  b.billDate !== undefined ||
-  b.dueDate !== undefined ||
-  b.termsPicked ||
-  !!b.invoiceNumber ||
-  !!b.notes ||
-  b.lines.length > 1 ||
-  b.lines.some(
-    (l) => l.productId || l.description || l.unitCost || l.packSize != null || l.qty !== "1",
-  );
+type BillForm = Omit<KeptBill, "lines"> & { standardSupplierId: string; lines: LineItemRow[] };
 
-function read<L extends KeptLine>(key: string): KeptBill<L> | null {
+interface Stored {
+  savedAt: number;
+  submitKey?: string;
+  sentAt?: number;
+  /** The bill was saved: nothing to offer, and no tab may bring this key's copy back. */
+  saved?: boolean;
+  data?: KeptBill;
+}
+
+const typed = (l: LineItemRow): KeptLine => ({
+  productId: l.productId,
+  description: l.description,
+  unit: l.unit,
+  qty: l.qty,
+  touched: l.touched,
+  costTyped: l.costTyped,
+  packTapped: l.packTapped,
+  packTyped: l.packTyped,
+  casesWas: l.casesWas,
+  byCase: Number(l.packSize) > 1,
+  unitCost: l.costTyped || !l.productId ? l.unitCost : "",
+  packSize: l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
+});
+
+function raw(key: string): Stored | null {
   try {
-    const b = JSON.parse(localStorage.getItem(key) ?? "null") as KeptBill<L> | null;
-    const texts = [b?.supplierId, b?.termsLabel, b?.invoiceNumber, b?.notes];
-    const ok =
-      texts.every((t) => typeof t === "string") &&
-      Array.isArray(b?.lines) &&
-      b.lines.length > 0 &&
-      b.lines.every((l) =>
-        [l?.productId, l?.description, l?.qty, l?.unitCost].every((t) => typeof t === "string"),
-      );
-    return ok ? b : null;
+    return JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
   } catch {
     return null;
   }
 }
 
-function write(key: string, bill: KeptBill | null) {
+function put(key: string, value: Stored | null) {
   try {
-    if (bill) localStorage.setItem(key, JSON.stringify(bill));
+    if (value) localStorage.setItem(key, JSON.stringify(value));
     else localStorage.removeItem(key);
   } catch {
     /* storage unavailable: keeping is a convenience, never a requirement */
   }
 }
 
-export function useKeptBill<L extends KeptLine>(
-  on: boolean,
-  now: KeptBill<L>,
-  standardSupplierId: string,
-) {
-  const [keeping, setKeeping] = React.useState<string | null>(null);
-  const [restored, setRestored] = React.useState<KeptBill<L> | null>(null);
-  const wrote = React.useRef(false);
-  const sentKey = React.useRef<string | undefined>(undefined);
-  const standard = React.useRef(standardSupplierId);
-  // Screen-only row fields stay out: a lookup still running is nothing to keep.
-  const json = JSON.stringify({
-    ...now,
-    lines: now.lines.map(({ key: _key, scanning: _scanning, ...line }) => line),
-  });
+const isEmpty = (form: unknown) => {
+  const f = form as BillForm;
+  return (
+    f.supplierId === f.standardSupplierId &&
+    !f.po &&
+    f.billDate === undefined &&
+    f.dueDate === undefined &&
+    f.terms === undefined &&
+    !f.invoiceNumber &&
+    !f.notes &&
+    f.lines.length <= 1 &&
+    !f.lines.some(
+      (l) => l.productId || l.description || l.unitCost || l.packSize != null || l.qty !== "1",
+    )
+  );
+};
 
-  React.useEffect(() => {
-    if (on) return;
-    setKeeping(null);
-    setRestored(null);
-  }, [on]);
-
-  React.useEffect(() => {
-    if (!on || !keeping) return;
-    const bill = JSON.parse(json) as KeptBill;
-    // A blank form never wipes the kept bill of another tab: only one that wrote may clear.
-    if (hasInput(bill, standard.current)) {
-      wrote.current = true;
-      write(keeping, { ...bill, sentKey: sentKey.current });
-    } else if (wrote.current) {
-      wrote.current = false;
-      write(keeping, null);
+export const BILL_DRAFT: DraftKind<KeptBill> = {
+  reopens: true,
+  isEmpty,
+  read(key) {
+    if (!key || impersonating()) return null;
+    const s = raw(key);
+    if (s?.saved) return null;
+    const d = s?.data;
+    const now = Date.now();
+    const ok =
+      !!s &&
+      !!d &&
+      [d.supplierId, d.invoiceNumber, d.notes].every((t) => typeof t === "string") &&
+      Array.isArray(d.lines) &&
+      d.lines.length > 0 &&
+      d.lines.every((l) =>
+        [l?.productId, l?.description, l?.qty, l?.unitCost].every((t) => typeof t === "string"),
+      ) &&
+      now - s.savedAt <= INVOICE_DRAFT_MAX_AGE_MS &&
+      !(s.sentAt && now - s.sentAt > SENT_MAX_AGE_MS);
+    if (!ok) {
+      put(key, null);
+      return null;
     }
-  }, [json, on, keeping]);
+    return { savedAt: s.savedAt, snapshot: { ...d, submitKey: s.submitKey, sentAt: s.sentAt } };
+  },
+  write(key, form) {
+    if (!key || impersonating() || isEmpty(form)) return;
+    const { standardSupplierId: _standard, submitKey, sentAt, lines, ...rest } = form as BillForm;
+    const old = raw(key);
+    // Another bill's copy stays; a saved one gives way only to a new bill.
+    if (old && (old.saved ? old.submitKey === submitKey : old.submitKey !== submitKey)) return;
+    put(key, {
+      savedAt: Date.now(),
+      submitKey,
+      sentAt: old?.saved ? sentAt : (old?.sentAt ?? sentAt),
+      data: { ...rest, lines: lines.map(typed) },
+    });
+  },
+  clear(key, held, saved) {
+    if (!key || impersonating()) return;
+    const old = raw(key);
+    if (saved) {
+      if (!old || old.submitKey === held)
+        put(key, { savedAt: Date.now(), submitKey: held, saved: true });
+    } else if (old && !old.saved && old.submitKey === held) put(key, null);
+  },
+};
 
-  const storageKey = React.useRef<string | null>(null);
+/** A restored line with what was filled in worked out again from the product as it is now. */
+export function refilled(
+  row: LineItemRow,
+  kept: KeptLine,
+  product: Parameters<typeof pickLineUpdate>[0],
+): LineItemRow {
+  const fill = pickLineUpdate(product, {});
+  const pieceTap = !!kept.packTapped && Number(kept.packSize) === 1 && !!kept.casesWas;
+  // Booked by the piece (a piece code was scanned) on a product sold by the case.
+  const byPiece = !kept.byCase && !kept.packTyped && !kept.packTapped && !!fill.packSize;
+  const piece = pieceTap || byPiece ? toPieces(fill, product) : null;
+  return {
+    ...row,
+    unit: fill.unit,
+    unitCost: kept.costTyped ? row.unitCost : (piece?.unitCost ?? fill.unitCost ?? ""),
+    packSize: kept.packTyped || kept.packTapped ? row.packSize : piece ? undefined : fill.packSize,
+    suspectCost: piece ? false : fill.suspectCost,
+    ...(pieceTap && !kept.costTyped ? { casesWas: piece!.casesWas } : {}),
+  };
+}
 
+export const keptRows = (was: KeptBill): LineItemRow[] =>
+  was.lines.map(({ byCase: _byCase, ...l }) => ({
+    ...l,
+    packSize: l.packSize as number | undefined,
+    key: nextLineKey(),
+  }));
+
+/** Fill in again what the person had not typed, on each line nobody has changed since it came back. */
+export function refillKept(
+  was: KeptBill,
+  rows: LineItemRow[],
+  setRows: React.Dispatch<React.SetStateAction<LineItemRow[]>>,
+) {
+  was.lines.forEach((line, i) => {
+    if (!line.productId || (line.costTyped && line.packTyped)) return;
+    apiClient.get(`/products/${line.productId}`).then(
+      ({ data }) => {
+        if (data?.id !== line.productId) return;
+        setRows((prev) => prev.map((r) => (r === rows[i] ? refilled(r, line, data) : r)));
+      },
+      () => {},
+    );
+  });
+}
+
+/** The New supplier bill's kept copy, held by the New invoice's own draft hook. */
+export function useBillDraft(
+  on: boolean,
+  standardSupplierId: string,
+  {
+    poId,
+    orders,
+    ...form
+  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "po"> & {
+    poId: string;
+    orders: ReadonlyArray<{ id: string; poNumber: string }>;
+  },
+  open: (was: KeptBill | null) => void,
+) {
+  const { user } = useAuth();
+  const standard = React.useRef(standardSupplierId);
+  const sentAt = React.useRef<number | undefined>(undefined);
+  const [restored, setRestored] = React.useState<KeptBill | null>(null);
+  const known =
+    orders.find((o) => o.id === poId) ?? (restored?.po?.id === poId ? restored.po : undefined);
+  const draft = useInvoiceDraft(
+    on ? billDraftKey(user?.tenantSlug ?? getTenantCookie(), user?.id) : null,
+    {
+      ...form,
+      po: poId ? { id: poId, poNumber: known?.poNumber ?? "", supplierId: form.supplierId } : null,
+      standardSupplierId: standard.current,
+      get sentAt() {
+        return sentAt.current;
+      },
+    },
+    BILL_DRAFT,
+  );
+  const reset = () => {
+    standard.current = standardSupplierId;
+    sentAt.current = undefined;
+    setRestored(null);
+  };
+  React.useEffect(() => {
+    if (on) reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on]);
+  // Everything typed comes back by itself; nothing is asked.
+  React.useEffect(() => {
+    if (!draft.offer) return;
+    open(draft.offer.snapshot);
+    sentAt.current = draft.offer.snapshot.sentAt;
+    setRestored(draft.offer.snapshot);
+    draft.resolveOffer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.offer]);
+  // The bill's one key lives with its kept copy, so a reload or a second tab cannot save it twice.
+  // "Create anyway" is a second bill: its key follows from the first one, so it survives the same way.
+  const extra = React.useRef(0);
+  const send = () => {
+    const key = draft.submitKey.current();
+    sentAt.current ??= Date.now();
+    draft.flush();
+    return key;
+  };
+  const holder = (keyFor: () => string): CreateKeys => ({
+    keyFor,
+    settle: () => {},
+    peek: () => draft.heldKey() ?? null,
+  });
+  const keys = {
+    bill: holder(send),
+    anyway: holder(() => `${send()}.anyway${extra.current || ""}`),
+  };
   return {
     restored,
-    /** Start a form: read what was kept and begin keeping. `keys.bill` reuses a key already sent. */
-    open(standardSupplier: string) {
-      const key = userDraftKey(KEY_BASE);
-      const kept = key ? read<L>(key) : null;
-      storageKey.current = key;
-      standard.current = standardSupplier;
-      wrote.current = !!kept;
-      sentKey.current = kept?.sentKey;
-      setKeeping(key);
-      setRestored(kept);
-      let first = kept?.sentKey;
-      const bill = createAttemptKeyHolder(() => {
-        const next = first ?? mintSaleKey();
-        first = undefined;
-        sentKey.current = next;
-        const held = key ? read(key) : null;
-        if (key && held) write(key, { ...held, sentKey: next });
-        return next;
-      });
-      return { kept, bill };
+    keys,
+    /** An "anyway" key is spent on a saved bill: the next one is new. */
+    anywaySaved: () => {
+      extra.current += 1;
     },
-    /** The bill is saved, or the person starts empty. */
-    forget() {
-      wrote.current = false;
-      sentKey.current = undefined;
-      setRestored(null);
-      if (storageKey.current) write(storageKey.current, null);
+    /** The bill is saved. */
+    clear: draft.clear,
+    /** Start empty, or the saved bill was removed: the next thing typed is another bill. */
+    discard: () => {
+      draft.discard();
+      reset();
     },
   };
 }
@@ -161,15 +298,20 @@ export function KeptBillNotice({ onStartEmpty }: { onStartEmpty: () => void }) {
   );
 }
 
-/** W-3048: say what moves the stock. A bill on a purchase order never does it itself. */
+/** W-3048: the stock sentence only when receiving this bill would move stock. */
 export const billSavedToast = (
-  onPurchaseOrder: boolean,
-  billId: string | undefined,
+  purchaseOrderId: string,
+  items: ReadonlyArray<{ productId?: string }>,
+  bill: { id?: string; status?: string; receivedDate?: string | null } | undefined,
   go: (href: string) => void,
 ) => ({
-  title: onPurchaseOrder
+  title: purchaseOrderId
     ? "Bill saved. Its purchase order moves the stock, not this bill."
-    : "Bill saved. Stock goes up when you mark it received.",
+    : items.some((i) => !!i.productId) && bill && !bill.receivedDate && bill.status !== "RECEIVED"
+      ? "Bill saved. Stock goes up when you mark it received."
+      : "Bill saved.",
   variant: "success" as const,
-  action: billId ? { label: "View bill", onClick: () => go(`/vendor-bills/${billId}`) } : undefined,
+  action: bill?.id
+    ? { label: "View bill", onClick: () => go(`/vendor-bills/${bill.id}`) }
+    : undefined,
 });
