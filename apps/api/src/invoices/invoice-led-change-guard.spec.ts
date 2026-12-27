@@ -94,7 +94,11 @@ describe("the check before the invoice switch (W-2589)", () => {
     await w.set("off");
     await w.service.clear("t-1", KEY, "r", "admin-1");
     expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(2);
-    expect(w.prisma.tenantFeatureConfig.deleteMany).toHaveBeenCalledTimes(1);
+    expect(w.prisma.tenantFeatureConfig.deleteMany.mock.calls).toEqual(
+      ["invoice_edit_before_delivery", KEY].map((featureKey) => [
+        { where: { tenantId: "t-1", featureKey } },
+      ]),
+    );
     expect(w.prisma.order.count).not.toHaveBeenCalled();
   });
 

@@ -381,21 +381,24 @@ export class TenantConfigSnapshotService {
       if (work) {
         const reason = API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK;
         plan = holdConfigEntry(plan, key, reason);
+        const base = { kind: "invoice_switch" as const, to: switchRow.mode, reason, ...work };
+        held.push({ ...base, featureKey: key, from });
         // W-3162: the second switch may not go on without the first; a row that turns it off still does
+        const b = INVOICE_EDIT_BEFORE_DELIVERY_KEY;
         const second = [...plan.configs.create, ...plan.configs.update.map((u) => u.entry)].find(
-          (e) => e.featureKey === INVOICE_EDIT_BEFORE_DELIVERY_KEY,
+          (e) => e.featureKey === b,
         );
         if (second?.mode === switchRow.mode) {
-          plan = holdConfigEntry(plan, INVOICE_EDIT_BEFORE_DELIVERY_KEY, reason);
+          plan = holdConfigEntry(plan, b, reason);
+          held.push({
+            ...base,
+            featureKey: b,
+            from:
+              current.configs.find((c) => c.featureKey === b)?.mode ??
+              featureDefByKey(b)?.config?.fallbackMode ??
+              "unset",
+          });
         }
-        held.push({
-          kind: "invoice_switch",
-          featureKey: key,
-          from,
-          to: switchRow.mode,
-          reason,
-          ...work,
-        });
       }
     }
 
@@ -540,36 +543,42 @@ export class TenantConfigSnapshotService {
     // transaction and deliberately OUTSIDE the per-tenant settings lock that set() / clear() and the tenant
     // Settings PATCH take: a restore may not wait on, or hold, that lock mid-plan-change. Against a
     // concurrent settings write the last writer wins.
-    for (const entry of plan.configs.create) {
+    // W-3162: new and changed rows go in ONE key order (the second invoice switch before the first, as a save writes
+    // them), so a restore and a save never wait on each other.
+    const writes = [
+      ...plan.configs.create.map((entry) => ({ id: null, entry })),
+      ...plan.configs.update,
+    ].sort((a, b) => a.entry.featureKey.localeCompare(b.entry.featureKey));
+    for (const { id, entry } of writes) {
       bounds?.withinBudget();
-      // upsert on the (tenantId, featureKey) unique key: a concurrent writer that created the row
-      // between our read and this write must not turn the restore into a P2002 that aborts the
-      // caller's whole plan change.
-      await tx.tenantFeatureConfig.upsert({
-        where: { tenantId_featureKey: { tenantId, featureKey: entry.featureKey } },
-        create: {
-          tenantId,
-          featureKey: entry.featureKey,
-          mode: entry.mode,
-          settings: toJson(entry.settings),
-          reason: entry.reason,
-          updatedById: entry.updatedById,
-        },
-        update: {},
-      });
-    }
-    for (const { id, entry } of plan.configs.update) {
-      bounds?.withinBudget();
-      // updateMany so tenantId scopes the write (the house pattern — see FeatureOverrideService).
-      await tx.tenantFeatureConfig.updateMany({
-        where: { id, tenantId },
-        data: {
-          mode: entry.mode,
-          settings: toJson(entry.settings),
-          reason: entry.reason,
-          updatedById: entry.updatedById,
-        },
-      });
+      if (id === null) {
+        // upsert on the (tenantId, featureKey) unique key: a concurrent writer that created the row
+        // between our read and this write must not turn the restore into a P2002 that aborts the
+        // caller's whole plan change.
+        await tx.tenantFeatureConfig.upsert({
+          where: { tenantId_featureKey: { tenantId, featureKey: entry.featureKey } },
+          create: {
+            tenantId,
+            featureKey: entry.featureKey,
+            mode: entry.mode,
+            settings: toJson(entry.settings),
+            reason: entry.reason,
+            updatedById: entry.updatedById,
+          },
+          update: {},
+        });
+      } else {
+        // updateMany so tenantId scopes the write (the house pattern — see FeatureOverrideService).
+        await tx.tenantFeatureConfig.updateMany({
+          where: { id, tenantId },
+          data: {
+            mode: entry.mode,
+            settings: toJson(entry.settings),
+            reason: entry.reason,
+            updatedById: entry.updatedById,
+          },
+        });
+      }
     }
     let conflictedOverrides = 0;
     if (plan.overrides.create.length > 0) {

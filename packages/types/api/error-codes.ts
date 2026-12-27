@@ -751,8 +751,6 @@ export const API_ERROR_CODES = {
   FULFILMENT_CARRIER_IN_TRANSIT: "FULFILMENT_CARRIER_IN_TRANSIT",
   /** 409: the invoice switch is being turned on while the business has open orders or repeating invoices; send `acknowledged` to go on (W-2589). */
   INVOICE_SWITCH_OPEN_WORK: "INVOICE_SWITCH_OPEN_WORK",
-  /** 500: the invoice switches' audit row could not be written, so the change was rolled back (W-3162). */
-  INVOICE_SWITCH_NOT_RECORDED: "INVOICE_SWITCH_NOT_RECORDED",
   BUSINESS_PROFILE_UNKNOWN: "BUSINESS_PROFILE_UNKNOWN",
   BUSINESS_PROFILE_UNAVAILABLE: "BUSINESS_PROFILE_UNAVAILABLE",
   BUSINESS_PROFILE_BILLING_FAILED: "BUSINESS_PROFILE_BILLING_FAILED",

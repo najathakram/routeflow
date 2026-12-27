@@ -15,9 +15,9 @@ interface Props {
 
 // W-3162: what the business's staff will see with the invoice switches on (web/lib/invoice-first-business.ts).
 const START_MODE_LINE: Record<InvoiceStartMode, string> = {
-  sale: "New invoice opens on the sale for this business, so with this on, some invoice and return screens on the web use invoice words instead of order words.",
+  sale: "On the web, New invoice opens on the sale for this business, so with this on, some invoice and return screens there use invoice words instead of order words.",
   chooser:
-    "New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
+    "On the web, New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
 };
 
 /**
@@ -74,6 +74,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
   const pick = (next: string | null) => {
     setPicked(next);
     setOpenWork(null);
+    setError("");
   };
 
   async function confirm(acknowledged?: boolean) {
@@ -81,16 +82,18 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
     setBusy(true);
     setError("");
     try {
-      await writeTenantFeatureConfig(tenantId, featureKey, {
+      const saved = await writeTenantFeatureConfig(tenantId, featureKey, {
         mode: picked,
         reason: `Mode set to "${picked}" in Setup: How it works.`,
         ...(acknowledged ? { acknowledged } : {}),
       });
       pick(null);
       onChanged(
-        mode.refused && picked === mode.fallback
-          ? "Turned off. You can turn it on again when it's ready."
-          : undefined,
+        saved.historyNotSaved
+          ? "Saved. The history entry couldn't be written, so this change won't show in the history."
+          : mode.refused && picked === mode.fallback
+            ? "Turned off. You can turn it on again when it's ready."
+            : undefined,
       );
     } catch (err) {
       const data = (
@@ -118,7 +121,9 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
           ),
           ...n(data?.waitingReturns, "waiting return", "waiting returns"),
         ];
-        setOpenWork(`This business has ${new Intl.ListFormat("en-GB").format(open)}. Turn it on?`);
+        setOpenWork(
+          `This business has ${new Intl.ListFormat("en-GB").format(open) || "open work"}. Turn it on?`,
+        );
         return;
       }
       if (code === API_ERROR_CODES.FEATURE_NOT_READY) {
@@ -132,8 +137,8 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
           ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
           : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
             ? "A carrier shipment is still in transit. Change the mode once it is delivered."
-            : code === API_ERROR_CODES.INVOICE_SWITCH_NOT_RECORDED
-              ? "This change couldn't be recorded, so nothing was saved. Try again."
+            : code === API_ERROR_CODES.LOCK_UNAVAILABLE
+              ? "This setting is busy right now. Nothing was saved. Try again in a moment."
               : "Could not apply that change. Try again.",
       );
     } finally {

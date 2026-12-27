@@ -14,7 +14,12 @@ function world(
 ) {
   const rows = new Map<string, string>(Object.entries(init).map(([k, v]) => [`t-1|${k}`, v]));
   const audits: any[] = [];
-  const fail: { write?: string; audit?: boolean; startMode?: boolean } = {};
+  // `lock`: one entry per coming lock wait, run (and expected to throw) instead of taking the lock
+  const fail: { write?: string; audit?: boolean; startMode?: boolean; lock?: (() => void)[] } = {};
+  const events: string[] = [];
+  const statements: string[] = [];
+  const deletes: string[] = [];
+  const txOptions: unknown[] = [];
   let startMode: string | null = null;
   const locks = new Map<string, Promise<void>>();
   const orderCount = jest.fn(async () => opts.orders ?? 0);
@@ -54,6 +59,7 @@ function world(
         deleteMany: async ({ where }: any) => {
           const keys = where.featureKey.in ?? [where.featureKey];
           for (const key of keys) {
+            deletes.push(key);
             await tick();
             if (fail.write === key) throw new Error("write failed");
             put(`${where.tenantId}|${key}`, undefined);
@@ -64,6 +70,7 @@ function world(
       auditLog: {
         create: async ({ data }: any) => {
           await tick();
+          events.push("entry");
           if (fail.audit) throw new Error("audit down");
           audits.push(data);
           undo.push(() => audits.splice(audits.indexOf(data), 1));
@@ -79,7 +86,10 @@ function world(
       recurringInvoice: { count: jest.fn(async () => 0) },
       return: { count: jest.fn(async () => opts.returns ?? 0) },
       $executeRaw: async (sql: TemplateStringsArray, ...values: unknown[]) => {
+        statements.push([sql.join("?"), ...values].join(" | "));
         if (!sql.join("").includes("pg_advisory_xact_lock")) return 0;
+        const failed = fail.lock?.shift();
+        if (failed) failed();
         const name = values.join(":");
         const before = locks.get(name) ?? Promise.resolve();
         let free!: () => void;
@@ -98,11 +108,14 @@ function world(
   const root = client([], []);
   const prisma = {
     ...root,
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>, options?: unknown) => {
       const undo: (() => void)[] = [];
       const release: (() => void)[] = [];
+      txOptions.push(options);
       try {
-        return await fn(client(undo, release));
+        const done = await fn(client(undo, release));
+        events.push("commit");
+        return done;
       } catch (e) {
         for (const u of undo.reverse()) u();
         throw e;
@@ -116,7 +129,12 @@ function world(
       audits.push(row);
     }),
   };
-  const store = { invalidate: jest.fn(), getMode: jest.fn() };
+  const store = {
+    invalidate: jest.fn((_tenantId: string, key: string) => {
+      events.push(`drop:${key}`);
+    }),
+    getMode: jest.fn(),
+  };
   const service = new FeatureConfigService(
     prisma as never,
     store as never,
@@ -141,6 +159,10 @@ function world(
     state,
     rows,
     audits,
+    events,
+    statements,
+    deletes,
+    txOptions,
     locks,
     fail,
     store,
@@ -155,7 +177,7 @@ describe("the invoice switch pair (W-3162)", () => {
     const w = world();
     await w.set("on");
     expect(w.state()).toEqual({ a: "on", b: "on" });
-    expect([...w.locks.keys()]).toEqual(["fulfilment-settings:t-1"]);
+    expect([...w.locks.keys()]).toEqual(["fulfilment-settings:invoice-switches:t-1"]);
     expect(w.audits).toEqual([
       expect.objectContaining({
         tenantId: "t-1",
@@ -190,19 +212,79 @@ describe("the invoice switch pair (W-3162)", () => {
     expect(w.store.invalidate).not.toHaveBeenCalled();
   });
 
-  it("(b) the audit write failing rolls back as a coded error, on a set and on a clear", async () => {
+  it("(b) the history entry failing keeps both rows and says so, on a set and on a clear", async () => {
     const w = world({ [A]: "off", [B]: "off" });
     w.fail.audit = true;
-    for (const p of [() => w.set("on"), () => w.service.clear("t-1", A, "r", "admin-1")]) {
-      await expect(p()).rejects.toMatchObject({
-        status: 500,
-        response: {
-          code: "INVOICE_SWITCH_NOT_RECORDED",
-          message: "This change couldn't be recorded, so nothing was saved. Try again.",
-        },
-      });
-      expect(w.state()).toEqual({ a: "off", b: "off" });
-    }
+    await expect(w.set("on")).resolves.toBe(false);
+    expect(w.state()).toEqual({ a: "on", b: "on" });
+    await expect(w.service.clear("t-1", A, "r", "admin-1")).resolves.toBe(false);
+    expect(w.state()).toEqual({ a: null, b: null });
+  });
+
+  const lockTimeout = () => {
+    throw Object.assign(new Error("lock timeout"), { code: "55P03" });
+  };
+
+  it("commit, then both cached modes dropped, then the entry", async () => {
+    const w = world();
+    await w.set("on");
+    expect(w.events).toEqual(["commit", `drop:${A}`, `drop:${B}`, "entry"]);
+  });
+
+  it("waits 10 s per lock on its own lock name", async () => {
+    const w = world();
+    await w.set("on");
+    expect(w.statements[0]).toBe("SELECT set_config('lock_timeout', '10s', true)");
+    expect([...w.locks.keys()]).toEqual(["fulfilment-settings:invoice-switches:t-1"]);
+    expect(w.txOptions).toEqual([{ timeout: 15_000, maxWait: 10_000 }]);
+  });
+
+  it("a clear removes the second switch, then the first", async () => {
+    const w = world({ [A]: "on", [B]: "on" });
+    await w.service.clear("t-1", A, "r", "admin-1");
+    expect(w.deletes).toEqual([B, A]);
+  });
+
+  it("three failed waits answer 503 LOCK_UNAVAILABLE with the busy sentence, nothing saved", async () => {
+    const w = world({ [A]: "off" });
+    w.fail.lock = [lockTimeout, lockTimeout, lockTimeout];
+    await expect(w.set("on")).rejects.toMatchObject({
+      status: 503,
+      response: {
+        code: "LOCK_UNAVAILABLE",
+        message: "This setting is busy right now. Nothing was saved. Try again in a moment.",
+      },
+    });
+    expect(w.txOptions).toHaveLength(3);
+    expect(w.state()).toEqual({ a: "off", b: null });
+    expect(w.audits).toEqual([]);
+  });
+
+  it("first try waits in vain, another admin saves, the retry with expectedValue is 409 CHANGED, no entry", async () => {
+    const w = world({ [A]: "off", [B]: "off" });
+    w.fail.lock = [
+      () => {
+        w.rows.set(`t-1|${A}`, "on");
+        w.rows.set(`t-1|${B}`, "on");
+        lockTimeout();
+      },
+    ];
+    await expect(w.set("off", false, "off")).rejects.toMatchObject({
+      response: { code: "FEATURE_INPUTS_CHANGED", cause: "CHANGED" },
+    });
+    expect(w.state()).toEqual({ a: "on", b: "on" });
+    expect(w.audits).toEqual([]);
+  });
+
+  it("a lost connection (P1017) is not tried again", async () => {
+    const w = world();
+    w.fail.lock = [
+      () => {
+        throw Object.assign(new Error("server closed the connection"), { code: "P1017" });
+      },
+    ];
+    await expect(w.set("on")).rejects.toMatchObject({ code: "P1017" });
+    expect(w.txOptions).toHaveLength(1);
   });
 
   it("(c) two admins at once, on against off and set against clear: the rows always agree", async () => {

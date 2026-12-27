@@ -269,11 +269,11 @@ describe("one question for both invoice switches (W-3162)", () => {
   it.each([
     [
       "sale",
-      "New invoice opens on the sale for this business, so with this on, some invoice and return screens on the web use invoice words instead of order words.",
+      "On the web, New invoice opens on the sale for this business, so with this on, some invoice and return screens there use invoice words instead of order words.",
     ],
     [
       "chooser",
-      "New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
+      "On the web, New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
     ],
   ])("says how New invoice starts (%s), and writes nothing", async (invoiceStartMode, line) => {
     mockRead.mockResolvedValue({ invoiceStartMode });
@@ -316,15 +316,25 @@ describe("one question for both invoice switches (W-3162)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(question);
   });
 
-  it("a change that could not be recorded says nothing was saved", async () => {
-    mockWrite.mockRejectedValueOnce({
-      response: { data: { code: "INVOICE_SWITCH_NOT_RECORDED" } },
-    });
+  it("saved without a history entry says so", async () => {
+    mockWrite.mockResolvedValue({ historyNotSaved: true });
+    const onChanged = await pairView(pairMode(false, false));
+    fireEvent.click(radio("On"));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(onChanged).toHaveBeenCalledWith(
+      "Saved. The history entry couldn't be written, so this change won't show in the history.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("busy after every try", async () => {
+    mockWrite.mockRejectedValueOnce({ response: { data: { code: "LOCK_UNAVAILABLE" } } });
     const onChanged = await pairView(pairMode(false, false));
     fireEvent.click(radio("On"));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This change couldn't be recorded, so nothing was saved. Try again.",
+      "This setting is busy right now. Nothing was saved. Try again in a moment.",
     );
     expect(onChanged).not.toHaveBeenCalled();
   });

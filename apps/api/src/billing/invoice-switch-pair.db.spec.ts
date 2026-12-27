@@ -1,7 +1,7 @@
 /**
  * W-3162: the two invoice switches are written by ONE Setup question, against a real Postgres. Proves what a fake
- * cannot: one transaction (a failed second write or audit row leaves nothing), the lock + compare-and-set between two
- * admins, the counts' query shapes and the restore.
+ * cannot: one transaction (a failed second write leaves nothing), a history entry that never stops the save, the lock
+ * + compare-and-set between two admins, the waits and retries, the counts' query shapes and the restore.
  *
  * Collected only by `jest.db.config.js`. Throwaway `qa-` tenants; `afterAll` deletes what the file made.
  */
@@ -79,6 +79,38 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
         });
     }
   };
+  /** A second session: runs `sql` in a transaction and holds it `ms`. The returned call ends it early. */
+  const holding = async (sql: string, values: unknown[], ms: number) => {
+    const client = await pool.connect();
+    let freed: Promise<void> | undefined;
+    const free = () =>
+      (freed ??= client
+        .query("ROLLBACK")
+        .then(() => undefined)
+        .finally(() => client.release()));
+    try {
+      await client.query("BEGIN");
+      await client.query(sql, values);
+    } catch (e) {
+      await free();
+      throw e;
+    }
+    const timer = setTimeout(() => void free(), ms);
+    return async () => {
+      clearTimeout(timer);
+      await free();
+    };
+  };
+  const brokenHistory = () =>
+    prisma.$extends({
+      query: {
+        auditLog: {
+          create() {
+            throw new Error("audit down");
+          },
+        },
+      },
+    });
   const order = (status: "PENDING" | "DELIVERED" = "PENDING") =>
     prisma.order.create({
       data: { tenantId: t, customerId, orderNumber: `ORD-PAIR-${RUN}-${++n}`, status },
@@ -145,30 +177,106 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
     expect(await audits()).toHaveLength(0);
   });
 
-  it("(b) the audit write failing rolls both rows back, as a coded error", async () => {
+  it("(b) the history entry failing keeps both rows and says so, on a set and on a clear", async () => {
     await seed("off", "off");
-    const broken = prisma.$extends({
+    const broken = brokenHistory();
+    await expect(service(broken).set(t, A, "on", "r", "admin-1")).resolves.toBe(false);
+    expect(await rows()).toEqual({ a: "on", b: "on" });
+    await expect(service(broken).clear(t, A, "r", "admin-1")).resolves.toBe(false);
+    expect(await rows()).toEqual({ a: null, b: null });
+  });
+
+  it("a reason the history cannot hold still saves both", async () => {
+    await seed("off", "off");
+    await expect(set("on", { reason: "x\ud800y" })).resolves.toBe(false);
+    expect(await rows()).toEqual({ a: "on", b: "on" });
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it("the only connection is taken as the transaction starts, for 2.6 s: it waits and saves", async () => {
+    const one = new Pool({ max: 1, connectionString: requireLocalDatabaseUrl() });
+    const db = new PrismaClient({ adapter: new PrismaPg(one) });
+    let timer: NodeJS.Timeout | undefined;
+    let held: (() => void) | undefined;
+    const busy = new Proxy(db, {
+      get(target, prop) {
+        if (prop === "$transaction") {
+          return async (...args: unknown[]) => {
+            const client = await one.connect();
+            held = () => {
+              held = undefined;
+              client.release();
+            };
+            timer = setTimeout(() => held?.(), 2600);
+            return (target.$transaction as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    try {
+      await service(busy).set(t, A, "on", "r", "admin-1");
+      expect(await rows()).toEqual({ a: "on", b: "on" });
+    } finally {
+      clearTimeout(timer);
+      held?.();
+      await db.$disconnect();
+      await one.end();
+    }
+  }, 20_000);
+
+  it("a lock wait that fails once after both writes is tried again: on/on, one entry", async () => {
+    await seed("off", "off");
+    let failures = 1;
+    const flaky = prisma.$extends({
       query: {
-        auditLog: {
-          create() {
-            throw new Error("audit down");
+        tenantFeatureConfig: {
+          async upsert({ args, query }) {
+            const done = await query(args);
+            if (args.where.tenantId_featureKey?.featureKey === A && failures-- > 0) {
+              throw Object.assign(new Error("lock timeout"), { code: "55P03" });
+            }
+            return done;
           },
         },
       },
     });
-    await expect(service(broken).set(t, A, "on", "r", "admin-1")).rejects.toMatchObject({
-      status: 500,
-      response: {
-        code: "INVOICE_SWITCH_NOT_RECORDED",
-        message: "This change couldn't be recorded, so nothing was saved. Try again.",
-      },
-    });
-    expect(await rows()).toEqual({ a: "off", b: "off" });
-    await expect(service(broken).clear(t, A, "r", "admin-1")).rejects.toMatchObject({
-      response: { code: "INVOICE_SWITCH_NOT_RECORDED" },
-    });
-    expect(await rows()).toEqual({ a: "off", b: "off" });
+    await service(flaky).set(t, A, "on", "r", "admin-1");
+    expect(await rows()).toEqual({ a: "on", b: "on" });
+    expect(await audits()).toHaveLength(1);
   });
+
+  it("a delivery-settings save holding its lock for 6 s does not hold up this one", async () => {
+    const end = await holding(
+      "SELECT pg_advisory_xact_lock(hashtext('fulfilment-settings'), hashtext($1))",
+      [t],
+      6000,
+    );
+    try {
+      const started = Date.now();
+      await set("on");
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(await rows()).toEqual({ a: "on", b: "on" });
+    } finally {
+      await end();
+    }
+  }, 20_000);
+
+  it("another transaction holding row A for 8 s: it waits and saves", async () => {
+    await seed("off", "off");
+    const end = await holding(
+      `SELECT 1 FROM "TenantFeatureConfig" WHERE "tenantId" = $1 AND "featureKey" = $2 FOR UPDATE`,
+      [t, A],
+      8000,
+    );
+    try {
+      await set("on");
+      expect(await rows()).toEqual({ a: "on", b: "on" });
+    } finally {
+      await end();
+    }
+  }, 30_000);
 
   it("(c) two admins at once, on against off and set against clear: the rows always agree", async () => {
     for (let i = 0; i < 15; i += 1) {
@@ -178,6 +286,11 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
       await Promise.all([set("on"), service().clear(t, A, "r", "admin-2")]);
       const two = await rows();
       expect(two.a).toBe(two.b);
+      // from half on: a save adds B while a clear removes both
+      await seed("on", null);
+      await Promise.all([set("on"), service().clear(t, A, "r", "admin-2")]);
+      const three = await rows();
+      expect(three.a).toBe(three.b);
     }
   });
 
@@ -275,7 +388,7 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
     ]);
   });
 
-  it("(j) a restore that holds the moves-stock row holds the other; with nothing open both restore", async () => {
+  it("(j) a restore that holds the first switch names both", async () => {
     const snapshots = new TenantConfigSnapshotService();
     await seed("on", "on");
     await prisma.$transaction((tx) => snapshots.snapshot(tx, t, HIGH, "DOWNGRADE"));
@@ -284,8 +397,11 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
     const open = await order();
 
     const held = await prisma.$transaction((tx) => snapshots.restoreLatest(tx, t, HIGH));
-    expect(held?.held).toHaveLength(1);
-    expect(held?.held[0]).toMatchObject({ kind: "invoice_switch", featureKey: A });
+    expect(held?.held).toHaveLength(2);
+    expect(held?.held).toMatchObject([
+      { kind: "invoice_switch", featureKey: A },
+      { kind: "invoice_switch", featureKey: B },
+    ]);
     expect(held?.report).toMatchObject({ restored: 0, skipped: 2 });
     expect(await rows()).toEqual({ a: "off", b: "off" });
 

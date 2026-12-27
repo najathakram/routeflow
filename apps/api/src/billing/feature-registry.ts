@@ -1448,7 +1448,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     area: "sales",
     label: "Invoice edits move stock",
     description:
-      "Staff change an invoice's lines, sent or not yet delivered, and the order and stock follow.",
+      "Editing an invoice's lines, sent or not yet delivered, changes the order and its stock to match.",
     gate: {
       via: "none",
       state: "none",

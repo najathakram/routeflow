@@ -840,6 +840,31 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
     expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
   });
 
+  it("W-3162: new and changed rows are written in one key order", async () => {
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const row = (id: string, key: string, mode: string) =>
+      cfgRow({ id, featureKey: key, mode, settings: null });
+    // A is missing (a new row), B is off and old (a changed row)
+    const t = fakeTx({ configs: [row("c-b", B, "off")] });
+    const id = await seedSnapshot(t, [row("c-a", A, "on"), row("c-b", B, "on")]);
+    const written: string[] = [];
+    const cfg = t.tx.tenantFeatureConfig as any;
+    const { upsert, updateMany } = cfg;
+    cfg.upsert = async (args: any) => {
+      written.push(args.create.featureKey);
+      return upsert(args);
+    };
+    cfg.updateMany = async (args: any) => {
+      written.push(t.state.configs.find((c) => c.id === args.where.id)!.featureKey);
+      return updateMany(args);
+    };
+
+    await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(written).toEqual([B, A]);
+  });
+
   it("W-3162: a held moves-stock row holds the before-delivery row too; with nothing open both restore", async () => {
     const A = "invoice_edit_moves_stock";
     const B = "invoice_edit_before_delivery";
@@ -852,8 +877,16 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
 
     const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
 
-    expect(res!.held).toHaveLength(1);
-    expect(res!.held[0]).toMatchObject({ kind: "invoice_switch", featureKey: A });
+    const entry = (featureKey: string) => ({
+      kind: "invoice_switch",
+      featureKey,
+      from: "off",
+      to: "on",
+      reason: "INVOICE_SWITCH_OPEN_WORK",
+      openOrders: 2,
+      repeatingInvoices: 0,
+    });
+    expect(res!.held).toEqual([entry(A), entry(B)]);
     expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
     expect(res!.report).toMatchObject({ restored: 0, skipped: 2 });
 
