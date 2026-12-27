@@ -1,0 +1,2864 @@
+"use client";
+
+import * as React from "react";
+import { useShellInsets } from "@/lib/use-shell-left";
+import { PriceReason } from "@/components/PriceReason";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { avgCostText } from "@/components/CostPerBox";
+import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
+import { Button, Card, useToast, cn } from "@routeflow/ui/web";
+import { usePageTitle } from "@/lib/page-title-context";
+import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
+import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
+import { useListboxNav } from "@/lib/use-listbox-nav";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useCreateInvoice,
+  useUpdateInvoice,
+  useInvoiceSettings,
+  useRevertInvoiceToDraft,
+  type CreateInvoiceItem,
+} from "@/lib/api/invoices";
+import { LINE_ROW_CLASS, MOBILE_FIELD_LABEL, lineRowGrid } from "./row-grid";
+import { createEmptyItem, lineTotal, toTotalsLine } from "./line-item";
+import { ChargeLineRow } from "./_components/ChargeLineRow";
+import { useQtySignNote } from "./qty-sign-note";
+import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
+import {
+  focusAddLineNextFrame,
+  focusPageHeadingNextFrame,
+  focusRowInputNextFrame,
+  focusSkipTargetNextFrame,
+  useFocusNewLine,
+} from "./use-focus-new-line";
+import { useCreateSale, type CreateSaleDto } from "@/lib/api/orders";
+import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
+import { useCustomerPrices, type Customer, type CustomerPrice } from "@/lib/api/customers";
+import { useProducts } from "@/lib/api/products";
+import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
+import { ladderProductOf } from "@/lib/order-line-unit";
+import { correctLayerLevelLines } from "./invoice-layer-correct";
+import { alignFailed, useDraftCustomerAlign } from "./invoice-draft-customer";
+import { usePricesV2Enabled } from "@/lib/api/units-v2";
+import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
+import { PriceLayerNotice } from "@/components/PriceLayerNotice";
+import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
+import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
+import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
+import { apiClient } from "@/lib/api-client";
+import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
+import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
+import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
+import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
+import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
+import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
+import { displayProductName } from "@/lib/product-display";
+import { goodsCount, goodsLines, ProductTotals } from "./goods-lines";
+import { sellableFlat } from "@/lib/product-search-groups";
+import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-level";
+import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { fmt } from "@/lib/formatting";
+import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  InvoiceBasisChooser,
+  useHandedOverOnly,
+  useInvoiceStartBasis,
+  type InvoiceBasis,
+} from "./_components/InvoiceBasisChooser";
+import { dateIfNotToday } from "@/lib/counter-order-date";
+import { CounterDateChip } from "../../orders/_components/CounterDateChip";
+import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
+import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
+import {
+  computeInvoiceLineTotal,
+  customerLinePrice,
+  customerTierFor,
+  normalizeBoxesPieces,
+  perUnitPrice,
+  pendingScanDecision,
+  pillLabel,
+  saleTotals,
+  taxRowLabel,
+  unitWords,
+  type SellLevel,
+} from "@routeflow/pricing";
+import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
+import { adjustmentWire } from "@/lib/sale-dto";
+import { saleLinesOf } from "@/lib/sale-lines";
+import { useAuth } from "@/lib/auth-context";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
+import { PRICE_RIGHTS_COPY, priceRightsRefusalCopy } from "@/lib/price-rights-copy";
+import { PendingUnitStatus } from "@/components/LineItemRow";
+import { useDefaultUnitResolver } from "@/lib/hooks/useDefaultUnitResolver";
+import { productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
+import {
+  UNITS_LOADING_SCAN_MESSAGE,
+  isPendingDefaultUnit,
+  isShapedLine,
+  isStaffRole,
+  pendingCount,
+} from "@/lib/default-unit-line";
+import { scanCodeIsShared } from "../../orders/_components/scan/useScanCodeHandler";
+import {
+  chooseUnit,
+  fromUnitLine,
+  matchesPackLine,
+  mergeIntoPackLine,
+  mergeResolvedInvoiceLines,
+  hasPackSnapshot,
+  toUnitLine,
+  unitPayload,
+  unitProductIds,
+  unitRefusalCopy,
+  unitViews,
+  updateViews,
+  withTypedPrice,
+} from "./invoice-line-unit-adapter";
+import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
+import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
+import { LevelCount } from "./_components/LevelCount";
+import { CustomerSearch } from "./_components/CustomerSearch";
+import { useRevealNearest } from "@/lib/hooks/useRevealNearest";
+import { LineUnitControl } from "./_components/LineUnitControl";
+import { ExistingOrderInvoiceFlow } from "./_components/ExistingOrderInvoiceFlow";
+import { NewSaleBarMore, newSaleBarActions } from "./_components/NewSaleBarMore";
+import { ProductSearchInput } from "./_components/ProductSearchInput";
+import {
+  InvoiceLineAids,
+  InvoiceLineCost,
+  StruckRegularPrice,
+  useInvoiceLineSummary,
+} from "../_components/InvoiceLineAids";
+import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
+import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { getTenantCookie } from "@/lib/tenant-cookie";
+import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
+import { useInvoiceFirstRead, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { SALE_DRAFT_HINT_ID, SaleBarActions, saleDraftBlocked } from "./_components/SaleBarActions";
+import { DeliveryQuestion } from "./_components/DeliveryQuestion";
+import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
+import { catalogPricing } from "./invoice-catalog-price";
+import { useInvoiceDraft } from "./use-invoice-draft";
+import { useInvoiceCreateAnswer } from "./invoice-create-answer";
+import { useDefaultDeposit } from "./use-default-deposit";
+import { DepositSchedule } from "./_components/DepositSchedule";
+import { useSellAgain } from "./use-sell-again";
+import { useFamilyPrice } from "./use-family-price";
+import { checkDraftReferences } from "./invoice-draft-restore";
+import { useClearableText } from "@/lib/use-clearable-text";
+import { useScanInNumberField } from "./zz-r4784-cure-hook";
+import { productByBarcode } from "@/lib/barcode-resolve";
+import {
+  DRAFT_CANCELLED_COPY,
+  InvoiceDraftBanner,
+  draftNoticeCopy,
+  draftSummary,
+} from "./InvoiceDraftBanner";
+import {
+  SALE_BLOCKED_COPY,
+  isCharge,
+  saleLineIssue,
+  saleLineMessage,
+  soldLinesOf,
+  useSaleSubmit,
+  type LineItemState,
+} from "./_components/use-sale-submit";
+
+// ─── Line item row ────────────────────────────────────────────────────────────
+
+const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
+const STALE_AFTER_LOST_COPY =
+  "This save didn't go through. An earlier one may have. Open the invoice to check.";
+
+/**
+ * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
+ * (the DTO has no minimum), and a truthy check alone (`upb ? … : undefined`) seeds a line
+ * with boxes:1/pieces:0/unitsPerBox:1 for it — on the server, `manual-invoice-lines.ts`
+ * re-derives quantity from those boxes/pieces via `normalizeBoxesPieces` and, because
+ * `pricing.ts`'s own `hasBoxPackaging` is also `upb > 1`, stores the line at qty 0 / $0.
+ * The edit form's hydrate already guards with `> 1` (see its onChange callback); this
+ * mirrors that so the new-invoice form never sends boxes/pieces for a degenerate upb.
+ */
+function boxedUnitsPerBox(value: unknown): number | undefined {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 1 ? n : undefined;
+}
+
+/** W-2585: said when product lines cannot stay on a fee or correction. */
+const PRODUCTS_ON_FEE_COPY =
+  "Products go on an invoice, so we moved your lines to New invoice. Line discounts, deposit changes and tax choices didn't carry over. Check the total.";
+const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function NewInvoicePage() {
+  const w = unitWords();
+  const router = useRouter();
+  const { setTitle } = usePageTitle();
+  const toaster = useToast();
+  const { toast } = toaster;
+  const updateInvoice = useUpdateInvoice({ muted: useMutedWhileOpen(outcomeUnknown) }); // W-2977: this page words it
+  const createSale = useCreateSale();
+  const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
+  const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
+  const saleKey = useSaleAttemptKey(); // row 485: one Idempotency-Key per sale attempt
+  // Row 485: set while the outcome of a sale is UNKNOWN; the cart is locked behind it.
+  const [saleUnknown, setSaleUnknown] = React.useState<UnknownSale | null>(null);
+  const saleLocked = saleUnknown !== null;
+  const lastSaleRef = React.useRef<{
+    saleDto: CreateSaleDto & { paymentTermsLabel?: string };
+    saleLines: LineItemState[];
+    send: boolean;
+  } | null>(null);
+
+  // Which kind of invoice the operator is creating, chosen on the basis screen.
+  const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
+  const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
+  const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
+  const answer = useInvoiceCreateAnswer(toaster);
+  const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
+  useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
+  const [moreMenuH, setMoreMenuH] = React.useState(0);
+  const moreMenuRef = React.useCallback(
+    (el: HTMLElement | null) => setMoreMenuH(el?.offsetHeight ?? 0),
+    [],
+  );
+  useToastInset(barOn ? actionBarH + moreMenuH : 0); // W-2762: no message over the bar or its open menu
+  const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
+  // Unknown (loading or a failed read) is never "on". While it loads, the sale buttons are held (W-2627).
+  const { invoiceFirst, loading: settingsLoading } = useInvoiceFirstRead();
+  const ledOn = useInvoiceLedSwitch() === true;
+  const handedOverOnly = useHandedOverOnly();
+  // New-sale only: are the goods going out today? Yes = van/cash sale (order
+  // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
+  const [deliveredNow, setDeliveredNow] = React.useState(true);
+  // Delivery-date picker (replaces the old delivered-today binary): past/today ⇒
+  // delivered semantics (deliveredAt = that date, backdated when before today);
+  // future ⇒ scheduled deliver-later with that requested date. Defaults to today,
+  // same as the "Yes, delivered today" starting state.
+  // Row 750 (SA-964 §6): "today" for this picker is the TENANT's day (the server judges it there). The hook's contract
+  // forbids the browser's day as a stand-in: until the zone resolves the date stays EMPTY (nothing shown, nothing sent),
+  // and the effect below seeds it once if nobody has picked a date yet.
+  const saleToday = useTenantToday();
+  const [deliveredOn, setDeliveredOn] = React.useState("");
+  const deliveredOnPicked = React.useRef(false);
+  React.useEffect(() => {
+    if (saleToday && !deliveredOnPicked.current) setDeliveredOn(saleToday);
+  }, [saleToday]);
+
+  // Track the draft id we've previewed so subsequent "Preview" clicks update
+  // the same draft instead of creating a new one each time.
+  const [currentDraftId, setCurrentDraftId] = React.useState<string | null>(null);
+  // H4: the composer's own draft token: the updatedAt of the last create / update / read of THAT draft, sent as
+  // expectedUpdatedAt on the next PATCH (a 409 INVOICE_STALE then means someone else changed it).
+  const draftToken = React.useRef<string | undefined>(undefined);
+  /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
+  const lostSave = React.useRef(false);
+  /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
+  async function upsertDraft(dto: unknown): Promise<string> {
+    const liveId = await alignDraft(dto, currentDraftId);
+    if (liveId) {
+      let saved: any;
+      try {
+        saved = await updateInvoice.mutateAsync(
+          rw.attach({
+            id: liveId,
+            ...(dto as object),
+            expectedUpdatedAt: draftToken.current,
+          }) as any, // row 510: the ack, after a restriction warning
+        );
+      } catch (e) {
+        lostSave.current ||= outcomeUnknown(e);
+        throw e;
+      }
+      lostSave.current = false;
+      draftToken.current = saved?.updatedAt;
+      return liveId;
+    }
+    const created: any = await answer.create(
+      createInvoice.mutateAsync(
+        rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
+      ),
+    );
+    draftToken.current = created?.updatedAt;
+    draftCustomer.current = (dto as { customerId?: string }).customerId;
+    setCurrentDraftId(created.id);
+    draft.clear(); // the invoice now exists as a server draft (ROW 447)
+    return created.id;
+  }
+  /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
+  const staleCopy = (err: unknown) => {
+    const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
+    if (!lostSave.current) return copy;
+    if (copy) return STALE_AFTER_LOST_COPY;
+    // A preview or download saves first, so its lost answer lands here too.
+    return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
+  };
+  /** After a lost answer, says so with the way to check; false when there is nothing of that kind to say. */
+  const sayLost = (err: unknown, id: string) => {
+    const title = lostSave.current ? staleCopy(err) : undefined;
+    if (!title) return false;
+    // A new tab: this page has no leave question, and what was typed stays here.
+    const open = () => window.open(`/invoices/${id}`, "_blank", "noopener");
+    toast({
+      title,
+      variant: "warning",
+      duration: LONG_TOAST_MS,
+      action: { label: "Open invoice", onClick: open },
+    });
+    return true;
+  };
+  /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
+  async function refreshDraftToken(id: string) {
+    const fresh = await apiClient.get<{ updatedAt?: string }>(`/invoices/${id}`);
+    draftToken.current = fresh.data?.updatedAt;
+  }
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const previewBlobRef = React.useRef<Blob | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    const named = { newSale: "New invoice", standalone: "Fee or correction" } as const;
+    setTitle(basis === "newSale" || basis === "standalone" ? named[basis] : "New invoice");
+  }, [setTitle, basis]);
+
+  const [customer, setCustomer] = React.useState<Customer | null>(null);
+  const { alignDraft, draftCustomer } = useDraftCustomerAlign({
+    pickedId: customer?.id,
+    token: draftToken,
+    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
+    fresh: (dto) => answer.create(createInvoice.mutateAsync(rw.attach(dto as object) as any)),
+    setDraftId: (id) => {
+      lostSave.current = false; // another draft: nothing of it was lost
+      setCurrentDraftId(id);
+    },
+  }); // F5: the draft follows the customer picked last
+  const [reference, setReference] = React.useState("");
+  const [subject, setSubject] = React.useState("");
+  const [terms, setTerms] = React.useState("");
+  // Row 750 (class fold): the issue and due dates are the TENANT's days. Both start empty and are seeded when the zone
+  // resolves (the browser's day is never a stand-in); the due date follows the term, else the tenant default, else 30.
+  const [issueDate, setIssueDate] = React.useState("");
+  React.useEffect(() => {
+    if (saleToday) setIssueDate((cur) => cur || saleToday);
+  }, [saleToday]);
+  // Provisional only — the seeding effects below replace it with the tenant's configured default term as soon as
+  // /settings/invoice resolves, and submit refuses to post a due date that no term ever backed.
+  const [dueDate, setDueDate] = React.useState("");
+  // Set when the operator types straight into the Due Date field: their exact
+  // date then wins over the tenant-default seed and over an issue-date change.
+  const dueDateEditedRef = React.useRef(false);
+  const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
+  const licenseGuard = useInvoiceLicenseGuard(customer, (ids) =>
+    setItems((p) => removeBlockedLines(p, ids, categoryOfPicked, createEmptyItem)),
+  );
+  // Live cost/margin — the negotiation floor (pos-cost-roles-spec §1).
+  const { data: marginConfig } = useMarginConfig();
+  const [floorAcked, setFloorAcked] = React.useState<Set<string>>(new Set());
+  // Scroll the just-scanned invoice line into view so rapid scanning stays visible.
+  const rowRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
+  const [scrollToKey, setScrollToKey] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!scrollToKey) return;
+    rowRefs.current.get(scrollToKey)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    setScrollToKey(null);
+  }, [scrollToKey, items]);
+  const focusNewLine = useFocusNewLine(rowRefs, items);
+  const qtyNote = useQtySignNote();
+  const [notes, setNotes, notesWire] = useClearableText(); // B1579
+  const [termsText, setTermsText, termsWire] = useClearableText();
+  const [adjustment, setAdjustment] = React.useState(0);
+  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [showAvgCost, setShowAvgCost] = React.useState(false);
+
+  // Create-product modal state
+  const [createProductOpen, setCreateProductOpen] = React.useState(false);
+  const [createProductInitialName, setCreateProductInitialName] = React.useState("");
+  const [createProductInitialSku, setCreateProductInitialSku] = React.useState("");
+  const [createProductTargetIdx, setCreateProductTargetIdx] = React.useState<number | null>(null);
+
+  const { data: settings } = useQuery<{
+    taxRate?: number;
+    invoiceNotes?: string;
+    invoiceTerms?: string;
+  }>({
+    queryKey: ["settings"],
+    queryFn: () => apiClient.get("/settings").then((r) => r.data),
+    staleTime: 60_000,
+  });
+  const taxRate = (settings?.taxRate ?? 0) / 100;
+
+  // Prefill customer-facing Notes & Terms from the tenant's Invoicing
+  // settings the first time they arrive. Don't overwrite any edits the
+  // operator has already made — only fill when the field is still empty.
+  const didPrefillRef = React.useRef(false);
+  React.useEffect(() => {
+    if (didPrefillRef.current) return;
+    if (!settings) return;
+    didPrefillRef.current = true;
+    if (settings.invoiceNotes && !notes) setNotes(settings.invoiceNotes);
+    if (settings.invoiceTerms && !termsText) setTermsText(settings.invoiceTerms);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings]);
+
+  // Seed the Payment Terms dropdown — and the due date it drives — from the
+  // tenant's configured default (Settings → Invoicing, the same value the
+  // server's resolveDefaultTerms() applies). The composer posts its due date,
+  // so leaving this at the page's hardcoded +30 silently overrode a tenant
+  // configured for Net 15 / Due on Receipt on every sale. Seeds once, and
+  // never over a choice the operator already made.
+  const { data: invoiceSettings } = useInvoiceSettings();
+  // Once the issue date is known (the zone resolved) and nothing has set a due date, derive it from the term in effect.
+  React.useEffect(() => {
+    if (!issueDate || dueDate || dueDateEditedRef.current) return;
+    const days = getDaysForTerms(terms || (invoiceSettings?.defaultTerms ?? "")) ?? 30;
+    setDueDate(addDaysIso(issueDate, days));
+  }, [issueDate, dueDate, terms, invoiceSettings]);
+  const didSeedTermsRef = React.useRef(false);
+  // Tracks WHO last auto-seeded `terms`, so a later, more specific seed can
+  // still replace an earlier auto-seed (customer default beats tenant default,
+  // whichever fires first) without ever overriding the operator's own pick.
+  const termsSourceRef = React.useRef<"tenant" | "customer" | "manual" | null>(null);
+  React.useEffect(() => {
+    const configured = invoiceSettings?.defaultTerms;
+    if (didSeedTermsRef.current || !configured) return;
+    didSeedTermsRef.current = true;
+    if (termsSourceRef.current || dueDateEditedRef.current) return;
+    const days = getDaysForTerms(configured);
+    if (days === null) return; // a term this page can't price — leave it to the server
+    termsSourceRef.current = "tenant";
+    setTerms(configured);
+    if (issueDate) setDueDate(addDaysIso(issueDate, days));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceSettings]);
+
+  // Seed Payment Terms from the selected customer's defaultPaymentTerms
+  // ("this customer is always Net 60") — beats the tenant default above even
+  // if that one already fired, but never overrides a term the operator
+  // explicitly picked or a hand-typed due date. Once per customer selection,
+  // so switching customers before choosing a term re-prefills for the new one.
+  const seededCustomerIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!customer || seededCustomerIdRef.current === customer.id) return;
+    seededCustomerIdRef.current = customer.id;
+    const customerDefault = customer.defaultPaymentTerms;
+    if (!customerDefault) return;
+    if (termsSourceRef.current === "manual" || dueDateEditedRef.current) return;
+    const days = getDaysForTerms(customerDefault);
+    if (days === null) return;
+    termsSourceRef.current = "customer";
+    setTerms(customerDefault);
+    if (issueDate) setDueDate(addDaysIso(issueDate, days));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customer]);
+
+  // Deposit schedule (Tier 1) with the C-3 default prefill: use-default-deposit.ts.
+  const {
+    depositOpen,
+    depositPercent,
+    depositDueDate,
+    setDepositOpen,
+    setDepositPercent,
+    setDepositDueDate,
+    removeDeposit,
+    restoreDeposit,
+    depositPayload,
+  } = useDefaultDeposit(customer, invoiceSettings?.depositDefaultPercent, issueDate);
+
+  const customerPricesQuery = useCustomerPrices(customer?.id);
+  const { data: customerPricesData } = customerPricesQuery;
+  // Per-product PRICE resolved from the CustomerPrice TIER override through
+  // the product's tier ladder. The old code read a nonexistent `specialPrice`
+  // column — `parseFloat("undefined")` — so EVERY product with a CustomerPrice
+  // row landed on the invoice with unitPrice NaN.
+  const priceMap = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const cp of (customerPricesData ?? []) as CustomerPrice[]) {
+      if (!cp.product) continue;
+      // An msrp-only override row has pricingTier null — price at the customer's default tier.
+      // No layer row: customerLinePrice returns master's getTierPrice number exactly.
+      const price = customerLinePrice({
+        product: cp.product as unknown as Record<string, unknown>,
+        tier: customerTierFor(cp.pricingTier, customer?.pricingTier),
+      }).price;
+      if (Number.isFinite(price)) map[cp.productId] = price;
+    }
+    return map;
+  }, [customerPricesData, customer]);
+  // #2696(c): the tier the server prices each product at (CustomerPrice row, else the default).
+  const tierFor = (productId: string): number => {
+    const cp = ((customerPricesData ?? []) as CustomerPrice[]).find(
+      (c) => c.productId === productId,
+    );
+    return customerTierFor(cp?.pricingTier, customer?.pricingTier);
+  };
+  // S19b (SA-811a/813): flag-on, billing's own resolved customer layer. Flag off = no request and master's numbers.
+  const pricesV2 = usePricesV2Enabled();
+  const priceLayer = useCustomerPriceLayer(customer?.id);
+  /** The customer-layer line for a product's PACK (R2/R3), or undefined when there is no layer row (master's chain). */
+  const layerLineFor = (product: any) => {
+    if (!product?.id) return undefined;
+    const l = priceLayer.layerOf(product.id);
+    if (!l) return undefined;
+    const r = customerLinePrice({ product, tier: tierFor(product.id), layer: l, unitLabel: null });
+    return r.layered ? r : undefined;
+  };
+  // W-745 (SA-868/884): the one shared gate. The customer is the picked row (its tier is read); a customer-price read that
+  // failed with no data blocks every pick (it would drop the per-product overrides); a PLAN_GATE 403 is an empty read.
+  // Save/Send: pending, an unconfirmed layer price, or a failed read while a picked line's price is not typed.
+  const pricingGate = customerPricingGate({
+    customerQuery: customer ? { data: customer } : {},
+    customerPricesQuery: customer ? customerPricesQuery : {},
+    priceLayer,
+    productIds: items.map((i) => i.productId),
+    openSuggestions: items.some((i) => !!i.productId && !i.priceEdited),
+  });
+  const priceBlocked = pricingGate.blockSave;
+  const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
+  const saleQtyBlocked = !!firstBadLine;
+  // R-345 F6: a custom days box showing an error holds every save (mobile parity).
+  const [termsInvalid, setTermsInvalid] = React.useState(false);
+  const saveBlocked = priceBlocked || termsInvalid;
+  // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
+  const pickedProducts = React.useRef(new Map<string, any>());
+  const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
+  const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
+  // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
+  // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
+  React.useEffect(() => {
+    if (!customer || pricingGate.blockPick) return;
+    setItems((prev) => {
+      let changed = false;
+      const next = prev.map((it) => {
+        const product = it.productId ? pickedProducts.current.get(it.productId) : undefined;
+        if (!product || it.priceEdited || it.unitLabel) return it;
+        if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
+        const fresh = catalogPricing(product, {
+          customerTier: customerTierFor(undefined, customer.pricingTier),
+          customerPrice: priceMap[product.id],
+          lineTier: tierFor(product.id),
+          layerLine: layerLineFor(product),
+        });
+        if (fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
+        changed = true;
+        const special = fresh.effectivePrice !== fresh.listPrice;
+        return {
+          ...it,
+          unitPrice: fresh.effectivePrice,
+          regularPrice: special ? fresh.listPrice : undefined,
+          isSpecialPrice: special,
+          pricing: fresh.pricing,
+          listPrice: fresh.listPrice,
+          priceType: fresh.priceType,
+          tierPrices: fresh.tierPrices,
+          overrideReason: undefined,
+          startedFrom: undefined, // a start never follows a customer switch, nor re-starts
+        };
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
+  }, [customer?.id, pricingGate.blockPick]);
+
+  // ── Selling units (VU-4a, B1218) ────────────────────────────────────────────
+  // Staff only, and only under flag.units_v1: everyone else keeps today's row byte for byte.
+  const queryClient = useQueryClient();
+  const { user: authUser } = useAuth();
+  // SA-1034 rule 10: the server's answer decides whether a custom (typed-price) line may be added.
+  const priceEditAllowed = usePriceEditAllowed();
+  const staff = isStaffRole(authUser?.role);
+  const unitsOn = useUnitsEnabled({ enabled: staff }) && staff;
+  const unitLines = React.useMemo(() => unitViews(items), [items]);
+  const {
+    resolveBeforeSubmit,
+    retry: retryUnits,
+    retrying,
+    statusFor,
+  } = useDefaultUnitResolver(
+    unitLines,
+    (fn) => setItems((prev) => updateViews(prev, fn, tierFor)),
+    tierFor,
+    staff,
+    () => undefined, // SA-1068 M25: a manual invoice carries its price as typed
+  );
+  const resolvingRef = React.useRef(false);
+  // S19b MUST-1: a level pick is priced from the customer layer when its row is there (else the ladder, as master).
+  const layerLevelLine = (it: LineItemState, unitLabel: string, tierPrice?: number) => {
+    if (!it.productId) return undefined;
+    // A unit line with no pack snapshot (an old or corrupt draft) cannot be matched to a layer row safely: its own
+    // unit would read as the pack.
+    if (!hasPackSnapshot(it)) return undefined;
+    const rows = priceLayer.layerOf(it.productId);
+    if (!rows) return undefined;
+    const r = customerLinePrice({
+      product: ladderProductOf({
+        ...it,
+        unit: it.unit ?? "each",
+        listPrice: it.listPrice ?? it.unitPrice,
+      }) as unknown as Record<string, unknown>,
+      tier: tierFor(it.productId),
+      layer: rows,
+      unitLabel,
+      tierPrice,
+    });
+    return r.layered ? r : undefined;
+  };
+  const setLineUnit = (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) =>
+    setItems((prev) => {
+      let opt = option;
+      const target = prev.find((i) => i.key === key);
+      if (option.kind === "level" && target) {
+        const r = layerLevelLine(target, option.value, option.price);
+        if (r) opt = { ...option, price: r.price, listPrice: r.listPrice ?? option.listPrice };
+      }
+      return chooseUnit(prev, key, opt, refresh, tierFor);
+    });
+  // Any other path that lands a unit line on the ladder price (the default-unit resolver, a restore, the layer arriving
+  // after the pick) is corrected here, idempotently: a typed price stands.
+  React.useEffect(() => {
+    if (!priceLayer.enabled || !priceLayer.ready) return;
+    setItems((prev) =>
+      correctLayerLevelLines(prev, (it) => layerLevelLine(it, it.unitLabel ?? "")),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- layerLevelLine reads the current layer; items is the trigger
+  }, [items, priceLayer.ready, priceLayer.enabled]);
+  const priceSummary = useInvoiceLineSummary(customer?.id, items);
+  const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
+  /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
+  const pendingUnitOf = (it: LineItemState) => {
+    const status = statusFor(toUnitLine(it));
+    return status
+      ? {
+          status,
+          taps: pendingCount(toUnitLine(it)),
+          onRetry: () => void retryUnits(),
+          retrying,
+        }
+      : undefined;
+  };
+  /**
+   * Every submit path (Save, Save draft, Preview, Download, Create sale) resolves a line still waiting for its
+   * default unit FIRST. Nothing pending = the synchronous path, unchanged. Blocked = nothing is sent.
+   */
+  function withResolvedItems(run: (lines: LineItemState[]) => unknown) {
+    if (!items.some((i) => isPendingDefaultUnit(toUnitLine(i)))) return void run(items);
+    if (resolvingRef.current) return;
+    resolvingRef.current = true;
+    const before = items;
+    void resolveBeforeSubmit(unitViews(before))
+      .then(({ lines, blocked, folds }) => {
+        if (blocked.length) {
+          toast({
+            title: "Couldn't load the selling units. Check your connection and try again.",
+            variant: "error",
+          });
+          return;
+        }
+        const byKey = new Map(before.map((i) => [i.key, i]));
+        setItems((cur) => mergeResolvedInvoiceLines(cur, before, lines, folds, tierFor));
+        // The resolver priced the default unit from the ladder: put the customer layer's price on it before it is sent.
+        const resolved = lines.map((v) => fromUnitLine(byKey.get(v.tempId)!, v, tierFor));
+        return run(
+          correctLayerLevelLines(resolved, (it) => layerLevelLine(it, it.unitLabel ?? "")),
+        );
+      })
+      .finally(() => {
+        resolvingRef.current = false;
+      });
+  }
+  /**
+   * A refused unit (UNIT_NOT_OFFERED): the coded copy, and the stale ladder cache is dropped. A
+   * formula-led text refusal (e.g. an override reason starting with "-") gets its fixed copy first.
+   */
+  function unitRefusal(err: unknown, lines: LineItemState[]): string | null {
+    const textCopy = safeTextErrorCopy(err);
+    if (textCopy) return textCopy;
+    const copy = unitRefusalCopy(err);
+    if (copy)
+      for (const id of unitProductIds(lines))
+        void queryClient.invalidateQueries({ queryKey: productUnitsKey(id) });
+    return copy;
+  }
+
+  // ── Unsaved-draft persistence (ROW 447) ─────────────────────────────────────
+  // Inputs only (never a total): the footer totals below are recomputed from the lines on every render, including
+  // right after a restore. Offered, never applied silently; this page has no URL prefill to collide with.
+  const draftKey = invoiceDraftKey(authUser?.tenantSlug ?? getTenantCookie(), authUser?.id);
+  const depositCleared = depositPayload().depositPercent === null;
+  const notesCleared = notesWire() === "";
+  const termsCleared = termsWire() === "";
+  const draftForm = React.useMemo(
+    () =>
+      basis === "newSale" || basis === "standalone"
+        ? {
+            basis,
+            customer: customer && {
+              id: customer.id,
+              businessName: customer.businessName,
+              pricingTier: customer.pricingTier,
+              defaultPaymentTerms: customer.defaultPaymentTerms,
+            },
+            reference,
+            subject,
+            terms,
+            issueDate,
+            dueDate,
+            dueDateEdited: dueDateEditedRef.current,
+            termsText,
+            notes,
+            deliveredNow,
+            deliveredOn,
+            depositOpen,
+            depositPercent,
+            depositDueDate,
+            depositCleared,
+            notesCleared,
+            termsCleared,
+            adjustment,
+            lines: items,
+          }
+        : null,
+    [
+      basis,
+      customer,
+      reference,
+      subject,
+      terms,
+      issueDate,
+      dueDate,
+      termsText,
+      notes,
+      deliveredNow,
+      deliveredOn,
+      depositOpen,
+      depositPercent,
+      depositDueDate,
+      depositCleared,
+      notesCleared,
+      termsCleared,
+      adjustment,
+      items,
+    ],
+  );
+  const draft = useInvoiceDraft(draftKey, draftForm);
+  const createInvoice = useCreateInvoice(draft.submitKey);
+  const [draftBusy, setDraftBusy] = React.useState(false);
+  const [draftNotice, setDraftNotice] = React.useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = React.useState(false);
+  // A ref, not state: two quick clicks must not both start a restore before a re-render shows the busy flag.
+  const draftBusyRef = React.useRef(false);
+  const draftFormRef = React.useRef(draftForm);
+  draftFormRef.current = draftForm;
+  async function restoreDraft() {
+    if (!draft.offer || draftBusyRef.current) return;
+    draftBusyRef.current = true;
+    setDraftBusy(true);
+    const formAtStart = draftFormRef.current;
+    try {
+      const r = await checkDraftReferences(draft.offer.snapshot, (u) => apiClient.get(u), {
+        pricesV2,
+      });
+      // The form stays usable while the checks run. If it changed meanwhile, applying would overwrite what was typed.
+      if (draftFormRef.current !== formAtStart) {
+        setDraftNotice(DRAFT_CANCELLED_COPY);
+        return;
+      }
+      setDraftNotice(null);
+      const s = r.snapshot;
+      // The seeding effects above must not overwrite what the user had chosen.
+      didPrefillRef.current = true;
+      didSeedTermsRef.current = true;
+      seededCustomerIdRef.current = s.customer?.id ?? null;
+      // Terms that are just the customer's (or tenant's) default stay re-seedable; only a different pick is manual.
+      if (s.terms) {
+        termsSourceRef.current =
+          s.terms === s.customer?.defaultPaymentTerms
+            ? "customer"
+            : s.terms === invoiceSettings?.defaultTerms
+              ? "tenant"
+              : "manual";
+      }
+      dueDateEditedRef.current = s.dueDateEdited;
+      setBasis(s.basis);
+      setCustomer((s.customer as Customer | null) ?? null);
+      setReference(s.reference);
+      setSubject(s.subject);
+      setTerms(s.terms);
+      const restoredIssue = s.issueDate || saleToday || "";
+      setIssueDate(restoredIssue);
+      setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
+      setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
+      setNotes(s.notes, !!s.submitKey && s.notesCleared);
+      setDeliveredNow(s.deliveredNow);
+      if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
+      setDeliveredOn(s.deliveredOn || saleToday || "");
+      restoreDeposit(s, s.customer?.id);
+      setAdjustment(s.adjustment);
+      seenProducts.current = r.products;
+      const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
+      setItems(lines.length ? lines : [createEmptyItem()]);
+      setErrors({});
+      setDraftNotice(
+        draftNoticeCopy(
+          r.droppedLines,
+          r.customerCleared,
+          r.pricesUpdated,
+          r.unitsDropped,
+          r.pricesUnchecked,
+        ),
+      );
+      setDraftRestored(true);
+      draft.resolveOffer();
+    } finally {
+      draftBusyRef.current = false;
+      setDraftBusy(false);
+    }
+  }
+  const draftBanner = (
+    <InvoiceDraftBanner
+      summary={draft.offer ? draftSummary(draft.offer.snapshot, draft.offer.savedAt) : null}
+      notice={draftNotice}
+      restored={draftRestored}
+      warning={!!draft.offer && !isPristineForm(draftForm)}
+      busy={draftBusy}
+      onRestore={() => void restoreDraft()}
+      onDiscard={() => {
+        setDraftNotice(null);
+        draft.discard();
+      }}
+      onDismissNotice={() => {
+        setDraftNotice(null);
+        setDraftRestored(false);
+        focusPageHeadingNextFrame(); // W-1870: the Dismiss button is leaving
+      }}
+    />
+  );
+
+  // ── Auto-update due date when terms change ────────────────────────────────
+
+  function handleTermsChange(t: string) {
+    // Picking a REAL term re-derives the due date, superseding any hand-typed
+    // one. Reverting to the "Select terms…" placeholder (value "") must keep
+    // the screen honest about what will be SAVED: a hand-typed date (edited
+    // ref) stays and keeps being posted; otherwise the display re-syncs to the
+    // tenant default the server will apply (`?? 30` mirrors the server's
+    // TERM_DAYS fallback), instead of showing a stale date from the previous
+    // pick that would silently not be saved.
+    // Any deliberate dropdown pick — including reverting to the placeholder —
+    // is the operator's own choice: it must never be overwritten by a later
+    // tenant/customer auto-seed.
+    termsSourceRef.current = "manual";
+    setTerms(t);
+    const days = getDaysForTerms(t);
+    if (days !== null) {
+      dueDateEditedRef.current = false;
+      if (issueDate) setDueDate(addDaysIso(issueDate, days));
+    } else if (!dueDateEditedRef.current && issueDate) {
+      const defaultDays = getDaysForTerms(invoiceSettings?.defaultTerms ?? "") ?? 30;
+      setDueDate(addDaysIso(issueDate, defaultDays));
+    }
+  }
+
+  function handleIssueDateChange(d: string) {
+    setIssueDate(d);
+    // Keep the due date anchored to the ISSUE date — a backdated sale runs its
+    // payment term from the sale date, not from today. A hand-typed due date is
+    // the operator's explicit choice, so it survives an issue-date change; when
+    // the dropdown is untouched, fall back to the tenant's configured default so
+    // a backdate still moves the due date (it used to keep the mount-time today+30).
+    if (dueDateEditedRef.current) return;
+    const days = getDaysForTerms(terms || (invoiceSettings?.defaultTerms ?? ""));
+    if (days !== null && d) setDueDate(addDaysIso(d, days));
+  }
+
+  const { saleBodyOf, handleSubmitSale, postSale } = useSaleSubmit({
+    items,
+    customer,
+    saleLocked,
+    priceBlocked,
+    issueDate,
+    dueDate,
+    dueDateEditedRef,
+    saleToday,
+    terms,
+    termsWire,
+    notesWire,
+    adjustment,
+    reference,
+    subject,
+    deliveredNow,
+    deliveredOn,
+    setErrors,
+    setSaleUnknown,
+    lastSaleRef,
+    saleKey,
+    createSale,
+    rw,
+    draft,
+    revertToDraft,
+    toast,
+    router,
+    unitRefusal,
+  });
+
+  // ── Calculations ────────────────────────────────────────────────────────────
+
+  // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
+  // (the same mapping the submit handlers send). All footer money is rounded once, in pricing.
+  // W-1755: a New sale is an order, so its footer prices the body it will POST (`buildSaleDto`), by the server's own
+  // formula (`saleTotals`): no line discount or per-line tax, every line taxed unless the customer is exempt.
+  const saleBasis = basis === "newSale";
+  const shownLineTotal = (it: LineItemState) =>
+    computeInvoiceLineTotal(toTotalsLine(saleBasis ? { ...it, discount: 0 } : it));
+  const saleBody = saleBasis ? saleBodyOf(items, false) : null;
+  // The invoice basis previews the rounded values its POST sends; `adjustmentWire` owns the sign rule.
+  const footerWire = adjustmentWire(adjustment);
+  const { subtotal, tax, total } = saleBody
+    ? saleTotals(
+        // W-858: the one cart-line mapping; no categories, so no levy preview (regulated category tax is out of scope).
+        saleLinesOf(
+          soldLinesOf(items).map((it) => ({
+            unitPrice: Number(it.unitPrice),
+            qty: Number(it.qty),
+            boxes: it.boxes ?? null,
+            pieces: it.pieces ?? null,
+            unitsPerBox: it.unitsPerBox ?? null,
+          })),
+        ),
+        {
+          taxRate,
+          isTaxExempt: customer?.isTaxExempt === true,
+          discount: saleBody.discountAmount,
+          shipping: saleBody.shippingFee,
+          discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new order is stamped 'now'
+        },
+      )
+    : invoiceFooterTotals(items.map(toTotalsLine), {
+        discount: footerWire.discountAmount ?? 0,
+        shipping: footerWire.shippingFee ?? 0,
+        taxRate,
+        isTaxExempt: customer?.isTaxExempt === true,
+        discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
+      });
+  // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
+  const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
+  const totalQty = goodsCount(goods);
+  // drops half-typed search text, so a second Enter adds nothing; no scroll: the Undo stays in view
+  const toScan = (now?: boolean) => {
+    setScanQuery("");
+    if (now) scanInputRef.current?.focus({ preventScroll: true });
+    else scheduleScannerRefocus(scanInputRef, 30, { preventScroll: true });
+  };
+  const famPrices = { layerLineFor, layerLevelLine, priceLayer, pricingGate, toScan };
+  const fam = useFamilyPrice({ goods, setItems, customer, customerPricesData, ...famPrices });
+  const unsettled = goods.some((g) => isPendingDefaultUnit(toUnitLine(g))); // counts 1 box, not the taps
+
+  // ── Item helpers ────────────────────────────────────────────────────────────
+
+  function updateItem(key: string, patch: Partial<LineItemState>) {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  }
+
+  function removeItem(key: string) {
+    // PR-10: focus goes to the next line's product, else Add line item (never the body).
+    const next = items[items.findIndex((it) => it.key === key) + 1];
+    if (next) focusNewLine(next.key);
+    else focusAddLineNextFrame();
+    // only a charge row can remove the last line: the blank row takes its place
+    setItems((prev) => (prev.length > 1 ? prev.filter((i) => i.key !== key) : [createEmptyItem()]));
+  }
+
+  function pickCustomer(c: Customer | null) {
+    setCustomer(c);
+    if (c && items[0]) focusRowInputNextFrame(rowRefs, items[0].key);
+    else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
+  }
+
+  function addItem(extra?: Partial<LineItemState>) {
+    const item = { ...createEmptyItem(), ...extra };
+    focusNewLine(item.key); // F05: typing continues in the new row's search
+    setItems((prev) => [...prev, item]);
+  }
+
+  function setLineSellBy(key: string, sellBy: "case" | "unit") {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, sellBy } : it)));
+  }
+
+  function setLinePrice(key: string, unitPrice: number) {
+    setItems((prev) => prev.map((it) => (it.key === key ? withTypedPrice(it, unitPrice) : it)));
+  }
+
+  /** Unit mode: the operator types a TOTAL unit count; normalize it back into cases + loose.
+   *  7 units of a 6-pack -> {boxes:1, pieces:1, qty:7}. Price is unchanged either way because
+   *  computeLineSubtotal's proration is linear. */
+  function setLineUnitQty(key: string, value: number) {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.key !== key) return it;
+        const n = normalizeBoxesPieces({ qty: value, unitsPerBox: it.unitsPerBox });
+        return { ...it, boxes: n.boxes ?? 0, pieces: n.pieces ?? 0, qty: n.qty };
+      }),
+    );
+  }
+
+  /**
+   * Add a product from the catalog as a new line item, mirroring the order
+   * modal's flow. If the only existing row is the seeded blank row, replace
+   * it instead of appending so the table doesn't grow a stray empty line.
+   * If the product is already on the invoice, just bump its qty by one box
+   * (or 1 unit) — same ergonomics as the order scan flow.
+   */
+  function addProductFromCatalog(
+    product: any,
+    scanLevel?: SellLevel,
+    opts?: { startOnDefaultUnit?: boolean },
+  ) {
+    // The customer's prices or (flag on) the layer not read yet, or failed: a pick would mis-price, so wait (the notice says why).
+    if (pricingGate.blockPick) return;
+    const dflt = unitsOn && !!opts?.startOnDefaultUnit;
+    const upb = boxedUnitsPerBox(product.unitsPerBox);
+    const fresh = catalogPricing(product, {
+      customerTier: customerTierFor(undefined, customer?.pricingTier),
+      customerPrice: priceMap[product.id],
+      lineTier: tierFor(product.id),
+      layerLine: layerLineFor(product),
+    });
+    const { listPrice, effectivePrice } = fresh;
+    pickedProducts.current.set(product.id, product);
+
+    const seed = seedLineQty(upb, scanLevel);
+    const lineItem: LineItemState = {
+      key: Math.random().toString(36).slice(2),
+      productId: product.id,
+      // Variants store just the variant name in `product.name` (PR #44).
+      // Compose "<Parent> - <Variant>" so the invoice line is meaningful
+      // standalone — "Strawberry" by itself doesn't tell the customer
+      // which product family it came from.
+      description: displayProductName(product),
+      qty: seed.qty ?? 1,
+      unitPrice: effectivePrice,
+      discount: 0,
+      taxable: false,
+      regularPrice: effectivePrice !== listPrice ? listPrice : undefined,
+      isSpecialPrice: effectivePrice !== listPrice,
+      pricing: fresh.pricing,
+      avgCost: product.averageCost ? parseFloat(String(product.averageCost)) : undefined,
+      category: product.category ?? undefined,
+      unitsPerBox: upb,
+      boxes: seed.boxes,
+      pieces: seed.pieces,
+      unit: product.unit ?? "each",
+      listPrice,
+      priceType: fresh.priceType,
+      tierPrices: fresh.tierPrices,
+      startOnDefaultUnit: dflt || undefined,
+      pendingTaps: dflt ? 1 : undefined,
+      ...startOf(product.id, fresh, !!layerLineFor(product), upb),
+    };
+
+    // With units on a re-add matches the PACK line of the product (a Case line is a different line); a unit line
+    // the default start resolves to folds into its twin later. Units off: today's match by product.
+    const matches = (it: LineItemState) =>
+      unitsOn ? matchesPackLine(it, product.id) : it.productId === product.id;
+    const existing = items.find(matches);
+    if (
+      existing &&
+      unitsOn &&
+      pendingScanDecision(
+        { startOnDefaultUnit: existing.startOnDefaultUnit, shaped: isShapedLine(existing) },
+        { mapsToDefault: dflt },
+      ) === "refuse"
+    ) {
+      // a scan of a different level while this line's default unit is still loading: refused, not counted
+      toast({ title: UNITS_LOADING_SCAN_MESSAGE, variant: "info" });
+      return;
+    }
+    setItems((prev) => {
+      // If product is already on the invoice, increment its qty instead of duplicating.
+      const existingIdx = prev.findIndex(matches);
+      if (existingIdx >= 0) {
+        return prev.map((it, idx) =>
+          idx !== existingIdx
+            ? it
+            : unitsOn
+              ? mergeIntoPackLine(it, scanLevel, dflt)
+              : bumpInvoiceLine(it, scanLevel),
+        );
+      }
+      // Replace the seeded blank row if it's the only one and is empty.
+      const onlyBlank =
+        prev.length === 1 &&
+        !prev[0].charge &&
+        !prev[0].productId &&
+        !prev[0].description &&
+        Number(prev[0].qty) <= 1 &&
+        Number(prev[0].unitPrice) === 0;
+      return onlyBlank ? [lineItem] : [...prev, lineItem];
+    });
+    setScrollToKey(existing ? existing.key : lineItem.key);
+    setErrors((e) => ({ ...e, items: "" }));
+    // Refocus the scanner input so a sequence of scans is uninterrupted.
+    scheduleScannerRefocus(scanInputRef, 30);
+  }
+
+  // ── Top-of-table scan/search input ───────────────────────────────────────────
+
+  const scanInputRef = React.useRef<HTMLInputElement>(null);
+  const [scanQuery, setScanQuery] = React.useState("");
+  const [debouncedScanQuery, setDebouncedScanQuery] = React.useState("");
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedScanQuery(scanQuery), 150);
+    return () => clearTimeout(t);
+  }, [scanQuery]);
+
+  const { data: scanProductsData } = useProducts({
+    search: debouncedScanQuery || undefined,
+    isActive: true,
+    limit: 10,
+    includeVariants: true,
+  });
+  // Flat typeahead: variants (named under their parent) and standalones, never a FAMILY (B1215).
+  const scanFlat = React.useMemo(() => {
+    if (!debouncedScanQuery.trim()) return [] as any[];
+    return sellableFlat<any>((scanProductsData?.data as any[]) ?? []);
+  }, [scanProductsData, debouncedScanQuery]);
+  // The rows the dropdown shows, in order — the ONE list both the dropdown and Enter read (M3).
+  const scanSuggestions = React.useMemo(() => scanFlat.slice(0, 8), [scanFlat]);
+  const scanListOpen = !!scanQuery.trim() && scanSuggestions.length > 0;
+  const scanListRef = useRevealNearest<HTMLDivElement>(scanListOpen); // F02: opens clear of the sticky bar
+
+  /** Add a dropdown row (click, or Enter on an arrow-highlighted row). */
+  function pickScanSuggestion(p: any) {
+    addProductFromCatalog(p, undefined, { startOnDefaultUnit: true });
+    setScanQuery("");
+    setDebouncedScanQuery("");
+  }
+
+  // Arrow keys move the highlight (clamped); -1 = untouched, which Enter treats as the first shown
+  // row after the exact barcode/SKU check, so a wedge scanner never lands on a different product.
+  const scanNav = useListboxNav({
+    items: scanSuggestions,
+    open: scanListOpen,
+    onPick: pickScanSuggestion,
+    resetKey: scanQuery,
+    idPrefix: "invoice-scan",
+  });
+  const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
+
+  const addScanned = (code: string, product: any) =>
+    addProductFromCatalog(product, scanLevelForHit(code, product), {
+      startOnDefaultUnit: scanCodeIsShared(code, product),
+    });
+  const boxScan = useScanInNumberField(
+    items,
+    setItems,
+    addScanned,
+    saleLocked || (ledOn && basis === "standalone"),
+    customer?.id,
+  ); // W-3205
+
+  /**
+   * Resolve a scanned/typed code to a product and add it to the invoice.
+   * Mirrors the order modal's flow: barcode endpoint → product search by
+   * SKU/name → create-product modal as last resort.
+   */
+  async function handleScanCode(
+    rawCode: string,
+    /** The dropdown rows currently shown for this exact text: the search fallback reads these. */
+    shown?: { all: any[]; first: any },
+  ) {
+    const code = rawCode.trim();
+    if (!code || saleLocked) return;
+    setScanQuery("");
+    setDebouncedScanQuery("");
+    // 1) Dedicated barcode field; a miss falls through to the SKU/name search
+    const byBarcode = await productByBarcode(code).catch(() => null);
+    if (byBarcode) return addScanned(code, byBarcode);
+    // 2) SKU / name search; prefer exact SKU, else the first row the operator was shown (M3).
+    // Without a shown list (a scan sent before the dropdown rendered) fetch the search instead:
+    // only an exact SKU is added from it (row 671).
+    try {
+      let matches: any[];
+      if (shown) {
+        matches = shown.all;
+      } else {
+        const res = await apiClient
+          .get("/products", {
+            params: { search: code, limit: 10, isActive: true, includeVariants: true },
+          })
+          .then((r) => r.data);
+        // The same flattening the dropdown uses, so Enter adds what it WILL show first (M3 review).
+        matches = sellableFlat<any>(res?.data ?? []);
+      }
+      // Identity, not ranking: a full-string SKU / barcode match, case-insensitive.
+      const lc = code.toLowerCase();
+      const isCodeOf = (p: any) =>
+        [
+          p.sku,
+          p.barcode,
+          p.unitSku,
+          ...((p.barcodes as { code?: string }[] | undefined) ?? []).map((b) => b?.code),
+        ]
+          .filter((c): c is string => typeof c === "string" && c !== "")
+          .some((c) => c.toLowerCase() === lc);
+      const codeMatches = matches.filter(isCodeOf);
+      // A settled list keeps the old rule (an exact SKU among the shown rows wins, else the first shown).
+      // A PENDING answer is added only when exactly ONE product owns the code (SA, row 671).
+      const skuExact = shown
+        ? codeMatches[0]
+        : codeMatches.length === 1
+          ? codeMatches[0]
+          : undefined;
+      // Row 671: with no settled list (shown undefined) the fetched answer is PENDING - never on
+      // screen - so only a code-exact identity (ONE product) may be added from it. Anything else keeps
+      // the typed text and waits for the dropdown to settle, so Enter can only ever add a row that was
+      // on screen.
+      if (!shown && !skuExact && matches.length > 0) {
+        setScanQuery(code);
+        setDebouncedScanQuery(code);
+        scheduleScannerRefocus(scanInputRef, 30);
+        return;
+      }
+      const toAdd = skuExact ?? (shown ? shown.first : undefined);
+      if (toAdd) {
+        addProductFromCatalog(toAdd, scanLevelForHit(code, toAdd), {
+          startOnDefaultUnit: matches.length > 1 || scanCodeIsShared(code, toAdd),
+        });
+        return;
+      }
+    } catch {
+      // fall through to create-product modal
+    }
+    // 3) Nothing matched — open create-product pre-filled with this code as SKU
+    setCreateProductInitialName("");
+    setCreateProductInitialSku(code);
+    setCreateProductTargetIdx(null);
+    setCreateProductOpen(true);
+  }
+
+  // ── Validation ──────────────────────────────────────────────────────────────
+
+  function validate() {
+    const errs: Record<string, string> = {};
+    if (!customer) errs.customer = "Please select a customer.";
+    // Empty only while the tenant's day is unknown (nothing was seeded): the server then dates the document on the
+    // tenant's own day, so that is not an error; a date the user cleared once the zone is known still is.
+    if (!issueDate && saleToday) errs.issueDate = "Issue date is required.";
+    if (!dueDate && saleToday) errs.dueDate = "Due date is required.";
+    if (items.length === 0) errs.items = "Add at least one line item.";
+    for (const it of items) {
+      if (!it.description.trim()) {
+        errs.items = "All line items must have a description.";
+        break;
+      }
+      if (Number(it.qty) <= 0) {
+        errs.items = "All quantities must be greater than 0.";
+        break;
+      }
+      // The server refuses a negative line; refuse it here, before the footer shows a total the
+      // saved invoice can never have.
+      if (lineTotal(it) < 0) {
+        errs.items = "Line discount cannot exceed the line total.";
+        break;
+      }
+    }
+    if (depositOpen) {
+      if (depositPercent != null && depositPercent > 0 && !depositDueDate) {
+        errs.depositDueDate = "Deposit due date is required.";
+      }
+      if (depositDueDate && depositPercent == null) {
+        errs.depositPercent = "Enter a deposit percentage.";
+      }
+    }
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  }
+
+  /**
+   * Lenient validation for Preview / mid-flight Download. The operator
+   * almost always wants to see what the invoice looks like before they
+   * have entered every field, so we only insist on the things the PDF
+   * literally cannot render without:
+   *   - a customer (the "Bill To" block has no fallback)
+   *   - issue + due dates (default to today / today+30 — already pre-filled)
+   *
+   * Empty / partial line items are filtered out at submit time below.
+   */
+  function validateForPreview() {
+    const errs: Record<string, string> = {};
+    if (!customer) errs.customer = "Please select a customer.";
+    // Empty only while the tenant's day is unknown (nothing was seeded): the server then dates the document on the
+    // tenant's own day, so that is not an error; a date the user cleared once the zone is known still is.
+    if (!issueDate && saleToday) errs.issueDate = "Issue date is required.";
+    if (!dueDate && saleToday) errs.dueDate = "Due date is required.";
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  }
+
+  // ── Submit ──────────────────────────────────────────────────────────────────
+
+  function buildInvoiceDto(sendNow: boolean, lines: LineItemState[] = items) {
+    const wire = adjustmentWire(adjustment);
+    return {
+      customerId: customer!.id,
+      dueDate: dueDate || undefined,
+      issueDate: issueDate || undefined,
+      // The form has two separate fields:
+      //   - `terms` = the Payment Terms dropdown ("Net 30" / "Due on Receipt"
+      //      etc.) which is used purely to drive the due-date calculator.
+      //   - `termsText` = the Terms & Conditions long-form textarea, which
+      //     is what the tenant configures in Settings → Invoicing → "Terms
+      //     & Conditions" and what gets pre-filled on this page.
+      // The invoice schema has a single `terms` column that we render under
+      // the "Terms & Conditions" section of the invoice and PDF — so we
+      // need to send the LONG text, not the dropdown selection. Sending the
+      // dropdown value here was overwriting tenant defaults with "Net 30",
+      // making the configured Terms & Conditions invisible on every new
+      // invoice. The dropdown's effect is preserved via dueDate above.
+      terms: termsWire(),
+      // The structured "Net 30"-style label — distinct from `terms` above.
+      // Always agrees with the dueDate above: picking a term derives the date,
+      // and hand-typing a date clears the term, so the two can never disagree.
+      paymentTermsLabel: terms || undefined,
+      items: lines.map((it): CreateInvoiceItem => ({
+        productId: it.productId,
+        description: it.description,
+        qty: Number(it.qty),
+        unitPrice: Number(it.unitPrice),
+        discount: Number(it.discount) || undefined,
+        // Map the taxable checkbox to an actual tax rate sent to the API
+        taxRate: it.taxable ? taxRate : 0,
+        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
+        // item state for upb<=1, but a read site should never trust a single write-side guard.
+        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
+        // A unit line (Case...) sends its count + per-unit price + label; never boxes/pieces.
+        ...unitPayload(it),
+        // H3b: the reason a special price moved (the same field the sale path sends)
+        ...(saleLineStaffPriced(it) && it.overrideReason?.trim()
+          ? { overrideReason: it.overrideReason.trim() }
+          : {}),
+      })),
+      notes: notesWire(),
+      referenceNumber: reference.trim() || undefined,
+      subject: subject.trim() || undefined,
+      // Map adjustment to discount (negative = reduce price) or shippingFee (positive = surcharge)
+      ...(wire.discountAmount !== undefined ? { discount: wire.discountAmount } : {}),
+      ...(wire.shippingFee !== undefined ? { shippingFee: wire.shippingFee } : {}),
+      // Deposit is deliberately all-or-nothing here: a percent with no due date
+      // (or vice versa) isn't a usable schedule, so validate() already blocks
+      // submit on that combination — this mirrors the same completeness check
+      // rather than silently sending a half-set deposit.
+      ...depositPayload(),
+      ...(sendNow ? { send: true } : {}),
+    };
+  }
+
+  /**
+   * Build a partial DTO suitable for preview / mid-flight save: empty-row
+   * line items are stripped so the PDF doesn't render junk lines while the
+   * operator is still typing. Wraps `buildInvoiceDto` so all the existing
+   * field-mapping logic stays in one place.
+   */
+  function buildPartialInvoiceDto(
+    lines: LineItemState[] = items,
+  ): ReturnType<typeof buildInvoiceDto> {
+    const dto = buildInvoiceDto(false, lines) as ReturnType<typeof buildInvoiceDto> & {
+      items?: CreateInvoiceItem[];
+    };
+    return {
+      ...dto,
+      items: (dto.items ?? []).filter(
+        (it) => it.description.trim().length > 0 && Number(it.qty) > 0,
+      ),
+    };
+  }
+
+  async function handlePreview(lines: LineItemState[] = items) {
+    answer.close();
+    if (priceBlocked) return;
+    // Lenient check — only customer + dates required. Empty rows are dropped.
+    if (!validateForPreview()) return;
+    setPreviewLoading(true);
+    try {
+      // Create the draft, or update it so the preview reflects edits (H4: with its token).
+      const invoiceId = await upsertDraft(buildPartialInvoiceDto(lines));
+      // Two-step: render PDF on the API, then fetch its bytes through the
+      // authenticated apiClient. The raw URL points at the storage uploads
+      // endpoint which requires a JWT (RF-075); embedding it directly in an
+      // <iframe> fails because the iframe request has no token. A blob URL
+      // built from the auth-fetched bytes works in any <iframe>/new tab.
+      const meta = await apiClient.get<{ url: string }>(`/invoices/${invoiceId}/pdf`, {
+        params: { refresh: 1 },
+      });
+      await refreshDraftToken(invoiceId);
+      if (!meta.data?.url) {
+        setPreviewUrl(null);
+      } else {
+        const blob = await fetchPdfBlob(meta.data.url, apiClient);
+        previewBlobRef.current = blob;
+        // Replace any previous preview blob URL to avoid memory leaks.
+        setPreviewUrl((prev) => {
+          if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(blob);
+        });
+      }
+    } catch (err) {
+      if (rw.handle(err, () => handlePreview(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handlePreview(lines))) return; // C-1: the draft save
+      if (answer.unconfirmedCreate(err)) return;
+      toast({
+        title: "Couldn't build preview",
+        description:
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          codedToastCopy(err) ??
+          "Check your inputs and try again.",
+        variant: "error",
+      });
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  /**
+   * Download the invoice PDF without sending it. Mirrors handlePreview
+   * (saves a draft so the PDF reflects current edits) but writes the
+   * bytes to a file via a blob URL instead of stuffing them into the
+   * preview iframe. Useful when the operator wants a printable copy
+   * before finalising / emailing.
+   */
+  const [downloadLoading, setDownloadLoading] = React.useState(false);
+  async function handleDownload(lines: LineItemState[] = items) {
+    answer.close();
+    if (priceBlocked) return;
+    if (!validateForPreview()) return;
+    setDownloadLoading(true);
+    try {
+      const invoiceId = await upsertDraft(buildPartialInvoiceDto(lines));
+      const meta = await apiClient.get<{ url: string; invoiceNumber?: string }>(
+        `/invoices/${invoiceId}/pdf`,
+        { params: { refresh: 1 } },
+      );
+      await refreshDraftToken(invoiceId);
+      if (!meta.data?.url) throw new Error("No PDF URL returned");
+      const blob = await fetchPdfBlob(meta.data.url, apiClient);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `invoice-${meta.data.invoiceNumber ?? invoiceId}.pdf`;
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      toast({ title: "Invoice downloaded", variant: "success" });
+    } catch (err) {
+      if (rw.handle(err, () => handleDownload(lines))) return; // row 510
+      if (licenseGuard.handle(err, () => handleDownload(lines))) return; // C-1
+      if (answer.unconfirmedCreate(err)) return;
+      toast({
+        title: "Couldn't generate PDF",
+        description:
+          invoiceCreateKeyCopy(err) ??
+          staleCopy(err) ??
+          unitRefusal(err, lines) ??
+          codedToastCopy(err) ??
+          "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setDownloadLoading(false);
+    }
+  }
+
+  async function handleSendFromPreview() {
+    if (!currentDraftId || priceBlocked) return;
+    try {
+      await apiClient.post(`/invoices/${currentDraftId}/send`);
+      draft.clear();
+      toast({
+        title: "Invoice sent",
+        description: "The draft has been sent.",
+        variant: "success",
+      });
+      router.push(`/invoices/${currentDraftId}`);
+    } catch {
+      toast({
+        title: "Send failed",
+        description: "Please try again from the invoice detail page.",
+        variant: "error",
+      });
+    }
+  }
+
+  function handleSubmit(sendNow: boolean, lines: LineItemState[] = items, live = currentDraftId) {
+    answer.close();
+    if (saveBlocked) return;
+    if (!validate()) return;
+
+    // If we already have a preview draft, just update it and optionally send.
+    if (live) {
+      const dto = buildInvoiceDto(false, lines);
+      if (customer && draftCustomer.current !== customer.id) {
+        // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
+        alignDraft(dto, live).then(
+          (id) => handleSubmit(sendNow, lines, id),
+          alignFailed(
+            toast,
+            (e) =>
+              rw.handle(e, () => handleSubmit(sendNow, lines, live)) || answer.unconfirmedCreate(e),
+          ),
+        );
+        return;
+      }
+      updateInvoice.mutate(
+        rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
+        {
+          onSuccess: async () => {
+            draft.clear(); // saved to the server draft (ROW 447)
+            let sendFailed: false | { err: unknown } = false;
+            if (sendNow) {
+              try {
+                await apiClient.post(`/invoices/${live}/send`);
+              } catch (err) {
+                // Row 466: never say "sent" when it was not. The draft is kept; open it.
+                sendFailed = { err };
+              }
+            }
+            if (sendFailed) toast({ ...keptDraftToast(sendFailed.err), variant: "warning" });
+            else
+              toast({
+                title: sendNow ? "Invoice sent" : "Draft saved",
+                description: `Billed to ${customer?.businessName}.`,
+                variant: "success",
+              });
+            router.push(`/invoices/${live}`);
+          },
+          onError: (err: unknown) => {
+            if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+            if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
+            lostSave.current ||= outcomeUnknown(err);
+            if (sayLost(err, live)) return;
+            toast({
+              title: "Failed to save invoice",
+              description:
+                staleCopy(err) ??
+                unitRefusal(err, lines) ??
+                codedToastCopy(err) ??
+                "Please check your inputs and try again.",
+              variant: "error",
+            });
+          },
+        },
+      );
+      return;
+    }
+
+    const dto = buildInvoiceDto(sendNow, lines);
+
+    createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
+      onSuccess: (invoice) => {
+        draft.clear();
+        if (!answer.replayed(invoice))
+          toast({
+            title: sendNow ? "Invoice sent" : "Draft saved",
+            description: sendNow
+              ? `Invoice ${invoice.invoiceNumber} has been sent.`
+              : `Invoice ${invoice.invoiceNumber} saved as draft.`,
+            variant: "success",
+          });
+        router.push(`/invoices/${invoice.id}`);
+      },
+      onError: (err: unknown) => {
+        if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+        if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
+        // Row 466: the draft was committed and only the send failed. Open it; never offer a
+        // second create (a retry here would duplicate the invoice).
+        const keptId = keptDraftInvoiceId(err);
+        if (keptId) {
+          // Train S2 (SA): the server holds this invoice now; a restore + submit would create a SECOND one.
+          draft.clear();
+          toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
+          router.push(`/invoices/${keptId}`);
+          return;
+        }
+        if (answer.unconfirmed(err)) return;
+        toast({
+          title: "Failed to create invoice",
+          description:
+            invoiceCreateKeyCopy(err) ?? // IF-1a R-633d2: the 410, that invoice was voided or deleted
+            priceRightsRefusalCopy(err) ??
+            unitRefusal(err, lines) ??
+            codedToastCopy(err) ??
+            "Please check your inputs and try again.",
+          variant: "error",
+        });
+      },
+    });
+  }
+
+  // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
+  // "Fee or correction" pass left on the lines; hidden state can never reach a sale request.
+  function pickBasis(next: InvoiceBasis, movedCopy?: string) {
+    if (next === "newSale") {
+      setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+      const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
+      if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
+    } else {
+      // the sale's untouched blank row would refuse the save beside a real line
+      const real = items.filter(
+        (it) => it.productId || it.description.trim() || Number(it.unitPrice) > 0 || it.charge,
+      );
+      if (real.length) setItems(real);
+    }
+    setBasis(next);
+    focusSkipTargetNextFrame(); // F01: the customer search, never BODY
+  }
+
+  // With the invoice-led switch on the server refuses product lines on a fee, so they are never left on one: the
+  // form moves to the invoice with every line, whenever the answer (or a restored draft) arrives.
+  const productsOnFee = ledOn && basis === "standalone" && items.some((i) => i.productId);
+  React.useEffect(() => {
+    if (!productsOnFee) return;
+    pickBasis("newSale", PRODUCTS_ON_FEE_COPY);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
+  }, [productsOnFee]);
+
+  const sellAgain = useSellAgain({
+    ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
+    gate: pricingGate,
+    add: addProductFromCatalog,
+  });
+
+  // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
+  if (basis === null)
+    return (
+      <>
+        <div className="mx-auto max-w-2xl px-6 pt-6">{draftBanner}</div>
+        <InvoiceBasisChooser onPick={pickBasis} loading={startLoading} />
+      </>
+    );
+  if (basis === "existing") return <ExistingOrderInvoiceFlow onBack={() => setBasis(null)} />;
+
+  // basis === "newSale" | "standalone" — both share the customer + line-item form below.
+  const isSale = basis === "newSale";
+  const noProducts = ledOn && !isSale;
+  const saleBusy =
+    createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked || settingsLoading;
+  // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
+  const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
+  const draftBlocked = offersSaleDraft
+    ? saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
+    : null;
+  const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
+  const barActions = newSaleBarActions(isSale, {
+    preview: {
+      run: () => withResolvedItems((l) => handlePreview(l)),
+      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+    },
+    download: {
+      run: () => withResolvedItems((l) => handleDownload(l)),
+      disabled:
+        downloadLoading || createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    saveDraft: {
+      run: () => withResolvedItems((l) => handleSubmit(false, l)),
+      disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
+    },
+    cancel: { run: () => router.push("/invoices") },
+    saleDraft: offersSaleDraft
+      ? {
+          run: saveSaleDraft,
+          disabled: saleBusy || !!draftBlocked,
+          hint: draftBlocked ?? undefined,
+        }
+      : undefined,
+  });
+
+  return (
+    <div
+      className="pb-24 max-md:pb-[calc(var(--invoice-bar-h,11rem)+1rem)]"
+      style={
+        { "--invoice-bar-h": actionBarH ? `${actionBarH}px` : undefined } as React.CSSProperties
+      }
+    >
+      {saleUnknown ? (
+        <SaleUnknownPanel
+          unknown={saleUnknown}
+          busy={createSale.isPending}
+          onTryAgain={() => {
+            const last = lastSaleRef.current;
+            if (last) postSale(last.saleDto, last.saleLines, last.send);
+          }}
+          onStartNew={() => {
+            saleKey.startNew();
+            lastSaleRef.current = null;
+            setSaleUnknown(null);
+          }}
+        />
+      ) : null}
+      {/* Row 485: a sale with an unknown outcome locks every control behind the panel above. */}
+      <fieldset
+        disabled={saleLocked}
+        data-locked={saleLocked ? "true" : undefined}
+        className={cn(
+          "m-0 min-w-0 space-y-5 border-0 p-6",
+          // locked behind the panel: visibly inert (the mobile composer dims to the same 0.45)
+          saleLocked && "cursor-not-allowed opacity-[0.45]",
+        )}
+      >
+        {draftBanner}
+        {sellAgain}
+        {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
+        <button
+          onClick={() => setBasis(null)}
+          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {!(saleStart && isSale)
+            ? "Change"
+            : invoiceFirst
+              ? "Fee or correction"
+              : "Bill an order / Fee or correction"}
+        </button>
+
+        <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
+          {isSale ? "New invoice" : "Fee or correction"}
+        </h1>
+
+        {isSale ? (
+          // Pickup only and invoice-first: nothing to ask, unless the form already holds another day.
+          handedOverOnly && deliveredNow && (!deliveredOn || deliveredOn === saleToday) ? null : (
+            <DeliveryQuestion
+              invoiceFirst={invoiceFirst}
+              saleToday={saleToday}
+              deliveredNow={deliveredNow}
+              setDeliveredNow={setDeliveredNow}
+              deliveredOn={deliveredOn}
+              setDeliveredOn={setDeliveredOn}
+              pickedRef={deliveredOnPicked}
+            />
+          )
+        ) : (
+          <div className="rounded-xl border border-warning/30 bg-warning-bg/40 px-4 py-3 text-sm text-navy/80">
+            {invoiceFirst
+              ? "Use this only for one-off charges: a fee, a correction, or a charge with no products."
+              : "This invoice won’t be linked to an order. Use it only for one-off charges — a fee, a correction, or a charge with no products."}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
+          {/* ── Left column (3/5) ── */}
+          <div className="space-y-5 xl:col-span-3">
+            {/* Customer */}
+            <Card title="Customer *">
+              <CustomerSearch value={customer} onSelect={pickCustomer} error={errors.customer} />
+            </Card>
+
+            {/* Invoice details */}
+            <Card title="Invoice details">
+              <div className="space-y-4">
+                {/* Order Number + Subject */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                      Reference / PO Number{" "}
+                      <span className="text-navy/70 font-normal">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. PO-1234, contract ref, etc."
+                      value={reference}
+                      onChange={(e) => setReference(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                      Subject <span className="text-navy/70 font-normal">(optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="What is this invoice for?"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Dates + Terms */}
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                      {isSale ? "Sale date" : "Issue Date *"}
+                    </label>
+                    {isSale ? (
+                      // W-1188: the New sale's date is the same chip as the order's, past-only (OFFICE). The form keeps a
+                      // concrete day (Today = the tenant's day), so the chip's "" (Today) maps to saleToday; the single
+                      // onChange path stays handleIssueDateChange, which re-anchors the due date.
+                      <CounterDateChip
+                        noun="sale"
+                        shape="field"
+                        policy="OFFICE"
+                        today={saleToday}
+                        value={dateIfNotToday(issueDate, saleToday)}
+                        onChange={(d) => handleIssueDateChange(d || saleToday || "")}
+                        refused={!!errors.issueDate}
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={issueDate}
+                        onChange={(e) => handleIssueDateChange(e.target.value)}
+                        className={cn(
+                          "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                          errors.issueDate ? "border-danger" : "border-surface-border",
+                        )}
+                      />
+                    )}
+                    {errors.issueDate && (
+                      <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
+                    <PaymentTermsSelect
+                      value={terms}
+                      emptyLabel="Select terms…"
+                      onChange={handleTermsChange}
+                      onInvalidChange={setTermsInvalid}
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <label className="mb-1.5 block text-sm font-medium text-navy/80">
+                      Due Date *
+                    </label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      min={issueDate || undefined}
+                      onChange={(e) => {
+                        dueDateEditedRef.current = true;
+                        // A hand-typed due date supersedes the term that derived it, so
+                        // drop the stale selection: posting `paymentTermsLabel: "Net 30"`
+                        // alongside a due date that is not issue+30 is exactly the
+                        // label/due-date disagreement this model exists to eliminate.
+                        setTerms("");
+                        setDueDate(e.target.value);
+                      }}
+                      className={cn(
+                        "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+                        errors.dueDate ? "border-danger" : "border-surface-border",
+                      )}
+                    />
+                    {errors.dueDate && <p className="mt-1 text-xs text-danger">{errors.dueDate}</p>}
+                  </div>
+                </div>
+
+                {!isSale && (
+                  <DepositSchedule
+                    depositOpen={depositOpen}
+                    depositPercent={depositPercent}
+                    depositDueDate={depositDueDate}
+                    errors={errors}
+                    setDepositPercent={setDepositPercent}
+                    setDepositDueDate={setDepositDueDate}
+                    setDepositOpen={setDepositOpen}
+                    removeDeposit={removeDeposit}
+                  />
+                )}
+              </div>
+            </Card>
+
+            {/* Line items */}
+            <Card title="Item table">
+              <div className="space-y-2" {...boxScan}>
+                {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
+
+                {/* Top-level scan/search — mirrors the order modal's flow.
+                    Scan a barcode (or type a name/SKU and press Enter) and the
+                    matched product is added as a new line item, then the input
+                    re-focuses so the operator can keep scanning. */}
+                {noProducts ? null : (
+                  <div className="relative mb-3">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-navy/70" />
+                    <input
+                      ref={scanInputRef}
+                      type="search"
+                      value={scanQuery}
+                      onChange={(e) => setScanQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        // ArrowDown from the untouched first-row highlight must land on row 2.
+                        if (e.key === "ArrowDown" && scanListOpen && scanNav.highlight < 0) {
+                          scanNav.setHighlight(0);
+                        }
+                        // An arrow-highlighted row is picked here and the key is consumed.
+                        if (scanNav.onKeyDown(e)) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          // Treat the typed text as a scan code (exact barcode / SKU wins); with
+                          // nothing exact, add the first row the dropdown shows. The shown list is
+                          // only trusted once it was built from this exact text (debounce settled).
+                          const settled = scanListOpen && debouncedScanQuery === scanQuery;
+                          void handleScanCode(
+                            scanQuery,
+                            settled ? { all: scanFlat, first: scanSuggestions[0] } : undefined,
+                          );
+                        }
+                      }}
+                      {...scanNav.inputProps}
+                      aria-activedescendant={
+                        scanListOpen ? scanNav.optionId(scanHighlight) : undefined
+                      }
+                      placeholder="Scan barcode, or type product name / SKU and press Enter…"
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-9 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                    {scanQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setScanQuery("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
+                        aria-label="Clear"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {/* Live suggestion dropdown */}
+                    {scanListOpen && (
+                      <div
+                        ref={scanListRef}
+                        className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
+                      >
+                        <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
+                          {scanSuggestions.length} suggestion
+                          {scanSuggestions.length === 1 ? "" : "s"}
+                          <span className="ml-2 normal-case text-navy/30">
+                            (Enter or click to add)
+                          </span>
+                        </p>
+                        <ul
+                          id={scanNav.listId}
+                          role="listbox"
+                          aria-label="Product suggestions"
+                          className="py-1"
+                        >
+                          {scanSuggestions.map((p: any, i: number) => {
+                            const alreadyAdded = items.some((it) => it.productId === p.id);
+                            return (
+                              <li key={p.id} role="presentation">
+                                <button
+                                  type="button"
+                                  role="option"
+                                  id={scanNav.optionId(i)}
+                                  aria-selected={i === scanHighlight}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    pickScanSuggestion(p);
+                                  }}
+                                  className={cn(
+                                    "flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-navy transition-colors hover:bg-brand-50",
+                                    i === scanHighlight && "bg-brand-50",
+                                  )}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    {(() => {
+                                      const display = displayProductName(p);
+                                      return (
+                                        <p className="truncate font-medium" title={display}>
+                                          {display}
+                                        </p>
+                                      );
+                                    })()}
+                                    <p className="truncate text-[11px] text-navy/70">
+                                      {p.sku ? (
+                                        <span className="font-mono">{p.sku}</span>
+                                      ) : (
+                                        <span className="italic">no SKU</span>
+                                      )}
+                                      {Number(p.unitsPerBox ?? 0) > 1 ? (
+                                        <span>
+                                          {" "}
+                                          · {p.unitsPerBox} {w.base.short.other} per {w.pack.lower}
+                                        </span>
+                                      ) : null}
+                                    </p>
+                                  </div>
+                                  <div className="text-right">
+                                    <p className="text-xs font-medium text-navy/70 tabular-nums">
+                                      ${parseFloat(String(p.pricePerUnit ?? 0)).toFixed(2)}
+                                    </p>
+                                    <p
+                                      className={cn(
+                                        "text-[10px]",
+                                        alreadyAdded ? "text-amber-600" : "text-brand-600",
+                                      )}
+                                    >
+                                      {alreadyAdded ? "Already added · +1" : "Add →"}
+                                    </p>
+                                  </div>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Avg cost toggle */}
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-medium text-navy/70">Line items</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAvgCost((v) => !v)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded px-2 py-1 text-sm transition-colors max-md:min-h-11",
+                      showAvgCost
+                        ? "bg-brand-500/10 text-brand-500"
+                        : "text-navy/70 hover:text-navy",
+                    )}
+                    title="Show cost and margin on every line (not included in invoice)"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {showAvgCost ? "Hide cost" : "Show cost"}
+                  </button>
+                </div>
+                {/* Table header */}
+                <div
+                  className={cn(
+                    // Below md the labels sit on each field of the stacked card, so the header hides.
+                    "hidden gap-2 rounded-t bg-gray-50 px-1 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500 md:grid",
+                    lineRowGrid(isSale, showAvgCost),
+                  )}
+                >
+                  <span>Item details</span>
+                  <span className="text-right">Qty</span>
+                  <span className="text-right">Rate</span>
+                  {/* C-7: a sale line carries no discount or tax choice, so it has no slot for them either. */}
+                  {!isSale && <span className="text-right">Discount</span>}
+                  {showAvgCost && (
+                    <span className="hidden text-right text-navy/70 2xl:block">Avg cost</span>
+                  )}
+                  {!isSale && <span className="text-center">Tax</span>}
+                  <span className="text-right">Amount</span>
+                  <span />
+                </div>
+
+                {items.map((item) =>
+                  isSale && isCharge(item) ? (
+                    <ChargeLineRow
+                      key={item.key}
+                      item={item}
+                      rowRefs={rowRefs}
+                      showAvgCost={showAvgCost}
+                      total={fmt(shownLineTotal(item))}
+                      onChange={(patch) => updateItem(item.key, patch)}
+                      onRemove={() => removeItem(item.key)}
+                    />
+                  ) : (
+                    <div
+                      key={item.key}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(item.key, el);
+                        else rowRefs.current.delete(item.key);
+                      }}
+                      data-line-key={item.key}
+                      className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
+                    >
+                      {/* Description / product search */}
+                      <div
+                        className={cn(
+                          "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
+                        )}
+                      >
+                        {noProducts ? (
+                          <input
+                            type="text"
+                            aria-label="Description"
+                            placeholder="Description…"
+                            value={item.description}
+                            onChange={(e) => updateItem(item.key, { description: e.target.value })}
+                            className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+                          />
+                        ) : (
+                          <ProductSearchInput
+                            value={item.description}
+                            onCreateProduct={(searchTerm) => {
+                              const idx = items.findIndex((it) => it.key === item.key);
+                              const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                              setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                              setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                              setCreateProductTargetIdx(idx);
+                              setCreateProductOpen(true);
+                            }}
+                            onBarcodeNotFound={(barcode) => {
+                              const idx = items.findIndex((it) => it.key === item.key);
+                              setCreateProductInitialName("");
+                              setCreateProductInitialSku(barcode);
+                              setCreateProductTargetIdx(idx);
+                              setCreateProductOpen(true);
+                            }}
+                            onChange={(
+                              desc,
+                              pid,
+                              price,
+                              avgCost,
+                              unitsPerBox,
+                              product,
+                              scanLevel,
+                            ) => {
+                              // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
+                              // server's own baseline) — list for a tier customer would be refused.
+                              if (pid && pricingGate.blockPick) return false;
+                              if (pid && product) pickedProducts.current.set(pid, product);
+                              const layerLine = pid && product ? layerLineFor(product) : undefined;
+                              const pricing = layerLine
+                                ? {
+                                    tierPrice: layerLine.price,
+                                    listPrice: layerLine.listPrice ?? parseFloat(price),
+                                    isSpecialTier: layerLine.isSpecial,
+                                  }
+                                : pid && product
+                                  ? saleLinePricing(product, tierFor(pid))
+                                  : undefined;
+                              const specialPrice = layerLine
+                                ? layerLine.price !== layerLine.listPrice
+                                  ? layerLine.price
+                                  : undefined
+                                : pricing && pricing.tierPrice !== pricing.listPrice
+                                  ? pricing.tierPrice
+                                  : pid
+                                    ? priceMap[pid]
+                                    : undefined;
+                              const effectivePrice = layerLine
+                                ? layerLine.price
+                                : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
+                              const upb = boxedUnitsPerBox(unitsPerBox);
+                              updateItem(item.key, {
+                                description: desc,
+                                productId: pid || undefined,
+                                ...(pid ? { charge: undefined } : {}),
+                                unitPrice: effectivePrice,
+                                pricing,
+                                overrideReason: undefined,
+                                regularPrice:
+                                  specialPrice !== undefined
+                                    ? (layerLine?.listPrice ?? parseFloat(price))
+                                    : undefined,
+                                isSpecialPrice: specialPrice !== undefined,
+                                avgCost,
+                                unitsPerBox: upb,
+                                // a new product: the unit state of the old one is gone; staff start on the default unit
+                                unit: (product as any)?.unit ?? "each",
+                                listPrice: layerLine
+                                  ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
+                                  : price
+                                    ? parseFloat(price)
+                                    : undefined,
+                                priceType:
+                                  layerLine?.priceType ??
+                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                tierPrices: product
+                                  ? {
+                                      pricePerUnit: (product as any).pricePerUnit,
+                                      priceTier2: (product as any).priceTier2,
+                                      priceTier3: (product as any).priceTier3,
+                                      priceTier4: (product as any).priceTier4,
+                                      priceTier5: (product as any).priceTier5,
+                                    }
+                                  : undefined,
+                                unitLabel: undefined,
+                                packBase: undefined,
+                                packDisplay: undefined,
+                                pieceUnit: undefined,
+                                pieceUnitPrice: undefined,
+                                sellBy: undefined,
+                                priceEdited: false,
+                                startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
+                                pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                                ...startOf(
+                                  pid,
+                                  {
+                                    effectivePrice,
+                                    listPrice: price ? parseFloat(price) : undefined,
+                                    priceType:
+                                      layerLine?.priceType ??
+                                      (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                    pricing,
+                                  },
+                                  !!layerLine,
+                                  upb,
+                                ),
+                                ...(upb
+                                  ? seedLineQty(upb, scanLevel)
+                                  : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
+                              });
+                            }}
+                          />
+                        )}
+                        {item.productId && item.description && (
+                          <span
+                            data-testid="line-name-mobile"
+                            data-name={item.description}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
+                          />
+                        )}
+                        {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
+                          (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
+                        <LineUnitControl
+                          item={item}
+                          enabled={unitsOn}
+                          tier={tierFor(item.productId ?? "")}
+                          layer={priceLayer.layerOf(item.productId)}
+                          onChoose={setLineUnit}
+                          legacy={
+                            <>
+                              {/* {Pack} | {Base} sell-by toggle — UI-only; the payload always
+                                carries {qty, boxes, pieces} regardless of the mode. */}
+                              {item.unitsPerBox && item.unitsPerBox > 1 && (
+                                <div className="mt-1 inline-flex overflow-hidden rounded border border-surface-border text-[10px] font-medium">
+                                  <button
+                                    type="button"
+                                    onClick={() => setLineSellBy(item.key, "case")}
+                                    className={cn(
+                                      "max-w-[104px] truncate whitespace-nowrap px-1.5 py-0.5 transition-colors max-md:min-h-11",
+                                      (item.sellBy ?? "case") === "case"
+                                        ? "bg-brand-500 text-white"
+                                        : "bg-white text-navy/70 hover:bg-surface-raised",
+                                    )}
+                                  >
+                                    {pillLabel(w.pack.one)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLineSellBy(item.key, "unit")}
+                                    className={cn(
+                                      "max-w-[104px] truncate whitespace-nowrap border-l border-surface-border px-1.5 py-0.5 transition-colors max-md:min-h-11",
+                                      item.sellBy === "unit"
+                                        ? "bg-brand-500 text-white"
+                                        : "bg-white text-navy/70 hover:bg-surface-raised",
+                                    )}
+                                  >
+                                    {pillLabel(w.base.one)}
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          }
+                        />
+                        {pendingUnitOf(item) && (
+                          <PendingUnitStatus pending={pendingUnitOf(item)!} />
+                        )}
+                      </div>
+
+                      {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
+                      <div
+                        data-qty-cell
+                        onBlur={() => qtyNote.release(item.key)}
+                        className="min-w-0 max-md:col-span-2 md:block"
+                      >
+                        <span className={MOBILE_FIELD_LABEL}>Qty</span>
+                        {item.unitLabel ? (
+                          <LevelCount
+                            item={item}
+                            enabled={unitsOn}
+                            locked={!!pendingUnitOf(item)}
+                            onCount={(n) => updateItem(item.key, { qty: n })}
+                          />
+                        ) : (item.unitsPerBox ?? 0) > 1 ? (
+                          item.sellBy === "unit" ? (
+                            <div className="flex flex-col gap-0.5">
+                              <input
+                                type="number"
+                                min={0}
+                                value={item.qty}
+                                onKeyDown={qtyNote.guard(item.key)}
+                                onChange={(e) =>
+                                  setLineUnitQty(item.key, parseInt(e.target.value, 10) || 0)
+                                }
+                                onFocus={(e) => e.target.select()}
+                                className="aria-disabled:opacity-60 w-full rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                aria-disabled={!!pendingUnitOf(item) || undefined}
+                                title={`Total ${w.base.lowerOther}`}
+                              />
+                              <span className="text-xs text-navy/70 text-right">
+                                {w.base.short.other}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-0.5">
+                              <div className="flex flex-wrap items-center gap-0.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={item.boxes ?? 0}
+                                  onKeyDown={qtyNote.guard(item.key)}
+                                  onChange={(e) => {
+                                    const boxes = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                    const pieces = item.pieces ?? 0;
+                                    updateItem(item.key, {
+                                      boxes,
+                                      qty: boxes * item.unitsPerBox! + pieces,
+                                    });
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
+                                  readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                  aria-disabled={!!pendingUnitOf(item) || undefined}
+                                  title={w.pack.other}
+                                />
+                                <span className="text-[10px] text-navy/70">{w.pack.lower} +</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={(item.unitsPerBox ?? 0) - 1}
+                                  value={item.pieces ?? 0}
+                                  onKeyDown={qtyNote.guard(item.key)}
+                                  onChange={(e) => {
+                                    const pieces = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                    const boxes = item.boxes ?? 0;
+                                    updateItem(item.key, {
+                                      pieces,
+                                      qty: boxes * item.unitsPerBox! + pieces,
+                                    });
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
+                                  readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                  aria-disabled={!!pendingUnitOf(item) || undefined}
+                                  title={`Extra ${w.base.lowerOther}`}
+                                />
+                              </div>
+                              <span className="text-xs text-navy/70 text-right">
+                                {item.qty} {w.baseShortFor(item.qty)}
+                              </span>
+                            </div>
+                          )
+                        ) : (
+                          <DecimalInput
+                            decimals={3}
+                            min={0}
+                            readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                            aria-disabled={!!pendingUnitOf(item) || undefined}
+                            value={item.qty}
+                            onKeyDown={qtyNote.guard(item.key)}
+                            onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
+                            aria-label="Qty"
+                            className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
+                          />
+                        )}
+                        {qtyNote.note(item.key)}
+                        {stockNote(item.key)}
+                      </div>
+
+                      {/* Unit price */}
+                      <div
+                        data-rate-cell
+                        onBlur={fam.leave}
+                        className={isSale ? "max-md:contents" : "max-md:col-span-2"}
+                      >
+                        <div className={isSale ? "max-md:col-span-2" : undefined}>
+                          <span className={MOBILE_FIELD_LABEL}>Rate</span>
+                          <MoneyInput
+                            min={0}
+                            value={item.unitPrice}
+                            onChange={(v) => fam.typed(item.key, v ?? 0)}
+                            readOnly={!!pendingUnitOf(item)}
+                            aria-disabled={!!pendingUnitOf(item) || undefined}
+                            aria-label="Unit price"
+                            className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                          />
+                          <StruckRegularPrice item={item} />
+                        </div>
+                        <div
+                          className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}
+                        >
+                          <InvoiceLineAids
+                            scopeSelector="[data-rate-cell]"
+                            item={item}
+                            customer={customer}
+                            summary={priceSummary}
+                            locked={!!pendingUnitOf(item)}
+                            onUsePrice={fam.used}
+                            started={startedView(item)}
+                            onBackToTier={fam.back}
+                            avgCost={showAvgCost ? { value: item.avgCost } : undefined}
+                          />
+                          {saleLineStaffPriced(item) && (
+                            <PriceReason
+                              key={item.key}
+                              value={item.overrideReason}
+                              productName={item.description}
+                              onChange={(v) => updateItem(item.key, { overrideReason: v })}
+                            />
+                          )}
+                          {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
+                            <p className="text-[11px] text-navy/70 text-right mt-0.5">
+                              ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                              {w.base.short.one}
+                            </p>
+                          )}
+                          {/* Live cost & margin — the negotiation floor (shared component) */}
+                          <InvoiceLineCost
+                            item={item}
+                            floor={floorForCategory(marginConfig, item.category)}
+                            acked={floorAcked.has(item.key)}
+                            costShown={showAvgCost}
+                            cueSize="body"
+                            onSetToFloor={setLinePrice}
+                            onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
+                          />
+                        </div>
+                      </div>
+
+                      {fam.under(item.key)}
+                      {/* Discount (not on a sale line, C-7) */}
+                      {!isSale && (
+                        <div className="max-md:col-span-2 md:contents">
+                          <span className={MOBILE_FIELD_LABEL}>Discount</span>
+                          <MoneyInput
+                            aria-label="Line discount"
+                            min={0}
+                            placeholder="0.00"
+                            value={item.discount || null}
+                            onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                            className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                          />
+                        </div>
+                      )}
+
+                      {showAvgCost && (
+                        <div
+                          className={cn(
+                            "max-md:col-span-2 md:hidden 2xl:contents",
+                            isSale && "max-md:hidden",
+                          )}
+                        >
+                          <span className={MOBILE_FIELD_LABEL}>Avg cost</span>
+                          <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
+                            {avgCostText(item.avgCost, item.unitsPerBox, true)}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
+                      {!isSale && (
+                        <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2 md:h-9">
+                          <input
+                            type="checkbox"
+                            checked={item.taxable}
+                            onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
+                            className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                          />
+                          <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
+                        </label>
+                      )}
+
+                      {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
+                      <span
+                        data-testid="line-total-amount"
+                        className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
+                      >
+                        {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                      </span>
+
+                      {/* Remove */}
+                      <button
+                        onClick={() => removeItem(item.key)}
+                        disabled={items.length === 1}
+                        className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
+                        title="Remove item"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+
+                      {/* Line total — inside the card below md (the desktop strip below is md-only) */}
+                      <div
+                        data-testid="line-total-mobile"
+                        className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
+                      >
+                        <span className="text-xs font-medium text-navy/70">Line total</span>
+                        {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                      </div>
+                      {isSale && saleLineIssue(item) && (
+                        <p className="col-span-full text-xs font-medium text-danger">
+                          {saleLineMessage(item, priceEditAllowed)}
+                        </p>
+                      )}
+                    </div>
+                  ),
+                )}
+
+                <div className="mt-2 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    data-add-line
+                    onClick={() => addItem()}
+                    className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add line item
+                  </button>
+                  {isSale ? (
+                    // W-2606: hidden, not disabled, without price rights
+                    priceEditAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => addItem({ charge: true, taxable: true })}
+                        className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Add a charge
+                      </button>
+                    )
+                  ) : (
+                    <>
+                      {/* A free-text line with no productId: this just adds a blank row to type into. */}
+                      <button
+                        type="button"
+                        onClick={() => addItem()}
+                        disabled={!priceEditAllowed}
+                        title={
+                          priceEditAllowed
+                            ? "Add a free-text line that isn't in your product catalog"
+                            : PRICE_RIGHTS_COPY
+                        }
+                        className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-navy/70"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Add custom item
+                      </button>
+                      {!priceEditAllowed && (
+                        <p className="text-xs text-navy/60">{PRICE_RIGHTS_COPY}</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <ProductTotals lines={unsettled ? [] : goods} />
+              {/* Totals section */}
+              <div className="mt-4 border-t border-surface-border pt-4">
+                <div className="ml-auto w-64 space-y-2 text-sm">
+                  <div className="flex justify-between text-navy/70 xl:hidden">
+                    <span>Subtotal</span>
+                    <span>{fmt(subtotal)}</span>
+                  </div>
+                  {tax > 0 && (
+                    <div className="flex justify-between text-navy/70 xl:hidden">
+                      <span>{taxRowLabel(settings?.taxRate)}</span>
+                      <span>{fmt(tax)}</span>
+                    </div>
+                  )}
+                  {/* Adjustment row (may be negative) */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-navy/70">Adjustment</span>
+                    <span className="relative flex items-center">
+                      <span aria-hidden className="absolute left-2 text-navy/70">
+                        $
+                      </span>
+                      <MoneyInput
+                        allowNegative
+                        placeholder="0.00"
+                        value={adjustment}
+                        onChange={(v) => setAdjustment(v ?? 0)}
+                        className="w-28 rounded border border-surface-border bg-white py-1 pl-5 pr-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                      />
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3 border-t border-surface-border pt-2 text-sm text-navy">
+                    <span>Total quantity</span>
+                    <span>{totalQty}</span>
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            {/* Notes */}
+            <Card title="Customer notes">
+              <textarea
+                rows={3}
+                placeholder="Add any notes visible to the customer…"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </Card>
+
+            {/* Terms & Conditions */}
+            <Card title="Terms & Conditions">
+              <textarea
+                rows={3}
+                placeholder="Terms and conditions for this invoice…"
+                value={termsText}
+                onChange={(e) => setTermsText(e.target.value)}
+                className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </Card>
+          </div>
+
+          {/* ── Right column (2/5) ── */}
+          <div
+            data-testid="invoice-summary"
+            className="hidden space-y-4 xl:sticky xl:top-4 xl:col-span-2 xl:block xl:self-start"
+          >
+            <Card title="Invoice summary">
+              <dl className="space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-navy/70">Subtotal</dt>
+                  <dd className="font-medium text-navy">{fmt(subtotal)}</dd>
+                </div>
+                {tax > 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-navy/70">{taxRowLabel(settings?.taxRate)}</dt>
+                    <dd className="font-medium text-navy">{fmt(tax)}</dd>
+                  </div>
+                )}
+                {adjustment !== 0 && (
+                  <div className="flex justify-between">
+                    <dt className="text-navy/70">Adjustment</dt>
+                    <dd
+                      className={cn("font-medium", adjustment < 0 ? "text-success" : "text-navy")}
+                    >
+                      {adjustment < 0 ? "-" : "+"}
+                      {fmt(Math.abs(adjustment))}
+                    </dd>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-surface-border pt-2">
+                  <dt className="font-semibold text-navy">Total</dt>
+                  <dd className="text-base font-bold text-navy">{fmt(total)}</dd>
+                </div>
+              </dl>
+            </Card>
+          </div>
+        </div>
+      </fieldset>
+
+      <InlineCreateProductModal
+        isOpen={createProductOpen}
+        onClose={() => {
+          setCreateProductOpen(false);
+          setCreateProductTargetIdx(null);
+        }}
+        onCreated={(product) => {
+          seenProducts.current.set(product.id, product);
+          if (createProductTargetIdx !== null) {
+            // Real box size so a just-created boxed product gets the Boxes+Pcs
+            // editor — mirrors the ProductSearchInput onChange handler above.
+            const upb = boxedUnitsPerBox(product.unitsPerBox);
+            setItems((prev) =>
+              prev.map((item, i) =>
+                i === createProductTargetIdx
+                  ? {
+                      ...item,
+                      description: displayProductName(product),
+                      productId: product.id,
+                      charge: undefined,
+                      unitPrice: parseFloat(product.pricePerUnit) || 0,
+                      unitsPerBox: upb,
+                      boxes: upb ? 1 : undefined,
+                      pieces: upb ? 0 : undefined,
+                      qty: upb ? upb : item.qty || 1,
+                      startedFrom: undefined,
+                    }
+                  : item,
+              ),
+            );
+          }
+          setCreateProductOpen(false);
+          setCreateProductTargetIdx(null);
+        }}
+        initialName={createProductInitialName}
+        initialSku={createProductInitialSku}
+      />
+
+      {/* Sticky bottom bar (Zoho-style) */}
+      <div
+        data-testid="invoice-action-bar"
+        ref={actionBarCb}
+        style={{ left: shell.left, right: shell.right }}
+        className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
+      >
+        {draftBlocked && (
+          <p id={SALE_DRAFT_HINT_ID} className="mx-auto mb-2 max-w-7xl text-xs text-navy/70">
+            {draftBlocked}
+          </p>
+        )}
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
+            {isSale ? (
+              <SaleBarActions
+                invoiceFirst={invoiceFirst}
+                deliveredNow={deliveredNow}
+                pending={
+                  createSale.isPending ? (createSale.variables?.asDraft ? "draft" : "sale") : null
+                }
+                disabled={saleBusy}
+                draftBlocked={draftBlocked}
+                onSell={(send) => withResolvedItems((l) => handleSubmitSale(send, l))}
+                onSaveDraft={saveSaleDraft}
+              />
+            ) : (
+              <>
+                <Button
+                  variant="secondary"
+                  className="min-h-11 max-md:hidden"
+                  leftIcon={<Eye className="h-4 w-4" />}
+                  onClick={() => withResolvedItems((l) => handlePreview(l))}
+                  loading={previewLoading}
+                  disabled={previewLoading || createInvoice.isPending || priceBlocked}
+                >
+                  Preview
+                </Button>
+                <WriteButton
+                  variant="secondary"
+                  className="min-h-11 max-md:hidden"
+                  leftIcon={<Download className="h-4 w-4" />}
+                  onClick={() => withResolvedItems((l) => handleDownload(l))}
+                  loading={downloadLoading}
+                  disabled={
+                    downloadLoading ||
+                    createInvoice.isPending ||
+                    updateInvoice.isPending ||
+                    saveBlocked
+                  }
+                  title="Save as draft and download the PDF without sending"
+                >
+                  Download
+                </WriteButton>
+                <WriteButton
+                  variant="secondary"
+                  className="min-h-11 max-md:hidden"
+                  onClick={() => withResolvedItems((l) => handleSubmit(false, l))}
+                  loading={createInvoice.isPending || updateInvoice.isPending}
+                  disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
+                >
+                  Save as draft
+                </WriteButton>
+                <WriteButton
+                  className="min-h-11"
+                  onClick={() => withResolvedItems((l) => handleSubmit(true, l))}
+                  loading={createInvoice.isPending || updateInvoice.isPending}
+                  disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
+                >
+                  Save and send
+                </WriteButton>
+              </>
+            )}
+            {firstBadLine && (
+              <span className="flex items-center gap-2 text-xs font-medium text-danger max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:justify-end max-md:border-t max-md:border-surface-border max-md:bg-white max-md:px-4">
+                <span className="max-md:sr-only">{SALE_BLOCKED_COPY}</span>
+                <button
+                  type="button"
+                  className="min-h-11 underline"
+                  onClick={() => {
+                    const row = rowRefs.current.get(firstBadLine.key);
+                    row?.scrollIntoView?.({ block: "center" });
+                    row
+                      ?.querySelector<HTMLElement>(
+                        firstBadLine.productId ? "[data-qty-cell] input" : "input",
+                      )
+                      ?.focus();
+                  }}
+                >
+                  Go to the marked line
+                </button>
+              </span>
+            )}
+            <PriceLayerNotice
+              layer={gateNoticeLayer(
+                pricingGate,
+                priceLayer,
+                () => void customerPricesQuery.refetch(),
+              )}
+              unconfirmed={priceBlocked || pricingGate.blockPick}
+              className="ml-2 text-xs text-amber-700"
+            />
+            <ReadOnlyHint className="ml-2 text-xs text-slate-600" />
+            <button
+              onClick={() => router.push("/invoices")}
+              className="min-h-11 rounded-ctl border border-line-strong px-3 py-1.5 text-sm text-navy hover:bg-surface-raised transition-colors max-md:hidden"
+            >
+              Cancel
+            </button>
+            <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
+            {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
+            <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
+          </div>
+          {/* From xl the summary card beside the lines shows the Total, so the bar does not repeat it. */}
+          <div className="shrink-0 text-right xl:hidden">
+            <p className="text-xs text-navy/70 max-[480px]:sr-only">Total amount</p>
+            <p className="text-lg font-bold text-navy max-[480px]:text-base">{fmt(total)}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Print-ready preview modal */}
+      {previewUrl ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 sm:p-6"
+          onClick={() => setPreviewUrl(null)}
+        >
+          <div
+            data-testid="invoice-preview-modal"
+            className="flex h-screen w-full max-w-4xl flex-col overflow-hidden bg-white shadow-2xl supports-[height:100dvh]:h-dvh sm:h-[90vh] sm:rounded-xl sm:supports-[height:100dvh]:h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-surface-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5 sm:pt-3">
+              <h2 className="min-w-0 truncate text-base font-semibold text-navy">
+                Invoice preview
+              </h2>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  variant="secondary"
+                  className="shrink-0 max-sm:h-11"
+                  onClick={() => setPreviewUrl(null)}
+                  disabled={previewLoading}
+                >
+                  Close
+                </Button>
+                <Button
+                  className="shrink-0 max-sm:h-11"
+                  onClick={handleSendFromPreview}
+                  disabled={previewLoading || priceBlocked}
+                >
+                  Send invoice
+                </Button>
+              </div>
+            </div>
+            <PdfPreview
+              src={previewUrl}
+              title="Invoice preview"
+              className="h-full w-full min-h-0 flex-1"
+              getBytes={async () => {
+                if (!previewBlobRef.current) throw new Error("No preview bytes");
+                return previewBlobRef.current;
+              }}
+              fallback={
+                <div className="space-y-3 text-center">
+                  <p className="text-sm text-navy/70">{PDF_PREVIEW_UNAVAILABLE}</p>
+                  <Button variant="secondary" onClick={() => void handleDownload()}>
+                    Download
+                  </Button>
+                </div>
+              }
+            />
+          </div>
+        </div>
+      ) : null}
+      {rw.dialog}
+      {licenseGuard.dialog}
+    </div>
+  );
+}
