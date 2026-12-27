@@ -54,20 +54,74 @@ export function linePrefillFor(
   };
 }
 
+/** The unrounded cost of one piece. */
+const onePiece = (p: Parameters<typeof caseCostPrefill>[0]) =>
+  Number(p.averageCost ?? p.standardCost ?? 0);
+
+/** The "n pieces" tap on a case line (W-3180). A typed cost, an order's or a blank one never changes. */
+export function toPieces(
+  row: {
+    unitCost?: string;
+    packSize?: number | string;
+    costTyped?: boolean;
+    orderCost?: boolean;
+    packTapped?: boolean;
+    suspectCost?: boolean;
+  },
+  product: Parameters<typeof caseCostPrefill>[0],
+) {
+  const unitCost = row.unitCost ?? "";
+  const keep = row.costTyped || row.orderCost || unitCost === "";
+  return {
+    packSize: 1,
+    packTapped: true,
+    unitCost: keep ? unitCost : pieceCost(product),
+    suspectCost: false,
+    casesWas: {
+      packSize: Math.trunc(Number(row.packSize) || 0),
+      packTapped: row.packTapped,
+      suspectCost: row.suspectCost,
+      piece: keep ? undefined : onePiece(product),
+    },
+  };
+}
+
 /**
  * W-3265 swap: an exact code takes over from the product first picked by name. What that pick filled
- * is judged anew; what was typed since stays. A row the pick did not fill keeps its cost and pack.
+ * is judged anew; what was typed since stays, and so does a tap on "n pieces" (W-3180). A row the pick
+ * did not fill keeps its cost and pack.
  */
 export function swapPrefill(
   product: Parameters<typeof linePrefillFor>[0],
   from: Parameters<typeof linePrefillFor>[0],
-  row: { filled?: boolean; unitCost: string; packSize: string },
+  row: {
+    filled?: boolean;
+    unitCost: string;
+    packSize: string;
+    costTyped?: boolean;
+    packTapped?: boolean;
+    casesWas?: { piece?: number };
+  },
 ) {
   const was = row.filled ? linePrefillFor(from, {}) : undefined;
   const fill = linePrefillFor(product, { touched: !was });
-  if (was && row.unitCost !== was.unitCost) fill.unitCost = row.unitCost;
-  if (was && row.packSize !== was.packSize) fill.packSize = row.packSize;
-  return fill;
+  if (!was) return fill;
+  // The tap's own conversion of a filled cost is not a typed cost.
+  const converted = !row.costTyped && !!row.casesWas?.piece;
+  const costTyped = row.unitCost !== was.unitCost && !converted;
+  const next = { ...fill, costTyped, ...(costTyped ? { unitCost: row.unitCost } : {}) };
+  if (row.packTapped && row.packSize === "1")
+    return next.packSize ? { ...next, ...toPieces(next, product), packSize: "1" } : next;
+  if (row.packSize === was.packSize) return next;
+  const n = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  return {
+    ...next,
+    packSize: row.packSize,
+    // A converted cost follows Pcs/case, so it does for the new product too.
+    ...(converted && next.unitCost
+      ? { unitCost: costPerSellingUnit(onePiece(product), n).toFixed(4) }
+      : {}),
+  };
 }
 
 /**
@@ -102,8 +156,8 @@ export function scanPickPatch(
 }
 
 /** Per-piece average (standard cost when there is none), 4 places, or "". */
-export const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
-  const n = Number(p.averageCost ?? p.standardCost ?? 0);
+const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
+  const n = onePiece(p);
   return n > 0 ? n.toFixed(4) : "";
 };
 
