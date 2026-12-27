@@ -2653,4 +2653,77 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(Number(inv.total)).toBe(65);
     expect(inv.items.find((i) => i.productId === s.pA.id)?.description).toBe("Acme Cola 2024");
   }, 90_000);
+
+  describe("W-3294 / W-3286: a line stored as the bare variant name, its product in a family", () => {
+    /** A sent delivered sale whose A line stores "Classic"; A then belongs to the family "Acme Cola". */
+    async function familySale(family = "Acme Cola") {
+      const s = await seed({ withB: true });
+      const parent = await h.prisma.product.create({
+        data: { name: family, unit: "ea", pricePerUnit: 5, currentStock: 0, tenantId: s.tenantId },
+      });
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { name: "Classic", variantName: "Classic", parentProductId: parent.id },
+      });
+      await h.prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoice.id, productId: s.pA.id },
+        data: { description: "Classic" },
+      });
+      return { ...s, parent };
+    }
+    type Family = Awaited<ReturnType<typeof familySale>>;
+    const cutOnOrder = (s: Family) =>
+      h.tenantCtx.run(s.tenantId, () =>
+        h.orders.updateOrderItems(
+          s.order.id,
+          { replaceAll: false, items: [{ id: s.lineA.id, qty: 8, billOnly: true }] } as any,
+          s.principal("TENANT_ADMIN"),
+        ),
+      );
+    /** The edit page's save: each line as the page shows it (`shown` for A), B's price 4 to 3. */
+    const priceB = async (s: Family, shown: string) => {
+      const items = await linesOf(s, { [s.pB.id]: { unitPrice: 3 } });
+      return patch(s, {
+        items: items.map((i) => (i.productId === s.pA.id ? { ...i, description: shown } : i)),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    };
+    const after = async (s: Family) => {
+      const inv = await invoiceOf(s.invoice.id);
+      return [Number(inv.total), inv.items.find((i) => i.productId === s.pA.id)?.description];
+    };
+
+    it("no order save first: the page's family name is not a change", async () => {
+      const s = await familySale();
+      await priceB(s, "Acme Cola - Classic");
+      expect(await after(s)).toEqual([65, "Classic"]);
+    }, 90_000);
+
+    it("after the line is cut on the order: the price on the invoice still saves", async () => {
+      const s = await familySale();
+      await cutOnOrder(s);
+      await priceB(s, "Acme Cola - Classic");
+      expect(await after(s)).toEqual([55, "Classic"]);
+    }, 90_000);
+
+    it.each([false, true])(
+      "the family renamed after sending (order save first: %s): saves",
+      async (orderSave) => {
+        const s = await familySale();
+        await h.prisma.product.update({ where: { id: s.parent.id }, data: { name: "Acme Fizz" } });
+        if (orderSave) await cutOnOrder(s);
+        await priceB(s, "Acme Fizz - Classic");
+        expect(await after(s)).toEqual([orderSave ? 55 : 65, "Classic"]);
+      },
+      90_000,
+    );
+
+    it("guard: a real change of the text is refused as before", async () => {
+      const s = await familySale();
+      await expect(priceB(s, "Acme Cola - Cherry")).rejects.toEqual(
+        coded(400, "INVOICE_SALE_LINE_REFUSED"),
+      );
+      expect(await after(s)).toEqual([70, "Classic"]);
+    }, 90_000);
+  });
 });

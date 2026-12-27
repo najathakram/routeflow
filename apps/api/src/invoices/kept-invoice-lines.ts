@@ -160,10 +160,11 @@ export function keepSentWording<T extends Record<string, any>>(
 ): T[] {
   for (const line of lines as Array<Record<string, any>>) {
     if (!line.orderItemId || !line.productId) continue;
-    const was = stored.find(
+    const [was, second] = stored.filter(
       (r) => r.orderItemId === line.orderItemId && r.productId === line.productId,
     );
-    if (!was?.invoice || was.invoice.status === "DRAFT") continue;
+    // two rows for one line: no telling which text is this line's, so the order's stands
+    if (second || !was?.invoice || was.invoice.status === "DRAFT") continue;
     line.description = was.description;
     if (same(was.unitLabel, line.unitLabel)) line.msrp = was.msrp ?? null;
   }

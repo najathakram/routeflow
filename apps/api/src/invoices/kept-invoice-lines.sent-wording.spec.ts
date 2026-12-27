@@ -267,4 +267,32 @@ describe("W-3286: an issued invoice keeps its wording when its order is saved", 
   it("T1b: a changed selling unit still keeps the text", async () => {
     expect((await rebuildOne("SENT", { unitLabel: "Case" })).description).toBe(OLD);
   });
+
+  it.each([
+    ["first", ["Acme Cola 2024", "2 free, with thanks"]],
+    ["second", ["2 free, with thanks", "Acme Cola 2024"]],
+  ])("two stored rows on one line and product (%s order): the order's text", async (_n, texts) => {
+    const update = jest.fn();
+    const none = { count: jest.fn().mockResolvedValue(0), updateMany: jest.fn() };
+    const rows = texts.map((description, k) => ({
+      id: `r-${k}`,
+      orderItemId: "a",
+      productId: "p-1",
+      description,
+      msrp: 9.99,
+      unitLabel: null,
+      invoice: { status: "SENT" },
+    }));
+    const create = await rebuildKeptItems(
+      {
+        invoiceItem: { findMany: async () => rows, deleteMany: jest.fn(), update },
+        creditNoteItem: none,
+        returnItem: none,
+      } as any,
+      "inv-1",
+      [],
+      [{ orderItemId: "a", productId: "p-1", description: "Acme Cola", msrp: 12.99 }],
+    );
+    expect(create.map((c) => [c.description, c.msrp])).toEqual([["Acme Cola", 12.99]]);
+  });
 });

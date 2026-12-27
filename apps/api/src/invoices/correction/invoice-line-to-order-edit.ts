@@ -20,6 +20,7 @@ import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.
 import { invoiceEditDecision } from "../invoice-edit-policy";
 import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { LINE_NAME_PRODUCT_SELECT, type LooseLineProduct } from "../invoice-line-name";
 import { isNsfLine, type InvoiceItemSystemKind } from "../nsf-line";
 import {
   assertInvoiceCurrent,
@@ -88,6 +89,7 @@ type StoredRow = {
   systemKind?: InvoiceItemSystemKind | null;
   overrideReason?: string | null;
   priceType?: string | null;
+  product?: LooseLineProduct | null;
 };
 type SaleLine = {
   id: string;
@@ -443,7 +445,10 @@ async function readSaleEdit(
 
   const db = deps.prisma.forTenant();
   const stored: StoredRow[] = dto.items
-    ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
+    ? await db.invoiceItem.findMany({
+        where: { invoiceId: inv.id },
+        include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
+      })
     : [];
   // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
