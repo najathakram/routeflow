@@ -71,6 +71,8 @@ import type { ImportColumnAlias } from "@routeflow/types";
 import type {
   ImportCostIsPer,
   ImportCostQuestion,
+  ImportCostRow,
+  ImportCostRowAnswers,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
@@ -237,20 +239,35 @@ function formatCell(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** The saved piece cost in money; at full precision only when cents would show no change. */
+function costChange(from: unknown, to: unknown): string {
+  const money = (v: unknown) =>
+    v == null || v === "" ? "none" : formatMoney(v as string | number);
+  const cells = [money(from), money(to)];
+  if (cells[0] !== cells[1]) return cells.join(" → ");
+  return [from, to].map((v) => `$${Number(v).toFixed(4)}`).join(" → ");
+}
+
 function ChangesCell({ changes }: { changes?: Record<string, { from: unknown; to: unknown }> }) {
   if (!changes || Object.keys(changes).length === 0) {
     return <span className="text-navy/40">—</span>;
   }
   return (
     <ul className="space-y-0.5">
-      {Object.entries(changes).map(([field, { from, to }]) => (
-        <li key={field} className="whitespace-nowrap">
-          <span className="font-medium text-navy/70">{field}</span>{" "}
-          <span className="font-mono text-navy/50">{formatCell(from)}</span>
-          <span className="text-navy/40"> → </span>
-          <span className="font-mono text-navy">{formatCell(to)}</span>
-        </li>
-      ))}
+      {Object.entries(changes).map(([field, { from, to }]) =>
+        field === "standardCost" ? (
+          <li key={field} className="whitespace-nowrap">
+            <span className="font-medium text-navy/70">Cost:</span> {costChange(from, to)}
+          </li>
+        ) : (
+          <li key={field} className="whitespace-nowrap">
+            <span className="font-medium text-navy/70">{field}</span>{" "}
+            <span className="font-mono text-navy/50">{formatCell(from)}</span>
+            <span className="text-navy/40"> → </span>
+            <span className="font-mono text-navy">{formatCell(to)}</span>
+          </li>
+        ),
+      )}
     </ul>
   );
 }
@@ -503,15 +520,89 @@ function SkippedColumnsNotice({
   );
 }
 
-/** W-3297: one question per file. A tap previews again with the answer; Import never waits for one. */
+/** W-3297: the answers a preview was made with, so the next request sends the same ones. */
+interface CostAnswers {
+  all?: ImportCostIsPer;
+  rows: ImportCostRowAnswers;
+}
+const answersOf = (q?: ImportCostQuestion): CostAnswers => ({
+  all: q?.answer,
+  rows: Object.fromEntries(q?.rows.filter((r) => r.chosen).map((r) => [r.row, r.per]) ?? []),
+});
+
+const costButton = (on: boolean) =>
+  cn(
+    "min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium transition-colors aria-disabled:opacity-60",
+    on
+      ? "border-brand-500 bg-brand-500 text-white"
+      : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
+  );
+
+/** How many products the list shows before "Show all". */
+const COST_ROWS_SHOWN = 5;
+
+/** What the import saves for one product, with its own Box / Piece choice. The figures come from the server. */
+function CostRow({
+  row: { name, per, piece, box },
+  busy,
+  onPick,
+}: {
+  row: ImportCostRow;
+  busy: boolean;
+  onPick: (per: ImportCostRow["per"]) => void;
+}) {
+  const figures = [`${formatMoney(box)} a box`, `${formatMoney(piece)} a piece`];
+  if (per === "piece") figures.reverse();
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <div className="min-w-0 flex-1 basis-40">
+        <p className="break-words font-medium">{name}</p>
+        <p>{figures.join(" = ")}</p>
+      </div>
+      <div className="flex gap-2">
+        {(["box", "piece"] as const).map((value) => {
+          const word = value === "box" ? "Box" : "Piece";
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-label={`${word}: ${name}`}
+              aria-pressed={per === value}
+              aria-disabled={busy}
+              onClick={() => onPick(value)}
+              className={cn(costButton(per === value), "min-w-[64px]")}
+            >
+              {word}
+            </button>
+          );
+        })}
+      </div>
+    </li>
+  );
+}
+
+/** W-3297: one question per file, and each product's own choice. A tap previews again; Import never waits for one. */
 function CostQuestion({
-  question: { answer, doubtful, boxed, example },
+  question,
+  busy,
   onAnswer,
 }: {
   question: ImportCostQuestion;
-  onAnswer: (answer: ImportCostIsPer) => void;
+  busy: boolean;
+  onAnswer: (answers: CostAnswers) => void;
 }) {
   const titleId = React.useId();
+  const [showAll, setShowAll] = React.useState(false);
+  const { answer, doubtful, boxed, example, rows } = question;
+  const chosen = answersOf(question);
+  // a product with its own choice can differ from the answer for the file; that answer then no longer describes the list
+  const holds = (value: ImportCostIsPer) =>
+    answer === value &&
+    rows.every(
+      (r) =>
+        !r.chosen ||
+        (r.per === "box") === (value === "box-doubtful" ? r.doubtful : value === "box"),
+    );
   const { cost, pack, price } = example;
   const choices: [ImportCostIsPer, string][] = [
     ["box", `For a box: about ${formatMoney(costFromLevel(String(cost), pack))} a piece`],
@@ -535,26 +626,43 @@ function CostQuestion({
       <p className="mt-0.5">
         This file says {formatMoney(cost)}. The product has {pack} in a box, and a box sells for{" "}
         {formatMoney(price)}. Your answer applies to the Cost column for the boxed products in this
-        file.
+        file. Below it, you can change one product at a time.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {choices.map(([value, words]) => (
           <button
             key={value}
             type="button"
-            aria-pressed={answer === value}
-            onClick={() => onAnswer(value)}
-            className={cn(
-              "min-h-[44px] flex-1 basis-56 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
-              answer === value
-                ? "border-brand-500 bg-brand-500 text-white"
-                : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
-            )}
+            aria-pressed={holds(value)}
+            aria-disabled={busy}
+            onClick={() => onAnswer({ all: value, rows: {} })}
+            className={cn(costButton(holds(value)), "flex-1 basis-56")}
           >
             {words}
           </button>
         ))}
       </div>
+      <p className="mt-3 font-medium">What Import saves</p>
+      <ul className="divide-y divide-surface-border">
+        {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (
+          <CostRow
+            key={r.row}
+            row={r}
+            busy={busy}
+            onPick={(per) => onAnswer({ all: answer, rows: { ...chosen.rows, [r.row]: per } })}
+          />
+        ))}
+      </ul>
+      {rows.length > COST_ROWS_SHOWN && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+          className={costButton(false)}
+        >
+          {showAll ? `Show the first ${COST_ROWS_SHOWN}` : `Show all ${rows.length}`}
+        </button>
+      )}
     </div>
   );
 }
@@ -623,7 +731,7 @@ export function ImportCsvPanel({
   };
 
   // The answer lives in the preview it made, so Import always sends the one behind the figures on the page.
-  const run = async (dryRun: boolean, costIsPer = preview?.costQuestion?.answer) => {
+  const run = async (dryRun: boolean, cost = answersOf(preview?.costQuestion)) => {
     if (!file) return;
     setLoading(dryRun ? "preview" : "import");
     if (dryRun) {
@@ -633,8 +741,9 @@ export function ImportCsvPanel({
     try {
       const formData = new FormData();
       formData.append("file", file);
+      if (Object.keys(cost.rows).length > 0) formData.append("costRows", JSON.stringify(cost.rows));
       const res = await apiClient.post(
-        `${endpoint}?dryRun=${dryRun}${costIsPer ? `&costIsPer=${costIsPer}` : ""}`,
+        `${endpoint}?dryRun=${dryRun}${cost.all ? `&costIsPer=${cost.all}` : ""}`,
         formData,
         {
           headers: { "Content-Type": "multipart/form-data" },
@@ -872,8 +981,9 @@ export function ImportCsvPanel({
       {costQuestion && (
         <CostQuestion
           question={costQuestion}
-          onAnswer={(answer) => {
-            if (loading === null) void run(true, answer);
+          busy={loading !== null}
+          onAnswer={(answers) => {
+            if (loading === null) void run(true, answers);
           }}
         />
       )}
@@ -949,6 +1059,7 @@ export function ImportCsvPanel({
                 {summarize(active)}
                 {costQuestion &&
                   !costQuestion.answer &&
+                  costQuestion.rows.some((r) => r.doubtful && !r.chosen) &&
                   ". The question above asks if the cost is for a box or for one piece."}
               </>
             )}

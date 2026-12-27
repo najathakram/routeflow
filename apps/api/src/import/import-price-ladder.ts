@@ -18,6 +18,7 @@ import { asLadderProduct } from "../products/line-units";
 import type { CatalogTx } from "../products/product-catalog-sync";
 import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
 import type { ImportNote } from "@routeflow/types";
+import type { CostPerBoxResult } from "./import-cost-per-box";
 import {
   PACK_COST_ABOVE_PIECE_NOTE,
   boxCostAboveRateNote,
@@ -207,7 +208,10 @@ export function packIntroWarnings(
 }
 
 /** What a row's Cost per box cell said (import-cost-per-box.ts): its notes, and the typed cell when it carried one. */
-export type BoxNotes = { notes: ImportNote[]; cell?: string };
+export type BoxNotes = Pick<CostPerBoxResult, "notes" | "cell" | "asked">;
+
+/** The cost question covers the figure (W-3297). Read as a box cost, it is still named when it is above the box price. */
+const settled = (box?: BoxNotes) => !!box?.asked && box.cell === undefined;
 
 /** The cost-above-the-piece line of an update row: its own words for a row that came in through Cost per box. */
 const aboveWarning = (cell: string | undefined, changes: Row, existing: Row): ImportNote =>
@@ -261,7 +265,7 @@ export async function updateRowNotes(
       },
       Number(existing.unitsPerBox),
     );
-  const costAbove = intro.costAbove || bare;
+  const above = intro.costAbove || bare;
   const typed = new Set(Object.keys(values).filter((k) => values[k] !== undefined));
   const tenantId = db.getTenantId() as string;
   const tiers = await updatePriceLadder(catalogOf(db), {
@@ -276,11 +280,11 @@ export async function updateRowNotes(
     notes: [
       ...(box?.notes ?? []),
       ...intro.notes,
-      ...(costAbove ? [aboveWarning(box?.cell, changes, existing)] : []),
+      ...(above && !settled(box) ? [aboveWarning(box?.cell, changes, existing)] : []),
       ...tiers.notes,
     ],
     moved: tiers.moved,
-    costAbove,
+    costAbove: above && !box?.asked,
   };
 }
 
@@ -297,8 +301,12 @@ export async function createRowNotes(
   const tenantId = db.getTenantId() as string;
   const variant = await newVariantPriceLadder(catalogOf(db), { tenantId, ...rest });
   return {
-    notes: [...(box?.notes ?? []), ...(packCost ? [packCost] : []), ...variant.notes],
+    notes: [
+      ...(box?.notes ?? []),
+      ...(packCost && !settled(box) ? [packCost] : []),
+      ...variant.notes,
+    ],
     inherited: variant.inherited,
-    costAbove: packCost !== null,
+    costAbove: packCost !== null && !box?.asked,
   };
 }

@@ -42,4 +42,20 @@ describe("ImportController.importProducts: the support session reaches the impor
       expect.objectContaining({ costIsPer: "box" }),
     );
   });
+
+  it("W-3297: the choices per row reach the import", async () => {
+    const { controller, importService } = build();
+    await controller.importProducts(
+      file,
+      { sub: "user-1" } as never,
+      "true",
+      undefined,
+      '{"3":"piece"}',
+    );
+    expect(importService.importProducts).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      "user-1",
+      expect.objectContaining({ costRows: { 3: "piece" } }),
+    );
+  });
 });

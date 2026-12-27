@@ -2584,7 +2584,7 @@ export class ImportService {
     costQuestion?: ImportCostQuestion;
   }> {
     const dryRun = !!opts?.dryRun;
-    const costQuestion = new CostQuestion(opts?.costIsPer);
+    const costQuestion = new CostQuestion(opts);
     const impersonatedBy = opts?.impersonatedBy ?? null;
     const rawRows = this.parseCsv(buffer);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
@@ -2688,6 +2688,7 @@ export class ImportService {
         impersonatedBy,
         fileName: opts.fileName,
         costIsPer: opts.costIsPer,
+        costRows: opts.costRows,
         buffer,
       });
       return {

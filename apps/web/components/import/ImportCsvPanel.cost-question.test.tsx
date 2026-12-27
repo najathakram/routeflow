@@ -31,6 +31,7 @@ const ask: ImportCostQuestion = {
   doubtful: 510,
   boxed: 510,
   example: { cost: 47, pack: 12, price: 48 },
+  rows: [{ row: 1, name: "acme-cola", per: "piece", piece: 47, box: 564, doubtful: true }],
 };
 const question = () =>
   screen.queryByRole("group", { name: "Is the cost for a box or for one piece?" });
@@ -58,6 +59,7 @@ async function preview(q?: ImportCostQuestion) {
   fireEvent.click(screen.getByTestId("p-preview-button"));
   await screen.findByTestId("p-summary");
 }
+const sentRows = () => post.mock.calls.map(([, body]) => (body as FormData).get("costRows"));
 const urls = () => post.mock.calls.map(([u]) => u);
 
 beforeEach(() => jest.clearAllMocks());
@@ -155,6 +157,135 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
     await waitFor(() => expect(screen.getByTestId("p-preview-button")).toBeEnabled());
     expect(question()).toBeNull();
     expect(screen.getByTestId("p-import-button")).toBeDisabled();
+  });
+
+  describe("the list of products", () => {
+    const grape = {
+      row: 2,
+      name: "acme-grape",
+      per: "box",
+      piece: 3.9167,
+      box: 47,
+      doubtful: true,
+    };
+    const cheap = {
+      row: 3,
+      name: "acme-cheap",
+      per: "box",
+      piece: 0.2917,
+      box: 3.5,
+      doubtful: true,
+    };
+    const two = {
+      ...ask,
+      doubtful: 2,
+      boxed: 2,
+      answer: "box",
+      rows: [grape, cheap],
+    } as ImportCostQuestion;
+    const fixed = {
+      ...two,
+      rows: [grape, { ...cheap, per: "piece", piece: 3.5, box: 42, chosen: true }],
+    } as ImportCostQuestion;
+    const line = (name: string) => within(question()!).getByText(name).closest("li")!;
+
+    it("says per product what is saved, from the server's figures", async () => {
+      await preview(fixed);
+      expect(line("acme-grape")).toHaveTextContent("$47.00 a box = $3.92 a piece");
+      expect(line("acme-cheap")).toHaveTextContent("$3.50 a piece = $42.00 a box");
+      expect(button("Box: acme-grape")).toHaveAttribute("aria-pressed", "true");
+      expect(button("Piece: acme-grape")).toHaveAttribute("aria-pressed", "false");
+      expect(button("Piece: acme-cheap")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("a tap changes only that product, and Import sends the same choices", async () => {
+      await preview(two);
+      post.mockResolvedValueOnce(result(fixed));
+      fireEvent.click(button("Piece: acme-cheap"));
+      await waitFor(() =>
+        expect(button("Piece: acme-cheap")).toHaveAttribute("aria-pressed", "true"),
+      );
+      expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "false"); // no longer true of every product
+      await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
+      post.mockResolvedValueOnce(result(fixed, false));
+      fireEvent.click(screen.getByTestId("p-import-button"));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+      expect(urls().slice(1)).toEqual([
+        "/import/products?dryRun=true&costIsPer=box",
+        "/import/products?dryRun=false&costIsPer=box",
+      ]);
+      expect(sentRows()).toEqual([null, '{"3":"piece"}', '{"3":"piece"}']);
+    });
+
+    it("a second tap keeps the first one, and a big button sets them all again", async () => {
+      await preview(fixed);
+      post.mockResolvedValueOnce(result(fixed));
+      fireEvent.click(button("Piece: acme-grape"));
+      await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
+      post.mockResolvedValueOnce(result(two));
+      fireEvent.click(button(FOR_BOX));
+      await waitFor(() => expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "true"));
+      expect(sentRows()).toEqual([null, '{"2":"piece","3":"piece"}', null]);
+    });
+
+    it("a tap before any answer sends that product only; the question stays open for the rest", async () => {
+      const open = { ...two, answer: undefined } as ImportCostQuestion;
+      await preview(open);
+      post.mockResolvedValueOnce(
+        result({ ...open, rows: [{ ...grape, chosen: true }, cheap] } as never),
+      );
+      fireEvent.click(button("Box: acme-grape"));
+      await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
+      expect(urls()[1]).toBe("/import/products?dryRun=true");
+      expect(sentRows()[1]).toBe('{"2":"box"}');
+      expect(screen.getByTestId("p-summary")).toHaveTextContent(ASKED);
+    });
+
+    it("every doubtful product chosen on its own: nothing is left to ask", async () => {
+      const rows = [grape, cheap].map((x) => ({ ...x, chosen: true }));
+      await preview({ ...two, answer: undefined, rows } as ImportCostQuestion);
+      expect(screen.getByTestId("p-summary")).not.toHaveTextContent(ASKED);
+    });
+
+    it("shows 5, then all of them", async () => {
+      const rows = Array.from({ length: 128 }, (_, i) => ({
+        ...grape,
+        row: i + 2,
+        name: `acme-${i}`,
+      }));
+      await preview({ ...two, rows } as ImportCostQuestion);
+      expect(within(question()!).getAllByRole("listitem")).toHaveLength(5);
+      fireEvent.click(button("Show all 128"));
+      expect(within(question()!).getAllByRole("listitem")).toHaveLength(128);
+      expect(button("Show the first 5")).toHaveAttribute("aria-expanded", "true");
+    });
+  });
+
+  it.each([
+    [null, 47, "Cost: none → $47.00"],
+    ["47.0000", 3.9167, "Cost: $47.00 → $3.92"],
+    ["3.9200", 3.9167, "Cost: $3.9200 → $3.9167"],
+  ])("the changes column reads in plain words: %s to %s", async (from, to, words) => {
+    const r = result();
+    (r.data.rows as unknown[]).push({
+      row: 2,
+      label: "acme-grape",
+      action: "update",
+      changes: { standardCost: { from, to } },
+    });
+    post.mockResolvedValueOnce(r);
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={[]}
+        testIdPrefix="p"
+      />,
+    );
+    pick();
+    fireEvent.click(screen.getByTestId("p-preview-button"));
+    expect(await screen.findByTestId("p-row-2")).toHaveTextContent(words);
   });
 
   it("nothing to ask: no question", async () => {

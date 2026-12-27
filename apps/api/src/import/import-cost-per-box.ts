@@ -1,4 +1,10 @@
-import type { ImportCostIsPer, ImportCostQuestion, ImportNote } from "@routeflow/types";
+import { BadRequestException } from "@nestjs/common";
+import type {
+  ImportCostIsPer,
+  ImportCostQuestion,
+  ImportCostRowAnswers,
+  ImportNote,
+} from "@routeflow/types";
 import { MAX_STANDARD_COST } from "./import-columns";
 import {
   boxCostDividedNote,
@@ -8,6 +14,7 @@ import {
   pieceCostTooHighNote,
 } from "./import-notes";
 import {
+  costPerSellingUnit,
   costUnitAsk,
   pieceCostFromSellingUnit,
   roundMoney,
@@ -32,6 +39,8 @@ export interface CostPerBoxResult {
   notes: ImportNote[];
   /** The box cell as typed, when the row carried one: the warnings then speak of the box, not of Cost. */
   cell?: string;
+  /** W-3297: the cost question speaks for this row's Cost, so no warning asks if it is a box cost. */
+  asked?: boolean;
 }
 
 /** Where the pack comes from when the row's own cell is blank: the stored product, or the family a variant joins. */
@@ -49,19 +58,53 @@ export const COST_IS_PER: { [K in ImportCostIsPer]: K } = {
   piece: "piece",
 };
 
+/** The `costRows` form field, `{"<row>": "box" | "piece"}`; blank = none. */
+export function parseCostRows(raw: string | undefined): ImportCostRowAnswers | undefined {
+  if (!raw?.trim()) return undefined;
+  let rows: unknown;
+  try {
+    rows = JSON.parse(raw);
+  } catch {
+    rows = null;
+  }
+  const ok =
+    typeof rows === "object" &&
+    rows !== null &&
+    !Array.isArray(rows) &&
+    Object.entries(rows).every(([k, v]) => /^\d+$/.test(k) && (v === "box" || v === "piece"));
+  if (!ok) throw new BadRequestException('costRows must be { "<row>": "box" or "piece" } as JSON');
+  return rows as ImportCostRowAnswers;
+}
+
+/** A row's Cost as the question saw it. */
+type SeenCost = ImportCostQuestion["example"] & {
+  row: number;
+  per: "box" | "piece";
+  doubtful: boolean;
+};
+
 /**
  * W-3297: one run's question about the Cost column. It judges the cell, not whether the product changes, so a file that
  * repeats a wrong stored cost still asks. The answer only decides whether `applyBoxCost` reads the cell as a box cost.
  */
 export class CostQuestion {
-  private readonly seen: (ImportCostQuestion["example"] & { row: number; doubtful: boolean })[] =
-    [];
+  private readonly seen: SeenCost[] = [];
 
-  constructor(private readonly answer?: ImportCostIsPer) {}
+  constructor(
+    private readonly opts: {
+      costIsPer?: ImportCostIsPer;
+      costRows?: ImportCostRowAnswers;
+      dryRun?: boolean;
+    } = {},
+  ) {}
 
-  /** Notes a boxed row's Cost, and says whether the answer reads it as a box cost. */
-  isBox(row: number, cost: number, pack: number, price: number, stored?: Row): boolean {
-    if (!(pack > 1) || !(cost > 0)) return false;
+  /**
+   * Notes a boxed row's Cost, and says how it is read: the row's own answer, else the one for the file. `asked`: a
+   * preview lists the row under the question, or the person answered it. An unanswered import still warns.
+   */
+  read(row: number, cost: number, pack: number, price: number, stored?: Row) {
+    if (!(pack > 1) || !(cost > 0)) return { box: false, asked: false };
+    const { costIsPer: all, costRows, dryRun } = this.opts;
     const average = stored?.averageCost == null ? null : Number(stored.averageCost);
     const ask =
       price > 0
@@ -73,27 +116,45 @@ export class CostQuestion {
           })
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
-    this.seen.push({ row, cost, pack, price, doubtful });
-    return this.answer === "box" || (this.answer === "box-doubtful" && doubtful);
+    const box = all === "box" || (all === "box-doubtful" && doubtful);
+    const per = costRows?.[row] ?? (box ? "box" : "piece");
+    this.seen.push({ row, cost, pack, price, per, doubtful });
+    return { box: per === "box", asked: doubtful && !!(dryRun || all || costRows?.[row]) };
   }
 
   /** The result's `costQuestion`, or nothing. A row the import leaves out isn't counted. */
-  result(plans: readonly { row: number; action: string }[]): { costQuestion?: ImportCostQuestion } {
-    const leftOut = new Set(plans.filter((p) => p.action === "skip").map((p) => p.row));
-    const boxed = this.seen.filter((r) => !leftOut.has(r.row));
+  result(plans: readonly { row: number; label: string; action: string }[]): {
+    costQuestion?: ImportCostQuestion;
+  } {
+    const { costIsPer: answer, costRows } = this.opts;
+    const names = new Map(plans.filter((p) => p.action !== "skip").map((p) => [p.row, p.label]));
+    const boxed = this.seen.filter((r) => names.has(r.row));
     const doubtful = boxed.filter((r) => r.doubtful);
-    const first = doubtful[0] ?? (this.answer && boxed[0]);
+    const first = doubtful[0] ?? (answer && boxed[0]);
     if (!first) return {};
     return {
       costQuestion: {
-        ...(this.answer ? { answer: this.answer } : {}),
+        ...(answer ? { answer } : {}),
         doubtful: doubtful.length,
         boxed: boxed.length,
         example: { cost: first.cost, pack: first.pack, price: first.price },
+        rows: [...doubtful, ...boxed.filter((r) => !r.doubtful)].map((r) => ({
+          row: r.row,
+          name: names.get(r.row)!,
+          per: r.per,
+          piece: r.per === "box" ? boxToPiece(String(r.cost), r.pack) : roundUnitCost(r.cost),
+          box: r.per === "box" ? r.cost : roundMoney(costPerSellingUnit(r.cost, r.pack)),
+          doubtful: r.doubtful,
+          ...(costRows?.[r.row] ? { chosen: true } : {}),
+        })),
       },
     };
   }
 }
+
+/** The one division: the figure a box cost is saved as. */
+const boxToPiece = (cell: string, pack: number) =>
+  roundUnitCost(pieceCostFromSellingUnit(cell, pack));
 
 /**
  * Turns the row's `costPerBox` cell, or a Cost the person said is per box, into `standardCost` (per piece), in
@@ -136,9 +197,12 @@ export async function applyBoxCost(
     values.standardCost = spare;
     return { refused: false, notes: [] };
   }
-  if (boxCell === undefined && !question.isBox(pack.row, cost!, n, price, stored)) {
-    return { refused: false, notes: unused(cost!) };
-  }
+  const read =
+    boxCell === undefined
+      ? question.read(pack.row, cost!, n, price, stored)
+      : { box: true, asked: false };
+  const { asked } = read;
+  if (!read.box) return { refused: false, notes: unused(cost!), asked };
   const cell = boxCell ?? String(cost);
   const refuse = (reason: string): CostPerBoxResult => {
     skip(reason);
@@ -146,7 +210,7 @@ export async function applyBoxCost(
   };
   if (!Number.isFinite(n) || n < 1) return refuse(COST_PER_BOX_NEEDS_PACK);
 
-  const piece = roundUnitCost(pieceCostFromSellingUnit(cell, n));
+  const piece = boxToPiece(cell, n);
   if (piece > MAX_STANDARD_COST) {
     return refuse(
       `Cost per box ${cell} / ${n} = ${piece} per piece. The cost of one piece must be ${MAX_STANDARD_COST} or less.`,
@@ -166,5 +230,5 @@ export async function applyBoxCost(
   }
   const shows = roundMoney(savesAs(cell, n));
   if (shows !== roundMoney(Number(cell))) notes.push(boxCostSavedAsNote(cell, piece, shows));
-  return { refused: false, notes, cell };
+  return { refused: false, notes, cell, asked };
 }

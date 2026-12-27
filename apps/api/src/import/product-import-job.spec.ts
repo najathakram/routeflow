@@ -65,8 +65,11 @@ describe("product import background job", () => {
         userId: "user-1",
         buffer: Buffer.from("a"),
         costIsPer: "box",
+        costRows: { 3: "piece" },
       } as never);
-      expect(queue.add.mock.calls[0][1]).toEqual(expect.objectContaining({ costIsPer: "box" }));
+      expect(queue.add.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ costIsPer: "box", costRows: { 3: "piece" } }),
+      );
     });
 
     it("retains a failed job for 48 hours, not 7 days", async () => {
@@ -182,8 +185,12 @@ describe("product import background job", () => {
       const { proc, importService } = build();
       const j = jobWith();
       j.data.costIsPer = "box";
+      j.data.costRows = { 3: "piece" };
       await proc.handle(j as never);
-      expect(importService.importProducts.mock.calls[0][2].costIsPer).toBe("box");
+      expect(importService.importProducts.mock.calls[0][2]).toMatchObject({
+        costIsPer: "box",
+        costRows: { 3: "piece" },
+      });
     });
 
     it("reports progress only when the percent moves (every 1%), with the running counts", async () => {
