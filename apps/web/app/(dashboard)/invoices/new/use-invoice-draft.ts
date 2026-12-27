@@ -9,9 +9,31 @@ import {
   readInvoiceDraft,
   sanitizeSnapshot,
   writeInvoiceDraft,
-  type StoredInvoiceDraft,
+  type InvoiceDraftSnapshot,
   type SubmitKey,
 } from "@/lib/invoice-draft-storage";
+
+/** What differs between two kept forms (W-2995: New supplier bill keeps itself the same way). */
+export interface DraftKind<S> {
+  read(key: string | null): { savedAt: number; snapshot: S } | null;
+  write(key: string | null, form: unknown): unknown;
+  /** `held`: the key this tab holds. `saved`: the record now exists on the server. */
+  clear(key: string | null, held?: string, saved?: boolean): void;
+  /** Nothing the person entered is in the form. */
+  isEmpty(form: unknown): boolean;
+  /** A form that opens and closes on one page: its key is made when first kept, and it is written at once. */
+  reopens?: boolean;
+}
+
+const INVOICE: DraftKind<InvoiceDraftSnapshot> = {
+  read: (key) => readInvoiceDraft(key),
+  write: (key, form) => writeInvoiceDraft(key, form),
+  clear: (key) => clearInvoiceDraft(key),
+  isEmpty: (form) => {
+    const snap = sanitizeSnapshot(form);
+    return !!snap && isPristineSnapshot(snap);
+  },
+};
 
 /**
  * ROW 447: keeps the new-invoice form in localStorage (debounced) and surfaces a stored draft as an OFFER.
@@ -24,16 +46,26 @@ import {
  *   answer must not lose it, and a used one must not come back.
  * - A pending write is flushed on pagehide so a quick refresh does not lose the last keystrokes.
  */
-export function useInvoiceDraft(key: string | null, form: unknown | null) {
+export function useInvoiceDraft<S extends { submitKey?: string } = InvoiceDraftSnapshot>(
+  key: string | null,
+  form: unknown | null,
+  kind: DraftKind<S> = INVOICE as unknown as DraftKind<S>,
+) {
   const [loadedKey, setLoadedKey] = React.useState<string | null>(null);
-  const [offer, setOffer] = React.useState<StoredInvoiceDraft | null>(null);
+  const [offer, setOffer] = React.useState<{ savedAt: number; snapshot: S } | null>(null);
   const closedRef = React.useRef(false);
   const formRef = React.useRef(form);
   formRef.current = form;
 
   React.useEffect(() => {
-    setOffer(key ? readInvoiceDraft(key) : null);
+    // On opening only: a save still on its way when the form closes needs the key it sent.
+    if (kind.reopens && key) {
+      submitKey.adopt(undefined);
+      closedRef.current = false;
+    }
+    setOffer(key ? kind.read(key) : null);
     setLoadedKey(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `kind` and `submitKey` never change
   }, [key]);
 
   const writable = !!key && loadedKey === key && !offer;
@@ -54,22 +86,26 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
       if (mounted.current && live.current.writable && !closedRef.current) write(live.current.key);
     });
     function write(k: string | null) {
-      if (formRef.current)
-        writeInvoiceDraft(k, { ...(formRef.current as object), submitKey: holder.peek() });
+      const now = formRef.current;
+      if (!now) return;
+      if (kind.reopens && !kind.isEmpty(now)) holder.current();
+      kind.write(k, { ...(now as object), submitKey: holder.peek() });
     }
     return Object.assign(holder, { write });
   });
 
   React.useEffect(() => {
     if (!writable || !form || closedRef.current) return;
-    const t = setTimeout(() => {
+    const keep = () => {
       if (closedRef.current) return;
-      const snap = sanitizeSnapshot(form);
       // Everything emptied out again: the old entry would restore something the user removed.
-      if (snap && isPristineSnapshot(snap)) clearInvoiceDraft(key);
+      if (kind.isEmpty(form)) kind.clear(key, submitKey.peek());
       else submitKey.write(key);
-    }, INVOICE_DRAFT_DEBOUNCE_MS);
+    };
+    if (kind.reopens) return keep();
+    const t = setTimeout(keep, INVOICE_DRAFT_DEBOUNCE_MS);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `kind` never changes
   }, [writable, form, key, submitKey]);
 
   React.useEffect(() => {
@@ -86,6 +122,9 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
     submitKey: submitKey as SubmitKey,
     /** The stored draft being offered, or null. */
     offer,
+    heldKey: () => submitKey.peek(),
+    /** Write now, not at the next change. */
+    flush: () => submitKey.write(key),
     /** The offer was applied (or answered): writes resume. */
     resolveOffer: React.useCallback(() => {
       if (live.current.offer) submitKey.adopt(live.current.offer.snapshot.submitKey);
@@ -93,15 +132,19 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
     }, [submitKey]),
     /** Discard: remove the entry and close the offer. */
     discard: React.useCallback(() => {
-      clearInvoiceDraft(key);
+      kind.clear(key, submitKey.peek());
+      // The next thing typed here is another record.
+      if (kind.reopens) submitKey.adopt(undefined);
       setOffer(null);
-    }, [key]),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- `kind` never changes
+    }, [key, submitKey]),
     /** A save succeeded: remove the entry and stop writing. */
     clear: React.useCallback(() => {
       closedRef.current = true;
+      kind.clear(key, submitKey.peek(), true);
       submitKey.adopt(undefined);
-      clearInvoiceDraft(key);
       setOffer(null);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- `kind` never changes
     }, [key, submitKey]),
   };
 }

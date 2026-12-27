@@ -82,10 +82,14 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export async function postWithKey<T>(
   url: string,
   body: unknown,
-  keys: CreateKeys,
+  /** `answer`: what the holder already knows about this body; then nothing is sent. */
+  keys: CreateKeys & { answer?: (body: string) => Promise<unknown> },
   again = false,
 ): Promise<T> {
-  const key = keys.keyFor(JSON.stringify(body));
+  const sending = JSON.stringify(body);
+  const known = keys.answer && (await keys.answer(sending));
+  if (known) return known as T;
+  const key = keys.keyFor(sending);
   // A resend may be saved from the start: a count typed while it is out sends its key, so only one books.
   if (again) keys.settle(key, { ok: false, error: null });
   try {
