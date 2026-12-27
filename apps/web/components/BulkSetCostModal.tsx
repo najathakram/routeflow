@@ -36,10 +36,12 @@ export function BulkSetCostModal({
   const filledCount = Object.values(costs).filter((c) => c.figure.trim() !== "").length;
   const asked = Object.values(costs).filter((c) => c.ask).length;
 
-  // The list scrolls: bring the first question into view.
+  // The list scrolls: bring the first question into view with its whole row, so the product's name shows.
   React.useEffect(() => {
     if (asked > 0)
-      listRef.current?.querySelector("[role=group]")?.scrollIntoView?.({ block: "nearest" });
+      Array.from(listRef.current?.children ?? [])
+        .find((row) => row.querySelector("[role=group]"))
+        ?.scrollIntoView?.({ block: "nearest" });
   }, [asked]);
 
   const save = (from: typeof costs) => {

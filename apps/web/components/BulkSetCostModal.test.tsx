@@ -50,6 +50,10 @@ describe("W-2135 bulk Set costs", () => {
 
   it("W-3298: doubtful rows are asked in the list, the rest are saved, the last answer saves them", async () => {
     mutate.mockReset();
+    const scrolled: (string | null)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.textContent);
+    };
     const onClose = jest.fn();
     renderWithProviders(
       <BulkSetCostModal
@@ -94,6 +98,8 @@ describe("W-2135 bulk Set costs", () => {
     await userEvent.click(screen.getByRole("button", { name: /Set 3 Costs/ }));
     expect(mutate.mock.calls[0][0].items).toHaveLength(3);
     expect(screen.getByText(/2 costs need an answer above/)).toBeInTheDocument();
+    // the whole row comes into view: a question without its product's name reads as the next product's
+    expect(scrolled.at(-1)).toMatch(/^Acme A.*per box or per piece\?/);
     expect(screen.getByText("1 product updated.")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(
