@@ -355,7 +355,6 @@ const NON_FEE_SENTENCES: ReadonlyArray<NonFeeEntry> = [
   ["pricing.html", "Growth"],
   ["pricing.html", "Scale"],
   ["pricing.html", "Enterprise"],
-  ["pricing.html", "Email us about Enterprise"],
   ["pricing.html", "Every trial starts on Starter and lasts 14 days."],
   ["pricing.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["pricing.html", "Every trial starts on Starter and runs for 14 days."],

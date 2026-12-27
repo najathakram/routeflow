@@ -289,8 +289,6 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
   /* the home page has no second table: its plan cards stay on a phone, one column */
   .home #pricing .pgrid--4{display:grid;grid-template-columns:1fr;gap:16px}
   /* /pricing/: the Enterprise card's own button stays, inside the plan list under its "Custom" */
-  .pg-top>.wrap{display:flex;flex-direction:column}
-  .pg-top .pgrid--4,.pg-top .pg-notes,.pg-top .pl-go{order:1}
   .pg-top .pl-wrap{padding-bottom:60px}
   .pg-top .pgrid--4{display:block;position:relative;margin:-56px 16px 12px auto}
   .pg-top .pcard,.pg-top .pcard>:not(#contact){display:none}
