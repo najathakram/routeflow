@@ -763,10 +763,8 @@ function EditLineItems({
         key: nextLineKey(),
         productId: product.id,
         description: displayProductName(product),
-        qty: fresh.qty,
-        unitCost: fresh.unitCost,
+        ...fresh,
         packSize: packText(fresh),
-        suspectCost: fresh.suspectCost,
       };
       // The stored line total is sent back on save, so it follows the new count.
       const countUp = (row: EditLineItemRow, qty: string) => ({

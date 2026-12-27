@@ -50,6 +50,7 @@ const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
   if (url === "/products/barcode/012345678905") return later(SCANNED);
   if (url === "/products/barcode/100") return later(TAPE);
+  if (url === "/products/barcode/101") return later({ ...TAPE, scanMatch: { levels: ["UNIT"] } });
   if (url === "/products/barcode/CRATE-CODE") return later(SCANNED);
   if (url === "/products/barcode/555001") return later(LIME);
   if (url.startsWith("/products/barcode/")) return notFound();
@@ -435,9 +436,10 @@ describe("a code in a line's own field", () => {
     enter(box() as HTMLInputElement, code);
     await wait(40);
   };
+  const near = () => within(screen.getByRole("group", { name: "Did you mean" }));
   const B2_A1 = [
     { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
-    { productId: "p-tape", qty: 1, unitCost: 12 },
+    { productId: "p-tape", qty: 1, unitCost: 40 },
   ];
 
   it.each([
@@ -556,10 +558,164 @@ describe("a code in a line's own field", () => {
       await wait(600);
       expect(await save()).toMatchObject([
         { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
-        { productId: "p-tape", qty: times, unitCost: 12 },
+        { productId: "p-tape", qty: times, unitCost: 40 },
       ]);
     },
   );
+
+  /** The totals a scan sends when it counts the saved line up. */
+  describe.each([
+    ["a code that is unknown", "777000777000"],
+    ["A again", ""],
+  ])("%s, slow in A's field, then A in the box", (_field, slow) => {
+    it.each([
+      ["the saved cost, 40", "100", {}, 1, 120],
+      ["the saved cost, 40", "100", {}, 3, 200],
+      ["a cost typed per box", "100", { cost: "7" }, 1, 21],
+      ["a cost typed per box", "100", { cost: "7" }, 3, 35],
+      ["a cost typed per piece", "101", { pack: "1", cost: "1.5" }, 1, 4.5],
+      ["a cost typed per piece", "101", { pack: "1", cost: "1.5" }, 3, 7.5],
+      ["boxes of 10 and their cost", "100", { pack: "10", cost: "30" }, 1, 72],
+      ["boxes of 10 and their cost", "100", { pack: "10", cost: "30" }, 3, 96],
+    ])("%s (%s, %j) %i times: %d", async (_name, code, line, times, total) => {
+      const typed: { pack?: string; cost?: string } = line;
+      await editingA();
+      const boxes = screen.getAllByRole("spinbutton"); // qty, pack, cost
+      if (typed.pack) fireEvent.change(boxes[1], { target: { value: typed.pack } });
+      if (typed.cost) fireEvent.change(boxes[2], { target: { value: typed.cost } });
+      delay = 400;
+      inA(slow || code);
+      delay = 0;
+      await userEvent.click(box());
+      for (let n = 0; n < times; n++) {
+        enter(document.activeElement as HTMLInputElement, code);
+        await wait(40);
+      }
+      await wait(900);
+      const items: Array<{ qty: number; unitCost: number }> = await save();
+      const owed = items.reduce((sum, i) => sum + i.qty * i.unitCost, 0);
+      expect(owed).toBe(total);
+      expect(items.reduce((sum, i) => sum + i.qty, 0)).toBe(2 + times);
+    });
+  });
+
+  describe("every state a line can be in when the box places a scan", () => {
+    const [A, B, D, MISS] = ["100", "012345678905", "555001", "777000777000"];
+    const letters: Record<string, string> = { "p-tape": "A", "p-scan": "B", "p-lime": "D" };
+    const field = (line: number) => screen.getAllByTitle("Remove line")[line].parentElement!;
+    const add = () => fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    const remove = (line: number) => fireEvent.click(screen.getAllByTitle("Remove line")[line]);
+    const cost = (line: number, value: string) =>
+      fireEvent.change(within(field(line)).getAllByRole("spinbutton")[2], { target: { value } });
+    const slow = async (line: number, code: string) => {
+      const input = field(line).querySelector("input")!;
+      delay = 400;
+      act(() => input.focus());
+      enter(input, code);
+      await wait(20);
+      delay = 0;
+    };
+    const boxScan = async (...codes: string[]) => {
+      for (const code of codes) await inBox(code);
+    };
+    const nearAdd = () => userEvent.click(near().getByRole("button", { name: "Add" }));
+    /** A second line of A, with its own cost. */
+    const secondA = async () => {
+      add();
+      await slow(1, A);
+      await wait(600);
+      cost(1, "9");
+    };
+    it.each<[string, () => Promise<void>, string]>([
+      ["filled with it", () => boxScan(A), "A3 = 120"],
+      ["filled with another", () => boxScan(D), "A2 D1 = 92"],
+      ["its cost typed", async () => (cost(0, "7"), boxScan(A)), "A3 = 21"],
+      ["empty", async () => (add(), boxScan(D)), "A2 D1 = 92"],
+      ["empty, looks up B", async () => (add(), await slow(1, B), boxScan(D)), "A2 B1 D1 = 104"],
+      ["the same, D twice", async () => (add(), await slow(1, B), boxScan(D, D)), "A2 B1 D2 = 116"],
+      [
+        "the same, D in the box first",
+        async () => {
+          add();
+          delay = 150;
+          enter(box() as HTMLInputElement, D);
+          await slow(1, B);
+        },
+        "A2 B1 D1 = 104",
+      ],
+      [
+        "empty, looks up an unknown code",
+        async () => (add(), await slow(1, MISS), boxScan(D)),
+        "A2 D1 = 92",
+      ],
+      [
+        "empty, its code failed before",
+        async () => (add(), await slow(1, MISS), await wait(900), boxScan(D)),
+        "A2 D1 = 92",
+      ],
+      ["A, looks up B, D in the box", async () => (await slow(0, B), boxScan(D)), "B2 D1 = 92"],
+      [
+        "A, its code failed before",
+        async () => (await slow(0, MISS), await wait(900), boxScan(A)),
+        "A3 = 120",
+      ],
+      [
+        "A, a near match open",
+        async () => (await boxScan("5550"), await wait(100), boxScan(A)),
+        "A3 = 120",
+      ],
+      [
+        "empty and looking up B, a near match added",
+        async () => {
+          await boxScan("5550");
+          await wait(100);
+          add();
+          await slow(1, B);
+          await nearAdd();
+        },
+        "A2 B1 D1 = 104",
+      ],
+      [
+        "removed while it looks up B",
+        async () => {
+          await boxScan(D);
+          await slow(0, B);
+          remove(0);
+          await boxScan(A);
+        },
+        "D1 A1 = 24",
+      ],
+      [
+        "removed while the box looks its product up",
+        async () => {
+          await boxScan(D);
+          delay = 200;
+          enter(box() as HTMLInputElement, A);
+          await wait(20);
+          remove(0);
+        },
+        "D1 A1 = 24",
+      ],
+      [
+        "two of A at 40 and 9, the first looks up",
+        async () => (await secondA(), await slow(0, MISS), boxScan(A, A)),
+        "A2 A1 A2 = 169",
+      ],
+      [
+        "two of A at 40 and 9, the second looks up",
+        async () => (await secondA(), await slow(1, MISS), boxScan(A)),
+        "A3 A1 = 129",
+      ],
+    ])("%s", async (_name, steps, expected) => {
+      await editingA();
+      await steps();
+      await wait(900);
+      const items: Array<{ productId: string; qty: number; unitCost: number }> = await save();
+      const lines = items.map((i) => letters[i.productId] + i.qty).join(" ");
+      const total = items.reduce((sum, i) => sum + i.qty * i.unitCost, 0);
+      expect(`${lines} = ${total}`).toBe(expected);
+    });
+  });
 
   it.each([
     ["two scans in A's field, the first answered", ["777000777000", "012345678905"]],
@@ -624,7 +780,6 @@ describe("a code in a line's own field", () => {
   const A1 = { productId: "p-tape", qty: 1 };
   const B1 = { productId: "p-scan", qty: 1 };
   const LIME1 = { productId: "p-lime", qty: 1 };
-  const near = () => within(screen.getByRole("group", { name: "Did you mean" }));
   it.each([
     [
       "A in the box",
