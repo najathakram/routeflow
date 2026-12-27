@@ -1,0 +1,365 @@
+import * as React from "react";
+import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { OP_KEYS } from "@/lib/auth-keys";
+import VendorBillsPage from "./page";
+
+/** W-2995 review cases (R-4813): what was typed, and its purchase order, come back. */
+
+const mockPush = jest.fn();
+let mockPrefs: any = {};
+let mockGet: any = null;
+jest.mock("@/lib/api/users", () => ({
+  ...jest.requireActual("@/lib/api/users"),
+  usePreferences: () => ({ data: mockPrefs }),
+}));
+let mockQuery = "tab=inventory";
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
+  usePathname: () => "/vendor-bills",
+  useSearchParams: () => new URLSearchParams(mockQuery),
+}));
+let mockUser: { id: string; tenantSlug?: string | null } | null;
+jest.mock("@/lib/auth", () => ({
+  ...jest.requireActual("@/lib/auth"),
+  getStoredUser: () => mockUser,
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+const mockPost = jest.fn();
+let mockProduct: any;
+let mockSuppliers: any[];
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn(async (u: string) =>
+      mockGet && u === "/products/p1"
+        ? mockGet()
+        : { data: u === "/products/p1" ? mockProduct : {} },
+    ),
+    post: (...a: unknown[]) => mockPost(...a),
+  },
+}));
+jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({
+    data: {
+      data: [mockProduct],
+    },
+  }),
+}));
+jest.mock("@/lib/api/vendor-bills", () => ({
+  ...jest.requireActual("@/lib/api/vendor-bills"),
+  useVendorBills: () => ({
+    data: { data: [], meta: { total: 0, page: 1, limit: 20, totalPages: 1, needsMappingCount: 0 } },
+    isLoading: false,
+    isError: false,
+  }),
+  useBulkDeleteVendorBills: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+const mockPo = {
+  id: "po1",
+  poNumber: "PO-1",
+  supplier: { id: "s1", name: "Acme Supply" },
+  items: [],
+};
+jest.mock("@/lib/api/inventory", () => ({
+  ...jest.requireActual("@/lib/api/inventory"),
+  useSuppliers: () => ({
+    data: mockSuppliers,
+  }),
+  usePurchaseOrders: (p?: any) => ({ data: { data: p?.supplierId === "s1" ? [mockPo] : [] } }),
+  usePurchaseOrder: (id: string | null) => ({ data: id ? mockPo : undefined }),
+}));
+
+const saves = () => mockPost.mock.calls.filter((c) => c[0] === "/vendor-bills");
+const answer = (bill: () => Promise<unknown>) =>
+  mockPost.mockImplementation((url: string) =>
+    url === "/vendor-bills" ? bill() : Promise.resolve({ data: { duplicate: null } }),
+  );
+
+beforeEach(() => {
+  mockProduct = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
+  mockSuppliers = [
+    { id: "s1", name: "Acme Supply" },
+    { id: "s2", name: "Acme Wholesale", defaultTerms: "Net 30" },
+  ];
+  jest.clearAllMocks();
+  localStorage.clear();
+  mockQuery = "tab=inventory";
+  mockUser = { id: "u1", tenantSlug: "acme" };
+  answer(() => Promise.resolve({ data: { id: "b1" } }));
+});
+
+const dialogNow = () => screen.findByRole("dialog", { name: /New supplier bill/ });
+async function open() {
+  fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+  return dialogNow();
+}
+const close = async (d: HTMLElement) => {
+  fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
+};
+const supplier = (d: HTMLElement) => within(d).getAllByRole("combobox")[0] as HTMLSelectElement;
+const numberBox = (d: HTMLElement) => within(d).getByLabelText(/Supplier's invoice no\./);
+const set = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
+
+async function fill(d: HTMLElement) {
+  set(supplier(d), "s2");
+  set(numberBox(d), "INV-1");
+  fireEvent.focus(within(d).getByPlaceholderText(/Search product/));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
+  set(within(d).getByLabelText("Qty (piece)"), "8");
+  set(within(d).getByLabelText("Pcs/case"), "6");
+  set(within(d).getByLabelText("Case Cost ($)"), "15");
+  fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+  set(within(d).getAllByPlaceholderText(/Search product/)[1], "Discount");
+  set(within(d).getAllByPlaceholderText("0.00")[1], "-2");
+  set(within(d).getByPlaceholderText(/Internal notes/), "half");
+}
+
+async function create(d: HTMLElement) {
+  const before = saves().length;
+  fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
+  await waitFor(() => expect(saves()).toHaveLength(before + 1));
+}
+
+const expectKept = (d: HTMLElement) => {
+  expect(supplier(d).value).toBe("s2");
+  expect(numberBox(d)).toHaveValue("INV-1");
+  expect(within(d).getAllByLabelText("Pcs/case")[0]).toHaveValue(6);
+  expect(within(d).getAllByPlaceholderText(/Search product/)[0]).toHaveValue("Acme Bag");
+  expect(within(d).getAllByPlaceholderText(/Search product/)[1]).toHaveValue("Discount");
+  expect(within(d).getAllByPlaceholderText("0.00")[1]).toHaveValue(-2);
+  expect(within(d).getByPlaceholderText(/Internal notes/)).toHaveValue("half");
+};
+
+const expectBlank = (d: HTMLElement) => {
+  expect(supplier(d).value).toBe("");
+  expect(numberBox(d)).toHaveValue("");
+  expect(within(d).getAllByPlaceholderText(/Search product/)).toHaveLength(1);
+  expect(within(d).queryByRole("button", { name: "Start empty" })).toBeNull();
+};
+
+const other = (raw: string, data: object) => {
+  const c = JSON.parse(raw);
+  return { ...c, submitKey: "11111111-1111-4111-8111-111111111111", data: { ...c.data, ...data } };
+};
+/** The server's rule (create-replay.ts): same key+body replays, same key other body 409, new key saves. */
+function server() {
+  const byKey = new Map<string, { body: string; id: string }>();
+  const bills: any[] = [];
+  let lose = false;
+  let refuse: any = null;
+  mockPost.mockImplementation(async (url: string, body: any, cfg: any) => {
+    if (url !== "/vendor-bills") return { data: { duplicate: null } };
+    const key = cfg.headers["Idempotency-Key"];
+    const hit = byKey.get(key);
+    const err = (status: number, data: any) =>
+      Object.assign(new Error("x"), { response: { status, data } });
+    if (refuse) {
+      const r = refuse;
+      refuse = null;
+      throw err(r.status, r.data);
+    }
+    if (hit) {
+      if (hit.body !== JSON.stringify(body))
+        throw err(409, { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: hit.id, message: "saved" });
+      return { data: { id: hit.id, replayed: true, status: "RECEIVED" } };
+    }
+    const id = "b" + (bills.length + 1);
+    byKey.set(key, { body: JSON.stringify(body), id });
+    bills.push(body);
+    if (lose) {
+      lose = false;
+      return new Promise(() => {});
+    }
+    return { data: { id } };
+  });
+  return { bills, loseNext: () => (lose = true), refuseNext: (r: any) => (refuse = r) };
+}
+const pressCreate = async (d: HTMLElement) => {
+  await waitFor(() => expect(within(d).getByRole("button", { name: "Create bill" })).toBeEnabled());
+  await create(d);
+};
+
+const PREF_KEY = "bill.lastSupplierId";
+const KEY = "routeflow:supplier-bill-draft:v1:acme:u1";
+const box = (d: HTMLElement, l: string) => (within(d).getByLabelText(l) as HTMLInputElement).value;
+const terms = (d: HTMLElement) =>
+  within(d)
+    .getAllByRole("combobox")
+    .find((c) =>
+      [...((c as HTMLSelectElement).options ?? [])].some((o) => o.value === "Net 30"),
+    ) as HTMLSelectElement;
+const po = (d: HTMLElement) =>
+  within(d)
+    .getAllByRole("combobox")
+    .find((c) =>
+      [...((c as HTMLSelectElement).options ?? [])].some((o) => o.text === "No linked PO"),
+    ) as HTMLSelectElement;
+const pick = async (d: HTMLElement) => {
+  fireEvent.focus(within(d).getByPlaceholderText(/Search product/));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
+};
+const settle = () => new Promise((r) => setTimeout(r, 60));
+describe("R-4813: coming back to a kept bill", () => {
+  beforeEach(() => {
+    mockPrefs = {};
+    mockGet = null;
+  });
+  it("P4 stable supplier list: Start empty after a reload fills the usual terms", async () => {
+    mockPrefs = { [PREF_KEY]: "s2" };
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    const fresh = [supplier(d).value, terms(d).value, box(d, "Due date")];
+    expect(fresh[1]).toBe("Net 30");
+    set(numberBox(d), "INV-1");
+    page.unmount();
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    fireEvent.click(within(d).getByRole("button", { name: "Start empty" }));
+    await settle();
+    expect([supplier(d).value, terms(d).value, box(d, "Due date")]).toEqual(fresh);
+  });
+  it("P8 closed with X while saving, the save lands: next New bill is empty", async () => {
+    let land: any;
+    answer(() => new Promise((r) => (land = r)));
+    renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    await create(d);
+    fireEvent.click(within(d).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
+    land({ data: { id: "b1" } });
+    await screen.findByText(/^Bill saved/);
+    await settle();
+    d = await open();
+    await settle();
+    expect(numberBox(d)).toHaveValue("");
+    expect(within(d).queryByRole("button", { name: "Start empty" })).toBeNull();
+  });
+  it("P9 the purchase order comes back, same page", async () => {
+    renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s1");
+    set(po(d), "po1");
+    set(numberBox(d), "INV-1");
+    await close(d);
+    d = await open();
+    await settle();
+    expect(supplier(d).value).toBe("s1");
+    expect(po(d).value).toBe("po1");
+  });
+  it("P9b the purchase order comes back after a reload, usual supplier another one", async () => {
+    mockPrefs = { [PREF_KEY]: "s2" };
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s1");
+    set(po(d), "po1");
+    set(numberBox(d), "INV-1");
+    page.unmount();
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    await settle();
+    expect(supplier(d).value).toBe("s1");
+    expect(po(d).value).toBe("po1");
+  });
+  it("P9c control: after a reload with no usual supplier", async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s1");
+    set(po(d), "po1");
+    page.unmount();
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    await settle();
+    expect(po(d).value).toBe("po1");
+  });
+  it("P7 suppliers arrive late after a reload: terms and due date still fill", async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s2");
+    set(numberBox(d), "INV-1");
+    const due = box(d, "Due date");
+    expect(due).not.toBe("");
+    page.unmount();
+    const all = mockSuppliers;
+    mockSuppliers = undefined as any;
+    const p2 = renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    mockSuppliers = all;
+    set(numberBox(d), "INV-12");
+    await settle();
+    expect([terms(d).value, box(d, "Due date")]).toEqual(["Net 30", due]);
+    p2.unmount();
+  });
+  it("P10 slow product answer, quantity changed meanwhile: the cost still comes back", async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s2");
+    await pick(d);
+    const cost = (within(d).getByPlaceholderText("0.00") as HTMLInputElement).value;
+    expect(cost).not.toBe("");
+    page.unmount();
+    let go: any;
+    mockGet = () => new Promise((r) => (go = () => r({ data: mockProduct })));
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    await waitFor(() => expect(go).toBeTruthy());
+    set(within(d).getByLabelText(/^Qty/), "5");
+    go();
+    await settle();
+    expect(within(d).getByPlaceholderText("0.00")).toHaveValue(Number(cost));
+  });
+  it("P11 refused by the server, finished next day: still there", async () => {
+    answer(() =>
+      Promise.reject(
+        Object.assign(new Error("x"), { response: { status: 400, data: { message: "no" } } }),
+      ),
+    );
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    await create(d);
+    await settle();
+    page.unmount();
+    const now = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(now + 24 * 3600 * 1000);
+    try {
+      renderWithProviders(<VendorBillsPage />);
+      d = await open();
+      expect(numberBox(d)).toHaveValue("INV-1");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("P13 typed again after Start empty, reopened: only the new typing", async () => {
+    renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    await close(d);
+    d = await open();
+    expectKept(d);
+    fireEvent.click(within(d).getByRole("button", { name: "Start empty" }));
+    expectBlank(d);
+    set(numberBox(d), "NEW");
+    await close(d);
+    d = await open();
+    expect(numberBox(d)).toHaveValue("NEW");
+    expect(within(d).getAllByPlaceholderText(/Search product/)).toHaveLength(1);
+  });
+});
+it("WHICH", async () => {
+  mockPrefs = {};
+  renderWithProviders(<VendorBillsPage />);
+  const d = await open();
+  set(numberBox(d), "Z");
+  await settle();
+  process.stdout.write(
+    "WHICH " +
+      require.resolve("@/app/(dashboard)/vendor-bills/page") +
+      " " +
+      localStorage.getItem("routeflow:supplier-bill-draft:v1:acme:u1") +
+      "\n",
+  );
+});

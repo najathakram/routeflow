@@ -58,7 +58,8 @@ export function useInvoiceDraft<S extends { submitKey?: string } = InvoiceDraftS
   formRef.current = form;
 
   React.useEffect(() => {
-    if (kind.reopens) {
+    // On opening only: a save still on its way when the form closes needs the key it sent.
+    if (kind.reopens && key) {
       submitKey.adopt(undefined);
       closedRef.current = false;
     }

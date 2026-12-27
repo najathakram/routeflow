@@ -74,6 +74,7 @@ import {
   keptRows,
   refillKept,
   useBillDraft,
+  withOrders,
   type KeptBill,
 } from "./_components/kept-bill";
 import { emptyLineItem, patchLine, type LineItemRow } from "./_components/bill-line";
@@ -272,7 +273,10 @@ function CreateBillModal({
     {
       supplierId,
       poId: purchaseOrderId,
+      setPoId: setPurchaseOrderId,
       orders: purchaseOrders,
+      allOrders: (posData as any)?.data ?? [],
+      suppliers,
       billDate: billDateEditedRef.current ? billDate : undefined,
       // A date left on screen by terms since set to none is the person's too.
       dueDate:
@@ -333,7 +337,6 @@ function CreateBillModal({
   // A purchase order the bill was opened from stays linked while its own supplier is selected.
   React.useEffect(() => {
     const was = keptPoRef.current;
-    keptPoRef.current = null;
     const back = was?.supplierId === supplierId ? was.id : "";
     setPurchaseOrderId(fromPo && supplierId === fromPo.supplier?.id ? fromPo.id : back);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -371,6 +374,8 @@ function CreateBillModal({
     if (!supplierId || seededSupplierRef.current === supplierId) return;
     seededSupplierRef.current = supplierId;
     const supplierDefault = suppliers.find((s) => s.id === supplierId)?.defaultTerms;
+    // The list may arrive after a kept bill: ask again then.
+    if (!suppliers.length) seededSupplierRef.current = null;
     if (!supplierDefault || termsLabel || dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
@@ -453,14 +458,11 @@ function CreateBillModal({
           const first = savedTry(err);
           setSaved(first);
           // The bill this key saved was removed: a new key, or nothing could ever be saved.
-          if (first && !first.link && !allowDuplicate && !fromPo) kept.discard();
+          if (first && !fromPo) allowDuplicate ? kept.anywaySpent() : !first.link && kept.renew();
           if (first) {
             showWhy();
             // That second bill is saved too: the next "Create anyway" is a further one.
-            if (first.link && allowDuplicate) {
-              keys.current.anyway = newCreateKeys();
-              kept.anywaySaved();
-            }
+            if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
             return;
           }
           // A match against an existing bill is recoverable in the form (open that
@@ -605,7 +607,7 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {kept.restored && <KeptBillNotice onStartEmpty={startEmpty} />}
+          {kept.restored && <KeptBillNotice lostOrder={kept.lostOrder} onStartEmpty={startEmpty} />}
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}
@@ -642,6 +644,7 @@ function CreateBillModal({
                 errorId={errors.supplierId ? "bill-supplier-err" : undefined}
                 value={supplierId}
                 onChange={(id: string) => {
+                  keptPoRef.current = null;
                   setSupplierId(id);
                   setDuplicate(null);
                   precheckSupplierInvoiceNumber(id);
@@ -690,16 +693,11 @@ function CreateBillModal({
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
             >
               <option value="">No linked PO</option>
-              {[fromPo, kept.restored?.po?.supplierId === supplierId && kept.restored.po]
-                .reduce<Array<{ id: string; poNumber: string }>>(
-                  (all, po) => (po && !all.some((p) => p.id === po.id) ? [po, ...all] : all),
-                  purchaseOrders,
-                )
-                .map((po) => (
-                  <option key={po.id} value={po.id}>
-                    {po.poNumber}
-                  </option>
-                ))}
+              {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
+                <option key={po.id} value={po.id}>
+                  {po.poNumber}
+                </option>
+              ))}
             </select>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

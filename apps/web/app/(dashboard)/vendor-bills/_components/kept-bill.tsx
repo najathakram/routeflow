@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
-import type { CreateKeys } from "@/lib/create-key";
+import { newCreateKeys, type CreateKeys } from "@/lib/create-key";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { pickLineUpdate, toPieces } from "@/lib/bill-case-prefill";
 import { impersonating, INVOICE_DRAFT_MAX_AGE_MS } from "@/lib/invoice-draft-storage";
@@ -36,7 +36,9 @@ export interface KeptBill {
   notes: string;
   lines: KeptLine[];
   submitKey?: string;
-  /** When the key was first sent: the outcome may be a saved bill. */
+  /** "Create anyway" is a second bill, under a key of its own. */
+  anywayKey?: string;
+  /** When a send got no answer: it may be a saved bill. 0: the server answered. */
   sentAt?: number;
 }
 
@@ -46,8 +48,10 @@ interface Stored {
   savedAt: number;
   submitKey?: string;
   sentAt?: number;
-  /** The bill was saved: nothing to offer, and no tab may bring this key's copy back. */
+  /** The last bill was saved: nothing to offer. */
   saved?: boolean;
+  /** Keys of saved bills: no tab may bring their copy back. */
+  done?: string[];
   data?: KeptBill;
 }
 
@@ -62,7 +66,8 @@ const typed = (l: LineItemRow) =>
     ...Object.fromEntries(AS_IS.map((k) => [k, l[k]])),
     byCase: Number(l.packSize) > 1,
     unitCost: l.costTyped || !l.productId ? l.unitCost : "",
-    packSize: l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
+    // A typed cost is the cost of this case size.
+    packSize: l.costTyped || l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
   }) as KeptLine;
 
 function raw(key: string): Stored | null {
@@ -72,6 +77,10 @@ function raw(key: string): Stored | null {
     return null;
   }
 }
+
+/** What is left of a copy that is no longer offered. */
+const marker = (submitKey?: string, done?: string[]): Stored | null =>
+  done?.length ? { savedAt: Date.now(), submitKey, saved: true, done } : null;
 
 function put(key: string, value: Stored | null) {
   try {
@@ -120,7 +129,7 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
       now - s.savedAt <= INVOICE_DRAFT_MAX_AGE_MS &&
       !(s.sentAt && now - s.sentAt > SENT_MAX_AGE_MS);
     if (!ok) {
-      put(key, null);
+      put(key, marker(s?.submitKey, s?.done));
       return null;
     }
     return { savedAt: s.savedAt, snapshot: { ...d, submitKey: s.submitKey, sentAt: s.sentAt } };
@@ -129,22 +138,25 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
     if (!key || impersonating() || isEmpty(form)) return;
     const { standardSupplierId: _standard, submitKey, sentAt, lines, ...rest } = form as BillForm;
     const old = raw(key);
-    // Another bill's copy stays; a saved one gives way only to a new bill.
-    if (old && (old.saved ? old.submitKey === submitKey : old.submitKey !== submitKey)) return;
+    // A saved bill's copy never comes back, and another bill's copy stays.
+    if (old?.done?.includes(submitKey!) || (old && !old.saved && old.submitKey !== submitKey))
+      return;
     put(key, {
       savedAt: Date.now(),
       submitKey,
-      sentAt: old?.saved ? sentAt : (old?.sentAt ?? sentAt),
+      sentAt: sentAt === 0 ? undefined : ((old?.saved ? undefined : old?.sentAt) ?? sentAt),
+      done: old?.done,
       data: { ...rest, lines: lines.map(typed) },
     });
   },
   clear(key, held, saved) {
     if (!key || impersonating()) return;
     const old = raw(key);
-    if (saved) {
-      if (!old || old.submitKey === held)
-        put(key, { savedAt: Date.now(), submitKey: held, saved: true });
-    } else if (old && !old.saved && old.submitKey === held) put(key, null);
+    const mine = !old || old.saved || old.submitKey === held;
+    if (saved && held) {
+      const done = [...(old?.done ?? []), held].slice(-20);
+      put(key, mine ? marker(held, done) : { ...old!, done });
+    } else if (old && !old.saved && old.submitKey === held) put(key, marker(held, old.done));
   },
 };
 
@@ -158,14 +170,19 @@ export function refilled(
   const pieceTap = !!kept.packTapped && Number(kept.packSize) === 1 && !!kept.casesWas;
   // Booked by the piece (a piece code was scanned) on a product sold by the case.
   const byPiece = !kept.byCase && !kept.packTyped && !kept.packTapped && !!fill.packSize;
-  const piece = pieceTap || byPiece ? toPieces(fill, product) : null;
+  const piece = !kept.costTyped && (pieceTap || byPiece) ? toPieces(fill, product) : null;
   return {
     ...row,
     unit: fill.unit,
     unitCost: kept.costTyped ? row.unitCost : (piece?.unitCost ?? fill.unitCost ?? ""),
-    packSize: kept.packTyped || kept.packTapped ? row.packSize : piece ? undefined : fill.packSize,
+    packSize:
+      kept.costTyped || kept.packTyped || kept.packTapped
+        ? row.packSize
+        : piece
+          ? undefined
+          : fill.packSize,
     suspectCost: piece ? false : fill.suspectCost,
-    ...(pieceTap && !kept.costTyped ? { casesWas: piece!.casesWas } : {}),
+    ...(pieceTap && piece ? { casesWas: piece.casesWas } : {}),
   };
 }
 
@@ -176,7 +193,7 @@ export const keptRows = (was: KeptBill): LineItemRow[] =>
     key: nextLineKey(),
   }));
 
-/** Fill in again what the person had not typed, on each line nobody has changed since it came back. */
+/** Fill in again what the person had not typed, before or since it came back. */
 export function refillKept(
   was: KeptBill,
   rows: LineItemRow[],
@@ -187,7 +204,14 @@ export function refillKept(
     apiClient.get(`/products/${line.productId}`).then(
       ({ data }) => {
         if (data?.id !== line.productId) return;
-        setRows((prev) => prev.map((r) => (r === rows[i] ? refilled(r, line, data) : r)));
+        setRows((prev) =>
+          prev.map((r) => {
+            if (r.key !== rows[i].key || r.productId !== line.productId) return r;
+            const { costTyped, packTyped, packTapped, casesWas } = r;
+            const now = { ...line, costTyped, packTyped, packTapped, casesWas };
+            return refilled(r, { ...now, packSize: r.packSize }, data);
+          }),
+        );
       },
       () => {},
     );
@@ -200,22 +224,32 @@ export function useBillDraft(
   standardSupplierId: string,
   {
     poId,
+    setPoId,
     orders,
+    allOrders,
+    suppliers,
     ...form
-  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "po"> & {
+  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "anywayKey" | "po"> & {
     poId: string;
+    setPoId: (id: string) => void;
     orders: ReadonlyArray<{ id: string; poNumber: string }>;
+    /** Every order of the supplier, billable or not. */
+    allOrders: ReadonlyArray<{ id: string }>;
+    suppliers: ReadonlyArray<{ id: string }>;
   },
   open: (was: KeptBill | null) => void,
 ) {
   const { user } = useAuth();
   const standard = React.useRef(standardSupplierId);
   const sentAt = React.useRef<number | undefined>(undefined);
+  const anyway = React.useRef<string | undefined>(undefined);
+  const sent = React.useRef<{ storage: string | null; key: string }>();
   const [restored, setRestored] = React.useState<KeptBill | null>(null);
   const known =
     orders.find((o) => o.id === poId) ?? (restored?.po?.id === poId ? restored.po : undefined);
+  const storage = on ? billDraftKey(user?.tenantSlug ?? getTenantCookie(), user?.id) : null;
   const draft = useInvoiceDraft(
-    on ? billDraftKey(user?.tenantSlug ?? getTenantCookie(), user?.id) : null,
+    storage,
     {
       ...form,
       po: poId ? { id: poId, poNumber: known?.poNumber ?? "", supplierId: form.supplierId } : null,
@@ -223,12 +257,16 @@ export function useBillDraft(
       get sentAt() {
         return sentAt.current;
       },
+      get anywayKey() {
+        return anyway.current;
+      },
     },
     BILL_DRAFT,
   );
   const reset = () => {
     standard.current = standardSupplierId;
     sentAt.current = undefined;
+    anyway.current = undefined;
     setRestored(null);
   };
   React.useEffect(() => {
@@ -240,38 +278,72 @@ export function useBillDraft(
     if (!draft.offer) return;
     open(draft.offer.snapshot);
     sentAt.current = draft.offer.snapshot.sentAt;
+    anyway.current = draft.offer.snapshot.anywayKey;
     setRestored(draft.offer.snapshot);
     draft.resolveOffer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.offer]);
-  // The bill's one key lives with its kept copy, so a reload or a second tab cannot save it twice.
-  // "Create anyway" is a second bill: its key follows from the first one, so it survives the same way.
-  const extra = React.useRef(0);
-  const send = () => {
-    const key = draft.submitKey.current();
-    sentAt.current ??= Date.now();
-    draft.flush();
-    return key;
+  // The bill's keys live with its kept copy, so a reload or a second tab cannot save it twice.
+  const holder = (next: () => string): CreateKeys => {
+    let unanswered = false;
+    return {
+      keyFor: () => {
+        const key = next();
+        sent.current = { storage, key: draft.submitKey.current() };
+        unanswered = !!sentAt.current;
+        sentAt.current ||= Date.now();
+        draft.flush();
+        return key;
+      },
+      // A refusal saved nothing: only a send with no answer starts the 23 h.
+      settle: (_key, outcome) => {
+        const status = !outcome.ok && (outcome.error as any)?.response?.status;
+        if (!status || status >= 500 || unanswered) return;
+        sentAt.current = 0;
+        draft.flush();
+      },
+      peek: () => draft.heldKey() ?? null,
+    };
   };
-  const holder = (keyFor: () => string): CreateKeys => ({
-    keyFor,
-    settle: () => {},
-    peek: () => draft.heldKey() ?? null,
-  });
   const keys = {
-    bill: holder(send),
-    anyway: holder(() => `${send()}.anyway${extra.current || ""}`),
+    bill: holder(() => draft.submitKey.current()),
+    anyway: holder(() => (anyway.current ||= newCreateKeys().keyFor("anyway"))),
   };
+  const gone =
+    !!restored?.po &&
+    suppliers.length > 0 &&
+    !suppliers.some((x) => x.id === restored.po!.supplierId);
+  const closed =
+    !!restored?.po &&
+    allOrders.some((o) => o.id === restored.po!.id) &&
+    !orders.some((o) => o.id === restored.po!.id);
+  React.useEffect(() => {
+    if (closed && poId === restored!.po!.id) setPoId("");
+  }, [closed, poId, restored, setPoId]);
   return {
     restored,
     keys,
-    /** An "anyway" key is spent on a saved bill: the next one is new. */
-    anywaySaved: () => {
-      extra.current += 1;
+    /** A kept purchase order that can still be picked, and the number of one that can't. */
+    order: !closed && restored?.po?.supplierId === form.supplierId ? restored.po : null,
+    lostOrder: gone || closed ? restored!.po!.poNumber : undefined,
+    /** "Create anyway" saved a bill, or its bill is gone: the next one is new. */
+    anywaySpent: () => {
+      anyway.current = undefined;
+      draft.flush();
     },
-    /** The bill is saved. */
-    clear: draft.clear,
-    /** Start empty, or the saved bill was removed: the next thing typed is another bill. */
+    /** The bill this key saved is gone: what is on screen is a new bill. */
+    renew: () => {
+      draft.discard();
+      sentAt.current = 0;
+      draft.flush();
+    },
+    /** The bill is saved, whether or not its window is still open. */
+    clear: () => {
+      const s = sent.current;
+      if (!s || draft.heldKey() === s.key) draft.clear();
+      else BILL_DRAFT.clear(s.storage, s.key, true);
+    },
+    /** Start empty. */
     discard: () => {
       draft.discard();
       reset();
@@ -279,13 +351,28 @@ export function useBillDraft(
   };
 }
 
-export function KeptBillNotice({ onStartEmpty }: { onStartEmpty: () => void }) {
+/** The kept order joins the list even when the list has not (yet) returned it. */
+export const withOrders = (
+  orders: ReadonlyArray<{ id: string; poNumber: string }>,
+  extra: ReadonlyArray<{ id: string; poNumber: string } | null | undefined>,
+) => [...extra.filter((e) => e && !orders.some((o) => o.id === e.id)), ...orders] as typeof orders;
+
+export function KeptBillNotice({
+  lostOrder,
+  onStartEmpty,
+}: {
+  lostOrder?: string;
+  onStartEmpty: () => void;
+}) {
   return (
     <div
       role="status"
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-1 text-sm text-navy/80"
     >
-      <span>Kept from before you closed it.</span>
+      <span>
+        Kept from before you closed it.
+        {lostOrder && ` Purchase order ${lostOrder} couldn't be put back.`}
+      </span>
       <button
         type="button"
         onClick={onStartEmpty}
