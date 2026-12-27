@@ -3,7 +3,6 @@ import { useAuth } from "@/lib/auth-context";
 import { newCreateKeys, type CreateKeys } from "@/lib/create-key";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { impersonating, INVOICE_DRAFT_MAX_AGE_MS } from "@/lib/invoice-draft-storage";
-import { payloadHash } from "@/lib/order-draft/payload-hash";
 import { useInvoiceDraft, type DraftKind } from "../../invoices/new/use-invoice-draft";
 import { nextLineKey } from "./bill-scan";
 import { getDaysForBillTerms, type LineItemRow } from "./bill-line";
@@ -48,8 +47,8 @@ interface Stored {
   sentAt?: number;
   /** The last bill was saved: nothing to offer. */
   saved?: boolean;
-  /** Saved bills, by key: no tab may bring their copy back, or send the same one again. */
-  done?: { key: string; id?: string; sent?: string }[];
+  /** Keys of saved bills: no tab may bring their copy back. */
+  done?: string[];
   data?: KeptBill;
 }
 
@@ -73,8 +72,6 @@ function put(key: string, value: Stored | null) {
     /* storage unavailable: keeping is a convenience, never a requirement */
   }
 }
-
-const isSaved = (s: Stored | null, key?: string) => !!s?.done?.some((d) => d.key === key);
 
 /** What this tab last wrote or read: unchanged, it never writes over another tab's newer typing. */
 let mine = "";
@@ -128,7 +125,8 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
     const { standardSupplierId: _standard, submitKey, sentAt, lines, ...rest } = form as BillForm;
     const old = raw(key);
     // A saved bill's copy never comes back, and another bill's copy stays.
-    if (isSaved(old, submitKey) || (old && !old.saved && old.submitKey !== submitKey)) return;
+    if (old?.done?.includes(submitKey!) || (old && !old.saved && old.submitKey !== submitKey))
+      return;
     const data: KeptBill = {
       ...rest,
       // Another tab's "Create anyway" key stays until it is spent ("").
@@ -152,7 +150,7 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
     const old = raw(key);
     const mine = !old || old.saved || old.submitKey === held;
     if (saved && held) {
-      const done = [...(old?.done ?? []).filter((d) => d.key !== held), { key: held }].slice(-20);
+      const done = [...(old?.done ?? []), held].slice(-20);
       put(key, mine ? marker(held, done) : { ...old!, done });
     } else if (old && !old.saved && old.submitKey === held) put(key, marker(held, old.done));
   },
@@ -291,25 +289,11 @@ export function useBillDraft(
       sentAt.current = 0;
       draft.flush();
     },
-    /** Another tab saved this bill: its id, and whether this form is still what it sent. */
-    savedBefore: (body: object) => {
-      const key = draft.heldKey();
-      const was = storage ? raw(storage)?.done?.find((d) => d.key === key) : undefined;
-      return was?.id ? { id: was.id, same: was.sent === payloadHash(body) } : undefined;
-    },
     /** The bill is saved, whether or not its window is still open. */
-    clear: (id?: string, body?: object) => {
+    clear: () => {
       const s = sent.current;
       if (!s || draft.heldKey() === s.key) draft.clear();
       else BILL_DRAFT.clear(s.storage, s.key, true);
-      const now = s?.storage ? raw(s.storage) : null;
-      if (now)
-        put(s!.storage!, {
-          ...now,
-          done: now.done?.map((d) =>
-            d.key === s!.key ? { ...d, id, sent: payloadHash(body) } : d,
-          ),
-        });
     },
     /** Start empty. */
     discard: () => {

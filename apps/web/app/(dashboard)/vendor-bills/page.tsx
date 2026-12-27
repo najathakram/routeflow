@@ -200,7 +200,6 @@ function CreateBillModal({
   // Guards the supplier-default prefill to once per supplier selection, so
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
-  // A kept bill shown before the supplier list arrived: its filled terms are asked again.
   const [notes, setNotes] = React.useState("");
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
@@ -416,35 +415,22 @@ function CreateBillModal({
 
   function postBill(allowDuplicate: boolean, rows: LineItemRow[]) {
     const items: CreateVendorBillItem[] = rows.map(billItemFromRow);
-    const dto = {
-      supplierId,
-      purchaseOrderId: purchaseOrderId || undefined,
-      billDate,
-      dueDate,
-      termsLabel: termsLabel || undefined,
-      items,
-      notes: notes.trim() || undefined,
-      supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
-    };
-    const before = fromPo || allowDuplicate ? undefined : kept.savedBefore(dto);
-    if (before?.same) {
-      toast(billSavedToast("", [], { id: before.id }, router.push));
-      return onClose();
-    }
-    if (before) {
-      const data = { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: before.id };
-      setSaved(savedTry({ response: { data } }));
-      return showWhy();
-    }
     createBill.mutate(
       {
-        ...dto,
+        supplierId,
+        purchaseOrderId: purchaseOrderId || undefined,
+        billDate,
+        dueDate,
+        termsLabel: termsLabel || undefined,
+        items,
+        notes: notes.trim() || undefined,
+        supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
         keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: (bill) => {
-          kept.clear(bill?.id, dto);
+          kept.clear();
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
           toast(billSavedToast(purchaseOrderId, items, bill, router.push));
           onClose();

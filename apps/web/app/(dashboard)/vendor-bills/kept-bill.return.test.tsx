@@ -559,10 +559,9 @@ describe("round 4", () => {
     expect(screen.queryByText(/weren't saved/)).toBeNull();
   });
 
-  /** Tab B holds the form as it was before tab A saved it; the server has since forgotten the key. */
-  async function savedElsewhere() {
+  it("D1 saved in another tab, then deleted: Create here sends, and never says Bill saved", async () => {
     mockProduct = { id: "p1", name: "Acme Bag", unit: "piece", unitsPerBox: 1, averageCost: "2.5" };
-    const s = server();
+    server();
     const a = renderWithProviders(<VendorBillsPage />);
     let d = await open();
     await fill(d);
@@ -575,28 +574,19 @@ describe("round 4", () => {
     renderWithProviders(<VendorBillsPage />);
     d = await open();
     localStorage.setItem(KEY, after);
-    return { s, d };
-  }
-
-  it("D7 saved in another tab, unchanged here: said as saved, with View bill, not sent again", async () => {
-    const { d } = await savedElsewhere();
-    const sends = saves().length;
-    fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
-    expect(saves()).toHaveLength(sends);
-    fireEvent.click(screen.getAllByRole("button", { name: "View bill" }).at(-1)!);
-    expect(mockPush).toHaveBeenLastCalledWith("/vendor-bills/b1");
-  });
-
-  it("D7 saved in another tab, changed here: the saved-already notice, and Create anyway", async () => {
-    const { s, d } = await savedElsewhere();
-    set(numberBox(d), "INV-2");
-    fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
-    await within(d).findByRole("link", { name: "Open the saved bill" });
-    expect(s.bills).toHaveLength(1);
-    fireEvent.click(within(d).getByRole("button", { name: "Create anyway" }));
-    await waitFor(() => expect(s.bills).toHaveLength(2));
-    expect(s.bills[1].supplierInvoiceNumber).toBe("INV-2");
+    answer(() =>
+      Promise.reject(
+        Object.assign(new Error("x"), {
+          response: { status: 410, data: { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" } },
+        }),
+      ),
+    );
+    await pressCreate(d);
+    await within(d).findByRole("alert");
+    expect(screen.queryByText(/^Bill saved/)).toBeNull();
+    answer(() => Promise.resolve({ data: { id: "b2" } }));
+    await pressCreate(d);
+    await screen.findByText(/^Bill saved/);
   });
 
   it("typed the same again after a saved bill and Start empty: kept again", async () => {
