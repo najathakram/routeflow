@@ -7,7 +7,11 @@ export const billSavedToast = (
 ) => ({
   title: purchaseOrderId
     ? "Bill saved. Its purchase order moves the stock, not this bill."
-    : items.some((i) => !!i.productId) && bill && !bill.receivedDate && bill.status !== "RECEIVED"
+    : items.some((i) => !!i.productId) &&
+        bill &&
+        !bill.receivedDate &&
+        bill.status !== "RECEIVED" &&
+        bill.status !== "VOID"
       ? "Bill saved. Stock goes up when you mark it received."
       : "Bill saved.",
   variant: "success" as const,
