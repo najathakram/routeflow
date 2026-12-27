@@ -17,6 +17,9 @@ import { useAfterPress } from "./useAfterPress";
 
 /** W-3138: the family price on one document: which line asks, the tap and its Undo. Each page maps its lines and writers. */
 
+/** Why a line never takes the price, after its name or names: "was delivered", "were delivered". */
+export type StayReason = { one: string; many: string; then?: { one: string; many: string } };
+
 export type FamilyLine<T> = FamilyPriceLine & {
   name: string;
   familyName?: string;
@@ -26,6 +29,8 @@ export type FamilyLine<T> = FamilyPriceLine & {
   saved?: boolean;
   /** Something was credited or returned on it: never asked, but named. */
   credited?: boolean;
+  /** Never asked, but named with this reason, in the question and beside the Undo. */
+  stays?: StayReason;
   /** What Undo hands back to the page. */
   item: T;
 };
@@ -69,8 +74,9 @@ export function storedFamilyLine<T>(l: {
   saved: boolean;
   /** Typed in this edit. */
   moved: boolean;
-  locked: boolean;
-  credited: boolean;
+  locked?: boolean;
+  credited?: boolean;
+  stays?: StayReason;
   layerOf?: (productId: string | undefined) => unknown;
   customerPrices?: unknown;
   item: T;
@@ -97,9 +103,10 @@ export function storedFamilyLine<T>(l: {
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,
       ),
-    locked: l.locked || l.credited || !l.productId,
+    locked: l.locked || l.credited || !!l.stays || !l.productId,
     saved: l.saved,
     credited: l.credited,
+    stays: l.stays,
     name: l.product?.name ?? l.description,
     familyName: family?.name,
     sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, pack ?? 1),
@@ -128,6 +135,37 @@ function creditedWords(lines: FamilyLine<unknown>[]): string {
   return lines.length === 1
     ? ` ${lines[0].name} was credited or returned, so it stays at ${money(lines[0].price)}.`
     : ` ${lines.length} lines were credited or returned, so they keep their prices.`;
+}
+
+/** " Peach and Kiwi were delivered, so they stay at $13.00.", a sentence for each reason. */
+function stayNotes(lines: FamilyLine<unknown>[], of: FamilyLine<unknown>, target: number): string {
+  const held = lines.filter(
+    (l) =>
+      l.stays && l.family === of.family && (!l.size || l.size === of.size) && l.price !== target,
+  );
+  return [...new Set(held.map((l) => l.stays!))]
+    .map((why) => {
+      const group = held.filter((l) => l.stays === why);
+      // a flavor with another line that can still take the price: only this line stays
+      const names = new Set(
+        group.map((l) =>
+          lines.some((o) => o.productId === l.productId && !o.stays)
+            ? `one ${l.name} line`
+            : l.name,
+        ),
+      );
+      const n = names.size === 1 ? "one" : "many";
+      const who =
+        names.size > 3 ? `${names.size} flavors` : new Intl.ListFormat("en-GB").format(names);
+      const same = group.every((l) => l.price === group[0].price);
+      const [stay, keep] = {
+        one: ["it stays at", "it keeps its price"],
+        many: ["they stay at", "they keep their prices"],
+      }[n];
+      const then = why.then?.[n] ?? (same ? `${stay} ${money(group[0].price)}` : keep);
+      return ` ${who[0].toUpperCase()}${who.slice(1)} ${why[n]}, so ${then}.`;
+    })
+    .join("");
 }
 
 function sizeWords(others: FamilyLine<unknown>[]): string {
@@ -335,10 +373,12 @@ export function useFamilyPriceOffer<T>({
     const family = moved[0].familyName;
     const was = [...back.values()].map((l) => l.price);
     const same = was.every((p) => p === was[0]);
+    // a question on the same family already names them
+    const asked = offer && lines.find((l) => l.key === at?.key)?.family === moved[0].family;
     return (
       <FamilyPriceOffer
         key={seq}
-        text={`You set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.`}
+        text={`You set ${back.size} ${family} ${nouns(back.size, byLine)} to ${money(target)}.${asked ? "" : stayNotes(lines, moved[0], target)}`}
         action={`Undo: back to ${same ? money(was[0]) : "earlier prices"}`}
         onAction={undo}
         onScanKey={toScan && (() => toScan(true))}
@@ -360,7 +400,16 @@ export function useFamilyPriceOffer<T>({
     const credited = lines.filter(
       (l) => l.credited && l.family === me.family && l.size === me.size && l.price !== offer.target,
     );
-    const some = offer.stayers.length + credited.length > 0;
+    const notes = stayNotes(lines, me, offer.target);
+    const some = offer.stayers.length + credited.length > 0 || !!notes;
+    const otherSizes = lines.filter(
+      (l) =>
+        l.stays &&
+        l.family === me.family &&
+        l.size &&
+        l.size !== me.size &&
+        l.price !== offer.target,
+    );
     const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine, some);
     return (
       <FamilyPriceOffer
@@ -371,7 +420,8 @@ export function useFamilyPriceOffer<T>({
           `${who} ${n === 1 ? "is" : "are"} ${still}${range}` +
           stayWords(offer.stayers) +
           creditedWords(credited) +
-          sizeWords(offer.otherSizes)
+          notes +
+          sizeWords([...offer.otherSizes, ...otherSizes])
         }
         action={n === 1 ? `Make it ${at} too` : `Make the ${added ? "" : "other "}${n} ${at}`}
         onAction={apply}

@@ -5,12 +5,31 @@ import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import type { OrderItem } from "@/lib/api/orders";
 import { fetchProductUnits, productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
 import { isShapedLine } from "@/lib/default-unit-line";
-import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
+import {
+  storedFamilyLine,
+  useFamilyPriceOffer,
+  type StayReason,
+} from "@/lib/hooks/useFamilyPriceOffer";
 import { priceWrite, type EditItemState } from "./order-line-edit";
 
 /** W-3138: the order page's lines and writers for the family price. */
 
 type Product = Parameters<typeof storedFamilyLine>[0]["product"];
+
+/** Every reason a line here can't take the family's price, as the page's own words say it. */
+const STAYS = {
+  struck: { one: "is marked not available", many: "are marked not available" },
+  unreadable: { one: "can't be changed here", many: "can't be changed here" },
+  delivered: { one: "was delivered", many: "were delivered" },
+  credited: { one: "was credited or returned", many: "were credited or returned" },
+  refused: { one: "has an amount off to fix", many: "have an amount off to fix" },
+  waiting: {
+    one: "is waiting for its unit",
+    many: "are waiting for their units",
+    then: { one: "it isn't included yet", many: "they aren't included yet" },
+  },
+  noSize: { one: "has no box size on this order", many: "have no box size on this order" },
+} satisfies Record<string, StayReason>;
 
 export function useOrderFamilyPrice({
   items,
@@ -57,10 +76,21 @@ export function useOrderFamilyPrice({
     return !!units && (!units.data || units.data.some((u) => u.isDefaultSelling));
   };
 
+  function staysOf(it: EditItemState): StayReason | undefined {
+    if (it.cancelled) return STAYS.struck;
+    // Save refuses a new price on a count nobody can read, unless the line says its loose pieces (W-2841)
+    const pieces = savedLines?.find((l) => l.id === it.id)?.pieces;
+    if (it.packLocked || (it.countLocked && !(Number(pieces) > 0))) return STAYS.unreadable;
+    if (lockedLineIds?.has(it.id)) return STAYS.delivered;
+    if (creditedLineIds?.includes(it.id)) return STAYS.credited;
+    if (it.refusedOff != null) return STAYS.refused;
+    return waits(it) ? STAYS.waiting : undefined;
+  }
+
   const fam = useFamilyPriceOffer<EditItemState>({
     lines: items.map((it) => {
       const stored = it.productId === it.originalProductId;
-      return storedFamilyLine({
+      const l = storedFamilyLine({
         key: it.id,
         productId: it.productId || undefined,
         product: productOf(it.productId),
@@ -71,18 +101,12 @@ export function useOrderFamilyPrice({
         pack: (stored && !it.boxSplit ? it.ownPack : undefined) ?? it.unitsPerBox ?? undefined,
         saved: !it.isNew && stored && it.unitLabel === it.originalUnitLabel,
         moved: !!it.priceEdited,
-        locked:
-          it.cancelled ||
-          !!it.isUnlisted ||
-          !!it.packLocked ||
-          !!lockedLineIds?.has(it.id) ||
-          it.refusedOff != null ||
-          waits(it),
-        credited: !!creditedLineIds?.includes(it.id),
+        stays: staysOf(it),
         layerOf: (id) => id && layerOf?.(id),
         customerPrices,
         item: it,
       });
+      return l.size ? l : { ...l, stays: l.stays ?? STAYS.noSize };
     }),
     hold: hold || !allowed,
     customerId,

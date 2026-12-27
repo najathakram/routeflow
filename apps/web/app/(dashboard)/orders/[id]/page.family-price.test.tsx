@@ -463,6 +463,124 @@ it("a delivered line that is locked never moves; one that can be corrected sends
   ]);
 });
 
+describe("a line that can't move is named, and why", () => {
+  const out = { status: "DELIVERED", deliveredQty: 20, lineEditMode: "LOCKED" };
+  const partly = { status: "PARTIALLY_DELIVERED" };
+  const says = (text: string) =>
+    expect(screen.getAllByRole("status").map((el) => el.textContent)).toContain(text);
+
+  it("two delivered flavors, in the question and after the tap (R-4819)", async () => {
+    const route = { ...out, lockedReason: "ROUTE" };
+    const user = await open(
+      [line("Lime"), line("Mango"), line("Peach", 13, route), line("Kiwi", 13, route)],
+      partly,
+    );
+    await type(user, row("Lime"), "12");
+    const stay = " Peach and Kiwi were delivered, so they stay at $13.00.";
+    says(`One other flavor is still $13.00.${stay}`);
+    await tap(user, "Make it $12.00 too");
+    says(`You set 1 Cola flavor to $12.00.${stay}`);
+    expect(await pricesSent(user)).toEqual([
+      ["li-Lime", 12],
+      ["li-Mango", 12],
+    ]);
+  });
+
+  it("a flavor with one line delivered and one still open", async () => {
+    const user = await open(
+      [line("Lime"), line("Mango"), line("Mango", 13, { ...out, id: "li-Mango-2" })],
+      partly,
+    );
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. One Mango line was delivered, so it stays at $13.00.");
+  });
+
+  it("delivered at two prices, and four of them by number", async () => {
+    const gone = ["Peach", "Kiwi", "Plum"].map((n) => line(n, 13, out));
+    const user = await open([line("Lime"), line("Mango"), ...gone, line("Grape", 14, out)], partly);
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. 4 flavors were delivered, so they keep their prices.");
+  });
+
+  it("delivered in another size", async () => {
+    const big = line("Kiwi", 26, { ...out, unitsPerBox: 20, boxes: 1 });
+    const user = await open([line("Lime"), line("Mango"), big], partly);
+    await type(user, row("Lime"), "12");
+    says("The other flavor is still $13.00. The boxes of 20 stay as they are.");
+  });
+
+  it("credited or returned, two of them", async () => {
+    const user = await open([line("Lime"), line("Mango"), line("Peach"), line("Kiwi")], {
+      creditedLineIds: ["li-Peach", "li-Kiwi"],
+    });
+    await type(user, row("Lime"), "12");
+    says(
+      "One other flavor is still $13.00. Peach and Kiwi were credited or returned, so they stay at $13.00.",
+    );
+  });
+
+  it("marked not available", async () => {
+    const user = await open([line("Lime"), line("Mango"), line("Peach")]);
+    await user.click(within(row("Peach")).getByRole("button", { name: "Not available" }));
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. Peach is marked not available, so it stays at $13.00.");
+  });
+
+  it("an amount off that is still too high", async () => {
+    const user = await open([line("Lime"), line("Mango"), line("Peach")]);
+    await type(user, row("Peach"), "50", /off/);
+    await type(user, row("Lime"), "12");
+    says(
+      "One other flavor is still $13.00. Peach has an amount off to fix, so it stays at $13.00.",
+    );
+  });
+
+  it("a pack size that can't be read", async () => {
+    const odd = line("Peach", 13, { boxes: 2, pieces: 5, unitsPerBox: null });
+    const user = await open([line("Lime"), line("Mango"), odd]);
+    expect(within(row("Peach")).getByText(/pack size can't be read/)).toBeInTheDocument();
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. Peach can't be changed here, so it stays at $13.00.");
+  });
+
+  it("a unit line whose count can't be read: a tap on it would have refused the save", async () => {
+    const broken = { ...cases("Peach", 2), qty: 3, boxes: 0, pieces: 0 };
+    const user = await open([cases("Lime", 2), cases("Mango", 2), broken]);
+    expect(within(row("Peach")).getByText("This line needs repair")).toBeInTheDocument();
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. Peach can't be changed here, so it stays at $13.00.");
+    await tap(user, "Make it $12.00 too");
+    expect(await pricesSent(user)).toEqual([
+      ["li-Lime", 12],
+      ["li-Mango", 12],
+    ]);
+  });
+
+  it("sold with no box size", async () => {
+    const split = { qty: 4, boxes: 0, pieces: 4, unitsPerBox: null, subtotal: 52 };
+    const user = await open([line("Lime"), line("Mango"), line("Peach", 13, split)]);
+    await type(user, row("Lime"), "12");
+    says(
+      "One other flavor is still $13.00. Peach has no box size on this order, so it stays at $13.00.",
+    );
+  });
+
+  it("still waiting for its unit", async () => {
+    flags = ["flag.units_v1"];
+    catalog = [variant("Kiwi", { pricePerUnit: 14 })];
+    const answer = get.getMockImplementation()!;
+    get.mockImplementation((url: string) =>
+      url === "/products/p-Kiwi/units" ? new Promise(() => {}) : answer(url),
+    );
+    const user = await open([line("Lime"), line("Mango")]);
+    await type(user, row("Lime"), "12");
+    await add(user, "Kiwi");
+    says(
+      "One other flavor is still $13.00. Kiwi is waiting for its unit, so it isn't included yet.",
+    );
+  });
+});
+
 describe("the other ways to set a price", () => {
   it("an amount off asks", async () => {
     const user = await open([line("Lime"), line("Mango")]);
