@@ -667,6 +667,78 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await figures(s)).toEqual({ billed: 56, order: 56, stock: [-10, 0, -2] });
     }, 90_000);
 
+    /** The order on a driver's run, and a request to take A off approved there. */
+    const requestAOff = async (s: Sold, role: "DRIVER" | "TENANT_ADMIN") => {
+      const { prisma } = h;
+      const { tenantId, orderId } = s;
+      const { customerId } = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      const route = await prisma.route.create({ data: { tenantId, name: s.slug } });
+      const at = { routeId: route.id, stopNumber: 1, customerId };
+      const stop = await prisma.routeStop.create({ data: { tenantId, ...at } });
+      const data = { email: `d-${s.slug}@example.invalid`, username: `d-${s.slug}`, tenantId };
+      const { id: sub } = await prisma.user.create({ data: { ...data, role: "DRIVER" } });
+      const driver = await prisma.driver.create({ data: { tenantId, userId: sub } });
+      const run = await prisma.routeRun.create({
+        data: {
+          tenantId,
+          routeId: route.id,
+          scheduledDate: new Date(),
+          status: "IN_PROGRESS",
+          driverId: driver.id,
+        },
+      });
+      const { id: routeRunStopId } = await prisma.routeRunStop.create({
+        data: { tenantId, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1 },
+      });
+      await prisma.order.update({
+        where: { id: orderId },
+        data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId },
+      });
+      const orderItemId = s.rows[0].id;
+      const { id } = await prisma.changeRequest.create({
+        data: {
+          tenantId,
+          orderId,
+          orderItemId,
+          type: "REMOVE_ITEM",
+          payload: { orderItemId },
+        },
+      });
+      const actor = role === "DRIVER" ? { ...s.actor, sub, role } : s.actor;
+      const before = await everyRow(s);
+      const answer = await said(
+        h.tenantCtx.run(tenantId, () => h.orders.approveChangeRequestAtStop(id, actor as any)),
+      );
+      return { answer, same: JSON.stringify(await everyRow(s)) === JSON.stringify(before) };
+    };
+
+    // R-4814: its drafts don't follow at this door, so 73.61 stayed billed for an order of 28.15
+    const A4: Sale = {
+      lines: [{ ...A, billed: 4 }, WHOLE[1], C],
+      split: [
+        [4, 0, 0],
+        [0, 5, 2],
+      ],
+    };
+    describe.each([true, false])(
+      "a request to take A off, approved at the stop (switch on: %s)",
+      (on) => {
+        it.each<[string, Sale, number[], "DRIVER" | "TENANT_ADMIN"]>([
+          ["B billed 3 of 5, by the driver", { split: TWO }, [54.13, 19.48], "DRIVER"],
+          ["B billed 3 of 5, by the office", { split: TWO }, [54.13, 19.48], "TENANT_ADMIN"],
+          ["A billed 4 of 10", A4, [21.65, 28.15], "DRIVER"],
+        ])(
+          "%s: refused, and not one row changes",
+          async (_n, sale, bills, role) => {
+            const s = await sell({ ...sale, on, pending: true, tax: 0.0825 });
+            expect(await drafts(s)).toEqual(bills);
+            expect(await requestAOff(s, role)).toEqual({ answer: EMPTIES, same: true });
+          },
+          90_000,
+        );
+      },
+    );
+
     it("switch on, A off saves and its draft follows", async () => {
       const s = await sell({ split: TWO, pending: true });
       expect(await off(s)).toBe("saved");

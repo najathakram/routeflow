@@ -3912,7 +3912,7 @@ export class OrdersService implements OnApplicationBootstrap {
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
         restrictionPlan?.assertHeld(heldItems);
-        const partsBefore = await readPartLines(tx, order.id); // W-2646
+        const parts = await readPartLines(tx, order.id); // W-2646
         const unbilled = await unbilledDiscount(tx, order.id); // W-3086
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
@@ -4350,7 +4350,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role, led);
+        await assertPartKeepsALine(tx, order.id, parts, resolver.role, led && !parts?.short);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
