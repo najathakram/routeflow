@@ -54,6 +54,9 @@ ul,ol{padding:0;list-style:none}
 .btn-sm{min-height:44px;padding:0 20px;font-size:16px;letter-spacing:0}
 .btn-light{background:var(--rf-white);color:var(--rf-text)}
 .btn-light:hover{background:var(--rf-soft)}
+/* Same size, other job: this one writes an email, it doesn't start a trial. */
+.btn-line{background:var(--rf-white);color:var(--rf-btn);border:1.5px solid var(--rf-btn)}
+.btn-line:hover{background:var(--rf-soft)}
 .btn .ico{width:20px;height:20px;stroke-width:2}
 .link{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:500;color:var(--rf-link);text-decoration:none}
 .link .ico{width:18px;height:18px;stroke-width:2;transition:transform .2s var(--ease)}
@@ -149,7 +152,8 @@ h3{font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em
   .mobile-menu a{display:flex;align-items:center;min-height:48px;font-size:20px;font-weight:560;letter-spacing:-.02em;text-decoration:none;border-bottom:1px solid var(--rf-line)}
   .mobile-menu .btn{margin-top:16px;width:100%}
   body.menu-open{overflow:hidden}
-  .footer-grid{grid-template-columns:1fr 1fr}
+  .footer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .footer-grid>:nth-child(1){grid-column:1/-1}
 }
 @media (max-width:900px){
 
@@ -205,7 +209,7 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
 .pcard.featured .btn-light{color:var(--rf-text)}
 .custom{margin-top:clamp(56px,7vw,96px)}
 .custom .section-head{margin-bottom:36px}
-.custom-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.custom-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
 .ccol{background:var(--rf-white);border-radius:var(--r);padding:clamp(24px,3vw,40px);box-shadow:var(--rf-ring)}
 
 .addlist{display:grid;gap:0;margin-top:16px}

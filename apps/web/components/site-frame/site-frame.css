@@ -239,6 +239,14 @@
 .rf-frame--app .foot-about {
   margin: 14px 0;
 }
+@media (min-width: 560.02px) and (max-width: 1080px) {
+  .rf-frame--app .footer-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rf-frame--app .footer-grid > :nth-child(1) {
+    grid-column: auto;
+  }
+}
 @media (max-width: 560px) {
   body:has(.rf-frame--app) {
     font-size: 17px;

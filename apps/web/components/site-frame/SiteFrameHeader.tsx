@@ -35,8 +35,13 @@ export function SiteFrameHeader({
   }, []);
 
   useEffect(() => {
-    document.body.classList.toggle("menu-open", open);
-    return () => document.body.classList.remove("menu-open");
+    // The menu covers the page: Tab must not reach the links under it (chrome.js does the same).
+    const cover = (on: boolean) => {
+      document.body.classList.toggle("menu-open", on);
+      document.querySelectorAll<HTMLElement>("main, .site-footer").forEach((el) => (el.inert = on));
+    };
+    cover(open);
+    return () => cover(false);
   }, [open]);
 
   useEffect(() => {

@@ -90,7 +90,8 @@
 .pd-cs{grid-area:c;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(24px,3vw,44px);align-content:start;align-items:start;list-style:none;margin:0;padding:0}
 .pd-cs--one{grid-template-columns:minmax(0,1fr)}
 .pd-cs--three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.pd-c{padding:16px 0 20px;border-bottom:1px solid var(--rf-line)}
+/* The line sits above each card, so a row's lines meet at one height whatever the text below them does. */
+.pd-c{padding:16px 0 28px;border-top:1px solid var(--rf-line)}
 .pd-c>p{margin-top:4px;font-size:16px;line-height:1.42;color:var(--rf-text-2);text-wrap:pretty}
 .pd-in{margin-top:4px;font-size:16px;letter-spacing:0}
 .pd-more{margin-top:2px}
@@ -100,6 +101,7 @@
 .pd-more[open] summary .ico{transform:rotate(90deg)}
 .pd-more p{font-size:16px;line-height:1.45;color:var(--rf-text-2);text-wrap:pretty}
 
+.pd-s .rfw-row.g4{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr) 4.5em 4.6em;column-gap:8px}
 .pd-s{grid-area:s;align-self:start;margin-top:clamp(20px,2.2vw,28px)}
 .pd-sl{margin-top:4px;padding:6px 0 2px;border-top:1px solid var(--c-li);font-size:12px;font-weight:500;letter-spacing:.01em;color:var(--rf-text-2)}
 .pd-tk{width:18px;height:18px;stroke-width:2.2;color:var(--rf-text)}
@@ -111,7 +113,7 @@
 
 /* ---------- grow ---------- */
 .pd-grow{padding:clamp(72px,9vw,128px) 0}
-.pd-grow-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:center}
+.pd-grow-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:start}
 .pd-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;margin:clamp(22px,2.6vw,32px) 0 10px;padding:0;max-width:440px}
 .pd-nums li{padding:16px 16px 12px;border-radius:var(--rf-r-inner);background:var(--rf-soft)}
 .pd-nums b{display:block;font-size:clamp(30px,3vw,42px);font-weight:560;letter-spacing:-.03em;line-height:1.05}
@@ -140,8 +142,9 @@
 .pd-two h4{font-size:16px;letter-spacing:0}
 .pd-tick,.pd-cross{list-style:none;margin:8px 0 0;padding:0}
 .pd-tick li,.pd-cross li{position:relative;padding:4px 0 4px 24px;font-size:16px;line-height:1.38;color:var(--rf-text-2)}
-.pd-tick li::before,.pd-cross li::before{content:"";position:absolute;left:2px;top:.62em;width:10px;height:10px;border-radius:50%;background:var(--rf-text)}
-.pd-cross li::before{background:var(--app-ink-4)}
+/* A check and a cross: the shape says which list this is, not a shade of grey. */
+.pd-tick li::before,.pd-cross li::before{content:"";position:absolute;left:0;top:.56em;width:13px;height:13px;background:var(--rf-text);clip-path:polygon(13% 45%,38% 70%,87% 14%,100% 26%,39% 95%,0 57%)}
+.pd-cross li::before{left:1px;width:11px;height:11px;background:var(--rf-text-2);clip-path:polygon(12% 0,50% 38%,88% 0,100% 12%,62% 50%,100% 88%,88% 100%,50% 62%,12% 100%,0 88%,38% 50%,0 12%)}
 
 /* ---------- end ---------- */
 .pd-end--links{padding-top:0;text-align:center}
@@ -161,6 +164,7 @@
 @media (max-width:899.98px){
   .pd-top-in{grid-template-columns:minmax(0,1fr)}
   .lp{max-width:460px;margin-top:0}
+  .uc-idx{max-width:560px;justify-self:start}
   .pd-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pd-three{grid-template-columns:minmax(0,1fr)}
   .pd-grow-in{grid-template-columns:minmax(0,1fr)}
@@ -184,7 +188,7 @@
   .pd-k p{margin-top:4px;font-size:16px;letter-spacing:0}
   .pd-four{grid-template-columns:minmax(0,1fr)}
   .pd-cs{grid-template-columns:minmax(0,1fr)}
-  .pd-c:first-child{border-top:1px solid var(--rf-line)}
+  .pd-c{padding-bottom:20px}
   .pd-next{flex-direction:column;align-items:flex-start;gap:0}
   .pd-two{gap:10px}
   /* The table reads as one card per step on a phone. */

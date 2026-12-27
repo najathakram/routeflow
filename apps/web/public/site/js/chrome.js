@@ -41,6 +41,10 @@
       if (mUse) mUse.setAttribute("href", open ? "#i-x" : "#i-menu");
       menu.classList.toggle("open", open);
       document.body.classList.toggle("menu-open", open);
+      /* The menu covers the page: Tab must not reach the links under it. */
+      document.querySelectorAll("main, .site-footer").forEach(function (el) {
+        el.inert = open;
+      });
     };
     btn.addEventListener("click", function () {
       setOpen(btn.getAttribute("aria-expanded") !== "true");

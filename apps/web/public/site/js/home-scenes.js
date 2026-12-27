@@ -203,7 +203,7 @@
     }
     sync();
     var tl = g.timeline({ defaults: { ease: IO, duration: 0.4 }, onUpdate: function () { sync(); hud(); } });
-    function cap(n, t) { tl.to(caps[n - 1], { autoAlpha: 0, y: -16, duration: 0.16, ease: IN }, t).to(caps[n], { autoAlpha: 1, y: 0, duration: 0.24, ease: OUT }, t + 0.14); }
+    function cap(n, t) { tl.to(caps[n - 1], { autoAlpha: 0, y: -16, duration: 0.16, ease: IN }, t).to(caps[n], { autoAlpha: 1, y: 0, duration: 0.24, ease: OUT }, t + 0.16); }
     function turnO(deg, t, dur) { tl.to([ringO, wallO], { rotation: deg, duration: dur, ease: IO }, t); }
     function turnI(deg, t, dur) { tl.to([ringI, wallI], { rotation: deg, duration: dur, ease: IO }, t); }
     function objIn(sel, y, t) { tl.fromTo(sel, { y: y - 20, autoAlpha: 0 }, { y: y, autoAlpha: 1, duration: 0.22, ease: OUT, immediateRender: false }, t); }
@@ -277,7 +277,7 @@
     function hud() {
       var t = tl.time(), n = 0; marks.forEach(function (x) { if (t >= x) n++; });
       g.set(progB, { scaleX: tl.progress() });
-      if (n !== last) { last = n; steps.forEach(function (li, k) { var s = k + 3; li.className = n === s ? "on" : (n > s ? "done" : ""); }); q(".stx-steps").style.opacity = (n >= 2 && n <= 8) ? 1 : 0; }
+      if (n !== last) { last = n; steps.forEach(function (li, k) { var s = k + 3; li.className = n === s ? "on" : (n > s ? "done" : ""); }); q(".stx-steps").style.opacity = (n >= 3 && n <= 7) ? 1 : 0; }
     }
     hud();
     ST.create({ trigger: sec, start: function () { return "top " + (d.querySelector(".site-header, header") ? d.querySelector(".site-header, header").offsetHeight : 64); }, end: "bottom bottom", scrub: 0.5, animation: tl });
