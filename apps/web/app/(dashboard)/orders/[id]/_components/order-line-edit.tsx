@@ -1462,6 +1462,7 @@ export function EditableLineItems({
             !isLocked(item.id) && (
               <PriceEditRow
                 basePrice={item.basePrice}
+                ownPrice={item.reasonBaselinePrice}
                 listReference={lineFarFromListReference(item)}
                 unitPrice={item.unitPrice}
                 unitWord={priceFieldUnitWord(item)}

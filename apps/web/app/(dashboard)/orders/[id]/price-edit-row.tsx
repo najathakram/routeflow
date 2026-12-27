@@ -21,6 +21,7 @@ export function PriceEditRow({
   unitPrice,
   overrideReason,
   showReason,
+  ownPrice,
   onPriceChange,
   onAmountOffRefused,
   refusedOff,
@@ -41,6 +42,8 @@ export function PriceEditRow({
   showReason?: boolean;
   /** SA-1069 U-2, REQUIRED so the compiler finds every site: the word this price is quoted per ("Case"). */
   unitWord: string;
+  /** The customer's own price the line started at, where `basePrice` is list: an emptied price box goes back to it. */
+  ownPrice?: number;
   /** `done`: set by a press (the history, the floor), so there is no box to leave. */
   onPriceChange: (netPrice: number, done?: boolean) => void;
   /** W-1764, REQUIRED so there is no fallback that writes a price: the typed amount off was above the price. The
@@ -78,7 +81,7 @@ export function PriceEditRow({
 
   const commitPrice = (v: number | null, done?: boolean) => {
     if (v == null) {
-      onPriceChange(basePrice); // empty → clear override
+      onPriceChange(ownPrice ?? basePrice); // empty → clear override
       return;
     }
     onPriceChange(roundMoney(Math.max(0, v)), done);

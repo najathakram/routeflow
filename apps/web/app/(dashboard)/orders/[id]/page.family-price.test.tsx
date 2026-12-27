@@ -91,7 +91,7 @@ let prices: unknown;
 let flags: string[];
 let units: unknown[];
 let catalog: unknown[];
-let priceEditAllowed: boolean;
+let priceEditAllowed: boolean | "fails";
 let history: unknown[];
 let tier: number;
 
@@ -120,7 +120,11 @@ beforeEach(() => {
       return { data: { customerId: "c1", costVisible: false, rows: history, summaries: [] } };
     if (/^\/products\/[^/]+\/units$/.test(url)) return { data: units };
     if (url === "/products") return { data: { data: catalog } };
-    if (url.includes("/permissions")) return { data: { priceEditAllowed } };
+    if (url.includes("/permissions")) {
+      if (priceEditAllowed === "fails")
+        throw Object.assign(new Error("down"), { response: { status: 500 } });
+      return { data: { priceEditAllowed } };
+    }
     return { data: [] };
   });
   patch.mockImplementation(async () => ({ data: order }));
@@ -571,15 +575,15 @@ describe("a price equal to the list price, for a customer whose own price is low
     });
 
     it.each([
-      ["typed at list", "50"],
-      ["the box cleared, back to list", "{Backspace}"],
-    ])("an added Case, %s", async (_, keys) => {
+      ["typed at list", "50", undefined],
+      ["the box emptied, back to the customer's own", "{Backspace}", 45],
+    ])("an added Case, %s", async (_, keys, sent) => {
       caseAt45();
       const user = await open([line("Lime")]);
       await add(user, "Kiwi");
       await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
       await type(user, added("Kiwi"), keys);
-      expect(await pricesSent(user)).toEqual([["p-Kiwi", undefined]]);
+      expect(await pricesSent(user)).toEqual([["p-Kiwi", sent]]);
     });
 
     it("a substitute typed at list", async () => {
@@ -615,6 +619,90 @@ describe("a price equal to the list price, for a customer whose own price is low
       const user = await open([line("Lime", 4, { priceType: "DISCOUNTED" })]);
       await type(user, row("Lime"), "13");
       expect(await pricesSent(user)).toEqual([["li-Lime", 13]]);
+    });
+  });
+
+  it("an emptied price box goes back to the customer's own price, shown and sent", async () => {
+    caseAt45();
+    const user = await open([line("Lime")]);
+    await add(user, "Kiwi");
+    await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+    await type(user, added("Kiwi"), "40");
+    await type(user, added("Kiwi"), "{Backspace}");
+    expect(values()).toEqual(["13.00", "45.00"]);
+    expect(await pricesSent(user)).toEqual([["p-Kiwi", 45]]);
+  });
+
+  it("an emptied price box on a substitute, too", async () => {
+    tier = 2;
+    catalog = [variant("Kiwi", { priceTier2: 11 })];
+    const user = await open([line("Lime", 11)]);
+    await swap(user, "Lime", "Kiwi");
+    await type(user, row("Lime"), "{Backspace}");
+    expect(values()).toEqual(["11.00"]);
+    expect(await pricesSent(user)).toEqual([["li-Lime", 11]]);
+  });
+
+  it.each([
+    ["emptied", "{Backspace}"],
+    ["typed 0", "0"],
+  ])("the amount off %s is the list price, shown and sent", async (_, keys) => {
+    caseAt45();
+    const user = await open([line("Lime")]);
+    await add(user, "Kiwi");
+    await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+    await type(user, added("Kiwi"), keys, /off/);
+    expect(values()).toEqual(["13.00", "50.00"]);
+    expect(await pricesSent(user)).toEqual([["p-Kiwi", 50]]);
+  });
+
+  describe("the page can't know the price right: the server answers", () => {
+    const refusal = Object.assign(new Error("no"), {
+      response: { status: 403, data: { code: "PRICE_EDIT_NOT_PERMITTED" } },
+    });
+    const kiwiAt = async (price: string, over = {}) => {
+      caseAt45();
+      const user = await open([line("Lime")], over);
+      await add(user, "Kiwi");
+      await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+      await type(user, added("Kiwi"), price);
+      return user;
+    };
+    const sends = () => patch.mock.calls.map((c) => c[1].items?.map((i: any) => i.unitPrice));
+    beforeEach(() => seedSession("OPERATOR"));
+
+    it.each([
+      ["the read failed, by Save", "fails" as const, /^Save draft$/i],
+      ["switched off since, by Save", true, /^Save draft$/i],
+      ["switched off since, by Publish", true, /publish/i],
+    ])(
+      "%s: a refused list price is left out and the save goes through",
+      async (_, read, button) => {
+        priceEditAllowed = read;
+        const user = await kiwiAt("50", { status: "DRAFT" });
+        patch.mockRejectedValueOnce(refusal);
+        await press(user, button);
+        await waitFor(() => expect(sends().slice(0, 2)).toEqual([[50], [undefined]]));
+        expect(patch.mock.calls[1][1]).not.toHaveProperty("withoutPriceRight");
+        await waitFor(() => expect(screen.queryByTestId("edit-bar-total")).toBeNull());
+      },
+    );
+
+    it("the read failed for someone who has the right: the typed price is sent and kept", async () => {
+      priceEditAllowed = "fails";
+      const user = await kiwiAt("50");
+      expect(await pricesSent(user)).toEqual([["p-Kiwi", 50]]);
+      await waitFor(() => expect(screen.queryByTestId("edit-bar-total")).toBeNull());
+      expect(patch).toHaveBeenCalledTimes(1);
+    });
+
+    it("any other typed price is refused as on master, and the edit stays open", async () => {
+      const user = await kiwiAt("40");
+      patch.mockRejectedValue(refusal);
+      await press(user);
+      await waitFor(() => expect(mockToast).toHaveBeenCalled());
+      expect(new Set(sends().flat())).toEqual(new Set([40]));
+      expect(values()).toEqual(["13.00", "40.00"]);
     });
   });
 

@@ -518,9 +518,15 @@ describeDb("SA-1034 — price-edit capability at the line edit, real Postgres", 
       expect(after.overriddenBy).toBeNull();
     });
 
-    it("W-3138: an added Case (list 50.00, the customer's 45.00) sent at 50.00 loses the save; sent without a price it is 45.00", async () => {
+    it("W-3138: an added Case (list 50.00, the customer's 45.00) refused at 50.00 writes nothing; the same save without the price stores 45.00 once", async () => {
       const cased = await raw.product.create({
-        data: { name: `sa1034 case ${run}`, unit: "ea", pricePerUnit: "2.00", tenantId },
+        data: {
+          name: `sa1034 case ${run}`,
+          unit: "ea",
+          pricePerUnit: "2.00",
+          currentStock: "100",
+          tenantId,
+        },
       });
       await raw.productUnit.create({
         data: {
@@ -535,20 +541,41 @@ describeDb("SA-1034 — price-edit capability at the line edit, real Postgres", 
       await raw.customer.update({ where: { id: customerId }, data: { pricingTier: 2 } });
       try {
         const o = await order();
+        // the page's save: no idempotency key on this route, the loaded revision is what stops a second write
         const add = (price: object) =>
           editOrder(
             o.id,
             {
               replaceAll: false,
+              expectedRevisionNumber: 0,
               items: [{ productId: cased.id, qty: 1, unitLabel: "Case", ...price }],
             },
             denied(),
           );
+        const stored = async () => ({
+          prices: (
+            await raw.orderItem.findMany({
+              where: { orderId: o.id },
+              orderBy: { createdAt: "asc" },
+            })
+          ).map((l) => Number(l.unitPrice)),
+          total: Number((await raw.order.findUniqueOrThrow({ where: { id: o.id } })).total),
+          stock: Number(
+            (await raw.product.findUniqueOrThrow({ where: { id: cased.id } })).currentStock,
+          ),
+          moves: await raw.stockMovement.count({ where: { productId: cased.id } }),
+          revisions: await raw.orderRevision.count({ where: { orderId: o.id } }),
+        });
+        const before = { prices: [10], total: 20, stock: 100, moves: 0, revisions: 0 };
+        expect(await stored()).toEqual(before);
         expectPriceEditRefused(await caught(add({ unitPrice: 50 })));
-        const cases = () => raw.orderItem.findMany({ where: { orderId: o.id, unitLabel: "Case" } });
-        expect(await cases()).toHaveLength(0);
+        expect(await stored()).toEqual(before);
         await add({});
-        expect((await cases()).map((l) => Number(l.unitPrice))).toEqual([45]);
+        const once = { prices: [10, 45], total: 65, stock: 60, moves: 1, revisions: 1 };
+        expect(await stored()).toEqual(once);
+        const again = (await caught(add({}))) as HttpException;
+        expect(again.getResponse()).toMatchObject({ code: API_ERROR_CODES.ORDER_REVISION_STALE });
+        expect(await stored()).toEqual(once);
       } finally {
         await raw.customer.update({ where: { id: customerId }, data: { pricingTier: 1 } });
       }

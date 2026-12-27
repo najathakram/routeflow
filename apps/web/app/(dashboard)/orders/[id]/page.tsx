@@ -618,17 +618,19 @@ export default function OrderDetailPage() {
     return true;
   }
 
+  /** What Save and Publish send: a hard delete (or CANCEL) for each removed line, then the edits. */
+  const lineUpdates = (mayPrice: boolean): ItemUpdate[] => [
+    ...deleteUpdates(order!.lineItems, pendingDeletes),
+    ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, mayPrice),
+  ];
+
   function handleSaveItems() {
     // Row 698 (F23): ONE write per Save. `isPending` is stale for the second tap of a double tap, so a synchronous latch
     // holds until the write settles; a replayed second write would be judged against the revision the first just moved.
     if (saveLatchRef.current) return;
     if (refuseLockedUnitLineEdit()) return;
 
-    // Hard-delete (or CANCEL fallback) for lines the user removed with the trash button.
-    const updates: ItemUpdate[] = [
-      ...deleteUpdates(order!.lineItems, pendingDeletes),
-      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, priceEditAllowed),
-    ];
+    const updates = lineUpdates(priceEditAllowed);
 
     // Only send shippingFee when it actually changed — avoids no-op churn (and
     // matches the API's "no dto.shippingFee ⇒ keep the stored fee" rule).
@@ -663,6 +665,7 @@ export default function OrderDetailPage() {
       rw.attach({
         id: order!.id,
         items: updates,
+        withoutPriceRight: lineUpdates(false),
         replaceAll: false,
         expectedRevisionNumber: stale.expected(), // row 372: the revision this editor loaded
         ...{ ...sentEdit.ack(), ...overpay.ack() }, // B1372 N2 revert; B1659 C2 invoiceUpdate
@@ -1552,14 +1555,7 @@ export default function OrderDetailPage() {
                             // "Save Draft" sends — deletes and prices included — so
                             // publishing straight from edit mode can't bill differently.
                             if (refuseLockedUnitLineEdit()) return;
-                            const updates: ItemUpdate[] = [
-                              ...deleteUpdates(order!.lineItems, pendingDeletes),
-                              ...buildItemUpdates(
-                                editItems,
-                                stale.baseLines() ?? order!.lineItems,
-                                priceEditAllowed,
-                              ),
-                            ];
+                            const updates = lineUpdates(priceEditAllowed);
                             const doPublish = () =>
                               updateStatus.mutate(
                                 rw.attach({ id: order!.id, status: "PENDING" as any }),
@@ -1603,6 +1599,7 @@ export default function OrderDetailPage() {
                                   rw.attach({
                                     id: order!.id,
                                     items: updates,
+                                    withoutPriceRight: lineUpdates(false),
                                     // replaceAll:false — this is an incremental diff (new
                                     // items have no id, and a fee-only save sends []).
                                     // Without it the API's add-only/empty heuristic treats

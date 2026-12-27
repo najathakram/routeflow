@@ -40,6 +40,7 @@ import type {
   ReorderLinesRequest,
   ReorderLinesResponse,
 } from "@routeflow/types";
+import { isPriceEditRefusal } from "../price-rights-copy";
 
 export type { ChangeRequest } from "@/lib/change-requests";
 
@@ -632,6 +633,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
     {
       id: string;
       items: ItemUpdate[];
+      /** Sent once in place of `items` when the server refuses a price in them (403, nothing written). */
+      withoutPriceRight?: ItemUpdate[];
       orderNotes?: string;
       replaceAll?: boolean;
       shippingFee?: number;
@@ -661,6 +664,7 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
     mutationFn: ({
       id,
       items,
+      withoutPriceRight,
       orderNotes,
       replaceAll,
       shippingFee,
@@ -668,19 +672,25 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       inlineReturn,
       expectedRevisionNumber,
       ...ack
-    }) =>
-      apiClient
-        .patch<Order>(`/orders/${id}/items`, {
-          items,
-          orderNotes,
-          replaceAll,
-          shippingFee,
-          appliedCreditNotes,
-          inlineReturn,
-          expectedRevisionNumber,
-          ...ack,
-        })
-        .then((r) => r.data),
+    }) => {
+      const send = (lines: ItemUpdate[]) =>
+        apiClient
+          .patch<Order>(`/orders/${id}/items`, {
+            items: lines,
+            orderNotes,
+            replaceAll,
+            shippingFee,
+            appliedCreditNotes,
+            inlineReturn,
+            expectedRevisionNumber,
+            ...ack,
+          })
+          .then((r) => r.data);
+      return send(items).catch((err) => {
+        if (withoutPriceRight && isPriceEditRefusal(err)) return send(withoutPriceRight);
+        throw err;
+      });
+    },
     onSuccess: (data, variables) => {
       // B93: the response lacks fields the detail read has; merge, never replace (the refetch below completes it).
       qc.setQueryData<Order>(["orders", data.id], (old) => ({ ...old, ...data }));
