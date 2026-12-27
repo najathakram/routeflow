@@ -114,4 +114,87 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
     expect(await avg(p.id)).toBe(2);
     expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(0);
   });
+
+  describe("bulk Set cost (W-3298)", () => {
+    const bulk = (items: Record<string, unknown>[]) =>
+      tenantCtx.run(tenantId, () =>
+        inventory.bulkSetCostBasis({ items } as never, userId).catch((e: unknown) => e),
+      );
+    const rows = (id: string) => prisma.stockMovement.count({ where: { productId: id } });
+
+    it("one doubtful row and one stale row: both asked, nothing written; answered, every row is stored once", async () => {
+      const [ok, doubtful, stale] = [
+        await seed("bulk-ok"),
+        await seed("bulk-ask"),
+        await seed("bulk-stale"),
+      ];
+      await prisma.product.update({
+        where: { id: ok.id },
+        data: { costingMethod: "STANDARD", standardCost: 2 },
+      });
+      const first = { productId: ok.id, unitCost: 12, per: "pack", expectedFactor: 5 };
+      const refused = await bulk([
+        first,
+        { productId: doubtful.id, unitCost: 12, per: "base", expectedFactor: 1 },
+        { productId: stale.id, unitCost: 12, per: "pack", expectedFactor: 10 },
+      ]);
+      expect((refused as ConflictException).getResponse()).toMatchObject({
+        code: "COST_UNIT_CHECK",
+        rows: [
+          { productId: doubtful.id, code: "COST_UNIT_CHECK", asTyped: 60, alt: 12, factor: 5 },
+          { productId: stale.id, code: "COST_UNIT_STALE", factor: 5 },
+        ],
+      });
+      for (const p of [ok, doubtful, stale]) {
+        expect(await avg(p.id)).toBe(2);
+        expect(await rows(p.id)).toBe(0);
+      }
+
+      const saved = await bulk([
+        first,
+        {
+          productId: doubtful.id,
+          unitCost: 12,
+          per: "pack",
+          expectedFactor: 5,
+          unitConfirmed: true,
+        },
+        { productId: stale.id, unitCost: 3 },
+      ]);
+      expect(saved).toMatchObject({ updated: 3 });
+      expect(await avg(ok.id)).toBe(2.4);
+      const std = await prisma.product.findUniqueOrThrow({ where: { id: ok.id } });
+      expect(Number(std.standardCost)).toBe(2.4);
+      expect(await avg(doubtful.id)).toBe(2.4);
+      expect(await avg(stale.id)).toBe(3); // no unit named: a piece cost, as before
+    });
+
+    it("another business's product is not found, and nothing of either is written", async () => {
+      const slug = assertTestTenant(`qa-w3298-${RUN}`, "set-cost-per.db.spec.ts");
+      const other = await prisma.tenant.create({ data: { slug, name: `acme ${slug}` } });
+      const mine = await seed("bulk-mine");
+      const theirs = await prisma.product.create({
+        data: {
+          tenantId: other.id,
+          name: "theirs",
+          unit: "Box",
+          unitsPerBox: 5,
+          pricePerUnit: 15,
+          averageCost: 7,
+        } as never,
+      });
+      try {
+        const e = await bulk([
+          { productId: mine.id, unitCost: 12, per: "pack", expectedFactor: 5 },
+          { productId: theirs.id, unitCost: 12, per: "pack", expectedFactor: 5 },
+        ]);
+        expect((e as { getStatus(): number }).getStatus()).toBe(404);
+        expect(await avg(mine.id)).toBe(2);
+        expect(await avg(theirs.id)).toBe(7);
+      } finally {
+        await prisma.product.delete({ where: { id: theirs.id } });
+        await prisma.tenant.delete({ where: { id: other.id } });
+      }
+    });
+  });
 });

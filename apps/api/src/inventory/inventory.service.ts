@@ -57,7 +57,8 @@ import {
   readFamilyPriceMode,
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
-import { pieceCostForWrite } from "./cost-unit";
+import { pieceCostForWrite, pieceCostsForBulk } from "./cost-unit";
+import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
@@ -353,6 +354,8 @@ export class InventoryService {
         standardCost: true,
         isActive: true,
         unitsPerBox: true,
+        packLabel: true,
+        baseUnitLabel: true,
         reorderPoint: true,
         reorderQty: true,
         trackedCategoryId: true,
@@ -3385,26 +3388,46 @@ export class InventoryService {
         standardCost: true,
         costingMethod: true,
         unitsPerBox: true,
+        unit: true,
+        packLabel: true,
+        baseUnitLabel: true,
       },
     });
 
     let totalValue = 0;
-    const missingCostProducts: { id: string; name: string; unitsPerBox: number | null }[] = [];
+    const missing: typeof products = [];
     for (const p of products) {
       // Same effective-cost rule as getStockOverview so the two money surfaces reconcile.
       const { value } = this.effectiveValue(p);
       if (value == null) {
-        missingCostProducts.push({ id: p.id, name: p.name, unitsPerBox: p.unitsPerBox ?? null });
+        missing.push(p);
         continue;
       }
       totalValue += value;
     }
 
+    const ladders = await loadUnitLadders(
+      this.prisma.forTenant(),
+      missing.map((p) => p.id),
+    );
     return {
       totalValue: roundMoney(totalValue),
       productCount: products.length,
-      missingCostCount: missingCostProducts.length,
-      missingCostProducts,
+      missingCostCount: missing.length,
+      // W-3298: with the words and sizes a cost can be entered in.
+      missingCostProducts: missing.map((p) => ({
+        id: p.id,
+        name: p.name,
+        unitsPerBox: p.unitsPerBox ?? null,
+        unit: p.unit,
+        packLabel: p.packLabel ?? null,
+        baseUnitLabel: p.baseUnitLabel ?? null,
+        units: (ladders.get(p.id) ?? []).map((u) => ({
+          id: (u as { id: string }).id,
+          label: u.label,
+          factorToBase: u.factorToBase,
+        })),
+      })),
     };
   }
 
@@ -3474,14 +3497,16 @@ export class InventoryService {
       this.stockTx(async (tx) => {
         await this.lockProducts(tx, productIds);
         const lockedMap = await this.readLockedStockRows(tx, productIds);
+        const pieceCosts = await pieceCostsForBulk(tx, dto.items);
         const movementIds: string[] = [];
         for (const item of dto.items) {
           const locked = lockedMap.get(item.productId);
           if (!locked) throw new NotFoundException("Product not found");
+          const unitCost = pieceCosts.get(item.productId) ?? item.unitCost;
           const movement = await this.setCostBasisInTx(
             tx,
             locked,
-            { unitCost: item.unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
+            { unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
             { userId: performedById, impersonatedBy },
           );
           movementIds.push(movement.id);

@@ -22,6 +22,7 @@ import { AuditService } from "../audit/audit.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
 import { wireStockHelper, type StockHelperMock } from "./testing/stock-helper-mock";
 import { SetCostBasisDto } from "./dto/set-cost-basis.dto";
+import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 
 const D = (n: number | string) => new Prisma.Decimal(n);
 const boxed = (o: Record<string, unknown> = {}) => ({
@@ -125,9 +126,25 @@ describe("setCostBasis names its unit (W-2207)", () => {
     const body = await refusal(
       set({ unitsPerBox: 10 }, { unitCost: 12, per: "pack", expectedFactor: 5 }),
     );
-    expect(body.code).toBe("COST_UNIT_STALE");
+    // the size as it is now, so the screen can keep the figure and show what it would save as
+    expect(body).toMatchObject({ code: "COST_UNIT_STALE", factor: 10 });
     expect(stockHelper.written()).toHaveLength(0);
   });
+
+  it.each([
+    [47, 48, 94, 47, "23.5"],
+    [9, 10, 18, 9, "4.5"],
+  ])(
+    "W-3298: %p per piece, pack of 2, sells %p is asked; read as a box it is stored once",
+    async (cost, price, asTyped, alt, piece) => {
+      const p = { unitsPerBox: 2, pricePerUnit: D(price) };
+      const body = await refusal(set(p, { unitCost: cost, per: "base", expectedFactor: 1 }));
+      expect(body).toMatchObject({ code: "COST_UNIT_CHECK", asTyped, alt, factor: 2 });
+      expect(stockHelper.written()).toHaveLength(0);
+      await set(p, { unitCost: cost, per: "pack", expectedFactor: 2, unitConfirmed: true });
+      expect(stored()).toBe(piece);
+    },
+  );
 
   it("a ladder unit is read by its id and priced at its own factor", async () => {
     prisma.productUnit.findMany.mockResolvedValue([
@@ -172,6 +189,95 @@ describe("setCostBasis names its unit (W-2207)", () => {
     expect(stockHelper.written()[0].unitCost.toString()).toBe("2.4");
     const e = await buy({ unitCost: 12, per: "base" }).catch((x: unknown) => x);
     expect((e as ConflictException).getResponse()).toMatchObject({ code: "COST_UNIT_CHECK" });
+  });
+
+  describe("bulk Set cost (W-3298)", () => {
+    const a = (o: Record<string, unknown> = {}) =>
+      boxed({ id: "a", averageCost: null, unitsPerBox: 12, pricePerUnit: D(48), ...o });
+    const b = boxed({ id: "b", averageCost: null, unitsPerBox: null, pricePerUnit: D(5) });
+    const bulk = (items: Record<string, unknown>[], rows = [a(), b]) => {
+      prisma.product.findMany.mockResolvedValue(rows);
+      return service.bulkSetCostBasis({ items } as never, "user-1");
+    };
+    beforeEach(() => prisma.stockMovement.findMany.mockResolvedValue([]));
+    const costs = () => stockHelper.written().map((w) => [w.productId, String(w.avgCostAfter)]);
+
+    it("47 per box of 12 is stored as 3.9167 a piece; a row with no unit is stored as sent", async () => {
+      await bulk([
+        { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12 },
+        { productId: "b", unitCost: 3 },
+      ]);
+      expect(costs()).toEqual([
+        ["a", "3.9167"],
+        ["b", "3"],
+      ]);
+    });
+
+    it("asks about every doubtful row at once and writes nothing; the answered list then saves", async () => {
+      const body = await refusal(
+        bulk(
+          [
+            { productId: "a", unitCost: 47, per: "base", expectedFactor: 1 },
+            { productId: "b", unitCost: 3 },
+            { productId: "c", unitCost: 60, per: "pack", expectedFactor: 6 },
+          ],
+          [a(), b, a({ id: "c" })],
+        ),
+      );
+      expect(body).toMatchObject({
+        code: "COST_UNIT_CHECK",
+        rows: [
+          { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
+          { productId: "c", code: "COST_UNIT_STALE", factor: 12 },
+        ],
+      });
+      expect(stockHelper.written()).toHaveLength(0);
+
+      await bulk([
+        { productId: "a", unitCost: 47, per: "base", expectedFactor: 1, unitConfirmed: true },
+        { productId: "b", unitCost: 3 },
+      ]);
+      expect(costs()).toEqual([
+        ["a", "47"],
+        ["b", "3"],
+      ]);
+    });
+
+    it("a size that is not the product's is still a 400, and no unit reads no sizes", async () => {
+      await expect(bulk([{ productId: "a", unitCost: 1, per: "u-nope" }])).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      prisma.productUnit.findMany.mockClear();
+      await bulk([{ productId: "a", unitCost: 1 }]);
+      expect(prisma.productUnit.findMany).not.toHaveBeenCalled();
+    });
+
+    it("a row that was bought before is judged by its last bill; the others cost no read of their own", async () => {
+      prisma.stockMovement.findMany.mockResolvedValue([{ productId: "a" }] as never);
+      lastBill(3);
+      const body = await refusal(
+        bulk(
+          [
+            { productId: "a", unitCost: 3, per: "pack", expectedFactor: 12 },
+            { productId: "c", unitCost: 3, per: "pack", expectedFactor: 12 },
+          ],
+          [a(), a({ id: "c" })],
+        ),
+      );
+      expect(body.rows).toMatchObject([{ productId: "a", asTyped: 3, alt: 36, factor: 12 }]);
+      expect(prisma.stockMovement.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it("the DTO takes the unit fields on a row", async () => {
+      const item = { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12 };
+      const check = (i: object) =>
+        validate(plainToInstance(BulkSetCostBasisDto, { items: [i] }), {
+          whitelist: true,
+          forbidNonWhitelisted: true,
+        });
+      expect(await check({ ...item, unitConfirmed: true })).toHaveLength(0);
+      expect(await check({ ...item, expectedFactor: 0 })).not.toHaveLength(0);
+    });
   });
 
   it("the DTO carries per, expectedFactor and unitConfirmed", async () => {

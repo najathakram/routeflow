@@ -10,6 +10,7 @@ import {
   packFactorOf,
   roundMoney,
   type LadderProduct,
+  type LadderUnit,
   type LadderViewUnit,
 } from "@routeflow/pricing";
 import { loadUnitLadders } from "../orders/unit-line-build";
@@ -22,6 +23,8 @@ export class CostUnitDto {
   @IsOptional() @IsInt() @Min(1) @Type(() => Number) expectedFactor?: number;
   @IsOptional() @IsBoolean() unitConfirmed?: boolean;
 }
+
+const PRICED_PURCHASE = { type: "PURCHASE", quantity: { gt: 0 }, unitCost: { gt: 0 } };
 
 /** The slice of a transaction this reads; a Prisma tx client satisfies it. */
 interface CostUnitDb {
@@ -38,7 +41,14 @@ interface CostUnitDb {
 export async function pieceCostForWrite(
   db: CostUnitDb,
   // `pack`: a product row (or the pack fields a create gives it); prices may be Prisma Decimals.
-  p: { productId: string | null; pack: object; cost: unknown; fields: CostUnitDto },
+  // `known`: the sizes, and whether it was ever bought, when the caller already read them for many products at once.
+  p: {
+    productId: string | null;
+    pack: object;
+    cost: unknown;
+    fields: CostUnitDto;
+    known?: { units: LadderUnit[]; bought: boolean };
+  },
 ): Promise<number> {
   const { fields } = p;
   if (fields.per === undefined) return Number(p.cost);
@@ -47,9 +57,10 @@ export async function pieceCostForWrite(
     throw new BadRequestException("The cost must be a number, 0 or more.");
   }
   // The one ladder loader (a create has no product yet, so no rows).
-  const units = (
-    p.productId ? ((await loadUnitLadders(db, [p.productId])).get(p.productId) ?? []) : []
-  ) as LadderViewUnit[];
+  const units = (p.known?.units ??
+    (p.productId
+      ? ((await loadUnitLadders(db, [p.productId])).get(p.productId) ?? [])
+      : [])) as LadderViewUnit[];
   const ladderPack = p.pack as LadderProduct;
   const row = buildLadderView(ladderPack, units).rows.find((r) => r.ref === fields.per);
   if (!row) throw new BadRequestException("That size is not one of this product's sizes.");
@@ -57,6 +68,7 @@ export async function pieceCostForWrite(
     throw new ConflictException({
       code: API_ERROR_CODES.COST_UNIT_STALE,
       message: "This product's size changed. Reload and enter the cost again.",
+      factor: row.factor,
     });
   }
   const pieceCost = costFromLevel(String(typed), row.factor);
@@ -65,18 +77,14 @@ export async function pieceCostForWrite(
   const pack = packFactorOf(ladderPack);
   const perPiece = row.factor === 1;
   if (pack > 1 && (perPiece || row.factor === pack) && !fields.unitConfirmed && pieceCost > 0) {
-    const last = p.productId
-      ? await db.stockMovement.findFirst({
-          where: {
-            productId: p.productId,
-            type: "PURCHASE",
-            quantity: { gt: 0 },
-            unitCost: { gt: 0 },
-          },
-          orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }],
-          select: { unitCost: true },
-        })
-      : null;
+    const last =
+      p.productId && p.known?.bought !== false
+        ? await db.stockMovement.findFirst({
+            where: { productId: p.productId, ...PRICED_PURCHASE },
+            orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }],
+            select: { unitCost: true },
+          })
+        : null;
     const lastCost = last ? Number(last.unitCost) : null;
     const levelPrice = Number(ladderPack.pricePerUnit);
     // "Above the price of one piece" only judges a figure typed per piece; a per-pack figure is judged by the last bill
@@ -99,4 +107,59 @@ export async function pieceCostForWrite(
     }
   }
   return pieceCost;
+}
+
+/**
+ * Bulk Set cost (W-3298): the piece cost of every row that names its unit, all read under the write's lock before any
+ * row is written. Every row that needs the person comes back in one 409 (`BulkCostUnitCheckBody` in @routeflow/types).
+ */
+export async function pieceCostsForBulk(
+  db: CostUnitDb & {
+    product: { findMany(args: any): Promise<any[]> };
+    stockMovement: { findMany(args: any): Promise<any[]> };
+  },
+  items: ReadonlyArray<{ productId: string; unitCost: number } & CostUnitDto>,
+): Promise<Map<string, number>> {
+  const named = items.filter((i) => i.per !== undefined);
+  const costs = new Map<string, number>();
+  if (named.length === 0) return costs;
+  const ids = named.map((i) => i.productId);
+  const packs = new Map(
+    (await db.product.findMany({ where: { id: { in: ids } } })).map((p) => [p.id as string, p]),
+  );
+  const ladders = await loadUnitLadders(db, ids);
+  // Most of these were never bought: ask once who was, so a long list costs no read per row.
+  const bought = new Set(
+    (
+      await db.stockMovement.findMany({
+        where: { productId: { in: ids }, ...PRICED_PURCHASE },
+        select: { productId: true },
+        distinct: ["productId"],
+      })
+    ).map((m) => m.productId as string),
+  );
+  const rows: object[] = [];
+  for (const { productId, unitCost, ...fields } of named) {
+    try {
+      const cost = await pieceCostForWrite(db, {
+        productId,
+        pack: packs.get(productId),
+        cost: unitCost,
+        fields,
+        known: { units: ladders.get(productId) ?? [], bought: bought.has(productId) },
+      });
+      costs.set(productId, cost);
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e;
+      rows.push({ productId, ...(e.getResponse() as object) });
+    }
+  }
+  if (rows.length > 0) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.COST_UNIT_CHECK,
+      message: "Some costs need a check: for one piece or for a whole pack? Nothing was saved.",
+      rows,
+    });
+  }
+  return costs;
 }

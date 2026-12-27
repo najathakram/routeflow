@@ -25,3 +25,20 @@ export interface CostUnitCheckBody {
   alt: number;
   factor: number;
 }
+
+/** Body of the 409 COST_UNIT_STALE: `factor` is the pieces in the named size now. Nothing was written. */
+export interface CostUnitStaleBody {
+  /** `API_ERROR_CODES.COST_UNIT_STALE`. */
+  code: string;
+  message: string;
+  factor: number;
+}
+
+export type CostUnitRefusal = CostUnitCheckBody | CostUnitStaleBody;
+
+/** Bulk Set cost's 409 COST_UNIT_CHECK: every row that needs the person, at once. No row was written. */
+export interface BulkCostUnitCheckBody {
+  code: string;
+  message: string;
+  rows: (CostUnitRefusal & { productId: string })[];
+}
