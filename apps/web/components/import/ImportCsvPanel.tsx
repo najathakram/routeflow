@@ -69,11 +69,15 @@ import {
 } from "@/lib/import-skipped-columns-copy";
 import type { ImportColumnAlias } from "@routeflow/types";
 import type {
+  ImportCostIsPer,
+  ImportCostQuestion,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
   ImportSkippedColumn,
 } from "@routeflow/types";
+import { costFromLevel, costPerSellingUnit } from "@routeflow/pricing";
+import { formatMoney } from "@/lib/format";
 import { apiClient } from "@/lib/api-client";
 
 interface ImportRowPlan {
@@ -155,6 +159,8 @@ export interface ImportCsvResult {
   families?: ImportFamilySummary;
   /** SA-823: set INSTEAD of a result when the server queued a large apply. */
   queued?: { jobId: string; rows: number };
+  /** W-3297: a Cost in the file looks like the cost of a whole box (products only). */
+  costQuestion?: ImportCostQuestion;
 }
 
 export interface ImportCsvPanelProps {
@@ -497,6 +503,59 @@ function SkippedColumnsNotice({
   );
 }
 
+/** W-3297: one question per file. A tap previews again with the answer; Import never waits for one. */
+function CostQuestion({
+  question: { answer, doubtful, boxed, example },
+  onAnswer,
+}: {
+  question: ImportCostQuestion;
+  onAnswer: (answer: ImportCostIsPer) => void;
+}) {
+  const titleId = React.useId();
+  const { cost, pack, price } = example;
+  const choices: [ImportCostIsPer, string][] = [
+    ["box", `For a box: about ${formatMoney(costFromLevel(String(cost), pack))} a piece`],
+    ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
+  ];
+  if (doubtful > 0 && doubtful < boxed) {
+    choices.splice(1, 0, ["box-doubtful", `For a box, only the ${doubtful} that look wrong`]);
+  }
+  return (
+    <div
+      role="group"
+      aria-labelledby={titleId}
+      className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
+    >
+      <p id={titleId} className="font-medium">
+        Is the cost for a box or for one piece?
+      </p>
+      <p className="mt-0.5">
+        This file says {formatMoney(cost)}. The product has {pack} in a box, and a box sells for{" "}
+        {formatMoney(price)}. Your answer applies to the Cost column for the boxed products in this
+        file.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {choices.map(([value, words]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={answer === value}
+            onClick={() => onAnswer(value)}
+            className={cn(
+              "min-h-[44px] flex-1 basis-56 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
+              answer === value
+                ? "border-brand-500 bg-brand-500 text-white"
+                : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
+            )}
+          >
+            {words}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ImportCsvPanel({
   endpoint,
   title,
@@ -529,6 +588,10 @@ export function ImportCsvPanel({
   latest.current = { onImported, toast, title, endpoint };
   const inputRef = React.useRef<HTMLInputElement>(null);
 
+  // An answer read for one file must never reach the next one, so a late preview of a replaced file is dropped.
+  const fileRef = React.useRef<File | null>(null);
+  fileRef.current = file;
+
   const pickFile = (f: File | null | undefined) => {
     if (!f) return;
     setFile(f);
@@ -556,7 +619,8 @@ export function ImportCsvPanel({
     if (inputRef.current) inputRef.current.value = "";
   };
 
-  const run = async (dryRun: boolean) => {
+  // The answer lives in the preview it made, so Import always sends the one behind the figures on the page.
+  const run = async (dryRun: boolean, costIsPer = preview?.costQuestion?.answer) => {
     if (!file) return;
     setLoading(dryRun ? "preview" : "import");
     if (dryRun) {
@@ -566,13 +630,17 @@ export function ImportCsvPanel({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const res = await apiClient.post(`${endpoint}?dryRun=${dryRun}`, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-        timeout: 300_000, // 5 min for large files
-      });
+      const res = await apiClient.post(
+        `${endpoint}?dryRun=${dryRun}${costIsPer ? `&costIsPer=${costIsPer}` : ""}`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+          timeout: 300_000, // 5 min for large files
+        },
+      );
       const data = res.data as ImportCsvResult;
       if (dryRun) {
-        setPreview(data);
+        if (fileRef.current === file) setPreview(data);
       } else if (data.queued) {
         // a large apply: the server queued it; the polling effect below follows it to the end
         setJob({ jobId: data.queued.jobId, rows: data.queued.rows, state: "queued", progress: 0 });
@@ -796,6 +864,15 @@ export function ImportCsvPanel({
           </div>
         )}
       </div>
+
+      {preview?.costQuestion && !final && !job && !gateError && (
+        <CostQuestion
+          question={preview.costQuestion}
+          onAnswer={(answer) => {
+            if (loading === null) void run(true, answer);
+          }}
+        />
+      )}
 
       {/* Actions */}
       <div data-testid={`${prefix}-actions`} className="flex flex-wrap gap-2">
