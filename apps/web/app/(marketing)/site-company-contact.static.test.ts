@@ -106,9 +106,9 @@ describe("Company page", () => {
     );
   });
 
-  it("the founder grid gives its spare height to the last row, so the heading sits under the kicker", () => {
+  it("the founder grid gives its spare height to the heading's own row, so the heading sits under the kicker", () => {
     expect(read("css/home-up.css")).toMatch(
-      /#founder .fd-in{[^}]*grid-template-rows:auto auto 1fr[;}]/,
+      /#founder .fd-in{[^}]*grid-template-rows:auto 1fr auto[;}]/,
     );
   });
 
