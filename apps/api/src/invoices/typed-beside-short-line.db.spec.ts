@@ -458,4 +458,30 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       90_000,
     );
   });
+
+  /** What the invoices bill in all, the order's total, and the lines of A. */
+  const figures = async (s: Sold) => {
+    const now = await state(s);
+    return { billed: now.billed, order: Number(now.order.split(":")[0]), stock: now.stock };
+  };
+
+  describe("switch on", () => {
+    const raise: Typed = { 0: { qty: 12 } };
+
+    it.each<[string, Sale]>([["wholly billed", { lines: WHOLE }]])(
+      "S1 A to 12, then Update from order, twice (%s): the order, the invoice and the stock agree",
+      async (_n, sale) => {
+        const s = await sell(sale);
+        expect(await type(s, raise)).toBe("saved");
+        const right = { billed: 86, order: 86, stock: [-12, -5, -2] };
+        for (let n = 0; n < 2; n++) {
+          expect(await updateFromOrder(s)).toBe("saved");
+          expect(await figures(s)).toEqual(right);
+        }
+        expect(await note(s)).toBe("saved");
+        expect(await figures(s)).toEqual(right);
+      },
+      90_000,
+    );
+  });
 });

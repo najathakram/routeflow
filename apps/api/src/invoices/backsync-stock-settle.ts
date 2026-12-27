@@ -1,6 +1,8 @@
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import { stampDeliveredAfterEdit, type HeldLine } from "../orders/delivered-stamp";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { completeOfficeEvidencedLines } from "../orders/office-evidence-completion";
 import {
   settleStockForEdit,
   STOCK_LINE_UNIT_SELECT,
@@ -33,7 +35,9 @@ import {
  *    and the invoice editor as their actor (`performedById`, null when the recompute has none);
  *  - then the order edit's delivered stamp (R-611, B692; `updateOrderItems` stamps after its settle the same way): on an
  *    office-DELIVERED order with no evidence row, a raised or added line books what left as delivered, so a later cut
- *    after a demotion can't credit pieces the customer holds.
+ *    after a demotion can't credit pieces the customer holds;
+ *  - W-3234 S1: a line WITH the office's delivery rows that the invoice raised above what left gets the row for the rest.
+ *    Stock booked it as gone, so without the row Update from order bills the old count again. A route's rows stay.
  * A DRAFT order never booked stock, and a CANCELLED one gave its stock back at cancel (an uncancel re-books from its
  * lines), so neither settles here. Lock order: the caller already holds the order lock; the settle takes product locks
  * after it, the order edit's own order (L-340: products are not row-lock classes before Order).
@@ -68,4 +72,12 @@ export async function settleBackSyncStock(
     { allowOversell: true },
   );
   await stampDeliveredAfterEdit(db, order.id, held, "stable"); // DELIVERED only, evidence-safe, never lowers
+  if (order.status !== OrderStatus.DELIVERED) return;
+  const left = new Map(heldFloored.map((h) => [h.id, Number(h.deliveredQty)]));
+  const raised = finalActive.filter(
+    (l) => Number(l.qty) > (left.get(l.id) ?? Infinity) + QTY_EPSILON,
+  );
+  if (raised.length === 0) return;
+  const actor = { tenantId: deps.tenantId ?? null, userId: actorId };
+  await completeOfficeEvidencedLines(db, order.id, actor, new Set(raised.map((l) => l.id)));
 }
