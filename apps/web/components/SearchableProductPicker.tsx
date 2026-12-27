@@ -4,7 +4,6 @@ import * as React from "react";
 import { ChevronDown, Search, X, Check } from "lucide-react";
 import { cn, mergeRefs } from "@routeflow/ui/web";
 import { useListboxNav } from "@/lib/use-listbox-nav";
-import { cursorUntouched } from "@/lib/refocus-scanner";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { AnchoredList, isInsideAnchoredList } from "./AnchoredList";
@@ -91,8 +90,8 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
-  /** Enter looks this text up as a code. With a digit it reads as a scan: the page may take the cursor for the next one. */
-  onCode?: (scan: Promise<void>, hasDigit: boolean) => void;
+  /** Enter looks this text up as a code: the scan until its answer is on the line. */
+  onLookup?: (scan: Promise<void>) => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -126,7 +125,7 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
-  onCode,
+  onLookup,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -274,7 +273,7 @@ export function SearchableProductPicker({
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
-  const pickByCode = async (code: string, named?: PickerProduct, missed?: () => void) => {
+  const pickByCode = async (code: string, named?: PickerProduct) => {
     const asked = ++lookup.current;
     const expected = named ? named.id : value;
     setLookupNote("");
@@ -288,9 +287,8 @@ export function SearchableProductPicker({
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
     else if (held.current !== expected)
       return; // the line moved on: never write over it
-    else if (usable && gone === pickersGone) return selectRef.current(one, named);
+    else if (usable && gone === pickersGone) selectRef.current(one, named);
     else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
-    if (!named) missed?.();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -320,16 +318,8 @@ export function SearchableProductPicker({
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
-      const field = e.currentTarget;
-      // Nothing found: back to the code here, unless the next one is being typed or the person moved on.
-      const scan = pickByCode(search, named, async () => {
-        if (!untouched()) return;
-        field.focus();
-        await null; // the code is on screen again
-        field.select();
-      });
-      onCode?.(scan, /^\S*\d\S*$/.test(search.trim()));
-      const untouched = cursorUntouched(); // where the page put the cursor
+      const scan = pickByCode(search, named); // runs whether or not the page listens
+      onLookup?.(scan);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form

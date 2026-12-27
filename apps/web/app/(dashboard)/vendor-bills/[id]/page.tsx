@@ -805,12 +805,7 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onCode={(scan, hasDigit) => {
-                whileScanning(scan, row.key, onChange);
-                if (!hasDigit) return; // may be a name: the cursor stays, and Save does not wait
-                scanInputRef.current?.focus({ preventScroll: true });
-                scans.onLookup(scan);
-              }}
+              onLookup={(scan) => whileScanning(scan, row.key, onChange)}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 // A swap only replaces the row that Enter picked.

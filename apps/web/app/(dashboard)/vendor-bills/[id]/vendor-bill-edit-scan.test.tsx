@@ -1,5 +1,6 @@
 import { act, fireEvent, waitFor } from "@testing-library/react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
 import VendorBillDetailPage from "./page";
 
 /** W-3265: a code scanned into a line of a saved bill lands on that line with its own case size and cost. */
@@ -52,7 +53,8 @@ const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }
   if (url === "/products/barcode/CRATE-CODE") return later(SCANNED);
   if (url === "/products/barcode/555001") return later(LIME);
   if (url.startsWith("/products/barcode/")) return notFound();
-  if (url === "/products" && opts?.params?.scanCode) return later({ data: [] });
+  if (url === "/products" && opts?.params?.scanCode)
+    return later({ data: opts.params.scanCode === "5550" ? [LIME] : [] }); // a near match
   if (url === "/products") return later({ data: listRows });
   return Promise.resolve({ data: [] });
 });
@@ -354,9 +356,8 @@ describe("the pieces tap and an exact-code swap", () => {
   });
 });
 
-/** W-3266: scans on top of each other, the first in the added line's own field, while the lookups still run. */
+/** W-3266: scans on top of each other in an added line's own field, as before the scan box. */
 describe("scans faster than the lookup, from a line's own field", () => {
-  const box = () => screen.getByPlaceholderText(/Scan barcode/);
   const scans = async (...codes: string[]) => {
     delay = 300;
     const input = await newLine();
@@ -368,36 +369,19 @@ describe("scans faster than the lookup, from a line's own field", () => {
     for (let n = 0; n < 45; n++) await wait(20); // short waits: each answer is rendered, as in a browser
   };
 
-  it("the same code three times is one line of 3, and the cursor ends in the scan box", async () => {
+  it("PIN: the same code three times is one line of 1, and the cursor stays there", async () => {
     await scans("012345678905", "012345678905", "012345678905");
-    expect(box()).toHaveFocus();
+    expect(screen.getByDisplayValue("Acme Crate")).toHaveFocus();
     const items = await save();
     expect(items).toHaveLength(2);
-    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 3, packSize: 24, unitCost: 12 });
+    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 1, packSize: 24, unitCost: 12 });
   });
 
-  it("two codes: a line for each", async () => {
+  it("PIN: two codes: the last one has the line", async () => {
     await scans("012345678905", "100");
-    expect(await save()).toMatchObject([
-      { productId: "p1" },
-      { productId: "p-scan", qty: 1 },
-      { productId: "p-tape", qty: 1 },
-    ]);
-  });
-
-  it("an answer that comes while the next code is being typed leaves that text and the cursor", async () => {
-    delay = 100;
-    const input = await newLine();
-    input.focus();
-    enter(input, "012345678905");
-    expect(box()).toHaveFocus();
-    fireEvent.change(box(), { target: { value: "01234" } });
-    await wait(400);
-    expect(box()).toHaveFocus();
-    expect(box()).toHaveValue("01234");
-    enter(box() as HTMLInputElement, "012345678905");
-    await wait(400);
-    expect((await save())[1]).toMatchObject({ productId: "p-scan", qty: 2 });
+    const items = await save();
+    expect(items).toHaveLength(2);
+    expect(items).toMatchObject([{ productId: "p1" }, { productId: "p-tape", qty: 1 }]);
   });
 
   it("PIN: Escape drops a running lookup", async () => {
@@ -411,7 +395,7 @@ describe("scans faster than the lookup, from a line's own field", () => {
   });
 });
 
-/** W-3266: a line's own field picks as before the scan box; a scan there hands the cursor to the box. */
+/** W-3266: a line's own field picks as before the scan box, and the cursor stays there. */
 describe("a code in a line's own field", () => {
   const box = () => screen.getByPlaceholderText(/Scan barcode/);
   /** The code typed by hand: its list is on screen before Enter. */
@@ -510,7 +494,7 @@ describe("a code in a line's own field", () => {
     expect(items[1]).toMatchObject({ productId: "p-scan", qty: 1 });
   });
 
-  it("click the field, scan 4 times, each looked up for a second: 4, the cursor in the box", async () => {
+  it("PIN: click the field, scan 4 times, each looked up for a second: 1, the cursor there", async () => {
     delay = 1000;
     const input = await newLine();
     act(() => input.focus());
@@ -519,33 +503,32 @@ describe("a code in a line's own field", () => {
       await wait(300);
     }
     await wait(1200);
-    const inBox = document.activeElement === box();
+    expect(input).toHaveFocus();
     const items = await save();
     expect(items).toHaveLength(2);
-    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 4, packSize: 24, unitCost: 12 });
-    expect(inBox).toBe(true);
+    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 1, packSize: 24, unitCost: 12 });
   }, 15_000);
 
   it.each([
     ["a saved line", 0],
     ["an added line", 1],
-  ])("%s: Save while a scan is looked up sends that scan", async (_name, line) => {
+  ])("PIN: %s: Save while its field looks up a code sends it as it stood", async (_name, line) => {
     delay = 200;
     const added = line ? await newLine() : (await editing(), undefined);
     const input = added ?? (screen.getByDisplayValue("Acme Cola") as HTMLInputElement);
     act(() => input.focus());
     enter(input, "012345678905");
-    expect((await save())[line]).toMatchObject({ productId: "p-scan" });
+    const items = await save();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ productId: "p1", qty: 1, unitCost: 40 });
   });
 
   it("a scan whose lookup never answers does not hold Save for good", async () => {
     await editing();
     hang();
-    const input = screen.getByDisplayValue("Acme Cola") as HTMLInputElement;
-    act(() => input.focus());
     jest.useFakeTimers();
     try {
-      enter(input, "012345678905");
+      enter(box() as HTMLInputElement, "012345678905");
       fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
       await act(() => jest.advanceTimersByTimeAsync(12_000));
     } finally {
@@ -565,6 +548,7 @@ describe("a code in a line's own field", () => {
       delay = 400;
       enter(document.activeElement as HTMLInputElement, "012345678905");
       delay = 0;
+      await userEvent.click(box());
       for (let n = 0; n < times; n++) {
         enter(document.activeElement as HTMLInputElement, "100");
         await wait(40);
@@ -639,17 +623,44 @@ describe("a code in a line's own field", () => {
   const A2 = { id: "i1", productId: "p-tape", qty: 2, lineTotal: 80 };
   const A1 = { productId: "p-tape", qty: 1 };
   const B1 = { productId: "p-scan", qty: 1 };
+  const LIME1 = { productId: "p-lime", qty: 1 };
+  const near = () => within(screen.getByRole("group", { name: "Did you mean" }));
   it.each([
-    ["A scanned there first", ["100"], [A2, A1, B1]],
-    ["a click there", [], [A2, B1]],
-    ["PIN: the box untouched, B replaces the line", null, [{ ...A2, productId: "p-scan" }]],
-  ])("an unknown code that fails late, then B at the cursor: %s", async (_name, codes, items) => {
+    [
+      "A in the box",
+      async () => {
+        await userEvent.click(box());
+        enter(box() as HTMLInputElement, "100");
+      },
+      [A2, A1, B1],
+    ],
+    ["a click in the box", () => userEvent.click(box()), [A2, B1]],
+    [
+      "a near match added",
+      () => userEvent.click(near().getByRole("button", { name: "Add" })),
+      [A2, LIME1, B1],
+    ],
+    [
+      "a near match cancelled",
+      () => userEvent.click(near().getByRole("button", { name: "Cancel" })),
+      [A2, B1],
+    ],
+    ["a click on the box's words", () => userEvent.click(screen.getByText("Scan item:")), [A2, B1]],
+    [
+      "Clear",
+      () => userEvent.click(screen.getByRole("button", { name: "Clear codes not added" })),
+      [A2, B1],
+    ],
+    ["PIN: nothing, B replaces the line", async () => {}, [{ ...A2, productId: "p-scan" }]],
+  ])("a code that fails late in line 1, then B at the cursor: %s", async (_name, person, items) => {
+    listRows = [LIME];
     await editingA();
+    await inBox("5550"); // not found: a near match and "Not added" beside the box
+    await wait(100);
     delay = 200;
     inA("777000777000");
     await wait(20);
-    if (codes) fireEvent.pointerDown(box());
-    for (const code of codes ?? []) enter(box() as HTMLInputElement, code);
+    await person();
     await wait(700);
     delay = 0;
     enter(document.activeElement as HTMLInputElement, "012345678905");
@@ -696,17 +707,6 @@ describe("a code in a line's own field", () => {
     expect(input).toHaveFocus();
     expect(input).toHaveValue("777000777000");
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 12]);
-  });
-
-  it("an unknown code leaves the cursor alone once the next code is being typed in the box", async () => {
-    const input = await newLine();
-    delay = 100;
-    act(() => input.focus());
-    enter(input, "777000777000");
-    fireEvent.change(box(), { target: { value: "01" } });
-    await wait(500);
-    expect(box()).toHaveFocus();
-    expect(box()).toHaveValue("01");
   });
 
   it("a faster scan in the box leaves the line whose own scan is still looked up", async () => {

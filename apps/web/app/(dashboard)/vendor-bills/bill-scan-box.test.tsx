@@ -8,6 +8,7 @@ import {
   waitFor,
   renderWithProviders,
 } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
 import ExpensesPage from "./page";
 
 /** W-3266: one scan box above the lines on New supplier bill. "PIN" tests pass before the change. */
@@ -45,6 +46,7 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [COLA, BAG] } }),
 }));
 
+const LIME = { id: "p3", name: "Acme Lime", unit: "piece", averageCost: "5", unitsPerBox: 1 };
 const NO_COST = { id: "p7", name: "Acme New", unit: "piece" };
 
 const mockCreateBill = jest.fn();
@@ -117,16 +119,6 @@ function hold() {
 }
 
 describe("W-3266 New supplier bill: the scan box", () => {
-  it("after a scan into a line's own Product field the cursor is back in the scan box", async () => {
-    const d = await openDialog();
-    within(d)
-      .getByPlaceholderText(/Search product/)
-      .focus();
-    fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
-    await waitFor(() => expect(within(d).getByLabelText("Pcs/case")).toHaveValue(5));
-    await waitFor(() => expect(box(d)).toHaveFocus());
-  });
-
   it("the box is empty at once, so a second scan cannot join the first code", async () => {
     const d = await openDialog();
     const lookups = hold();
@@ -235,14 +227,13 @@ describe("W-3266 New supplier bill: the scan box", () => {
     ]);
   });
 
-  it("A5: the same product scanned in its line's own field changes nothing, cursor to the scan box", async () => {
+  it("A5: the same product scanned in its line's own field changes nothing", async () => {
     const d = await openDialog();
     await pick(d, "Acme Bag");
     fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
     await scanIntoField(d, COLA, 1);
     await scanIntoField(d, COLA, 1);
     expect(field(d, 1)).toHaveValue("Acme Cola");
-    expect(box(d)).toHaveFocus();
     expect(sent(d)).toMatchObject([
       { productId: "p1", qty: 1 },
       { productId: "p5", qty: 1 },
@@ -438,19 +429,6 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
   });
 
-  it("a scan in the field hands the cursor to the box before its answer, and a code typed there stays", async () => {
-    const d = await openDialog();
-    const lookups = hold();
-    field(d).focus();
-    fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
-    expect(box(d)).toHaveFocus();
-    fireEvent.change(box(d), { target: { value: "0123" } });
-    await lookups.release();
-    await settle();
-    expect(box(d)).toHaveFocus();
-    expect(box(d)).toHaveValue("0123");
-  });
-
   describe("another product scanned into a line that scans counted up", () => {
     const type = (d: HTMLElement, qty: string) =>
       fireEvent.change(within(d).getByLabelText(/^Qty/), { target: { value: qty } });
@@ -574,11 +552,13 @@ describe("W-3266 New supplier bill: the scan box", () => {
     const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const wait = (ms: number) => act(async () => void (await later(ms)));
     const answerIn = (ms: number) =>
-      mockGet.mockImplementation(async (url: string) => {
+      mockGet.mockImplementation(async (url: string, opts?: object) => {
         await later(ms);
         const product = CODES[url.split("/").pop()!];
-        if (url.startsWith("/products/barcode/") && !product) throw { response: { status: 404 } };
-        return { data: product ?? { data: [] } };
+        const status = url.endsWith("AC-500") ? 500 : 404; // AC-500: the lookup itself fails
+        if (url.startsWith("/products/barcode/") && !product) throw { response: { status } };
+        const near = JSON.stringify(opts ?? {}).includes("AC-LIM") ? [LIME] : [];
+        return { data: product ?? { data: near } };
       });
     /** A scanner: its keys go to whatever has the cursor. */
     function wedge(code: string) {
@@ -628,17 +608,18 @@ describe("W-3266 New supplier bill: the scan box", () => {
     });
 
     it.each([
-      ["A 4 times", ["AC-100", "AC-100", "AC-100", "AC-100"], [{ productId: "p5", qty: 4 }]],
       [
-        "A, A, B, B",
+        "A 4 times: 1 of A",
+        ["AC-100", "AC-100", "AC-100", "AC-100"],
+        [{ productId: "p5", qty: 1 }],
+      ],
+      [
+        "A, A, B, B: 1 of B",
         ["AC-100", "AC-100", "AC-200", "AC-200"],
-        [
-          { productId: "p5", qty: 2 },
-          { productId: "p1", qty: 2 },
-        ],
+        [{ productId: "p1", qty: 1 }],
       ],
     ])(
-      "click the line's field, scan %s, each looked up for a second",
+      "PIN: click the line's field, scan %s, each looked up for a second",
       async (_name, codes, items) => {
         const d = await openDialog();
         answerIn(1000);
@@ -650,7 +631,6 @@ describe("W-3266 New supplier bill: the scan box", () => {
         await wait(1200);
         create(d);
         expect(bills()).toMatchObject([items]);
-        expect(box(d)).toHaveFocus();
       },
       15_000,
     );
@@ -689,6 +669,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
         wedge("AC-200");
         await wait(20); // its lookup is on its way
         answerIn(0);
+        await userEvent.click(box(d));
         for (let n = 0; n < times; n++) {
           wedge("AC-100");
           await wait(40);
@@ -730,23 +711,82 @@ describe("W-3266 New supplier bill: the scan box", () => {
       ]);
     });
 
-    const [A1, B1] = [
+    const [A1, B1, LIME1] = [
       { productId: "p5", qty: 1, unitCost: 41.25 },
       { productId: "p1", qty: 1, unitCost: 2.5 },
+      { productId: "p3", qty: 1, unitCost: 5 },
     ];
+    const on = (name: string) => async (d: HTMLElement) =>
+      void (await userEvent.click(within(d).getByRole("button", { name })));
+    const cancelNear = async (d: HTMLElement) => {
+      const near = within(d).getByRole("group", { name: "Did you mean" });
+      await userEvent.click(within(near).getByRole("button", { name: "Cancel" }));
+    };
+    const nobody = async () => {};
+    /** Line 1 holds A. `first` is scanned in the box, `code` in line 1's field, the person acts, it fails, then B. */
     it.each([
-      ["A scanned there first: 85.00", ["AC-100"], [A1, A1, B1]],
-      ["a click there: 43.75", [], [A1, B1]],
-      ["PIN: the box untouched, B replaces the line: 2.50", null, [B1]],
-    ])("an unknown code that fails late, then B at the cursor: %s", async (_name, codes, items) => {
+      [
+        "A in the box: 85.00",
+        "",
+        "AC-999",
+        async (d: HTMLElement) => {
+          await userEvent.click(box(d));
+          wedge("AC-100");
+        },
+        [A1, A1, B1],
+      ],
+      [
+        "a click in the box: 43.75",
+        "",
+        "AC-999",
+        async (d: HTMLElement) => void (await userEvent.click(box(d))),
+        [A1, B1],
+      ],
+      ["a near match added: 48.75", "AC-LIM", "AC-999", on("Add"), [A1, LIME1, B1]],
+      ["a near match cancelled: 43.75", "AC-LIM", "AC-999", cancelNear, [A1, B1]],
+      [
+        "a click on the box's words: 43.75",
+        "",
+        "AC-999",
+        async (d: HTMLElement) => void (await userEvent.click(within(d).getByText("Scan item:"))),
+        [A1, B1],
+      ],
+      ["Clear: 43.75", "AC-998", "AC-999", on("Clear codes not added"), [A1, B1]],
+      ["PIN: nothing, B replaces the line: 2.50", "", "AC-999", nobody, [B1]],
+      ["nothing, the lookup itself failed: 2.50", "", "AC-500", nobody, [B1]],
+    ])(
+      "a code that fails late in line 1, then B at the cursor: %s",
+      async (_name, first, code, person, items) => {
+        const d = await openDialog();
+        await inBox(d, "AC-100");
+        if (first) await inBox(d, first);
+        answerIn(200);
+        act(() => field(d).focus());
+        wedge(code);
+        await wait(20); // its lookup is on its way
+        await person(d);
+        await wait(700);
+        answerIn(0);
+        wedge("AC-200");
+        await wait(200);
+        create(d);
+        expect(bills()).toMatchObject([items]);
+      },
+    );
+
+    it.each([
+      ["12 typed on line 2: 12 of B", 2, "12", [A1, { ...B1, qty: 12 }]],
+      ["an empty line between two: B in that line", 3, "", [A1, B1, A1]],
+    ])("PIN: a code that fails late, then B: %s", async (_name, lines, qty, items) => {
       const d = await openDialog();
       await inBox(d, "AC-100");
+      for (let n = 1; n < lines; n++)
+        fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+      if (qty) fireEvent.change(within(d).getAllByLabelText(/^Qty/)[1], { target: { value: qty } });
+      if (lines === 3) await scanIntoField(d, COLA, 2);
       answerIn(200);
-      act(() => field(d).focus());
+      act(() => field(d, 1).focus());
       wedge("AC-999");
-      await wait(20); // its lookup is on its way
-      if (codes) fireEvent.pointerDown(box(d));
-      for (const code of codes ?? []) wedge(code);
       await wait(700);
       answerIn(0);
       wedge("AC-200");
@@ -792,7 +832,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
       expect(bills()).toMatchObject([[{ productId: "p5", qty: 1 }]]);
     });
 
-    it("Create while a code from the line's own field is looked up sends that scan", async () => {
+    it("PIN: Create while the line's own field looks up a code sends it as it stood", async () => {
       const d = await openDialog();
       await inBox(d, "AC-100");
       answerIn(200);
@@ -801,7 +841,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
       create(d);
       await wait(300);
       await settle();
-      expect(bills()).toMatchObject([[{ productId: "p1", qty: 1, unitCost: 2.5 }]]);
+      expect(bills()).toMatchObject([[{ productId: "p5", qty: 1, unitCost: 41.25 }]]);
     });
 
     it("a cost typed while the line's own field looks up a code stays", async () => {
@@ -811,9 +851,8 @@ describe("W-3266 New supplier bill: the scan box", () => {
       act(() => field(d).focus());
       wedge("AC-200");
       type(d, /Cost/, "7");
-      create(d);
       await wait(300);
-      await settle();
+      create(d);
       expect(bills()).toMatchObject([[{ productId: "p1", qty: 1, unitCost: 7 }]]);
     });
 

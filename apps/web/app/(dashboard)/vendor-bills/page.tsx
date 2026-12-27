@@ -769,11 +769,7 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onLookup={(scan) => {
-                        saving.onLookup(scan);
-                        whileScanning(scan, row.key, setLineItems);
-                      }}
-                      onScanned={() => scanInputRef.current?.focus({ preventScroll: true })}
+                      onLookup={(scan) => whileScanning(scan, row.key, setLineItems)}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

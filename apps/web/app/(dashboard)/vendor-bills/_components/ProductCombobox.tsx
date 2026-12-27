@@ -8,7 +8,6 @@ import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
-import { cursorUntouched } from "@/lib/refocus-scanner";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
 import { useToast, cn } from "@routeflow/ui/web";
@@ -58,7 +57,6 @@ export function ProductCombobox({
   value,
   onChange,
   onCreateNew,
-  onScanned,
   onLookup,
   escapeCloseRef,
   errorId,
@@ -66,9 +64,7 @@ export function ProductCombobox({
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
-  /** A code was scanned here: the page takes the cursor for the next one. */
-  onScanned?: () => void;
-  /** The scan until its answer is on the line: Save waits for it. */
+  /** The scan until its answer is on the line. */
   onLookup?: (scan: Promise<void>) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
@@ -145,8 +141,6 @@ export function ProductCombobox({
   }, []);
 
   const handleBarcodeScanned = async (code: string) => {
-    onScanned?.();
-    const untouched = cursorUntouched();
     const { product, matches, miss } = await resolveBillScan(code);
     if (product) {
       selectRef.current(product);
@@ -157,8 +151,6 @@ export function ProductCombobox({
     // Unknown code: list the near ones, never pick one (W-2561)
     setSearch(code);
     setOpen(true);
-    // The choice is here: the cursor comes back, unless the next code is being typed or it moved on.
-    if (untouched()) barcodeInputRef.current?.focus();
   };
 
   return (

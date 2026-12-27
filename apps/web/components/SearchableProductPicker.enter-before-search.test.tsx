@@ -48,7 +48,7 @@ beforeEach(() => {
 async function setup(
   props: {
     excludeIds?: string[];
-    onCode?: (scan: Promise<void>, hasDigit: boolean) => void;
+    onLookup?: (scan: Promise<void>) => void;
   } = {},
 ) {
   const view = renderWithProviders(
@@ -509,17 +509,14 @@ it("a SKU + Enter on its settled list picks at once, also while the code lookup 
   expect(onChange.mock.calls).toEqual([["p-other", searchRows[0]]]);
 });
 
-it.each([
-  ["a code", CODE, true],
-  ["a name", "Apple", false],
-])("Enter on %s that is looked up tells the page which it is", async (_label, text, hasDigit) => {
-  const onCode = jest.fn();
+it("the page gets the lookup, done once its answer is on the line", async () => {
+  const onLookup = jest.fn();
   const releases = held();
-  const { input } = await setup({ onCode });
-  await scan(input, text);
-  expect(onCode.mock.calls).toEqual([[expect.any(Promise), hasDigit]]);
+  const { input } = await setup({ onLookup });
+  await scan(input, CODE);
+  expect(onLookup.mock.calls).toEqual([[expect.any(Promise)]]);
   let done = false;
-  void onCode.mock.calls[0][0].then(() => (done = true));
+  void onLookup.mock.calls[0][0].then(() => (done = true));
   await wait(20);
   expect(done).toBe(false);
   await act(async () => releases[0](SCANNED));
