@@ -170,13 +170,6 @@ export async function historyOfPlain<L extends DatedLine>(
   return found.filter(([li]) => !merged.has(li.id));
 }
 
-/** W-3157: the products of `lines` with a row that holds two sizes (`mergedRows`). */
-export async function mergedProducts(db: any, lines: readonly DatedLine[]): Promise<Set<unknown>> {
-  const found = await changedPacks(db, lines);
-  const merged = await mergedRows(db, found);
-  return new Set(found.filter(([li]) => merged.has(li.id)).map(([li]) => li.productId));
-}
-
 async function changedPacks<L extends DatedLine>(
   db: any,
   lines: readonly L[],

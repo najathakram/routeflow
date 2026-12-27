@@ -51,7 +51,6 @@ import {
 } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { takesNeverBilledFirst, unbilledFirst } from "./never-billed-split";
-import { packCleared } from "./returns-restock-pieces";
 import {
   boxIntrosIn,
   introsAfterLine,
@@ -876,7 +875,7 @@ export class InlineReturnsQuoteService {
         overDelivery = false,
         orders: readonly string[] = gapOrders,
         handedOverOnly = false,
-        // W-3157: the over-delivery step widened to every handed-over unbilled piece (not on a cleared pack)
+        // W-3157: the over-delivery step widened to every handed-over unbilled piece (only where that count is certain)
         anyUnbilled = false,
         pastSale = false,
       ): Promise<number> => {
@@ -884,14 +883,13 @@ export class InlineReturnsQuoteService {
         for (const orderId of orders) {
           if (!(left > 1e-6)) break;
           const gap = await gapOf(orderId);
-          const wide = anyUnbilled && !packCleared(gap.packBases, item.productId);
+          const wide = anyUnbilled && gap.certain.has(item.productId);
           const t = takeNeverBilledPieces(
             gap,
             item.productId,
             left,
             overDelivery && !wide,
             handedOverOnly || wide,
-            wide,
             pastSale,
           );
           if (t > 0) {

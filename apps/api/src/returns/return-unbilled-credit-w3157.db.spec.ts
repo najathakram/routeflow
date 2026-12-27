@@ -20,9 +20,11 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
+import * as draftGuard from "../invoices/whole-sale-draft-guard";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { RoutesService } from "../routes/routes.service";
 import { ReturnUndoService } from "./return-undo";
 import { ReturnsService } from "./returns.service";
 import { IdempotencyService } from "../common/idempotency.service";
@@ -55,6 +57,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       const p = h.prisma;
       for (const table of [
         p.regulatedSalesLedger,
+        p.deliveryMutation,
         p.auditLog,
         p.systemConfig,
         p.stockMovement,
@@ -68,6 +71,10 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         p.orderRevision,
         p.orderItem,
         p.order,
+        p.routeRunStop,
+        p.routeRun,
+        p.routeStop,
+        p.route,
         p.customer,
         p.product,
         p.user,
@@ -79,7 +86,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   }, 120_000);
 
   /** 40 (plus `second`) handed over, stamped, on a DELIVERED order with a draft invoice; shelf 100 less what left. */
-  async function seed({ first = 40, second = 0, taxRate = 0 } = {}) {
+  async function seed({ first = 40, second = 0, taxRate = 0, price = 2, onRoute = 0 } = {}) {
     const { prisma } = h;
     const slug = assertTestTenant(
       `qa-w3157-${RUN}-${tenants.length + 1}`,
@@ -106,13 +113,13 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         tenantId,
       },
     });
-    const subtotal = (first + second) * 2;
+    const subtotal = (first + second) * price;
     const taxAmount = Math.round(subtotal * taxRate * 100) / 100;
     const money = { subtotal, taxAmount, total: subtotal + taxAmount };
     const order = await prisma.order.create({
       data: {
         customerId: customer.id,
-        status: "DELIVERED",
+        status: onRoute ? "OUT_FOR_DELIVERY" : "DELIVERED",
         tenantId,
         subtotal,
         tax: taxAmount,
@@ -120,7 +127,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       },
     });
     const product = await prisma.product.create({
-      data: { name: `P ${slug}`, unit: "ea", pricePerUnit: 2, currentStock: 100, tenantId },
+      data: { name: `P ${slug}`, unit: "ea", pricePerUnit: price, currentStock: 100, tenantId },
     });
     const qtys = second ? [first, second] : [first];
     const lines: Array<{ id: string }> = [];
@@ -132,12 +139,12 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
             orderId: order.id,
             productId: product.id,
             position,
-            status: "DELIVERED",
+            status: onRoute ? "PENDING" : "DELIVERED",
             qty,
-            deliveredQty: qty,
+            deliveredQty: onRoute ? 0 : qty,
             invoicedQty: qty,
-            unitPrice: 2,
-            subtotal: qty * 2,
+            unitPrice: price,
+            subtotal: qty * price,
           },
         }),
       );
@@ -161,9 +168,9 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
             productId: product.id,
             description: "P",
             qty,
-            unitPrice: 2,
+            unitPrice: price,
             taxRate,
-            subtotal: qty * 2,
+            subtotal: qty * price,
           })),
         } as any,
       },
@@ -179,11 +186,51 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       tenantId,
       tenantSlug: slug,
     } as JwtPayload;
-    return { tenantId, order, product, lines, invoice, admin, taxRate };
+    if (onRoute) await completeStop(tenantId, order, lines[0].id, onRoute, admin);
+    return { tenantId, order, product, lines, invoice, admin, taxRate, price };
   }
 
-  /** The measured sale: the first line's bill cut to `billed`; SENT unless asked to stay a draft. */
-  async function sale({ billed = 6, send = true, ...rest } = {} as any) {
+  /** Delivers `qty` of the line by completing the order's route stop, as the driver's screen does. */
+  async function completeStop(
+    tenantId: string,
+    order: { id: string; customerId: string },
+    orderItemId: string,
+    qty: number,
+    admin: JwtPayload,
+  ) {
+    const { prisma } = h;
+    const { customerId } = order;
+    const route = await prisma.route.create({ data: { name: "Acme route", tenantId } });
+    const stop = await prisma.routeRunStop.create({
+      data: {
+        tenant: { connect: { id: tenantId } },
+        customer: { connect: { id: customerId } },
+        stopNumber: 1,
+        routeStop: { create: { routeId: route.id, customerId, stopNumber: 1, tenantId } },
+        routeRun: {
+          create: {
+            routeId: route.id,
+            status: "IN_PROGRESS",
+            scheduledDate: new Date(),
+            tenantId,
+          },
+        },
+      } as any,
+    });
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { routeRunId: stop.routeRunId, routeRunStopId: stop.id },
+    });
+    const quiet = new Proxy({}, { get: () => async () => undefined });
+    const routes = new (RoutesService as any)(h.prisma, ...Array(3).fill(quiet), h.invoicesService);
+    const deliveries = [{ orderItemId, type: "DELIVERED", quantityDelivered: qty }];
+    await h.tenantCtx.run(tenantId, () =>
+      routes.completeStop(stop.routeRunId, stop.id, { deliveries }, admin),
+    );
+  }
+
+  /** The measured sale: the first line's bill cut to `billed`, `added` put on the invoice; SENT unless asked to stay a draft. */
+  async function sale({ billed = 6, added = 0, send = true, ...rest } = {} as any) {
     const gateway: any = new Proxy({}, { get: () => () => undefined });
     const credits = new CreditNotesService(
       h.prisma,
@@ -198,6 +245,9 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     const undo = new ReturnUndoService(h.prisma, returns, credits, gateway);
     const s = await seed(rest);
     const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
+    // a sale from before B1659: its bill could still be cut below what a stop delivered
+    const old = jest.spyOn(draftGuard, "assertWholeSaleDraftNotBelowDelivered");
+    if (rest.onRoute > billed) old.mockResolvedValue(undefined);
     if (rest.offAndAgain) await rest.offAndAgain(s);
     else
       await as(() =>
@@ -205,18 +255,24 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
           s.invoice.id,
           {
             expectedUpdatedAt: s.invoice.updatedAt.toISOString(),
-            items: s.invoice.items.map((it: any, i: number) => ({
-              id: it.id,
+            items: [
+              ...s.invoice.items.map((it: any, i: number) => ({
+                id: it.id,
+                qty: i === 0 ? billed : Number(it.qty),
+              })),
+              ...(added ? [{ qty: added }] : []),
+            ].map((row) => ({
+              ...row,
               productId: s.product.id,
               description: "P",
-              qty: i === 0 ? billed : Number(it.qty),
-              unitPrice: 2,
+              unitPrice: s.price,
               taxRate: s.taxRate,
             })),
           } as any,
           s.admin,
         ),
       );
+    old.mockRestore();
     if (send && !rest.offAndAgain) await as(() => h.invoicesService.send(s.invoice.id));
     const where = { tenantId: s.tenantId };
     const notes = () => h.prisma.creditNote.findMany({ where });
@@ -412,11 +468,11 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     },
   );
 
-  // the never-billed pieces Create Return froze are not lent again to the step before the billed lines
+  // which pieces were never billed is not certain here, so the first part takes the bill, as before
   it.each([
-    [40, 2, 1, 30, [34, 6], [48, 12]],
-    [40, 2, 1, 30, [31, 9], [42, 18]],
-    [24, 12, 12, 12, [13, 11], [1, 11]],
+    [40, 2, 1, 30, [34, 6], [60, 0]],
+    [40, 2, 1, 30, [31, 9], [60, 0]],
+    [24, 12, 12, 12, [13, 11], [12, 0]],
   ])(
     "%i sold at %i (pack %i), added again as %i: Create Return then Record return pay the whole bill (%j)",
     async (qty, price, pack, again, parts, paid) => {
@@ -473,10 +529,9 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         },
       );
 
-      it("added again larger or smaller: only what is beyond the larger one is unbilled", async () => {
+      it("added again larger or smaller: the first pieces back take the bill, as before", async () => {
         expect(await inParts({ again: 50, sent: true }, door, [51])).toEqual([100]);
-        // 40 handed over, 30 billed: the other 10 were on no bill, so they still come first at 0.00
-        expect(await inParts({ again: 30, sent: true }, door, [31])).toEqual([42]);
+        expect(await inParts({ again: 30, sent: true }, door, [31])).toEqual([60]);
       });
     },
   );
@@ -682,10 +737,65 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     expect((await s.notes()).map((n) => n.status)).toEqual(["VOID"]);
   }, 90_000);
 
-  it("T7: two lines of one product (40 billed 6, 10 billed 10), 12 back naming the first: no credit", async () => {
+  it("T7: two lines of one product (40 billed 6, 10 billed 10), 12 back naming the first: 12.00, as before", async () => {
     const s = await sale({ second: 10 });
-    expect(await s.back(12)).toEqual({ credit: 0, frozen: 12 });
+    expect(await s.back(12)).toEqual({ credit: 12, frozen: 0 });
   }, 90_000);
+
+  it.each([
+    [34, 6],
+    [10, 30],
+  ])(
+    "40 delivered by completing the route stop, billed 6 at 5.00: Create Return %i is 0.00, Record return %i is 30.00",
+    async (first, rest) => {
+      const s = await sale({ onRoute: 40, price: 5 });
+      const rows = await h.prisma.deliveryMutation.findMany({ where: { orderId: s.order.id } });
+      expect(rows.map((r) => [r.type, Number(r.quantityDelivered)])).toEqual([["DELIVERED", 40]]);
+      expect(await s.back(first)).toEqual({ credit: 0, frozen: first });
+      expect(await s.record(rest)).toBe(30);
+    },
+  );
+
+  it.each([
+    [34, 6],
+    [10, 30],
+  ])(
+    "6 of 40 delivered by completing the route stop, billed 6 at 5.00: the driver's %i is 0.00, Record return %i is 30.00",
+    async (first, rest) => {
+      const s = await sale({ onRoute: 6, price: 5 });
+      expect((await s.back(first, "DRIVER")).credit).toBe(0);
+      expect(await s.record(rest)).toBe(30);
+    },
+  );
+
+  it("bill cut to 6, then the product added on the invoice as 1: 34 then 6 back is 30.00, then 0.00", async () => {
+    const s = await sale({ added: 1, price: 5, send: false });
+    expect((await s.now()).invoice).toBe("DRAFT 35");
+    expect((await s.back(34)).credit).toBe(30);
+    expect(await s.record(6)).toBe(0);
+  });
+
+  it.each([
+    ["driver", "create", "record"],
+    ["driver", "record", "create"],
+    ["create", "driver", "record"],
+    ["create", "record", "driver"],
+    ["record", "driver", "create"],
+    ["record", "create", "driver"],
+  ])(
+    "all 40 back in three parts by %s, %s and %s: the bill, 30.00",
+    async (...doors) => {
+      const s = await sale({ onRoute: 40, price: 5 });
+      for (const [i, door] of doors.entries()) {
+        const qty = [14, 20, 6][i];
+        await (door === "record"
+          ? s.record(qty)
+          : s.back(qty, door === "driver" ? "DRIVER" : undefined));
+      }
+      expect(await s.credited()).toBe(30);
+    },
+    60_000,
+  );
 
   it("T8: tax 10%, 35 back: 2.20", async () => {
     const s = await sale({ taxRate: 0.1 });
@@ -705,14 +815,14 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     90_000,
   );
 
-  it("a line with no delivery stamp: 34 back is 0.00", async () => {
+  it("a line with no delivery stamp: 34 back is 12.00, as before", async () => {
     const s = await sale();
     // the line cut to 6 with 40 booked out: only the shelf gap says 34 more left
     await h.prisma.orderItem.update({
       where: { id: s.lines[0].id },
       data: { qty: 6, invoicedQty: 6, deliveredQty: 0, status: "PENDING" },
     });
-    expect(await s.back(34)).toEqual({ credit: 0, frozen: 34 });
+    expect(await s.back(34)).toEqual({ credit: 12, frozen: 0 });
   }, 90_000);
 
   it("20 back then 3: the 3 are still billed, 6.00", async () => {

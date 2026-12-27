@@ -294,6 +294,19 @@ describeDb("W-3157: a row that holds singles and packs reads as it always did", 
     expect([await s.credited(), await s.shelf()]).toEqual([5, 72]);
   });
 
+  it.each([24, 120])(
+    "6 packs sold, the pack cleared, then billed: %i pieces back are not taken as never billed",
+    async (pieces) => {
+      const s = await sell({
+        rows: [{ qty: 6, at: minutesAgo(10), pack: null }],
+        out: [{ pieces: 144, at: minutesAgo(10) }],
+        packNow: null,
+      });
+      await s.record(pieces);
+      expect([await s.credited(), await s.shelf()]).toEqual([30, 100 - 144 + pieces]);
+    },
+  );
+
   it("one pack back, then a memo for the other 5 units: 30.00 in all", async () => {
     const s = await sell(merged(24));
     await s.record(24);
