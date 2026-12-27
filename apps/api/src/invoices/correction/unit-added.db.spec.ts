@@ -759,6 +759,14 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       await returns.receive(r.id, s.principal.sub, { restock: true });
     });
     expect(await s.stock()).toBe(94);
+    // W-3138: the detail names the returned line, also after a save wrote its rows again
+    const named = async () => {
+      const read: any = await s.inTenant(() => h.invoicesService.findOne(s.first.id, s.principal));
+      return read.items
+        .filter((l: any) => read.creditedLineIds.includes(l.id))
+        .map((l: any) => l.productId);
+    };
+    expect(await named()).toEqual([s.cased.id]);
     const early: any = await s.preview(await sold(s, "Box", 1, 13));
     console.log("EARLY", JSON.stringify(early.saleEdit.byAnswer.CAME_BACK.wouldRefuse));
     await saves(s, await sold(s, "Box", 2, 13), {
@@ -766,6 +774,7 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       stock: 94,
       line: { qty: 12, boxes: 2, unitLabel: "Box" },
     });
+    expect(await named()).toEqual([s.cased.id]);
     const before = await s.invoice();
     await expect(s.save(await sold(s, "Box", 1, 13))).rejects.toMatchObject({ status: 409 });
     expect(await s.invoice()).toEqual(before);

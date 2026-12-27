@@ -180,7 +180,7 @@ export function AdjustPricesPanel({
         pack: upb > 1 ? upb : undefined,
         priceType: item.priceType,
         moved: changed.some((c) => c.itemId === item.id),
-        locked: isNsfLine(item),
+        locked: isNsfLine(item) || !!invoice.creditedLineIds?.includes(item.id),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesQuery.data,
         item: raw,
@@ -309,6 +309,7 @@ export function AdjustPricesPanel({
                       fam.typed(item.id, Number(e.target.value));
                       setPrices((p) => ({ ...p, [item.id]: e.target.value }));
                     }}
+                    onKeyDown={(e) => e.key === "Enter" && fam.leave()}
                     aria-invalid={subCent != null ? true : undefined}
                     aria-describedby={subCent != null ? `adjust-price-error-${item.id}` : undefined}
                     className={`w-28 rounded-lg border bg-white px-3 py-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 ${

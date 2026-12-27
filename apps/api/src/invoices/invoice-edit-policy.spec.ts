@@ -6,6 +6,7 @@ import {
   INVOICE_EDIT_REFUSAL_MESSAGES,
   creditRefusalOf,
   creditByLineOf,
+  creditedLineIdsOf,
   cutsOf,
   invoiceEditDecision,
   wasReopenedAfterDelivery,
@@ -626,6 +627,36 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
       { money: true, lineChanges: cutsOf(stored, lineChanges) },
     );
     expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("W-3138: names the lines credited or returned on, by line or by the sale's return of the product", async () => {
+    const db = {
+      creditNote: {
+        findMany: jest.fn(async () => [
+          { amount: 5, items: [{ invoiceItemId: "l1", qty: 1, amount: 5 }] },
+        ]),
+      },
+      returnItem: {
+        findMany: jest.fn(async ({ where }: any) =>
+          where.sourceInvoiceItemId
+            ? [{ sourceInvoiceItemId: "l2", qty: 6 }]
+            : [{ productId: "p3", qty: 1 }],
+        ),
+      },
+      return: { findMany: jest.fn(async () => [{ items: [{ productId: "p4", qty: 1 }] }]) },
+      invoiceItem: { findMany: async () => [] },
+    };
+    const items = [1, 2, 3, 4, 5].map((n) => ({ id: `l${n}`, productId: `p${n}` }));
+    expect(await creditedLineIdsOf(db, { id: "inv-1", orderId: "o1", items })).toEqual([
+      "l1",
+      "l2",
+      "l3",
+      "l4",
+    ]);
+    expect(await creditedLineIdsOf(db, { id: "inv-1", items })).toEqual(["l1", "l2"]);
+    db.creditNote.findMany.mockClear();
+    expect(await creditedLineIdsOf(db, { id: "inv-1", items: items.slice(0, 1) })).toEqual([]);
+    expect(db.creditNote.findMany).not.toHaveBeenCalled();
   });
 
   it("a boxed line is compared in pieces: 2 x 12 with 6 pieces back can't drop to 23", async () => {

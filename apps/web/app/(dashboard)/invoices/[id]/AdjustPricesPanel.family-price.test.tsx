@@ -63,8 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-function open(items: unknown[]) {
-  const invoice: any = { id: "inv-1", customerId: "c1", customer: { id: "c1" }, items };
+function open(items: unknown[], over: Record<string, unknown> = {}) {
+  const invoice: any = { id: "inv-1", customerId: "c1", customer: { id: "c1" }, items, ...over };
   const user = userEvent.setup();
   renderWithProviders(<AdjustPricesPanel invoice={invoice} onClose={jest.fn()} />);
   return user;
@@ -153,6 +153,28 @@ it("lines stored as a count of boxes: a price never crosses from a box of 10 to 
       { itemId: "li-Peach", newUnitPrice: 12 },
     ],
   });
+});
+
+it("Enter brings the question too, and the cursor stays in the box", async () => {
+  const user = open([line("Lime"), line("Mango")]);
+  await user.clear(boxes()[0]);
+  await user.type(boxes()[0], "12");
+  expect(offer()).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(offer()).toHaveTextContent("Make it $12.00 too"));
+  expect(boxes()[0]).toHaveFocus();
+  expect(values()).toEqual(["12", "13.00"]);
+});
+
+it("a returned or credited line is not asked and does not ask", async () => {
+  const user = open([line("Lime"), line("Mango"), line("Peach")], {
+    creditedLineIds: ["li-Mango"],
+  });
+  await type(user, 1, "12");
+  expect(offer()).not.toBeInTheDocument();
+  await type(user, 0, "11");
+  await tap(user, "Make it $11.00 too");
+  expect(values()).toEqual(["11", "12", "11.00"]);
 });
 
 it("a promo price stays and is named", async () => {

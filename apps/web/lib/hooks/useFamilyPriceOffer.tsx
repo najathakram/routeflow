@@ -43,7 +43,8 @@ export function familySizeWord(
   return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
 }
 
-const TYPED_BY_HAND: readonly PriceType[] = ["MANUAL", "DISCOUNTED"];
+/** Stored for a price a person typed, but also for a customer's own, a remembered or a filled-in one: it stays, and asks nothing. */
+const SET_BEFORE: readonly PriceType[] = ["MANUAL", "DISCOUNTED", "PROMO"];
 
 /** A stored invoice line (Edit invoice, Adjust prices) as a family line. */
 export function storedFamilyLine<T>(l: {
@@ -83,10 +84,10 @@ export function storedFamilyLine<T>(l: {
     family: family?.key,
     size: size && familySizeKey(size),
     price: l.price,
-    typed: l.moved || TYPED_BY_HAND.includes(l.priceType!),
+    typed: l.moved,
     // not the stored word SPECIAL: a customer on a special tier has it on every line
     special:
-      l.priceType === "PROMO" ||
+      SET_BEFORE.includes(l.priceType!) ||
       !!l.layerOf(l.productId) ||
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,

@@ -199,7 +199,10 @@ const addMint = async () => {
   renderWithProviders(<EditInvoicePage />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /add line item/i }));
-  await user.type(screen.getAllByPlaceholderText(/search for a product/i).at(-1)!, "Mint");
+  await user.type(
+    screen.getAllByPlaceholderText(/search for a product|description \/ product/i).at(-1)!,
+    "Mint",
+  );
   await user.click(await screen.findByRole("button", { name: /^Mint/ }));
   return user;
 };
@@ -691,6 +694,51 @@ describe("a family price beside a line just added", () => {
       ["", 4, 2.5],
       ["", 1, 2.5],
     ]);
+  });
+
+  /** MANUAL is also how the server stores a price nobody typed: the customer's own above list, or a remembered one. */
+  describe.each([
+    ["a saved draft", { status: "DRAFT", orderId: null, editAction: null, issuedEditOn: false }],
+    ["a sent invoice", { orderId: null }],
+    ["a sent sale", {}],
+  ])("a flavor added to %s", (_, over) => {
+    const mango = { ...lime, id: "li-2", orderItemId: "oi-2", productId: "p-mango" };
+    const saved = (unitPrice: number, priceType: string, overriddenBy: string | null) => [
+      { ...lime, unitPrice, priceType, overriddenBy },
+      {
+        ...mango,
+        description: "Mango",
+        product: { id: "p-mango", name: "Mango", ...mockCola },
+      },
+    ];
+    it.each([
+      ["the customer's own price above list", 3.5, "MANUAL", null],
+      ["the customer's own price below list", 2.5, "SPECIAL", null],
+      ["a last price New order filled in", 2.5, "DISCOUNTED", "u1"],
+    ])("%s asks nothing", async (_name, price, type, by) => {
+      mockInvoice = invoice({ items: saved(price, type, by), ...over });
+      await addMint();
+      expect(screen.queryByText(/^You set/)).toBeNull();
+      expect(make()).toBeNull();
+    });
+
+    it("a price typed here is asked for the flavor added after it; the customer's own stays", async () => {
+      mockInvoice = invoice({ items: saved(3.5, "MANUAL", null), ...over });
+      const user = userEvent.setup();
+      renderWithProviders(<EditInvoicePage />);
+      const price = screen.getAllByLabelText("Unit price")[1];
+      await user.clear(price);
+      await user.type(price, "2.5");
+      await user.tab();
+      await user.click(screen.getByRole("button", { name: /add line item/i }));
+      await user.type(
+        screen.getAllByPlaceholderText(/search for a product|description \/ product/i).at(-1)!,
+        "Mint",
+      );
+      await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+      expect(await screen.findByText(/^You set \$2\.50 .*Lime stays at \$3\.50\./)).toBeVisible();
+      expect(make()).toHaveTextContent("Make it $2.50 too");
+    });
   });
 
   it("a business without units is asked at once", async () => {

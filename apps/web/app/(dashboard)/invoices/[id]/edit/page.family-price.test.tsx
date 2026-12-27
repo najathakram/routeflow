@@ -264,6 +264,22 @@ describe.each([
   });
 });
 
+it.each([
+  ["a draft", {}],
+  ["a sent invoice", { ...sale, orderId: undefined }],
+  ["a sent sale", sale],
+])("a returned or credited line on %s is not asked and does not ask", async (_, over) => {
+  const user = await open([line("Lime"), line("Mango"), line("Peach")], {
+    ...over,
+    creditedLineIds: ["li-Mango"],
+  });
+  await type(user, 1, "12");
+  expect(offer()).not.toBeInTheDocument();
+  await type(user, 0, "11");
+  await tap(user, "Make it $11.00 too");
+  expect(values()).toEqual(["11.00", "12.00", "11.00"]);
+});
+
 it("a promo price stays and is named", async () => {
   const user = await open([line("Lime"), line("Mango"), line("Peach", 9, { priceType: "PROMO" })]);
   await type(user, 0, "12");

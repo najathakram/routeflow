@@ -24,6 +24,7 @@ import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-head
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
 import { issueSaleOffered } from "../orders/invoice-issue-offer";
+import { returnedPiecesByProduct } from "../returns/returns-pieces.util";
 // discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
@@ -602,6 +603,29 @@ export async function creditByLineOf(
       returns.reduce((n, r) => n + withTax(r) * approvedShare(r.return), 0),
   );
   return { creditByLine, uncitedCredit, creditedSum };
+}
+
+/** W-3138: the lines something was credited or returned on, a line's own or its sale's return of that product. */
+export async function creditedLineIdsOf(
+  db: any,
+  inv: {
+    id: string;
+    orderId?: string | null;
+    items?: ReadonlyArray<{ id: string; productId?: string | null }>;
+  },
+): Promise<string[]> {
+  const lines = inv.items ?? [];
+  if (lines.length < 2) return []; // one line has no other flavor to offer a price to
+  const { creditByLine = {} } = await creditByLineOf(
+    db,
+    inv.id,
+    lines.map((l) => l.id),
+  );
+  // which products only: no pack is needed, so none is loaded
+  const returned = inv.orderId ? await returnedPiecesByProduct(db, inv.orderId, new Map()) : {};
+  return lines
+    .filter((l) => creditByLine[l.id] || (l.productId && returned[l.productId]))
+    .map((l) => l.id);
 }
 
 /**
