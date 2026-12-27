@@ -309,7 +309,7 @@ describe("R-4812 round 2", () => {
     expect(numberBox(d)).toHaveValue("");
   });
 
-  it("C6 the 'Create anyway' bill was removed since (410): saving again saves, as the notice says", async () => {
+  it("C6 the 'Create anyway' bill was removed since (410): one press sends it again and saves", async () => {
     const s = server();
     renderWithProviders(<VendorBillsPage />);
     const d = await open();
@@ -329,9 +329,9 @@ describe("R-4812 round 2", () => {
         });
       return impl(...a);
     });
-    await anyway(d);
-    await within(d).findByText(/deleted or voided/);
-    await anyway(d);
+    // One press, two sends: the 410 and the resend.
+    fireEvent.click(within(d).getByRole("button", { name: "Create anyway" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
     expect(s.bills).toHaveLength(1);
   });
 
@@ -423,5 +423,64 @@ describe("R-4812 round 2", () => {
     await within(d).findByRole("button", { name: "Create anyway" });
     await anyway(d);
     expect(s.bills).toHaveLength(1);
+  });
+
+  const settle = () => new Promise((r) => setTimeout(r, 80));
+  /** Every key already sent now answers 410: its bill was removed. */
+  const removedNow = (s: ReturnType<typeof server>) => {
+    const impl = mockPost.getMockImplementation()!;
+    const dead = new Set(saves().map((c) => c[2].headers["Idempotency-Key"]));
+    s.bills.length = 0;
+    mockPost.mockImplementation(async (u: string, b: any, c: any) => {
+      if (u === "/vendor-bills" && dead.has(c.headers["Idempotency-Key"]))
+        throw Object.assign(new Error("x"), {
+          response: { status: 410, data: { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" } },
+        });
+      return impl(u, b, c);
+    });
+  };
+
+  it("G4 'Create anyway' answer lost, that bill then removed: one press saves", async () => {
+    const s = server();
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    await fill(d);
+    s.refuseNext(DUP);
+    await pressCreate(d);
+    await within(d).findByRole("button", { name: "Create anyway" });
+    s.refuseNext({ status: 502, data: {} });
+    await anyway(d);
+    await settle();
+    removedNow(s);
+    fireEvent.click(within(d).getByRole("button", { name: "Create anyway" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
+    expect(s.bills).toHaveLength(1);
+  });
+
+  it("G6 lost answer in A, B told 'saved already', two days later: the bill is not offered", async () => {
+    const s = server();
+    const a = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    set(numberBox(d), "");
+    const before = localStorage.getItem(KEY)!;
+    s.loseNext();
+    await pressCreate(d);
+    const now = localStorage.getItem(KEY)!;
+    a.unmount();
+    localStorage.setItem(KEY, before);
+    renderWithProviders(<VendorBillsPage />); // tab B
+    d = await open();
+    localStorage.setItem(KEY, now);
+    set(within(d).getByPlaceholderText(/Internal notes/), "other");
+    await pressCreate(d);
+    await within(d).findByText(/first try was saved/);
+    await close(d);
+    const later = Date.now() + 48 * 3600 * 1000;
+    const spy = jest.spyOn(Date, "now").mockImplementation(() => later);
+    d = await open();
+    await settle();
+    expect(within(d).queryByRole("button", { name: "Start empty" })).toBeNull();
+    spy.mockRestore();
   });
 });

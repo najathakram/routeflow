@@ -245,8 +245,11 @@ export function useBillDraft(
       },
       // A refusal saved nothing: only a send with no answer starts the 23 h.
       settle: (_key, outcome) => {
-        const status = !outcome.ok && (outcome.error as any)?.response?.status;
+        const res = !outcome.ok && (outcome.error as any)?.response;
+        const status = res && res.status;
         if (!status || status >= 500 || unanswered) return;
+        // "Saved already" answers for a bill that exists: keep its 23 h.
+        if (res.data?.code === API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT) return;
         sentAt.current = 0;
         draft.flush();
       },
@@ -287,6 +290,8 @@ export function useBillDraft(
     anyway: {
       ...holder(() => (anyway.current ||= newCreateKeys().keyFor("anyway"))),
       renew: anywaySpent,
+      // Its own key, so a 410 for it is resent once, as on master.
+      peek: () => anyway.current || null,
     },
   };
   const gone =
