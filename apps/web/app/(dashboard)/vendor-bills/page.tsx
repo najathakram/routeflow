@@ -73,6 +73,7 @@ import {
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { billSavedToast } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -214,6 +215,7 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
+  const router = useRouter();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -424,9 +426,9 @@ function CreateBillModal({
         keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
-        onSuccess: () => {
+        onSuccess: (bill) => {
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast({ title: "Supplier bill created", variant: "success" });
+          toast(billSavedToast(purchaseOrderId, items, bill, router.push));
           onClose();
         },
         onError: (err: unknown) => {
