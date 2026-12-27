@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
+import { useInvoice } from "@/lib/api/invoices";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import { GoodsStillOutSign } from "./GoodsStillOut";
 import { VoidConfirmModal } from "./_components/VoidReasonModals";
@@ -16,7 +17,11 @@ import { VoidConfirmModal } from "./_components/VoidReasonModals";
 /** W-3319: the sign on a voided delivered sale's page, over POST /invoices/:id/void-sale. */
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 const post = apiClient.post as jest.Mock;
-beforeEach(() => post.mockReset());
+const get = apiClient.get as jest.Mock;
+beforeEach(() => {
+  post.mockReset();
+  get.mockReset();
+});
 
 const line = (name: string, qty: number, over = {}): GoodsStillOut["lines"][number] => ({
   orderItemId: `oi-${name}`,
@@ -41,6 +46,7 @@ const goodsOf = (over: Partial<GoodsStillOut> = {}): GoodsStillOut => ({
 const secondary = buttonVariants({ variant: "secondary" }).split(" ");
 const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = false) => {
   const goods = goodsOf(over);
+  get.mockResolvedValue({ data: { goodsStillOut: goods } });
   const queryClient = createTestQueryClient();
   const reads = jest.spyOn(queryClient, "invalidateQueries");
   renderWithProviders(
@@ -53,9 +59,13 @@ const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = f
 };
 const button = () => screen.getByRole("button", { name: "Put goods back in stock" });
 const confirm = () => screen.getByRole("button", { name: "Put goods back" });
-/** Opens the question and answers it. */
-const press = () => {
+/** Opens the question; `press` answers it too. */
+const open = async () => {
   fireEvent.click(button());
+  return screen.findByRole("dialog", { name: "Put these goods back in stock?" });
+};
+const press = async () => {
+  await open();
   fireEvent.click(confirm());
 };
 const noButton = () =>
@@ -105,8 +115,7 @@ describe("GoodsStillOutSign", () => {
   it("W-2 a press answers CAME_BACK for every line, a kept one too, and says how to undo it", async () => {
     post.mockResolvedValue({ data: { id: "inv-1" } });
     sign({ lines: [line("Widget", 10), line("Kept", 0)] });
-    fireEvent.click(button());
-    const question = screen.getByRole("dialog", { name: "Put these goods back in stock?" });
+    const question = await open();
     expect(question).toHaveTextContent(
       "This also cancels order ORD-00001. To undo both, reopen the order.",
     );
@@ -134,7 +143,7 @@ describe("GoodsStillOutSign", () => {
   it("W-3 a double click sends once", async () => {
     post.mockResolvedValue({ data: {} });
     sign();
-    fireEvent.click(button());
+    await open();
     const yes = confirm();
     fireEvent.click(yes);
     fireEvent.click(yes);
@@ -145,8 +154,7 @@ describe("GoodsStillOutSign", () => {
   it("W-4 a sale that changed says so and reads the invoice again", async () => {
     post.mockRejectedValue(refusal(409, "INVOICE_VOID_SALE_NOT_A_SALE"));
     const reads = sign();
-    press();
-    reads.mockClear(); // the question's own read
+    await press();
     expect(
       await screen.findByText("This sale changed, so your press did nothing. Check it again."),
     ).toBeInTheDocument();
@@ -159,14 +167,14 @@ describe("GoodsStillOutSign", () => {
   ])("W-4 %s: press again, with the same key", async (_name, err) => {
     post.mockRejectedValueOnce(err).mockResolvedValueOnce({ data: {} });
     sign();
-    press();
+    await press();
     expect(
       await screen.findByText(
         "We don't know yet whether the goods went back. Press again: they go back only once.",
       ),
     ).toBeInTheDocument();
     await waitFor(() => expect(button()).toBeEnabled());
-    press();
+    await press();
     await screen.findByText("Goods are back in stock");
     expect(keyOf(1)).toBe(keyOf(0));
   });
@@ -216,7 +224,7 @@ describe("GoodsStillOutSign", () => {
       ],
       "1 Acme Widget and 5 Acme Gadget",
     ],
-  ])("W-8 stock added by hand: said on the page and in the question (%#)", (added, text) => {
+  ])("W-8 stock added by hand: said on the page and in the question (%#)", async (added, text) => {
     const said = `Since this sale, someone added ${text} to stock by hand. If those are the same goods, don't put them back again.`;
     sign({ added, stock: [{ name: "Acme Widget", from: 100, to: 110 }] });
     const lines = [...screen.getByRole("status").querySelectorAll("p")].map((p) => p.textContent);
@@ -227,10 +235,23 @@ describe("GoodsStillOutSign", () => {
       "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
     ]);
     expect(button()).toHaveClass(...secondary);
-    fireEvent.click(button());
-    const question = screen.getByRole("dialog");
+    const question = await open();
     expect(question).toHaveTextContent("Acme Widget: stock goes from 100 to 110.");
     expect(question).toHaveTextContent(said);
+  });
+
+  it("W-8 the question says it above the figures, and the figures stand by name", async () => {
+    sign({
+      added: [{ name: "Acme Widget", pieces: 10 }],
+      stock: ["Widget", "Apple", "Juice"].map((n) => ({ name: `Acme ${n}`, from: 100, to: 110 })),
+    });
+    const lines = [...(await open()).querySelectorAll("p")].map((p) => p.textContent ?? "");
+    expect(lines.filter((t) => /by hand|stock goes/.test(t))).toEqual([
+      "Since this sale, someone added 10 Acme Widget to stock by hand. If those are the same goods, don't put them back again.",
+      "Acme Apple: stock goes from 100 to 110.",
+      "Acme Juice: stock goes from 100 to 110.",
+      "Acme Widget: stock goes from 100 to 110.",
+    ]);
   });
 
   it("W-8 nothing added by hand: the button is the filled one", () => {
@@ -240,25 +261,87 @@ describe("GoodsStillOutSign", () => {
 
   it("W-9 Not now: nothing sent, the sign stays", async () => {
     sign();
-    fireEvent.click(button());
+    await open();
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(post).not.toHaveBeenCalled();
     expect(button()).toBeEnabled();
   });
+});
 
-  it("W-10 the question reads the invoice again and shows the new figures while open", () => {
-    const queryClient = createTestQueryClient();
-    const reads = jest.spyOn(queryClient, "invalidateQueries");
-    const at = (from: number) => (
-      <GoodsStillOutSign invoiceId="inv-1" goods={goodsOf({ stock: [stockOf(from)] })} mayPutBack />
+/** The sign over the page's own read of the invoice; like the page, a failed page read hides it. */
+const Page = () => {
+  const { data, isError } = useInvoice("inv-1");
+  if (isError) return <p>Invoice not found.</p>;
+  return data?.goodsStillOut ? (
+    <GoodsStillOutSign invoiceId="inv-1" goods={data.goodsStillOut} mayPutBack />
+  ) : null;
+};
+describe("the question opens on a fresh read", () => {
+  const answer = (from: number) => ({
+    data: { goodsStillOut: goodsOf({ stock: [stockOf(from)] }) },
+  });
+  /** The page read 90; the next read waits for its answer. */
+  const page = async () => {
+    get.mockResolvedValueOnce(answer(90));
+    renderWithProviders(<Page />);
+    await screen.findByRole("button", { name: "Put goods back in stock" });
+    let settle!: { arrive: (v: unknown) => void; fail: (e: Error) => void };
+    get.mockReturnValueOnce(
+      new Promise((arrive, fail) => {
+        settle = { arrive, fail };
+      }),
     );
-    const { rerender } = renderWithProviders(at(90), { queryClient });
+    return settle;
+  };
+
+  it("W-10 a slow read: busy and closed, then open on the new figure only", async () => {
+    const read = await page();
+    const seen: string[] = []; // every text the question ever showed
+    const watch = new MutationObserver(() => {
+      const text = screen.queryByRole("dialog")?.textContent;
+      if (text) seen.push(text);
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
     fireEvent.click(button());
-    expect(reads).toHaveBeenCalledWith({ queryKey: ["invoices", "inv-1"] });
-    expect(screen.getByRole("dialog")).toHaveTextContent("stock goes from 90 to 100.");
-    rerender(at(100));
-    expect(screen.getByRole("dialog")).toHaveTextContent("stock goes from 100 to 110.");
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(button()).toBeDisabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    read.arrive(answer(100));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("stock goes from 100 to 110.");
+    watch.disconnect();
+    expect(seen.join()).not.toContain("from 90 to 100");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("W-11 a failed read: closed, said, the sign stays, and the next press works", async () => {
+    const read = await page();
+    fireEvent.click(button());
+    read.fail(new Error("Network Error"));
+    expect(await screen.findByText("Couldn't read the stock. Try again.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(button()).toBeEnabled());
+    get.mockResolvedValueOnce(answer(100));
+    expect(await open()).toHaveTextContent("stock goes from 100 to 110.");
+  });
+
+  it("W-12 goods that went back meanwhile: no question, and the sign goes", async () => {
+    const read = await page();
+    fireEvent.click(button());
+    read.arrive({ data: { goodsStillOut: null } });
+    await waitFor(noButton);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("W-13 a double press reads once and opens it once", async () => {
+    const read = await page();
+    const twice = button();
+    fireEvent.click(twice);
+    fireEvent.click(twice);
+    read.arrive(answer(100));
+    await screen.findByRole("dialog");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(get).toHaveBeenCalledTimes(2); // the page's and the question's
   });
 });
 

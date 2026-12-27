@@ -4,12 +4,13 @@
 // Void sale). The server decides (`goodsStillOut`, read by the route too); nothing is worked out here.
 import * as React from "react";
 import Link from "next/link";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import type { GoodsStillOut } from "@routeflow/types";
 import { buttonVariants, cn, useToast } from "@routeflow/ui/web";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { invalidateInvoiceMoney, useVoidSale } from "@/lib/api/invoices";
+import { apiClient } from "@/lib/api-client";
+import { invalidateInvoiceMoney, useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -37,7 +38,7 @@ const failureCopy = (err: unknown) => {
 
 export function GoodsStillOutSign({
   invoiceId,
-  goods,
+  goods: onPage,
   mayPutBack,
 }: {
   invoiceId: string;
@@ -48,7 +49,17 @@ export function GoodsStillOutSign({
   const qc = useQueryClient();
   const { toast } = useToast();
   const sending = React.useRef(false); // a second click before the first settles is dropped
-  const [asking, setAsking] = React.useState(false);
+  const [asking, setAsking] = React.useState<GoodsStillOut | null>(null); // the fresh read the question opened on
+  const goods = asking ?? onPage;
+  const read = useMutation({
+    mutationKey: ["goods-read"], // the button asks for it: isPending turns it off too late for a fast second press
+    mutationFn: () => apiClient.get<Invoice>(`/invoices/${invoiceId}`), // a failed refetch would hide the page
+    onSuccess: ({ data }) => {
+      qc.setQueryData(["invoices", invoiceId], data);
+      setAsking(data.goodsStillOut ?? null); // none left: the sign goes too
+    },
+    onError: () => toast({ title: "Couldn't read the stock. Try again.", variant: "error" }),
+  });
   const added = goods.added.length > 0 && (
     <p>
       Since this sale, someone added {listText(goods.added.map((a) => `${a.pieces} ${a.name}`))} to
@@ -58,6 +69,7 @@ export function GoodsStillOutSign({
   const number = goods.orderNumber ? ` ${goods.orderNumber}` : "";
 
   const putBack = async () => {
+    setAsking(null);
     if (sending.current) return;
     sending.current = true;
     try {
@@ -110,12 +122,9 @@ export function GoodsStillOutSign({
           <WriteButton
             className="min-h-11"
             variant={added ? "secondary" : "primary"}
-            loading={voidSale.isPending}
-            disabled={voidSale.isPending || voidSale.isSuccess}
-            onClick={() => {
-              void qc.invalidateQueries({ queryKey: ["invoices", invoiceId] }); // the question shows stock as it is now
-              setAsking(true);
-            }}
+            loading={read.isPending || voidSale.isPending}
+            disabled={read.isPending || voidSale.isPending || voidSale.isSuccess}
+            onClick={() => !qc.isMutating({ mutationKey: ["goods-read"] }) && read.mutate()}
           >
             Put goods back in stock
           </WriteButton>
@@ -129,12 +138,9 @@ export function GoodsStillOutSign({
       </div>
       {mayPutBack && !goods.driver ? <ReadOnlyHint /> : null}
       <ConfirmDialog
-        open={asking}
-        onClose={() => setAsking(false)}
-        onConfirm={() => {
-          setAsking(false);
-          void putBack();
-        }}
+        open={!!asking}
+        onClose={() => setAsking(null)}
+        onConfirm={() => void putBack()}
         title="Put these goods back in stock?"
         description={`This also cancels order${number}. To undo both, reopen the order.`}
         confirmLabel="Put goods back"
@@ -142,12 +148,14 @@ export function GoodsStillOutSign({
         variant="warning"
       >
         <div className="space-y-2 text-sm text-navy">
-          {goods.stock.map((s, i) => (
-            <p key={i}>
-              {s.name}: stock goes from {s.from} to {s.to}.
-            </p>
-          ))}
           {added}
+          {[...goods.stock]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((s, i) => (
+              <p key={i}>
+                {s.name}: stock goes from {s.from} to {s.to}.
+              </p>
+            ))}
         </div>
       </ConfirmDialog>
     </div>
