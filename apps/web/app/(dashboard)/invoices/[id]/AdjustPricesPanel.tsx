@@ -193,7 +193,7 @@ export function AdjustPricesPanel({
       move: (keys, price) =>
         setPrices((p) => ({
           ...p,
-          ...Object.fromEntries([...keys].map((key) => [key, price.toFixed(2)])),
+          ...Object.fromEntries([...keys].map((key) => [key, roundMoney(price).toFixed(2)])),
         })),
       restore: (was) => setPrices((p) => ({ ...p, ...Object.fromEntries(was) })),
     },
