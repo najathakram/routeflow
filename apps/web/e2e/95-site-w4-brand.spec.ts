@@ -193,8 +193,8 @@ function nameProblems(
   return out;
 }
 
-// T24 browser half, SA-1203: title, header name, labels and share tags on all 17 pages.
-// 17 cold `next dev` compiles on Windows: 600 s for the walk.
+// T24 browser half, SA-1203: title, header name, labels and share tags on all 19 pages.
+// 19 cold `next dev` compiles on Windows: 600 s for the walk.
 test("T24 browser: every page shows the everyday name, and a previous name only in the footer line", async ({
   page,
 }) => {
@@ -211,7 +211,7 @@ test("T24 browser: every page shows the everyday name, and a previous name only 
       ),
     );
   }
-  expect(ALL_PAGES.length, "17 pages are walked").toBe(17);
+  expect(ALL_PAGES.length, "19 pages are walked").toBe(19);
   expect(problems, problems.join("\n")).toEqual([]);
 });
 

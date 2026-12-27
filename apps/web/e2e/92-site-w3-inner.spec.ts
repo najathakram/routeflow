@@ -225,7 +225,8 @@ for (const [route, bands] of Object.entries(BANDS)) {
       };
       return {
         typed: Array.from(document.querySelectorAll('[style*="--pc"], [style*="--pi"]')).length,
-        tiles: Array.from(document.querySelectorAll(".pd-ic")).map((el) => ({
+        // The brand mark sits on its own white ground (W-3299), not on a job colour.
+        tiles: Array.from(document.querySelectorAll(".pd-ic:not(.pd-ic--mark)")).map((el) => ({
           own: getComputedStyle(el).backgroundColor,
           want: want(el).chip,
         })),
