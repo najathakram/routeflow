@@ -16,6 +16,11 @@ function world(opts: { stored?: string | null; orders?: number; repeating?: numb
     },
     order: { count: jest.fn().mockResolvedValue(opts.orders ?? 0) },
     recurringInvoice: { count: jest.fn().mockResolvedValue(opts.repeating ?? 0) },
+    return: { count: jest.fn().mockResolvedValue(0) },
+    // W-3162: the switch writes its two rows and the audit row in one transaction
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(0),
+    $transaction: jest.fn((fn: (tx: unknown) => unknown): unknown => fn(prisma)),
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const store = { invalidate: jest.fn() };
@@ -43,10 +48,11 @@ describe("the check before the invoice switch (W-2589)", () => {
         mode: "on",
         openOrders: 2,
         repeatingInvoices: 1,
+        waitingReturns: 0,
       },
     });
     expect(w.prisma.tenantFeatureConfig.upsert).not.toHaveBeenCalled();
-    expect(w.audit.log).not.toHaveBeenCalled();
+    expect(w.prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("counts this business's open orders and its active repeating invoices with a product line", async () => {
@@ -66,8 +72,8 @@ describe("the check before the invoice switch (W-2589)", () => {
   it("saves once acknowledged, and the audit row holds the counts and the flag", async () => {
     const w = world({ orders: 2, repeating: 1 });
     await w.set("on", true);
-    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
-    expect(w.audit.log.mock.calls[0][0].meta).toEqual({
+    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(2);
+    expect(w.prisma.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({
       key: KEY,
       mode: "on",
       reason: "r",
@@ -80,14 +86,14 @@ describe("the check before the invoice switch (W-2589)", () => {
   it("nothing open saves at once", async () => {
     const w = world();
     await w.set("on");
-    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
+    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(2);
   });
 
   it("to Off is never refused, by a save or by clearing the choice", async () => {
     const w = world({ stored: "on", orders: 2, repeating: 1 });
     await w.set("off");
     await w.service.clear("t-1", KEY, "r", "admin-1");
-    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
+    expect(w.prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(2);
     expect(w.prisma.tenantFeatureConfig.deleteMany).toHaveBeenCalledTimes(1);
     expect(w.prisma.order.count).not.toHaveBeenCalled();
   });
@@ -128,7 +134,7 @@ describe("the check before the invoice switch (W-2589)", () => {
     });
     for (const w of [on, off]) {
       expect(w.prisma.tenantFeatureConfig.upsert).not.toHaveBeenCalled();
-      expect(w.audit.log).not.toHaveBeenCalled();
+      expect(w.prisma.auditLog.create).not.toHaveBeenCalled();
     }
   });
 

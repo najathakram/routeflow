@@ -1,6 +1,6 @@
 import * as React from "react";
-import { API_ERROR_CODES } from "@routeflow/types";
-import { writeTenantFeatureConfig } from "@/lib/platform-admin/features";
+import { API_ERROR_CODES, type InvoiceStartMode } from "@routeflow/types";
+import { readTenantFeatureConfig, writeTenantFeatureConfig } from "@/lib/platform-admin/features";
 import { MIXED_LABEL, isOptionBlocked, selectableOptions } from "../_features/mode-utils";
 import { NOT_SET, type RowModel } from "./feature-rows";
 
@@ -12,6 +12,13 @@ interface Props {
   /** The page is read again after a write; `said` is a result the tab must say, as this row may move. */
   onChanged: (said?: string) => void;
 }
+
+// W-3162: what the business's staff will see with the invoice switches on (web/lib/invoice-first-business.ts).
+const START_MODE_LINE: Record<InvoiceStartMode, string> = {
+  sale: "New invoice opens on the sale for this business, so with this on, some invoice and return screens on the web use invoice words instead of order words.",
+  chooser:
+    "New invoice still asks what the invoice is for, so this business keeps its order words. Its admin changes that in Settings, under Invoicing, New invoices.",
+};
 
 /**
  * The mode radios of a setting (for example "Where orders go"), inside its row's details.
@@ -26,8 +33,36 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
   const [error, setError] = React.useState("");
   const radios = selectableOptions(mode.options);
   const isMixed = mode.state.effective === "mixed";
+  const { pair } = mode;
+  const paired = !!pair;
+  const half = !!pair && pair[0].on !== pair[1].on;
+  // a stored "off" reads as itself, as the row does; a refused row keeps "Not set", which its note names
+  const ownOff =
+    mode.fallback === "off" && !mode.refused && (mode.state.source === "TENANT" || half);
   const nameOf = (o: { key: string; label: string }) =>
-    o.key === mode.fallback ? NOT_SET : o.label;
+    o.key === mode.fallback && !ownOff ? NOT_SET : o.label;
+  const [startMode, setStartMode] = React.useState<InvoiceStartMode>();
+  React.useEffect(() => {
+    if (!paired) return;
+    let live = true;
+    readTenantFeatureConfig(tenantId, featureKey).then(
+      (state) => {
+        if (live) setStartMode(state.invoiceStartMode);
+      },
+      () => {}, // unread: no line
+    );
+    return () => {
+      live = false;
+    };
+  }, [paired, tenantId, featureKey]);
+  const question = () => {
+    if (pair) {
+      const changing = pair.filter((s) => s.on !== (picked === "on")).map((s) => `"${s.label}"`);
+      return `${changing.join(" and ")} ${changing.length === 1 ? "turns" : "turn"} ${picked}. `;
+    }
+    const option = mode.options.find((o) => o.key === picked);
+    return `Change ${label} to ${nameOf(option ?? { key: picked!, label: "the new setting" })}? `;
+  };
   // A greyed choice says what to turn on first, in the feature's own name (never its key).
   const whyBlocked = (o: { requires?: string[] }) => {
     const missing = (o.requires ?? []).filter((k) => !mode.effectiveKeys.has(k));
@@ -61,16 +96,29 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       const data = (
         err as {
           response?: {
-            data?: { code?: unknown; openOrders?: number; repeatingInvoices?: number };
+            data?: {
+              code?: unknown;
+              openOrders?: number;
+              repeatingInvoices?: number;
+              waitingReturns?: number;
+            };
           };
         } | null
       )?.response?.data;
       const code = data?.code;
       if (code === API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK) {
-        const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
-        setOpenWork(
-          `This business has ${n(data?.openOrders ?? 0, "open order")} and ${n(data?.repeatingInvoices ?? 0, "repeating invoice")} that ${data?.repeatingInvoices === 1 ? "sells" : "sell"} products. Turn it on?`,
-        );
+        const n = (count: number | undefined, one: string, many: string) =>
+          count ? [`${count} ${count === 1 ? one : many}`] : [];
+        const open = [
+          ...n(data?.openOrders, "open order", "open orders"),
+          ...n(
+            data?.repeatingInvoices,
+            "repeating invoice that sells products",
+            "repeating invoices that sell products",
+          ),
+          ...n(data?.waitingReturns, "waiting return", "waiting returns"),
+        ];
+        setOpenWork(`This business has ${new Intl.ListFormat("en-GB").format(open)}. Turn it on?`);
         return;
       }
       if (code === API_ERROR_CODES.FEATURE_NOT_READY) {
@@ -84,7 +132,9 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
           ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
           : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
             ? "A carrier shipment is still in transit. Change the mode once it is delivered."
-            : "Could not apply that change. Try again.",
+            : code === API_ERROR_CODES.INVOICE_SWITCH_NOT_RECORDED
+              ? "This change couldn't be recorded, so nothing was saved. Try again."
+              : "Could not apply that change. Try again.",
       );
     } finally {
       setBusy(false);
@@ -101,7 +151,9 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       >
         {radios.map((o) => {
           const blocked = isOptionBlocked(o, mode.state);
-          const checked = picked ? picked === o.key : !isMixed && mode.state.effective === o.key;
+          const checked = picked
+            ? picked === o.key
+            : !isMixed && !half && mode.state.effective === o.key;
           const why = blocked ? whyBlocked(o) : null;
           const whyId = `mode-${featureKey}-${o.key}-why`;
           return (
@@ -114,7 +166,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
                   checked={checked}
                   disabled={blocked || busy}
                   aria-describedby={why ? whyId : undefined}
-                  onChange={() => pick(o.key === mode.state.effective ? null : o.key)}
+                  onChange={() => pick(!half && o.key === mode.state.effective ? null : o.key)}
                 />{" "}
                 {nameOf(o)}
               </label>
@@ -128,13 +180,10 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
           );
         })}
       </div>
+      {startMode ? <p>{START_MODE_LINE[startMode]}</p> : null}
       {picked ? (
         <p>
-          {openWork ? (
-            <span role="alert">{openWork} </span>
-          ) : (
-            `Change ${label} to ${nameOf(mode.options.find((o) => o.key === picked) ?? { key: picked, label: "the new setting" })}? `
-          )}
+          {openWork ? <span role="alert">{openWork} </span> : question()}
           <button
             type="button"
             className="su-btn su-primary"

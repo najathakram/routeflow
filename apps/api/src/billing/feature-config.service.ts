@@ -3,9 +3,11 @@ import {
   ConflictException,
   NotFoundException,
   Injectable,
+  InternalServerErrorException,
   Logger,
 } from "@nestjs/common";
-import { PrismaService } from "../prisma/prisma.service";
+import type { Prisma } from "@prisma/client";
+import { PrismaService, type TxOrClient } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AddonService } from "./addon.service";
 import { EntitlementsService } from "./entitlements.service";
@@ -21,10 +23,24 @@ import {
   invoiceLedConflict,
   invoiceLedOpenWork,
   isInvoiceSwitch,
+  waitingReturnCount,
 } from "../invoices/invoice-led-change-guard";
+import {
+  INVOICE_EDIT_BEFORE_DELIVERY_KEY,
+  INVOICE_EDIT_MOVES_STOCK_KEY,
+} from "../invoices/invoice-led";
+import { advisoryXactLock } from "../common/db-locks";
+import {
+  INVOICE_START_MODE_CONFIG_KEY,
+  parseInvoiceStartMode,
+  type InvoiceStartMode,
+} from "../system-config/invoice-start-mode";
 
 export const FEATURE_CONFIG_SET_ACTION = "FEATURE_CONFIG_SET";
 export const FEATURE_CONFIG_CLEARED_ACTION = "FEATURE_CONFIG_CLEARED";
+
+/** W-3162: one Setup question, two rows. The first is the key the question is asked under. */
+const INVOICE_PAIR = [INVOICE_EDIT_MOVES_STOCK_KEY, INVOICE_EDIT_BEFORE_DELIVERY_KEY] as const;
 
 /** The 409 for own delivery (`delivery` / `both`) on an account with neither fleet module: ONE copy, shared
  *  by `set()` / `setAuditedInTx()` and the tenant Settings preview. */
@@ -54,6 +70,8 @@ export interface FeatureConfigModeState {
   source: "TENANT" | "REGISTRY_DEFAULT";
   allowed: string[];
   blocked: string[];
+  /** W-3162: the invoice switch only; left out when it cannot be read. */
+  invoiceStartMode?: InvoiceStartMode;
 }
 
 /**
@@ -192,7 +210,20 @@ export class FeatureConfigService {
       (holdsAll ? allowed : blocked).push(modeName);
     }
     const effective = await this.resolveEffective(tenantId, row.config, value);
-    return { value, effective, source, allowed, blocked };
+    const state = { value, effective, source, allowed, blocked };
+    if (!isInvoiceSwitch(key)) return state;
+    try {
+      const stored = await this.prisma.systemConfig.findUnique({
+        where: { tenantId_key: { tenantId, key: INVOICE_START_MODE_CONFIG_KEY } },
+        select: { value: true },
+      });
+      return { ...state, invoiceStartMode: parseInvoiceStartMode(stored?.value) ?? "chooser" };
+    } catch (err) {
+      this.logger.warn(
+        `invoice start mode of ${tenantId} unread: ${(err as Error)?.message ?? err}`,
+      );
+      return state;
+    }
   }
 
   /**
@@ -295,6 +326,10 @@ export class FeatureConfigService {
     /** W-2589: the admin was told what is open and goes on anyway (the invoice switch only). */
     acknowledged?: boolean,
   ): Promise<void> {
+    if (isInvoiceSwitch(key)) {
+      await this.validate(tenantId, key, mode);
+      return this.writeInvoicePair(tenantId, mode, reason, byUserId, expectedValue, acknowledged);
+    }
     const write = () =>
       this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue, acknowledged);
     return isFulfilmentLockedKey(key) ? underFulfilmentLock(tenantId, write) : write();
@@ -322,8 +357,12 @@ export class FeatureConfigService {
   }
 
   /** W-1954 A5-api: the stored mode straight from the DB (never the cache), or null when no row; for compare-and-set. */
-  async storedMode(tenantId: string, key: string): Promise<string | null> {
-    const row = await this.prisma.tenantFeatureConfig.findUnique({
+  async storedMode(
+    tenantId: string,
+    key: string,
+    db: TxOrClient = this.prisma,
+  ): Promise<string | null> {
+    const row = await db.tenantFeatureConfig.findUnique({
       where: { tenantId_featureKey: { tenantId, featureKey: key } },
       select: { mode: true },
     });
@@ -341,13 +380,16 @@ export class FeatureConfigService {
     to: string,
     acknowledged?: boolean,
     expected?: string | null,
+    db: TxOrClient = this.prisma,
   ): Promise<Record<string, unknown>> {
     if (!isInvoiceSwitch(key) || to === this.registryRow(key)?.config?.fallbackMode) return {};
-    const stored = await this.storedMode(tenantId, key);
+    const stored = await this.storedMode(tenantId, key, db);
     if (expected !== undefined && stored !== expected) throw changedMeanwhile();
     const from = stored ?? this.registryRow(key)?.config?.fallbackMode ?? "unset";
-    const work = await invoiceLedBlockers(this.prisma, tenantId, from, to);
-    if (work && !acknowledged) throw invoiceLedConflict(key, to, work);
+    const work = await invoiceLedBlockers(db, tenantId, from, to);
+    if (work && !acknowledged) {
+      throw invoiceLedConflict(key, to, work, await waitingReturnCount(db, tenantId));
+    }
     return {
       openOrders: work?.openOrders ?? 0,
       repeatingInvoices: work?.repeatingInvoices ?? 0,
@@ -365,8 +407,14 @@ export class FeatureConfigService {
     await this.assertNoCarrierInTransitFor(tenantId, key, mode);
     const before = (await this.storedMode(tenantId, key)) ?? null;
     // No stored row reads as the registry fallback ("Not set: works as today"), so setting that same mode changes nothing.
-    const unchanged = (before ?? this.registryRow(key)?.config?.fallbackMode) === mode;
+    let unchanged = (before ?? this.registryRow(key)?.config?.fallbackMode) === mode;
     const from = before ?? this.registryRow(key)?.config?.fallbackMode ?? "unset";
+    const lines = [{ key, from: before, to: mode }];
+    if (isInvoiceSwitch(key)) {
+      const second = await this.storedMode(tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY);
+      unchanged &&= (second ?? this.registryRow(key)?.config?.fallbackMode) === mode;
+      lines.push({ key: INVOICE_EDIT_BEFORE_DELIVERY_KEY, from: second, to: mode });
+    }
     return {
       key,
       before,
@@ -376,7 +424,7 @@ export class FeatureConfigService {
       ...(isInvoiceSwitch(key) ? await invoiceLedOpenWork(this.prisma, tenantId, from, mode) : {}),
       confirm: (isFulfilmentLockedKey(key) && !unchanged ? "tick" : "none") as
         "none" | "tick" | "typed",
-      lines: [{ key, from: before, to: mode }],
+      lines,
     };
   }
 
@@ -392,11 +440,12 @@ export class FeatureConfigService {
     reason: string,
     byUserId: string | null,
     expected: string | null,
+    db: TxOrClient = this.prisma,
   ): Promise<void> {
     let won: boolean;
     if (expected === null) {
       try {
-        await this.prisma.tenantFeatureConfig.create({
+        await db.tenantFeatureConfig.create({
           data: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
         });
         won = true;
@@ -405,13 +454,94 @@ export class FeatureConfigService {
         won = false;
       }
     } else {
-      const r = await this.prisma.tenantFeatureConfig.updateMany({
+      const r = await db.tenantFeatureConfig.updateMany({
         where: { tenantId, featureKey: key, mode: expected },
         data: { mode, reason, updatedById: byUserId },
       });
       won = r.count === 1;
     }
     if (!won) throw changedMeanwhile();
+  }
+
+  /**
+   * W-3162: both invoice switches are written (`to` null = cleared) and audited in ONE transaction, under the
+   * `fulfilment-settings` lock, so neither a failure nor two admins at once can leave them different. A set-up restore
+   * takes no lock, so `expected` (the first row's value the admin saw) is still compared inside the write.
+   */
+  private async writeInvoicePair(
+    tenantId: string,
+    to: string | null,
+    reason: string,
+    byUserId: string | null,
+    expected?: string | null,
+    acknowledged?: boolean,
+  ): Promise<void> {
+    const [key, second] = INVOICE_PAIR;
+    const fallback = this.registryRow(key)?.config?.fallbackMode ?? "unset";
+    await this.prisma.$transaction(async (tx) => {
+      await advisoryXactLock(tx, "fulfilment-settings", tenantId);
+      const before = {
+        [key]: await this.storedMode(tenantId, key, tx),
+        [second]: await this.storedMode(tenantId, second, tx),
+      };
+      if (expected !== undefined && before[key] !== expected) throw changedMeanwhile();
+      // off and clear are never refused and count nothing
+      const counted = await this.checkInvoiceSwitch(
+        tenantId,
+        key,
+        to ?? fallback,
+        acknowledged,
+        expected,
+        tx,
+      );
+
+      if (to === null) {
+        await tx.tenantFeatureConfig.deleteMany({
+          where: { tenantId, featureKey: { in: [...INVOICE_PAIR] } },
+        });
+      } else {
+        for (const featureKey of INVOICE_PAIR) {
+          if (featureKey === key && expected !== undefined) {
+            await this.writeIfStillAs(tenantId, key, to, reason, byUserId, expected, tx);
+          } else {
+            await tx.tenantFeatureConfig.upsert({
+              where: { tenantId_featureKey: { tenantId, featureKey } },
+              create: { tenantId, featureKey, mode: to, reason, updatedById: byUserId },
+              update: { mode: to, reason, updatedById: byUserId },
+            });
+          }
+        }
+      }
+
+      try {
+        await tx.auditLog.create({
+          data: {
+            tenantId,
+            userId: byUserId,
+            action: to === null ? FEATURE_CONFIG_CLEARED_ACTION : FEATURE_CONFIG_SET_ACTION,
+            entityType: "TenantFeatureConfig",
+            entityId: key,
+            meta: {
+              key,
+              ...(to === null ? {} : { mode: to }),
+              reason,
+              ...counted,
+              before,
+              after: { [key]: to, [second]: to },
+            } as Prisma.InputJsonValue,
+          },
+        });
+      } catch (err) {
+        this.logger.error(
+          `invoice switch audit of ${tenantId} failed: ${(err as Error)?.message ?? err}`,
+        );
+        throw new InternalServerErrorException({
+          code: API_ERROR_CODES.INVOICE_SWITCH_NOT_RECORDED,
+          message: "This change couldn't be recorded, so nothing was saved. Try again.",
+        });
+      }
+    });
+    for (const featureKey of INVOICE_PAIR) this.store.invalidate(tenantId, featureKey);
   }
 
   private async setUnlocked(
@@ -497,6 +627,7 @@ export class FeatureConfigService {
     reason: string,
     byUserId: string | null,
   ): Promise<void> {
+    if (isInvoiceSwitch(key)) return this.writeInvoicePair(tenantId, null, reason, byUserId);
     if (isFulfilmentLockedKey(key)) {
       return underFulfilmentLock(tenantId, () =>
         this.clearUnlocked(tenantId, key, reason, byUserId),

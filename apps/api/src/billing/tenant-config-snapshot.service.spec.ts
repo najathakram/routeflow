@@ -826,6 +826,30 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
     expect(t.state.snapshots[0].restoredAt).toBeNull();
   });
 
+  it("W-3162: a held moves-stock row holds the before-delivery row too; with nothing open both restore", async () => {
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const row = (id: string, key: string, mode: string) =>
+      cfgRow({ id, featureKey: key, mode, settings: null });
+    const off = [row("c-a", A, "off"), row("c-b", B, "off")];
+    const on = [row("c-a", A, "on"), row("c-b", B, "on")];
+    const t = fakeTx({ configs: off.map((r) => ({ ...r })), inTransit: 2 });
+    const id = await seedSnapshot(t, on);
+
+    const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(res!.held).toHaveLength(1);
+    expect(res!.held[0]).toMatchObject({ kind: "invoice_switch", featureKey: A });
+    expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
+    expect(res!.report).toMatchObject({ restored: 0, skipped: 2 });
+
+    const clear = fakeTx({ configs: off.map((r) => ({ ...r })) });
+    const id2 = await seedSnapshot(clear, on);
+    const done = await svc.restoreSnapshot(clear.tx, TENANT, id2, HIGH, NOW);
+    expect(done!.held).toEqual([]);
+    expect(clear.state.configs.map((c) => c.mode)).toEqual(["on", "on"]);
+  });
+
   it("a held snapshot supersedes NO older snapshot (it is still claimable, the older ones wait behind it)", async () => {
     const t = fakeTx({ configs: [fmRow("delivery")], inTransit: 1 });
     const older = await seedSnapshot(t, [cfgRow()], [], new Date("2026-09-05T00:00:00.000Z"));

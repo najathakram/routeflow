@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { carrierInTransitCount } from "../orders/carrier-in-transit-guard";
 import { invoiceLedBlockers, isInvoiceSwitch } from "../invoices/invoice-led-change-guard";
+import { INVOICE_EDIT_BEFORE_DELIVERY_KEY } from "../invoices/invoice-led";
 import { featureDefByKey } from "./feature-registry";
 import { OVERRIDE_RULE_ORDER } from "./feature-override-rule";
 import { planRank } from "./plan-catalog.constants";
@@ -316,8 +317,8 @@ export class TenantConfigSnapshotService {
    *  - FULFILMENT_MODE_NEEDS_FLEET: the row would write `delivery`/`both` and no fleet module is held
    *    AFTER this restore's own override plan (the rule `FeatureConfigService.set` enforces).
    *  - INVOICE_SWITCH_OPEN_WORK (W-2589): the invoice switch row would turn it on while the business has open
-   *    orders or repeating invoices; a restore cannot ask, so it holds the row.
-   * Only those two config rows are ever held; one row gets one reason (in transit first). No lock: the
+   *    orders or repeating invoices; a restore cannot ask, so it holds the row and the second invoice switch's.
+   * Only those config rows are ever held; one row gets one reason (in transit first). No lock: the
    * count is a read, like the Settings writer's.
    */
   private async planGuarded(
@@ -380,6 +381,8 @@ export class TenantConfigSnapshotService {
       if (work) {
         const reason = API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK;
         plan = holdConfigEntry(plan, key, reason);
+        // W-3162: the two switches are one question, so the second is held with it
+        plan = holdConfigEntry(plan, INVOICE_EDIT_BEFORE_DELIVERY_KEY, reason);
         held.push({
           kind: "invoice_switch",
           featureKey: key,

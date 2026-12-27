@@ -302,7 +302,8 @@ const POOL_MAX: Record<string, number | undefined> = {
   "counter-tender": 4,
   // `fulfilment-settings` (fulfilment toggle PR1, M2): the tenant-admin Settings PATCH and the Feature
   // Console set()/clear() of the two fulfilment keys, keyed on the tenant id. A rare, short,
-  // request-path settings write: a deliberately small pool.
+  // request-path settings write: a deliberately small pool. W-3162: the Console's write of the two invoice
+  // switches takes the same key as a transaction lock ({@link advisoryXactLock}), on its own connection.
   "fulfilment-settings": 2,
   "nav-layout": 2,
   // `tenant-price` (SA-733 D8): every writer that moves a tenant's Stripe price serialises per tenant on

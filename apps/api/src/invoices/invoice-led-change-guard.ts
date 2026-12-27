@@ -57,11 +57,24 @@ export async function invoiceLedBlockers(
   return work.openOrders || work.repeatingInvoices ? work : null;
 }
 
+/**
+ * W-3162: this business's returns not finished (still to approve, receive or credit; REFUNDED, REJECTED, CANCELLED and
+ * the legacy PROCESSED are done). Only named in the 409: a waiting return alone is never in the way.
+ */
+export const waitingReturnCount = (
+  db: { return: { count(args: any): Promise<number> } },
+  tenantId: string,
+): Promise<number> =>
+  db.return.count({
+    where: { tenantId, status: { in: ["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] } },
+  });
+
 /** The 409 for an unacknowledged change with open work. */
 export function invoiceLedConflict(
   key: string,
   mode: string,
   work: InvoiceLedOpenWork,
+  waitingReturns: number,
 ): ConflictException {
   return new ConflictException({
     statusCode: 409,
@@ -71,5 +84,6 @@ export function invoiceLedConflict(
     key,
     mode,
     ...work,
+    waitingReturns,
   });
 }
