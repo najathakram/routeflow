@@ -129,8 +129,6 @@ export function basisKeyOf(
 /**
  * W-3008: the lines that count by themselves, a plain one in its own unit (with its size, if the pack changed since), a
  * split one in pieces:
- * - a plain line of an unknown pack beside a line stored in boxes and pieces: they have no factor in common, and a return
- *   that names no line still finds the product unknown;
  * - lines sold at different sizes;
  * - a plain line whose pack changed since. Cleared, it reads as 1 a unit, so its boxes would be capped and priced as pieces;
  *   singles that became a pack have no size to read at all. When every line is one such size, a return that names no line
@@ -143,14 +141,14 @@ export async function addLineBases(
   bases: Map<string, ProductPackBasis>,
 ): Promise<void> {
   const live = lines.filter((l) => l.id && l.productId && isLive(l));
-  const own = await ownPacksOf(tx, live as any[]);
+  const own = await ownPacksOf(tx, live as any[], true);
   for (const [productId, product] of [...bases]) {
     const mine = live.filter((l) => l.productId === productId);
     const [size, ...others] = new Set(mine.map((l) => own.get(l)));
     const loose =
       "factor" in product ? product.factor === 1 : "unknown" in product && product.singleUnit;
     const changed = loose && size != null;
-    if (!others.length && !changed && !("unknown" in product && !product.singleUnit)) continue;
+    if (!others.length && !changed) continue;
     for (const li of mine) {
       const basis = productPackBasis([li], packs, productId);
       const at = own.get(li);
@@ -277,7 +275,7 @@ export function standardRestockResolver(
         (key === item.productId || l.id === item.sourceOrderItemId),
     );
     if (inTodaysPieces && !("factor" in basis && basis.factor !== 1)) {
-      const own = await ownPacksOf(tx, mine);
+      const own = await ownPacksOf(tx, mine, true);
       const [size, ...others] = new Set(mine.map((l) => own.get(l)));
       if (!others.length && size != null) return { pieces: qty * size };
     }

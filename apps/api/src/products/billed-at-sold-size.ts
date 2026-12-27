@@ -1,4 +1,10 @@
-import { firstChangeAfter, historyOfPlain, ownPackAt, ownPacksOf } from "./pack-history";
+import {
+  firstChangeAfter,
+  historyOfPlain,
+  isPlainLine,
+  ownPackAt,
+  ownPacksOf,
+} from "./pack-history";
 
 type BilledRow = {
   id?: string;
@@ -54,7 +60,7 @@ export async function billedAtSoldSize<R extends BilledRow>(
       unitLabel: true,
     },
   });
-  for (const [li, changes] of await historyOfPlain(db, lines)) {
+  for (const [li, changes] of await historyOfPlain(db, lines, isPlainLine, true)) {
     const first = changes[firstChangeAfter(changes, li.createdAt)];
     if (!first) continue;
     const packNow = changes[changes.length - 1].to > 1;

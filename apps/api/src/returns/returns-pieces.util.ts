@@ -408,6 +408,8 @@ export interface ReturnedCount {
   qty: number;
   /** The pieces that came through the door: a STANDARD one by the order's pack basis, null when that is unknown. */
   pieces: number | null;
+  /** W-3157: nothing certain sizes this product's lines (`addLineBases`), so the return counts as it always did. */
+  unsized?: boolean;
 }
 
 /**
@@ -419,6 +421,7 @@ export function billedPiecesReturned(
   rows: ReadonlyArray<{ qty: number; boxes: number | null; piecesQty: number }>,
 ): number {
   if (count.inline) return count.qty;
+  if (count.unsized) return count.pieces ?? 0;
   const packs = new Set(rows.map((l) => (l.boxes == null && l.qty ? l.piecesQty / l.qty : null)));
   const [pack] = packs;
   return packs.size === 1 && pack != null
@@ -541,6 +544,7 @@ export async function returnedPiecesByProduct(
       inline: false,
       qty,
       pieces: size == null ? null : qty * size,
+      unsized: ![...basisMap!.keys()].some((k) => k.startsWith(lineBasisKey(item.productId, ""))),
     });
     if (item.sourceOrderItemId) take(key, line);
     // a count that named no line was taken when every line was plain: it counts against each plain line, never too much back

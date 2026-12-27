@@ -198,6 +198,7 @@ const LAST_SALE_BILL = {
       categoryTaxAmount: true,
       orderItem: {
         select: {
+          id: true,
           productId: true,
           createdAt: true,
           boxes: true,
@@ -1517,6 +1518,7 @@ async function billsAtSoldSize(
   const own = await ownPacksOf(
     db,
     mine.map((it) => it.orderItem!),
+    true,
   );
   for (const it of mine) it.unitsPerBox = own.get(it.orderItem!) ?? it.unitsPerBox;
   if (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)) return null;

@@ -164,18 +164,51 @@ export async function historyOfPlain<L extends DatedLine>(
   db: any,
   lines: readonly L[],
   counts = isPlainLine,
+  forReturn = false,
 ): Promise<Array<[L, PackChange[]]>> {
   const found = await changedPacks(db, lines, counts);
   const merged = await mergedRows(db, found);
-  return found.filter(([li]) => !merged.has(li.id));
+  const loose = forReturn ? await looselyBilled(db, found) : merged;
+  return found.filter(([li]) => !merged.has(li.id) && !loose.has(li.id));
 }
+
+/** W-3157: a bill row that names no order line has no certain size, so a return of that product counts as it always did. */
+async function looselyBilled(db: any, found: readonly [DatedLine, PackChange[]][]) {
+  if (found.length === 0) return new Set<unknown>();
+  const lines: any[] = await db.orderItem.findMany({
+    where: { id: { in: found.flatMap(([li]) => li.id ?? []) } },
+    select: { id: true, orderId: true, productId: true },
+  });
+  const rows: any[] = await db.invoiceItem.findMany({
+    where: {
+      orderItemId: null,
+      productId: { in: lines.map((l) => l.productId) },
+      invoice: { orderId: { in: lines.map((l) => l.orderId) } },
+    },
+    select: { productId: true, invoice: { select: { orderId: true } } },
+  });
+  const loose = new Set(rows.map((r) => `${r.invoice.orderId}|${r.productId}`));
+  return new Set<unknown>(
+    lines.filter((l) => loose.has(`${l.orderId}|${l.productId}`)).map((l) => l.id),
+  );
+}
+
+/**
+ * W-3157: from here on every change of a pack is on record. Before, a pack could be taken off or changed without a trace, so what
+ * an older line was sold in is not certain, and it counts as it always did. Later than the release, never earlier.
+ */
+const everyChangeKeptSince = () =>
+  new Date(process.env.PACK_HISTORY_SINCE ?? "2026-12-30T00:00:00Z");
 
 async function changedPacks<L extends DatedLine>(
   db: any,
   lines: readonly L[],
   counts = isPlainLine,
 ) {
-  const dated = lines.filter((li) => li.productId && li.createdAt && counts(li));
+  const since = everyChangeKeptSince();
+  const dated = lines.filter(
+    (li) => li.productId && li.createdAt && new Date(li.createdAt) >= since && counts(li),
+  );
   const history = await packHistoryOf(
     db,
     dated.map((li) => li.productId as string),
@@ -225,9 +258,10 @@ async function mergedRows(db: any, found: readonly [DatedLine, PackChange[]][]) 
 export async function ownPacksOf<L extends DatedLine>(
   db: any,
   lines: readonly L[],
+  forReturn = false,
 ): Promise<Map<L, number>> {
   const own = new Map<L, number>();
-  for (const [li, changes] of await historyOfPlain(db, lines)) {
+  for (const [li, changes] of await historyOfPlain(db, lines, isPlainLine, forReturn)) {
     const size = ownPackAt(changes, li.createdAt as Date);
     if (size != null) own.set(li, size);
   }

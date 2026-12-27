@@ -259,7 +259,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     returns.creditNotes = credits;
     (h.invoicesService as any).creditNotes = credits;
     const undo = new ReturnUndoService(h.prisma, returns, credits, gateway);
-    const s = await seed(rest);
+    const s = rest.made ? await rest.made : await seed(rest);
     const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(s.tenantId, fn);
     // a sale from before B1659: its bill could still be cut below what a stop delivered
     const old = jest.spyOn(draftGuard, "assertWholeSaleDraftNotBelowDelivered");
@@ -1080,12 +1080,84 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         await pack(s);
       },
     }) as Promise<any>;
+  /**
+   * The same sale made by the real doors: 6 packs of 24 at 24.00 (or 6 singles at 1.00), and 2 boxes beside them when `mixed`;
+   * delivered, then the bill cut to `cut` with `added` put on it as a row, and sent. Lines dated 1999.
+   */
+  const appSale = async ({ pack = 24, cut = 6, added = 0, mixed = false }) => {
+    const base = await seed({ first: 1 });
+    const { tenantId, admin } = base;
+    const as = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
+    const where = { tenantId };
+    const price = pack || 1;
+    const product = await h.prisma.product.create({
+      data: {
+        name: `App ${tenantId}`,
+        unit: "ea",
+        pricePerUnit: price,
+        unitsPerBox: pack || null,
+        currentStock: 1000,
+        ...where,
+      },
+    });
+    const customerId = base.order.customerId;
+    const boxes = { productId: product.id, qty: 2 * pack, boxes: 2, pieces: 0 };
+    const items = [{ productId: product.id, qty: 6 }, ...(mixed ? [boxes] : [])];
+    const before = await h.prisma.order.findMany({ where, select: { id: true } });
+    await as(() => h.orders.createSale({ customerId, items, deliveredNow: false } as any, admin));
+    const order = await h.prisma.order.findFirstOrThrow({
+      where: { ...where, id: { notIn: before.map((o) => o.id) } },
+    });
+    const mine = { ...where, orderId: order.id };
+    await h.prisma.orderItem.updateMany({
+      where: mine,
+      data: { createdAt: new Date("1999-01-01") },
+    });
+    for (const status of ["CONFIRMED", "OUT_FOR_DELIVERY", "DELIVERED"])
+      await as(() => h.orders.changeStatus(order.id, { status } as any, admin));
+    const bill = () => h.prisma.invoice.findFirstOrThrow({ where: mine, include: { items: true } });
+    let invoice: any = await bill();
+    if (cut !== 6 || added) {
+      const rows = invoice.items.map((it: any) => ({
+        id: it.id,
+        productId: it.productId,
+        description: it.description,
+        qty: cut,
+        unitPrice: Number(it.unitPrice),
+        taxRate: 0,
+      }));
+      if (added) rows.push({ ...rows[0], id: undefined, qty: added });
+      const { updatedAt } = invoice;
+      await as(() =>
+        h.invoicesService.update(
+          invoice.id,
+          { expectedUpdatedAt: updatedAt.toISOString(), items: rows } as any,
+          admin,
+        ),
+      );
+    }
+    await as(() => h.invoicesService.send(invoice.id)).catch(async () => {
+      await h.prisma.invoice.update({ where: { id: invoice.id }, data: { status: "SENT" } });
+    });
+    await h.prisma.orderItem.updateMany({
+      where: mine,
+      data: { createdAt: new Date("1999-01-01") },
+    });
+    invoice = await bill();
+    const lines = await h.prisma.orderItem.findMany({
+      where: { ...mine, productId: product.id, boxes: null },
+      orderBy: { position: "asc" },
+    });
+    return { ...base, order, product, lines, invoice, price };
+  };
+  const fromApp = (make: Parameters<typeof appSale>[0]) =>
+    sale({ made: appSale(make), offAndAgain: async () => {} }) as Promise<any>;
   const gonePack = (s: any) => drop(s, null);
   const offAndBack = async (s: any) => {
     await drop(s, null);
     await change(s, 24);
   };
-  const added = { billed: 1, added: 1 };
+  const added = { cut: 1, added: 1 };
 
   it.each([
     ["item 3", { billed: 6 }, gonePack, "C4 R72", [4, 72]],
@@ -1099,12 +1171,18 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       { billed: 3, added: 1 },
       changeToNone,
       "D4 R72",
-      [0, 96],
+      [0, 72],
     ],
   ])(
     "before the date, %s: as on master",
     async (_, make, pack, steps, want) => {
-      const s = await old(make, pack);
+      const s = "added" in make ? await fromApp(make) : await old(make, async () => {});
+      if (!("added" in make))
+        await h.prisma.invoiceItem.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { unitsPerBox: 24 },
+        });
+      await pack(s);
       const got: Array<number | "x"> = [];
       for (const step of steps.split(" ")) {
         const qty = Number(step.slice(1));
@@ -1113,7 +1191,12 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
             ? () => s.record(qty)
             : async () =>
                 (await s.back(qty, step[0] === "C" ? undefined : "DRIVER", step[0] !== "D")).credit;
-        got.push(await save().catch(() => "x" as const));
+        got.push(
+          await save().catch((e) => {
+            console.log("ERR", step, e.message);
+            return "x" as const;
+          }),
+        );
       }
       expect(got).toEqual(want);
     },
@@ -1123,37 +1206,15 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   it.each([2, 4, 6])(
     "before the date, item 4: 6 singles billed 1 plus an added row, later a pack of 12, %i back: 2.00",
     async (qty) => {
-      const s = await old({ price: 1, pack: 0, ...added }, (s) => change(s, 12));
+      const s = await fromApp({ pack: 0, ...added });
+      await change(s, 12);
       expect((await s.back(qty, undefined, false)).credit).toBe(2);
     },
     90_000,
   );
 
   it("packs on one line and boxes on another, no pack ever changed: as on master", async () => {
-    const before = async (s: any) => {
-      const where = { tenantId: s.tenantId };
-      const boxed = { unitsPerBox: 24, boxes: 2, pieces: 0, qty: 48 };
-      await h.prisma.orderItem.update({
-        where: { id: s.lines[1].id },
-        data: { ...boxed, deliveredQty: 48, invoicedQty: 48 },
-      });
-      await h.prisma.invoiceItem.updateMany({
-        where: { ...where, orderItemId: s.lines[1].id },
-        data: boxed,
-      });
-    };
-    const s: any = await sale({
-      first: 6,
-      second: 2,
-      price: 24,
-      pack: 24,
-      before,
-      offAndAgain: async () => {},
-    });
-    await h.prisma.invoice.updateMany({
-      where: { tenantId: s.tenantId },
-      data: { status: "SENT" },
-    });
+    const s = await fromApp({ mixed: true });
     expect(await run(s, "C2 R48")).toEqual(["x", 48]);
   }, 90_000);
 
