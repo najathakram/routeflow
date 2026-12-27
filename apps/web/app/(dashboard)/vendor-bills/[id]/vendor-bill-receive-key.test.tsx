@@ -337,10 +337,9 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
   });
 
   it.each([
-    [409, "VENDOR_BILL_RECEIVE_KEY_CONFLICT", "Your first try was saved, so those goods"],
-    [410, "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED", "has since been undone"],
+    [409, "VENDOR_BILL_RECEIVE_KEY_CONFLICT", "enter only what's missing"],
     [409, "VENDOR_BILL_ALREADY_RECEIVED", "The goods on this bill are already in"],
-  ])("%i %s: says it, closes the window and re-reads", async (status, code, words) => {
+  ])("%i %s: told as already received, closes and re-reads", async (status, code, words) => {
     mockPost.mockImplementationOnce(lost).mockImplementationOnce(refused(status, code));
     const f = await page();
     await f.type("4");
@@ -352,12 +351,153 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     await f.sent(2);
     expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Failed to mark BILL-000001 received",
+      title: "Already received on BILL-000001",
       description: expect.stringContaining(words),
-      variant: "error",
+      variant: "warning",
     });
+    expect(receipts()).toHaveLength(2);
     await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(box()).not.toBeInTheDocument());
+  });
+
+  const undone = refused(410, "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED");
+
+  it("undone since: the same press books it", async () => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(undone);
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(3));
+    expect(receipts()[2][1]).toEqual(receipts()[1][1]);
+    expect(keys()[2]).not.toBe(keys()[1]);
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Partial delivery received" }),
+      ),
+    );
+    await waitFor(() => expect(box()).not.toBeInTheDocument());
+  });
+
+  it("undone, the second post lost: we don't know, and the next press sends its key", async () => {
+    mockPost
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(undone)
+      .mockImplementationOnce(lost);
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    expect(receipts()).toHaveLength(3);
+    expect(mockToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: "We don't know if the goods on BILL-000001 were received",
+      }),
+    );
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(4));
+    expect(keys()[3]).toBe(keys()[2]);
+  });
+
+  it("undone, the second post asks about unlinked lines: the usual question opens", async () => {
+    mockPost.mockImplementationOnce(undone).mockImplementationOnce(() =>
+      Promise.reject({
+        response: {
+          status: 409,
+          data: { code: "UNLINKED_ITEMS", message: "Some line items", unlinkedItems: [] },
+        },
+      }),
+    );
+    const f = await page();
+    await f.press();
+    expect(await screen.findByRole("button", { name: /receive anyway/i })).toBeInTheDocument();
+    expect(receipts()).toHaveLength(2);
+  });
+
+  it.each(["the left page's", "this page's"])(
+    "two late 410s, %s first: booked once, check the bill",
+    async (who) => {
+      let release = () => {};
+      let late = () => {};
+      const held = (set: (go: () => void) => void) => () =>
+        new Promise<{ data: unknown }>((_, reject) => set(() => void undone().catch(reject)));
+      mockPost
+        .mockImplementationOnce(lost)
+        .mockImplementationOnce(held((go) => (release = go)))
+        .mockImplementationOnce(held((go) => (late = go)));
+      const client = createTestQueryClient();
+      const f = await page(client);
+      await f.type("4");
+      await f.press();
+      await f.sent(1);
+      await f.press(); // still out when the page is left
+      await waitFor(() => expect(receipts()).toHaveLength(2));
+      f.leave();
+      const again = await page(client);
+      await again.type("4");
+      await again.press();
+      await waitFor(() => expect(receipts()).toHaveLength(3));
+      expect(new Set(keys()).size).toBe(1);
+      const [first, second] = who === "this page's" ? [late, release] : [release, late];
+      first(); // its resend books
+      await waitFor(() => expect(receipts()).toHaveLength(4));
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+      const before = reads.mock.calls.length;
+      second(); // the other answers afterwards
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(3));
+      expect(receipts()).toHaveLength(4);
+      expect(mockToast).toHaveBeenLastCalledWith({
+        title: "Check what's received on BILL-000001",
+        description: "Your first try was undone. Check the bill, then enter only what's missing.",
+        variant: "warning",
+      });
+      await waitFor(() => expect(box()).not.toBeInTheDocument());
+      await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
+    },
+  );
+
+  it("undone, the resend still out, another count after coming back: one of them books", async () => {
+    let stock = 0;
+    const booked = new Map<string, number>();
+    /** The server: a key books once; with another count it is refused. */
+    const book = (key: string, qty: number) => {
+      if (booked.has(key) && booked.get(key) !== qty)
+        return refused(409, "VENDOR_BILL_RECEIVE_KEY_CONFLICT")();
+      if (!booked.has(key)) stock += qty;
+      booked.set(key, qty);
+      return answer({})();
+    };
+    let release = () => {};
+    mockPost
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(undone)
+      .mockImplementationOnce(
+        (_url, _body, config) =>
+          new Promise((resolve, reject) => {
+            release = () => void book(config!.headers!["Idempotency-Key"], 4).then(resolve, reject);
+          }),
+      )
+      .mockImplementationOnce((_url, _body, config) =>
+        book(config!.headers!["Idempotency-Key"], 5),
+      );
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(3)); // the resend is out
+    f.leave();
+    const again = await page();
+    await again.type("5");
+    await again.press();
+    await waitFor(() => expect(receipts()).toHaveLength(4));
+    release();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(3));
+    expect(stock).toBe(5);
+    expect(keys()[3]).toBe(keys()[2]);
   });
 
   it("the unlinked-lines acknowledge retry goes through with a new key", async () => {
@@ -379,11 +519,7 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
 
   it.each([
     ["a lost answer", lost, "We don't know if the goods on BILL-000001 were received"],
-    [
-      "a refusal",
-      refused(409, "VENDOR_BILL_ALREADY_RECEIVED"),
-      "Failed to mark BILL-000001 received",
-    ],
+    ["a refusal", refused(409, "VENDOR_BILL_ALREADY_RECEIVED"), "Already received on BILL-000001"],
     [
       "an unlinked-lines refusal",
       refused(409, "UNLINKED_ITEMS"),
