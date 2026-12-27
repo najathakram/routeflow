@@ -43,8 +43,6 @@ export interface ProductComboboxValue {
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
-  /** The scan box counted on this line (`ScanMarks`). */
-  boxed?: number;
 }
 
 /**
@@ -59,15 +57,12 @@ export function ProductCombobox({
   value,
   onChange,
   onCreateNew,
-  onLookup,
   escapeCloseRef,
   errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
-  /** A scan in this field, until its answer is on the line. */
-  onLookup?: (scan: Promise<void>) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
@@ -140,15 +135,8 @@ export function ProductCombobox({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const held = React.useRef(value);
-  held.current = value;
   const handleBarcodeScanned = async (code: string) => {
     const { product, matches, miss } = await resolveBillScan(code);
-    // Lines moved meanwhile: never over a line the scan box counted on.
-    if (held.current.boxed !== value.boxed) {
-      toast({ title: "Scan lookup failed — try again", variant: "error" });
-      return;
-    }
     if (product) {
       handleSelect(product);
       return;
@@ -192,10 +180,7 @@ export function ProductCombobox({
       />
       <BarcodeScannerButton
         inputRef={barcodeInputRef}
-        onScan={(code) => {
-          const scan = handleBarcodeScanned(code);
-          onLookup?.(scan);
-        }}
+        onScan={handleBarcodeScanned}
         title="Scan product barcode"
       />
       {/* W-2971: portalled, so the bill window's scroll body cannot clip it */}

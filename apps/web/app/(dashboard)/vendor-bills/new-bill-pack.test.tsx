@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
@@ -84,12 +84,15 @@ async function openAndPick(name: string) {
   return dialog;
 }
 
+/** The lookups that can answer have answered, and the lines are drawn. */
+const answered = () => act(() => new Promise<void>((done) => setTimeout(done, 0)));
+
 async function scan(dialog: HTMLElement, code: string, levels?: string[], p = PRODUCTS[0]) {
   mockGet.mockResolvedValue({ data: { ...p, ...(levels ? { scanMatch: { code, levels } } : {}) } });
   const input = within(dialog).getByPlaceholderText(/Scan barcode/);
   fireEvent.change(input, { target: { value: code } });
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull());
+  await answered();
 }
 
 const submit = (dialog: HTMLElement) =>
@@ -225,7 +228,7 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const input = within(dialog).getByPlaceholderText(/Scan barcode/);
     fireEvent.change(input, { target: { value: code } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull());
+    await answered();
     return dialog;
   }
   /** The products the bill would send; none when its only line is still empty. */
@@ -240,9 +243,7 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     expect(screen.getByText("Item not found: BAG")).toBeInTheDocument();
     expect(within(dialog).getByText("Did you mean Acme Bag?")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-    await waitFor(() =>
-      expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Bag"),
-    );
+    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Bag");
     expect(within(dialog).queryByRole("group", { name: "Did you mean" })).toBeNull();
     expect(billed(dialog)).toEqual(["p1"]);
   });
@@ -259,11 +260,7 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const dialog = await scanFor("GRP", [grape("v1", "Acme Pop"), grape("v2", "Acme Soda")]);
     expect(within(dialog).getByRole("button", { name: "Add Acme Pop - Grape" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add Acme Soda - Grape" }));
-    await waitFor(() =>
-      expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue(
-        "Acme Soda - Grape",
-      ),
-    );
+    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Soda - Grape");
     expect(billed(dialog)).toEqual(["v2"]);
   });
 
@@ -312,6 +309,129 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const dialog = await scanFor("B-1", [], get);
     expect(screen.getByText(message)).toBeInTheDocument();
     expect(billed(dialog)).toEqual([]);
+  });
+});
+
+/** W-3266: a scanner types the next code before the last one is answered. */
+describe("New supplier bill: scanning fast (W-3266)", () => {
+  const [COLA, , BAG] = PRODUCTS;
+  const A = { ...COLA, scanMatch: { code: "CASE-1", levels: ["BOX"] } };
+  const found: Record<string, unknown> = { "CASE-1": A, "BAG-1": BAG };
+  let answers: Array<() => void> = [];
+  const scanBox = (dialog: HTMLElement) =>
+    within(dialog).getByPlaceholderText<HTMLInputElement>(/Scan barcode/);
+  const enter = (box: HTMLInputElement, value: string) => {
+    fireEvent.change(box, { target: { value } });
+    fireEvent.keyDown(box, { key: "Enter" });
+  };
+  /** As a scanner does it: behind whatever the box still holds. */
+  const fire = (dialog: HTMLElement, code: string) =>
+    enter(scanBox(dialog), scanBox(dialog).value + code);
+  /** Every lookup on its way answers, at the same moment. */
+  const answerAll = async () => {
+    answers.splice(0).forEach((answer) => answer());
+    await answered();
+  };
+  const sent = (dialog: HTMLElement) => {
+    submit(dialog);
+    return mockCreateBill.mock.calls[0]?.[0].items.map(
+      (i: { qty: number; productId: string }) => `${i.qty} ${i.productId}`,
+    );
+  };
+
+  beforeEach(() => {
+    answers = [];
+    mockGet.mockImplementation((url: string) => {
+      const code = /^\/products\/barcode\/(.+)$/.exec(url)?.[1];
+      if (!code) return Promise.resolve({ data: { data: [] } });
+      return new Promise((resolve, reject) =>
+        answers.push(() =>
+          found[code]
+            ? resolve({ data: found[code] })
+            : reject({ response: { status: code === "DOWN" ? 500 : 404 } }),
+        ),
+      );
+    });
+  });
+
+  it("five scans of one item in a burst count five", async () => {
+    const dialog = await openDialog();
+    for (let n = 0; n < 5; n++) fire(dialog, "CASE-1");
+    await answerAll();
+    expect(sent(dialog)).toEqual(["5 p5"]);
+    expect(mockCreateBill.mock.calls[0][0].items[0]).toMatchObject({
+      unitCost: 41.25,
+      packSize: 5,
+    });
+  });
+
+  it("two items scanned one right after the other are two scans, not one glued code", async () => {
+    const dialog = await openDialog();
+    fire(dialog, "CASE-1");
+    fire(dialog, "BAG-1");
+    await answerAll();
+    expect(sent(dialog)).toEqual(["1 p5", "1 p1"]);
+  });
+
+  it("two scans of a new item answered at the same moment are one line of two", async () => {
+    const dialog = await openDialog();
+    enter(scanBox(dialog), "CASE-1");
+    enter(scanBox(dialog), "CASE-1");
+    await answerAll();
+    expect(sent(dialog)).toEqual(["2 p5"]);
+  });
+
+  it.each([
+    ["is on the bill", "CASE-1"],
+    ["is not known", "NO-SUCH"],
+    ["could not be looked up", "DOWN"],
+  ])("says Looking up… until the code %s", async (_name, code) => {
+    const dialog = await openDialog();
+    expect(within(dialog).queryByText("Looking up…")).toBeNull();
+    fire(dialog, code);
+    expect(within(dialog).getByText("Looking up…")).toHaveAttribute("aria-live", "polite");
+    await answerAll();
+    expect(within(dialog).queryByText("Looking up…")).toBeNull();
+  });
+
+  describe("as before", () => {
+    it("an item answered behind the New product window of an empty line is not replaced", async () => {
+      const dialog = await openDialog();
+      fire(dialog, "CASE-1");
+      await answerAll();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add Item" }));
+      fire(dialog, "BAG-1");
+      fireEvent.focus(within(dialog).getAllByPlaceholderText(/Search product/)[1]);
+      fireEvent.mouseDown(await screen.findByText(/Create "/));
+      await screen.findByText("finish inline create");
+      await answerAll();
+      fireEvent.click(screen.getByText("finish inline create"));
+      const [, cost] = within(dialog).getAllByLabelText("Case Cost ($)");
+      fireEvent.change(cost, { target: { value: "15" } });
+      expect(sent(dialog)).toEqual(["1 p5", "1 p12", "1 p1"]);
+    });
+
+    it.each([
+      ["emptied", "", "2 p5"],
+      ["typed as 0", "0", "1 p5"],
+    ])("a count %s, then a scan", async (_name, count, bill) => {
+      const dialog = await openDialog();
+      fire(dialog, "CASE-1");
+      await answerAll();
+      fireEvent.change(within(dialog).getAllByRole("spinbutton")[0], { target: { value: count } });
+      fire(dialog, "CASE-1");
+      await answerAll();
+      expect(sent(dialog)).toEqual([bill]);
+    });
+
+    it("a lookup that never answers adds nothing and does not hold Create", async () => {
+      const dialog = await openDialog();
+      fire(dialog, "CASE-1");
+      await answerAll();
+      fire(dialog, "BAG-1");
+      await answered();
+      expect(sent(dialog)).toEqual(["1 p5"]);
+    });
   });
 });
 

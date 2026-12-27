@@ -66,17 +66,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { displayProductName } from "@/lib/product-display";
-import { BillScanBox } from "../_components/BillScanBox";
-import { nextMark, placeScan, useBillScans, type ScanMarks } from "../_components/bill-scan";
-import type { ProductOption } from "../_components/ProductCombobox";
-import {
-  linePrefillFor,
-  packToSend,
-  savedPackBox,
-  scanTarget,
-  swapPrefill,
-} from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -653,7 +643,7 @@ function RevertToDraftModal({
 
 // ─── Edit Line Item Row ───────────────────────────────────────────────────────
 
-interface EditLineItemRow extends CaseRow, ScanMarks {
+interface EditLineItemRow extends CaseRow {
   productId: string;
   description: string;
   qty: string;
@@ -703,11 +693,9 @@ function EditLineItems({
   supplierName,
   costRequired,
   orderId,
-  scans,
 }: {
   items: EditLineItemRow[];
-  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
-  scans: ReturnType<typeof useBillScans>;
+  onChange: (items: EditLineItemRow[]) => void;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
@@ -722,33 +710,18 @@ function EditLineItems({
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
-    onChange((items) =>
+    onChange(
       items.map((row, idx) =>
         idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
       ),
     );
   };
 
-  const remove = (i: number) => onChange((items) => items.filter((_, idx) => idx !== i));
-  const add = () => onChange((items) => [...items, emptyRow()]);
-  const addScanned = (product: ProductOption, at: number) =>
-    onChange((items) => {
-      const asRows = items.map((r) => {
-        const { factor, label } = rowUnit(r);
-        // a lot or split child edits its price only
-        const productId = r.locked ? "" : r.productId;
-        return { productId, packSize: factor, unitLabel: label ?? undefined };
-      });
-      const { existing, fresh } = scanTarget(product, asRows);
-      const { packSize = "", ...own } = fresh;
-      const description = displayProductName(product);
-      const line = { productId: product.id, description, ...own, packSize: String(packSize) };
-      return placeScan<EditLineItemRow>(items, existing, line, at);
-    });
+  const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
+  const add = () => onChange([...items, emptyRow()]);
 
   return (
     <div className="space-y-2">
-      <BillScanBox scans={scans} onProduct={addScanned} />
       {items.map((row, i) => (
         <div
           key={i}
@@ -760,7 +733,6 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onLookup={scans.onLookup}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
                 if (from) return update(i, swapPrefill(product, from, row));
@@ -795,7 +767,6 @@ function EditLineItems({
               step="0.001"
               value={row.qty}
               disabled={row.locked}
-              onInput={() => update(i, { typed: nextMark() })}
               onChange={(e) => update(i, { qty: e.target.value })}
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
@@ -978,7 +949,6 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
-  const scans = useBillScans();
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1443,7 +1413,7 @@ export default function VendorBillDetailPage() {
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
                 onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending || scans.waiting > 0}
+                loading={updateBill.isPending}
               >
                 Save changes
               </Button>
@@ -1534,7 +1504,7 @@ export default function VendorBillDetailPage() {
               <div className="mb-4">
                 <DuplicateBillBanner
                   duplicate={duplicate}
-                  disabled={updateBill.isPending || scans.waiting > 0}
+                  disabled={updateBill.isPending}
                   invoiceNumber={editInvoiceNo}
                   actionLabel="Save anyway"
                   onCreateAnyway={() => (isEditing ? handleSaveEdit(true) : handleSaveNumber(true))}
@@ -1742,7 +1712,6 @@ export default function VendorBillDetailPage() {
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}
-                  scans={scans}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>
