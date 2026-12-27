@@ -103,7 +103,12 @@ export const plainCount = (p: PlainStock, n: number, received: PackUnit, sold: P
   round3(p.came * (received === "box" ? n : 1) - p.went * (sold === "box" ? n : 1));
 
 /** The unit every figure fits against the price of a box, within [low, high] of it; null when both or neither do. */
-function fits(xs: number[], n: number, boxPrice: number, [low, high]: readonly [number, number]) {
+function fits(
+  xs: number[],
+  n: number,
+  boxPrice: number,
+  [low, high]: readonly [number, number],
+): PackUnit | null {
   if (xs.length === 0 || boxPrice <= 0) return null;
   const { min, max } = spread(xs);
   const piece = max * n <= high * boxPrice;
