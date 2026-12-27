@@ -33,7 +33,6 @@ import {
   useMoveVendorBillPaymentToCredit,
   isMovableBillPayment,
   useUpdateVendorBill,
-  useLastPrices,
   getDuplicateVendorBillError,
   type DuplicateVendorBillInfo,
   useSaveProductMapping,
@@ -67,14 +66,9 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import {
-  fillLastPrices,
-  linePrefillFor,
-  packToSend,
-  savedPackBox,
-  swapPrefill,
-} from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { useFillLastPrices } from "../_components/use-fill-last-prices";
 import {
   CasePackHint,
   billedPriceLeaves,
@@ -732,13 +726,7 @@ function EditLineItems({
       ),
     );
   };
-  const billedPrices = useLastPrices(
-    orderId ? "" : supplierId,
-    items.filter((r) => !r.id).map((r) => r.productId),
-  );
-  React.useEffect(() => {
-    onChange((rows) => fillLastPrices(rows, billedPrices, lineProducts));
-  }, [items, onChange, billedPrices, lineProducts]);
+  useFillLastPrices(orderId ? "" : supplierId, items, onChange, lineProducts);
 
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
   const add = () => onChange([...items, emptyRow()]);
