@@ -193,7 +193,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     const none = undefined as never;
     const sell = new OrdersController(h.orders, none, none, none, none);
     /** New invoice saved with "No, deliver later", as the web sends it. */
-    const save = async (more: object = {}): Promise<Doc> => {
+    const save = async (more: object = {}, key = `w2860-${randomUUID()}`): Promise<Doc> => {
       const dto = {
         customerId: customer.id,
         items: [
@@ -206,9 +206,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
         deliveredOn: inDays(3),
         ...more,
       };
-      const saved: any = await inTenant(async () =>
-        sell.sell(dto as never, user, `w2860-${randomUUID()}`),
-      );
+      const saved: any = await inTenant(async () => sell.sell(dto as never, user, key));
       return { id: saved.id, orderId: saved.orderId };
     };
     const door = new InvoiceIssueSaleController(h.orders);
@@ -299,6 +297,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       prisma.invoice.findMany({ where: { orderId: d.orderId }, orderBy: { createdAt: "asc" } });
     return {
       tenantId,
+      singleId: single.id,
       user,
       inTenant,
       save,
@@ -888,4 +887,44 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       creditHeld: 0,
     });
   }, 60_000);
+
+  describe("W-3296: Try again after the office cancelled the sale", () => {
+    const plain = { appliedCreditNotes: undefined };
+    const code = (p: Promise<unknown>) =>
+      p.then(
+        () => "saved",
+        (e) => e.getResponse?.().code ?? String(e),
+      );
+    const cancel = (s: any, d: Doc) =>
+      s.inTenant(() => h.orders.changeStatus(d.orderId, { status: "CANCELLED" } as never, s.user));
+
+    it("a cancelled order answers that the sale was voided, and nothing is booked again", async () => {
+      const s = await seed({ led: false });
+      const key = `w3296-cancel-${RUN}`;
+      const d = await s.save(plain, key);
+      await cancel(s, d);
+      const before = await s.book(d);
+      expect(before).toMatchObject({ order: "CANCELLED", invoice: "VOID", shelf: [100, 100] });
+      expect(await code(s.save(plain, key))).toBe("COUNTER_SALE_VOIDED");
+      expect(await s.book(d)).toEqual(before);
+    });
+
+    it("Void on the invoice of a sale not delivered yet answers the same", async () => {
+      const s = await seed();
+      const key = `w3296-void-${RUN}`;
+      const d = await s.save(plain, key);
+      await s.voidIt(d.id);
+      expect((await s.book(d)).order).toBe("CANCELLED");
+      expect(await code(s.save(plain, key))).toBe("COUNTER_SALE_VOIDED");
+    });
+
+    it("a live sale: the same cart comes back, another cart is still a different cart", async () => {
+      const s = await seed({ led: false });
+      const key = `w3296-live-${RUN}`;
+      const d = await s.save(plain, key);
+      expect((await s.save(plain, key)).id).toBe(d.id);
+      const other = { ...plain, items: [{ productId: s.singleId, qty: 1 }] };
+      expect(await code(s.save(other, key))).toBe("IDEMPOTENCY_KEY_CART_MISMATCH");
+    });
+  });
 });

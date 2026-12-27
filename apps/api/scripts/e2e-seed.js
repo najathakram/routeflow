@@ -1673,6 +1673,52 @@ async function ensurePendingMirrorFixture(tenantId) {
   ]);
 }
 
+// W-3138: a pending order with two boxed flavors of one family at one price, for the order page's family price question
+// (seed key order.flavors). The capture never saves, so a re-run finds it as it was made.
+const FLAVOR_ORDER_NUMBER = "E2E-FIX-ORD-FLAVORS";
+
+async function ensureFlavorOrderFixture(tenantId) {
+  // not customer 0: that one keeps a single order with something left to bill (W-2424)
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const skus = ["LIME", "PLUM"].map((name) => `${FLAVOR_FAMILY.sku}-${name}`);
+  const flavors = await prisma.product.findMany({
+    where: { tenantId, sku: { in: skus } },
+    orderBy: { sku: "asc" },
+  });
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10 };
+  const price = FLAVOR_FAMILY.pricePerUnit;
+  const total = cents(2000);
+  const idempotencyKey = `e2e-fixture-${FLAVOR_ORDER_NUMBER}`;
+  await prisma.order.upsert({
+    where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      orderNumber: FLAVOR_ORDER_NUMBER,
+      idempotencyKey,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "PENDING",
+      subtotal: total,
+      total,
+      lineItems: {
+        create: flavors.map(({ id: productId }) => ({
+          tenantId,
+          productId,
+          authorChannel: "STAFF",
+          ...split,
+          unitPrice: price,
+          subtotal: price,
+        })),
+      },
+    },
+    update: {},
+  });
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1682,6 +1728,7 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   }
   await ensureBetaStateFixtures2(tenantId);
   await ensurePendingMirrorFixture(tenantId);
+  await ensureFlavorOrderFixture(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );

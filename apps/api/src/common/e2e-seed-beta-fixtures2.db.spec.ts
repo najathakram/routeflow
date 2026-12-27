@@ -120,6 +120,21 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
     });
   };
 
+  it("the flavor order: pending, one box of each of two flavors of one family at one price (W-3138)", async () => {
+    const orders = await prisma.order.findMany({
+      where: { tenantId, orderNumber: "E2E-FIX-ORD-FLAVORS" },
+      include: { lineItems: { include: { product: true } } },
+    });
+    expect(orders).toHaveLength(1);
+    const [{ status, total, lineItems }] = orders;
+    expect([status, Number(total), lineItems.length]).toEqual(["PENDING", 20, 2]);
+    expect(new Set(lineItems.map((l) => l.product?.parentProductId)).size).toBe(1);
+    for (const l of lineItems)
+      expect([l.qty, l.boxes, l.unitsPerBox, Number(l.unitPrice)].map(Number)).toEqual([
+        10, 1, 10, 10,
+      ]);
+  });
+
   // T3
   it("e2e-invoiceled has the switch on and one delivered, sent, unpaid order invoice (W-2602)", async () => {
     const t = await prisma.tenant.findUniqueOrThrow({ where: { slug: "e2e-invoiceled" } });

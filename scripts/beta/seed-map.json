@@ -78,6 +78,11 @@
     "search": "E2E-FIX-ORD-DELIVERED",
     "field": "orderNumber"
   },
+  "order.flavors": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-FLAVORS",
+    "field": "orderNumber"
+  },
   "order.overdue": {
     "path": "/orders",
     "search": "E2E-FIX-ORD-OVERDUE",

@@ -24,6 +24,8 @@ const CASE_LEVEL = {
 let mockUnits: Array<Record<string, unknown>> = [CASE_LEVEL];
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => true,
+  productUnitsKey: (id: string) => ["product-units", id],
+  fetchProductUnits: () => new Promise(() => {}),
   useProductUnits: () => ({ data: mockUnits }),
 }));
 jest.mock("@/lib/api/margin", () => ({

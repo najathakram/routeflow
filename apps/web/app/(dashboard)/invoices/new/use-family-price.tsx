@@ -4,6 +4,7 @@ import type { Customer, CustomerPrice } from "@/lib/api/customers";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { isPendingDefaultUnit } from "@/lib/default-unit-line";
 import {
+  STAYS,
   familySizeWord,
   useFamilyPriceOffer,
   type FamilyLine,
@@ -57,33 +58,36 @@ export function useFamilyPrice({
       : hasPackSnapshot(g)
         ? layerLevelLine(g, g.unitLabel)
         : priceLayer.layerOf(g.productId!);
-  const lines: FamilyLine<Goods>[] = goods.map((g) => ({
-    key: g.key,
-    productId: g.productId,
-    family: productFamily(g.product)?.key,
-    size: g.product
-      ? familySizeKey({ ...g, productUnitsPerBox: g.product.unitsPerBox })
-      : undefined,
-    price: Number(g.unitPrice),
-    typed: !!g.priceEdited,
-    special:
-      !!g.product &&
-      (!!layerSpecial(g) ||
-        ownRows.some((c) => c.productId === g.productId && c.pricingTier != null)),
-    locked: isPendingDefaultUnit(toUnitLine(g)),
-    name: g.product?.name ?? g.description,
-    familyName: productFamily(g.product)?.name,
-    sizeWord: familySizeWord(
-      g.unitLabel,
-      g.product,
-      Number(g.unitsPerBox ?? g.product?.unitsPerBox ?? 1),
-    ),
-    item: g,
-  }));
+  const lineOf = (g: Goods): FamilyLine<Goods> => {
+    const size = g.product && familySizeKey({ ...g, productUnitsPerBox: g.product.unitsPerBox });
+    const waits = isPendingDefaultUnit(toUnitLine(g));
+    return {
+      key: g.key,
+      productId: g.productId,
+      family: productFamily(g.product)?.key,
+      size,
+      price: Number(g.unitPrice),
+      typed: !!g.priceEdited,
+      special:
+        !!g.product &&
+        (!!layerSpecial(g) ||
+          ownRows.some((c) => c.productId === g.productId && c.pricingTier != null)),
+      locked: waits,
+      stays: waits ? STAYS.waiting : g.product && !size ? STAYS.noSize : undefined,
+      name: g.product?.name ?? g.description,
+      familyName: productFamily(g.product)?.name,
+      sizeWord: familySizeWord(
+        g.unitLabel,
+        g.product,
+        Number(g.unitsPerBox ?? g.product?.unitsPerBox ?? 1),
+      ),
+      item: g,
+    };
+  };
 
   const patch = (to: (it: LineItemState) => LineItemState) => setItems((prev) => prev.map(to));
   return useFamilyPriceOffer<Goods>({
-    lines,
+    lines: goods.map(lineOf),
     // unread customer prices: who is special is unknown, so nothing is offered
     hold: !allowed || pricingGate.blockPick,
     customerId: customer?.id,

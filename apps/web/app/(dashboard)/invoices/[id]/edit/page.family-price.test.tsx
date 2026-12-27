@@ -233,6 +233,8 @@ const sent = async (user: User) => {
   );
 };
 
+const said = () => screen.getAllByRole("status").map((el) => el.textContent);
+
 describe.each([
   ["a draft", {}],
   ["a sent sale", sale],
@@ -245,6 +247,27 @@ describe.each([
       ["", 12],
       ["", 26],
     ]);
+  });
+
+  it("names each flavor that can't take the price, in the question and beside the Undo", async () => {
+    const user = await open(
+      [
+        line("Lime"),
+        line("Mango"),
+        line("Peach", 13, { pieces: 5, unitsPerBox: null }), // its pack size can't be read
+        piece("Grape"),
+        line("Plum"),
+      ],
+      { ...over, creditedLineIds: ["li-Plum"] },
+    );
+    await type(user, 0, "12");
+    const why =
+      " Peach can't be changed here, so it stays at $13.00." +
+      " Grape has no box size here, so it stays at $13.00." +
+      " Plum was credited or returned, so it stays at $13.00.";
+    expect(said()).toContain(`One other flavor is still $13.00.${why}`);
+    await tap(user, "Make it $12.00 too");
+    expect(said()).toContain(`You set 1 Cola flavor to $12.00.${why}`);
   });
 
   it("the same size is asked, stored with a split or without; the other size is named", async () => {
