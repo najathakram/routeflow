@@ -27,12 +27,15 @@ const goodsText = (lines: GoodsStillOut["lines"]) =>
 const statusOf = (err: unknown) =>
   (err as { response?: { status?: number } }).response?.status ?? 500; // no answer reads as unknown
 
-const SALE_CHANGED = "This sale changed, so your press did nothing. Check it again.";
+const NOT_OFFERED =
+  "These goods are already back, or this sale changed. This press moved nothing. Check the stock.";
 const failureCopy = (err: unknown) => {
   const status = statusOf(err);
   if (status >= 500)
     return "We don't know yet whether the goods went back. Press again: they go back only once.";
-  return status === 409 ? SALE_CHANGED : genericToastCopy(err);
+  return status === 409
+    ? "This sale changed, so your press did nothing. Check it again."
+    : genericToastCopy(err);
 };
 
 export function GoodsStillOutSign({
@@ -58,7 +61,7 @@ export function GoodsStillOutSign({
     onSuccess: ({ data }) => {
       qc.setQueryData(["invoices", invoiceId], data);
       setAsking(data.goodsStillOut ?? null);
-      if (!data.goodsStillOut) toast({ title: SALE_CHANGED, variant: "error" }); // the sign goes too
+      if (!data.goodsStillOut) toast({ title: NOT_OFFERED, variant: "error" }); // the sign goes too
     },
     onError: () => toast({ title: "Couldn't read the stock. Try again.", variant: "error" }),
   });

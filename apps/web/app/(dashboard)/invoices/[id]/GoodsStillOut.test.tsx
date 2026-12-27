@@ -343,7 +343,9 @@ describe("the question opens on a fresh read", () => {
     fireEvent.click(button());
     read.arrive({ data: { goodsStillOut: null } });
     expect(
-      await screen.findByText("This sale changed, so your press did nothing. Check it again."),
+      await screen.findByText(
+        "These goods are already back, or this sale changed. This press moved nothing. Check the stock.",
+      ),
     ).toBeInTheDocument();
     await waitFor(noButton);
     expect(screen.queryByRole("dialog")).toBeNull();
