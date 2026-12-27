@@ -89,7 +89,7 @@ export function useSaveAfterScans(open: boolean, save: (anyway: boolean) => void
     if (!held || (open && running)) return;
     setHeld(null);
     if (open) save(held.anyway);
-  });
+  }, [held, open, running, save]);
   return {
     waiting: !!held,
     press: (anyway = false) => (running ? setHeld({ anyway }) : save(anyway)),
