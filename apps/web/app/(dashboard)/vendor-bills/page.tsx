@@ -73,7 +73,7 @@ import {
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
-import { billSavedToast } from "./_components/bill-saved-toast";
+import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -97,7 +97,7 @@ import {
   type Expense,
   type ExpenseStatus,
 } from "@/lib/api/finance";
-import { usePreferences, useSavePreferences } from "@/lib/api/users";
+import { usePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { InnerWindow } from "@/components/InnerWindow";
@@ -201,13 +201,12 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const router = useRouter();
+  const billSaved = useBillSaved();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
-  const savePrefs = useSavePreferences();
 
   const { data: suppliersData } = useInventorySuppliers();
   // `/inventory/suppliers` selects every Supplier column (no explicit `select`),
@@ -448,8 +447,7 @@ function CreateBillModal({
       },
       {
         onSuccess: (bill) => {
-          savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast(billSavedToast(purchaseOrderId, items, bill, router.push));
+          billSaved(supplierId, purchaseOrderId, items, bill);
           onClose();
         },
         onError: (err: unknown) => {
