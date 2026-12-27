@@ -19,25 +19,32 @@ export function BillScanBox({
   const { toast } = useToast();
   const [text, setText] = React.useState("");
   // W-2561: near matches of a scanned code are a choice, never added by themselves
-  const [matches, setMatches] = React.useState<ProductOption[]>([]);
+  const [near, setNear] = React.useState<{ code: string; matches: ProductOption[] }>();
+  // Codes that added nothing: the toast goes, a code must not be lost with it.
+  const [missed, setMissed] = React.useState<string[]>([]);
 
-  const scan = async (code: string, picked?: ProductOption) => {
-    if (!code.trim() && !picked) return;
+  const scan = async (typed: string, picked?: ProductOption) => {
+    const code = typed.trim();
+    if (!code) return;
     // Cleared before the lookup: a wedge's next code must not join this one.
     setText("");
-    setMatches([]);
+    setNear(undefined);
     let product = picked;
     if (!product) {
+      const box = scanInputRef.current;
       const found = await resolveBillScan(code);
+      if (scanInputRef.current !== box) return; // the bill was closed meanwhile
       product = found.product;
       if (!product) {
-        setMatches(found.matches ?? []);
+        setNear({ code, matches: found.matches ?? [] });
+        setMissed((prev) => [...prev.filter((c) => c !== code), code]);
         toast({ title: found.miss, variant: "error" });
         // A miss comes back to the box and its choices.
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
     }
+    setMissed((prev) => prev.filter((c) => c !== code));
     onProduct(product);
     // After an add the page stays on the line.
     scheduleScannerRefocus(scanInputRef, 50, { preventScroll: true });
@@ -45,7 +52,7 @@ export function BillScanBox({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
+      <label className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
         <span className="sr-only shrink-0 text-xs font-medium text-brand-600 sm:not-sr-only">
           Scan item:
         </span>
@@ -64,18 +71,34 @@ export function BillScanBox({
           }}
           className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
         />
-      </div>
-      {matches.length > 0 && (
+      </label>
+      {missed.length > 0 && (
+        <div className="flex items-center gap-2 text-xs text-danger">
+          <p className="min-w-0 break-words">Not added: {missed.join(", ")}</p>
+          <button
+            type="button"
+            aria-label="Clear codes not added"
+            onClick={() => {
+              setMissed([]);
+              scanInputRef.current?.focus();
+            }}
+            className="min-h-9 shrink-0 px-2 font-medium underline"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+      {near && near.matches.length > 0 && (
         <DidYouMeanPicker
-          matches={matches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+          matches={near.matches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
           onConfirm={(m) =>
             scan(
-              "",
-              matches.find((p) => p.id === m.id),
+              near.code,
+              near.matches.find((p) => p.id === m.id),
             )
           }
           onCancel={() => {
-            setMatches([]);
+            setNear(undefined);
             scheduleScannerRefocus(scanInputRef, 50);
           }}
         />

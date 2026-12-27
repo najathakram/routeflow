@@ -255,12 +255,14 @@ export function SearchableProductPicker({
 
   const arrowedRows = React.useRef<PickerProduct[] | null>(null);
   const lookup = React.useRef(0);
+  const dropped = React.useRef(0); // lookups up to this one were given up: a hand pick, Escape, a removed line
   const [lookupNote, setLookupNote] = React.useState("");
   const held = React.useRef(value);
   held.current = value;
 
   const handleSelect = (p: PickerProduct, from?: true | PickerProduct) => {
     lookup.current++; // any pick ends a pending lookup
+    if (from !== true) dropped.current = lookup.current;
     setLookupNote("");
     if (from) onChange(p.id, p, from);
     else onChange(p.id, p);
@@ -272,7 +274,9 @@ export function SearchableProductPicker({
   const unsettled = () =>
     !!asyncMode &&
     (typing.current || search !== debouncedSearch || isLoading || lookupNote === LOOKUP_FAILED);
-  React.useEffect(() => () => void (pickersGone++, lookup.current++), []);
+  React.useEffect(() => () => void (pickersGone++, (dropped.current = ++lookup.current)), []);
+  const tellRef = React.useRef(onChange);
+  tellRef.current = onChange;
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
@@ -284,20 +288,25 @@ export function SearchableProductPicker({
     const gone = pickersGone;
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
     const hit = await resolveProductByCode<PickerProduct>(code, opts).catch(() => null);
-    if (asked !== lookup.current) return;
     const one = hit?.notFound || hit?.ambiguous || hit?.archived ? undefined : hit?.product;
     // Keyed rows stay with their picker (its own unmount drops the lookup); by position they may not.
     const here = keyedRows || gone === pickersGone;
     const usable = here && !!one && !isFamilyProduct(one) && !excludeSet.has(one.id);
+    const moved = held.current !== expected && !(keyedRows && held.current === one?.id);
+    if (asked !== lookup.current) {
+      // The next scan is already being typed: a keyed row still counts this one, and its text stays.
+      if (keyedRows && usable && !moved && !named && asked > dropped.current)
+        tellRef.current(one!.id, one!, true);
+      return;
+    }
     // `value` is still the line as it stood at Enter: its own code scanned again is a plain code pick.
     const swaps = named && named.id !== one?.id;
-    const moved = held.current !== expected; // the line moved on: never write over it
     if (usable && !moved && (swaps || !named || value === one!.id))
       selectRef.current(one!, swaps ? named : true);
     else if (fallback && !named && here && !moved) selectRef.current(fallback);
     else if (!hit) setLookupNote(LOOKUP_FAILED);
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    else if (!named && !moved) setLookupNote(`No product was picked for "${code.trim()}".`);
+    else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -305,7 +314,7 @@ export function SearchableProductPicker({
     // scanner via `inputRef`) already called preventDefault() and handled itself — this handler
     // must not also treat it as a manual Enter (opening the dropdown / picking the highlighted
     // row), or a real scan double-fires.
-    if (e.key === "Escape") lookup.current++;
+    if (e.key === "Escape") dropped.current = ++lookup.current;
     if (e.defaultPrevented && e.key !== "Escape") return; // Escape: see use-listbox-nav (a window marks it handled)
     if (open && e.key === "Tab") {
       setOpen(false); // W-694: keyboard focus leaves the field, so the list must not stay open

@@ -314,3 +314,56 @@ describe("the pieces tap and an exact-code swap", () => {
     expect(await sent()).toEqual({ qty: 5, packSize: undefined, unitCost: 0.5 });
   });
 });
+
+/** W-3266: scans on top of each other in the added line's own field, while the lookups still run. */
+describe("scans faster than the lookup, in a line's own field", () => {
+  const box = () => screen.getByPlaceholderText(/Scan barcode/);
+  const scans = async (...codes: string[]) => {
+    delay = 300;
+    const input = await newLine();
+    input.focus();
+    for (const code of codes) {
+      enter(input, code);
+      await wait(60);
+    }
+    for (let n = 0; n < 45; n++) await wait(20); // short waits: each answer is rendered, as in a browser
+  };
+
+  it("the same code three times is one line of 3, and the cursor ends in the scan box", async () => {
+    await scans("012345678905", "012345678905", "012345678905");
+    expect(box()).toHaveFocus();
+    const items = await save();
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 3, packSize: 24, unitCost: 12 });
+  });
+
+  it("two codes: the first takes the line, the second is named, never lost without a word", async () => {
+    await scans("012345678905", "100");
+    expect(screen.getByRole("alert")).toHaveTextContent('No product was picked for "100".');
+    expect((await save())[1]).toMatchObject({ productId: "p-scan", qty: 1 });
+  });
+
+  it("an answer that comes while the next code is being typed leaves that text and the cursor", async () => {
+    delay = 100;
+    const input = await newLine();
+    input.focus();
+    enter(input, "012345678905");
+    fireEvent.change(input, { target: { value: "01234" } });
+    await wait(400);
+    expect(input).toHaveFocus();
+    expect(input.value).toBe("01234");
+    enter(input, "012345678905");
+    await wait(400);
+    expect((await save())[1]).toMatchObject({ productId: "p-scan", qty: 2 });
+  });
+
+  it("PIN: Escape drops a running lookup", async () => {
+    delay = 100;
+    const input = await newLine();
+    input.focus();
+    enter(input, "012345678905");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await wait(400);
+    expect(await save()).toHaveLength(1);
+  });
+});

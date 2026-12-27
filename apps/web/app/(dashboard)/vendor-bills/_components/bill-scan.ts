@@ -1,5 +1,10 @@
 import { round3 } from "@routeflow/pricing";
-import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
+import {
+  archivedMessage,
+  resolveProductByCode,
+  SCAN_LOOKUP_TIMEOUT_MS,
+} from "@/lib/barcode-resolve";
+import { scanTarget } from "@/lib/bill-case-prefill";
 import { sellableOnly } from "@/lib/product-search-groups";
 import type { ProductOption } from "./ProductCombobox";
 
@@ -12,7 +17,8 @@ export async function resolveBillScan(
 ): Promise<{ product?: ProductOption; matches?: ProductOption[]; miss: string }> {
   const miss = `Item not found: ${code.trim()}`;
   try {
-    const result = await resolveProductByCode<ProductOption>(code);
+    const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
+    const result = await resolveProductByCode<ProductOption>(code, opts);
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
     const matches = sellableOnly(result.matches ?? [result.product]);
@@ -29,17 +35,14 @@ export async function resolveBillScan(
  */
 export function placeScan<
   R extends {
+    key?: string;
     productId: string;
     description: string;
     qty: string;
     unitCost: string;
     packSize?: number | string;
   },
->(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R, into?: number) {
-  // Scanned into a line's own empty field: that line takes it.
-  if (into !== undefined && rows[into] && !rows[into].productId) {
-    return { rows: rows.map((row, i) => (i === into ? fresh : row)), at: into };
-  }
+>(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R) {
   if (existing >= 0) {
     const next = rows.map((row, i) =>
       i === existing ? countUp(row, String(round3(parseFloat(row.qty || "1") + 1))) : row,
@@ -48,9 +51,23 @@ export function placeScan<
   }
   const last = rows[rows.length - 1];
   const empty = last && !last.productId && !last.description && !last.unitCost && !last.packSize;
-  const at = empty && last.qty === "1" ? rows.length - 1 : rows.length;
-  return { rows: [...rows.slice(0, at), fresh], at };
+  if (!empty || last.qty !== "1") return { rows: [...rows, fresh], at: rows.length };
+  // Its key stays, so the cursor stays where someone has it.
+  return { rows: [...rows.slice(0, -1), { ...fresh, key: last.key }], at: rows.length - 1 };
 }
+
+/** Pack and cost of a line filled by a scan: the unit its code stands for, so a piece code is no case. */
+export function scannedUnit(product: ProductOption) {
+  const { unitCost, packSize, suspectCost } = scanTarget(product, []).fresh;
+  return { unitCost, packSize, suspectCost };
+}
+
+/** A line's product field, for the cursor to leave: not while its list is open, the next code is being typed there. */
+export const idleField = (field: HTMLInputElement | null) => ({
+  get current() {
+    return field?.hasAttribute("aria-controls") ? null : field;
+  },
+});
 
 let lineKey = 0;
 /** Which row this is, whatever its position: a lookup can answer after rows moved. Screen-only. */

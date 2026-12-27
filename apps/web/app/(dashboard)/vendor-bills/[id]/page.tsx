@@ -68,7 +68,14 @@ import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { nextLineKey, packText, placeScan, rowsForScan } from "../_components/bill-scan";
+import {
+  idleField,
+  nextLineKey,
+  packText,
+  placeScan,
+  rowsForScan,
+  scannedUnit,
+} from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
 import {
@@ -751,16 +758,21 @@ function EditLineItems({
       // Its line was removed while the lookup ran: nothing happens.
       if (intoKey !== undefined && at < 0) return prev;
       const target = prev[at];
-      // Another product in a filled line replaces it, as on New invoice; never a locked one.
-      if (target && !target.locked && target.productId && target.productId !== product.id)
-        return prev.map((r, i) => (i === at ? patched(r, linePrefillFor(product, r)) : r));
-      const into = intoKey === undefined ? undefined : at;
+      // An empty line takes the product, another product replaces the one there (as on New invoice; never in a
+      // locked line): a pick, so a typed quantity and all that was saved stay.
+      if (target && !target.locked && target.productId !== product.id) {
+        const pick = linePrefillFor(product, target);
+        const unit = scannedUnit(product);
+        const filled = "unitCost" in pick ? { ...unit, packSize: packText(unit) } : {};
+        const line = { ...pick, ...filled, description: displayProductName(product) };
+        return prev.map((r) => (r === target ? patched(r, line) : r));
+      }
       // An order's or lot's `unitLabel` line is skipped by scanTarget.
       const seen = rowsForScan(prev);
       const { existing, fresh } = scanTarget(product, seen);
-      const own = into !== undefined && scanTarget(product, [seen[into]]).existing === 0;
+      const own = target && scanTarget(product, [seen[at]]).existing === 0;
       const line: EditLineItemRow = {
-        key: (into !== undefined && target?.key) || nextLineKey(),
+        key: nextLineKey(),
         productId: product.id,
         description: displayProductName(product),
         qty: fresh.qty,
@@ -776,7 +788,7 @@ function EditLineItems({
           ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
           : {}),
       });
-      const placed = placeScan(prev, own ? into : existing, line, countUp, into);
+      const placed = placeScan(prev, own ? at : existing, line, countUp);
       scannedAt.current = placed.at;
       return placed.rows;
     });
@@ -808,9 +820,9 @@ function EditLineItems({
                     `[data-bill-line="${row.key}"] input`,
                   );
                   if (!own) return; // the line was removed
-                  // A scan goes back to the scan box, unless the person is typing somewhere else.
+                  // A scan goes back to the scan box, unless the person is typing somewhere.
                   scheduleScannerRefocus(scanInputRef, 50, {
-                    yieldFrom: [{ current: own }],
+                    yieldFrom: [idleField(own)],
                     preventScroll: true,
                   });
                   if (from === true) return addScanned(product as ProductOption, row.key);

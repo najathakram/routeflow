@@ -90,6 +90,7 @@ async function lookups() {
     for (let n = -1; n !== mockGet.mock.results.length;) {
       n = mockGet.mock.results.length;
       await Promise.allSettled(mockGet.mock.results.map((r) => r.value));
+      await new Promise((r) => setTimeout(r)); // the page's own steps after the answer
     }
   });
 }

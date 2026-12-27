@@ -97,7 +97,10 @@ function press(code = "CASE-1") {
   fireEvent.change(box(), { target: { value: code } });
   fireEvent.keyDown(box(), { key: "Enter" });
 }
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 120)));
+/** Short waits: what an answer changes is on screen before the cursor moves, as in a browser. */
+const settle = async () => {
+  for (let n = 0; n < 6; n++) await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+};
 async function scan(code?: string) {
   press(code);
   await settle();
@@ -458,5 +461,71 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
         (el) => el.querySelector("#vb-edit-pack-1") && !el.querySelector("#vb-edit-pack-0"),
       ),
     ).toBe(true);
+  });
+
+  it("a saved line with no product keeps its id, quantity and cost when a product is scanned into it", async () => {
+    await edit({ ...CASE, productId: null, description: "cola 5pk", qty: 10, lineTotal: 400 });
+    await inField("scan");
+    expect(await sent()).toMatchObject([
+      { id: "i1", productId: "p5", qty: 10, unitCost: 40, packSize: 5, lineTotal: 400 },
+    ]);
+  });
+
+  it("a quantity typed on an added line stays when its product is scanned there", async () => {
+    await edit(freight);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    fireEvent.change(screen.getAllByRole("spinbutton").at(-3) as HTMLElement, {
+      target: { value: "12" },
+    });
+    await inField("scan", 1);
+    expect((await sent())[1]).toMatchObject({ productId: "p5", qty: 12, packSize: 5 });
+  });
+
+  it("a piece code scanned into an added line makes it a piece line", async () => {
+    await edit(freight);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    mockScanned = { ...COLA, scanMatch: { levels: ["UNIT"] } } as never;
+    await inField("scan", 1);
+    const line = (await sent())[1];
+    expect(line).toMatchObject({ productId: "p5", qty: 1, unitCost: 8.25 });
+    expect(line.packSize).toBeUndefined();
+  });
+
+  it("a lookup that answers after Cancel adds nothing to the next edit", async () => {
+    let release!: () => void;
+    barcode = () => new Promise((r) => (release = () => r(hit())));
+    await edit(CASE);
+    press();
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+    await act(async () => release());
+    await settle();
+    expect(await sent()).toMatchObject([{ id: "i1", qty: 2 }]);
+  });
+
+  it("PIN: a case size changed on the product since: a line of its own, the saved one as it was", async () => {
+    await edit({ ...CASE, packSize: 6 });
+    await scan();
+    expect(await sent()).toMatchObject([
+      { id: "i1", qty: 2, packSize: 6, lineTotal: 80 },
+      { productId: "p5", qty: 1, packSize: 5, unitCost: 41.25 },
+    ]);
+  });
+
+  it("PIN: a saved cost and a typed one both stay when the line counts up", async () => {
+    await edit(CASE);
+    fireEvent.change(costBox(), { target: { value: "39" } });
+    await scan();
+    expect(await sent()).toMatchObject([{ id: "i1", qty: 3, unitCost: 39, lineTotal: 117 }]);
+  });
+
+  it.each(["RECEIVED", "PAID", "VOID"])("PIN: a %s bill shows no scan box", async (status) => {
+    const saved = { ...bill, status, receivedDate: "2026-12-02", items: [CASE] };
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/vendor-bills/bill-1" ? saved : [] }),
+    );
+    renderWithProviders(<VendorBillDetailPage />);
+    await screen.findAllByText("BILL-000001");
+    expect(screen.queryByPlaceholderText(/Scan barcode/)).toBeNull();
   });
 });

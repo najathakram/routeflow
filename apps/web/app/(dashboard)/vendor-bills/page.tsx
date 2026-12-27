@@ -60,7 +60,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { nextLineKey, placeScan } from "./_components/bill-scan";
+import { idleField, nextLineKey, placeScan, scannedUnit } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
@@ -271,38 +271,34 @@ function CreateBillModal({
   const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
   // Matched against the rows of the same update, so two lookups answering together never both add.
-  const addScanned = (product: ProductOption, intoKey?: string) => {
+  // `into`: the line whose own field was scanned in, as it stood then.
+  const addScanned = (product: ProductOption, into?: LineItemRow) => {
     setLineItems((prev) => {
-      const at = prev.findIndex((r) => r.key === intoKey);
+      const at = into ? prev.findIndex((r) => r.key === into.key) : -1;
       // Its line was removed while the lookup ran: nothing happens.
-      if (intoKey !== undefined && at < 0) return prev;
+      if (into && at < 0) return prev;
       const target = prev[at];
-      // Another product in a filled line replaces it, as on New invoice.
-      if (target?.productId && target.productId !== product.id) {
-        const pick = {
-          ...pickLineUpdate(product, target),
-          description: displayProductName(product),
-        };
-        return prev.map((r) => (r === target ? patchLine(r, pick) : r));
+      // An empty line takes the product, another product replaces the one there (as on New invoice):
+      // a pick, so a typed quantity, cost or case size stays. Not when an earlier scan took the line
+      // meanwhile: this one is a line of its own.
+      if (target && target.productId !== product.id && target.productId === into?.productId) {
+        const pick = pickLineUpdate(product, target);
+        const filled = { ...pick, ...("unitCost" in pick ? scannedUnit(product) : {}) };
+        const line = patchLine(target, { ...filled, description: displayProductName(product) });
+        return prev.map((r) => (r === target ? line : r));
       }
-      const into = intoKey === undefined ? undefined : at;
-      // Scanned into an empty line's own field, its text is the code, not a name.
-      const rows = prev.map((r, i) => (i === into && !r.productId ? { ...r, description: "" } : r));
-      const { existing, fresh } = scanTarget(product, rows);
-      const own = into !== undefined && scanTarget(product, [rows[into]]).existing === 0;
+      const { existing, fresh } = scanTarget(product, prev);
+      const own = target && scanTarget(product, [target]).existing === 0;
       const line = {
-        key: (into !== undefined && target?.key) || nextLineKey(),
+        key: nextLineKey(),
         productId: product.id,
         description: displayProductName(product),
         ...fresh,
       };
-      const placed = placeScan<LineItemRow>(
-        rows,
-        own ? into : existing,
-        line,
-        (row, qty) => ({ ...row, qty }),
-        into,
-      );
+      const placed = placeScan<LineItemRow>(prev, own ? at : existing, line, (row, qty) => ({
+        ...row,
+        qty,
+      }));
       scannedAt.current = placed.at;
       return placed.rows;
     });
@@ -758,8 +754,8 @@ function CreateBillModal({
             <div className="space-y-3">
               {lineItems.map((row, i) => (
                 <div
-                  key={row.key ?? i}
-                  data-bill-line
+                  key={row.key}
+                  data-bill-line={row.key}
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -774,11 +770,11 @@ function CreateBillModal({
                       onChange={(updates) => updateLineItem(i, updates)}
                       onScan={(product, field) => {
                         scheduleScannerRefocus(scanInputRef, 50, {
-                          yieldFrom: [field],
+                          yieldFrom: [idleField(field.current)],
                           preventScroll: true,
                         });
                         if (!product) return false;
-                        addScanned(product, row.key);
+                        addScanned(product, row);
                         return true;
                       }}
                       onCreateNew={(search) => {

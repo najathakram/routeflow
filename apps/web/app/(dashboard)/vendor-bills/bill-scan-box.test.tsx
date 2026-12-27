@@ -89,7 +89,10 @@ const sent = (d: HTMLElement) => {
   fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
   return mockCreateBill.mock.calls[0][0].items;
 };
-const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 120)));
+/** Short waits: what an answer changes is on screen before the cursor moves, as in a browser. */
+const settle = async () => {
+  for (let n = 0; n < 6; n++) await act(() => new Promise<void>((r) => setTimeout(r, 20)));
+};
 /** Lookups that answer only when released. */
 function hold() {
   const held: Array<() => void> = [];
@@ -328,5 +331,108 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(screen.getAllByText(/is archived/)[0]).toBeInTheDocument();
     expect(within(d).getByPlaceholderText(/Search product/)).toHaveValue("");
     expect(within(d).getByRole("button", { name: /Add Item/ })).toBeEnabled();
+  });
+
+  it("a quantity typed before the product is scanned into its line stays", async () => {
+    const d = await openDialog();
+    fireEvent.change(within(d).getByLabelText(/^Qty/), { target: { value: "12" } });
+    await scanIntoField(d, COLA);
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 12, packSize: 5, unitCost: 41.25 }]);
+  });
+
+  it("a cost typed before the product is scanned into its line stays", async () => {
+    const d = await openDialog();
+    fireEvent.change(within(d).getByLabelText(/Cost/), { target: { value: "7" } });
+    await scanIntoField(d, COLA);
+    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 1, unitCost: 7 }]);
+  });
+
+  it("a piece code of another product scanned into a filled line makes it a piece line", async () => {
+    const d = await openDialog();
+    await pick(d, "Acme Bag");
+    await scanIntoField(d, { ...COLA, scanMatch: { levels: ["UNIT"] } });
+    const [line] = sent(d);
+    expect(line).toMatchObject({ productId: "p5", qty: 1, unitCost: 8.25 });
+    expect(line.packSize).toBeUndefined();
+  });
+
+  it("a lookup that answers after the window was closed adds nothing to the next bill", async () => {
+    let d = await openDialog();
+    const lookups = hold();
+    press(d);
+    fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getAllByRole("button", { name: "New bill" })[0]);
+    d = await screen.findByRole("dialog", { name: /New supplier bill/ });
+    await lookups.release();
+    await settle();
+    expect(field(d)).toHaveValue("");
+  });
+
+  it("codes that added nothing stay on screen until they are added or cleared", async () => {
+    const d = await openDialog();
+    mockGet.mockRejectedValue({ response: { status: 500 } });
+    press(d, "CODE-A");
+    press(d, "CODE-B");
+    await settle();
+    expect(within(d).getByText("Not added: CODE-A, CODE-B")).toBeInTheDocument();
+    answer(COLA);
+    press(d, "CODE-A");
+    await settle();
+    expect(within(d).getByText("Not added: CODE-B")).toBeInTheDocument();
+    fireEvent.click(within(d).getByRole("button", { name: "Clear codes not added" }));
+    expect(within(d).queryByText(/Not added/)).toBeNull();
+    expect(box(d)).toHaveFocus();
+  });
+
+  it("a lookup has a time limit, so a code never waits without an answer", async () => {
+    const d = await openDialog();
+    await scan(d);
+    expect(mockGet).toHaveBeenCalledWith("/products/barcode/CASE-1", { timeout: 6000 });
+  });
+
+  it("a screen reader hears what the box is", async () => {
+    const d = await openDialog();
+    expect(within(d).getByRole("textbox", { name: "Scan item:" })).toBe(box(d));
+  });
+
+  it("a scan that fills the empty line leaves the cursor someone has there", async () => {
+    const d = await openDialog();
+    const lookups = hold();
+    press(d);
+    const qty = within(d).getByLabelText(/^Qty/);
+    qty.focus();
+    await lookups.release();
+    await settle();
+    expect(field(d)).toHaveValue("Acme Cola");
+    expect(qty).toHaveFocus();
+  });
+
+  it("two products scanned into one empty line before the first answer: two lines", async () => {
+    const d = await openDialog();
+    const held: Array<(p: object) => void> = [];
+    mockGet.mockImplementation(() => new Promise((r) => held.push((p) => r({ data: p }))));
+    const intoField = within(d).getByRole("button", { name: "scan into product field" });
+    fireEvent.click(intoField);
+    fireEvent.click(intoField);
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => held[0](COLA));
+    await act(async () => held[1](BAG));
+    await settle();
+    expect(sent(d)).toMatchObject([
+      { productId: "p5", qty: 1 },
+      { productId: "p1", qty: 1 },
+    ]);
+  });
+
+  it("an answer that comes while the next code is typed into the field leaves the cursor", async () => {
+    const d = await openDialog();
+    const lookups = hold();
+    field(d).focus();
+    fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
+    fireEvent.change(field(d), { target: { value: "0123" } });
+    await lookups.release();
+    await settle();
+    expect(field(d)).toHaveFocus();
   });
 });

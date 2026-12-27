@@ -145,9 +145,13 @@ export function ProductCombobox({
   }, []);
 
   const handleBarcodeScanned = async (code: string) => {
+    const text = barcodeInputRef.current?.value;
     const { product, matches, miss } = await resolveBillScan(code);
+    // The next code is already being typed here: its text stays.
+    const typing = barcodeInputRef.current?.value !== text;
     if (product) {
       if (!onScan?.(product, barcodeInputRef)) return handleSelect(product);
+      if (typing) return;
       // Placed by the page: the field drops the code and shows its own line again.
       setSearch(value.productId ? value.description : "");
       setOpen(false);
@@ -156,7 +160,10 @@ export function ProductCombobox({
     toast({ title: miss, variant: "error" });
     if (!matches) {
       // archived, or the lookup failed: nothing to choose or create
-      if (value.productId) setSearch(value.description);
+      if (!typing) {
+        if (value.productId) setSearch(value.description);
+        setOpen(false);
+      }
       onScan?.(undefined, barcodeInputRef);
       return;
     }
