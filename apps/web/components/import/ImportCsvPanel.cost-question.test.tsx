@@ -35,6 +35,7 @@ const ask: ImportCostQuestion = {
 const question = () =>
   screen.queryByRole("group", { name: "Is the cost for a box or for one piece?" });
 const button = (name: string) => within(question()!).getByRole("button", { name });
+const ASKED = "The question above asks if the cost is for a box or for one piece.";
 const FOR_BOX = "For a box: about $3.92 a piece";
 const FOR_PIECE = "For one piece: $564.00 a box";
 
@@ -119,6 +120,21 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
     expect(urls()[1]).toBe("/import/products?dryRun=true&costIsPer=box-doubtful");
   });
 
+  it("one that looks wrong reads as one", async () => {
+    await preview({ ...ask, doubtful: 1 });
+    button("For a box, only the 1 that looks wrong");
+  });
+
+  it("the line that takes the focus after Preview says there is a question, until it is answered", async () => {
+    await preview(ask);
+    const line = screen.getByTestId("p-summary");
+    expect(line).toHaveFocus();
+    expect(line).toHaveTextContent(ASKED);
+    post.mockResolvedValueOnce(result({ ...ask, answer: "box" }));
+    fireEvent.click(button(FOR_BOX));
+    await waitFor(() => expect(screen.getByTestId("p-summary")).not.toHaveTextContent(ASKED));
+  });
+
   it("another file starts without an answer", async () => {
     await preview({ ...ask, answer: "box" });
     pick();
@@ -144,5 +160,6 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
   it("nothing to ask: no question", async () => {
     await preview();
     expect(question()).toBeNull();
+    expect(screen.getByTestId("p-summary")).not.toHaveTextContent(ASKED);
   });
 });

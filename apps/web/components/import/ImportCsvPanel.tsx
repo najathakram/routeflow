@@ -518,7 +518,10 @@ function CostQuestion({
     ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
   ];
   if (doubtful > 0 && doubtful < boxed) {
-    choices.splice(1, 0, ["box-doubtful", `For a box, only the ${doubtful} that look wrong`]);
+    choices.splice(1, 0, [
+      "box-doubtful",
+      `For a box, only the ${doubtful} that ${doubtful === 1 ? "looks" : "look"} wrong`,
+    ]);
   }
   return (
     <div
@@ -764,6 +767,7 @@ export function ImportCsvPanel({
   }, [focusKey]);
 
   const active = final ?? preview;
+  const costQuestion = !final && !job && !gateError ? preview?.costQuestion : undefined;
 
   return (
     <div className="space-y-3">
@@ -865,9 +869,9 @@ export function ImportCsvPanel({
         )}
       </div>
 
-      {preview?.costQuestion && !final && !job && !gateError && (
+      {costQuestion && (
         <CostQuestion
-          question={preview.costQuestion}
+          question={costQuestion}
           onAnswer={(answer) => {
             if (loading === null) void run(true, answer);
           }}
@@ -943,6 +947,9 @@ export function ImportCsvPanel({
               <>
                 {final ? "Import complete — " : job ? "Last preview — " : "Preview — "}
                 {summarize(active)}
+                {costQuestion &&
+                  !costQuestion.answer &&
+                  ". The question above asks if the cost is for a box or for one piece."}
               </>
             )}
           </span>
