@@ -19,12 +19,13 @@ import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
-import { roundMoney } from "@routeflow/pricing";
+import { productFamily, roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { isSaleEdit } from "./invoice-led";
 import { issueSaleOffered } from "../orders/invoice-issue-offer";
+import { returnedPiecesByProduct } from "../returns/returns-pieces.util";
 // discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
@@ -606,6 +607,37 @@ export async function creditByLineOf(
       returns.reduce((n, r) => n + withTax(r) * approvedShare(r.return), 0),
   );
   return { creditByLine, uncitedCredit, creditedSum };
+}
+
+/** W-3138: the lines something was credited or returned on, a line's own or its sale's return of that product. */
+export async function creditedLineIdsOf(
+  db: any,
+  inv: {
+    id: string;
+    orderId?: string | null;
+    items?: ReadonlyArray<{
+      id: string;
+      productId?: string | null;
+      product?: Parameters<typeof productFamily>[0];
+    }>;
+  },
+): Promise<string[]> {
+  // only a line beside another of its family is ever offered a price, so only those are read
+  const families = (inv.items ?? []).map((l) => productFamily(l.product)?.key);
+  const lines = (inv.items ?? []).filter(
+    (_, i) => families[i] && families.indexOf(families[i]) !== families.lastIndexOf(families[i]),
+  );
+  if (lines.length === 0) return [];
+  const { creditByLine = {} } = await creditByLineOf(
+    db,
+    inv.id,
+    lines.map((l) => l.id),
+  );
+  // which products only: no pack is needed, so none is loaded
+  const returned = inv.orderId ? await returnedPiecesByProduct(db, inv.orderId, new Map()) : {};
+  return lines
+    .filter((l) => creditByLine[l.id] || (l.productId && returned[l.productId]))
+    .map((l) => l.id);
 }
 
 /**
