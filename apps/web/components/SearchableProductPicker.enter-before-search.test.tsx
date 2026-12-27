@@ -1,5 +1,3 @@
-import * as fs from "fs";
-import * as path from "path";
 import * as React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
@@ -47,7 +45,9 @@ beforeEach(() => {
   searchRows = [];
 });
 
-async function setup(props: { excludeIds?: string[] } = {}) {
+async function setup(
+  props: { excludeIds?: string[]; onCode?: (scan: Promise<void>) => void } = {},
+) {
   const view = renderWithProviders(
     <SearchableProductPicker async value="" onChange={onChange} {...props} />,
   );
@@ -74,7 +74,7 @@ function held() {
 it("scan + Enter picks the scanned product, not the first row of the old list", async () => {
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
@@ -86,7 +86,7 @@ it("the debounce has passed but that search is still loading: same rule", async 
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
 });
 
 it.each([
@@ -116,7 +116,7 @@ it("a code stored only as SKU is picked", async () => {
   scanRows = [{ ...SCANNED, sku: CODE }];
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", scanRows[0], true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", scanRows[0]));
 });
 
 it("an archived product says so and is not picked", async () => {
@@ -174,7 +174,7 @@ it("the answer goes to the caller's latest onChange, not the one from the Enter"
   view.rerender(<SearchableProductPicker async value="" onChange={onChange} />);
   await act(async () => releases[0](SCANNED));
   expect(stale).not.toHaveBeenCalled();
-  expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true);
+  expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED);
 });
 
 it("Enter on a settled list picks the highlighted row, with no lookup", async () => {
@@ -197,7 +197,7 @@ it("an arrow key followed by more typing no longer counts", async () => {
   const { input } = await setup();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
 });
 
 it("static mode filters at once and never looks up", () => {
@@ -249,7 +249,7 @@ it("a rescan after a failed lookup picks the exact product", async () => {
   const { input } = await scanThenSettle();
   byBarcode = () => Promise.resolve({ data: SCANNED });
   await rescan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
@@ -287,65 +287,15 @@ it("Enter after a failed lookup, with an empty list, looks up again", async () =
   await act(async () => {
     fireEvent.keyDown(input, { key: "Enter" });
   });
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
 });
 
 it("a scanned code that is part of another product's SKU is looked up, not taken", async () => {
   listRows = [{ ...OTHER, sku: `${CODE}-12`, barcode: CODE }];
   const { input } = await setup();
   await scan(input);
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED));
   expect(onChange).toHaveBeenCalledTimes(1);
-});
-
-it("a settled list: Enter on an exact code says so, and picks that product over the first row", async () => {
-  const { input } = await setup();
-  fireEvent.change(input, { target: { value: CODE } });
-  await wait(350);
-  await wait(50); // the search for that text is asked once the debounce has rendered
-  await act(async () => {
-    fireEvent.keyDown(input, { key: "Enter" });
-  });
-  await waitFor(() => expect(onChange).toHaveBeenCalledWith("p-cola", SCANNED, true));
-});
-
-it("a settled list: digits that are no code pick the row shown, unmarked", async () => {
-  byBarcode = notFound;
-  searchRows = [OTHER];
-  const { input } = await setup();
-  fireEvent.change(input, { target: { value: "99999999" } });
-  await wait(350);
-  await wait(50); // the search for that text is asked once the debounce has rendered
-  await act(async () => {
-    fireEvent.keyDown(input, { key: "Enter" });
-  });
-  await waitFor(() => expect(onChange.mock.calls).toEqual([["p-other", expect.anything()]]));
-});
-
-it("a pick by name after a lookup that found nothing sends two values", async () => {
-  byBarcode = notFound;
-  const { input } = await setup();
-  await scan(input, "Apple");
-  await waitFor(() => expect(onChange.mock.calls).toEqual([["p-other", OTHER]]));
-  expect(mockGet.mock.calls.some(([u]) => u.startsWith("/products/barcode/"))).toBe(true);
-});
-
-it("only the saved supplier bill and the scan review read the third value; the other users ignore it", () => {
-  const readers = (dir: string): string[] =>
-    fs.readdirSync(dir, { withFileTypes: true }).flatMap((f) => {
-      const p = path.join(dir, f.name);
-      if (f.isDirectory()) return readers(p);
-      if (!/\.tsx$/.test(f.name) || /\.test\./.test(f.name)) return [];
-      const src = fs.readFileSync(p, "utf8");
-      const third = /<SearchableProductPicker[^>]*?onChange=\{\(\s*\w+,\s*\w+,\s*\w+/;
-      return third.test(src) ? [p] : [];
-    });
-  const web = path.join(__dirname, "..");
-  expect(
-    ["app", "components"]
-      .flatMap((d) => readers(path.join(web, d)))
-      .map((p) => path.relative(web, p).replace(/\\/g, "/")),
-  ).toEqual(["app/(dashboard)/vendor-bills/[id]/page.tsx", "components/ScanInvoiceModal.tsx"]);
 });
 
 it("the same text put back after closing the list: Enter picks the settled row", async () => {
@@ -484,33 +434,6 @@ it("the edit cancelled meanwhile: nothing comes back, and the cursor stays where
   expect(document.activeElement).toBe(screen.getByLabelText("note"));
 });
 
-it("keyed lines: removing another line keeps the late answer for this one", async () => {
-  const releases = held();
-  const picked = jest.fn();
-  function Keyed() {
-    const [rows, setRows] = React.useState(["a", "b"]);
-    return (
-      <>
-        {rows.map((k) => (
-          <SearchableProductPicker
-            key={k}
-            async
-            keyedRows
-            value=""
-            onChange={(...x) => picked(k, ...x)}
-          />
-        ))}
-        <button onClick={() => setRows(["b"])}>remove a</button>
-      </>
-    );
-  }
-  renderWithProviders(<Keyed />);
-  await scanLine(1);
-  fireEvent.click(screen.getByRole("button", { name: "remove a" }));
-  await act(async () => releases[0](SCANNED));
-  expect(picked.mock.calls).toEqual([["b", "p-cola", SCANNED, true]]);
-});
-
 /** "100" takes the mints by name at once; the exact answer (the tape) is held. */
 async function mintsPicked() {
   const releases = held();
@@ -572,32 +495,30 @@ it("the open list is placed again when the line under the field appears", async 
   rect.mockRestore();
 });
 
-it("a hand pick in the same render as the late answer stays", async () => {
-  const answer = await mintsPicked();
-  act(() => lines()[0].blur());
-  act(() => lines()[0].focus());
-  const apple = await screen.findByRole("option", { name: /Acme Apple/ }, { timeout: 2000 });
-  await act(async () => {
-    fireEvent.mouseDown(apple);
-    await answer();
-  });
-  expect(shown()).toEqual(["Acme Apple"]);
+it("a SKU + Enter on its settled list picks at once, also while the code lookup would hang", async () => {
+  held();
+  searchRows = [{ ...OTHER, sku: "10001" }];
+  const { input } = await setup();
+  fireEvent.change(input, { target: { value: "10001" } });
+  await wait(350);
+  await wait(50); // the search for that text is asked once the debounce has rendered
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange.mock.calls).toEqual([["p-other", searchRows[0]]]);
 });
 
-it("the line's own code, in its name and scanned again, is a plain code pick", async () => {
-  byBarcode = () => Promise.resolve({ data: { ...OTHER, name: "Acme Mints 100s" } });
-  listRows = [{ ...OTHER, name: "Acme Mints 100s" }];
-  renderWithProviders(
-    <SearchableProductPicker
-      async
-      value={OTHER.id}
-      selectedLabel="Acme Mints"
-      onChange={onChange}
-    />,
-  );
-  const input = screen.getByRole("textbox") as HTMLInputElement;
-  fireEvent.focus(input);
-  await screen.findByRole("option", { name: /Mints/ });
-  await scan(input, "100");
-  await waitFor(() => expect(onChange.mock.calls.map((c) => c[2])).toEqual([undefined, true]));
+it.each([
+  ["a code", CODE, 1],
+  ["a name", "Apple", 0],
+])("Enter on %s that is looked up tells the page, or not", async (_label, text, times) => {
+  const onCode = jest.fn();
+  const releases = held();
+  const { input } = await setup({ onCode });
+  await scan(input, text);
+  expect(onCode).toHaveBeenCalledTimes(times);
+  let done = false;
+  void onCode.mock.calls[0]?.[0].then(() => (done = true));
+  await wait(20);
+  expect(done).toBe(false);
+  await act(async () => releases[0](SCANNED));
+  expect(done).toBe(times === 1);
 });

@@ -57,21 +57,18 @@ export function ProductCombobox({
   value,
   onChange,
   onCreateNew,
-  onScan,
+  onScanned,
+  onLookup,
   escapeCloseRef,
   errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
-  /**
-   * A code scanned into this field is done with it (no product: archived, or the lookup failed).
-   * True: the page placed the product itself. Not called while near matches are left to choose.
-   */
-  onScan?: (
-    product: ProductOption | undefined,
-    field: React.RefObject<HTMLInputElement | null>,
-  ) => boolean;
+  /** A code was scanned here: the page takes the cursor for the next one. */
+  onScanned?: () => void;
+  /** The scan until its answer is on the line: Save waits for it. */
+  onLookup?: (scan: Promise<void>) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
@@ -100,6 +97,8 @@ export function ProductCombobox({
     setSearch(displayProductName(p));
     setOpen(false);
   };
+  const selectRef = React.useRef(handleSelect); // the line may change while a code is looked up
+  selectRef.current = handleSelect;
 
   const nav = useListboxNav<ProductOption>({
     items: products,
@@ -145,31 +144,21 @@ export function ProductCombobox({
   }, []);
 
   const handleBarcodeScanned = async (code: string) => {
-    const text = barcodeInputRef.current?.value;
+    onScanned?.();
+    const left = document.activeElement;
     const { product, matches, miss } = await resolveBillScan(code);
-    // The next code is already being typed here: its text stays.
-    const typing = barcodeInputRef.current?.value !== text;
     if (product) {
-      if (!onScan?.(product, barcodeInputRef)) return handleSelect(product);
-      if (typing) return;
-      // Placed by the page: the field drops the code and shows its own line again.
-      setSearch(value.productId ? value.description : "");
-      setOpen(false);
+      selectRef.current(product);
       return;
     }
     toast({ title: miss, variant: "error" });
-    if (!matches) {
-      // archived, or the lookup failed: nothing to choose or create
-      if (!typing) {
-        if (value.productId) setSearch(value.description);
-        setOpen(false);
-      }
-      onScan?.(undefined, barcodeInputRef);
-      return;
-    }
+    if (!matches) return; // archived, or the lookup failed: nothing to choose or create
     // Unknown code: list the near ones, never pick one (W-2561)
     setSearch(code);
     setOpen(true);
+    // The choice is here: the cursor comes back, unless the next code is being typed or it moved on.
+    if (left === document.activeElement && !(left as HTMLInputElement).value)
+      barcodeInputRef.current?.focus();
   };
 
   return (
@@ -208,7 +197,10 @@ export function ProductCombobox({
       />
       <BarcodeScannerButton
         inputRef={barcodeInputRef}
-        onScan={handleBarcodeScanned}
+        onScan={(code) => {
+          const scan = handleBarcodeScanned(code);
+          onLookup?.(scan);
+        }}
         title="Scan product barcode"
       />
       {/* W-2971: portalled, so the bill window's scroll body cannot clip it */}

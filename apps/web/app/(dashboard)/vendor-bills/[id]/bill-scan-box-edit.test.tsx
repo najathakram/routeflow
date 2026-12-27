@@ -36,18 +36,15 @@ jest.mock("@/lib/api-client", () => ({
   },
 }));
 
-// The line's own picker: `true` is the third value it sends for a scanned exact code.
+// The line's own picker: two values for a pick, by hand or by code.
 let mockScanned: { id: string; name: string; unit: string };
-/** The third value: `true` for a code pick, or the product a late code swaps away from. */
-type Pick = (id: string, product: object, from?: true | object) => void;
+/** The third value: the product a late code swaps away from. */
+type Pick = (id: string, product: object, from?: object) => void;
 /** The callback of a lookup still running: it answers after the person has moved on. */
 let mockHeld: Pick;
 jest.mock("@/components/SearchableProductPicker", () => ({
   SearchableProductPicker: ({ onChange }: { onChange: Pick }) => (
     <>
-      <button type="button" onClick={() => onChange(mockScanned.id, mockScanned, true)}>
-        field scan
-      </button>
       <button type="button" onClick={() => (mockHeld = onChange)}>
         field hold
       </button>
@@ -245,8 +242,8 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
   });
 
   const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5" };
-  const inField = async (kind: "scan" | "pick", line = 0) => {
-    fireEvent.click(screen.getAllByRole("button", { name: `field ${kind}` })[line]);
+  const inField = async (line = 0) => {
+    fireEvent.click(screen.getAllByRole("button", { name: "field pick" })[line]);
     await settle();
   };
 
@@ -267,39 +264,31 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     expect(await sent()).toMatchObject([{ qty: 5 }, { qty: 2 }]);
   });
 
-  it("A5: the same product scanned in its line's own field adds 1, cursor to the scan box", async () => {
-    await edit(CASE);
-    await inField("scan");
-    expect(box()).toHaveFocus();
-    expect(await sent()).toMatchObject([{ id: "i1", qty: 3, lineTotal: 120 }]);
-  });
-
   it("A5: a scan into an added line's empty field fills that line", async () => {
     await edit(CASE);
     fireEvent.click(screen.getByRole("button", { name: /add item/i }));
     mockScanned = BAG;
-    await inField("scan", 1);
+    await inField(1);
     expect(await sent()).toMatchObject([{ qty: 2 }, { productId: "p1", qty: 1, unitCost: 2.5 }]);
   });
 
-  it("A5: a locked line is never changed by a scan in its field", async () => {
+  it("A5: another product scanned into a locked line keeps its quantity and cost", async () => {
     await edit({ ...CASE, familyGroupId: "g1" });
     mockScanned = BAG;
-    await inField("scan");
-    expect(await sent()).toMatchObject([
-      { id: "i1", productId: "p5", qty: 2 },
-      { productId: "p1", qty: 1 },
-    ]);
+    await inField();
+    const items = await sent();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: "i1", productId: "p1", qty: 2, unitCost: 40 });
   });
 
   it.each([
-    ["another product scanned", "scan" as const, BAG, "p1"],
-    ["the same product picked by hand", "pick" as const, COLA, "p5"],
-  ])("PIN: %s keeps one line, qty as it was", async (_name, kind, product, id) => {
+    ["another product", BAG, "p1"],
+    ["A5: the same product", COLA, "p5"],
+  ])("PIN: %s in a line's own field keeps one line, qty as it was", async (_name, product, id) => {
     await edit(CASE);
     mockScanned = product;
-    await inField(kind);
-    expect(await sent()).toMatchObject([{ id: "i1", productId: id, qty: 2 }]);
+    await inField();
+    expect(await sent()).toMatchObject([{ id: "i1", productId: id, qty: 2, lineTotal: 80 }]);
   });
 
   const two = [CASE, { id: "i2", description: "Acme Bag", productId: "p1", qty: 1, unitCost: 3 }];
@@ -307,17 +296,17 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "field hold" })[line]);
   const drop = (line: number) =>
     fireEvent.click(screen.getAllByRole("button", { name: /remove line/i })[line]);
-  const answerLate = async (how: true | object = true, p: { id: string; name: string } = BAG) => {
-    act(() => mockHeld(p.id, p, how));
+  const answerLate = async (from?: object, p: { id: string; name: string } = BAG) => {
+    act(() => mockHeld(p.id, p, from));
     await settle();
   };
 
-  it("a late scan counts on the line it was made in, also after a line above was removed", async () => {
+  it("a late scan lands on the line it was made in, also after a line above was removed", async () => {
     await edit(...two);
     hold(1);
     drop(0);
-    await answerLate();
-    expect(await sent()).toMatchObject([{ id: "i2", qty: 2 }]);
+    await answerLate(undefined, COLA);
+    expect(await sent()).toMatchObject([{ id: "i2", productId: "p5", qty: 1 }]);
   });
 
   it("a late scan for a removed line does nothing", async () => {
@@ -337,43 +326,40 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     qty.focus();
     await answerLate();
     expect(qty).toHaveFocus();
-    expect(await sent()).toMatchObject([{ qty: 2 }, { qty: 2 }]);
+    expect(await sent()).toMatchObject([{ qty: 2 }, { qty: 1 }]);
   });
 
-  it("two late answers in one render both count", async () => {
+  it("two late answers in one render both land", async () => {
     await edit(...two);
     hold(0);
     const first = mockHeld;
     hold(1);
     act(() => {
-      first("p5", COLA, true);
-      mockHeld("p1", BAG, true);
+      first("p1", BAG);
+      mockHeld("p5", COLA);
     });
     await settle();
-    expect(await sent()).toMatchObject([{ qty: 3 }, { qty: 2 }]);
+    expect(await sent()).toMatchObject([
+      { id: "i1", productId: "p1", qty: 2 },
+      { id: "i2", productId: "p5", qty: 1 },
+    ]);
   });
 
-  it("a quantity typed in the same render as a late answer counts", async () => {
+  it("a quantity typed in the same render as a late answer stays", async () => {
     await edit(CASE);
     hold(0);
     act(() => {
       fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "7" } });
-      mockHeld("p5", COLA, true);
+      mockHeld("p5", COLA);
     });
     await settle();
-    expect(await sent()).toMatchObject([{ qty: 8 }]);
-  });
-
-  it("a line of 5 counts up to 6 when its code is scanned there", async () => {
-    await edit({ ...CASE, qty: 5, lineTotal: 200 });
-    await inField("scan");
-    expect(await sent()).toMatchObject([{ qty: 6, lineTotal: 240 }]);
+    expect(await sent()).toMatchObject([{ qty: 7 }]);
   });
 
   /** Enter picked `COLA` by its name at once; the lookup then answers with `BAG`. */
   async function swap(typedCost?: string) {
     fireEvent.click(screen.getByRole("button", { name: /add item/i }));
-    await inField("pick", 1);
+    await inField(1);
     if (typedCost) {
       const cost = screen.getAllByRole("spinbutton").at(-1) as HTMLElement;
       fireEvent.change(cost, { target: { value: typedCost } });
@@ -400,7 +386,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     await edit(freight);
     fireEvent.click(screen.getByRole("button", { name: /add item/i }));
     mockScanned = first;
-    await inField("pick", 1);
+    await inField(1);
     type();
     hold(1);
     await answerLate(first, second);
@@ -425,7 +411,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
 
   it("a swap on a saved line keeps the saved cost and case size, as any re-pick does", async () => {
     await edit(CASE);
-    await inField("pick");
+    await inField();
     hold(0);
     await answerLate(COLA);
     const [line] = await sent();
@@ -478,7 +464,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
 
   it("a saved line with no product keeps its id, quantity and cost when a product is scanned into it", async () => {
     await edit({ ...CASE, productId: null, description: "cola 5pk", qty: 10, lineTotal: 400 });
-    await inField("scan");
+    await inField();
     expect(await sent()).toMatchObject([
       { id: "i1", productId: "p5", qty: 10, unitCost: 40, packSize: 5, lineTotal: 400 },
     ]);
@@ -490,7 +476,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     fireEvent.change(screen.getAllByRole("spinbutton").at(-3) as HTMLElement, {
       target: { value: "12" },
     });
-    await inField("scan", 1);
+    await inField(1);
     expect((await sent())[1]).toMatchObject({ productId: "p5", qty: 12, packSize: 5 });
   });
 
@@ -498,7 +484,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     await edit(freight);
     fireEvent.click(screen.getByRole("button", { name: /add item/i }));
     mockScanned = { ...COLA, scanMatch: { levels: ["UNIT"] } } as never;
-    await inField("scan", 1);
+    await inField(1);
     const line = (await sent())[1];
     expect(line).toMatchObject({ productId: "p5", qty: 1, unitCost: 8.25 });
     expect(line.packSize).toBeUndefined();
@@ -545,7 +531,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
   describe("another product scanned into a line that scans counted up", () => {
     const into = async (p: typeof mockScanned, times = 1) => {
       mockScanned = p;
-      for (let n = 0; n < times; n++) await inField("scan");
+      for (let n = 0; n < times; n++) await inField();
     };
 
     it("saved 2 at 80.00, A 4 times, then B: 2 and 80.00, same id", async () => {
@@ -566,7 +552,7 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     it("PIN: A 4 times, 7 typed, then B: 7", async () => {
       await edit(CASE);
       await into(COLA, 4);
-      fireEvent.change(screen.getByDisplayValue("6"), { target: { value: "7" } });
+      fireEvent.change(screen.getByDisplayValue("2"), { target: { value: "7" } });
       await into(BAG);
       expect(await sent()).toMatchObject([{ id: "i1", productId: "p1", qty: 7 }]);
     });
@@ -621,6 +607,34 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
         allowDuplicate: true,
         items: [{ id: "i1", qty: 3, lineTotal: 120 }],
       });
+    });
+
+    it.each([
+      ["leaving the page sends every edit, once", false, 1],
+      ["PIN: Cancel, then leaving the page, sends nothing", true, 0],
+    ])("%s", async (_name, cancel, count) => {
+      await edit(CASE);
+      fireEvent.change(screen.getByDisplayValue("2"), { target: { value: "9" } });
+      press();
+      click(/save changes/i);
+      if (cancel) click(/^cancel$/i);
+      cleanup();
+      await answerNow();
+      expect(mockPatch).toHaveBeenCalledTimes(count);
+      if (count) expect(mockPatch.mock.calls[0][1].items).toMatchObject([{ id: "i1", qty: 9 }]);
+    });
+
+    it("a product with no cost is left off that save and named", async () => {
+      await edit(CASE);
+      const product = { id: "p7", name: "Acme New", unit: "piece" };
+      barcode = () => new Promise((r) => (release = () => r({ data: product })));
+      press("NEW-7");
+      click(/save changes/i);
+      await answerNow();
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+      expect(mockPatch.mock.calls[0][1].items).toHaveLength(1);
+      expect(mockPatch.mock.calls[0][1].items[0]).toMatchObject({ id: "i1", qty: 2 });
+      expect(screen.getAllByText("Not on this bill, no cost: Acme New")[0]).toBeInTheDocument();
     });
   });
 });

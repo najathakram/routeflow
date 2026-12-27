@@ -34,7 +34,6 @@ import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclo
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
 import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
-import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import {
@@ -60,14 +59,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import {
-  countLeaves,
-  idleField,
-  nextLineKey,
-  placeScan,
-  scannedUnit,
-  useSaveAfterScans,
-} from "./_components/bill-scan";
+import { nextLineKey, placeScan, useSaveAfterScans } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
@@ -195,7 +187,6 @@ function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): LineItemRow
     ...row,
     ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
     ...tappedPackLeaves(row, updates, undefined),
-    ...countLeaves(updates),
     ...updates,
   };
 }
@@ -279,32 +270,16 @@ function CreateBillModal({
   const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
   // Matched against the rows of the same update, so two lookups answering together never both add.
-  // `into`: the line whose own field was scanned in, as it stood then.
-  const addScanned = (product: ProductOption, into?: LineItemRow) => {
+  const addScanned = (product: ProductOption) => {
     setLineItems((prev) => {
-      const at = into ? prev.findIndex((r) => r.key === into.key) : -1;
-      // Its line was removed while the lookup ran: nothing happens.
-      if (into && at < 0) return prev;
-      const target = prev[at];
-      // An empty line takes the product, another product replaces the one there (as on New invoice):
-      // a pick, so a typed quantity, cost or case size stays. Not when an earlier scan took the line
-      // meanwhile: this one is a line of its own.
-      if (target && target.productId !== product.id && target.productId === into?.productId) {
-        const pick = pickLineUpdate(product, target);
-        const filled = { ...pick, ...("unitCost" in pick ? scannedUnit(product) : {}) };
-        const description = displayProductName(product);
-        const line = patchLine(target, { ...filled, description, ...target.beforeScans });
-        return prev.map((r) => (r === target ? line : r));
-      }
       const { existing, fresh } = scanTarget(product, prev);
-      const own = target && scanTarget(product, [target]).existing === 0;
       const line = {
         key: nextLineKey(),
         productId: product.id,
         description: displayProductName(product),
         ...fresh,
       };
-      const placed = placeScan<LineItemRow>(prev, own ? at : existing, line, (row, qty) => ({
+      const placed = placeScan<LineItemRow>(prev, existing, line, (row, qty) => ({
         ...row,
         qty,
       }));
@@ -404,7 +379,9 @@ function CreateBillModal({
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
-    setLineItems((prev) => prev.map((row, idx) => (idx === i ? patchLine(row, updates) : row)));
+    // By key: a lookup can answer after a line above was removed.
+    const key = lineItems[i]?.key;
+    setLineItems((prev) => prev.map((row) => (row.key === key ? patchLine(row, updates) : row)));
   }
   function addLineItem() {
     setLineItems((prev) => [...prev, emptyLineItem()]);
@@ -421,19 +398,19 @@ function CreateBillModal({
     ),
   );
 
-  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const validate = (rows = lineItems) => billProblems(supplierId, billDate, dueDate, rows);
   const errors = stillWrong(flagged, validate());
 
-  function createAnyway() {
+  function createAnyway(rows: LineItemRow[]) {
     // The blur pre-check can show the banner before the form is complete.
-    const errs = validate();
-    setErrors(errs);
-    if (Object.keys(errs).length === 0) postBill(true);
+    const ok = Object.keys(validate(rows)).length === 0;
+    setErrors(ok ? {} : validate());
+    if (ok) postBill(true, rows);
     else showWhy();
   }
 
-  function postBill(allowDuplicate: boolean) {
-    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
+  function postBill(allowDuplicate: boolean, rows: LineItemRow[]) {
+    const items: CreateVendorBillItem[] = rows.map(billItemFromRow);
     createBill.mutate(
       {
         supplierId,
@@ -526,22 +503,23 @@ function CreateBillModal({
     );
   }
 
-  const saving = useSaveAfterScans(isOpen, (anyway) => (anyway ? createAnyway() : create()));
+  const saving = useSaveAfterScans(isOpen, lineItems, (anyway, rows) =>
+    anyway ? createAnyway(rows) : create(rows),
+  );
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     saving.press();
   }
 
-  function create() {
-    const errs = validate();
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs);
+  function create(rows: LineItemRow[]) {
+    if (Object.keys(validate(rows)).length > 0) {
+      setErrors(validate());
       showWhy();
       return;
     }
     setErrors({});
     setDuplicate(null);
-    postBill(false);
+    postBill(false, rows);
   }
 
   return (
@@ -770,6 +748,7 @@ function CreateBillModal({
                 inputRef={scanInputRef}
                 onProduct={addScanned}
                 onLookup={saving.onLookup}
+                running={saving.running}
               />
             </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
@@ -790,15 +769,8 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onScan={(product, field) => {
-                        scheduleScannerRefocus(scanInputRef, 50, {
-                          yieldFrom: [idleField(field.current)],
-                          preventScroll: true,
-                        });
-                        if (!product) return false;
-                        addScanned(product, row);
-                        return true;
-                      }}
+                      onLookup={saving.onLookup}
+                      onScanned={() => scanInputRef.current?.focus({ preventScroll: true })}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

@@ -8,6 +8,7 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
 }));
 
+const COLA_LINE = { id: "i1", description: "Acme Cola", qty: 1, unitCost: 40, productId: "p1" };
 const bill = {
   id: "bill-1",
   billNumber: "BILL-000001",
@@ -18,7 +19,7 @@ const bill = {
   dueDate: "2026-12-31",
   totalOwed: 40,
   totalPaid: 0,
-  items: [{ id: "i1", description: "Acme Cola", qty: 1, unitCost: 40, productId: "p1" }],
+  items: [COLA_LINE],
   payments: [],
   createdAt: "2026-12-01T10:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
@@ -34,6 +35,7 @@ const SCANNED = {
 };
 
 const MINTS = { ...SCANNED, id: "p-mints", name: "Acme Mints 100s", unitsPerBox: 6 };
+const LIME = { ...SCANNED, id: "p-lime", name: "Acme Lime 555001", sku: "555001" };
 const TAPE = { ...SCANNED, id: "p-tape", name: "Acme Tape", sku: "100" };
 
 const mockPatch = jest.fn();
@@ -47,6 +49,7 @@ const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
   if (url === "/products/barcode/012345678905") return later(SCANNED);
   if (url === "/products/barcode/100") return later(TAPE);
+  if (url === "/products/barcode/555001") return later(LIME);
   if (url.startsWith("/products/barcode/")) return notFound();
   if (url === "/products" && opts?.params?.scanCode) return later({ data: [] });
   if (url === "/products") return later({ data: listRows });
@@ -343,15 +346,15 @@ describe("the pieces tap and an exact-code swap", () => {
   });
 });
 
-/** W-3266: scans on top of each other in the added line's own field, while the lookups still run. */
-describe("scans faster than the lookup, in a line's own field", () => {
+/** W-3266: scans on top of each other, the first in the added line's own field, while the lookups still run. */
+describe("scans faster than the lookup, from a line's own field", () => {
   const box = () => screen.getByPlaceholderText(/Scan barcode/);
   const scans = async (...codes: string[]) => {
     delay = 300;
     const input = await newLine();
     input.focus();
     for (const code of codes) {
-      enter(input, code);
+      enter(document.activeElement as HTMLInputElement, code);
       await wait(60);
     }
     for (let n = 0; n < 45; n++) await wait(20); // short waits: each answer is rendered, as in a browser
@@ -365,10 +368,13 @@ describe("scans faster than the lookup, in a line's own field", () => {
     expect(items[1]).toMatchObject({ productId: "p-scan", qty: 3, packSize: 24, unitCost: 12 });
   });
 
-  it("two codes: the first takes the line, the second is named, never lost without a word", async () => {
+  it("two codes: a line for each", async () => {
     await scans("012345678905", "100");
-    expect(screen.getByRole("alert")).toHaveTextContent('No product was picked for "100".');
-    expect((await save())[1]).toMatchObject({ productId: "p-scan", qty: 1 });
+    expect(await save()).toMatchObject([
+      { productId: "p1" },
+      { productId: "p-scan", qty: 1 },
+      { productId: "p-tape", qty: 1 },
+    ]);
   });
 
   it("an answer that comes while the next code is being typed leaves that text and the cursor", async () => {
@@ -376,11 +382,12 @@ describe("scans faster than the lookup, in a line's own field", () => {
     const input = await newLine();
     input.focus();
     enter(input, "012345678905");
-    fireEvent.change(input, { target: { value: "01234" } });
+    expect(box()).toHaveFocus();
+    fireEvent.change(box(), { target: { value: "01234" } });
     await wait(400);
-    expect(input).toHaveFocus();
-    expect(input.value).toBe("01234");
-    enter(input, "012345678905");
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue("01234");
+    enter(box() as HTMLInputElement, "012345678905");
     await wait(400);
     expect((await save())[1]).toMatchObject({ productId: "p-scan", qty: 2 });
   });
@@ -393,5 +400,142 @@ describe("scans faster than the lookup, in a line's own field", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     await wait(400);
     expect(await save()).toHaveLength(1);
+  });
+});
+
+/** W-3266: a line's own field picks as before the scan box; a scan there hands the cursor to the box. */
+describe("a code in a line's own field", () => {
+  const box = () => screen.getByPlaceholderText(/Scan barcode/);
+  /** The code typed by hand: its list is on screen before Enter. */
+  async function typeSettled(input: HTMLInputElement, code: string) {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: code } });
+    for (let n = 0; n < 5; n++) await wait(100);
+  }
+  /** Lookups by code never answer; the list still does. */
+  function hang() {
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url, opts) =>
+      url.startsWith("/products/barcode/") ? new Promise<never>(() => {}) : base(url, opts),
+    );
+    restore = () => mockGet.mockImplementation(base);
+  }
+  let restore = () => {};
+  afterEach(() => {
+    restore();
+    restore = () => {};
+    bill.items = [COLA_LINE];
+  });
+
+  it.each([
+    ["a saved line", 0],
+    ["an added line", 1],
+  ])("%s: a SKU + Enter on its list, Save while the code lookup hangs", async (_name, line) => {
+    listRows = [TAPE];
+    hang();
+    const added = line ? await newLine() : (await editing(), undefined);
+    const input = added ?? (screen.getByDisplayValue("Acme Cola") as HTMLInputElement);
+    await typeSettled(input, "100");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect((await save())[line]).toMatchObject({ productId: "p-tape" });
+  });
+
+  it("a product with its code in its name 4 times, then another: quantity and total as saved", async () => {
+    bill.items = [
+      {
+        ...COLA_LINE,
+        productId: "p-lime",
+        description: LIME.name,
+        qty: 2,
+        packSize: 24,
+        lineTotal: 80,
+      } as never,
+    ];
+    listRows = [LIME];
+    await editing();
+    const input = screen.getByDisplayValue(LIME.name) as HTMLInputElement;
+    for (let n = 0; n < 4; n++) {
+      act(() => input.blur());
+      await typeSettled(input, "555001");
+      fireEvent.keyDown(input, { key: "Enter" });
+      await wait(20);
+    }
+    act(() => input.focus());
+    enter(input, "012345678905");
+    await wait(100);
+    const items = await save();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ productId: "p-scan", qty: 2, lineTotal: 80 });
+  }, 15_000);
+
+  it("Enter twice on one code counts it once", async () => {
+    delay = 200;
+    const input = await newLine();
+    act(() => input.focus());
+    enter(input, "012345678905");
+    await wait(100);
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    await wait(600);
+    const items = await save();
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 1 });
+  });
+
+  it("click the field, scan 4 times, each looked up for a second: 4, the cursor in the box", async () => {
+    delay = 1000;
+    const input = await newLine();
+    act(() => input.focus());
+    for (let n = 0; n < 4; n++) {
+      enter(document.activeElement as HTMLInputElement, "012345678905");
+      await wait(300);
+    }
+    await wait(1200);
+    const inBox = document.activeElement === box();
+    const items = await save();
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ productId: "p-scan", qty: 4, packSize: 24, unitCost: 12 });
+    expect(inBox).toBe(true);
+  }, 15_000);
+
+  it.each([
+    ["a saved line", 0],
+    ["an added line", 1],
+  ])("%s: Save while a scan is looked up sends that scan", async (_name, line) => {
+    delay = 200;
+    const added = line ? await newLine() : (await editing(), undefined);
+    const input = added ?? (screen.getByDisplayValue("Acme Cola") as HTMLInputElement);
+    act(() => input.focus());
+    enter(input, "012345678905");
+    expect((await save())[line]).toMatchObject({ productId: "p-scan" });
+  });
+
+  it("a scan whose lookup never answers does not hold Save for good", async () => {
+    await editing();
+    hang();
+    const input = screen.getByDisplayValue("Acme Cola") as HTMLInputElement;
+    act(() => input.focus());
+    jest.useFakeTimers();
+    try {
+      enter(input, "012345678905");
+      fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+      await act(() => jest.advanceTimersByTimeAsync(12_000));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockPatch.mock.calls[0][1].items).toMatchObject([{ productId: "p1", qty: 1 }]);
+  });
+
+  it("a faster scan in the box leaves the line whose own scan is still looked up", async () => {
+    const input = await newLine();
+    act(() => input.focus());
+    delay = 300;
+    enter(input, "012345678905");
+    delay = 0;
+    enter(box() as HTMLInputElement, "100");
+    await wait(500);
+    const items = await save();
+    expect(items).toHaveLength(3);
+    expect(items).toMatchObject([{}, { productId: "p-scan" }, { productId: "p-tape" }]);
   });
 });

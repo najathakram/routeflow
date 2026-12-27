@@ -461,12 +461,6 @@ describe("ScanInvoiceModal another product picked by hand (W-3266)", () => {
     expect(screen.getByDisplayValue("24")).toBeTruthy();
     expect(screen.getByText(/per case of 24/)).toBeTruthy();
   });
-
-  it("a product found by its own code (`true`) is a pick, not a swap", () => {
-    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
-    pick("p2", 12, true);
-    expect(screen.getByText(/per case of 24/)).toBeTruthy();
-  });
 });
 
 describe("ScanInvoiceModal with the real product field (W-3266)", () => {

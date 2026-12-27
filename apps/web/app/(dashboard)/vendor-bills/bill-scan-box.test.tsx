@@ -1,5 +1,13 @@
 import * as React from "react";
-import { act, screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import {
+  act,
+  cleanup,
+  screen,
+  within,
+  fireEvent,
+  waitFor,
+  renderWithProviders,
+} from "@/test-utils/render";
 import ExpensesPage from "./page";
 
 /** W-3266: one scan box above the lines on New supplier bill. "PIN" tests pass before the change. */
@@ -15,14 +23,20 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => mockGet(...a), post: jest.fn() },
 }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
-// The line's own Product field: a scanner typing into it (or its camera) reports the code here.
-jest.mock("@/components/BarcodeScannerButton", () => ({
-  BarcodeScannerButton: ({ onScan }: { onScan: (code: string, source: "field") => void }) => (
-    <button type="button" onClick={() => onScan("CASE-1", "field")}>
-      scan into product field
-    </button>
-  ),
-}));
+// The line's own Product field: the real scanner button, and a shortcut that reports a code as its camera does.
+jest.mock("@/components/BarcodeScannerButton", () => {
+  const real = jest.requireActual("@/components/BarcodeScannerButton");
+  return {
+    BarcodeScannerButton: (p: { onScan: (code: string, source: "field") => void }) => (
+      <>
+        <real.BarcodeScannerButton {...p} />
+        <button type="button" onClick={() => p.onScan("CASE-1", "field")}>
+          scan into product field
+        </button>
+      </>
+    ),
+  };
+});
 
 const COLA = { id: "p5", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 };
 const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
@@ -30,6 +44,8 @@ jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
   useProducts: () => ({ data: { data: [COLA, BAG] } }),
 }));
+
+const NO_COST = { id: "p7", name: "Acme New", unit: "piece" };
 
 const mockCreateBill = jest.fn();
 jest.mock("@/lib/api/vendor-bills", () => ({
@@ -219,7 +235,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
     ]);
   });
 
-  it("A5: the same product scanned in its line's own field adds 1, cursor to the scan box", async () => {
+  it("A5: the same product scanned in its line's own field changes nothing, cursor to the scan box", async () => {
     const d = await openDialog();
     await pick(d, "Acme Bag");
     fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
@@ -229,18 +245,15 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(box(d)).toHaveFocus();
     expect(sent(d)).toMatchObject([
       { productId: "p1", qty: 1 },
-      { productId: "p5", qty: 2 },
+      { productId: "p5", qty: 1 },
     ]);
   });
 
-  it("A3+A5: a piece code in a case line's own field adds a piece line", async () => {
+  it("A3+A5: its own piece code in a case line's field changes nothing", async () => {
     const d = await openDialog();
     await scan(d);
     await scanIntoField(d, { ...COLA, scanMatch: { levels: ["UNIT"] } });
-    expect(sent(d)).toMatchObject([
-      { qty: 1, packSize: 5 },
-      { qty: 1, unitCost: 8.25 },
-    ]);
+    expect(sent(d)).toMatchObject([{ qty: 1, packSize: 5, unitCost: 41.25 }]);
   });
 
   it("PIN: another product in a filled line's own field replaces it, as on New invoice", async () => {
@@ -271,28 +284,31 @@ describe("W-3266 New supplier bill: the scan box", () => {
     return { d, held, fromField };
   }
 
-  it("late answer: an earlier line removed meanwhile, it still counts on its own line", async () => {
+  it("late answer: an earlier line removed meanwhile, it still lands on its own line", async () => {
     const { d, held, fromField } = await twoLinesHeld();
     await fromField(1);
     fireEvent.click(d.querySelector("[data-bill-line] button.h-9") as HTMLElement);
-    await act(async () => held[0](COLA));
+    await act(async () => held[0](BAG));
     await settle();
-    expect(sent(d)).toMatchObject([{ productId: "p5", qty: 2 }]);
+    expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
   });
 
-  it("late answers: two in one render both count", async () => {
+  it("late answers: two in one render both land", async () => {
     const { d, held, fromField } = await twoLinesHeld();
     await fromField(0);
     await fromField(1);
     await act(async () => {
-      held[0](BAG);
-      held[1](COLA);
+      held[0](COLA);
+      held[1](BAG);
     });
     await settle();
-    expect(sent(d)).toMatchObject([{ qty: 2 }, { qty: 2 }]);
+    expect(sent(d)).toMatchObject([
+      { productId: "p5", qty: 1 },
+      { productId: "p1", qty: 1 },
+    ]);
   });
 
-  it("late answer: a quantity typed in the same render counts", async () => {
+  it("late answer: a quantity typed in the same render stays", async () => {
     const { d, held, fromField } = await twoLinesHeld();
     await fromField(1);
     await act(async () => {
@@ -300,7 +316,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
       held[0](COLA);
     });
     await settle();
-    expect(sent(d)).toMatchObject([{ qty: 1 }, { qty: 8 }]);
+    expect(sent(d)).toMatchObject([{ qty: 1 }, { qty: 7 }]);
   });
 
   it("PIN: counting up keeps a typed cost and case size, and the cursor stays in the box", async () => {
@@ -408,7 +424,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
     expect(qty).toHaveFocus();
   });
 
-  it("two products scanned into one empty line before the first answer: two lines", async () => {
+  it("two products scanned into one line's own field: the last one has it, as before the scan box", async () => {
     const d = await openDialog();
     const held: Array<(p: object) => void> = [];
     mockGet.mockImplementation(() => new Promise((r) => held.push((p) => r({ data: p }))));
@@ -419,21 +435,20 @@ describe("W-3266 New supplier bill: the scan box", () => {
     await act(async () => held[0](COLA));
     await act(async () => held[1](BAG));
     await settle();
-    expect(sent(d)).toMatchObject([
-      { productId: "p5", qty: 1 },
-      { productId: "p1", qty: 1 },
-    ]);
+    expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
   });
 
-  it("an answer that comes while the next code is typed into the field leaves the cursor", async () => {
+  it("a scan in the field hands the cursor to the box before its answer, and a code typed there stays", async () => {
     const d = await openDialog();
     const lookups = hold();
     field(d).focus();
     fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
-    fireEvent.change(field(d), { target: { value: "0123" } });
+    expect(box(d)).toHaveFocus();
+    fireEvent.change(box(d), { target: { value: "0123" } });
     await lookups.release();
     await settle();
-    expect(field(d)).toHaveFocus();
+    expect(box(d)).toHaveFocus();
+    expect(box(d)).toHaveValue("0123");
   });
 
   describe("another product scanned into a line that scans counted up", () => {
@@ -461,11 +476,11 @@ describe("W-3266 New supplier bill: the scan box", () => {
       expect(sent(d)).toMatchObject([{ productId: "p1", qty: 12 }]);
     });
 
-    it("4 scans of A in the box, then B in the line's field: 1 of B", async () => {
+    it("4 scans of A in the box, then B in the line's field: 4 of B, as before the scan box", async () => {
       const d = await openDialog();
       await inBox(d, 4);
       await intoField(d, BAG);
-      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
+      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 4 }]);
     });
 
     it("PIN: 4 scans of A, 7 typed, then B: 7 of B", async () => {
@@ -551,6 +566,245 @@ describe("W-3266 New supplier bill: the scan box", () => {
       }
       expect(bills()).toMatchObject([{ items: [{ productId: "p5", qty: 1 }] }]);
       expect(within(d).getByText("Not added: LOST-9")).toBeInTheDocument();
+    });
+  });
+
+  describe("codes looked up as the API does, at its own pace", () => {
+    const CODES: Record<string, object> = { "AC-100": COLA, "AC-200": BAG, "AC-300": NO_COST };
+    const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const wait = (ms: number) => act(async () => void (await later(ms)));
+    const answerIn = (ms: number) =>
+      mockGet.mockImplementation(async (url: string) => {
+        await later(ms);
+        const product = CODES[url.split("/").pop()!];
+        if (url.startsWith("/products/barcode/") && !product) throw { response: { status: 404 } };
+        return { data: product ?? { data: [] } };
+      });
+    /** A scanner: its keys go to whatever has the cursor. */
+    function wedge(code: string) {
+      const at = document.activeElement as HTMLInputElement;
+      for (const key of code) {
+        fireEvent.keyDown(at, { key });
+        fireEvent.change(at, { target: { value: at.value + key } });
+      }
+      fireEvent.keyDown(at, { key: "Enter" });
+    }
+    const type = (d: HTMLElement, label: RegExp, value: string) =>
+      fireEvent.change(within(d).getByLabelText(label), { target: { value } });
+    const create = (d: HTMLElement) =>
+      fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
+    const inBox = async (d: HTMLElement, code: string) => {
+      press(d, code);
+      await settle();
+    };
+    const bills = () => mockCreateBill.mock.calls.map(([bill]) => bill.items);
+    beforeEach(() => answerIn(0));
+
+    it.each([
+      ["quantity 12", /^Qty/, "12", 12],
+      ["a cleared quantity", /^Qty/, "", 1],
+      ["a cost", /Cost/, "7", 1],
+      ["a case size", /^Pcs\/case/, "10", 1],
+    ])("%s typed on the empty first line, then a scan: it fills that line", async (...row) => {
+      const [, label, value, qty] = row;
+      const d = await openDialog();
+      type(d, label, value);
+      await inBox(d, "AC-100");
+      create(d);
+      expect(bills()).toMatchObject([[{ productId: "p5", qty, unitCost: 41.25, packSize: 5 }]]);
+    });
+
+    it.each([
+      ["0", 3],
+      ["", 2],
+    ])("quantity '%s', counted up in the box, then B in its field: %i of B", async (typed, qty) => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      type(d, /^Qty/, typed);
+      for (let n = typed ? 3 : 1; n > 0; n--) await inBox(d, "AC-100");
+      await scanIntoField(d, BAG);
+      create(d);
+      expect(bills()).toMatchObject([[{ productId: "p1", qty }]]);
+    });
+
+    it.each([
+      ["A 4 times", ["AC-100", "AC-100", "AC-100", "AC-100"], [{ productId: "p5", qty: 4 }]],
+      [
+        "A, A, B, B",
+        ["AC-100", "AC-100", "AC-200", "AC-200"],
+        [
+          { productId: "p5", qty: 2 },
+          { productId: "p1", qty: 2 },
+        ],
+      ],
+    ])(
+      "click the line's field, scan %s, each looked up for a second",
+      async (_name, codes, items) => {
+        const d = await openDialog();
+        answerIn(1000);
+        act(() => field(d).focus());
+        for (const code of codes) {
+          wedge(code);
+          await wait(300);
+        }
+        await wait(1200);
+        create(d);
+        expect(bills()).toMatchObject([items]);
+        expect(box(d)).toHaveFocus();
+      },
+      15_000,
+    );
+
+    it.each([
+      ["another product", "AC-200", "p1"],
+      ["the same product", "AC-100", "p5"],
+    ])(
+      "PIN: a slow code in the empty line's field, then %s faster in the box: both are there",
+      async (_name, code, second) => {
+        const d = await openDialog();
+        answerIn(300);
+        act(() => field(d).focus());
+        wedge("AC-100");
+        await wait(50); // its lookup is on its way
+        answerIn(0);
+        await inBox(d, code);
+        await wait(500);
+        create(d);
+        expect(bills()).toMatchObject([
+          [
+            { productId: "p5", qty: 1 },
+            { productId: second, qty: 1 },
+          ],
+        ]);
+      },
+    );
+
+    it("PIN: a product picked by hand while the field looks its code up is one", async () => {
+      const d = await openDialog();
+      answerIn(300);
+      act(() => field(d).focus());
+      wedge("AC-100");
+      await pick(d, "Acme Cola");
+      await wait(500);
+      create(d);
+      expect(bills()).toMatchObject([[{ productId: "p5", qty: 1 }]]);
+    });
+
+    it("Create while a code from the line's own field is looked up sends that scan", async () => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      answerIn(200);
+      act(() => field(d).focus());
+      wedge("AC-200");
+      create(d);
+      await wait(300);
+      await settle();
+      expect(bills()).toMatchObject([[{ productId: "p1", qty: 1, unitCost: 2.5 }]]);
+    });
+
+    it("a cost typed while the line's own field looks up a code stays", async () => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      answerIn(200);
+      act(() => field(d).focus());
+      wedge("AC-200");
+      type(d, /Cost/, "7");
+      create(d);
+      await wait(300);
+      await settle();
+      expect(bills()).toMatchObject([[{ productId: "p1", qty: 1, unitCost: 7 }]]);
+    });
+
+    it("the box says how many codes it looks up", async () => {
+      const d = await openDialog();
+      answerIn(200);
+      press(d, "AC-100");
+      const sign = within(d).getByText("Looking up 1 code…");
+      expect(sign.closest('[aria-live="polite"]')).not.toBeNull();
+      press(d, "AC-100");
+      expect(sign).toHaveTextContent("Looking up 2 codes…");
+      await wait(300);
+      expect(within(d).queryByText(/Looking up/)).toBeNull();
+    });
+
+    it("Clear is as high as a finger", async () => {
+      const d = await openDialog();
+      await inBox(d, "AC-999");
+      expect(within(d).getByRole("button", { name: "Clear codes not added" })).toHaveClass(
+        "min-h-11",
+      );
+    });
+
+    describe("Create waits for a scan", () => {
+      async function waiting(code: string, first = true) {
+        const d = await openDialog();
+        if (first) await inBox(d, "AC-100");
+        answerIn(200);
+        press(d, code);
+        create(d);
+        expect(bills()).toHaveLength(0);
+        return d;
+      }
+
+      it.each([
+        ["leaving the page sends the bill as it stands, once", false, 1],
+        ["PIN: Cancel, then leaving the page, sends nothing", true, 0],
+      ])("%s", async (_name, cancel, count) => {
+        const d = await waiting("AC-100");
+        if (cancel) fireEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+        cleanup();
+        await wait(300);
+        expect(bills()).toHaveLength(count);
+        if (count) expect(bills()).toMatchObject([[{ productId: "p5", qty: 1 }]]);
+      });
+
+      it("a product with no cost is left off that bill and named", async () => {
+        const d = await waiting("AC-300");
+        await wait(300);
+        await settle();
+        expect(bills()).toHaveLength(1);
+        expect(bills()[0]).toHaveLength(1);
+        expect(bills()[0][0]).toMatchObject({ productId: "p5", qty: 1 });
+        expect(screen.getAllByText("Not on this bill, no cost: Acme New")[0]).toBeInTheDocument();
+        expect(within(d).queryByText("Cost is required.")).toBeNull();
+      });
+
+      it("the same when Create is pressed again after that product landed", async () => {
+        const d = await openDialog();
+        await inBox(d, "AC-100");
+        answerIn(100);
+        press(d, "AC-300");
+        answerIn(400);
+        press(d, "AC-100");
+        fireEvent.submit(d.querySelector("form") as HTMLFormElement);
+        await wait(200);
+        fireEvent.submit(d.querySelector("form") as HTMLFormElement);
+        await wait(400);
+        await settle();
+        expect(bills()).toHaveLength(1);
+        expect(bills()[0]).toHaveLength(1);
+        expect(bills()[0][0]).toMatchObject({ productId: "p5", qty: 2 });
+      });
+
+      it("a line that held another product goes as it stood when a no-cost one lands in it", async () => {
+        const d = await openDialog();
+        await inBox(d, "AC-100");
+        answerIn(200);
+        act(() => field(d).focus());
+        wedge("AC-300");
+        create(d);
+        await wait(300);
+        await settle();
+        expect(bills()).toMatchObject([[{ productId: "p5", qty: 1, unitCost: 41.25 }]]);
+      });
+
+      it("PIN: alone on the bill it is refused, as without the wait", async () => {
+        const d = await waiting("AC-300", false);
+        await wait(300);
+        await settle();
+        expect(bills()).toHaveLength(0);
+        expect(within(d).getByText("Cost is required.")).toBeInTheDocument();
+      });
     });
   });
 });

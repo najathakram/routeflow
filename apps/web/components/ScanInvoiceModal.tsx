@@ -2346,12 +2346,7 @@ export function ScanInvoiceModal({
                                                   undefined
                                                 }
                                                 onChange={(id, product, from) =>
-                                                  handleProductSelect(
-                                                    i,
-                                                    id,
-                                                    product,
-                                                    typeof from === "object",
-                                                  )
+                                                  handleProductSelect(i, id, product, !!from)
                                                 }
                                                 placeholder="Search products…"
                                                 className="flex-1"

@@ -13,11 +13,14 @@ export function BillScanBox({
   inputRef: scanInputRef,
   onProduct,
   onLookup,
+  running,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   onProduct: (product: ProductOption) => void;
   /** Each scan, until its answer is on the bill: Save waits for it. */
   onLookup: (scan: Promise<void>) => void;
+  /** Codes still being looked up. */
+  running: number;
 }) {
   const { toast } = useToast();
   const [text, setText] = React.useState("");
@@ -75,6 +78,9 @@ export function BillScanBox({
           className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
         />
       </label>
+      <p aria-live="polite" className={running ? "text-xs text-navy/70" : "sr-only"}>
+        {running ? `Looking up ${running} ${running === 1 ? "code" : "codes"}…` : ""}
+      </p>
       {missed.length > 0 && (
         <div className="flex items-center gap-2 text-xs text-danger">
           <p className="min-w-0 break-words">Not added: {missed.join(", ")}</p>
@@ -85,7 +91,7 @@ export function BillScanBox({
               setMissed([]);
               scanInputRef.current?.focus();
             }}
-            className="min-h-9 shrink-0 px-2 font-medium underline"
+            className="min-h-11 shrink-0 px-2 font-medium underline"
           >
             Clear
           </button>

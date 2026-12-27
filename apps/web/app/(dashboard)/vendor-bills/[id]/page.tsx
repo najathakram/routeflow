@@ -67,15 +67,11 @@ import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { displayProductName } from "@/lib/product-display";
-import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import {
-  countLeaves,
-  idleField,
   nextLineKey,
   packText,
   placeScan,
   rowsForScan,
-  scannedUnit,
   useSaveAfterScans,
 } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
@@ -679,6 +675,8 @@ interface EditLineItemRow extends CaseRow {
   packTapped?: boolean;
   /** Screen-only: which row this is, whatever its position (a lookup can answer after rows moved). */
   key?: string;
+  /** Its own field is looking up a code. */
+  scanning?: boolean;
   /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
   filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
@@ -716,10 +714,10 @@ function EditLineItems({
   supplierName,
   costRequired,
   orderId,
-  onLookup,
+  scans,
 }: {
   items: EditLineItemRow[];
-  onLookup: React.ComponentProps<typeof BillScanBox>["onLookup"];
+  scans: Pick<React.ComponentProps<typeof BillScanBox>, "onLookup" | "running">;
   onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
@@ -737,7 +735,6 @@ function EditLineItems({
   const patched = (row: EditLineItemRow, patch: Partial<EditLineItemRow>) => ({
     ...row,
     ...tappedPackLeaves(row, patch, ""),
-    ...countLeaves(patch),
     ...patch,
   });
   // By the row's key and from the current rows: a picker's lookup can answer after rows moved.
@@ -757,26 +754,10 @@ function EditLineItems({
   const scannedAt = useScrollToScanned(items, "vb-edit-pack");
 
   // Matched against the rows of the same update, so two lookups answering together both count.
-  const addScanned = (product: ProductOption, intoKey?: string) => {
+  const addScanned = (product: ProductOption) => {
     onChange((prev) => {
-      const at = prev.findIndex((r) => r.key === intoKey);
-      // Its line was removed while the lookup ran: nothing happens.
-      if (intoKey !== undefined && at < 0) return prev;
-      const target = prev[at];
-      // An empty line takes the product, another product replaces the one there (as on New invoice; never in a
-      // locked line): a pick, so a typed quantity and all that was saved stay.
-      if (target && !target.locked && target.productId !== product.id) {
-        const pick = linePrefillFor(product, target);
-        const unit = scannedUnit(product);
-        const filled = "unitCost" in pick ? { ...unit, packSize: packText(unit) } : {};
-        const description = displayProductName(product);
-        const line = { ...pick, ...filled, description, ...target.beforeScans };
-        return prev.map((r) => (r === target ? patched(r, line) : r));
-      }
       // An order's or lot's `unitLabel` line is skipped by scanTarget.
-      const seen = rowsForScan(prev);
-      const { existing, fresh } = scanTarget(product, seen);
-      const own = target && scanTarget(product, [seen[at]]).existing === 0;
+      const { existing, fresh } = scanTarget(product, rowsForScan(prev));
       const line: EditLineItemRow = {
         key: nextLineKey(),
         productId: product.id,
@@ -794,7 +775,7 @@ function EditLineItems({
           ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
           : {}),
       });
-      const placed = placeScan(prev, own ? at : existing, line, countUp);
+      const placed = placeScan(prev, existing, line, countUp);
       scannedAt.current = placed.at;
       return placed.rows;
     });
@@ -805,7 +786,7 @@ function EditLineItems({
 
   return (
     <div className="space-y-2">
-      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} onLookup={onLookup} />
+      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} {...scans} />
       {items.map((row, i) => (
         <div
           key={row.key}
@@ -815,28 +796,22 @@ function EditLineItems({
           <div>
             <SearchableProductPicker
               async
-              keyedRows
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
+              onCode={(scan) => {
+                scanInputRef.current?.focus({ preventScroll: true });
+                scans.onLookup(scan);
+                update(i, { scanning: true });
+                void scan.then(() => update(i, { scanning: false }));
+              }}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                if (from) {
-                  const own = document.querySelector<HTMLInputElement>(
-                    `[data-bill-line="${row.key}"] input`,
-                  );
-                  if (!own) return; // the line was removed
-                  // A scan goes back to the scan box, unless the person is typing somewhere.
-                  scheduleScannerRefocus(scanInputRef, 50, {
-                    yieldFrom: [idleField(own)],
-                    preventScroll: true,
-                  });
-                  if (from === true) return addScanned(product as ProductOption, row.key);
-                  // A swap never counts, and only replaces the row that Enter picked.
+                // A swap only replaces the row that Enter picked.
+                if (from)
                   return update(i, (r) =>
                     r.productId === from.id ? swapPrefill(product, from, r) : {},
                   );
-                }
                 update(i, (r) => ({ ...linePrefillFor(product, r), filled: !r.touched }));
               }}
             />
@@ -1041,8 +1016,6 @@ export default function VendorBillDetailPage() {
   // Edit mode state
   const [isEditing, setIsEditing] = React.useState(false);
   const [costRequired, setCostRequired] = React.useState(false);
-  const saveEdit = React.useRef<(anyway: boolean) => void>(() => {});
-  const saving = useSaveAfterScans(isEditing, (anyway) => saveEdit.current(anyway));
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
@@ -1052,6 +1025,8 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const saveEdit = React.useRef<(anyway: boolean, rows: EditLineItemRow[]) => void>(() => {});
+  const saving = useSaveAfterScans(isEditing, editItems, (...a) => saveEdit.current(...a));
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1333,13 +1308,13 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleSaveEdit = (allowDuplicate = false) => {
+  const handleSaveEdit = (allowDuplicate: boolean, rows: EditLineItemRow[]) => {
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
-    if (editItems.some(costMissing)) {
+    if (rows.some(costMissing)) {
       setCostRequired(true);
       return;
     }
-    const items: CreateVendorBillItem[] = editItems
+    const items: CreateVendorBillItem[] = rows
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
         const pack = rowUnit(row).factor;
@@ -1805,7 +1780,7 @@ export default function VendorBillDetailPage() {
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}
-                  onLookup={saving.onLookup}
+                  scans={saving}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>

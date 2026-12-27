@@ -1,5 +1,6 @@
 import * as React from "react";
 import { round3 } from "@routeflow/pricing";
+import { useToast } from "@routeflow/ui/web";
 import {
   archivedMessage,
   resolveProductByCode,
@@ -7,8 +8,10 @@ import {
 } from "@/lib/barcode-resolve";
 import { scanTarget } from "@/lib/bill-case-prefill";
 import { sellableOnly } from "@/lib/product-search-groups";
-import type { CaseRow } from "./CasePackHint";
 import type { ProductOption } from "./ProductCombobox";
+
+/** A lookup's two calls end by themselves; a sign-in renewal between them has no limit, and Save waits for it. */
+const tooLong = () => new Promise<never>((_, fail) => setTimeout(fail, 2 * SCAN_LOOKUP_TIMEOUT_MS));
 
 /**
  * W-2561: one scanned code on a supplier bill. `product` is the exact match, never a guess and never a family.
@@ -20,11 +23,7 @@ export async function resolveBillScan(
   const miss = `Item not found: ${code.trim()}`;
   try {
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
-    // Its two calls end by themselves; a sign-in renewal between them has no limit, and Save waits for this.
-    const result = await Promise.race([
-      resolveProductByCode<ProductOption>(code, opts),
-      new Promise<never>((_, fail) => setTimeout(fail, 2 * SCAN_LOOKUP_TIMEOUT_MS)),
-    ]);
+    const result = await Promise.race([resolveProductByCode<ProductOption>(code, opts), tooLong()]);
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
     const matches = sellableOnly(result.matches ?? [result.product]);
@@ -47,55 +46,70 @@ export function placeScan<
     qty: string;
     unitCost: string;
     packSize?: number | string;
-    lineTotal?: number | null;
-    beforeScans?: CaseRow["beforeScans"];
+    /** Its own field is looking up a code: that product takes the line, not the scan box's. */
+    scanning?: boolean;
   },
 >(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R) {
   if (existing >= 0) {
     const row = rows[existing];
-    const { qty, lineTotal, beforeScans = { qty, lineTotal } } = row;
-    const line = { ...countUp(row, String(round3(parseFloat(qty || "1") + 1))), beforeScans };
+    const line = countUp(row, String(round3(parseFloat(row.qty || "1") + 1)));
     return { rows: rows.map((r) => (r === row ? line : r)), at: existing };
   }
   const last = rows[rows.length - 1];
-  const empty = last && !last.productId && !last.description && !last.unitCost && !last.packSize;
-  if (!empty || last.qty !== "1") return { rows: [...rows, fresh], at: rows.length };
+  const bare = last && !last.productId && !last.description && !last.scanning;
+  const untouched = bare && !last.unitCost && !last.packSize && last.qty === "1";
+  // A bill's only line is filled whatever was typed there: left empty above the scan, it would refuse Create.
+  if (!untouched && !(bare && rows.length === 1))
+    return { rows: [...rows, fresh], at: rows.length };
+  const qty = parseFloat(last.qty) > 0 ? last.qty : fresh.qty;
   // Its key stays, so the cursor stays where someone has it.
-  return { rows: [...rows.slice(0, -1), { ...fresh, key: last.key }], at: rows.length - 1 };
+  return { rows: [...rows.slice(0, -1), { ...fresh, qty, key: last.key }], at: rows.length - 1 };
 }
 
-/** Pack and cost of a line filled by a scan: the unit its code stands for, so a piece code is no case. */
-export function scannedUnit(product: ProductOption) {
-  const { unitCost, packSize, suspectCost } = scanTarget(product, []).fresh;
-  return { unitCost, packSize, suspectCost };
-}
-
-/** A line's product field, for the cursor to leave: not while its list is open, the next code is being typed there. */
-export const idleField = (field: HTMLInputElement | null) => ({
-  get current() {
-    return field?.hasAttribute("aria-controls") ? null : field;
-  },
-});
-
-/** A typed quantity or a hand pick is the person's own: what scans counted before it is forgotten. */
-export const countLeaves = (patch: object) =>
-  "qty" in patch || "productId" in patch ? { beforeScans: undefined } : {};
-
-/** Save pressed while a scanned code is looked up runs once its answer is on the bill; closing the bill drops it. */
-export function useSaveAfterScans(open: boolean, save: (anyway: boolean) => void) {
+/**
+ * Save pressed while a scanned code is looked up runs once its answer is on the bill; closing the bill drops it,
+ * leaving the page runs it at once. A product with no cost that lands meanwhile is left off that save and named:
+ * its line goes as it stood at the press.
+ */
+export function useSaveAfterScans<
+  R extends { key?: string; productId: string; description: string; unitCost: string },
+>(open: boolean, rows: R[], save: (anyway: boolean, rows: R[]) => void) {
+  const { toast } = useToast();
   const [running, setRunning] = React.useState(0);
-  const [held, setHeld] = React.useState<{ anyway: boolean } | null>(null);
+  const [held, setHeld] = React.useState<{ anyway: boolean; rows: R[] } | null>(null);
+  const run = React.useRef(() => {});
+  run.current = () => {
+    if (!held || !open) return;
+    const before = (row: R) => held.rows.find((h) => h.key === row.key);
+    const landed = rows.filter(
+      (r) => r.productId && r.unitCost === "" && before(r)?.productId !== r.productId,
+    );
+    if (landed.length)
+      toast({ title: `Not on this bill, no cost: ${landed.map((r) => r.description).join(", ")}` });
+    const sent = rows.map((r) => (landed.includes(r) ? before(r) : r));
+    save(
+      held.anyway,
+      sent.filter((r): r is R => !!r && (!!r.productId || rows.includes(r))),
+    );
+  };
   React.useEffect(() => {
     if (!held || (open && running)) return;
     setHeld(null);
-    if (open) save(held.anyway);
-  }, [held, open, running, save]);
+    run.current();
+  }, [held, open, running]);
+  React.useEffect(() => () => run.current(), []);
   return {
     waiting: !!held,
-    press: (anyway = false) => (running ? setHeld({ anyway }) : save(anyway)),
+    running,
+    // Pressed again meanwhile: still the bill of the first press.
+    press: (anyway = false) =>
+      running
+        ? setHeld((h) => ({ anyway: anyway || !!h?.anyway, rows: h?.rows ?? rows }))
+        : save(anyway, rows),
     onLookup: (scan: Promise<void>) => {
       setRunning((n) => n + 1);
-      void scan.finally(() => setRunning((n) => n - 1));
+      const done = () => setRunning((n) => n - 1);
+      void Promise.race([scan, tooLong()]).then(done, done);
     },
   };
 }
