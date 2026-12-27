@@ -731,12 +731,14 @@ describe("W-3205 the scan field answers for the line whose box is scanned into",
     expect(await sent(user)).toEqual([["p-a", 9, 2]]);
   });
 
-  it("and the count box is left before both answers", async () => {
+  it.each(["before", "after"])("and the count box is left %s its answer", async (left) => {
     const { user, field } = await both(() => screen.getByLabelText("Qty"), "");
     const own = held();
     await user.keyboard(`${INSIDE_B}{Enter}`);
-    await user.click(screen.getByPlaceholderText(/notes/i));
+    const leave = () => user.click(screen.getByPlaceholderText(/notes/i));
+    if (left === "before") await leave();
     await field(ALPHA);
+    if (left === "after") await leave();
     await own(catalog[INSIDE_B]);
     await waitFor(() => expect(names()).toContain("Gamma"));
     expect(await sent(user)).toEqual([
