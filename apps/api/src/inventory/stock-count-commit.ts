@@ -124,9 +124,6 @@ export interface StockCountCommitOutcome {
  */
 export const STOCK_COUNT_REFERENCE_PREFIX = "STOCK_COUNT-" as const;
 
-/** The note a counted row carries; a product's first box size reads the count back from it (pack-intro-sources.ts). */
-export const countNote = (mode: string, counted: string) => `mode=${mode} counted=${counted}`;
-
 /** The `StockMovement.reference` of every movement a count session writes (also its movementReference). */
 export const stockCountReference = (sessionId: string): string =>
   `${STOCK_COUNT_REFERENCE_PREFIX}${sessionId}`;

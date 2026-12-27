@@ -1,17 +1,13 @@
 import { ConflictException } from "@nestjs/common";
 import { AdjustmentReason, CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { round4, toPieces } from "@routeflow/pricing";
-import type { PackReadings } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { advisoryXactLock } from "../common/db-locks";
 import { lockProductsForStock } from "../common/product-locks";
 import {
-  OPEN_COUNT_STATUSES,
   productInOpenCount,
   STOCK_COUNT_PRODUCT_LOCK_FAMILY,
-  stockCountReference,
 } from "../inventory/stock-count-commit";
 import { findOpenCountConflicts } from "../inventory/stock-count-seed";
 import { needsLivePack, STOCK_LINE_UNIT_SELECT } from "../orders/order-stock";
@@ -22,119 +18,61 @@ import { writeCostChanged } from "./cost-audit";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
-  MAX_DECIMAL_10_3,
   packConversionTooLargeError,
+  packCostPin,
+  packIntroChanges,
   packReadingRequiredError,
   type PackReading,
 } from "./pack-intro";
-import {
-  carryCount,
-  convertPack,
-  hadSize,
-  packAsk,
-  readSources,
-  wholeStock,
-  type Sources,
-} from "./pack-intro-sources";
-import { packIntrosOf } from "./pack-intro-undo";
+import { plainAsk, plainCount, readPlain } from "./pack-intro-plain";
 
 const TYPED_WINS = ["reorderPoint", "reorderQty", "standardCost"] as const;
 
 /**
  * SA-1093 Rule 6: a line with its own unit or box split never reads the live pack, so a cancel after the answer would credit
  * the old unit into converted stock, and a stored line is never rewritten. Read under the stock lock, so a sale that holds it
- * has committed. From Order, because a child row's tenant may be null. W-2213: with an answer for each source those lines
- * keep their own pieces, so nothing refuses, and closed orders are read too.
+ * has committed. From Order, because a child row's tenant may be null.
  */
-async function ordersOf(
+async function refuseOpenOwnUnitLines(
   tx: Prisma.TransactionClient,
   tenantId: string,
   productId: string,
-  { perSource, refuse }: { perSource: boolean; refuse: boolean },
-) {
+): Promise<void> {
   const orders = await tx.order.findMany({
     where: {
       tenantId,
-      status: perSource ? { notIn: ["DRAFT", "CANCELLED"] } : { in: CANCEL_CREDITS_FROM },
-      lineItems: { some: { productId, status: { not: "CANCELLED" } } },
+      status: { in: CANCEL_CREDITS_FROM },
+      lineItems: {
+        some: {
+          productId,
+          status: { not: "CANCELLED" },
+          OR: [
+            { unitLabel: { not: null } },
+            { boxes: { not: null } },
+            { pieces: { not: null } },
+            { unitsPerBox: { not: null } },
+          ],
+        },
+      },
     },
     select: {
       id: true,
       orderNumber: true,
-      status: true,
       lineItems: {
         where: { productId, status: { not: "CANCELLED" } },
-        select: { ...STOCK_LINE_UNIT_SELECT, qty: true, deliveredQty: true, unitPrice: true },
+        select: STOCK_LINE_UNIT_SELECT,
       },
     },
     orderBy: { createdAt: "asc" },
   });
-  const read = orders.map((o) => {
-    const plain = o.lineItems.filter(needsLivePack);
-    const lines = o.lineItems.filter((li) => !needsLivePack(li));
-    // Delivered goods stay booked when their line is cut.
-    const booked = (li: (typeof lines)[number]) =>
-      toPieces(li, Math.max(Number(li.qty), Number(li.deliveredQty)), null);
-    const own = lines.length > 0 ? lines.reduce((t, li) => t + booked(li), 0) : null;
-    const said = plain.reduce((t, li) => t + Number(li.qty), own ?? 0);
-    return { ...o, own, said, prices: plain.map((li) => Number(li.unitPrice)) };
-  });
-  const held = refuse && read.find((o) => o.own != null);
-  if (!held) return read;
+  const held = orders.find((o) => o.lineItems.some((li) => !needsLivePack(li)));
+  if (!held) return;
   throw new ConflictException({
     code: API_ERROR_CODES.PACK_OPEN_LINES,
     orderId: held.id,
     orderNumber: held.orderNumber,
     message: `Order ${held.orderNumber ?? ""} has a line in its own unit. Finish or cancel the order first, or choose pieces.`,
   });
-}
-type ReadOrder = Awaited<ReturnType<typeof ordersOf>>[number];
-const ownPieces = (orders: ReadOrder[]) =>
-  new Map(orders.flatMap((o) => (o.own == null ? [] : [[o.id, o.own] as const])));
-
-/** The product's lines on open counts (one, bar legacy overlaps), without a line its count has posted already. */
-async function openCountLines(tx: Prisma.TransactionClient, productId: string) {
-  const lines = await tx.stockCountLine.findMany({
-    where: { productId, session: { status: { in: [...OPEN_COUNT_STATUSES] } } },
-    orderBy: { id: "asc" },
-  });
-  const posted = await tx.stockMovement.findMany({
-    where: { productId, reference: { in: lines.map((l) => stockCountReference(l.sessionId)) } },
-    select: { reference: true },
-  });
-  return lines.filter((l) => !posted.some((m) => m.reference === stockCountReference(l.sessionId)));
-}
-
-/** W-2213: the open count takes the change along, so posting it later still gives what was counted. */
-async function carryOpenCounts(
-  tx: Prisma.TransactionClient,
-  productId: string,
-  src: Sources,
-  read: PackReadings,
-): Promise<void> {
-  // An edit of the line holds its row lock: wait for it, then read what it wrote.
-  await tx.$queryRaw`SELECT "id" FROM "StockCountLine" WHERE "productId" = ${productId} ORDER BY "id" FOR UPDATE`;
-  const f = read.hand === "box" ? src.n : 1;
-  for (const line of await openCountLines(tx, productId)) {
-    const { counted, expected } = carryCount(src, read, {
-      counted: Number(line.countedQty),
-      expected: Number(line.expectedQty),
-    });
-    if (Math.max(Math.abs(counted), Math.abs(expected)) > MAX_DECIMAL_10_3) {
-      throw packConversionTooLargeError();
-    }
-    await tx.stockCountLine.update({
-      where: { id: line.id },
-      data: {
-        countedQty: counted,
-        expectedQty: expected,
-        ...(f > 1 ? { boxes: null, pieces: null } : {}),
-        ...(f > 1 && line.unitCostOverride != null
-          ? { unitCostOverride: round4(Number(line.unitCostOverride) / f) }
-          : {}),
-      },
-    });
-  }
 }
 
 /**
@@ -143,8 +81,8 @@ async function carryOpenCounts(
  * one stock writer: one adjustment for the stock, and one COST_BASIS row so the ledger's fold (and a later cost recompute)
  * lands on the new cost too. History is never rewritten. A reorder level or standard cost typed in the same save stays
  * as typed; the rest go into the caller's `data`. Prices are never touched (L-332). One audit row either way.
- * W-2213: `reading` is what was sold; `receivedReading` and `handReading` answer for the rest. A caller that sends only
- * `reading` keeps the one answer for everything, its refusals included.
+ * W-2213: a product on the short list (`readPlain`) is asked for what came in and what went out. Two equal answers are the
+ * one answer; two that differ need the list to hold still, else the question is asked again.
  */
 export async function applyPackIntroduction(
   tx: Prisma.TransactionClient,
@@ -153,9 +91,9 @@ export async function applyPackIntroduction(
     productId: string;
     from: number | null | undefined;
     to: number;
+    /** What was sold; for everything when `receivedReading` is missing or the same. */
     reading: PackReading | undefined;
-    receivedReading?: PackReadings["received"];
-    handReading?: PackReading;
+    receivedReading?: PackReading;
     /** W-2159: what the cost was entered for; a differing answer writes one hand-set COST_BASIS. */
     costAnswer?: PackReading;
     /** Whether the caller may see cost (the one rule, maySeeCost); a pinning costAnswer is refused without it. */
@@ -167,20 +105,16 @@ export async function applyPackIntroduction(
 ): Promise<void> {
   const { tenantId, productId, from, to, data } = input;
   const reading = input.reading ?? "piece";
-  const read: PackReadings = {
-    received: input.receivedReading ?? reading,
-    sold: reading,
-    hand: input.handReading ?? reading,
-    cost: input.costAnswer,
-  };
-  const anyBoxes = [read.received, read.sold, read.hand].some((r) => r !== "piece");
-  if (anyBoxes) {
+  const received = (input.reading && input.receivedReading) ?? reading;
+  const split = received !== reading;
+  if (reading === "box" || split) {
     // SA-1093 Rule 5: a count's lines are in the old unit. The count's own lock, before the stock lock, as a seed takes it.
     await advisoryXactLock(tx, STOCK_COUNT_PRODUCT_LOCK_FAMILY, `${tenantId}:${productId}`);
-    const taken = input.handReading ? [] : await findOpenCountConflicts(tx, [productId]);
-    if (taken.length > 0) throw productInOpenCount(taken);
+    const taken = await findOpenCountConflicts(tx, [productId]);
+    if (taken.length > 0 && !split) throw productInOpenCount(taken);
   }
   await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
+  if (reading === "box" && !split) await refuseOpenOwnUnitLines(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
     select: {
@@ -195,50 +129,39 @@ export async function applyPackIntroduction(
   });
   const stockLots = await tx.stockLot.findMany({
     where: { productId, remainingQty: { gt: 0 } },
-    select: { id: true, qty: true, remainingQty: true, unitCost: true, reference: true },
+    select: { id: true, qty: true, remainingQty: true, unitCost: true },
   });
   const held = { ...stored, unitsPerBox: from, stockLots };
   const asks = !input.reading && holdsStockOrCost(held);
-
-  // Asked before, or one answer for everything: the whole stock as one figure, bar the open lines already in pieces.
-  const perSource = asks || !!input.receivedReading;
-  const orders = await ordersOf(tx, tenantId, productId, {
-    perSource,
-    refuse: reading === "box" && !perSource,
-  });
-  const boxPrice = Number(data.pricePerUnit ?? stored.pricePerUnit);
-  const known = { stock: Number(stored.currentStock), n: to, boxPrice };
-  const every = ownPieces(orders);
-  const split = perSource
-    ? await readSources(tx, { id: productId, ...stored }, every, known)
-    : null;
-  const answered =
-    (await packIntrosOf(tx, productId)).length > 0 ||
-    (!!split && hadSize(split, new Map(orders.map((o) => [o.id, o.said]))));
-  const own = answered
-    ? ownPieces(orders.filter((o) => CANCEL_CREDITS_FROM.some((s) => s === o.status)))
-    : every;
-  const src = split && !answered ? split : wholeStock(perSource ? own : new Map(), known);
-  if (asks) {
-    const [open] = await openCountLines(tx, productId);
-    const prices = orders.flatMap((o) => o.prices);
+  const plain =
+    asks || split ? await readPlain(tx, tenantId, { id: productId, ...stored }, to) : null;
+  if (asks || (split && !plain)) {
+    const boxPrice = Number(data.pricePerUnit ?? stored.pricePerUnit);
     throw packReadingRequiredError(
-      packAsk(src, {
-        held,
-        answered,
-        seesCost: !!input.mayPinCost,
-        priceTyped: boxPrice !== Number(stored.pricePerUnit),
-        sale: { min: Math.min(...prices), max: Math.max(...prices) },
-        openCount: open && Number(open.countedQty),
-      }),
+      plain
+        ? plainAsk(plain, {
+            n: to,
+            boxPrice,
+            priceTyped: boxPrice !== Number(stored.pricePerUnit),
+            stock: Number(stored.currentStock),
+            cost: Number(stored.averageCost),
+            seesCost: !!input.mayPinCost,
+          })
+        : undefined,
     );
   }
 
-  const { changes, pin, boxRows, movesCost } = convertPack(src, held, read);
+  const changes = packIntroChanges(
+    held,
+    to,
+    reading,
+    split && plain ? { stock: plainCount(plain, to, received, reading), received } : undefined,
+  );
   if (changes && changes.overflow.length > 0) throw packConversionTooLargeError();
 
   // W-2159: the customer's own cost answer, judged on the cost read under the lock; refused before any write.
-  if (movesCost && !input.mayPinCost) throw permissionDeniedException(["PRICING"]);
+  const pin = packCostPin(stored, to, received, input.costAnswer);
+  if (pin !== null && !input.mayPinCost) throw permissionDeniedException(["PRICING"]);
 
   const stockBefore = Number(stored.currentStock);
   const costBefore = stored.averageCost == null ? null : Number(stored.averageCost);
@@ -285,7 +208,6 @@ export async function applyPackIntroduction(
       if (scaled !== undefined && data[field] === undefined) data[field] = scaled;
     }
   }
-  if (anyBoxes) await carryOpenCounts(tx, productId, src, read);
   if (pin !== null) {
     const cost = new Prisma.Decimal(pin);
     // The shape setCostBasisInTx writes (inventory.service.ts): the customer's own hand-set cost, never "Units per box set to".
@@ -329,11 +251,7 @@ export async function applyPackIntroduction(
         from: from ?? null,
         to,
         reading,
-        ...(input.receivedReading
-          ? { receivedReading: read.received, ownOrders: [...own.keys()] }
-          : {}),
-        ...(input.handReading ? { handReading: read.hand } : {}),
-        ...(input.receivedReading && !answered ? { boxRows } : {}),
+        ...(split ? { receivedReading: received } : {}),
         stockBefore,
         stockAfter,
         costBefore,

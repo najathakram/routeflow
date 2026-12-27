@@ -85,6 +85,8 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       // eslint-disable-next-line no-await-in-loop
       await (async () => {
         await prisma.stockLot.deleteMany({ where: { product: { tenantId } } });
+        await prisma.stockCountLine.deleteMany({ where: { tenantId } });
+        await prisma.stockCountSession.deleteMany({ where: { tenantId } });
         await prisma.stockMovement.deleteMany({ where: { tenantId } });
         await prisma.auditLog.deleteMany({ where: { tenantId } });
         await prisma.orderItem.deleteMany({ where: { tenantId } });
@@ -168,6 +170,7 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
   const audits = (id: string) =>
     prisma.auditLog.findMany({
       where: { entityId: id, action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED },
+      orderBy: { createdAt: "asc" },
     });
   const refusalCode = (saving: Promise<unknown>) =>
     saving.then(
@@ -591,10 +594,9 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         () => Promise.reject(new Error("saved without asking")),
         (e) => e.response.ask,
       );
-    const answers = (received: string, sold: string, hand = sold) => ({
+    const answers = (received: string, sold: string) => ({
       receivedReading: received,
       packReading: sold,
-      handReading: hand,
     });
     const figures = async (id: string) => {
       const p = await row(id);
@@ -658,6 +660,16 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         { productId: id, type: MovementType.SALE, quantity: -moved, average: "keep", reference },
       ]);
     }
+    const openCount = async (tenantId: string, productId: string) => {
+      const slug = randomUUID().slice(0, 8);
+      const user = await prisma.user.create({
+        data: { tenantId, email: `${slug}@example.invalid`, username: slug, role: "TENANT_ADMIN" },
+      });
+      const line = { tenantId, productId, countedQty: 60, expectedQty: 92, countedById: user.id };
+      await prisma.stockCountSession.create({
+        data: { tenantId, startedById: user.id, lines: { create: line } } as any,
+      });
+    };
     const PIECES = { qty: 100, cost: 10 };
     const BOXES = { qty: 20, cost: 50 };
 
@@ -673,7 +685,6 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect(ask.outcomes).toContainEqual({
         received: "piece",
         sold: "box",
-        hand: "box",
         stock: 60,
         average: 10,
       });
@@ -688,9 +699,6 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect(audit.meta).toMatchObject({
         reading: "box",
         receivedReading: "piece",
-        handReading: "box",
-        boxRows: ["hand"],
-        ownOrders: [],
         stockBefore: 92,
         stockAfter: 60,
       });
@@ -702,15 +710,18 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect(await figures(id)).toEqual([92, 10]);
     });
 
-    it("PI-18: a bill that stated 20 boxes of 5 is never asked about nor multiplied: 60 at 10.0000", async () => {
+    it("PI-18: a bill that stated 20 boxes of 5 came in as pieces, and is filled in so: 60 at 10.0000", async () => {
       const { tenantId, id } = await history("pi18", [{ ...BOXES, packSize: 5 }], 8);
       const ask = await askOf(tenantId, id);
-      expect(ask.rows.map((r) => [r.side, r.suggested])).toEqual([["sold", "box"]]);
-      await save(tenantId, id, answers("box", "box"));
+      expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
+        ["received", 100, "piece"],
+        ["sold", 8, "box"],
+      ]);
+      await save(tenantId, id, answers("piece", "box"));
       expect(await figures(id)).toEqual([60, 10]);
     });
 
-    it("PI-19: bought again dearer: 160 at 11.2500, and the ledger's own fold agrees", async () => {
+    it("PI-19: bought again dearer: 160, and the average stays today's 11.0417", async () => {
       const { tenantId, id } = await history("pi19", [PIECES], 8);
       await move(tenantId, [
         {
@@ -722,57 +733,32 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         },
       ]);
       await save(tenantId, id, answers("piece", "box"));
-      expect(await figures(id)).toEqual([160, 11.25]);
-      const fold = foldLedger(await movements(id), { isStandard: false, averageCost: null });
-      expect([Number(fold.stock), Number(fold.avg)]).toEqual([160, 11.25]);
+      expect(await figures(id)).toEqual([160, 11.0417]);
     });
 
-    it("PI-20 / PI-31: bills in both units: 'came in' is asked empty, and every outcome shown is saved", async () => {
-      const shown = await history("pi20", [PIECES, BOXES], 8);
+    it("PI-20: every outcome shown is the one saved", async () => {
+      const shown = await history("pi20", [PIECES], 8);
       const ask = await askOf(shown.tenantId, shown.id);
-      expect(ask.stock).toBe(112);
-      expect(ask.rows.map((r) => r.suggested)).toEqual([null, "box"]);
-      expect(ask.outcomes.map((o) => o.stock).sort((a, b) => a - b)).toEqual([80, 112, 560, 592]);
+      expect(ask.stock).toBe(92);
+      expect(ask.outcomes.map((o) => o.stock)).toEqual([92, 60, 492, 460]);
       for (const [i, o] of ask.outcomes.entries()) {
         // eslint-disable-next-line no-await-in-loop
-        const { tenantId, id } = await history(`pi20-${i}`, [PIECES, BOXES], 8);
+        const { tenantId, id } = await history(`pi20-${i}`, [PIECES], 8);
         // eslint-disable-next-line no-await-in-loop
-        await save(tenantId, id, answers(o.received, o.sold, o.hand));
+        await save(tenantId, id, answers(o.received, o.sold));
         // eslint-disable-next-line no-await-in-loop
         expect(await figures(id)).toEqual([o.stock, o.average]);
       }
     });
 
-    it("PI-20b: the cost row, for a cost typed by hand and a standard cost: shown is saved", async () => {
-      const typed = { currentStock: 40, averageCost: "37.5000", pricePerUnit: "55.00" };
-      const standard = { ...typed, costingMethod: "STANDARD", standardCost: "37.5000" };
-      for (const [label, data] of Object.entries({ typed, standard })) {
-        // eslint-disable-next-line no-await-in-loop
-        const first = await history(`pi20b${label}`, [], 0, 0, data);
-        // eslint-disable-next-line no-await-in-loop
-        const ask = await askOf(first.tenantId, first.id);
-        expect(ask.rows.map((r) => r.side)).toEqual(["hand", "cost"]);
-        for (const [i, o] of ask.outcomes.entries()) {
-          // eslint-disable-next-line no-await-in-loop
-          const { tenantId, id } = await history(`pi20b${label}${i}`, [], 0, 0, data);
-          // eslint-disable-next-line no-await-in-loop
-          await save(tenantId, id, { ...answers(o.received, o.sold, o.hand), costAnswer: o.cost });
-          // eslint-disable-next-line no-await-in-loop
-          const p = await row(id);
-          const cost = label === "standard" ? p.standardCost : p.averageCost;
-          expect([Number(p.currentStock), Number(cost)]).toEqual([o.stock, o.average]);
-        }
-      }
-    });
-
     it("PI-21: without cost access the question has no cost figure, and its answer saves", async () => {
-      const { tenantId, id } = await history("pi21", [PIECES, BOXES], 8);
+      const { tenantId, id } = await history("pi21", [PIECES], 8);
       const operator = { sub: randomUUID(), tenantId, role: "OPERATOR" };
       const ask = await askOf(tenantId, id, {}, operator);
       expect(JSON.stringify(ask)).not.toMatch(/average|cost/);
       expect(ask.rows[0]).not.toHaveProperty("each");
       await save(tenantId, id, answers("piece", "box"), operator);
-      expect((await figures(id))[0]).toBe(80);
+      expect((await figures(id))[0]).toBe(60);
     });
 
     it("PI-33: an operator's question differs only in the price, for ten prices", async () => {
@@ -788,65 +774,178 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect(bodies.size).toBe(1);
     });
 
-    /** Sold and come back while a size of 5 was set, so those rows are in pieces; the size was then taken off. */
-    it.each([
-      ["PI-28: 8 boxes sold with the size on", [[8, 40]], 0, 60, 300],
-      ["PI-29: the same, 7 boxes came back", [[8, 40]], 35, 95, 475],
-      [
-        "PI-30: 1 box sold with the size on, 8 after it was off",
-        [
-          [1, 5],
-          [8, 8],
-        ],
-        0,
-        87,
-        435,
-      ],
-    ] as [string, [number, number][], number, number, number][])(
-      "%s: today's one question, nothing filled in",
-      async (name, sales, back, pieces, boxes) => {
-        for (const [reading, want] of [
-          ["piece", pieces],
-          ["box", boxes],
-        ] as const) {
-          // eslint-disable-next-line no-await-in-loop
-          const { tenantId, id } = await history(`${name.slice(0, 5)}${reading}`, [PIECES], 0);
-          // eslint-disable-next-line no-await-in-loop
-          for (const [qty, moved] of sales) await sell(tenantId, id, qty, 55, moved);
-          if (back > 0) {
-            // eslint-disable-next-line no-await-in-loop
-            await move(tenantId, [
-              { productId: id, type: MovementType.RETURN, quantity: back, average: "keep" },
-            ]);
-          }
-          // eslint-disable-next-line no-await-in-loop
-          const ask = await askOf(tenantId, id);
-          expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
-            ["all", pieces, null],
-            ["cost", 1, null],
-          ]);
-          expect(new Set(ask.outcomes.map((o) => o.stock))).toEqual(new Set([pieces, boxes]));
-          // eslint-disable-next-line no-await-in-loop
-          await save(tenantId, id, answers(reading, reading));
-          // eslint-disable-next-line no-await-in-loop
-          expect((await figures(id))[0]).toBe(want);
-        }
-      },
-    );
+    /** Today's question: a 409 with nothing in it to tell the sources apart, then one answer for everything. */
+    async function today(build: () => Promise<{ tenantId: string; id: string }>, want: number[]) {
+      for (const [i, reading] of ["piece", "box"].entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        const { tenantId, id } = await build();
+        // eslint-disable-next-line no-await-in-loop
+        expect(await askOf(tenantId, id)).toBeUndefined();
+        // eslint-disable-next-line no-await-in-loop
+        await save(tenantId, id, { packReading: reading });
+        // eslint-disable-next-line no-await-in-loop
+        expect((await figures(id))[0]).toBe(want[i]);
+      }
+    }
 
-    it("PI-32: a count is asked empty", async () => {
-      const { tenantId, id } = await history("pi32", [PIECES], 8);
-      const notes = "mode=REPLACE counted=60";
+    it("PI-34: size 1 on a delivered line, 20 boxes in, 19 out: today's question, 1 or 5", () =>
+      today(async () => {
+        const w = await history("pi34", [BOXES], 19);
+        await prisma.orderItem.updateMany({
+          where: { productId: w.id },
+          data: { unitsPerBox: 1 },
+        });
+        return w;
+      }, [1, 5]));
+
+    it("PI-35: 10 at 10.00 and 20 at 50.00, 4 boxes out: today's question, 26 or 130", () =>
+      today(() => history("pi35", [{ qty: 10, cost: 10 }, BOXES], 4), [26, 130]));
+
+    it("PI-36: 100 at 10.00 and 20 at 50.00, 8 out: today's question, 112 or 560", () =>
+      today(() => history("pi36", [PIECES, BOXES], 8), [112, 560]));
+
+    it("PI-37: 30 pieces in, 20 singles and 1 box out: today's question, 9 or 45", () =>
+      today(async () => {
+        const w = await history("pi37", [{ qty: 30, cost: 10 }], 20, 11);
+        await sell(w.tenantId, w.id, 1, 55);
+        return w;
+      }, [9, 45]));
+
+    it("PI-38: 20 boxes put back and received again as 100 pieces: both filled in, 60 at 10.0000", async () => {
+      const { tenantId, id } = await history("pi38", [BOXES], 0);
+      const receipt = { productId: id, type: MovementType.PURCHASE, reference: "BILL-pi38-0" };
+      const [was, is] = [new Prisma.Decimal(50), new Prisma.Decimal(10)];
       await move(tenantId, [
-        { productId: id, type: MovementType.ADJUSTMENT, quantity: -32, average: "keep", notes },
+        { ...receipt, quantity: -20, unitCost: was, average: { reverse: was } },
+        { ...receipt, quantity: 100, unitCost: is, average: { receive: is } },
       ]);
+      await sell(tenantId, id, 8, 55);
       const ask = await askOf(tenantId, id);
       expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
         ["received", 100, "piece"],
         ["sold", 8, "box"],
-        ["hand", 60, null],
       ]);
+      await save(tenantId, id, answers("piece", "box"));
+      expect(await figures(id)).toEqual([60, 10]);
     });
+
+    /** What a save leaves, without the ids and times that differ between two products. */
+    const left = async (id: string) => {
+      const p = await row(id);
+      const strip = ({ meta }: { meta: unknown }) => meta;
+      const lots = await prisma.stockLot.findMany({ where: { productId: id } });
+      return {
+        product: [p.unitsPerBox, p.currentStock, p.averageCost, p.reorderPoint].map(String),
+        lots: lots.map((l) => [l.qty, l.remainingQty, l.unitCost].map(Number)),
+        rows: (await movements(id)).map((m) =>
+          [m.type, m.quantity, m.unitCost, m.notes].map(String),
+        ),
+        audit: (await audits(id)).map(strip),
+      };
+    };
+    type Shape = (w: { tenantId: string; id: string }) => Promise<unknown>;
+    const adjust =
+      (over: object): Shape =>
+      ({ tenantId, id }) =>
+        move(tenantId, [
+          { productId: id, type: MovementType.ADJUSTMENT, quantity: -2, average: "keep", ...over },
+        ]);
+    it.each([
+      ["a return", adjust({ type: MovementType.RETURN, quantity: 1 }), 93, 465],
+      ["a count", adjust({ quantity: -32, notes: "mode=REPLACE counted=60" }), 60, 300],
+      ["a correction", adjust({}), 90, 450],
+      [
+        "a typed cost",
+        adjust({
+          type: MovementType.COST_BASIS,
+          quantity: 0,
+          unitCost: new Prisma.Decimal(9),
+          average: { set: new Prisma.Decimal(9) },
+        }),
+        92,
+        460,
+      ],
+      [
+        "an open own-unit line",
+        ({ id }) =>
+          prisma.orderItem.updateMany({
+            where: { productId: id },
+            data: { unitLabel: "Case" },
+          }),
+        92,
+        API_ERROR_CODES.PACK_OPEN_LINES,
+      ],
+      [
+        "an open count",
+        ({ tenantId, id }) => openCount(tenantId, id),
+        92,
+        API_ERROR_CODES.PRODUCT_IN_OPEN_COUNT,
+      ],
+      [
+        "a product asked before",
+        async ({ tenantId, id }) => {
+          await save(tenantId, id, { packReading: "piece" });
+          await prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
+        },
+        92,
+        460,
+      ],
+    ] as [string, Shape, number, number | string][])(
+      "PI-39: off the list is today's save: %s",
+      async (name, shape, pieces, boxes) => {
+        for (const [reading, want] of [
+          ["piece", pieces],
+          ["box", boxes],
+        ] as const) {
+          const ends: unknown[] = [];
+          for (const dto of [{ packReading: reading }, answers(reading, reading)]) {
+            // eslint-disable-next-line no-await-in-loop
+            const w = await history(`pi39${name.replace(/\W/g, "")}`.slice(0, 20), [PIECES], 8);
+            // eslint-disable-next-line no-await-in-loop
+            await prisma.stockLot.create({
+              data: {
+                ...{ tenantId: w.tenantId, productId: w.id },
+                qty: 100,
+                remainingQty: 92,
+                unitCost: 10,
+              },
+            });
+            // eslint-disable-next-line no-await-in-loop
+            await prisma.order.updateMany({
+              where: { tenantId: w.tenantId },
+              data: { status: "CONFIRMED" },
+            });
+            // eslint-disable-next-line no-await-in-loop
+            await shape(w);
+            // eslint-disable-next-line no-await-in-loop
+            expect(await askOf(w.tenantId, w.id)).toBeUndefined();
+            // eslint-disable-next-line no-await-in-loop
+            const code = await refusalCode(save(w.tenantId, w.id, dto));
+            // eslint-disable-next-line no-await-in-loop
+            expect(code === "saved" ? (await figures(w.id))[0] : code).toBe(want);
+            // eslint-disable-next-line no-await-in-loop
+            ends.push(await left(w.id));
+          }
+          expect(ends[1]).toEqual(ends[0]);
+        }
+      },
+    );
+
+    it.each([
+      ["a count is posted", adjust({ quantity: -32, notes: "mode=REPLACE counted=60" })],
+      ["an open count takes the product", ({ tenantId, id }) => openCount(tenantId, id)],
+    ] as [string, Shape][])(
+      "PI-40: %s between the question and Save: asked again, nothing written",
+      async (_, meanwhile) => {
+        const w = await history("pi40", [PIECES], 8);
+        expect((await askOf(w.tenantId, w.id)).rows).toHaveLength(2);
+        await meanwhile(w);
+        const before = await left(w.id);
+        const again = save(w.tenantId, w.id, answers("piece", "box"));
+        expect(await refusalCode(again)).toBe(API_ERROR_CODES.PACK_READING_REQUIRED);
+        expect(await left(w.id)).toEqual(before);
+      },
+    );
 
     it.each([
       ["box", [460, 2]],
@@ -855,19 +954,14 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       const { tenantId, id } = await history(`pi22${r}`, [PIECES], 8);
       await save(tenantId, id, { packReading: r });
       expect(await figures(id)).toEqual(want);
-      expect((await audits(id))[0].meta).not.toHaveProperty("boxRows");
+      expect((await audits(id))[0].meta).not.toHaveProperty("receivedReading");
     });
 
     it("PI-22: a product answered before gets the single question, and today's result", async () => {
       const { tenantId, id } = await history("pi22again", [PIECES], 8);
       await save(tenantId, id, answers("piece", "box"));
       await prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
-      const ask = await askOf(tenantId, id);
-      expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
-        ["all", 60, null],
-        ["cost", 1, null],
-      ]);
-      expect(new Set(ask.outcomes.map((o) => o.stock))).toEqual(new Set([60, 300]));
+      expect(await askOf(tenantId, id)).toBeUndefined();
       await save(tenantId, id, answers("box", "box"));
       expect(await figures(id)).toEqual([300, 2]);
     });

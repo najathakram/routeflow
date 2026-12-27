@@ -88,9 +88,8 @@ export class UpdateProductDto extends CostUnitDto {
   @IsOptional() @IsInt() @Min(1) unitsPerBox?: number;
   // SA-946: what the price was for when a pack is introduced on a product with stock or cost. An answer, never a column.
   @IsOptional() @IsIn(PACK_READINGS) packReading?: PackReading;
-  // W-2213: the same question for what came in and what was counted by hand.
+  // W-2213: the same question for what came in; packReading is then what was sold.
   @IsOptional() @IsIn(PACK_READINGS) receivedReading?: PackReading;
-  @IsOptional() @IsIn(PACK_READINGS) handReading?: PackReading;
   // W-2159: what the COST was entered for, when it differs from the stock answer. An answer, never a column.
   @IsOptional() @IsIn(PACK_READINGS) costAnswer?: PackReading;
   // SA-797 (row 218): the pack the form READ when it opened, sent with a save that carries `unit`. The

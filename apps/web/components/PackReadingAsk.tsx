@@ -1,14 +1,9 @@
 "use client";
 
 import * as React from "react";
-import {
-  API_ERROR_CODES,
-  type PackAsk,
-  type PackAskRow,
-  type PackOutcome,
-  type PackUnit,
-} from "@routeflow/types";
+import { API_ERROR_CODES, type PackAsk, type PackUnit } from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
+import { apiClient } from "@/lib/api-client";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
@@ -32,31 +27,45 @@ export const packHeld = (p: {
   return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, name: p.name };
 };
 
-type Side = PackAskRow["side"];
+/** The server's lines, or today's: the whole stock ("all") and what its cost was for. */
+type Side = PackAsk["rows"][number]["side"] | "all" | "cost";
+type Row = Omit<PackAsk["rows"][number], "side"> & { side: Side };
 type Chosen = Partial<Record<Side, PackUnit | null>>;
+type Outcome = Partial<Record<Side, PackUnit>> & { stock: number; average?: number };
+type Question = Omit<PackAsk, "rows" | "outcomes"> & { rows: Row[]; outcomes: Outcome[] };
 
-const ROW: Record<Side, (r: PackAskRow) => string> = {
-  received: (r) => `${count(r.qty)} came in${r.each ? ` at ${dollars(r.each)} each` : ""}`,
-  sold: (r) =>
-    `${count(r.qty)} ${r.qty < 0 ? "came back" : "went out"}${r.each ? ` at ${dollars(r.each)} each` : ""}`,
-  hand: (r) => `${count(r.qty)} counted or changed by hand`,
-  all: (r) => (r.qty === 0 ? "Your cost so far" : `Your stock shows ${count(r.qty)}`),
+const each = (r: Row) => (r.each ? ` at ${dollars(r.each)} each` : "");
+const ROW: Record<Side, (r: Row) => string> = {
+  received: (r) => `${count(r.qty)} came in${each(r)}`,
+  sold: (r) => `${count(r.qty)} ${r.qty < 0 ? "came back" : "went out"}${each(r)}`,
+  all: (r) => (r.qty === 0 ? "Your cost so far" : `Your stock shows ${signed(r.qty)}`),
   cost: (r) => `Your cost is ${dollars(r.each ?? 0)}`,
 };
 
-/** An older API sends no `ask`: today's one question, with the cost beside it, and no result to show. */
-const askFromHeld = ({ stock, cost }: PackHeld): PackAsk => ({
-  boxPrice: 0,
-  stock,
-  outcomes: [],
-  rows: [
-    { side: "all", qty: stock, suggested: null },
-    ...(cost && stock ? [{ side: "cost" as const, qty: 1, each: cost, suggested: null }] : []),
-  ],
-});
+/** No `ask` on the 409: today's one question, with the cost beside it. */
+function askFromHeld({ stock, cost }: PackHeld, n: number): Question {
+  const units: PackUnit[] = ["piece", "box"];
+  const asksCost = cost && stock ? cost : 0;
+  return {
+    boxPrice: 0,
+    stock,
+    rows: [
+      { side: "all", qty: stock, suggested: null },
+      ...(asksCost ? [{ side: "cost" as const, qty: 1, each: asksCost, suggested: null }] : []),
+    ],
+    outcomes: units.flatMap((all) =>
+      (asksCost ? units : [undefined]).map((unit) => ({
+        all,
+        cost: unit,
+        stock: all === "box" ? Number((stock * n).toFixed(3)) : stock,
+        average: cost ? ((unit ?? all) === "box" ? cost / n : cost) : undefined,
+      })),
+    ),
+  };
+}
 
 /** The result line: the stock now, and the count and cost these answers save. A result below zero saves too. */
-function resultOf(ask: PackAsk, o: PackOutcome, n: number) {
+function resultOf(ask: Question, o: Outcome, n: number) {
   const cost = o.average
     ? ` Cost is ${dollars(o.average)} a piece, ${dollars(o.average * n)} a box.`
     : "";
@@ -71,39 +80,33 @@ const isPackReadingRequired = (e: unknown) =>
 const askOf = (e: unknown): PackAsk | undefined =>
   (e as { response?: { data?: { ask?: PackAsk } } })?.response?.data?.ask;
 
-/** What the re-sent save carries: `packReading` is what was sold; the other sources only when the server asked for them. */
+/** What the re-sent save carries: `packReading` is what was sold, or everything when the server asked one question. */
 export type PackAnswer = {
   packReading: PackUnit;
   receivedReading?: PackUnit;
-  handReading?: PackUnit;
   costAnswer?: PackUnit;
 };
-type Asked = { ask: PackAsk; n: number; name?: string; answer: (a: PackAnswer | null) => void };
+type Asked = {
+  ask: Question;
+  n: number;
+  name?: string;
+  answer: (a: PackAnswer | null) => void;
+};
 
-/** One line per source, filled in where the prices prove it. Every figure comes from the server's outcomes. */
+/** One line per question, filled in where the prices prove it. */
 function Question({ ask, n, name, answer }: Asked) {
   const [chosen, setChosen] = React.useState<Chosen>(() =>
     Object.fromEntries(ask.rows.map((r) => [r.side, r.suggested])),
   );
-  const complete = ask.rows.every((r) => chosen[r.side]);
-  const outcome = complete
-    ? ask.outcomes.find((o) =>
-        ask.rows.every((r) => o[r.side === "all" ? "hand" : r.side] === chosen[r.side]),
-      )
-    : undefined;
+  const outcome = ask.outcomes.find((o) => ask.rows.every((r) => o[r.side] === chosen[r.side]));
   const save = () => {
-    if (outcome) {
-      const { received, sold, hand, cost } = outcome;
-      answer({
-        receivedReading: received,
-        packReading: sold,
-        handReading: hand,
-        ...(cost ? { costAnswer: cost } : {}),
-      });
-    } else {
-      const { all, cost } = chosen as Record<Side, PackUnit>;
-      answer({ packReading: all, ...(cost ? { costAnswer: cost } : {}) });
-    }
+    if (!outcome) return;
+    const { received, sold, all, cost } = outcome;
+    answer({
+      packReading: (sold ?? all)!,
+      ...(received ? { receivedReading: received } : {}),
+      ...(cost ? { costAnswer: cost } : {}),
+    });
   };
   const options = (side: Side): [PackUnit, string][] => [
     ["piece", side === "cost" ? "One piece" : "Pieces"],
@@ -123,7 +126,7 @@ function Question({ ask, n, name, answer }: Asked) {
           <Button
             className={DIALOG_FOOTER_BUTTON}
             data-testid="pack-reading-save"
-            disabled={!complete}
+            disabled={!outcome}
             onClick={save}
           >
             Save
@@ -204,48 +207,58 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost line is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
-  const ask = (held: PackHeld, vars: Vars, e: unknown) =>
-    new Promise<PackAnswer | null>((answer) => {
+  const ask = async (held: PackHeld, vars: Vars, e: unknown, again = false) => {
+    // Asked again: the stock moved since the page read it.
+    const now =
+      again && !askOf(e)
+        ? await apiClient.get(`/products/${vars.id}`).then(
+            (r) => packHeld(r.data),
+            () => held,
+          )
+        : held;
+    const n = Number(vars.unitsPerBox);
+    return new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
-      if (open)
-        open({
-          ask: askOf(e) ?? askFromHeld({ ...held, cost: mayCost ? held.cost : null }),
-          n: Number(vars.unitsPerBox),
-          name: held.name,
-          answer,
-        });
-      else answer(null);
+      if (!open) return answer(null);
+      open({
+        ask: askOf(e) ?? askFromHeld({ ...now, cost: mayCost ? now.cost : null }, n),
+        n,
+        name: held.name,
+        answer,
+      });
     });
+  };
 
   /** The mutation's own `mutate`, with the product's held stock and cost for the question. */
-  const mutate = (vars: Vars, options: Record<string, any>, held: PackHeld) =>
-    mutation.mutate(vars, {
-      ...options,
-      onError: (e: unknown, ...rest: unknown[]) => {
-        if (!isPackReadingRequired(e)) return options.onError?.(e, ...rest);
-        void ask(held, vars, e).then((answer) => {
-          if (answer) mutation.mutate({ ...vars, ...answer }, options);
-        });
-      },
-    });
+  const mutate = (vars: Vars, options: Record<string, any>, held: PackHeld) => {
+    const send = (answered?: PackAnswer) =>
+      mutation.mutate(
+        { ...vars, ...answered },
+        {
+          ...options,
+          onError: (e: unknown, ...rest: unknown[]) => {
+            if (!isPackReadingRequired(e)) return options.onError?.(e, ...rest);
+            void ask(held, vars, e, !!answered).then((answer) => answer && send(answer));
+          },
+        },
+      );
+    send();
+  };
 
   /** Resolves with the answer given (null when none was needed), or null in place of a result when it was closed. */
   const mutateAsync = async (
     vars: Vars,
     held: PackHeld,
+    answered?: PackAnswer,
   ): Promise<{ answered: PackUnit | null } | null> => {
-    let refused: unknown;
     try {
-      await mutation.mutateAsync(vars);
-      return { answered: null };
+      await mutation.mutateAsync({ ...vars, ...answered });
+      return { answered: answered?.packReading ?? null };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
-      refused = e;
+      const answer = await ask(held, vars, e, !!answered);
+      return answer && mutateAsync(vars, held, answer);
     }
-    const answer = await ask(held, vars, refused);
-    if (!answer) return null;
-    await mutation.mutateAsync({ ...vars, ...answer });
-    return { answered: answer.packReading };
   };
 
   return { mutate, mutateAsync, dialog: <PackReadingQuestion opener={opener} /> };

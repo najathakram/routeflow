@@ -19,7 +19,6 @@ import { StockAlertService } from "../../stock-alerts/stock-alert.service";
 import { AuditService } from "../../audit/audit.service";
 import { requireLocalDatabaseUrl } from "../../common/testing/db-spec";
 import { waitUntilBlockedBy } from "../../common/testing/blocked-wait";
-import { dropPlainOrders } from "../../products/testing/plain-order";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -129,7 +128,6 @@ export function useCountDbHarness(spec: string) {
     for (const tenantId of createdTenantIds) {
       // eslint-disable-next-line no-await-in-loop
       await (async () => {
-        await dropPlainOrders(prisma, tenantId);
         await prisma.auditLog.deleteMany({ where: { tenantId } });
         await prisma.stockCountLine.deleteMany({ where: { tenantId } });
         await prisma.stockCountSession.deleteMany({ where: { tenantId } });

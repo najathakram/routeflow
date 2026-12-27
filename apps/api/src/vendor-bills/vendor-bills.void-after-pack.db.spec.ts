@@ -945,7 +945,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
   /** W-2213: each source its own answer. A box holds 5 and sells for 55.00. */
   describe("W-2213: void after an answer per source", () => {
     const split = (w: World, received: "box" | "piece", sold: "box" | "piece") =>
-      answer(w, 5, sold, null, undefined, { receivedReading: received, handReading: sold });
+      answer(w, 5, sold, null, undefined, { receivedReading: received });
     /** Size, what remains and cost: a lot some of which was sold stays, with nothing left in it. */
     const left = async (w: World) =>
       (await lots(w)).map((l) => [l.qty, l.remainingQty, l.unitCost].map(Number));
@@ -993,32 +993,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       expect(await left(w)).toEqual([[100, 0, 10]]);
     });
 
-    it("V-17: a bill that stated 4 boxes of 5 comes out as its 20 pieces: 80 to 60", async () => {
-      const w = await world("v17");
-      const stated: any = await inTenant(w, () =>
-        bills.create({
-          supplierId: w.supplierId,
-          billDate: BILL_DATE,
-          items: [
-            { productId: w.productId, description: "Widget", qty: 4, unitCost: 50, packSize: 5 },
-          ],
-        } as never),
-      );
-      await inTenant(w, () => bills.receive(stated.id, undefined, w.userId) as Promise<any>);
-      await receivedBill(w, 20, 50);
-      await sellOnOrder(w, 8);
-      await split(w, "box", "box");
-      expect(await stock(w)).toBe(80);
-      expect(await average(w)).toBe(10);
-      await voidIt(w, stated.id);
-      expect(await stock(w)).toBe(60);
-      expect(await left(w)).toEqual([
-        [20, 0, 10],
-        [100, 100, 10],
-      ]);
-    });
-
-    it("V-18: an answer without `boxRows` voids as before: 460 to -40", async () => {
+    it("V-18: one answer for everything voids as before: 460 to -40", async () => {
       const w = await world("v18");
       const bill = await receivedBill(w, 100, 10);
       await sellOnOrder(w, 8);

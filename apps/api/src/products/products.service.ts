@@ -1376,8 +1376,7 @@ export class ProductsService {
     // Nor the SA-797 pack precondition: compared inside the tx, never written.
     for (const k of EXPECTED_PACK_FIELDS) delete data[k];
     delete data.packReading; // SA-946: the answer to the pack-reading question, never a column.
-    delete data.receivedReading; // W-2213: nor are its two other sources.
-    delete data.handReading;
+    delete data.receivedReading; // W-2213: nor is the one for what came in.
     delete data.costAnswer; // W-2159: the cost half of that answer, never a column either.
     // Force the (possibly auto-cleared) subcategory into the write when the section
     // was cleared but the client didn't also clear the subcategory.
@@ -1771,7 +1770,6 @@ export class ProductsService {
           to: data.unitsPerBox,
           reading: dto.packReading,
           receivedReading: dto.receivedReading,
-          handReading: dto.handReading,
           costAnswer: dto.costAnswer,
           mayPinCost,
           data,

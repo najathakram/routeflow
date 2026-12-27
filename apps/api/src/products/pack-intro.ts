@@ -14,7 +14,7 @@ export type PackReading = PackUnit;
 export const PACK_READINGS = ["box", "piece"] as const;
 
 /** Largest value a Decimal(10,3) column holds, and the Int4 ceiling the reorder columns share. */
-export const MAX_DECIMAL_10_3 = 9_999_999.999;
+const MAX_DECIMAL_10_3 = 9_999_999.999;
 const MAX_INT4 = 2_147_483_647;
 
 type Num = number | string | { toString(): string } | null | undefined;
@@ -23,15 +23,6 @@ export interface PackIntroLot {
   qty: Num;
   remainingQty: Num;
   unitCost: Num;
-  reference?: string | null;
-}
-/** W-2213: the figures when each source has its own answer; `reading` is then what was sold. */
-export interface PackIntroSplit {
-  stock: number;
-  /** The new average from the rows; null when they don't give today's, and `cost` divides the stored one. */
-  average: number | null;
-  cost: PackReading;
-  lotFactor: (lot: PackIntroLot) => number;
 }
 export interface PackIntroProduct {
   unitsPerBox?: number | null;
@@ -95,14 +86,17 @@ export function holdsStockOrCost(p: PackIntroProduct): boolean {
  * The changes a pack of `n` makes to a product's per-piece numbers, or null when nothing converts
  * (a "piece" reading, a pack that is not an introduction). Cost rounds at Decimal(10,4), stock at 3 dp.
  * A result below zero is allowed (SA-958: warned, never blocked).
+ * W-2213: with `split`, `reading` is what was sold; the stock is given, and cost and lots follow what came in.
  */
 export function packIntroChanges(
   product: PackIntroProduct,
   n: number,
   reading: PackReading,
-  split?: PackIntroSplit,
+  split?: { stock: number; received: PackReading },
 ): PackIntroChanges | null {
-  if ((reading !== "box" && !split) || !isPackIntroduction(product.unitsPerBox, n)) return null;
+  const received = split?.received ?? reading;
+  if (reading !== "box" && received !== "box") return null;
+  if (!isPackIntroduction(product.unitsPerBox, n)) return null;
   const overflow: PackIntroField[] = [];
   const out: PackIntroChanges = { product: {}, lots: [], overflow };
 
@@ -117,19 +111,18 @@ export function packIntroChanges(
     out.product[k] = v * n;
     if (out.product[k]! > MAX_INT4) overflow.push(k);
   }
+  if (received !== "box") return out;
   for (const k of ["averageCost", "standardCost"] as const) {
     const v = num(product[k]);
-    if (v != null && (split?.cost ?? "box") === "box") out.product[k] = round4(v / n);
+    if (v != null) out.product[k] = round4(v / n);
   }
-  if (split?.average != null) out.product.averageCost = split.average;
   for (const lot of product.stockLots ?? []) {
     const remaining = num(lot.remainingQty) ?? 0;
-    const f = split ? split.lotFactor(lot) : n;
-    if (remaining <= 0 || f === 1) continue;
+    if (remaining <= 0) continue;
     const change = {
       id: lot.id,
-      ...scaleLotShape(lot.qty, lot.unitCost, f),
-      remainingQty: round3(remaining * f),
+      ...scaleLotShape(lot.qty, lot.unitCost, n),
+      remainingQty: round3(remaining * n),
     };
     if (Math.max(change.qty, change.remainingQty) > MAX_DECIMAL_10_3) overflow.push("lotQty");
     out.lots.push(change);

@@ -6,6 +6,12 @@ import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { usePackReadingSave } from "./PackReadingAsk";
 
+const get = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  ...jest.requireActual("@/lib/api-client"),
+  apiClient: { get: (url: string) => get(url) },
+}));
+
 /** SA-961 R1: the save goes first; the server's 409 opens the question, and the answer re-sends the same save. */
 const required = {
   response: { status: 409, data: { code: API_ERROR_CODES.PACK_READING_REQUIRED } },
@@ -51,10 +57,10 @@ const PROVEN: PackAsk = {
     { side: "sold", qty: 8, each: 55, suggested: "box" },
   ],
   outcomes: [
-    { received: "piece", sold: "box", hand: "box", stock: 60, average: 10 },
-    { received: "piece", sold: "piece", hand: "piece", stock: 92, average: 10 },
-    { received: "box", sold: "box", hand: "box", stock: 460, average: 2 },
-    { received: "box", sold: "piece", hand: "piece", stock: 492, average: 2 },
+    { received: "piece", sold: "box", stock: 60, average: 10 },
+    { received: "piece", sold: "piece", stock: 92, average: 10 },
+    { received: "box", sold: "box", stock: 460, average: 2 },
+    { received: "box", sold: "piece", stock: 492, average: 2 },
   ],
 };
 const asking = (ask: PackAsk) => ({
@@ -95,7 +101,6 @@ describe("W-2213: one dialog, a line per source", () => {
       ...vars,
       receivedReading: "piece",
       packReading: "box",
-      handReading: "box",
     });
   });
 
@@ -181,6 +186,68 @@ describe("W-2213: one dialog, a line per source", () => {
     await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
     expect(mutation.mutate.mock.calls[1][0]).toEqual({ ...vars, packReading: "box" });
   });
+
+  it("PI-W25: no `ask`: each answer shows its result, below zero too", async () => {
+    const { user } = await open(required, { stock: 92, cost: 10 });
+    await user.click(screen.getByTestId("pack-reading-all-box"));
+    expect(screen.getByText(WAITING)).toBeInTheDocument();
+    await user.click(screen.getByTestId("pack-reading-cost-piece"));
+    expect(
+      screen.getByText("Stock: 92 now, 2,208 pieces after. Cost is $10.00 a piece, $240.00 a box."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("pack-reading-all-piece"));
+    expect(screen.getByText(/Stock: 92 now, 92 pieces after\./)).toBeInTheDocument();
+  });
+
+  it("PI-W25: a result below zero says so", async () => {
+    const { user } = await open(required, { stock: -4, cost: null });
+    await user.click(screen.getByTestId("pack-reading-all-box"));
+    expect(
+      screen.getByText("Stock: -4 now, -96 pieces after. That is below zero: check your answers."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["mutate", false],
+    ["mutateAsync", true],
+  ])(
+    "PI-W26: a second 409 opens the question again, on the stock of now, and the answer is sent (%s)",
+    async (_, useAsync) => {
+      const user = userEvent.setup();
+      const onError = jest.fn();
+      const answers = [asking(PROVEN), required];
+      const sent: unknown[] = [];
+      const mutation = {
+        mutate: jest.fn((v, opts) => {
+          sent.push(v);
+          if (answers.length > 0) opts.onError(answers.shift());
+        }),
+        mutateAsync: jest.fn((v) => {
+          sent.push(v);
+          return answers.length > 0 ? Promise.reject(answers.shift()) : Promise.resolve({});
+        }),
+      };
+      get.mockResolvedValue({ data: { name: "Acme", currentStock: "60", averageCost: null } });
+      renderWithProviders(
+        <Harness
+          mutation={mutation}
+          useAsync={useAsync}
+          onResult={onError}
+          options={{ onError }}
+          held={{ stock: 92, cost: null }}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(await screen.findByTestId("pack-reading-save"));
+      await user.click(await screen.findByTestId("pack-reading-all-piece"));
+      expect(get).toHaveBeenCalledWith("/products/p1");
+      expect(screen.getByText("Stock: 60 now, 60 pieces after.")).toBeInTheDocument();
+      await user.click(saveButton());
+      await waitFor(() => expect(sent).toHaveLength(3));
+      expect(sent[2]).toEqual({ ...vars, packReading: "piece" });
+      if (!useAsync) expect(onError).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("usePackReadingSave", () => {
