@@ -529,7 +529,7 @@ export default function NewInvoicePage() {
   const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
   // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
   // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
-  React.useEffect(() => {
+  const resuggestPrices = () => {
     if (!customer || pricingGate.blockPick) return;
     setItems((prev) => {
       let changed = false;
@@ -561,8 +561,9 @@ export default function NewInvoicePage() {
       });
       return changed ? next : prev;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
-  }, [customer?.id, pricingGate.blockPick]);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
+  React.useEffect(resuggestPrices, [customer?.id, pricingGate.blockPick]);
 
   // ── Selling units (VU-4a, B1218) ────────────────────────────────────────────
   // Staff only, and only under flag.units_v1: everyone else keeps today's row byte for byte.
@@ -1153,7 +1154,11 @@ export default function NewInvoicePage() {
     addProductFromCatalog(product, scanLevelForHit(code, product), {
       startOnDefaultUnit: scanCodeIsShared(code, product),
     });
-  const boxScan = useScanInNumberField(items, setItems, addScanned, saleLocked); // W-3205
+  // W-3205; a fee takes no products while the invoice-led switch is on
+  const boxScan = useScanInNumberField(items, setItems, addScanned, {
+    ...{ rows: rowRefs, who: customer?.id, reprice: resuggestPrices },
+    off: saleLocked || (ledOn && basis === "standalone"),
+  });
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.

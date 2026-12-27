@@ -8,7 +8,14 @@ import NewInvoicePage from "./page";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/api/customers", () => ({
-  useCustomers: () => ({ data: { data: [{ id: "cust-1", businessName: "Acme Co" }] } }),
+  useCustomers: () => ({
+    data: {
+      data: [
+        { id: "cust-1", businessName: "Acme Co" },
+        { id: "cust-2", businessName: "Acme Two", pricingTier: 2 },
+      ],
+    },
+  }),
   useCustomerPrices: () => ({ data: [] }),
 }));
 jest.mock("@/lib/api/products", () => ({
@@ -16,7 +23,13 @@ jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] } }),
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: mockRole ? { id: "u1", role: mockRole, tenantSlug: "acme" } : null }),
+}));
 const mockCreate = jest.fn();
+const mockSale = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: mockCreate, isPending: false }),
@@ -26,7 +39,7 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
-  useCreateSale: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateSale: () => ({ mutate: mockSale, isPending: false }),
   useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
 }));
 jest.mock("@/lib/api/margin", () => ({
@@ -39,12 +52,13 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 
-const ALPHA = { id: "p-a", name: "Alpha", pricePerUnit: "4.00" };
-const BETA = { id: "p-b", name: "Beta", pricePerUnit: "7.00" };
+const ALPHA = { id: "p-a", name: "Alpha", pricePerUnit: "4.00", priceTier2: "3.00" };
 const GAMMA = { id: "p-g", name: "Gamma", pricePerUnit: "2.00" };
 const SODA = { id: "p-s", name: "Soda", pricePerUnit: "60.00", unitsPerBox: 24 };
 const A = "1000000000009";
 const B = "012345678905";
+/** As the server answers it, with its barcode. */
+const BETA = { id: "p-b", name: "Beta", pricePerUnit: "7.00", barcode: B };
 const INSIDE_B = "45678905";
 const SODA_PACK = "2000000000024";
 const SODA_UNIT = "2000000000017";
@@ -64,7 +78,8 @@ function mockLookup(code: string): Promise<unknown> {
     ? Promise.resolve({ data: { barcode: stored, ...catalog[stored] } })
     : Promise.reject({ response: { status: 404 } });
 }
-const mockGet = jest.fn((url: string) => {
+const mockGet = jest.fn((url: string): Promise<unknown> => {
+  if (url === "/settings" && mockRole) return Promise.resolve({ data: { invoiceLed: true } });
   if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: {} });
   const code = url.split("/").pop()!;
   return (mockAnswer ?? mockLookup)(code);
@@ -89,14 +104,17 @@ const names = () =>
     .map((el) => (el as HTMLInputElement).value)
     .filter(Boolean);
 
-async function open(code = A, name = "Alpha") {
+const FEE = /^fee or correction \(no products\)$/i;
+async function form(basis = FEE, customer = "Acme Co") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(
-    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
-  );
+  await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
-  await user.click(await screen.findByText("Acme Co"));
+  await user.click(await screen.findByText(customer));
+  return user;
+}
+async function open(code = A, name = "Alpha", basis = FEE, customer = "Acme Co") {
+  const user = await form(basis, customer);
   await user.type(bar(), `${code}{Enter}`);
   await screen.findByDisplayValue(name);
   return user;
@@ -129,6 +147,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockAnswer = undefined;
+  mockRole = undefined;
   Element.prototype.scrollIntoView = jest.fn();
 });
 
@@ -254,6 +273,9 @@ describe("W-3205 a scan in a price or count box", () => {
     await release(product);
     expect(price().value).toBe("9");
     expect(price()).toHaveFocus();
+    expect(names()).toEqual(["Alpha"]); // nothing moves under what is being typed
+    await user.tab();
+    expect(price().value).toBe("9.00");
     expect(names()).toEqual(after);
   });
 
@@ -427,5 +449,193 @@ describe("W-3205 the server's loose matching", () => {
       ["p-a", 5, 1],
       ["p-b", 7, 2],
     ]);
+  });
+});
+
+describe("W-3205 while the lookup runs", () => {
+  /** `n` scans of `code`, each answered while the next one is half typed. */
+  async function rhythm(user: User, code: string, n: number) {
+    let release = held();
+    await user.keyboard(`${code}{Enter}`);
+    for (let k = 1; k < n; k++) {
+      await user.keyboard(code.slice(0, 6));
+      await release(catalog[code]);
+      release = held();
+      await user.keyboard(`${code.slice(6)}{Enter}`);
+    }
+    await release(catalog[code]);
+  }
+
+  it.each([
+    [
+      "a new product, price box",
+      [A],
+      B,
+      () => price(),
+      5,
+      [
+        ["p-a", 4, 1],
+        ["p-b", 7, 5],
+      ],
+    ],
+    [
+      "a product on it, price box",
+      [A, B],
+      B,
+      () => price(),
+      5,
+      [
+        ["p-a", 4, 1],
+        ["p-b", 7, 6],
+      ],
+    ],
+    ["the line's own product, price box", [A], A, () => price(), 3, [["p-a", 4, 4]]],
+    [
+      "the line's own product, count box",
+      [A],
+      A,
+      () => screen.getByLabelText("Qty"),
+      4,
+      [["p-a", 4, 5]],
+    ],
+    ["the line's own pack, pack box", [SODA_PACK], SODA_PACK, packs, 3, [["p-s", 60, 96]]],
+  ] as const)("counts every scan in a steady run: %s", async (_, on, code, box, n, lines) => {
+    const user = await open(on[0], catalog[on[0]].name as string);
+    for (const c of on.slice(1)) {
+      await user.type(bar(), `${c}{Enter}`);
+      await screen.findByDisplayValue(catalog[c].name as string);
+    }
+    await user.click(box());
+    await rhythm(user, code, n);
+    expect(await sent(user)).toEqual(lines);
+  });
+
+  it("keeps a scan-field add that lands while a code is typed in another line's price", async () => {
+    const user = await open();
+    await user.type(bar(), `${B}{Enter}`);
+    await screen.findByDisplayValue("Beta");
+    const release = held();
+    await user.type(bar(), `${B}{Enter}`);
+    await into(user, price(), INSIDE_B.slice(0, 4));
+    await release(BETA);
+    await user.keyboard(`${INSIDE_B.slice(4)}{Enter}`);
+    await waitFor(() => expect(names()).toContain("Gamma"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 1],
+      ["p-b", 7, 2],
+      ["p-g", 2, 1],
+    ]);
+  });
+
+  it("sends the scanned product when Save is pressed right after a price typed over it", async () => {
+    const user = await open();
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await user.keyboard("9");
+    await release(BETA);
+    expect(await sent(user)).toEqual([
+      ["p-a", 9, 1],
+      ["p-b", 7, 1],
+    ]);
+  });
+
+  it.each([
+    ["price", () => price(), "", 4],
+    ["count", () => screen.getByLabelText("Qty"), "", 4],
+    ["price, 9 typed before", () => price(), "9.5", 9.5],
+  ] as const)(
+    "another customer picked: that customer's price, %s box",
+    async (_, box, typed, value) => {
+      const user = await open(A, "Alpha", FEE, "Acme Two");
+      expect(price().value).toBe("3.00");
+      if (typed) {
+        await into(user, box(), typed);
+        await user.tab();
+      }
+      const release = held();
+      await into(user, box(), `${B}{Enter}`);
+      await user.click(screen.getByRole("button", { name: /remove customer/i }));
+      await user.click(screen.getByPlaceholderText(/search customers/i));
+      await user.click(await screen.findByText("Acme Co"));
+      await release(BETA);
+      expect(await sent(user)).toEqual([
+        ["p-a", value, 1],
+        ["p-b", 7, 1],
+      ]);
+    },
+  );
+
+  it.each(["0", "00", "0.00"])("keeps a typed %s: the item is free", async (typed) => {
+    const user = await open();
+    await into(user, price(), `${typed}${INSIDE_B}{Enter}`);
+    await waitFor(() => expect(names()).toEqual(["Alpha", "Gamma"]));
+    expect(await sent(user)).toEqual([
+      ["p-a", 0, 1],
+      ["p-g", 2, 1],
+    ]);
+  });
+
+  it.each(["10.00", "5.0", "0.00"])(
+    "still adds a code with a front 0 after a typed %s",
+    async (typed) => {
+      const user = await open();
+      await into(user, price(), `${typed}${B}{Enter}`);
+      await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
+      expect((await sent(user))[0]).toEqual(["p-a", Number(typed), 1]);
+    },
+  );
+
+  // the front 0 may be the scanner's, or missing in the stored code: as before, never the old price and never free
+  it.each([
+    ["12 digits", `0${B}`],
+    ["13 digits", `0${SODA_PACK}`],
+    ["8 digits, padded to 13", `00000${INSIDE_B}`],
+    ["a code stored without its front 0", "012345678929"],
+  ])("keeps the digits for 0 and then %s", async (_, keys) => {
+    catalog["12345678929"] = GAMMA;
+    const user = await open();
+    await into(user, price(), `${keys}{Enter}`);
+    await waitFor(() => expect(price()).not.toHaveFocus());
+    delete catalog["12345678929"];
+    expect(await sent(user)).toEqual([["p-a", Number(keys), 1]]);
+  });
+
+  it("does not join a price typed again after a click to the barcode", async () => {
+    const user = await open();
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await into(user, price(), "9.25");
+    await release(BETA);
+    expect(await sent(user)).toEqual([
+      ["p-a", 9.25, 1],
+      ["p-b", 7, 1],
+    ]);
+  });
+
+  it("leaves a fee alone where fees take no products", async () => {
+    mockRole = "SUPER_ADMIN";
+    const user = await form();
+    await user.type(await screen.findByPlaceholderText("Description…"), "Late fee");
+    await into(user, price(), "25");
+    await user.tab();
+    await into(user, price(), `${B}{Enter}`);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(screen.getByPlaceholderText("Description…")).toHaveValue("Late fee");
+    expect(price().value).toBe("12345678905.00"); // as before: the digits stay in the box, seen
+  });
+
+  it("changes nothing on a sale locked behind an unknown outcome", async () => {
+    const user = await open(A, "Alpha", /^new invoice/i);
+    const release = held();
+    await into(user, price(), `${B}{Enter}`);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await waitFor(() => expect(mockSale).toHaveBeenCalled());
+    await act(async () =>
+      mockSale.mock.calls[0][1].onError({ response: { status: 500, data: {} } }),
+    );
+    expect(price()).toBeDisabled();
+    await release(BETA);
+    expect(price().value).toBe("12345678905.00");
+    expect(names()).toEqual(["Alpha"]);
   });
 });
