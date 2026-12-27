@@ -61,8 +61,16 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   },
   {
     field: "standardCost",
-    canonical: "Cost",
-    aliases: ["Cost", "Purchase Rate", "Standard Cost", "Purchase Price"],
+    canonical: "Cost (per piece)",
+    aliases: [
+      "Cost (per piece)",
+      "Cost",
+      "Cost per piece",
+      "Piece Cost",
+      "Purchase Rate",
+      "Standard Cost",
+      "Purchase Price",
+    ],
   },
   {
     field: "costPerBox",
@@ -331,4 +339,22 @@ export interface ImportSkippedColumn {
 export interface ImportNote {
   text: string;
   next: string;
+}
+
+/**
+ * W-3297: how a products import reads the Cost column on boxed products. `box`: every one is the cost of a box.
+ * `box-doubtful`: only the ones that look wrong. `piece`: as written. Not sent: as written, and the question stays open.
+ */
+export type ImportCostIsPer = "box" | "box-doubtful" | "piece";
+
+/** W-3297: set when a Cost in the file looks like the cost of a whole box. One per file; the import never waits for it. */
+export interface ImportCostQuestion {
+  /** The answer this result was made with. */
+  answer?: ImportCostIsPer;
+  /** Rows whose Cost looks like a box cost. */
+  doubtful: number;
+  /** Boxed rows with a Cost: what `box` applies to. More than `doubtful` = a mixed file. */
+  boxed: number;
+  /** The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. */
+  example: { cost: number; pack: number; price: number };
 }

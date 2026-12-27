@@ -323,6 +323,45 @@ describeDb(
       expect(JSON.stringify(audits[0])).toContain("IMPORT");
     }, 30_000);
 
+    // W-3297: the import that undid a hand-corrected cost (7.25 back to the box figure 36.25), with its question answered
+    it("Cost 36.25 on a pack of 5, answered 'for a box', keeps 7.25; another business's product isn't touched", async () => {
+      const sku = `${RUN_MARKER}-ASK`;
+      const row = { name: "acme-ask-cola", sku, unit: "box", unitsPerBox: 5, pricePerUnit: 40 };
+      const mine = await prisma.product.create({ data: { ...row, tenantId, standardCost: 7.25 } });
+      createdProductIds.push(mine.id);
+      const slug = assertTestTenant(`qa-w3297-${randomUUID().slice(0, 8)}`, "import W-3297");
+      const other = await prisma.tenant.create({ data: { slug, name: `acme ${slug}` } });
+      const theirs = await prisma.product.create({
+        data: { ...row, tenantId: other.id, standardCost: 36.25 },
+      });
+      createdProductIds.push(theirs.id);
+      const run = (opts: { dryRun?: boolean; costIsPer?: "box" }) =>
+        tenantCtx.run(tenantId, () =>
+          importService.importProducts(Buffer.from(`SKU,Cost\n${sku},36.25\n`), "user-1", opts),
+        );
+      const costOf = async (id: string) =>
+        Number((await prisma.product.findUniqueOrThrow({ where: { id } })).standardCost);
+      try {
+        const seen = await run({ dryRun: true });
+        expect(seen.costQuestion).toEqual({
+          doubtful: 1,
+          boxed: 1,
+          example: { cost: 36.25, pack: 5, price: 40 },
+        });
+        expect((await run({ costIsPer: "box" })).unchanged).toBe(1);
+        expect(await costOf(mine.id)).toBe(7.25);
+
+        await run({}); // no answer: as before, the figure lands as written
+        expect(await costOf(mine.id)).toBe(36.25);
+        await run({ costIsPer: "box" }); // and the answer repairs it
+        expect(await costOf(mine.id)).toBe(7.25);
+        expect(await costOf(theirs.id)).toBe(36.25);
+      } finally {
+        await prisma.product.delete({ where: { id: theirs.id } });
+        await prisma.tenant.delete({ where: { id: other.id } });
+      }
+    }, 30_000);
+
     it("re-importing the same contacts file does not duplicate the consent AuditLog row", async () => {
       const run1Contacts = await tenantCtx.run(tenantId, () =>
         importService.importContacts(Buffer.from(contactsCsv()), "user-1"),

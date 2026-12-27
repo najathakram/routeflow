@@ -33,6 +33,7 @@ export class ProductImportJobService {
     userId: string;
     impersonatedBy?: string | null;
     fileName?: string;
+    costIsPer?: ProductImportJobData["costIsPer"];
     buffer: Buffer;
   }): Promise<{ jobId: string }> {
     const tenantId = this.prisma.getTenantId();
@@ -44,6 +45,7 @@ export class ProductImportJobService {
         userId: input.userId,
         impersonatedBy: input.impersonatedBy ?? null,
         fileName: input.fileName,
+        costIsPer: input.costIsPer,
         fileBase64: input.buffer.toString("base64"),
       },
       // attempts 1: an error is not retried. Bull still re-runs a STALLED job once; that is safe because the apply

@@ -49,8 +49,16 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   },
   {
     field: "standardCost",
-    canonical: "Cost",
-    aliases: ["Cost", "Purchase Rate", "Standard Cost", "Purchase Price"],
+    canonical: "Cost (per piece)",
+    aliases: [
+      "Cost (per piece)",
+      "Cost",
+      "Cost per piece",
+      "Piece Cost",
+      "Purchase Rate",
+      "Standard Cost",
+      "Purchase Price",
+    ],
   },
   {
     field: "costPerBox",

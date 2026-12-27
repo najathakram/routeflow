@@ -13,6 +13,7 @@ import {
   HttpStatus,
   BadRequestException,
   Body,
+  ParseEnumPipe,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { recorderOf } from "../invoices/payment-row-writer";
@@ -23,6 +24,8 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { UserRole } from "@prisma/client";
 import { ImportService } from "./import.service";
 import { parseInventoryExpectations } from "./inventory-import";
+import type { ImportCostIsPer } from "@routeflow/types";
+import { COST_IS_PER } from "./import-cost-per-box";
 import { ProductImportJobService } from "./product-import-job.service";
 import { MB, uploadLimits } from "../common/upload-limits";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -114,10 +117,13 @@ export class ImportController {
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: JwtPayload,
     @Query("dryRun") dryRun?: string,
+    @Query("costIsPer", new ParseEnumPipe(COST_IS_PER, { optional: true }))
+    costIsPer?: ImportCostIsPer,
   ) {
     if (!file) throw new BadRequestException("No file uploaded");
     return this.importService.importProducts(file.buffer, user.sub, {
       dryRun: dryRun === "true",
+      costIsPer,
       // W-1504 R9: a support-run import names the support user on its audit rows (cost rows and the summary row)
       impersonatedBy: user.impersonatedBy ?? null,
       fileName: file.originalname,

@@ -1,4 +1,5 @@
 import { HttpException } from "@nestjs/common";
+import type { ImportCostIsPer } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /** SA-823 section 5 (row 655): a regrouping product import that is too slow for one HTTP request runs as a background job. */
@@ -40,12 +41,28 @@ export function productImportJobReasonCode(reason: string | undefined): string {
     : API_ERROR_CODES.IMPORT_JOB_FAILED;
 }
 
+/** How a products import runs (`ImportService.importProducts`). */
+export interface ProductImportOptions {
+  dryRun?: boolean;
+  fileName?: string;
+  /** W-3297: is the Cost column per box or per piece on boxed products? Not given: as written. */
+  costIsPer?: ImportCostIsPer;
+  /** The HTTP apply sets this: a regrouping apply over IMPORT_FAMILY_SYNC_MAX_ROWS is queued instead of run inline. */
+  allowBackground?: boolean;
+  /** W-1504 R9: the platform admin running the import under impersonation; carried onto its audit rows. */
+  impersonatedBy?: string | null;
+  /** Rows walked so far / total (the background job reports it as progress). */
+  onProgress?: (done: number, total: number, counts: ProductImportJobCounts) => void;
+}
+
 export interface ProductImportJobData {
   tenantId: string;
   userId: string;
   /** W-1504 R9: the platform admin who started the apply under impersonation; the job's audit rows name it. */
   impersonatedBy?: string | null;
   fileName?: string;
+  /** W-3297: the answer to the cost question, so the job reads the file as its preview did. */
+  costIsPer?: ImportCostIsPer;
   /** The uploaded CSV (<= 10 MB), base64. The job re-plans live from it, exactly like a synchronous apply. */
   fileBase64: string;
 }

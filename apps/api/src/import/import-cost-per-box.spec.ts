@@ -305,4 +305,161 @@ describe("products import: Cost per box column (W-2407)", () => {
     ]);
     expect(out.rows[1].warnings).toBeUndefined();
   });
+
+  /**
+   * W-3297 (panel decision 2026-12-27): a Cost column that looks like box costs is asked about once, and the answer reads
+   * the column the same way in the preview and in the import. Without an answer the import does what it always did.
+   */
+  describe("products import: is the Cost column per box or per piece? (W-3297)", () => {
+    const stored = (over: Record<string, unknown> = {}) => ({
+      name: "acme-cola",
+      sku: null,
+      barcode: null,
+      kind: "STANDARD",
+      parentProductId: null,
+      unit: "box",
+      unitsPerBox: 12,
+      currentStock: 0,
+      pricePerUnit: 48,
+      standardCost: null,
+      averageCost: null,
+      trackedSubcategoryId: null,
+      ...over,
+    });
+    type Answer = "box" | "box-doubtful" | "piece";
+    const preview = (csv: string, costIsPer?: Answer): Promise<any> =>
+      service.importProducts(Buffer.from(csv), "user-1", { dryRun: true, costIsPer });
+    const apply = (csv: string, costIsPer?: Answer): Promise<any> =>
+      service.importProducts(Buffer.from(csv), "user-1", { costIsPer });
+    const costOf = (row: any) => row.changes?.standardCost?.to;
+
+    const HEAD = "Name,Rate,Units Per Box,Cost\n";
+    const BOX = `${HEAD}acme-cola,48,12,47\n`;
+    const MIXED = `${HEAD}acme-a,48,12,47\nacme-b,48,12,3.92\n`;
+
+    it("Cost 47, box of 12, sells 48, answer box: 3.9167 in the preview and in the import", async () => {
+      stubProductCatalog(prisma, []);
+      const seen = await preview(BOX, "box");
+      expect(costOf(seen.rows[0])).toBe(3.9167);
+      expect(seen.warnings).toEqual([]);
+
+      await apply(BOX, "box");
+      expect(productsService.create.mock.calls[0][0].standardCost).toBe(3.9167);
+    });
+
+    it("asks once, with the figures of the first row that looks wrong", async () => {
+      stubProductCatalog(prisma, []);
+      expect((await preview(BOX)).costQuestion).toEqual({
+        doubtful: 1,
+        boxed: 1,
+        example: { cost: 47, pack: 12, price: 48 },
+      });
+      expect((await preview(MIXED, "box-doubtful")).costQuestion).toEqual({
+        answer: "box-doubtful",
+        doubtful: 1,
+        boxed: 2,
+        example: { cost: 47, pack: 12, price: 48 },
+      });
+    });
+
+    it("no answer, or one piece: stores 47, as before", async () => {
+      stubProductCatalog(prisma, []);
+      await apply(BOX);
+      await apply(BOX, "piece");
+      expect(productsService.create.mock.calls.map(([d]) => d.standardCost)).toEqual([47, 47]);
+    });
+
+    it("a mixed file, only those that look wrong: 47 becomes 3.9167 and 3.92 stays", async () => {
+      stubProductCatalog(prisma, []);
+      const out = await preview(MIXED, "box-doubtful");
+      expect(out.rows.map(costOf)).toEqual([3.9167, 3.92]);
+      await apply(MIXED, "box-doubtful");
+      expect(productsService.create.mock.calls.map(([d]) => d.standardCost)).toEqual([
+        3.9167, 3.92,
+      ]);
+    });
+
+    it("no pack on the row, or a pack of 1: Cost 5 stays 5 with answer box, and is not counted", async () => {
+      stubProductCatalog(prisma, []);
+      const out = await preview(`${HEAD}acme-a,48,12,47\nacme-b,4,,5\nacme-c,4,1,5\n`, "box");
+      expect(out.rows.map(costOf)).toEqual([3.9167, 5, 5]);
+      expect(out.skipped).toBe(0);
+      expect(out.costQuestion).toMatchObject({ doubtful: 1, boxed: 1 });
+    });
+
+    it("stored 47, file 47: asks although nothing changes; answer box repairs it", async () => {
+      stubProductCatalog(prisma, stored({ standardCost: "47.0000" }));
+      const csv = "Name,Cost\nacme-cola,47\n";
+      const out = await preview(csv);
+      expect(out.unchanged).toBe(1);
+      expect(out.costQuestion).toMatchObject({
+        doubtful: 1,
+        example: { cost: 47, pack: 12, price: 48 },
+      });
+      expect(costOf((await preview(csv, "box")).rows[0])).toBe(3.9167);
+    });
+
+    it("a hand-corrected 7.25 is not undone: file 36.25 on a pack of 5, no Rate", async () => {
+      // the price alone does not give it away (36.25 is under 200 / 5): the stored average x 5 does
+      const own = {
+        unitsPerBox: 5,
+        pricePerUnit: 200,
+        averageCost: "7.2500",
+        standardCost: "7.2500",
+      };
+      stubProductCatalog(prisma, stored(own));
+      const csv = "Name,Cost\nacme-cola,36.25\n";
+      const before = await preview(csv);
+      expect(costOf(before.rows[0])).toBe(36.25); // what an unanswered import still writes
+      expect(before.costQuestion).toMatchObject({ doubtful: 1 });
+      const out = await apply(csv, "box");
+      expect(out.unchanged).toBe(1);
+      expect(productsService.update).not.toHaveBeenCalled();
+    });
+
+    it("a right piece cost on a product whose stored average is a box cost is not asked about", async () => {
+      stubProductCatalog(
+        prisma,
+        stored({ unitsPerBox: 5, pricePerUnit: 50, averageCost: "37.5000" }),
+      );
+      expect(await preview("Name,Cost\nacme-cola,7.5\n")).not.toHaveProperty("costQuestion");
+    });
+
+    it.each([
+      ["price 0", `${HEAD}acme-a,0,12,47\n`],
+      ["the cost is exactly the price of one piece", `${HEAD}acme-a,48,12,4\n`],
+      ["no pack", `${HEAD}acme-a,48,,47\n`],
+      ["a pack of 1", `${HEAD}acme-a,40,1,47\n`],
+      ["no Cost", `${HEAD}acme-a,48,12,\n`],
+      ["Cost per box filled in", "Name,Rate,Units Per Box,Cost per box\nacme-a,40,12,47\n"],
+    ])("does not ask: %s", async (_why, csv) => {
+      stubProductCatalog(prisma, []);
+      expect(await preview(csv)).not.toHaveProperty("costQuestion");
+    });
+
+    it("a row that is left out anyway is not counted (its pack differs from the stored one)", async () => {
+      stubProductCatalog(prisma, stored({ unitsPerBox: 10 }));
+      const out = await preview(BOX);
+      expect(out.rows[0].action).toBe("skip");
+      expect(out).not.toHaveProperty("costQuestion");
+    });
+
+    it("a variant with no pack of its own is judged and divided by the family's", async () => {
+      prisma.product.findMany.mockResolvedValue([]);
+      prisma.product.findFirst.mockResolvedValue({ id: "fam-1", unitsPerBox: 12 });
+      const target = { key: "acme-soda", name: "Acme Soda", id: "fam-1", state: "existing" };
+      familyImport.planRows.mockResolvedValue({
+        decisions: new Map([[0, { existing: null, target, label: "Cola", info: {} }]]),
+        newFamilies: new Map(),
+        created: new Map(),
+      });
+      const csv = "Name,Family,Variant Name,Rate,Cost\nacme-cola,Acme Soda,Cola,48,47\n";
+      const out = await preview(csv, "box");
+      expect(costOf(out.rows[0])).toBe(3.9167);
+      expect(out.costQuestion).toMatchObject({
+        boxed: 1,
+        example: { cost: 47, pack: 12, price: 48 },
+      });
+    });
+  });
 });
