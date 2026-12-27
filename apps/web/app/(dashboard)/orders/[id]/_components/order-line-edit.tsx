@@ -239,9 +239,7 @@ function substituteDtoUpdate(it: EditItemState): ItemUpdate {
     substituteProductId: it.substituteProductId,
     qty: it.qty,
     ...boxedDtoFields(it),
-    ...(isPriceOverridden(it)
-      ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason }
-      : {}),
+    ...(sendsPrice(it) ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason } : {}),
   };
 }
 
@@ -272,6 +270,9 @@ export function addedLineStartPrice(
 function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolean {
   return Math.abs(it.unitPrice - it.basePrice) > 0.0001;
 }
+
+/** A new or substitute line sends a typed price even at list: without one the server takes the customer's own. */
+const sendsPrice = (it: EditItemState) => !!it.priceEdited || isPriceOverridden(it);
 
 type PriceMove = Pick<
   EditItemState,
@@ -468,9 +469,6 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
   const updates: ItemUpdate[] = [];
 
   for (const edited of items) {
-    // A line is overridden when its net unit price diverges from the list/base
-    // price in EITHER direction (discount or upsell) — see isPriceOverridden.
-    const overridden = isPriceOverridden(edited);
     const newNote = edited.notes?.trim() ? { notes: edited.notes.trim() } : {};
     if (edited.isNew) {
       if (edited.isUnlisted) {
@@ -488,7 +486,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
           qty: edited.qty,
           ...boxedDtoFields(edited),
           ...(edited.unitLabel ? { unitLabel: edited.unitLabel } : {}),
-          ...(overridden
+          ...(sendsPrice(edited)
             ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
             : {}),
           ...newNote,
@@ -506,7 +504,10 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     const origQty =
       orig.unitLabel != null ? (unitLineCount(orig) ?? edited.originalQty) : Number(orig.qty);
     const qtyChanged = Math.abs(edited.qty - origQty) > 0.0001;
-    const priceChanged = Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001;
+    const priceChanged =
+      Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
+      // the stored price was for another unit, so the same figure typed here is a new price
+      (!!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();

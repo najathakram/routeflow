@@ -1,8 +1,8 @@
 /**
  * #2381: the order-edit page marks a line whose price the operator TYPED, so the unit picker's
  * first-sight refresh (which re-runs on every remount — "Not available" → Undo) never snaps it back
- * to the ladder. A deliberate unit change clears the mark: its price is the ladder's. Payloads are
- * unchanged (buildItemUpdates never reads the flag).
+ * to the ladder. A deliberate unit change clears the mark: its price is the ladder's. The save reads
+ * the mark to send a typed list price (W-2864, W-2888); the mark itself is never a request field.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -33,6 +33,6 @@ describe("order-edit typed price survives a picker remount (#2381)", () => {
   it("buildItemUpdates never sends it", () => {
     const at = src.indexOf("export function buildItemUpdates");
     expect(at).toBeGreaterThan(-1);
-    expect(src.slice(at, at + 6000)).not.toMatch(/priceEdited/);
+    expect(src.slice(at, at + 6000)).not.toMatch(/priceEdited\s*[:,}]/);
   });
 });

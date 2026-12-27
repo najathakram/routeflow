@@ -93,6 +93,7 @@ let units: unknown[];
 let catalog: unknown[];
 let priceEditAllowed: boolean;
 let history: unknown[];
+let tier: number;
 
 let clock = 1_000_000;
 beforeEach(() => {
@@ -104,12 +105,13 @@ beforeEach(() => {
   units = [];
   catalog = [];
   history = [];
+  tier = 1;
   priceEditAllowed = true;
   get.mockImplementation(async (url: string) => {
     if (url === "/orders/o1") return { data: order };
     if (url === "/tenants/me/addons") return { data: { addons: [] } };
     if (url === "/billing/subscription") return { data: { flags } };
-    if (url === "/customers/c1") return { data: { id: "c1", pricingTier: 1 } };
+    if (url === "/customers/c1") return { data: { id: "c1", pricingTier: tier } };
     if (url.startsWith("/customers/c1/prices")) {
       if (prices === "fails") throw Object.assign(new Error("down"), { response: { status: 500 } });
       return { data: prices };
@@ -463,6 +465,103 @@ it("a delivered line that is locked never moves; one that can be corrected sends
   ]);
 });
 
+/** W-2864, W-2888: the server prices a line sent without a price at the customer's own, so a typed list price is sent. */
+describe("a price equal to the list price, for a customer whose own price is lower", () => {
+  /** An added line, a box of its own on the page. */
+  const added = (name: string) =>
+    screen.getByText(`Cola - ${name}`).closest<HTMLElement>("[data-line-id]")!;
+  const swap = async (user: User, from: string, to: string) => {
+    await user.click(within(row(from)).getByRole("button", { name: "Substitute" }));
+    await user.click(await screen.findByRole("button", { name: new RegExp(`Cola - ${to}`) }));
+    await settle();
+  };
+  const caseAt45 = () => {
+    tier = 2;
+    flags = ["flag.units_v1"];
+    units = [level({ priceTier2: "45.00", isDefaultSelling: true })];
+    catalog = [variant("Kiwi"), variant("Plum")];
+  };
+
+  it("an added Case, typed by hand", async () => {
+    caseAt45();
+    const user = await open([line("Lime")]);
+    await add(user, "Kiwi");
+    await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+    await type(user, added("Kiwi"), "50");
+    expect(values()).toEqual(["13.00", "50.00"]);
+    expect(await pricesSent(user)).toEqual([["p-Kiwi", 50]]);
+  });
+
+  it("an added Case, by the button", async () => {
+    caseAt45();
+    const user = await open([line("Lime")]);
+    await add(user, "Kiwi");
+    await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+    await add(user, "Plum");
+    await waitFor(() => expect(values()).toEqual(["13.00", "45.00", "45.00"]));
+    await type(user, added("Kiwi"), "50");
+    await tap(user, "Make it $50.00 too");
+    expect(values()).toEqual(["13.00", "50.00", "50.00"]);
+    expect(await pricesSent(user)).toEqual([
+      ["p-Kiwi", 50],
+      ["p-Plum", 50],
+    ]);
+  });
+
+  it("a substitute, typed by hand", async () => {
+    tier = 2;
+    catalog = [variant("Kiwi", { priceTier2: 11 })];
+    const user = await open([line("Lime", 11)]);
+    await swap(user, "Lime", "Kiwi");
+    expect(values()).toEqual(["11.00"]);
+    await type(user, row("Lime"), "13");
+    expect(await pricesSent(user)).toEqual([["li-Lime", 13]]);
+  });
+
+  it("a substitute, by the button", async () => {
+    tier = 2;
+    catalog = [variant("Kiwi", { priceTier2: 11 })];
+    const user = await open([line("Lime", 11), line("Mango", 11)]);
+    await swap(user, "Mango", "Kiwi");
+    await type(user, row("Lime"), "13");
+    await tap(user, "Make it $13.00 too");
+    expect(values()).toEqual(["13.00", "13.00"]);
+    expect(await pricesSent(user)).toEqual([
+      ["li-Lime", 13],
+      ["li-Mango", 13],
+    ]);
+  });
+
+  it("a saved box line changed to a Case, typed by hand at the box's old price", async () => {
+    caseAt45();
+    const user = await open([line("Lime")]);
+    const unit = await within(row("Lime")).findByRole("combobox", { name: /Sell .* by/ });
+    await user.selectOptions(unit, "Case");
+    expect(values()).toEqual(["45.00"]);
+    await type(user, row("Lime"), "13");
+    expect(await pricesSent(user)).toEqual([["li-Lime", 13]]);
+  });
+
+  it("a price nobody typed is still not sent", async () => {
+    flags = ["flag.units_v1"];
+    units = [level({ isDefaultSelling: true })];
+    catalog = [variant("Kiwi"), variant("Plum")];
+    const user = await open([line("Lime"), line("Mango")]);
+    await swap(user, "Mango", "Plum");
+    await add(user, "Kiwi");
+    await waitFor(() => expect(values()).toEqual(["13.00", "13.00", "50.00"]));
+    // through both price boxes, typing nothing
+    for (const box of [rate(row("Mango")), rate(added("Kiwi"))]) {
+      await user.click(box);
+      await user.tab();
+      await user.tab();
+    }
+    const items = await save(user);
+    expect(items).toHaveLength(2);
+    for (const i of items) expect(i).not.toHaveProperty("unitPrice");
+  });
+});
+
 describe("a line that can't move is named, and why", () => {
   const out = { status: "DELIVERED", deliveredQty: 20, lineEditMode: "LOCKED" };
   const partly = { status: "PARTIALLY_DELIVERED" };
@@ -544,8 +643,8 @@ describe("a line that can't move is named, and why", () => {
   });
 
   it("a unit line whose count can't be read: a tap on it would have refused the save", async () => {
-    const broken = { ...cases("Peach", 2), qty: 3, boxes: 0, pieces: 0 };
-    const user = await open([cases("Lime", 2), cases("Mango", 2), broken]);
+    const broken = { ...cases("Peach", 4), qty: 5, boxes: null, pieces: null }; // R-4818's line
+    const user = await open([cases("Lime", 4), cases("Mango", 4), broken]);
     expect(within(row("Peach")).getByText("This line needs repair")).toBeInTheDocument();
     await type(user, row("Lime"), "12");
     says("One other flavor is still $13.00. Peach can't be changed here, so it stays at $13.00.");
