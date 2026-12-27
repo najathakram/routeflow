@@ -28,6 +28,8 @@ const SCOPE = "invoiceCreate";
 interface Stored {
   fingerprint: string;
   invoiceId: string;
+  /** The draft's last change when its create finished; absent on keys saved before W-3296. */
+  updatedAt?: string;
 }
 
 /** The response shape of POST /invoices (create()'s include), read again for a replay. */
@@ -88,6 +90,12 @@ export function invoiceCreateReplay(
       .invoice.findUnique({ where: { id }, include: CREATED_INCLUDE });
     return inv && inv.status !== "VOID" ? inv : null;
   };
+  /** A key older than a day: a draft someone changed since is theirs, and a sent invoice only answers Save and send. */
+  const untouched = async (hit: Stored) => {
+    const inv = await live(hit.invoiceId);
+    if (inv?.status !== "DRAFT") return (body as { send?: boolean }).send ? inv : null;
+    return inv.updatedAt.toISOString() === hit.updatedAt ? inv : null;
+  };
   const load = async (id: string) => {
     const inv = await live(id);
     if (inv) return inv;
@@ -112,7 +120,7 @@ export function invoiceCreateReplay(
       const inv = recent
         ? await load(storedId(recent) as string)
         : old.fingerprint === fingerprint
-          ? await live(old.invoiceId)
+          ? await untouched(old)
           : null;
       if (!inv) return null;
       replayed = committedReplay = true;
@@ -144,7 +152,9 @@ export function invoiceCreateReplay(
         }
         const created = await write(tx);
         if (idem && key) {
-          await idem.save(key, tenantId, SCOPE, { fingerprint, invoiceId: created.id }, tx);
+          const row = await tx.invoice.findUnique({ where: { id: created.id } }); // after every write above
+          const hit = { fingerprint, invoiceId: created.id, updatedAt: row?.updatedAt };
+          await idem.save(key, tenantId, SCOPE, hit, tx);
         }
         return { created };
       });
