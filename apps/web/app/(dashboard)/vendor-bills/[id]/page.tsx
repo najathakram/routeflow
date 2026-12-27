@@ -1,6 +1,6 @@
 "use client";
 
-import { PREF } from "@routeflow/types";
+import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -1077,7 +1077,10 @@ export default function VendorBillDetailPage() {
         }
         // The goods are in, or this window's delivery is out of date: close it, the bill has re-read.
         const saved = isSpentKey(err) || isAlreadyReceived(err);
-        if (saved) {
+        // This 410 reaches the page when another send of the same try may have booked it: never "failed".
+        const undone =
+          err?.response?.data?.code === API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED;
+        if (saved || undone) {
           setUnlinkedConfirm(null);
           setPackSizeConfirm(null);
           setIsReceiveOpen(false);
@@ -1086,20 +1089,27 @@ export default function VendorBillDetailPage() {
           (o) => receiveErrors.current.push(toast(o)),
           err,
           () =>
-            outcomeUnknown(err)
+            undone
               ? {
-                  title: `We don't know if the goods on ${bill.billNumber} were received`,
+                  title: `Check what's received on ${bill.billNumber}`,
                   description:
-                    "Press the button again to find out. The same delivery is not counted twice.",
-                  variant: "error",
+                    "Your first try was undone. Check the bill, then enter only what's missing.",
+                  variant: "warning",
                 }
-              : {
-                  title: saved
-                    ? `Already received on ${bill.billNumber}`
-                    : `Failed to mark ${bill.billNumber} received`,
-                  description: genericToastCopy(err),
-                  variant: saved ? "warning" : "error",
-                },
+              : outcomeUnknown(err)
+                ? {
+                    title: `We don't know if the goods on ${bill.billNumber} were received`,
+                    description:
+                      "Press the button again to find out. The same delivery is not counted twice.",
+                    variant: "error",
+                  }
+                : {
+                    title: saved
+                      ? `Already received on ${bill.billNumber}`
+                      : `Failed to mark ${bill.billNumber} received`,
+                    description: genericToastCopy(err),
+                    variant: saved ? "warning" : "error",
+                  },
         );
       },
     };
