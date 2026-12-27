@@ -301,6 +301,12 @@ export function shelfGapByProduct(
       out.set(productId, { pieces: 0, factor: 1 });
       continue;
     }
+    // W-3157: every line sold at one known size: the gap is known in it, whatever the pack is today
+    const size = new Set(sizes).size === 1 ? sizes[0] : undefined;
+    if (own && size) {
+      out.set(productId, { pieces: booked - onLines, factor: size });
+      continue;
+    }
     if ("unknown" in pack || own) {
       const reason = "unknown" in pack ? pack.reason : "its lines were sold at different sizes";
       out.set(productId, { unresolved: true, reason });

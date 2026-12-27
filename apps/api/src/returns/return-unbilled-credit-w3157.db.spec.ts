@@ -1100,6 +1100,68 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     90_000,
   );
 
+  /** The line lowered to 2 packs by hand; `booked`: the order's sale rows lowered to those 48 pieces too. */
+  const lowered = async (make: Parameters<typeof resized>[0], booked = false) => {
+    const s = await resized(make);
+    const where = { tenantId: s.tenantId };
+    await h.prisma.orderItem.updateMany({
+      where,
+      data: { qty: 2, deliveredQty: 2, invoicedQty: 2 },
+    });
+    if (booked)
+      await h.prisma.stockMovement.updateMany({
+        where: { ...where, type: "SALE" },
+        data: { quantity: -48 },
+      });
+    return s;
+  };
+  const rows = [24, null];
+
+  it.each(
+    rows.flatMap((stored) =>
+      (
+        [
+          [{ to: null }, "D4 R48", [0, 10]],
+          [{ to: null }, "C4 R48", [10, 0]],
+          [{ to: 12 }, "D4 R48", [0, 10]],
+        ] as const
+      ).map(([make, steps, want]) => [{ ...make, stored }, steps, want] as const),
+    ),
+  )(
+    "one unit, A1 (6 packs out, the line says 2): %j %s",
+    async (make, steps, want) => {
+      const s = await lowered(make);
+      const before = (await s.now()).shelf;
+      expect(await run(s, steps)).toEqual(want);
+      expect((await s.now()).shelf - before).toBe(144);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["D4 D4", [0, "x"]],
+    ["D7", ["x"]],
+    ["R48 D4", [10, 0]],
+    ["R96 D2", [10, 0]],
+  ])(
+    "one unit, A1 (6 packs out, the line says 2): %s",
+    async (steps, want) => {
+      expect(await run(await lowered({ to: null, stored: null }), steps)).toEqual(want);
+    },
+    90_000,
+  );
+
+  it.each(rows)(
+    "one unit, A2 (only 2 packs out, row stores %j): 4 back stays refused, 2 save",
+    async (stored) => {
+      const s = await lowered({ to: null, stored }, true);
+      for (const role of ["DRIVER", undefined])
+        await expect(s.back(4, role, role === undefined)).rejects.toThrow("of 2");
+      expect(await run(s, "D2")).toEqual([10]);
+    },
+    90_000,
+  );
+
   // each pins one condition of `isCertain`: without it these read as certain and credit 0.00
   it("a second line of the product that never left is not certain: 34 back is 12.00", async () => {
     const s = await sale({
