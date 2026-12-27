@@ -51,20 +51,19 @@ interface Stored {
   data?: KeptBill;
 }
 
-const typed = (l: LineItemRow): KeptLine => ({
-  productId: l.productId,
-  description: l.description,
-  unit: l.unit,
-  qty: l.qty,
-  touched: l.touched,
-  costTyped: l.costTyped,
-  packTapped: l.packTapped,
-  packTyped: l.packTyped,
-  casesWas: l.casesWas,
-  byCase: Number(l.packSize) > 1,
-  unitCost: l.costTyped || !l.productId ? l.unitCost : "",
-  packSize: l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
-});
+/** Kept as they are; cost and pack only when the person set them. */
+const AS_IS =
+  "productId description unit qty touched costTyped packTapped packTyped casesWas".split(
+    " ",
+  ) as (keyof LineItemRow)[];
+
+const typed = (l: LineItemRow) =>
+  ({
+    ...Object.fromEntries(AS_IS.map((k) => [k, l[k]])),
+    byCase: Number(l.packSize) > 1,
+    unitCost: l.costTyped || !l.productId ? l.unitCost : "",
+    packSize: l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
+  }) as KeptLine;
 
 function raw(key: string): Stored | null {
   try {
