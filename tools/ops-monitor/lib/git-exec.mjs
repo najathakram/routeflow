@@ -96,7 +96,7 @@ function killTree(child) {
  */
 export function runGit(
   args,
-  { cwd, env, input, timeoutMs, deadline, cmd = "git", spawn = nodeSpawn } = {},
+  { cwd, env, input, timeoutMs, deadline, onSpawn, cmd = "git", spawn = nodeSpawn } = {},
 ) {
   // `deadline` (epoch ms, a specs-lock lease's end) caps the timeout, counted from the spawn itself:
   // time spent queued in the limiter is not free. A passed deadline never spawns.
@@ -114,13 +114,17 @@ export function runGit(
       child = spawn(cmd, args, {
         cwd,
         env: { ...process.env, ...(env ?? {}), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
-        detached: !WIN, // own process group on POSIX so the timeout can kill the whole tree
+        // Own process group on POSIX so the timeout can kill the whole tree. Under the specs lock on
+        // Windows too: a git that dies with its owner leaves its own children (rebase, hooks) running,
+        // and a waiter could not tell.
+        detached: !WIN || !!onSpawn,
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (e) {
       return reject(spawnError(e));
     }
+    if (child.pid) onSpawn?.(child.pid);
     const out = [];
     const err = [];
     let size = 0;

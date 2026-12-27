@@ -43,6 +43,7 @@
 - `apps/api/src/platform-admin/dto/update-tenant-status.dto.ts`: `UpdateTenantStatusDto`
 - `apps/api/src/platform-admin/entitlement-sweep.controller.ts`: `EntitlementSweepController{page(cursor?, limit?)}`
   - routes: `GET /platform-admin/entitlements/sweep page`
+- `apps/api/src/platform-admin/feature-change.override.ts`: `refuse(code, message, extra)`, `OverrideChanges{validate(tenantId, dto), confirmFor(tenantId, dto, rows), previewRow(tenantId, dto, c), applyOne(tx, tenantId, actorId, dto, c), undoOne(tx, tenantId, actorId, c, inputs, skippedExpired)}`
 - `apps/api/src/platform-admin/feature-change.service.ts`: `interface OverrideSnapshot`, `interface FeatureChangeRecord`, `interface FeatureChangeSetMeta`, `interface SkippedExpired`, `interface FeatureChangePreviewRow`, `FeatureChangeService{inputsHash(tenantId, db), undoHash(tenantId, db), preview(tenantId, dto), assertFresh(tenantId, expected?), apply(tenantId, actorId, dto), undo(tenantId, actorId, auditId, reason), writeAudit(tx, tenantId, actorId, entry)}`, `auditRowData(tenantId, actorId, action, meta)`
 - `apps/api/src/platform-admin/pay-request.controller.ts`: `PayRequestDto`, `PayRequestController{view(id), ask(id, dto, admin)}`
   - routes: `GET /platform-admin/tenants/:id/pay-request view`, `POST /platform-admin/tenants/:id/pay-request ask`

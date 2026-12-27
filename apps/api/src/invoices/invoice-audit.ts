@@ -39,7 +39,7 @@ export const REVISION_LINE_SELECT = selectOf(
   "id productId description notes qty boxes pieces unitPrice discount subtotal",
 );
 export const REVISION_HEADER_SELECT = selectOf(
-  "discount shippingFee taxAmount total dueDate paymentTermsLabel terms referenceNumber subject notes",
+  "discount shippingFee taxAmount total dueDate issueDate paymentTermsLabel terms referenceNumber subject notes",
 );
 /** Both revision selects under one name, for a reader that spreads them into its own select. */
 export const REVISION_SELECT = { header: REVISION_HEADER_SELECT, line: REVISION_LINE_SELECT };
@@ -52,6 +52,7 @@ export type RevisionView = {
   taxAmount: unknown;
   total: unknown;
   dueDate: Date | string | null | undefined;
+  issueDate?: Date | string | null;
   paymentTermsLabel?: string | null;
   terms?: string | null;
   referenceNumber?: string | null;
@@ -119,6 +120,10 @@ function writeRevised(
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
   },
 ) {
+  // W-3148: the invoice date is on the row only when the save moved it.
+  const iso = (v: RevisionView["issueDate"]) => (v ? new Date(v).toISOString() : null);
+  const moved = iso(p.before.issueDate) !== iso(p.after.issueDate) && !!p.before.issueDate;
+  const dated = (v: RevisionView) => moved && { issueDate: iso(v.issueDate) };
   const meta = {
     source: p.source,
     invoiceId: p.invoiceId,
@@ -132,8 +137,8 @@ function writeRevised(
     // A writer's extra (IF-1S PR 3: the sale edit's source, reason and stock lines) rides along, but before and after
     // are always the full revision figures, never an extra's narrower copy (the revisions read shows them as they are).
     ...p.extra,
-    before: revisionFigures(p.before, p.paid),
-    after: revisionFigures(p.after, p.paid),
+    before: { ...revisionFigures(p.before, p.paid), ...dated(p.before) },
+    after: { ...revisionFigures(p.after, p.paid), ...dated(p.after) },
   };
   // IF-2b: the support user rides on every writer, passed or read from the request's support session.
   const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
@@ -272,7 +277,8 @@ export function countLinesChanged(prior: PriorLine[], next: PriorLine[]): number
  * A NON-DRAFT invoice was restated by an order edit (`rebuildSiblingDrafts` preserveStatus, or the issued
  * deposit mirror): the `invoice.revised` row, plus the `invoice.overpaid-after-restatement` row when the
  * confirmed payments now exceed the new total (the status helper holds it out of PAID; `overpaidBy`
- * shows the excess). Both in the restating transaction. The issue date is never touched by a revision.
+ * shows the excess). Both in the restating transaction. A restatement itself never moves the issue date (W-3148: a
+ * sent sale's edit writes it, and then the row carries both days).
  */
 export async function auditRestatement(
   tx: AuditTx,

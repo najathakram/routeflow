@@ -59,6 +59,8 @@ type LineLike = {
   unitLabel?: string | null;
   unitsPerBox?: number | null;
   status?: string | null;
+  deliveredQty?: unknown;
+  qty?: unknown;
 };
 
 export interface UnitEditContext {
@@ -301,12 +303,23 @@ export function assertUnitLabelNamed(
  */
 export function assertNoPackRedenomination(
   li: LineLike | undefined,
-  item: { action?: string; substituteProductId?: string },
+  item: { action?: string; substituteProductId?: string; billOnly?: true; qty?: number },
   resolved: ResolvedLineUnits | undefined,
 ): void {
   if (li?.unitLabel == null || resolved == null || resolved.unitLabel != null) return;
   if (item.substituteProductId != null || item.action === "CANCEL" || item.action === "DELETE")
     return;
+  // W-3151: "customer has them" on a sale edit. Removing and re-adding would take the goods off the shelf twice.
+  if (item.billOnly)
+    throw new ConflictException({
+      code: API_ERROR_CODES.UNIT_AWARE_LINE,
+      reason: "UNIT_TO_PIECES",
+      delivered: Number(li.deliveredQty),
+      billed: item.qty,
+      // No line named when pieces were already kept: "Back on the shelf" would not move them.
+      lineId: Number(li.deliveredQty) > Number(li.qty) ? undefined : li.id,
+      message: `The customer has ${Number(li.deliveredQty)} pieces and this bills ${item.qty}. Bill all ${Number(li.deliveredQty)}, or keep the ${li.unitLabel}.`,
+    });
   throw new ConflictException({
     code: API_ERROR_CODES.UNIT_AWARE_LINE,
     message: `This line is sold by the ${li.unitLabel} — switching it back to the pack isn't supported yet. Remove the line and re-add it.`,

@@ -1232,6 +1232,8 @@ export class EmailService {
     hideBalanceDue?: boolean;
     /** SA-1197: the server's account rows (accountBlockRows), printed as given under Balance Due; a reminder prints none. */
     accountRows?: InvoiceAccountRow[];
+    /** W-3270: tax, other charges, discount (negative) and shipping as stored; only the non-zero ones. */
+    chargeRows?: { label: string; amount: number }[];
     /**
      * Row 401: a counter sale paid at the till is settled when it is rung, so the body prints no Due Date and no
      * Terms (the caller decides with `isPaidAtSale`, the rule the invoice page follows). Absent/false = both show.
@@ -2177,6 +2179,7 @@ export class EmailService {
       hideBalanceDue?: boolean;
       /** SA-1197: see sendInvoice's doc. */
       accountRows?: InvoiceAccountRow[];
+      chargeRows?: { label: string; amount: number }[];
       /** Row 401: no Due Date / Terms rows for a paid-at-sale counter invoice — see sendInvoice's doc. */
       hideTerms?: boolean;
       /** W-1486: see sendInvoice's doc. */
@@ -2337,6 +2340,15 @@ export class EmailService {
                 <td colspan="${footSpan}" style="padding:8px 12px;font-size:13px;font-weight:600;color:#374151;text-align:right;">Items</td>
                 <td style="padding:8px 12px;font-size:14px;font-weight:600;color:#374151;text-align:right;">${escapeHtml(itemCount)}</td>
               </tr>`;
+    const chargeRows = params.chargeRows ?? []; // W-3270
+    const chargeRowsHtml = chargeRows
+      .map(
+        (r) => `<tr>
+                <td colspan="${footSpan}" style="padding:8px 12px;font-size:13px;font-weight:600;color:#374151;text-align:right;">${escapeHtml(r.label)}</td>
+                <td style="padding:8px 12px;font-size:14px;font-weight:600;color:#374151;text-align:right;">${fmt(r.amount)}</td>
+              </tr>`,
+      )
+      .join("");
     // R6a + owner 2026-11-18 22:28Z ("Keep Total in place"): with Balance Due off the invoice Total prints above the
     // Paid / credit / advance lines, and nothing takes the Balance Due spot at the bottom.
     const totalRow = `<tr>
@@ -2356,7 +2368,7 @@ export class EmailService {
       .join("");
     const totalsFooter =
       params.balanceDue != null
-        ? `${itemCountRow}${dropBalance ? totalRow : ""}${amountPaidRow}${creditAppliedRow}${advanceAppliedRow}${
+        ? `${itemCountRow}${chargeRowsHtml}${dropBalance ? totalRow : ""}${amountPaidRow}${creditAppliedRow}${advanceAppliedRow}${
             dropBalance
               ? ""
               : `
@@ -2365,7 +2377,7 @@ export class EmailService {
                 <td style="padding:12px;font-size:16px;font-weight:700;color:${params.balanceDue > 0 ? "#dc2626" : "#16a34a"};text-align:right;">${fmt(params.balanceDue)}</td>
               </tr>`
           }${accountRowsHtml}`
-        : `${itemCountRow}<tr style="background:#f9fafb;">
+        : `${itemCountRow}${chargeRowsHtml}<tr style="background:#f9fafb;">
                 <td colspan="${footSpan}" style="padding:12px;font-size:14px;font-weight:700;color:#1D2A3D;text-align:right;">Amount Due</td>
                 <td style="padding:12px;font-size:16px;font-weight:700;color:#1D2A3D;text-align:right;">${fmt(params.total)}</td>
               </tr>`;
@@ -2504,7 +2516,7 @@ export class EmailService {
         ),
       );
     bodyText.push(`Items: ${itemCount}`);
-    const totalsLines: string[] = [];
+    const totalsLines = chargeRows.map((r) => `${r.label}: ${fmt(r.amount)}`);
     // Owner 2026-11-18 22:28Z: Balance Due off keeps the invoice Total in place, above the Paid / credit lines.
     if (dropBalance && params.balanceDue != null) totalsLines.push(`Total: ${fmt(params.total)}`);
     if (!dropPaid && params.totalPaid != null && params.totalPaid > 0)

@@ -95,7 +95,8 @@ export function main(
       continue;
     }
     const r = runRf(args);
-    if (r.status !== 0) {
+    // rf exit 3: saved here and not sent yet. Running it again would record it twice.
+    if (r.status !== 0 && r.status !== 3) {
       console.error(
         `record failed for ${m.item} (rf exit ${r.status}): ${firstLine(r.stderr ?? "")}`,
       );
@@ -103,6 +104,7 @@ export function main(
       return 1;
     }
     out(`recorded: owner decision on ${m.item}`);
+    if (r.status === 3) out("Saved on this machine, not sent yet.");
   }
   if (argv.includes("--json")) {
     out(JSON.stringify({ now, later }, null, 2));

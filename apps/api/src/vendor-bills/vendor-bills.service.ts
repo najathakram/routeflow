@@ -89,6 +89,7 @@ import {
 } from "./bill-line-identity";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { calendarFieldStamp } from "../common/calendar-date";
+import { periodBucketOf } from "../regulated/period";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
 import { buildTokenWeights, composedProductName, matchLine } from "./product-matcher";
@@ -279,6 +280,16 @@ function withSupplierNumber<
   const stored = bill.supplierInvoiceNumber ?? extractSupplierInvoiceNumber(bill.notes);
   return { ...bill, supplierInvoiceNumber: stored ?? null };
 }
+
+/** What POST :id/receive answers with, first time or replayed. */
+const { supplier, items } = BILL_WITH_PAYMENTS_INCLUDE;
+const RECEIVED_BILL_VIEW = { supplier, items };
+
+const alreadyReceived = () =>
+  new ConflictException({
+    code: API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED,
+    message: "Bill already received",
+  });
 
 @Injectable()
 export class VendorBillsService {
@@ -572,7 +583,16 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  async create(dto: any, performedById?: string, idempotencyKey?: string) {
+  // `notDuplicateOf` is for batch import only: bills a person said this one is not. Passing it (even
+  // empty) also frees the row's key once the bill it made is deleted or voided. `lookAround`: where to look
+  // for a duplicate, in that order, instead of the bill's day (an undated row).
+  async create(
+    dto: any,
+    performedById?: string,
+    idempotencyKey?: string,
+    lookAround?: Array<Date | null>,
+    notDuplicateOf?: string[],
+  ) {
     const billInclude = {
       supplier: { select: { id: true, name: true } },
       items: {
@@ -587,6 +607,9 @@ export class VendorBillsService {
       key: idempotencyKey,
       scope: "vendorBillCreate",
       body: dto,
+      stillThere:
+        notDuplicateOf &&
+        ((tx, id) => tx.vendorBill.count({ where: { id, status: { not: "VOID" } } })),
       conflict: {
         code: API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT,
         idField: "savedBillId",
@@ -708,12 +731,16 @@ export class VendorBillsService {
     // a second restock). Only checkable when the document is identifiable —
     // otherwise every plausible bill would be blocked.
     if (!dto.allowDuplicate && (supplierInvoiceNumber || (supplierId && billDate))) {
-      const match = await this.duplicateMatch.findVendorBillDuplicate({
-        supplierId,
-        number: supplierInvoiceNumber,
-        total: totalOwed,
-        issueDate: billDate,
-      });
+      let match: VendorBillDuplicateMatch | null = null;
+      for (const issueDate of lookAround ?? [billDate]) {
+        match ??= await this.duplicateMatch.findVendorBillDuplicate({
+          supplierId,
+          number: supplierInvoiceNumber,
+          total: totalOwed,
+          issueDate,
+          excludeId: notDuplicateOf,
+        });
+      }
       // A number match is document identity; a fuzzy match (supplier + date +
       // total, no number) is only a hint for a human — two separate same-day
       // deliveries from one supplier for the same amount are legitimate and must
@@ -733,7 +760,7 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null);
+      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -1023,6 +1050,7 @@ export class VendorBillsService {
     dto: any,
     totalOwed: number,
     supplierId: string | null,
+    notDuplicateOf?: string[],
   ): Promise<void> {
     const fingerprint = await this.resolveLineFingerprint(dto, totalOwed);
     if (!fingerprint) return;
@@ -1030,6 +1058,7 @@ export class VendorBillsService {
     const priorScan = await this.duplicateMatch.findScanDuplicate({
       lineFingerprint: fingerprint,
       supplierId,
+      excludeBillIds: notDuplicateOf,
     });
     if (
       !priorScan ||
@@ -1534,7 +1563,67 @@ export class VendorBillsService {
     });
   }
 
-  async receive(id: string, dto?: ReceiveVendorBillDto, performedById?: string) {
+  /** W-2018: with an Idempotency-Key, a delivery sent again is booked once and answered as the first was. */
+  // `stockMoment` is for internal callers only (the controller passes undefined): when the stock moved.
+  async receive(
+    id: string,
+    dto?: ReceiveVendorBillDto,
+    performedById?: string,
+    stockMoment?: Date,
+    idempotencyKey?: string,
+  ) {
+    type Kept = { receivedAt?: string; gapsDetected: any[]; landedCostUnplaceable: any[] };
+    const conflict = {
+      code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+      message:
+        "Your first try was saved, so nothing was added this time. Check what is received, then enter only what is missing.",
+    };
+    const replay = createReplay({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "vendorBillReceive",
+      // Bill and lines only: the two "anyway" flags answer a question, they don't change which goods.
+      body: { billId: id, items: dto?.items },
+      conflict: { ...conflict, idField: "savedBillId" },
+      gone: {
+        code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+        message:
+          "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
+      },
+      // A bill reverted or voided since no longer holds this receipt: 410.
+      load: async (billId, more) => {
+        const { receivedAt, ...gaps } = more as Kept;
+        const bill = await this.prisma.forTenant().vendorBill.findUnique({
+          where: { id: billId },
+          include: RECEIVED_BILL_VIEW,
+        });
+        if (!bill || bill.status === "VOID" || !bill.receivedDate) return null;
+        // Received anew since: a 410 would have the page book these goods on top of that receipt.
+        if (bill.receivedDate.toISOString() !== receivedAt)
+          throw new ConflictException({ ...conflict, savedBillId: billId });
+        return { ...bill, ...gaps };
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+    try {
+      return await this.receiveUnlessReplayed(replay, id, dto, performedById, stockMoment);
+    } catch (error) {
+      // A twin with this key may have received it since `before()`: its receipt is the answer, not the refusal.
+      const twin = await replay.before();
+      if (twin) return twin;
+      throw error;
+    }
+  }
+
+  private async receiveUnlessReplayed(
+    replay: ReturnType<typeof createReplay<any>>,
+    id: string,
+    dto?: ReceiveVendorBillDto,
+    performedById?: string,
+    stockMoment?: Date,
+  ) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
       include: {
@@ -1565,11 +1654,11 @@ export class VendorBillsService {
     };
     if (bill.receivedDate != null) {
       if (!linked.some((i) => remainingOf(i).gt(0))) {
-        throw new ConflictException("Bill already received");
+        throw alreadyReceived();
       }
     } else if (bill.status === "RECEIVED") {
       // Legacy rows: status defaulted to RECEIVED without a receivedDate.
-      throw new ConflictException("Bill already received");
+      throw alreadyReceived();
     }
 
     // Cost-integrity guard: unmapped lines don't update inventory or costs.
@@ -1696,7 +1785,6 @@ export class VendorBillsService {
       // INVENTORY denomination: lineInventoryDelta converts a case-priced line
       // (packSize > 1) to pieces + per-piece cost so Product.averageCost keeps
       // its per-PIECE contract (margins previously inflated by unitsPerBox²).
-      const effectiveDate = bill.billDate ?? new Date();
       const restockedIds: string[] = [];
       // B285: row-lock the products BEFORE the per-line read below. currentStock is written as
       // an increment, but averageCost and the movement's stockAfter are derived from that read,
@@ -1706,6 +1794,11 @@ export class VendorBillsService {
         tx,
         plan.flatMap((p) => (p.item.productId ? [p.item.productId] : [])),
       );
+      // Read after the lock. Ahead of now in this UTC month: book now. A later month stays (W-3087).
+      const now = new Date();
+      const dated = stockMoment ?? bill.billDate ?? now;
+      const effectiveDate =
+        dated > now && periodBucketOf(dated) === periodBucketOf(now) ? now : dated;
       // B846 / SA-808: a regulated product whose bill month is already filed books at `now`, never
       // back into the filed period (a re-receive would otherwise add Q' to a month that was filed on Q).
       const stockDates =
@@ -1831,19 +1924,18 @@ export class VendorBillsService {
             })),
           },
         },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
-        },
+        include: RECEIVED_BILL_VIEW,
       });
 
-      return { updatedBill, restockedIds, gapsDetected, landedCostUnplaceable };
+      const receivedAt = updatedBill?.receivedDate?.toISOString();
+      const more = { receivedAt, gapsDetected, landedCostUnplaceable };
+      return { id, more, updatedBill, restockedIds, gapsDetected, landedCostUnplaceable };
     };
+    // The key commits with the stock, the lots and the received counts.
     const updated = await retryStockTx("vendorBills.receive", () =>
-      this.prisma.tenantTransaction(runBody, STOCK_TX_OPTIONS),
+      this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => runBody(tx)), STOCK_TX_OPTIONS),
     );
+    if ("twin" in updated) return replay.replay(updated.twin);
 
     // Bill receive is the main restock path — fire the same low-stock-cleared
     // alerts a manual purchase does (it never did).
@@ -3611,12 +3703,12 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
         idField: "savedPaymentId",
         message:
-          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment before you record another.",
+          "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what is missing.",
       },
       gone: {
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
         message:
-          "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
+          "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
       },
     };
   }

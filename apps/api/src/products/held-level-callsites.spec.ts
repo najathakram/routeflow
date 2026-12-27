@@ -16,6 +16,9 @@ import { join, relative, sep } from "path";
 const API_RESOLVE_CALLERS = ["invoices/invoice-line-override.ts", "orders/unit-line-build.ts"];
 
 const WEB_LADDER_READERS = [
+  // W-3149 / W-3151: the unit list of a sent sale's lines. New lines hold nothing; StoredLineUnit reads through it and
+  // offers a gone or resized sold unit with heldSnapshotUnitOption.
+  "app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx",
   // I-214: the LevelCount moved verbatim out of invoices/new/page.tsx (commit 1); the same caller, not a new one.
   "app/(dashboard)/invoices/new/_components/LevelCount.tsx",
   // W-1870 PR-10 (SA-065): the per-line picker's hook moved verbatim from page.tsx; the same caller, not a new one.

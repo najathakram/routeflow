@@ -210,7 +210,12 @@ describe("SA-767 L-1 / B908 — domain row, then Products, then reads", () => {
       re: PO,
     },
     { site: "InventoryService.updatePurchaseOrder", src: inv, name: "updatePurchaseOrder", re: PO },
-    { site: "VendorBillsService.receive", src: bills, name: "receive", re: BILL },
+    {
+      site: "VendorBillsService.receive",
+      src: bills,
+      name: "receiveUnlessReplayed",
+      re: BILL,
+    },
     { site: "VendorBillsService.revertToDraft", src: bills, name: "revertToDraft", re: BILL },
     { site: "VendorBillsService.voidBill", src: bills, name: "voidBill", re: BILL },
   ];

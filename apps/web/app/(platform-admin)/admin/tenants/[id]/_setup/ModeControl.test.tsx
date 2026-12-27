@@ -126,3 +126,42 @@ describe("a choice the server says is not ready (W-2545 R1)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+describe("the invoice switch with open work (W-2589)", () => {
+  const openWork = {
+    response: {
+      data: { code: "INVOICE_SWITCH_OPEN_WORK", openOrders: 2, repeatingInvoices: 1 },
+    },
+  };
+
+  it("says both counts, and its one button goes on with acknowledged", async () => {
+    mockWrite.mockRejectedValueOnce(openWork).mockResolvedValueOnce({});
+    const onChanged = view();
+    fireEvent.click(screen.getByRole("radio", { name: "Own delivery" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(
+      await screen.findByText(
+        /This business has 2 open orders and 1 repeating invoice that sells products\. Turn it on\?/,
+      ),
+    ).toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on anyway" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(mockWrite).toHaveBeenLastCalledWith(
+      "t-1",
+      "fulfilment_model",
+      expect.objectContaining({ mode: "delivery", acknowledged: true }),
+    );
+  });
+
+  it("Cancel drops the question and writes nothing more", async () => {
+    mockWrite.mockRejectedValueOnce(openWork);
+    view();
+    fireEvent.click(screen.getByRole("radio", { name: "Own delivery" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/open orders/)).toBeNull();
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+  });
+});

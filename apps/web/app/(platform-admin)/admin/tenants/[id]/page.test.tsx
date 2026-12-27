@@ -1474,6 +1474,36 @@ describe("R49: the tenant page plan change needs a reason", () => {
     ]);
   });
 
+  it.each([
+    [{ notice: "sent" }, "Plan changed to Growth. The business was emailed its new price."],
+    [
+      { notice: "failed", plan: "STARTER" },
+      "Plan changed to Growth. The email could not be sent. Save again to resend it.",
+    ],
+    [
+      { notice: "failed", plan: "GROWTH" }, // moved at once: this page no longer offers Growth
+      "Plan changed to Growth. The email could not be sent. Save the same plan again from the Tenants list to resend it.",
+    ],
+    [
+      { notice: "no_recipients" },
+      "Plan changed to Growth. No email was sent: the business has no active admin.",
+    ],
+    [
+      { notice: "test_business", plan: "STARTER" },
+      "Plan changed to Growth. Not sent. Test businesses don't send email.",
+    ],
+    [{ notice: "none" }, "Plan changed to Growth."],
+    [{ notice: "skipped" }, "Plan changed to Growth."],
+    [{}, "Plan changed to Growth."],
+  ])("W-3090: the confirmation says what happened with the mail (%j)", async (data, said) => {
+    const reason = await confirmPlanPreview();
+    (superAdminClient.patch as jest.Mock).mockResolvedValueOnce({ data });
+    fireEvent.change(reason, { target: { value: "Customer asked for more routes" } });
+    const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
+    expect((await screen.findByText(/^Plan changed to/)).textContent).toBe(said);
+  });
+
   it("Cancel in the reason dialog sends nothing", async () => {
     await confirmPlanPreview();
     const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
@@ -1779,6 +1809,218 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     expect(screen.queryByText(/Subscription activated/)).not.toBeInTheDocument();
   });
 
+  describe("W-3061: a payment recorded before the paid time ends", () => {
+    const PRICING = {
+      resolvable: true,
+      planKey: "STARTER",
+      planName: "Starter",
+      monthly: 79,
+      annual: 790,
+      source: "catalog",
+      currency: "usd",
+      override: { monthly: null, annual: null },
+      subscription: { stripeSubId: null, status: "none", periodEnd: null, billingInterval: null },
+    };
+    const day = (d: string) => `${new Date().getFullYear()}-${d}T15:00:00.000Z`;
+    const hand = (id: string, date: string, days: number) => ({
+      lastPaymentId: id,
+      last: { id, recordedAt: day(date), days },
+      refused: null as string | null,
+      covers: {
+        30: {
+          add: { windowStart: day("06-20"), windowEnd: day("07-20"), openAfter: [] as unknown[] },
+          replace: { windowStart: day("01-20"), windowEnd: day("02-19"), openAfter: [] },
+        },
+      },
+    });
+    const pricing = { ...PRICING, handPayments: hand("m1", "01-10", 365) };
+    const tick = () => screen.getByRole("checkbox", { name: /^This replaces/ });
+    const post = (n: number) => posted()[n][1];
+
+    it("shows the days it covers, and with the tick the days in the old one's place", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      expect(await screen.findByText(/^Covers June 20 to July 20\. After/)).toBeInTheDocument();
+      expect(tick()).toHaveAccessibleName(
+        "This replaces the payment recorded January 10 (365 days)",
+      );
+      fireEvent.click(tick());
+      expect(screen.getByText(/^Covers January 20 to February 19\. After/)).toBeInTheDocument();
+
+      client().post.mockResolvedValue({ data: paid });
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
+      await waitFor(() => expect(tick()).not.toBeChecked());
+    });
+
+    it("the last payment was voided: the tick offers the one before it, with its days", async () => {
+      const voided = { ...hand("m1", "01-10", 90), lastPaymentId: "m2" };
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: voided });
+      await open();
+      await screen.findByText(/^Covers June 20/);
+      client().post.mockResolvedValue({ data: paid });
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(post(0).lastPaymentId).toBe("m2");
+
+      fireEvent.click(tick());
+      expect(tick()).toHaveAccessibleName(
+        "This replaces the payment recorded January 10 (90 days)",
+      );
+      expect(screen.getByText(/^Covers January 20 to February 19\./)).toBeInTheDocument();
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(2));
+      expect(post(1)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
+    });
+
+    it("keeps sending the payment it opened with; already recorded offers another one", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      await screen.findByText(/^Covers/);
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m2", "01-12", 30) });
+      client().post.mockResolvedValueOnce({ data: paid });
+      fireEvent.click(submit());
+      await screen.findByRole("checkbox", { name: /January 12 \(30 days\)/ });
+
+      const repeat = { ...paid, repeated: true, recordedAt: day("01-12"), lastPaymentId: "m2" };
+      client().post.mockResolvedValueOnce({ data: repeat });
+      fireEvent.click(submit());
+      expect(await screen.findByText(/already recorded on January 12 \(30 days\)/)).toBeVisible();
+      expect(post(1).lastPaymentId).toBe("m1");
+
+      client().post.mockResolvedValueOnce({ data: paid });
+      fireEvent.click(tick()); // another one is added, also with the box ticked since
+      fireEvent.click(screen.getByRole("button", { name: "Record another one" }));
+      await waitFor(() => expect(posted()).toHaveLength(3));
+      expect(post(2)).toMatchObject({ lastPaymentId: "m2", billingPeriodDays: 30 });
+      expect(post(2).replaceLast).toBeUndefined();
+      expect(await screen.findByText(/Subscription activated/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Record another one" })).toBeNull();
+    });
+
+    it("a tick stays on the payment it named; when that changed, both are shown and the tick goes", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      await screen.findByText(/^Covers/);
+      fireEvent.change(reference(), { target: { value: "CHQ-1" } });
+      fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "paid at the door" } });
+      fireEvent.change(field("Payment method"), { target: { value: "CHECK" } });
+      fireEvent.click(tick());
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m3", "01-12", 30) });
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(tick()).toHaveAccessibleName(/January 10 \(365 days\)/);
+      expect(screen.queryByText(/^Covers/)).toBeNull(); // the days it has now are the other payment's
+      // one more is recorded elsewhere before this one is sent: the page reads it after the refusal
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m4", "01-13", 30) });
+      client().post.mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            code: "ACTIVATION_LAST_PAYMENT_CHANGED",
+            seen: { recordedAt: day("01-10"), days: 365 },
+            last: { recordedAt: day("01-13"), days: 30 },
+          },
+        },
+      });
+      fireEvent.click(submit());
+      expect(await screen.findByText(/^Nothing was recorded/)).toHaveTextContent(
+        "Nothing was recorded: the last payment changed after you opened this page. This page had the payment recorded January 10 (365 days). The last one is now the payment recorded January 13 (30 days). Check it, then record yours again.",
+      );
+      expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
+      await waitFor(() => expect(tick()).toHaveAccessibleName(/January 13 \(30 days\)/));
+      expect(tick()).not.toBeChecked();
+
+      // the page has read the payments again and kept what was typed
+      fireEvent.click(tick());
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(2));
+      expect(post(1)).toMatchObject({
+        paymentRef: "CHQ-1",
+        notes: "paid at the door",
+        paymentMethod: "CHECK",
+        lastPaymentId: "m4",
+        replaceLast: true,
+      });
+    });
+
+    it("the days in the old payment's place are shown also when they are all past", async () => {
+      const past = {
+        windowStart: "2025-01-10T15:00:00.000Z",
+        windowEnd: "2025-02-09T15:00:00.000Z",
+        openAfter: [],
+      };
+      const covers = { 30: { add: hand("m1", "01-10", 365).covers[30].add, replace: past } };
+      mockFetchPricing.mockResolvedValue({
+        ...PRICING,
+        handPayments: { ...hand("m1", "01-10", 365), covers },
+      });
+      await open();
+      await screen.findByText(/^Covers/);
+      fireEvent.click(tick());
+      expect(
+        screen.getByText(/^Covers January 10, 2025 to February 9, 2025\. After/),
+      ).toBeInTheDocument();
+    });
+
+    it.each([
+      [[], ""],
+      [["05"], "Open after this: May. "],
+      [["03", "05", "06"], "Open after this: March, May and June. "],
+    ])(
+      "names every invoice that is open after the payment (%j)",
+      async (months: string[], line) => {
+        const first = (m: string) => `${new Date().getFullYear()}-${m}-01T12:00:00.000Z`;
+        const next = (m: string) => first(`0${+m + 1}`);
+        const hands = hand("m1", "01-10", 30);
+        hands.covers[30].add = {
+          windowStart: first("04"),
+          windowEnd: first("05"),
+          openAfter: months.map((m) => ({ periodStart: first(m), periodEnd: next(m) })),
+        };
+        mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hands });
+        await open();
+        expect(await screen.findByText(/^Covers/)).toHaveTextContent(
+          `Covers April 1 to April 30. ${line}After`,
+        );
+      },
+    );
+
+    it("an open invoice for a part of a month is named by its days", async () => {
+      const hands = hand("m1", "01-10", 30);
+      hands.covers[30].add.openAfter = [{ periodStart: day("05-22"), periodEnd: day("06-01") }];
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hands });
+      await open();
+      expect(await screen.findByText(/^Covers/)).toHaveTextContent(
+        "Covers June 20 to July 20. Open after this: May 22 to May 31. After",
+      );
+    });
+
+    it("says why nothing can be recorded now, and no days", async () => {
+      const refused = "A card checkout is open for this tenant.";
+      mockFetchPricing.mockResolvedValue({
+        ...PRICING,
+        handPayments: { ...hand("m1", "01-10", 30), refused },
+      });
+      await open();
+      expect(await screen.findByText(/^A card checkout is open/)).toBeVisible();
+      expect(screen.queryByText(/Covers/)).toBeNull();
+    });
+
+    it("no payment recorded yet: no tick, and the page says it saw none", async () => {
+      const none = { ...hand("", "01-10", 30), lastPaymentId: null, last: null };
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: none });
+      await open();
+      await screen.findByText(/^Covers/);
+      expect(screen.queryByRole("checkbox", { name: /^This replaces/ })).toBeNull();
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(post(0).lastPaymentId).toBeNull();
+    });
+  });
+
   it("a pick is dropped when the business moves", async () => {
     await open();
     fireEvent.change(planSelect(), { target: { value: "SCALE" } });
@@ -1897,6 +2139,21 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       );
       fireEvent.change(planSelect(), { target: { value: "SCALE" } });
       expect(line()).toHaveTextContent("After this payment: Scale, $55.00 a month.");
+    });
+
+    it("a price kept for one package holds on that package alone (W-3058)", async () => {
+      reads(pricing({ setAside: { planKey: "GROWTH", monthly: 55, annual: null } }));
+      await open();
+      await waitFor(() =>
+        expect(line()).toHaveTextContent("After this payment: Starter, $79.00 a month."),
+      );
+      fireEvent.change(planSelect(), { target: { value: "GROWTH" } });
+      expect(line()).toHaveTextContent("After this payment: Growth, $55.00 a month.");
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("After this payment: Scale, $599.00 a month.");
+      // no list price there: the server takes the kept price along
+      fireEvent.change(planSelect(), { target: { value: "ENTERPRISE" } });
+      expect(line()).toHaveTextContent("After this payment: Enterprise, $55.00 a month.");
     });
 
     it("right after a move, before the price is read again: the package with no amount", async () => {

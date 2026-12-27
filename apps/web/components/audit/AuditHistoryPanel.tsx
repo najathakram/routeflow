@@ -109,11 +109,26 @@ function factLines(entry: AuditHistoryEntry): string[] | null {
   ];
 }
 
+/** W-3148: an older-shaped revision row shows only the dates it moved. */
+function dateLines({ before, after }: AuditHistoryEntry): string[] {
+  const days = [
+    ["Invoice date", "issueDate"],
+    ["Due date", "dueDate"],
+  ];
+  return days
+    .filter(([, key]) => after && key in after)
+    .map(([label, key]) => {
+      const [was, is] = [before, after].map((v) => fmtCalendarDate(v?.[key] as string | null));
+      return `${label}: ${was} → ${is}`;
+    });
+}
+
 function valueLines(entry: AuditHistoryEntry): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
   // before the legacy check: the price table's rows are older-shaped rows with added values
   if (isPriceLine(entry.action)) return priceLines(entry);
+  if (entry.action === "invoice.revised") return dateLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
@@ -202,7 +217,7 @@ function Subjects({ entry }: { entry: AuditHistoryEntry }) {
 /** `own`: shown on the record's own page, which already names the customer. */
 export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
-    <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
+    <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm [overflow-wrap:anywhere] last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
         {entry.label}
       </p>

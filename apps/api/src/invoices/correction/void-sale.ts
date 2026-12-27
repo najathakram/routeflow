@@ -51,6 +51,7 @@ import {
   lockInlineReturnsOfSale,
   takeBackPaymentsInTx,
 } from "./take-back-payments";
+import { readVoidSaleRecord } from "./void-sale-record";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -74,6 +75,10 @@ type SaleLine = {
   id: string;
   qty: unknown;
   deliveredQty: unknown;
+  unitPrice?: unknown;
+  unitLabel?: string | null;
+  unitsPerBox?: number | null;
+  boxes?: number | null;
   productId?: string | null;
   countFromInvoice?: true;
 };
@@ -131,7 +136,16 @@ const readSale = async (reader: any, orderId: string) => {
   const order = await reader.order.findUnique({ where: { id: orderId } });
   const stored: SaleLine[] = await reader.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, deliveredQty: true, productId: true },
+    select: {
+      id: true,
+      qty: true,
+      deliveredQty: true,
+      productId: true,
+      unitPrice: true,
+      unitLabel: true,
+      unitsPerBox: true,
+      boxes: true,
+    },
   });
   const basis = await deliveredBasisByLine(reader, orderId);
   return { live, order, lines: withDeliveredCounts(stored, basis, order?.status) };
@@ -353,8 +367,12 @@ export async function voidSale(
           .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
           .filter((p): p is string => p != null); // a custom line has no product, so no return of it
         await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        const record = await readVoidSaleRecord(tx, id, orderId, now.lines);
         if (dto.takeBack) {
-          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
+          const made = new Map<string, string>(); // W-2697: each credit named by the step that made it
+          const ctx = { user, tenantId, timeZone: null }; // no zone: voided below
+          credit = await takeBackPaymentsInTx(tx, ctx, id, made);
+          for (const p of record.payments) p.creditId = made.get(p.id);
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -365,6 +383,7 @@ export async function voidSale(
           voidReason: dto.reason ?? null,
           cameBackLines,
           keptLines,
+          voidSale: record,
           fromStatuses: judged.delivered ? [OrderStatus.DELIVERED] : NOT_SHIPPED,
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });

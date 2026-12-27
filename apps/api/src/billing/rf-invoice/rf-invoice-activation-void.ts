@@ -1,15 +1,161 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../../platform-admin/audit-actions.constant";
+import type { PaidTime, RecordedPayment } from "../catchup-markers";
+import { paidEndFrom, type CoverageWindow } from "../catchup-plan";
 import { writeAdminNotice } from "../manual-invoice-notice";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Why an invoice is void: a payment by hand closed it. The tick box opens no other. */
+const COVERED = "Covered by manual activation";
 
 export interface ActivationWindow {
   windowStart: Date;
   windowEnd: Date;
   /** The OLDEST open invoice with a period that anchored the window; null when the window starts at now. */
   blocking: { number: string; periodStart: Date; periodEnd: Date } | null;
+  /** Where the unbroken paid time before the window begins, when that counts (W-3061). */
+  paidFrom?: Date;
+}
+
+interface PaymentPlace {
+  now: Date;
+  days: number;
+  /** The end of a trial with days left: they count as paid. */
+  trialEnd?: Date | null;
+  /** The payment this one takes the place of (the tick box). */
+  replaces?: RecordedPayment | null;
+}
+
+/**
+ * W-3061: the days a recorded payment covers. It starts at the oldest open invoice from which it reaches today without
+ * running over time that is paid already (an invoice or another payment); if there is none, today. A start that is paid
+ * already moves to the end of that time. Nothing is refused: an older invoice it doesn't reach stays open.
+ * A payment that replaces another starts where that one did. Days that fall on paid time go behind it. `openAfter`: what is
+ * open once it is recorded, by the test of `voidCoveredRfInvoices`; the invoices `undoPayment` opens are open again.
+ */
+export function placePayment(paid: PaidTime, i: PaymentPlace) {
+  const open = paid.invoices.filter((w) => w.status === "OPEN");
+  const covered: CoverageWindow[] = paid.windows
+    .filter((w) => w.status === "PAID" && (!i.replaces || w.id !== i.replaces.id))
+    .concat(i.trialEnd ? { status: "PAID", periodStart: i.now, periodEnd: i.trialEnd } : [])
+    .sort((a, b) => a.periodStart.getTime() - b.periodStart.getTime());
+  const later = (at: Date, ms = i.days * DAY_MS) => new Date(at.getTime() + ms);
+  const over = (at: Date, end: Date) =>
+    covered.find((w) => w.periodStart < end && w.periodEnd > at);
+  const fits = (at: Date) => later(at) > i.now && !over(at, later(at));
+  const windowStart = i.replaces?.periodStart
+    ? new Date(i.replaces.periodStart)
+    : (open.map((w) => paidEndFrom(w.periodStart, covered)).find(fits) ??
+      paidEndFrom(i.now, covered));
+  let [at, windowEnd] = [windowStart, later(windowStart)];
+  for (let w = over(at, windowEnd); w; w = over(at, windowEnd)) {
+    const left = windowEnd.getTime() - Math.max(at.getTime(), w.periodStart.getTime());
+    [at, windowEnd] = [w.periodEnd, later(w.periodEnd, left)];
+  }
+  const paidFrom = startOfRun(windowStart, covered);
+  const closed = i.replaces ? closedSince(paid, i.replaces) : [];
+  const openAfter = paid.invoices
+    .filter((w) => w.status === "OPEN" || closed.includes(w.id!))
+    .filter((w) => w.periodStart < paidFrom || w.periodEnd > windowEnd);
+  return { windowStart, windowEnd, paidFrom, openAfter };
+}
+
+/** The recorded payment a new one may replace: the last one that counts. */
+export function replaceablePayment(paid: PaidTime): RecordedPayment | null {
+  const last = paid.payments.filter((p) => p.state !== "voided").at(-1);
+  return last?.periodStart && last.periodEnd ? last : null;
+}
+
+/** The invoices this payment closed, and the later ones: none of those counts. Not one that a person voided since. */
+function closedSince(paid: PaidTime, payment: RecordedPayment): string[] {
+  const since = paid.payments.slice(paid.payments.indexOf(payment));
+  const closed = since.flatMap((p) => (p.meta.voidedInvoiceIds as string[] | undefined) ?? []);
+  const voids = paid.invoices.filter(
+    (w) => w.status === "VOID" && w.voidReason?.startsWith(COVERED),
+  );
+  return voids.map((w) => w.id!).filter((id) => closed.includes(id));
+}
+
+/** A recorded payment as a person knows it: when it was recorded, and for how many days. */
+export function describePayment(p: RecordedPayment | null | undefined) {
+  if (!p) return null;
+  const length = Date.parse(p.periodEnd ?? "") - Date.parse(p.periodStart ?? "");
+  const days = Number(p.meta.billingPeriodDays ?? Math.round(length / DAY_MS));
+  return { id: p.id, recordedAt: p.at, days: days || null };
+}
+
+/** What the Billing tab shows before Record: the last payment, and the days a new one would cover, added or in its place. */
+export function previewPayments(paid: PaidTime, now: Date, trialEnd: Date | null) {
+  const last = replaceablePayment(paid);
+  const covers = (days: number, replaces: RecordedPayment | null) =>
+    placePayment(paid, { now, days, trialEnd, replaces });
+  return {
+    lastPaymentId: paid.lastPayment,
+    last: describePayment(last),
+    covers: Object.fromEntries(
+      // the lengths the back office offers (BILLING_PERIODS in @routeflow/types)
+      [30, 90, 180, 365].map((d) => [
+        d,
+        { add: covers(d, null), replace: last && covers(d, last) },
+      ]),
+    ),
+  };
+}
+
+/**
+ * The payments that count, recorded after the one the page saw, for the repeat guard. Undefined for a page that sends no
+ * id. A tick is a repeat only of the same replacement, recorded last.
+ */
+export function paymentsSince(
+  paid: PaidTime,
+  dto: { lastPaymentId?: string | null; replaceLast?: boolean },
+): RecordedPayment[] | undefined {
+  const seen = dto.lastPaymentId;
+  if (seen === undefined) return undefined;
+  const newer = paid.payments
+    .slice(paid.payments.findIndex((p) => p.id === seen) + 1)
+    .filter((p) => p.state !== "voided");
+  return dto.replaceLast ? newer.slice(-1).filter((p) => p.meta.replaces === seen) : newer;
+}
+
+/** The payment the tick names, or a 409 when it is no longer the last one. Nothing has been written then. */
+export function assertReplaceable(paid: PaidTime, seen: string | null | undefined) {
+  const last = replaceablePayment(paid);
+  if (last && last.id === seen) return last;
+  throw new ConflictException({
+    code: API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED,
+    message:
+      "The payments of this business changed after this page was opened, so nothing was recorded. Reload the page, check the last payment and record yours again.",
+    seen: describePayment(paid.payments.find((p) => p.id === seen)),
+    last: describePayment(last),
+  });
+}
+
+/**
+ * The tick box: the old payment no longer counts, and the invoices it closed are open again (their period key was kept),
+ * with those of the later payments the correction script voided. Its own row stays as written; a new row says who replaced
+ * it and when.
+ */
+export async function undoPayment(
+  tx: any,
+  paid: PaidTime,
+  i: { tenantId: string; payment: RecordedPayment; days: number; actorId: string | null },
+): Promise<void> {
+  const reopened = closedSince(paid, i.payment);
+  await tx.rfInvoice.updateMany({
+    where: { id: { in: reopened }, tenantId: i.tenantId, status: "VOID" },
+    data: { status: "OPEN", voidedAt: null, voidReason: null },
+  });
+  const old = describePayment(i.payment)!;
+  const reason = `The payment recorded on ${old.recordedAt.toISOString().slice(0, 10)} (${old.days} days) was replaced by one for ${i.days} days.`;
+  await writeAdminNotice(tx, {
+    tenantId: i.tenantId,
+    actorId: i.actorId,
+    action: AdminAuditAction.TENANT_MANUAL_ACTIVATION_COVERAGE_VOID,
+    message: reason,
+    meta: { voidsMarkerId: i.payment.id, reason, actor: i.actorId, reopenedInvoiceIds: reopened },
+  });
 }
 
 /**
@@ -22,6 +168,7 @@ export interface ActivationWindow {
  * FUTURE: windowStart is then in the future too and the window is not "ended" (nothing is refused); the
  * activation records a prepaid period that starts later than today, exactly the period that invoice asked for.
  * Call it inside the activation transaction, after the Tenant row lock.
+ * W-3061: only for a request that doesn't name the last payment; the Billing tab's go through {@link placePayment}.
  */
 export async function resolveActivationWindow(
   tx: any,
@@ -129,6 +276,7 @@ export async function assertWindowClearOfPaidInvoices(
 const REPEAT_WINDOW_MS = 2 * 60 * 1000;
 
 export interface RecentActivation {
+  recordedAt?: Date;
   periodStart: Date;
   periodEnd: Date;
 }
@@ -139,6 +287,7 @@ export interface RecentActivation {
  * passes a plan only when one was named (W-2978: a package move in between does not make the same payment a new one) and
  * looks it up under the Tenant row lock, so two clicks serialise and the second one finds the first's marker.
  * Markers written before this field existed carry no `billingPeriodDays` and never match.
+ * W-3061: a page that names the last payment it saw is judged by every payment recorded since (`since`), however long ago.
  */
 export async function findRecentIdenticalActivation(
   tx: any,
@@ -149,20 +298,32 @@ export async function findRecentIdenticalActivation(
     paymentMethod: string;
     paymentRef: string | null;
     days: number;
+    since?: readonly RecordedPayment[];
   },
 ): Promise<RecentActivation | null> {
-  const row: { meta: Record<string, unknown> | null } | null = await tx.auditLog.findFirst({
-    where: {
-      tenantId: input.tenantId,
-      entityType: ADMIN_AUDIT_ENTITY,
-      action: AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER,
-      createdAt: { gte: new Date(input.now.getTime() - REPEAT_WINDOW_MS) },
-    },
-    orderBy: { createdAt: "desc" },
-    select: { meta: true },
-  });
-  const m = row?.meta;
-  if (!m) return null;
+  if (input.since) {
+    const hits = input.since.map((p) => samePayment(p.meta, p.at, input)).filter((h) => h !== null);
+    return hits.at(-1) ?? null;
+  }
+  const row: { meta: Record<string, unknown> | null; createdAt?: Date } | null =
+    await tx.auditLog.findFirst({
+      where: {
+        tenantId: input.tenantId,
+        entityType: ADMIN_AUDIT_ENTITY,
+        action: AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER,
+        createdAt: { gte: new Date(input.now.getTime() - REPEAT_WINDOW_MS) },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { meta: true, createdAt: true },
+    });
+  return row?.meta ? samePayment(row.meta, row.createdAt, input) : null;
+}
+
+function samePayment(
+  m: Record<string, unknown>,
+  recordedAt: Date | undefined,
+  input: { plan?: string | null; paymentMethod: string; paymentRef: string | null; days: number },
+): RecentActivation | null {
   if (
     (input.plan && m.plan !== input.plan) ||
     m.paymentMethod !== input.paymentMethod ||
@@ -174,7 +335,7 @@ export async function findRecentIdenticalActivation(
   const start = typeof m.periodStart === "string" ? new Date(m.periodStart) : null;
   const end = typeof m.periodEnd === "string" ? new Date(m.periodEnd) : null;
   if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
-  return { periodStart: start, periodEnd: end };
+  return { recordedAt, periodStart: start, periodEnd: end };
 }
 
 export interface VoidCoveredInput {
@@ -182,6 +343,8 @@ export interface VoidCoveredInput {
   /** The activation's prepaid window: [windowStart, windowEnd). */
   windowStart: Date;
   windowEnd: Date;
+  /** Where the paid time before it begins (W-3061): an invoice that time and the window cover together is settled too. */
+  paidFrom?: Date;
   actorId: string | null;
   now: Date;
 }
@@ -216,7 +379,7 @@ export async function voidCoveredRfInvoices(
   tx: any,
   input: VoidCoveredInput,
 ): Promise<{ voided: string[]; flagged: string[] }> {
-  const { tenantId, windowStart, windowEnd, actorId, now } = input;
+  const { tenantId, windowStart, windowEnd, actorId, now, paidFrom = windowStart } = input;
   const overlapping: Array<{
     id: string;
     number: string;
@@ -228,7 +391,7 @@ export async function voidCoveredRfInvoices(
       tenantId,
       status: "OPEN",
       periodStart: { lt: windowEnd },
-      periodEnd: { gt: windowStart },
+      periodEnd: { gt: paidFrom },
     },
     select: {
       id: true,
@@ -240,9 +403,9 @@ export async function voidCoveredRfInvoices(
   });
 
   const day = now.toISOString().slice(0, 10);
-  const reason = `Covered by manual activation on ${day}`;
+  const reason = `${COVERED} on ${day}`;
   const isFull = (row: { periodStart: Date; periodEnd: Date }) =>
-    row.periodStart.getTime() >= windowStart.getTime() &&
+    row.periodStart.getTime() >= paidFrom.getTime() &&
     row.periodEnd.getTime() <= windowEnd.getTime();
 
   // Lock order: the admin-alert advisory locks come BEFORE the first RfInvoice write, in a stable order.
@@ -290,6 +453,12 @@ export async function voidCoveredRfInvoices(
     voided.push(row.id);
   }
   return { voided, flagged };
+}
+
+/** Where the unbroken paid time that ends in `start` begins. */
+function startOfRun(start: Date, paid: readonly CoverageWindow[]): Date {
+  const before = paid.find((w) => w.periodStart < start && w.periodEnd >= start);
+  return before ? startOfRun(before.periodStart, paid) : start;
 }
 
 function partlyCoveredKey(tenantId: string, invoiceId: string): string {

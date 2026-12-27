@@ -2,13 +2,34 @@ import { type HeldSplitLine, isNsfLine, normalizeBoxesPieces } from "@routeflow/
 import type { PriceType } from "@routeflow/types";
 import type { Invoice, UpdateInvoiceItem } from "@/lib/api/invoices";
 import type { StartedFrom } from "./EditLineAids";
+import type { InvoiceUnitFields } from "../../../new/invoice-line-unit-adapter";
 
 /**
  * The edit form's line, and the body a save of the form sends. One builder, so the save and W-2604's Undo (the same
  * body built from the invoice as the form opened on it) cannot drift apart.
  */
 
-export interface LineItemState {
+/** W-3149: what the unit picker reads and writes. Set on lines ADDED in this edit only; never sent but `unitLabel`. */
+type NewLineUnitFields = Partial<
+  Pick<
+    InvoiceUnitFields,
+    | "unit"
+    | "boxes"
+    | "pieces"
+    | "sellBy"
+    | "listPrice"
+    | "tierPrices"
+    | "packBase"
+    | "packDisplay"
+    | "unitFactor"
+    | "pieceUnit"
+    | "pieceUnitPrice"
+    | "startOnDefaultUnit"
+    | "priceEdited"
+  >
+>;
+
+export interface LineItemState extends NewLineUnitFields {
   key: string;
   /** Stored row id (SA-186). Sent back so the server matches THIS row, never by
    *  position or product. Absent on lines added in this session. */
@@ -40,6 +61,8 @@ export interface LineItemState {
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;
+  /** The row's own pack, also when it is stored without a split: `qty` then counts boxes (B683). Never sent. */
+  storedPack?: number;
   /** Per-line note (buyer-visible) — MUST round-trip: the update endpoint
    *  delete-and-recreates items, so dropping this wipes order-carried notes. */
   notes?: string;
@@ -200,7 +223,12 @@ export function editBody({
         productId: it.productId,
         description: it.description,
         qty: Number(it.qty),
-        ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
+        ...(it.unitLabel
+          ? { unitLabel: it.unitLabel }
+          : // W-3151: a unit line now on the plain pack says so with a blank unit
+            orderLines && current?.items?.some((x) => x.id === it.id && x.unitLabel?.trim())
+            ? { unitLabel: "" }
+            : {}),
         unitPrice: Number(it.unitPrice),
         // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
         taxRate: isNsfLine(it)

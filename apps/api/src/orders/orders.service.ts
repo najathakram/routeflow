@@ -133,6 +133,7 @@ import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-kee
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
+import { reopenedLine, revertedLine } from "./order-status-lines";
 import { assertDeliveredDemotionAllowed } from "./delivered-demotion.guard";
 import { AppliedCreditNoteDto, CreateOrderDto } from "./dto/create-order.dto";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
@@ -1946,9 +1947,7 @@ export class OrdersService implements OnApplicationBootstrap {
           where: { id },
           data: {
             status: target, // already set by the claim; kept so this write names the transition
-            notes: order.notes
-              ? `${order.notes}\n[Reopened ${new Date().toLocaleDateString()}]`
-              : `[Reopened ${new Date().toLocaleDateString()}]`,
+            notes: order.notes ? `${order.notes}\n${reopenedLine()}` : reopenedLine(),
           },
           include: {
             lineItems: { include: { product: true } },
@@ -3384,9 +3383,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // DRIVER edits never revert (drivers don't own the pick list).
         const runDispatched = order.routeRun != null && order.routeRun.status !== "SCHEDULED";
         const shouldRevert = confirmedEditReverts(order, runDispatched, user, postDeliveryEdit);
-        const revertNote = shouldRevert
-          ? `\n[${new Date().toLocaleDateString()} – items edited, reverted to PENDING]`
-          : undefined;
+        const revertNote = shouldRevert ? revertedLine() : undefined;
 
         await tx.order.update({
           where: { id: orderId },
