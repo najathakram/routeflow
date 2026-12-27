@@ -46,24 +46,26 @@ export function placeScan<
     qty: string;
     unitCost: string;
     packSize?: number | string;
-    /** Its own field is looking up a code: that product takes the line, not the scan box's. */
-    scanning?: boolean;
+    /** Codes its own field is looking up: their product takes the line, not the scan box's. */
+    scanning?: number;
   },
->(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R) {
+>(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R, always = false) {
   if (existing >= 0) {
     const row = rows[existing];
     const line = countUp(row, String(round3(parseFloat(row.qty || "1") + 1)));
     return { rows: rows.map((r) => (r === row ? line : r)), at: existing };
   }
   const last = rows[rows.length - 1];
-  const bare = last && !last.productId && !last.description && !last.scanning;
+  // `always`: New bill fills it all the same, an unknown code would leave it empty and Create refuses that.
+  const bare = last && !last.productId && !last.description && (always || !last.scanning);
   const untouched = bare && !last.unitCost && !last.packSize && last.qty === "1";
   // A bill's only line is filled whatever was typed there: left empty above the scan, it would refuse Create.
   if (!untouched && !(bare && rows.length === 1))
     return { rows: [...rows, fresh], at: rows.length };
   const qty = parseFloat(last.qty) > 0 ? last.qty : fresh.qty;
   // Its key stays, so the cursor stays where someone has it.
-  return { rows: [...rows.slice(0, -1), { ...fresh, qty, key: last.key }], at: rows.length - 1 };
+  const filled = { ...fresh, qty, key: last.key, scanning: last.scanning };
+  return { rows: [...rows.slice(0, -1), filled], at: rows.length - 1 };
 }
 
 /** Said while codes are looked up, at the scan box and beside a Save that waits for them. */
@@ -110,17 +112,26 @@ export function useSaveAfterScans<
       running
         ? setHeld((h) => ({ anyway: anyway || !!h?.anyway, rows: h?.rows ?? rows }))
         : save(anyway, rows),
-    /** `mark`: the scan was made in a line's own field, and that line is `scanning` until its answer. */
-    onLookup: (scan: Promise<void>, mark?: (scanning: boolean) => void) => {
+    onLookup: (scan: Promise<void>) => {
       setRunning((n) => n + 1);
-      mark?.(true);
-      const done = () => {
-        setRunning((n) => n - 1);
-        mark?.(false);
-      };
+      const done = () => setRunning((n) => n - 1);
       void Promise.race([scan, tooLong()]).then(done, done);
     },
   };
+}
+
+/** A scan made in a line's own field, counted on that line (`scanning`) until its own answer, however late. */
+export function whileScanning<R extends { key?: string; scanning?: number }>(
+  scan: Promise<void>,
+  key: string | undefined,
+  setRows: React.Dispatch<React.SetStateAction<R[]>>,
+) {
+  const count = (n: number) =>
+    setRows((prev) =>
+      prev.map((r) => (r.key === key ? { ...r, scanning: (r.scanning ?? 0) + n } : r)),
+    );
+  count(1);
+  void scan.then(() => count(-1));
 }
 
 let lineKey = 0;
@@ -134,7 +145,7 @@ export const rowsForScan = (
     packSize: string;
     unitLabel?: string | null;
     locked?: boolean;
-    scanning?: boolean;
+    scanning?: number;
   }>,
 ) =>
   rows.map((r) => ({

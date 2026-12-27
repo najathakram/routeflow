@@ -59,7 +59,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { nextLineKey, placeScan, useSaveAfterScans } from "./_components/bill-scan";
+import { nextLineKey, placeScan, useSaveAfterScans, whileScanning } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
@@ -172,7 +172,7 @@ function getDaysForBillTerms(terms: string): number | null {
 interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   key?: string; // screen-only
-  scanning?: boolean; // screen-only: its own field is looking up a code
+  scanning?: number; // screen-only: codes its own field is looking up
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
@@ -280,10 +280,8 @@ function CreateBillModal({
         description: displayProductName(product),
         ...fresh,
       };
-      const placed = placeScan<LineItemRow>(prev, existing, line, (row, qty) => ({
-        ...row,
-        qty,
-      }));
+      const countUp = (row: LineItemRow, qty: string) => ({ ...row, qty });
+      const placed = placeScan<LineItemRow>(prev, existing, line, countUp, true);
       scannedAt.current = placed.at;
       return placed.rows;
     });
@@ -771,12 +769,10 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onLookup={(scan) =>
-                        // Not on an empty line: left empty by an unknown code, it would refuse Create.
-                        saving.onLookup(scan, (scanning) =>
-                          updateLineItem(i, { scanning: scanning && !!row.productId }),
-                        )
-                      }
+                      onLookup={(scan) => {
+                        saving.onLookup(scan);
+                        whileScanning(scan, row.key, setLineItems);
+                      }}
                       onScanned={() => scanInputRef.current?.focus({ preventScroll: true })}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);

@@ -90,8 +90,8 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
-  /** Enter on text that reads as a code looks it up: a scan, so the page may take the cursor for the next one. */
-  onCode?: (scan: Promise<void>) => void;
+  /** Enter looks this text up as a code. With a digit it reads as a scan: the page may take the cursor for the next one. */
+  onCode?: (scan: Promise<void>, hasDigit: boolean) => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -327,7 +327,7 @@ export function SearchableProductPicker({
         await null; // the code is on screen again
         field.select();
       });
-      if (/^\S*\d\S*$/.test(search.trim())) onCode?.(scan);
+      onCode?.(scan, /^\S*\d\S*$/.test(search.trim()));
       const left = document.activeElement as HTMLInputElement | null; // where the page put the cursor
       return;
     }

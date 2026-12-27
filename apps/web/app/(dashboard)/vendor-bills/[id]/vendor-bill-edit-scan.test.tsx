@@ -49,6 +49,7 @@ const mockGet = jest.fn((url: string, opts?: { params?: Record<string, string> }
   if (url === "/vendor-bills/bill-1") return Promise.resolve({ data: bill });
   if (url === "/products/barcode/012345678905") return later(SCANNED);
   if (url === "/products/barcode/100") return later(TAPE);
+  if (url === "/products/barcode/CRATE-CODE") return later(SCANNED);
   if (url === "/products/barcode/555001") return later(LIME);
   if (url.startsWith("/products/barcode/")) return notFound();
   if (url === "/products" && opts?.params?.scanCode) return later({ data: [] });
@@ -547,6 +548,31 @@ describe("a code in a line's own field", () => {
       ]);
     },
   );
+
+  it.each([
+    ["two scans in A's field, the first answered", ["777000777000", "012345678905"]],
+    ["a code of letters only in A's field", ["CRATE-CODE"]],
+  ])("%s, then A in the box: A gets a line of its own", async (_name, codes) => {
+    const saved = { ...COLA_LINE, productId: "p-tape", description: "Acme Tape", qty: 2 };
+    bill.items = [{ ...saved, packSize: 24, lineTotal: 80 } as never];
+    await editing();
+    const input = screen.getByDisplayValue("Acme Tape") as HTMLInputElement;
+    for (const code of codes) {
+      delay = codes.length > 1 && code === codes[0] ? 50 : 600;
+      act(() => input.focus());
+      enter(input, code);
+      await wait(20);
+    }
+    await wait(200);
+    delay = 0;
+    act(() => box().focus());
+    enter(box() as HTMLInputElement, "100");
+    await wait(700);
+    expect(await save()).toMatchObject([
+      { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
+      { productId: "p-tape", qty: 1 },
+    ]);
+  });
 
   it("Save waiting for a scan says why beside the button", async () => {
     await editing();

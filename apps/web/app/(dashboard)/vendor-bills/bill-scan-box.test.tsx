@@ -704,6 +704,32 @@ describe("W-3266 New supplier bill: the scan box", () => {
       },
     );
 
+    it("scans of B and A in one field, B answered, then B in the box: one of each", async () => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      for (const [code, ms] of [
+        ["AC-200", 100],
+        ["AC-100", 600],
+      ] as const) {
+        answerIn(ms);
+        act(() => field(d).focus());
+        wedge(code);
+        await wait(20); // its lookup is on its way
+      }
+      await wait(200);
+      expect(field(d)).toHaveValue("Acme Bag");
+      answerIn(0);
+      await inBox(d, "AC-200");
+      await wait(600);
+      create(d);
+      expect(bills()).toMatchObject([
+        [
+          { productId: "p5", qty: 1 },
+          { productId: "p1", qty: 1 },
+        ],
+      ]);
+    });
+
     it("PIN: an unknown camera code in the empty line, a box scan meanwhile: the bill saves", async () => {
       const d = await openDialog();
       answerIn(200);

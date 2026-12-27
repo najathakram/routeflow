@@ -233,7 +233,7 @@ export function pickLineUpdate(
  */
 export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  rows: Array<{ productId: string; packSize?: number; unitLabel?: string; scanning?: boolean }>,
+  rows: Array<{ productId: string; packSize?: number; unitLabel?: string; scanning?: number }>,
 ) {
   const boxed = scannedPiece(p) ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;

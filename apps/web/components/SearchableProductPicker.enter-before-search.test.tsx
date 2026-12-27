@@ -46,7 +46,10 @@ beforeEach(() => {
 });
 
 async function setup(
-  props: { excludeIds?: string[]; onCode?: (scan: Promise<void>) => void } = {},
+  props: {
+    excludeIds?: string[];
+    onCode?: (scan: Promise<void>, hasDigit: boolean) => void;
+  } = {},
 ) {
   const view = renderWithProviders(
     <SearchableProductPicker async value="" onChange={onChange} {...props} />,
@@ -507,18 +510,18 @@ it("a SKU + Enter on its settled list picks at once, also while the code lookup 
 });
 
 it.each([
-  ["a code", CODE, 1],
-  ["a name", "Apple", 0],
-])("Enter on %s that is looked up tells the page, or not", async (_label, text, times) => {
+  ["a code", CODE, true],
+  ["a name", "Apple", false],
+])("Enter on %s that is looked up tells the page which it is", async (_label, text, hasDigit) => {
   const onCode = jest.fn();
   const releases = held();
   const { input } = await setup({ onCode });
   await scan(input, text);
-  expect(onCode).toHaveBeenCalledTimes(times);
+  expect(onCode.mock.calls).toEqual([[expect.any(Promise), hasDigit]]);
   let done = false;
-  void onCode.mock.calls[0]?.[0].then(() => (done = true));
+  void onCode.mock.calls[0][0].then(() => (done = true));
   await wait(20);
   expect(done).toBe(false);
   await act(async () => releases[0](SCANNED));
-  expect(done).toBe(times === 1);
+  expect(done).toBe(true);
 });

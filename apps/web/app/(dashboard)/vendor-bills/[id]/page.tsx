@@ -73,6 +73,7 @@ import {
   placeScan,
   rowsForScan,
   useSaveAfterScans,
+  whileScanning,
 } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
@@ -675,8 +676,8 @@ interface EditLineItemRow extends CaseRow {
   packTapped?: boolean;
   /** Screen-only: which row this is, whatever its position (a lookup can answer after rows moved). */
   key?: string;
-  /** Its own field is looking up a code. */
-  scanning?: boolean;
+  /** Codes its own field is looking up. */
+  scanning?: number;
   /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
   filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
@@ -804,9 +805,11 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onCode={(scan) => {
+              onCode={(scan, hasDigit) => {
+                whileScanning(scan, row.key, onChange);
+                if (!hasDigit) return; // may be a name: the cursor stays, and Save does not wait
                 scanInputRef.current?.focus({ preventScroll: true });
-                scans.onLookup(scan, (scanning) => update(i, { scanning }));
+                scans.onLookup(scan);
               }}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
