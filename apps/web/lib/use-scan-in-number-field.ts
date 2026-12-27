@@ -9,8 +9,8 @@ import { productByBarcode, SCAN_LOOKUP_TIMEOUT_MS } from "./barcode-resolve";
  */
 
 type Change<L> = (lines: L[]) => L[];
-/** The lines, and how many products had been placed on them. */
-type Moment<L> = { lines: L[]; placed: number };
+/** The lines, how many products had been placed on them, and whether scans were off. */
+type Moment<L> = { lines: L[]; placed: number; off: boolean };
 /** `before[i]` is the moment before `digits[i]` was typed; `cents`: they follow a decimal point. */
 type Run<L> = { el: EventTarget; digits: string; before: Moment<L>[]; cents: boolean };
 type Hit = { i: number; code: string; product: any };
@@ -144,7 +144,7 @@ export function useScanInNumberField<L extends { key: string }>(
       const el = e.target as HTMLInputElement;
       const last = run.current?.el === el ? run.current : null;
       const box = el.type === "number" || el.getAttribute("inputmode") === "decimal";
-      const plain = box && !more.off && !e.ctrlKey && !e.metaKey && !e.altKey;
+      const plain = box && !e.ctrlKey && !e.metaKey && !e.altKey;
       run.current = null;
       if (plain && /^\d$/.test(e.key)) {
         run.current = {
@@ -156,6 +156,8 @@ export function useScanInNumberField<L extends { key: string }>(
       } else if (plain && /^[.,]$/.test(e.key)) {
         run.current = { el, digits: "", before: [], cents: true };
       } else if (plain && e.key === "Enter" && last && last.digits.length >= 8) {
+        // off for any of these keys: they stay typed (the keys are kept, or the rest could be another product's code)
+        if (more.off || last.before.some((m) => m.off)) return;
         e.preventDefault();
         e.stopPropagation();
         void resolve(el, last);

@@ -7,6 +7,9 @@ import NewInvoicePage from "./page";
 /** W-3205: a scan with the cursor in a price or count box adds the product; the box keeps its value. */
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+/** The customer's prices are still loading; loading() switches it. */
+let mockLoading = false;
+const mockViews = new Set<() => void>();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({
     data: {
@@ -16,7 +19,14 @@ jest.mock("@/lib/api/customers", () => ({
       ],
     },
   }),
-  useCustomerPrices: () => ({ data: [] }),
+  useCustomerPrices: () => {
+    const [, redraw] = jest.requireActual("react").useReducer((n: number) => n + 1, 0);
+    jest.requireActual("react").useEffect(() => {
+      mockViews.add(redraw);
+      return () => void mockViews.delete(redraw);
+    }, []);
+    return mockLoading ? { data: undefined, isLoading: true, isPending: true } : { data: [] };
+  },
 }));
 /** The rows of the scan field's list. */
 let mockRows: unknown[] = [];
@@ -148,9 +158,16 @@ function held() {
   };
 }
 
+const loading = (on: boolean) =>
+  act(async () => {
+    mockLoading = on;
+    mockViews.forEach((redraw) => redraw());
+  });
+
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
+  mockLoading = false;
   mockAnswer = undefined;
   mockSearch = undefined;
   mockRole = undefined;
@@ -641,6 +658,79 @@ describe("W-3205 while the lookup runs", () => {
     expect(price().value).toBe("12345678905.00");
     expect(names()).toEqual(["Alpha"]);
   });
+});
+
+describe("W-3205 the customer's prices land or start loading in the middle of a scan", () => {
+  const digits = Array.from({ length: 12 }, (_, n) => n);
+  const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 30))));
+  /** Both codes have 12 digits and end in Gamma's own code. */
+  const cases = [
+    ["price", B],
+    ["count", B],
+    ["price", `0000${INSIDE_B}`],
+    ["count", `0000${INSIDE_B}`],
+  ] as const;
+  const boxOf = (box: string) => (box === "price" ? price() : screen.getAllByLabelText("Qty")[0]);
+  /** Runs `scan` for every digit; what is sent each time. */
+  async function each(scan: (n: number) => Promise<User>) {
+    const all: unknown[] = [];
+    for (const n of digits) {
+      all.push(await sent(await scan(n)));
+      mockCreate.mockClear();
+      cleanup();
+      localStorage.clear();
+    }
+    return all;
+  }
+
+  it.each(cases)(
+    "landing after any digit: the digits stay, %s box, %s",
+    async (box, code) => {
+      const all = await each(async (n) => {
+        const user = await open();
+        await user.click(screen.getByRole("button", { name: /remove customer/i }));
+        await loading(true);
+        await user.click(screen.getByPlaceholderText(/search customers/i));
+        await user.click(await screen.findByText("Acme Two"));
+        await into(user, boxOf(box), code.slice(0, n + 1));
+        await loading(false);
+        await user.keyboard(`${code.slice(n + 1)}{Enter}`);
+        await settle();
+        return user;
+      });
+      const line = box === "price" ? ["p-a", Number(code), 1] : ["p-a", 3, Number(code)];
+      expect(all).toEqual(digits.map(() => [line]));
+    },
+    120_000,
+  );
+
+  it.each(
+    cases.flatMap(([box, code]) => [
+      [box, code, "one digit"] as const,
+      [box, code, "Enter"] as const,
+    ]),
+  )(
+    "loading from any digit: the digits stay and the next scan works, %s box, %s, until %s",
+    async (box, code, until) => {
+      const all = await each(async (n) => {
+        const user = await open();
+        await into(user, boxOf(box), code.slice(0, n));
+        await loading(true);
+        await user.keyboard(code[n]);
+        if (until === "one digit") await loading(false);
+        await user.keyboard(`${code.slice(n + 1)}{Enter}`);
+        await settle();
+        await loading(false);
+        expect(names()).toEqual(["Alpha"]);
+        await into(user, boxOf(box), `${INSIDE_B}{Enter}`);
+        await waitFor(() => expect(names()).toEqual(["Alpha", "Gamma"]));
+        return user;
+      });
+      const line = box === "price" ? ["p-a", Number(code), 1] : ["p-a", 4, Number(code)];
+      expect(all).toEqual(digits.map(() => [line, ["p-g", 2, 1]]));
+    },
+    120_000,
+  );
 });
 
 describe("W-3205 after the answer", () => {
