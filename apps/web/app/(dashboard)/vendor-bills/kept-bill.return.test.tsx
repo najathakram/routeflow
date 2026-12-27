@@ -599,6 +599,25 @@ describe("round 4", () => {
     expect(s.bills[1].supplierInvoiceNumber).toBe("INV-2");
   });
 
+  it("typed the same again after a saved bill and Start empty: kept again", async () => {
+    renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(numberBox(d), "A");
+    set(supplier(d), "s2");
+    await pick(d);
+    await create(d);
+    await screen.findByText(/^Bill saved/);
+    d = await open();
+    set(numberBox(d), "B");
+    await close(d);
+    d = await open();
+    fireEvent.click(within(d).getByRole("button", { name: "Start empty" }));
+    set(numberBox(d), "B");
+    await close(d);
+    d = await open();
+    expect(numberBox(d)).toHaveValue("B");
+  });
+
   it("an older tab does not write over newer typing", async () => {
     mockProduct = { id: "p1", name: "Acme Bag", unit: "piece", unitsPerBox: 1, averageCost: "2.5" };
     renderWithProviders(<VendorBillsPage />);

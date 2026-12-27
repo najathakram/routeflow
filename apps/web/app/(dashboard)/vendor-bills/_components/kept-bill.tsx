@@ -137,7 +137,7 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
       lines: lines.map(({ key: _key, scanning: _scanning, ...line }) => line),
     };
     const now = JSON.stringify([data, sentAt]);
-    if (old && now === mine) return;
+    if (old && !old.saved && now === mine) return;
     mine = now;
     put(key, {
       savedAt: Date.now(),
