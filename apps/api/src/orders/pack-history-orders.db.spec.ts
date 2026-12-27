@@ -184,6 +184,64 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
     return shelf;
   }
 
+  describe("W-3157: a sale from before the date counts as on master, in an edit and in its tax", () => {
+    // the jest setup dates the edge at 2000
+    const age = (o: { id: string }) =>
+      w.prisma.orderItem.updateMany({
+        where: { orderId: o.id },
+        data: { createdAt: new Date("1999-01-01") },
+      });
+
+    it.each([
+      ["before the date: today's pack, as on master", true, 100],
+      ["after it: the size it was sold in", false, 88],
+    ])("2 packs of 12, now 24, cut to 1, %s", async (_name, old, shelf) => {
+      const p = await product(12);
+      const o = await sell(p, 2);
+      await setPack(p, 24);
+      if (old) await age(o);
+      await editLine(o, { qty: 1 });
+      expect(await w.stockOf(p)).toBe(shelf);
+    });
+
+    it.each([
+      ["before the date: taxed on today's pack, as on master", true, 7.2],
+      ["after it: taxed on the pieces sold", false, 0.3],
+    ])("4 singles, now a pack of 24, cut to 3, %s", async (_name, old, tax) => {
+      const cat = await w.prisma.trackedCategory.create({
+        data: {
+          tenantId: w.tenantId,
+          name: `Deposit ${++seq}`,
+          taxType: "EXCISE_PER_UNIT",
+          rate: 0.1,
+        } as any,
+      });
+      const p = await product(null);
+      await w.prisma.product.update({ where: { id: p }, data: { trackedCategoryId: cat.id } });
+      const o = await sell(p, 4);
+      await w.prisma.orderItem.updateMany({
+        where: { orderId: o.id },
+        data: {
+          trackedCategoryId: cat.id,
+          categoryTaxType: "EXCISE_PER_UNIT",
+          categoryTaxRate: 0.1,
+          categoryPriceIncludesTax: false,
+          categoryTaxAmount: 0.4,
+        } as any,
+      });
+      await setPack(p, 24);
+      if (old) await age(o);
+      await editLine(o, { qty: 3 });
+      expect(Number((await lines(o))[0].categoryTaxAmount)).toBe(tax);
+      await w.prisma.orderItem.updateMany({
+        where: { productId: p },
+        data: { trackedCategoryId: null },
+      });
+      await w.prisma.product.update({ where: { id: p }, data: { trackedCategoryId: null } });
+      await w.prisma.trackedCategory.delete({ where: { id: cat.id } });
+    });
+  });
+
   describe("the pack changed after the sale, then the order is cancelled", () => {
     it.each([
       ["4 singles, now a pack of 24 [192]", null, 4, [24], 100],

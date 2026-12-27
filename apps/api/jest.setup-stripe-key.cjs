@@ -4,3 +4,5 @@
  * test or none mode set STRIPE_SECRET_KEY themselves and restore it. Not a real key.
  */
 process.env.STRIPE_SECRET_KEY = "sk_live_jest_synthetic";
+// W-3157: pack specs size their lines from the history, as sales made after the release do
+process.env.PACK_HISTORY_SINCE = "2000-01-01";

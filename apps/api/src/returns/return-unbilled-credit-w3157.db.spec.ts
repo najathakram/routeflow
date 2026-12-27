@@ -1038,7 +1038,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     ["T4 row 24, 96/2", { stored: 24 }, "R96 D2", [10, 0]],
     ["T5 a row added", { ...gone, added: 1 }, "D4 R48", [0, 10]],
     ["T6 a split row", { ...gone, split: true }, "R96 D2", [10, 0]],
-    ["T7 a row naming no line", { unnamed: true }, "C2 C4", [10, 0]],
+    ["T7 a row naming no line", { unnamed: true }, "C2 C4", [10, "x"]],
     ["T8 pack kept", { to: 24, stored: 24 }, "D4 R48", ["x", 10]],
   ])(
     "one unit, %s: %j %s",
@@ -1047,6 +1047,115 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     },
     120_000,
   );
+
+  /**
+   * W-3157, the edge: a sale from before the date (its lines dated 1999; the jest setup puts the date at 2000) counts as on
+   * master. 6 packs of 24 at 24.00, so 1.00 a piece; `drop` leaves no record, as before the release, `change` leaves one.
+   */
+  const drop = (s: any, to: number | null) =>
+    h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: to } });
+  const change = async (s: any, to: number) => {
+    await h.prisma.$transaction((tx) =>
+      recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to }),
+    );
+    await drop(s, to);
+  };
+  const changeToNone = async (s: any) => {
+    await h.prisma.$transaction((tx) =>
+      recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to: null }),
+    );
+    await drop(s, null);
+  };
+  const old = (make: any, pack: (s: any) => Promise<unknown>) =>
+    sale({
+      first: 6,
+      price: 24,
+      pack: 24,
+      ...make,
+      before: async (s: any) => {
+        await h.prisma.orderItem.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { createdAt: new Date("1999-01-01") },
+        });
+        await pack(s);
+      },
+    }) as Promise<any>;
+  const gonePack = (s: any) => drop(s, null);
+  const offAndBack = async (s: any) => {
+    await drop(s, null);
+    await change(s, 24);
+  };
+  const added = { billed: 1, added: 1 };
+
+  it.each([
+    ["item 3", { billed: 6 }, gonePack, "C4 R72", [4, 72]],
+    ["item 3, driver", { billed: 6 }, gonePack, "D4 R72", [0, 72]],
+    ["item 3, driver naming the line", { billed: 6 }, gonePack, "N4 R96", [0, 96]],
+    ["item 3, office then driver", { billed: 6 }, gonePack, "C4 D1 R72", [4, 0, 72]],
+    ["pack off, then back", { billed: 6 }, offAndBack, "R24", [24]],
+    ["a row added, 2 of 6, pack off", added, gonePack, "D2 R12 R48", [0, 12, 36]],
+    [
+      "a row added, 4 of 6, pack off on record",
+      { billed: 3, added: 1 },
+      changeToNone,
+      "D4 R72",
+      [0, 96],
+    ],
+  ])(
+    "before the date, %s: as on master",
+    async (_, make, pack, steps, want) => {
+      const s = await old(make, pack);
+      const got: Array<number | "x"> = [];
+      for (const step of steps.split(" ")) {
+        const qty = Number(step.slice(1));
+        const save =
+          step[0] === "R"
+            ? () => s.record(qty)
+            : async () =>
+                (await s.back(qty, step[0] === "C" ? undefined : "DRIVER", step[0] !== "D")).credit;
+        got.push(await save().catch(() => "x" as const));
+      }
+      expect(got).toEqual(want);
+    },
+    120_000,
+  );
+
+  it.each([2, 4, 6])(
+    "before the date, item 4: 6 singles billed 1 plus an added row, later a pack of 12, %i back: 2.00",
+    async (qty) => {
+      const s = await old({ price: 1, pack: 0, ...added }, (s) => change(s, 12));
+      expect((await s.back(qty, undefined, false)).credit).toBe(2);
+    },
+    90_000,
+  );
+
+  it("packs on one line and boxes on another, no pack ever changed: as on master", async () => {
+    const before = async (s: any) => {
+      const where = { tenantId: s.tenantId };
+      const boxed = { unitsPerBox: 24, boxes: 2, pieces: 0, qty: 48 };
+      await h.prisma.orderItem.update({
+        where: { id: s.lines[1].id },
+        data: { ...boxed, deliveredQty: 48, invoicedQty: 48 },
+      });
+      await h.prisma.invoiceItem.updateMany({
+        where: { ...where, orderItemId: s.lines[1].id },
+        data: boxed,
+      });
+    };
+    const s: any = await sale({
+      first: 6,
+      second: 2,
+      price: 24,
+      pack: 24,
+      before,
+      offAndAgain: async () => {},
+    });
+    await h.prisma.invoice.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { status: "SENT" },
+    });
+    expect(await run(s, "C2 R48")).toEqual(["x", 48]);
+  }, 90_000);
 
   it("one unit, T8: 4 packs back are 96 on the shelf", async () => {
     const s = await resized({});
