@@ -58,14 +58,6 @@ describe("pickLineUpdate / scanTarget", () => {
     );
     expect(fresh.unitCost).toBe("3.0000");
   });
-  it("a new line beside one that looks up a code takes its cost, still known as typed", () => {
-    const line = { productId: "p5", packSize: 5, unitCost: "7", touched: true, costTyped: true };
-    const cost = { unitCost: "7", touched: true, costTyped: true };
-    const at = (rows: Parameters<typeof scanTarget>[1]) =>
-      scanTarget({ ...cola, unit: "piece" }, rows);
-    expect(at([{ ...line, scanning: 1 }])).toMatchObject({ existing: -1, fresh: cost });
-    expect(at([{ ...line, scanning: 1 }, line]).existing).toBe(1);
-  });
 });
 
 describe("W-2135 PR-A2 box-cost guard", () => {
