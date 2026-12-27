@@ -32,6 +32,7 @@ const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = f
     orderId: "o1",
     orderNumber: "ORD-00001",
     driver: false,
+    added: [],
     lines: [line("Widget", 10)],
     ...over,
   };
@@ -79,7 +80,7 @@ describe("GoodsStillOutSign", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Leave them out if the customer keeps them for free, or if you bill order ORD-00001 again.",
+        "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open order ORD-00001" })).toHaveAttribute(
@@ -157,16 +158,51 @@ describe("GoodsStillOutSign", () => {
     expect(screen.queryByText(/Put them back/)).toBeNull();
   });
 
+  it("W-6 a driver's delivery with a count and without the right: only the driver's words", () => {
+    sign({ driver: true, added: [{ name: "Acme Widget", pieces: 10 }] }, false);
+    expect(screen.getByRole("status").textContent).toBe(
+      "These goods are still out of stock: 10 Acme Widget." +
+        "A driver recorded this delivery, so the goods can't be put back here. Bill order ORD-00001 again instead of entering a new invoice. A new invoice takes the goods out twice." +
+        "Open order ORD-00001",
+    );
+  });
+
   it("W-6 read-only: the button is off, with the reason", () => {
     sign({}, true, true);
     expect(button()).toBeDisabled();
     expect(screen.getByTestId("read-only-line")).toBeInTheDocument();
   });
 
-  it("W-6 without the right: the sign and no button", () => {
+  it("W-6 without the right: the sign, who can put them back, and no button", () => {
     sign({}, false);
     noButton();
     expect(screen.getByText(/still out of stock/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Someone who can void invoices can put them back."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Put them back if/)).toBeNull();
+  });
+
+  it.each([
+    [[{ name: "Acme Widget", pieces: 10 }], "10 pieces of Acme Widget"],
+    [
+      [
+        { name: "Acme Widget", pieces: 1 },
+        { name: "Acme Gadget", pieces: 5 },
+      ],
+      "1 piece of Acme Widget and 5 pieces of Acme Gadget",
+    ],
+  ])("W-8 a count added stock before the void: check first (%#)", (added, text) => {
+    sign({ added });
+    const lines = [...screen.getByRole("status").querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines.slice(0, 4)).toEqual([
+      "Check before you put these goods back: 10 Acme Widget.",
+      `A count or correction added ${text} after these goods went out. If that was these goods, leave them out.`,
+      "Put them back if they came back, or if you enter this sale again on a new invoice.",
+      "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
+    ]);
+    expect(screen.queryByText(/still out of stock/)).toBeNull();
+    expect(button()).toBeEnabled();
   });
 });
 

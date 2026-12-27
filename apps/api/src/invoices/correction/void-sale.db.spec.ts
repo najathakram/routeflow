@@ -1956,6 +1956,22 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         shelf,
       });
     };
+    /** A manual count or correction of a good, as its ADJUSTMENT row and the shelf keep it. */
+    const correct = async (s: Seeded, quantity: number, createdAt?: Date) => {
+      await h.prisma.stockMovement.create({
+        data: {
+          tenantId: s.tenantId,
+          productId: s.pA.id,
+          type: "ADJUSTMENT",
+          quantity,
+          ...(createdAt && { createdAt }),
+        },
+      });
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { currentStock: { increment: quantity } },
+      });
+    };
     /** The sale typed again: a new delivered order of `qty` x A, its stock taken. */
     const typeAgain = (s: Seeded, qty: number) =>
       as(s, () =>
@@ -1990,6 +2006,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(await field(s)).toMatchObject({
         orderId: s.order.id,
         driver: false,
+        added: [],
         lines: [{ orderItemId: s.lineA.id, name: s.pA.name, qty: 10, boxes: null, pieces: null }],
       });
     }, 90_000);
@@ -2089,21 +2106,79 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
     it("G-10 the count corrected by hand since the void: nothing offered, 100 and never 110", async () => {
       const s = await voided();
-      await h.prisma.stockMovement.create({
-        data: { tenantId: s.tenantId, productId: s.pA.id, type: "ADJUSTMENT", quantity: 10 } as any,
-      });
-      await h.prisma.product.update({ where: { id: s.pA.id }, data: { currentStock: 100 } });
+      await correct(s, 10);
       await nothingOffered(s, 100);
     }, 90_000);
 
-    it("G-10b a correction made before the void still leaves the sale's goods out: offered", async () => {
+    it("G-10b a count of +1 before the void: offered, says 1 was added, put back gives 101", async () => {
       const s = await seed({ on: false });
-      await h.prisma.stockMovement.create({
-        data: { tenantId: s.tenantId, productId: s.pA.id, type: "ADJUSTMENT", quantity: 1 } as any,
-      });
+      await correct(s, 1);
       await plainVoid(s);
-      expect((await field(s)).lines[0].qty).toBe(10);
+      expect(await field(s)).toMatchObject({
+        lines: [{ qty: 10 }],
+        added: [{ name: s.pA.name, pieces: 1 }],
+      });
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(101);
     }, 90_000);
+
+    it("G-19 void, count to 100, unvoid, void: nothing offered, 100", async () => {
+      const s = await voided();
+      await correct(s, 10);
+      await as(s, () => h.invoicesService.unvoidInvoice(s.invoice.id, s.principal));
+      await plainVoid(s);
+      await nothingOffered(s, 100); // the sign and 110 when only the newest void is read
+    }, 90_000);
+
+    it("G-20 void, count to 100, the order billed again, that invoice voided: nothing offered, 100", async () => {
+      const s = await voided();
+      await correct(s, 10);
+      await as(s, () => h.invoicesService.createInvoiceFromOrder(s.order.id));
+      const again = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      await plainVoid(s, again.id);
+      await nothingOffered(s, 100);
+      expect(await field(s, again.id)).toBeNull();
+    }, 90_000);
+
+    it("G-21 two invoices, A put right between the two voids: nothing offered, A 100 and B 95", async () => {
+      const s = await voided({ siblings: true });
+      await correct(s, 10);
+      const other = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      await plainVoid(s, other.id);
+      const offered = await field(s);
+      const refused = await refusal(run(s, back(s.lineA, s.lineB), randomUUID()));
+      expect({ offered, refused, shelf: [await onHand(s.pA.id), await onHand(s.pB.id)] }).toEqual({
+        offered: null,
+        refused: NOT_A_SALE,
+        shelf: [100, 95],
+      });
+    }, 90_000);
+
+    it("G-22 a count of +10 before the void: offered, and it says 10 were added", async () => {
+      const s = await seed({ on: false });
+      await correct(s, 10);
+      await plainVoid(s);
+      expect(await field(s)).toMatchObject({
+        lines: [{ qty: 10 }],
+        added: [{ name: s.pA.name, pieces: 10 }],
+      });
+    }, 90_000);
+
+    it("G-23 a loss of 10 doesn't hide a count of 10; a count from before the sale is not named", async () => {
+      const s = await seed({ on: false });
+      await correct(s, -10);
+      await correct(s, 10);
+      await plainVoid(s);
+      expect((await field(s)).added).toEqual([{ name: s.pA.name, pieces: 10 }]);
+      const t = await seed({ on: false });
+      await correct(t, 10, new Date(Date.now() - 86_400_000));
+      await plainVoid(t);
+      expect((await field(t)).added).toEqual([]);
+    }, 120_000);
 
     it("G-11 a sale that never took stock: nothing offered", async () => {
       const s = await voided();

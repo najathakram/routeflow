@@ -161,6 +161,8 @@ export interface GoodsStillOut {
   orderNumber: string | null;
   /** A driver recorded the delivery, so the goods can't be put back from the invoice. */
   driver: boolean;
+  /** What counts and corrections added of these goods between the sale and the void: maybe the goods themselves. */
+  added: Array<{ name: string; pieces: number }>;
   /** `qty` 0: nothing of the line goes back. `boxes` and `pieces` split it on a boxed line, else null. */
   lines: Array<{
     orderItemId: string;

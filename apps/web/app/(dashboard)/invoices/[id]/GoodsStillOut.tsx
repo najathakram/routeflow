@@ -14,12 +14,15 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 
 /** "10 Acme Widget, 5 Acme Gadget and 2 Cases Acme Juice"; past three, "... and 4 more". */
-const goodsText = (lines: GoodsStillOut["lines"]) => {
-  const all = lines.filter((l) => l.qty > 0).map((l) => `${invoiceLineQtyText(l)} ${l.name}`);
+const listText = (all: string[]) => {
   const more = all.length - 3;
   const parts = more > 0 ? [...all.slice(0, 3), `${more} more`] : all;
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
 };
+const goodsText = (lines: GoodsStillOut["lines"]) =>
+  listText(lines.filter((l) => l.qty > 0).map((l) => `${invoiceLineQtyText(l)} ${l.name}`));
+const addedText = (added: GoodsStillOut["added"]) =>
+  listText(added.map((a) => `${a.pieces} ${a.pieces === 1 ? "piece" : "pieces"} of ${a.name}`));
 
 const statusOf = (err: unknown) =>
   (err as { response?: { status?: number } }).response?.status ?? 500; // no answer reads as unknown
@@ -46,6 +49,7 @@ export function GoodsStillOutSign({
   const qc = useQueryClient();
   const { toast } = useToast();
   const sending = React.useRef(false); // a second click before the first settles is dropped
+  const added = !goods.driver && goods.added.length > 0;
   const number = goods.orderNumber ? ` ${goods.orderNumber}` : "";
 
   const putBack = async () => {
@@ -74,7 +78,10 @@ export function GoodsStillOutSign({
       role="status"
       className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-navy"
     >
-      <p className="font-semibold">These goods are still out of stock: {goodsText(goods.lines)}.</p>
+      <p className="font-semibold">
+        {added ? "Check before you put these goods back" : "These goods are still out of stock"}:{" "}
+        {goodsText(goods.lines)}.
+      </p>
       {goods.driver ? (
         <p>
           A driver recorded this delivery, so the goods can&apos;t be put back here. Bill order
@@ -82,9 +89,20 @@ export function GoodsStillOutSign({
         </p>
       ) : (
         <>
-          <p>Put them back if they came back, or if you enter this sale again on a new invoice.</p>
+          {added ? (
+            <p>
+              A count or correction added {addedText(goods.added)} after these goods went out. If
+              that was these goods, leave them out.
+            </p>
+          ) : null}
           <p>
-            Leave them out if the customer keeps them for free, or if you bill order{number} again.
+            {mayPutBack
+              ? "Put them back if they came back, or if you enter this sale again on a new invoice."
+              : "Someone who can void invoices can put them back."}
+          </p>
+          <p>
+            Leave them out if the customer keeps them for free, if they are already counted in, or
+            if you bill order{number} again.
           </p>
         </>
       )}

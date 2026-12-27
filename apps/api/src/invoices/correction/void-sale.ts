@@ -7,7 +7,7 @@ import {
   OnModuleInit,
   Optional,
 } from "@nestjs/common";
-import { MovementType, OrderStatus } from "@prisma/client";
+import { MovementType, OrderStatus, type StockMovement } from "@prisma/client";
 import type { GoodsStillOut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
@@ -32,6 +32,7 @@ import { underKey } from "../../orders/invoice-first-sale";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
+import { orderStockReference } from "../../orders/order-stock";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
@@ -251,26 +252,34 @@ export async function goodsStillOut(
     where: { orderId },
     select: { id: true },
   });
-  const lastVoid = await db.auditLog.findFirst({
+  // The first void: a correction made after it answered this sign, and a later void must not bring the goods back again.
+  const firstVoid = await db.auditLog.findFirst({
     where: {
       action: "invoice.voided",
       entityType: "invoice",
       entityId: { in: invoices.map((i) => i.id) },
     },
-    orderBy: { createdAt: "desc" },
+    orderBy: { createdAt: "asc" },
     select: { createdAt: true },
   });
-  if (!lastVoid) return null;
-  // A count or correction since the void: the shelf was probably put right that way, so never add the goods again.
-  const corrected = await db.stockMovement.findFirst({
+  if (!firstVoid) return null;
+  const wentOut = await db.stockMovement.findFirst({
+    where: { reference: orderStockReference(orderId), type: MovementType.SALE },
+    orderBy: { createdAt: "asc" },
+  });
+  const corrections: StockMovement[] = await db.stockMovement.findMany({
     where: {
       productId: { in: productIds },
       type: MovementType.ADJUSTMENT,
-      createdAt: { gt: lastVoid.createdAt },
+      createdAt: { gt: wentOut.createdAt },
     },
-    select: { id: true },
   });
-  if (corrected) return null;
+  if (corrections.some((c) => c.createdAt > firstVoid.createdAt)) return null;
+  // Before the void it may have been these goods or others: the page says what was added, and a loss never hides it.
+  const added = new Map<string, number>();
+  for (const { productId, quantity } of corrections)
+    if (Number(quantity) > 0)
+      added.set(productId, Number(((added.get(productId) ?? 0) + Number(quantity)).toFixed(3)));
   try {
     await assertNoCashRefundOfSale(db, orderId);
     await assertNoReturnCreditMemoInTx(db, orderId);
@@ -290,6 +299,7 @@ export async function goodsStillOut(
     orderId,
     orderNumber: order.orderNumber ?? null,
     driver: out.some((l) => (byDriver.get(l.id) ?? 0) > 0),
+    added: [...added].map(([id, pieces]) => ({ name: names.get(id) ?? "Item", pieces })),
     lines: shipped.map((l) => {
       const qty = unitsBack(l);
       const pack = l.boxes != null && l.unitsPerBox ? l.unitsPerBox : null; // a boxed line's qty is in pieces

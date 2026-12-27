@@ -259,6 +259,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
       orderId: "o1",
       orderNumber: "ORD-00001",
       driver: false,
+      added: [],
       lines: [{ orderItemId: "oi-1", name: "Acme Widget", qty: 10, unitLabel: null }],
     };
     renderWithProviders(<InvoiceDetailPage />);
