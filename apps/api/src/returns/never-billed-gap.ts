@@ -516,7 +516,10 @@ export function freezeFromGap(
     items,
     gap.lines,
     gap.basis,
-    gap.others,
+    // a product counted in line units reads an earlier split's stored units, not its pieces
+    gap.others.map((o) =>
+      isSingleUnitUnknown(gap, o.productId) ? { ...o, pieces: undefined } : o,
+    ),
     gap.invoiced,
     gap.offLine,
     gap.priorOnLine,
