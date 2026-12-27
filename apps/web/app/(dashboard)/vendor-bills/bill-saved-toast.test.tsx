@@ -104,6 +104,12 @@ describe("After Create bill (W-3048)", () => {
     expect(screen.getByText("Bill saved.")).toBeInTheDocument();
   });
 
+  it("a bill voided before a replay answers promises nothing", async () => {
+    answer({ id: "b1", status: "VOID", replayed: true });
+    await create(productLine);
+    expect(screen.getByText("Bill saved.")).toBeInTheDocument();
+  });
+
   it("a bill with no product on any line moves no stock and says none", async () => {
     answer({ id: "b1", status: "DRAFT" });
     await create(typedLine);
