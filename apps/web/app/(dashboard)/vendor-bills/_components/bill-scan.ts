@@ -66,6 +66,9 @@ export function placeScan<
   return { rows: [...rows.slice(0, -1), { ...fresh, qty, key: last.key }], at: rows.length - 1 };
 }
 
+/** Said while codes are looked up, at the scan box and beside a Save that waits for them. */
+export const lookingUp = (n: number) => (n ? `Looking up ${n} ${n === 1 ? "code" : "codes"}…` : "");
+
 /**
  * Save pressed while a scanned code is looked up runs once its answer is on the bill; closing the bill drops it,
  * leaving the page runs it at once. A product with no cost that lands meanwhile is left off that save and named:
@@ -100,15 +103,21 @@ export function useSaveAfterScans<
   React.useEffect(() => () => run.current(), []);
   return {
     waiting: !!held,
+    why: held ? lookingUp(running) : "",
     running,
     // Pressed again meanwhile: still the bill of the first press.
     press: (anyway = false) =>
       running
         ? setHeld((h) => ({ anyway: anyway || !!h?.anyway, rows: h?.rows ?? rows }))
         : save(anyway, rows),
-    onLookup: (scan: Promise<void>) => {
+    /** `mark`: the scan was made in a line's own field, and that line is `scanning` until its answer. */
+    onLookup: (scan: Promise<void>, mark?: (scanning: boolean) => void) => {
       setRunning((n) => n + 1);
-      const done = () => setRunning((n) => n - 1);
+      mark?.(true);
+      const done = () => {
+        setRunning((n) => n - 1);
+        mark?.(false);
+      };
       void Promise.race([scan, tooLong()]).then(done, done);
     },
   };
@@ -120,12 +129,19 @@ export const nextLineKey = () => `line-${++lineKey}`;
 
 /** A saved bill's Edit rows as `scanTarget` reads them; a locked line is never counted up. */
 export const rowsForScan = (
-  rows: Array<{ productId: string; packSize: string; unitLabel?: string | null; locked?: boolean }>,
+  rows: Array<{
+    productId: string;
+    packSize: string;
+    unitLabel?: string | null;
+    locked?: boolean;
+    scanning?: boolean;
+  }>,
 ) =>
   rows.map((r) => ({
     productId: r.locked ? "" : r.productId,
     packSize: parseInt(r.packSize, 10) || undefined,
     unitLabel: r.unitLabel ?? undefined,
+    scanning: r.scanning,
   }));
 
 export const packText = ({ packSize }: { packSize?: number }) => (packSize ? String(packSize) : "");

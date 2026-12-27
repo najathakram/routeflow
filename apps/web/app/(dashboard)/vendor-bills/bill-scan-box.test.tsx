@@ -679,6 +679,57 @@ describe("W-3266 New supplier bill: the scan box", () => {
       },
     );
 
+    it.each([1, 3])(
+      "a slow scan of B in A's field, then A %i times in the box, faster: 1 of B and those of A",
+      async (times) => {
+        const d = await openDialog();
+        await inBox(d, "AC-100");
+        answerIn(400);
+        act(() => field(d).focus());
+        wedge("AC-200");
+        await wait(20); // its lookup is on its way
+        answerIn(0);
+        for (let n = 0; n < times; n++) {
+          wedge("AC-100");
+          await wait(40);
+        }
+        await wait(600);
+        create(d);
+        expect(bills()).toMatchObject([
+          [
+            { productId: "p1", qty: 1, unitCost: 2.5 },
+            { productId: "p5", qty: times, unitCost: 41.25 },
+          ],
+        ]);
+      },
+    );
+
+    it("PIN: an unknown camera code in the empty line, a box scan meanwhile: the bill saves", async () => {
+      const d = await openDialog();
+      answerIn(200);
+      fireEvent.click(within(d).getByRole("button", { name: "scan into product field" }));
+      await wait(20); // its lookup is on its way
+      answerIn(0);
+      await inBox(d, "AC-200");
+      await wait(400);
+      create(d);
+      expect(bills()).toMatchObject([[{ productId: "p1", qty: 1 }]]);
+    });
+
+    it("Create waiting for a scan says why beside the button", async () => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      answerIn(200);
+      const beside = within(d).getByRole("button", { name: "Create bill" }).parentElement!;
+      press(d, "AC-200");
+      expect(beside).not.toHaveTextContent("Looking up");
+      create(d);
+      expect(beside).toHaveTextContent("Looking up 1 code…");
+      await wait(400);
+      expect(bills()).toHaveLength(1);
+      expect(beside).not.toHaveTextContent("Looking up");
+    });
+
     it("PIN: a product picked by hand while the field looks its code up is one", async () => {
       const d = await openDialog();
       answerIn(300);

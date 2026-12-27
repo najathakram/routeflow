@@ -172,6 +172,7 @@ function getDaysForBillTerms(terms: string): number | null {
 interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   key?: string; // screen-only
+  scanning?: boolean; // screen-only: its own field is looking up a code
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
@@ -536,6 +537,7 @@ function CreateBillModal({
         description="Record a supplier bill for inventory received."
         footer={
           <>
+            {saving.why && <span className="text-xs text-navy/70">{saving.why}</span>}
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
@@ -769,7 +771,12 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onLookup={saving.onLookup}
+                      onLookup={(scan) =>
+                        // Not on an empty line: left empty by an unknown code, it would refuse Create.
+                        saving.onLookup(scan, (scanning) =>
+                          updateLineItem(i, { scanning: scanning && !!row.productId }),
+                        )
+                      }
                       onScanned={() => scanInputRef.current?.focus({ preventScroll: true })}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);

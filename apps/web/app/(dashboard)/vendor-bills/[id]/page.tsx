@@ -717,7 +717,7 @@ function EditLineItems({
   scans,
 }: {
   items: EditLineItemRow[];
-  scans: Pick<React.ComponentProps<typeof BillScanBox>, "onLookup" | "running">;
+  scans: Pick<ReturnType<typeof useSaveAfterScans>, "onLookup" | "running">;
   onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
@@ -786,7 +786,12 @@ function EditLineItems({
 
   return (
     <div className="space-y-2">
-      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} {...scans} />
+      <BillScanBox
+        inputRef={scanInputRef}
+        onProduct={addScanned}
+        onLookup={scans.onLookup}
+        running={scans.running}
+      />
       {items.map((row, i) => (
         <div
           key={row.key}
@@ -801,9 +806,7 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               onCode={(scan) => {
                 scanInputRef.current?.focus({ preventScroll: true });
-                scans.onLookup(scan);
-                update(i, { scanning: true });
-                void scan.then(() => update(i, { scanning: false }));
+                scans.onLookup(scan, (scanning) => update(i, { scanning }));
               }}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
@@ -1468,6 +1471,7 @@ export default function VendorBillDetailPage() {
 
           {status === "DRAFT" && isEditing && (
             <>
+              {saving.why && <span className="self-center text-xs text-navy/70">{saving.why}</span>}
               <Button
                 size="sm"
                 variant="secondary"

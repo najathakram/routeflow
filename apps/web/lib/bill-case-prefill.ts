@@ -229,15 +229,17 @@ export function pickLineUpdate(
  * A scanned product on the New bill: a distinct piece code adds a piece line; a case code or a shared code
  * adds a case line (a picker tap). A scan counts up only a line of the same unit (`existing`, else -1);
  * another unit is a new line (`fresh`).
+ * Nor a line whose own field is looking up a code (`scanning`): that product will take it, count and all.
  */
 export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
+  rows: Array<{ productId: string; packSize?: number; unitLabel?: string; scanning?: boolean }>,
 ) {
   const boxed = scannedPiece(p) ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;
   const existing = rows.findIndex(
-    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+    (r) =>
+      r.productId === p.id && !r.scanning && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
   );
 
   const fresh = {

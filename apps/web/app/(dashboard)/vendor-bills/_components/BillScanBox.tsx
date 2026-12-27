@@ -5,7 +5,7 @@ import { useToast } from "@routeflow/ui/web";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { resolveBillScan } from "./bill-scan";
+import { lookingUp, resolveBillScan } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
 /** The one scan box above a supplier bill's lines (W-3266): New bill and a saved draft in Edit. */
@@ -79,7 +79,7 @@ export function BillScanBox({
         />
       </label>
       <p aria-live="polite" className={running ? "text-xs text-navy/70" : "sr-only"}>
-        {running ? `Looking up ${running} ${running === 1 ? "code" : "codes"}…` : ""}
+        {lookingUp(running)}
       </p>
       {missed.length > 0 && (
         <div className="flex items-center gap-2 text-xs text-danger">

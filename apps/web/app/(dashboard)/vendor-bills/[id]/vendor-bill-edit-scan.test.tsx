@@ -526,6 +526,78 @@ describe("a code in a line's own field", () => {
     expect(mockPatch.mock.calls[0][1].items).toMatchObject([{ productId: "p1", qty: 1 }]);
   });
 
+  it.each([1, 3])(
+    "a slow scan of B in A's field, then A %i times in the box, faster: B as saved and those of A",
+    async (times) => {
+      const saved = { ...COLA_LINE, productId: "p-tape", description: "Acme Tape", qty: 2 };
+      bill.items = [{ ...saved, packSize: 24, lineTotal: 80 } as never];
+      await editing();
+      act(() => screen.getByDisplayValue("Acme Tape").focus());
+      delay = 400;
+      enter(document.activeElement as HTMLInputElement, "012345678905");
+      delay = 0;
+      for (let n = 0; n < times; n++) {
+        enter(document.activeElement as HTMLInputElement, "100");
+        await wait(40);
+      }
+      await wait(600);
+      expect(await save()).toMatchObject([
+        { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
+        { productId: "p-tape", qty: times, unitCost: 12 },
+      ]);
+    },
+  );
+
+  it("Save waiting for a scan says why beside the button", async () => {
+    await editing();
+    delay = 200;
+    enter(box() as HTMLInputElement, "100");
+    const button = screen.getByRole("button", { name: /save changes/i });
+    fireEvent.click(button);
+    expect(button.parentElement).toHaveTextContent("Looking up 1 code…");
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+  });
+
+  /** An unknown code, or a lookup that fails. */
+  function fail() {
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url, opts) =>
+      url.startsWith("/products/barcode/")
+        ? later(null).then(() => Promise.reject(new Error("down")))
+        : base(url, opts),
+    );
+    restore = () => mockGet.mockImplementation(base);
+  }
+  it.each([
+    ["an unknown code, a saved line", 0, () => {}],
+    ["an unknown code, an added line", 1, () => {}],
+    ["a failed lookup, a saved line", 0, fail],
+    ["a failed lookup, an added line", 1, fail],
+  ])("%s: the code stays in the field, marked for the next one", async (_name, line, how) => {
+    const added = line ? await newLine() : (await editing(), undefined);
+    const input = added ?? (screen.getByDisplayValue("Acme Cola") as HTMLInputElement);
+    how();
+    delay = 100;
+    act(() => input.focus());
+    enter(input, "777000777000");
+    await wait(500);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("777000777000");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 12]);
+  });
+
+  it("an unknown code leaves the cursor alone once the next code is being typed in the box", async () => {
+    const input = await newLine();
+    delay = 100;
+    act(() => input.focus());
+    enter(input, "777000777000");
+    fireEvent.change(box(), { target: { value: "01" } });
+    await wait(500);
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue("01");
+  });
+
   it("a faster scan in the box leaves the line whose own scan is still looked up", async () => {
     const input = await newLine();
     act(() => input.focus());

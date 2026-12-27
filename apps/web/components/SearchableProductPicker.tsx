@@ -273,7 +273,7 @@ export function SearchableProductPicker({
   const selectRef = React.useRef(handleSelect); // the newest onChange: the row may change while we wait
   selectRef.current = handleSelect;
   // `named`: the row this Enter already picked. Only an exact code for another product takes its place.
-  const pickByCode = async (code: string, named?: PickerProduct) => {
+  const pickByCode = async (code: string, named?: PickerProduct, missed?: () => void) => {
     const asked = ++lookup.current;
     const expected = named ? named.id : value;
     setLookupNote("");
@@ -287,8 +287,9 @@ export function SearchableProductPicker({
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
     else if (held.current !== expected)
       return; // the line moved on: never write over it
-    else if (usable && gone === pickersGone) selectRef.current(one, named);
+    else if (usable && gone === pickersGone) return selectRef.current(one, named);
     else if (!named) setLookupNote(`No product was picked for "${code.trim()}".`);
+    if (!named) missed?.();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -318,8 +319,16 @@ export function SearchableProductPicker({
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
-      const scan = pickByCode(search, named);
+      const field = e.currentTarget;
+      // Nothing found: back to the code here, unless the next one is being typed or the person moved on.
+      const scan = pickByCode(search, named, async () => {
+        if (left !== document.activeElement || left?.value) return;
+        field.focus();
+        await null; // the code is on screen again
+        field.select();
+      });
       if (/^\S*\d\S*$/.test(search.trim())) onCode?.(scan);
+      const left = document.activeElement as HTMLInputElement | null; // where the page put the cursor
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form
