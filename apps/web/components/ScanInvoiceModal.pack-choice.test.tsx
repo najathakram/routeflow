@@ -34,10 +34,7 @@ jest.mock("@/lib/api/vendor-bills", () => ({
     isPending: false,
   }),
 }));
-jest.mock("@/lib/api/products", () => ({
-  useProductsByIds: () => mockProducts,
-  useProducts: () => ({ data: { data: [] }, isLoading: false }),
-}));
+jest.mock("@/lib/api/products", () => ({ useProductsByIds: () => mockProducts }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async (url: string) => ({
@@ -55,23 +52,18 @@ jest.mock("@/lib/api-client", () => ({
 jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
 jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
 let mockPick: (...a: unknown[]) => void;
-let mockRealPicker = false;
-jest.mock("./SearchableProductPicker", () => {
-  const real = jest.requireActual("./SearchableProductPicker");
-  return {
-    SearchableProductPicker: (p: { onChange: typeof mockPick }) => {
-      mockPick = p.onChange;
-      return mockRealPicker ? <real.SearchableProductPicker {...p} /> : null;
-    },
-  };
-});
+jest.mock("./SearchableProductPicker", () => ({
+  SearchableProductPicker: (p: { onChange: typeof mockPick }) => {
+    mockPick = p.onChange;
+    return null;
+  },
+}));
 jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
 jest.mock("@/components/PdfPreview", () => ({
   PDF_PREVIEW_UNAVAILABLE: "x",
   PdfPreview: () => null,
 }));
 
-import { apiClient } from "@/lib/api-client";
 import { ScanInvoiceModal } from "./ScanInvoiceModal";
 
 const boxed = [
@@ -79,7 +71,7 @@ const boxed = [
   { id: "p2", unitsPerBox: 24 },
 ];
 
-async function openReview(line: object = {}, bill: object = {}) {
+async function openReview(line: object = {}) {
   mockScan.mockResolvedValue({
     supplier: null,
     invoiceNumber: "A-1",
@@ -102,7 +94,6 @@ async function openReview(line: object = {}, bill: object = {}) {
         ...line,
       },
     ],
-    ...bill,
   });
   const { container } = render(<ScanInvoiceModal open onClose={jest.fn()} />);
   const input = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -140,26 +131,6 @@ describe("ScanInvoiceModal pack choice (W-2149)", () => {
     expect(screen.getByText("Units per case must be 2 or more")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
     expect(createButton()).toBeDisabled();
-  });
-
-  const pickProduct = (id: string, unitsPerBox: number) =>
-    act(() => mockPick(id, { id, name: `Acme ${id}`, unitsPerBox }));
-
-  it("a second product picked over a first one offers its own case size", async () => {
-    mockProducts = { data: boxed, isLoading: false, isError: false };
-    await openReview();
-    pickProduct("p1", 24);
-    pickProduct("p2", 12);
-    expect(screen.getByDisplayValue("12")).toBeTruthy();
-  });
-
-  it("a typed case size stays through another pick", async () => {
-    mockProducts = { data: boxed, isLoading: false, isError: false };
-    await openReview();
-    pickProduct("p1", 24);
-    fireEvent.change(screen.getByDisplayValue("24"), { target: { value: "30" } });
-    pickProduct("p2", 12);
-    expect(screen.getByDisplayValue("30")).toBeTruthy();
   });
 
   it("while the products load, a linked line is undecided and Create is off", async () => {
@@ -432,69 +403,5 @@ describe("ScanInvoiceModal swap to the scanned product (W-3265)", () => {
     await pickByName();
     act(() => mockPick("b", { id: "b", name: "Acme Loose" }, tubes));
     expect(screen.queryByDisplayValue("12")).toBeNull();
-  });
-});
-
-describe("ScanInvoiceModal another product picked by hand (W-3266)", () => {
-  const pick = (id: string, unitsPerBox: number, from?: unknown) =>
-    act(() => mockPick(id, { id, name: `Acme ${id}`, unitsPerBox }, from));
-  beforeEach(async () => {
-    mockProducts = { data: boxed, isLoading: false, isError: false };
-    await openReview();
-    pick("p1", 24);
-  });
-
-  it("offers its own case size", () => {
-    pick("p2", 12);
-    expect(screen.getByDisplayValue("12")).toBeTruthy();
-  });
-
-  it("a typed case size stays", () => {
-    fireEvent.change(screen.getByDisplayValue("24"), { target: { value: "30" } });
-    pick("p2", 12);
-    expect(screen.getByDisplayValue("30")).toBeTruthy();
-  });
-
-  it("PIN: a line already on Boxes keeps its case size, as on master", () => {
-    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
-    pick("p2", 12);
-    expect(screen.getByDisplayValue("24")).toBeTruthy();
-    expect(screen.getByText(/per case of 24/)).toBeTruthy();
-  });
-});
-
-describe("ScanInvoiceModal with the real product field (W-3266)", () => {
-  const LIME = { id: "p2", name: "Acme Lime", unitsPerBox: 12, isActive: true };
-  const get = apiClient.get as jest.Mock;
-  const usual = get.getMockImplementation();
-  beforeEach(() => {
-    mockRealPicker = true;
-    mockDuplicate = null;
-    mockProducts = { data: boxed, isLoading: false, isError: false };
-    get.mockImplementation(async (url: string) => ({
-      data: url.startsWith("/products/barcode/") ? LIME : { data: [] },
-    }));
-  });
-  afterEach(() => {
-    mockRealPicker = false;
-    get.mockImplementation(usual);
-  });
-
-  it("another product's code scanned into a line replaces it and sends its own case size", async () => {
-    await openReview({}, { supplier: "Acme", supplierId: "s1", invoiceDate: "2026-02-10" });
-    const field = screen.getByDisplayValue("Acme Cola");
-    fireEvent.focus(field);
-    fireEvent.change(field, { target: { value: "012345678905" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByDisplayValue("12")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
-    mockCreate.mockClear();
-    fireEvent.click(createButton());
-    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
-    expect(mockCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: [expect.objectContaining({ productId: "p2", qty: 5, packSize: 12, unitCost: 3.1 })],
-      }),
-    );
   });
 });

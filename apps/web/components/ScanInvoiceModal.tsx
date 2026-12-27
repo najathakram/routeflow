@@ -1022,9 +1022,7 @@ export function ScanInvoiceModal({
     const product = productId ? pickedProduct : undefined;
     if (product) {
       // W-3265: the rules of a pick (price and unit stay the invoice's) are scanPickPatch's.
-      // A case size an earlier pick only offered leaves with that product too (W-3266).
-      const offered = !!item.ppbArmed && !item.packSize;
-      const patch = scanPickPatch(item, productId, product, swapped || offered);
+      const patch = scanPickPatch(item, productId, product, swapped);
       updateItem(i, patch);
       // Boxes tapped between the two picks: its new case size is canonicalized too.
       if (patch.packSize !== undefined) updateLineValue(i, {});

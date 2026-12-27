@@ -3,57 +3,77 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
+import { SCAN_LOOKUP_TIMEOUT_MS } from "@/lib/barcode-resolve";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
-import { lookingUp, resolveBillScan } from "./bill-scan";
+import { nextMark, resolveBillScan, type useBillScans } from "./bill-scan";
 import type { ProductOption } from "./ProductCombobox";
 
-/** The one scan box above a supplier bill's lines (W-3266): New bill and a saved draft in Edit. */
+/**
+ * The one scan box above a supplier bill's lines (W-3266): New bill and a saved draft in Edit. Codes are looked up at
+ * once and go on the bill one by one, in the order scanned, when the product is known.
+ */
 export function BillScanBox({
-  inputRef: scanInputRef,
+  scans: { waiting, setWaiting, lines },
   onProduct,
-  onLookup,
-  running,
 }: {
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  onProduct: (product: ProductOption) => void;
-  /** Each scan, until its answer is on the bill: Save waits for it. */
-  onLookup: (scan: Promise<void>) => void;
-  /** Codes still being looked up. */
-  running: number;
+  scans: ReturnType<typeof useBillScans>;
+  onProduct: (product: ProductOption, at: number) => void;
 }) {
   const { toast } = useToast();
+  const inputRef = React.useRef<HTMLInputElement>(null);
   const [text, setText] = React.useState("");
   // W-2561: near matches of a scanned code are a choice, never added by themselves
   const [near, setNear] = React.useState<{ code: string; matches: ProductOption[] }>();
   // Codes that added nothing: the toast goes, a code must not be lost with it.
   const [missed, setMissed] = React.useState<string[]>([]);
+  const [last, setLast] = React.useState("");
+  const tail = React.useRef<Promise<unknown>>(Promise.resolve());
+  const open = React.useRef(true);
+  React.useEffect(() => {
+    open.current = true;
+    lines.current = Promise.resolve();
+    return () => {
+      open.current = false; // the bill was closed: nothing lands on the next one
+      setWaiting(0);
+    };
+  }, [lines, setWaiting]);
 
-  const scan = async (typed: string, picked?: ProductOption) => {
+  const scan = (typed: string, picked?: ProductOption) => {
     const code = typed.trim();
     if (!code) return;
     // Cleared before the lookup: a wedge's next code must not join this one.
     setText("");
     setNear(undefined);
-    let product = picked;
-    if (!product) {
-      const box = scanInputRef.current;
-      const found = await resolveBillScan(code);
-      if (scanInputRef.current !== box) return; // the bill was closed meanwhile
-      product = found.product;
-      if (!product) {
-        setNear({ code, matches: found.matches ?? [] });
-        setMissed((prev) => [...prev.filter((c) => c !== code), code]);
-        toast({ title: found.miss, variant: "error" });
-        // A miss comes back to the box and its choices.
-        scheduleScannerRefocus(scanInputRef, 50);
-        return;
+    setWaiting((n) => n + 1);
+    const at = nextMark();
+    const again = missed.includes(code); // only a scan made after "Not added" takes the code off it
+    const before = tail.current;
+    const lookup = picked ? { product: picked, miss: "" } : resolveBillScan(code);
+    type Answer = Awaited<ReturnType<typeof resolveBillScan>>;
+    const inTurn = async (): Promise<Answer> => {
+      const answer = await lookup;
+      await before;
+      // A line looking up its own code goes first: its product must not take what the box counts.
+      for (let own; own !== lines.current;) await (own = lines.current);
+      return answer;
+    };
+    const late = new Promise<Answer>((done) =>
+      setTimeout(done, 2 * SCAN_LOOKUP_TIMEOUT_MS, { miss: `Scan lookup failed for ${code}` }),
+    );
+    tail.current = Promise.race([inTurn(), late]).then(({ product, matches = [], miss }) => {
+      if (!open.current) return;
+      setWaiting((n) => n - 1);
+      scheduleScannerRefocus(inputRef, 50);
+      if (!product || again)
+        setMissed((prev) => [...prev.filter((c) => c !== code), ...(product ? [] : [code])]);
+      if (product) {
+        setLast(displayProductName(product));
+        return onProduct(product, at);
       }
-    }
-    setMissed((prev) => prev.filter((c) => c !== code));
-    onProduct(product);
-    // After an add the page stays on the line.
-    scheduleScannerRefocus(scanInputRef, 50, { preventScroll: true });
+      setNear({ code, matches });
+      toast({ title: miss, variant: "error" });
+    });
   };
 
   return (
@@ -63,7 +83,7 @@ export function BillScanBox({
           Scan item:
         </span>
         <input
-          ref={scanInputRef}
+          ref={inputRef}
           type="text"
           placeholder="Scan barcode or enter SKU"
           value={text}
@@ -72,14 +92,16 @@ export function BillScanBox({
             if (e.key === "Enter") {
               e.preventDefault();
               e.stopPropagation();
-              onLookup(scan(text));
+              scan(text);
             }
           }}
           className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
         />
       </label>
-      <p aria-live="polite" className={running ? "text-xs text-navy/70" : "sr-only"}>
-        {lookingUp(running)}
+      <p aria-live="polite" className="text-xs text-navy/70">
+        {waiting
+          ? `Looking up ${waiting} ${waiting === 1 ? "code" : "codes"}…`
+          : last && `Last scan: ${last}`}
       </p>
       {missed.length > 0 && (
         <div className="flex items-center gap-2 text-xs text-danger">
@@ -89,7 +111,7 @@ export function BillScanBox({
             aria-label="Clear codes not added"
             onClick={() => {
               setMissed([]);
-              scanInputRef.current?.focus();
+              inputRef.current?.focus();
             }}
             className="min-h-11 shrink-0 px-2 font-medium underline"
           >
@@ -108,24 +130,10 @@ export function BillScanBox({
           }
           onCancel={() => {
             setNear(undefined);
-            scheduleScannerRefocus(scanInputRef, 50);
+            scheduleScannerRefocus(inputRef, 50);
           }}
         />
       )}
     </div>
   );
-}
-
-/** Scroll the line a scan touched into view: set `at.current` in the same update that changes `rows`. */
-export function useScrollToScanned(rows: unknown, packInputId: string) {
-  const at = React.useRef<number | null>(null);
-  React.useEffect(() => {
-    if (at.current === null) return;
-    const line = document
-      .getElementById(`${packInputId}-${at.current}`)
-      ?.closest("[data-bill-line]");
-    line?.scrollIntoView?.({ block: "nearest" });
-    at.current = null;
-  }, [rows, packInputId]);
-  return at;
 }

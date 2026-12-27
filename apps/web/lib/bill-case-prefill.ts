@@ -34,7 +34,7 @@ const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
  */
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
-  row: { touched?: boolean; productId?: string },
+  row: { touched?: boolean },
 ): {
   productId: string;
   description: string;
@@ -43,23 +43,16 @@ export function linePrefillFor(
   suspectCost?: boolean;
 } {
   const patch = { productId: p.id, description: p.name };
-  // Its own piece code scanned there again changes nothing.
-  if (row.touched || (scannedPiece(p) && row.productId === p.id)) return patch;
-  const boxed = scannedPiece(p) ? null : caseCostPrefill(p);
+  if (row.touched) return patch;
+  const boxed = caseCostPrefill(p);
   const piece = pieceCost(p);
   return {
     ...patch,
     packSize: boxed ? String(boxed.packSize) : "",
     unitCost: boxed?.unitCost ?? piece,
-    suspectCost: !!boxed && suspectBlank(p),
+    suspectCost: suspectBlank(p),
   };
 }
-
-/** Looked up by a code that stands for one piece, not a case. */
-const scannedPiece = (p: object) => {
-  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
-  return levels.includes("UNIT") && !levels.includes("BOX");
-};
 
 /** The unrounded cost of one piece. */
 const onePiece = (p: Parameters<typeof caseCostPrefill>[0]) =>
@@ -216,7 +209,7 @@ export function pickLineUpdate(
       ...(row.packSize != null ? { packSize: row.packSize } : {}),
     };
   }
-  const patch = linePrefillFor(p, { ...row, touched: row.touched && !row.unitLabel });
+  const patch = linePrefillFor(p, { touched: row.touched && !row.unitLabel });
   const { packSize, ...rest } = patch;
   return {
     ...rest,
@@ -234,7 +227,8 @@ export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
   rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
 ) {
-  const boxed = scannedPiece(p) ? null : caseCostPrefill(p);
+  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
+  const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;
   const existing = rows.findIndex(
     (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,

@@ -59,14 +59,8 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import {
-  editLine,
-  nextLineKey,
-  placeScan,
-  useSaveAfterScans,
-  whileScanning,
-} from "./_components/bill-scan";
-import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
+import { BillScanBox } from "./_components/BillScanBox";
+import { nextMark, placeScan, useBillScans, type ScanMarks } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
   CasePackHint,
@@ -176,11 +170,8 @@ function getDaysForBillTerms(terms: string): number | null {
 
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
-interface LineItemRow extends CaseRow {
+interface LineItemRow extends CaseRow, ScanMarks {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
-  key?: string; // screen-only
-  scanning?: number; // screen-only: codes its own field is looking up
-  boxed?: number; // screen-only: what the scan box counted on it meanwhile
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
@@ -188,22 +179,7 @@ interface LineItemRow extends CaseRow {
   unitLabel?: string;
 }
 
-/** A line with an edit or a re-pick applied. */
-function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): LineItemRow {
-  // A different product is a different unit: the PO line pack and label go with the old one.
-  const swapped = updates.productId !== undefined && updates.productId !== row.productId;
-  return {
-    ...row,
-    ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
-    ...tappedPackLeaves(row, updates, undefined),
-    ...updates,
-  };
-}
-
-const withQty = (row: LineItemRow, qty: string) => ({ ...row, qty });
-
 const emptyLineItem = (): LineItemRow => ({
-  key: nextLineKey(),
   productId: "",
   description: "",
   unit: "",
@@ -273,28 +249,24 @@ function CreateBillModal({
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
-  const scanInputRef = React.useRef<HTMLInputElement>(null);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
   }, [lineItems]);
-  const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
-  // Matched against the rows of the same update, so two lookups answering together never both add.
-  const addScanned = (product: ProductOption) => {
+  const scans = useBillScans();
+  const addScanned = (product: ProductOption, at: number) =>
     setLineItems((prev) => {
       const { existing, fresh } = scanTarget(product, prev);
-      const line = {
-        key: nextLineKey(),
-        productId: product.id,
-        description: displayProductName(product),
-        ...fresh,
-      };
-      const placed = placeScan<LineItemRow>(prev, existing, line, withQty, true);
-      scannedAt.current = placed.at;
-      return placed.rows;
+      const line = { productId: product.id, description: displayProductName(product), ...fresh };
+      const last = prev[prev.length - 1];
+      const typed = last && (last.unitCost || last.packSize || last.qty !== "1");
+      const empty = last && !last.productId && !last.description && (!typed || prev.length === 1);
+      if (existing >= 0 || !empty) return placeScan<LineItemRow>(prev, existing, line, at);
+      // An empty last line is filled: left there, it would refuse Create.
+      const qty = (last.typed ?? 0) > at ? last.qty : line.qty;
+      return [...prev.slice(0, -1), { ...line, qty, boxed: at, typed: last.typed }];
     });
-  };
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
@@ -338,11 +310,7 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(
-      fill.rows.length > 0
-        ? ofOrder(fill.rows).map((r) => ({ key: nextLineKey(), ...r }))
-        : [emptyLineItem()],
-    );
+    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -387,9 +355,19 @@ function CreateBillModal({
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
-    // By key: a lookup can answer after a line above was removed.
-    const key = lineItems[i]?.key;
-    setLineItems((prev) => editLine(prev, key, (row) => patchLine(row, updates), withQty));
+    setLineItems((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== i) return row;
+        // A different product is a different unit: the PO line pack and label go with the old one.
+        const swapped = updates.productId !== undefined && updates.productId !== row.productId;
+        return {
+          ...row,
+          ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...tappedPackLeaves(row, updates, undefined),
+          ...updates,
+        };
+      }),
+    );
   }
   function addLineItem() {
     setLineItems((prev) => [...prev, emptyLineItem()]);
@@ -406,19 +384,19 @@ function CreateBillModal({
     ),
   );
 
-  const validate = (rows = lineItems) => billProblems(supplierId, billDate, dueDate, rows);
+  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
   const errors = stillWrong(flagged, validate());
 
-  function createAnyway(rows: LineItemRow[]) {
+  function createAnyway() {
     // The blur pre-check can show the banner before the form is complete.
-    const ok = Object.keys(validate(rows)).length === 0;
-    setErrors(ok ? {} : validate());
-    if (ok) postBill(true, rows);
+    const errs = validate();
+    setErrors(errs);
+    if (Object.keys(errs).length === 0) postBill(true);
     else showWhy();
   }
 
-  function postBill(allowDuplicate: boolean, rows: LineItemRow[]) {
-    const items: CreateVendorBillItem[] = rows.map(billItemFromRow);
+  function postBill(allowDuplicate: boolean) {
+    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
     createBill.mutate(
       {
         supplierId,
@@ -510,23 +488,17 @@ function CreateBillModal({
     );
   }
 
-  const saving = useSaveAfterScans(isOpen, lineItems, (anyway, rows) =>
-    anyway ? createAnyway(rows) : create(rows),
-  );
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    saving.press();
-  }
-
-  function create(rows: LineItemRow[]) {
-    if (Object.keys(validate(rows)).length > 0) {
-      setErrors(validate());
+    const errs = validate();
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
       showWhy();
       return;
     }
     setErrors({});
     setDuplicate(null);
-    postBill(false, rows);
+    postBill(false);
   }
 
   return (
@@ -543,14 +515,13 @@ function CreateBillModal({
         description="Record a supplier bill for inventory received."
         footer={
           <>
-            {saving.why && <span className="text-xs text-navy/70">{saving.why}</span>}
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
             <Button
               type="button"
               onClick={handleSubmit}
-              loading={createBill.isPending || saving.waiting}
+              loading={createBill.isPending || scans.waiting > 0}
             >
               Create bill
             </Button>
@@ -591,9 +562,9 @@ function CreateBillModal({
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}
-            disabled={createBill.isPending}
+            disabled={createBill.isPending || scans.waiting > 0}
             invoiceNumber={supplierInvoiceNumber}
-            onCreateAnyway={() => saving.press(true)}
+            onCreateAnyway={createAnyway}
           />
           {poRefusal && (
             <div
@@ -751,20 +722,12 @@ function CreateBillModal({
                 <Plus className="h-3.5 w-3.5" /> Add Item
               </button>
             </div>
-            <div className="mb-3">
-              <BillScanBox
-                inputRef={scanInputRef}
-                onProduct={addScanned}
-                onLookup={saving.onLookup}
-                running={saving.running}
-              />
-            </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
             <div className="space-y-3">
+              <BillScanBox scans={scans} onProduct={addScanned} />
               {lineItems.map((row, i) => (
                 <div
-                  key={row.key}
-                  data-bill-line={row.key}
+                  key={i}
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -777,7 +740,7 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onLookup={(scan) => whileScanning(scan, row.key, setLineItems)}
+                      onLookup={scans.onLookup}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);
@@ -803,6 +766,7 @@ function CreateBillModal({
                         min="0.001"
                         step="0.001"
                         value={row.qty}
+                        onInput={() => updateLineItem(i, { typed: nextMark() })}
                         onChange={(e) => updateLineItem(i, { qty: e.target.value })}
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",

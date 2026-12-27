@@ -1,6 +1,6 @@
 import * as React from "react";
 import { cleanup } from "@testing-library/react";
-import { act, screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
 /**
@@ -84,24 +84,12 @@ async function openAndPick(name: string) {
   return dialog;
 }
 
-/** The box empties before the lookup answers: wait for the lookups themselves, and any they start. */
-async function lookups() {
-  await act(async () => {
-    for (let n = -1; n !== mockGet.mock.results.length;) {
-      n = mockGet.mock.results.length;
-      await Promise.allSettled(mockGet.mock.results.map((r) => r.value));
-      await new Promise((r) => setTimeout(r)); // the page's own steps after the answer
-    }
-  });
-}
-
 async function scan(dialog: HTMLElement, code: string, levels?: string[], p = PRODUCTS[0]) {
   mockGet.mockResolvedValue({ data: { ...p, ...(levels ? { scanMatch: { code, levels } } : {}) } });
   const input = within(dialog).getByPlaceholderText(/Scan barcode/);
   fireEvent.change(input, { target: { value: code } });
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(input).toHaveValue(""));
-  await lookups();
+  await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull());
 }
 
 const submit = (dialog: HTMLElement) =>
@@ -237,8 +225,7 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const input = within(dialog).getByPlaceholderText(/Scan barcode/);
     fireEvent.change(input, { target: { value: code } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(input).toHaveValue(""));
-    await lookups();
+    await waitFor(() => expect(screen.queryByText(/Looking up/)).toBeNull());
     return dialog;
   }
   /** The products the bill would send; none when its only line is still empty. */
@@ -253,7 +240,9 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     expect(screen.getByText("Item not found: BAG")).toBeInTheDocument();
     expect(within(dialog).getByText("Did you mean Acme Bag?")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
-    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Bag");
+    await waitFor(() =>
+      expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Bag"),
+    );
     expect(within(dialog).queryByRole("group", { name: "Did you mean" })).toBeNull();
     expect(billed(dialog)).toEqual(["p1"]);
   });
@@ -270,7 +259,11 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const dialog = await scanFor("GRP", [grape("v1", "Acme Pop"), grape("v2", "Acme Soda")]);
     expect(within(dialog).getByRole("button", { name: "Add Acme Pop - Grape" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add Acme Soda - Grape" }));
-    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Soda - Grape");
+    await waitFor(() =>
+      expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue(
+        "Acme Soda - Grape",
+      ),
+    );
     expect(billed(dialog)).toEqual(["v2"]);
   });
 

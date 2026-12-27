@@ -43,6 +43,8 @@ export interface ProductComboboxValue {
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
+  /** The scan box counted on this line (`ScanMarks`). */
+  boxed?: number;
 }
 
 /**
@@ -64,7 +66,7 @@ export function ProductCombobox({
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
-  /** The scan until its answer is on the line. */
+  /** A scan in this field, until its answer is on the line. */
   onLookup?: (scan: Promise<void>) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
@@ -94,8 +96,6 @@ export function ProductCombobox({
     setSearch(displayProductName(p));
     setOpen(false);
   };
-  const selectRef = React.useRef(handleSelect); // the line may change while a code is looked up
-  selectRef.current = handleSelect;
 
   const nav = useListboxNav<ProductOption>({
     items: products,
@@ -140,10 +140,17 @@ export function ProductCombobox({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
+  const held = React.useRef(value);
+  held.current = value;
   const handleBarcodeScanned = async (code: string) => {
     const { product, matches, miss } = await resolveBillScan(code);
+    // Lines moved meanwhile: never over a line the scan box counted on.
+    if (held.current.boxed !== value.boxed) {
+      toast({ title: "Scan lookup failed — try again", variant: "error" });
+      return;
+    }
     if (product) {
-      selectRef.current(product);
+      handleSelect(product);
       return;
     }
     toast({ title: miss, variant: "error" });
@@ -175,11 +182,7 @@ export function ProductCombobox({
           leave.inputProps.onKeyDown(e); // Tab closes
           if (e.key === "ArrowDown") setOpen(true);
           // Enter in an empty box shuts the list, off any words under the field. A scan types first.
-          // Typed or short-code text + Enter must not create the bill.
-          if (!nav.onKeyDown(e) && e.key === "Enter") {
-            if (search) e.preventDefault();
-            else setOpen(false);
-          }
+          if (!nav.onKeyDown(e) && e.key === "Enter" && !search) setOpen(false);
         }}
         {...nav.inputProps}
         className={cn(
