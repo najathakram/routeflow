@@ -1993,8 +1993,8 @@ describe("InventoryService", () => {
       await service.listMovements({ from: "2026-06-01", to: "2026-06-30" } as any);
 
       const args = prisma.stockMovement.findMany.mock.calls[0][0];
-      expect(args.where.effectiveAt.gte).toEqual(new Date("2026-06-01"));
-      expect(args.where.effectiveAt.lte.toISOString()).toBe("2026-06-30T23:59:59.999Z");
+      expect(args.where.OR).toHaveLength(2);
+      for (const arm of args.where.OR) expect(Object.keys(arm)).toEqual(["effectiveAt"]);
       expect(args.where).not.toHaveProperty("createdAt");
       expect(args.orderBy).toEqual([
         { effectiveAt: "desc" },

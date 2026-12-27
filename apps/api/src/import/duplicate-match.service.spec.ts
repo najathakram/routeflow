@@ -148,6 +148,17 @@ describe("DuplicateMatchService", () => {
       ).resolves.toBeNull();
     });
 
+    it("W-3087: a list of excluded bills still finds the next one", async () => {
+      const rows = [billRow({ id: "vb-1" }), billRow({ id: "vb-2" })];
+      prisma.vendorBill.findMany.mockImplementation((args: any) =>
+        Promise.resolve(rows.filter((r) => !args.where.id?.notIn?.includes(r.id))),
+      );
+      const base = { supplierId: "sup-1", number: "INV-1", total: 100 };
+      await expect(
+        service.findVendorBillDuplicate({ ...base, excludeId: ["vb-1"] }),
+      ).resolves.toMatchObject({ id: "vb-2" });
+    });
+
     it("excludes VOID bills in both the column and the notes layer", async () => {
       respond([], []);
 
@@ -339,6 +350,14 @@ describe("DuplicateMatchService", () => {
         service.findScanDuplicate({ fileHash: "h", lineFingerprint: "f", number: "INV-1" }),
       ).resolves.toMatchObject({ id: "by-file", matchedBy: "file" });
       expect(invoiceScan.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it("W-3087: skips the bills a person said it is not, on the lines layer", async () => {
+      respondByKey({ lines: scanRow() });
+      await service.findScanDuplicate({ lineFingerprint: "f", excludeBillIds: ["vb-9", "vb-8"] });
+      expect(invoiceScan.findFirst.mock.calls[0][0].where.vendorBillId).toEqual({
+        notIn: ["vb-9", "vb-8"],
+      });
     });
 
     it("prefers the line fingerprint over the number", async () => {
