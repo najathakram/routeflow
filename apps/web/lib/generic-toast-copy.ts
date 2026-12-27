@@ -9,6 +9,7 @@ import {
   type OrderEditNextStep,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
+import { fmt } from "./formatting";
 import { LIVE_RETURN_VOID_COPY } from "./live-return-credit-copy";
 import { READ_ONLY_SENTENCE } from "@routeflow/types/read-only-copy";
 import { LIVE_PAYMENTS_OFF_SENTENCE } from "@routeflow/types/live-payments-off-copy";
@@ -32,7 +33,11 @@ import {
   noResponse,
   orderBoundCopy,
 } from "./credit-note-error-copy";
-import { activationEndedCopy, activationOverlapsPaidCopy } from "./activation-error-copy";
+import {
+  activationEndedCopy,
+  activationOverlapsPaidCopy,
+  lastPaymentChangedCopy,
+} from "./activation-error-copy";
 import { creditLimitSentence, creditRefusedSentence } from "./credit-limit-copy";
 import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
@@ -571,11 +576,18 @@ const CODE_COPY: Record<string, string> = {
     "Your first try was saved as an expense, so these changes weren't saved. Open your expenses to make them.",
   [API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED]:
     "The expense saved from your first try has since been deleted. Save again to enter it as a new expense.",
+  // W-2018: a repeated or further receipt of a supplier bill.
+  [API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED]:
+    "The goods on this bill are already in, so nothing was added. Check what's received on the bill.",
+  [API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT]:
+    "Your first try was saved, so nothing was added this time. Check what's received, then enter only what's missing.",
+  [API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED]:
+    "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
   // W-3005: a repeated supplier payment.
   [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
-    "Your first try was saved as a supplier payment, so these changes weren't saved. Check the saved payment before you record another.",
+    "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what's missing.",
   [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
-    "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
+    "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */
@@ -701,6 +713,17 @@ function unlinkedCopy(data: Record<string, unknown>): string {
   return Array.isArray(data.unlinkedItems) && data.unlinkedItems.length === 0
     ? "This bill has no line items, so receiving it won't update inventory or costs. Add the lines first."
     : "Some bill lines aren't linked to a product, so they won't update inventory or costs. Link them, or confirm to receive the bill anyway.";
+}
+
+/** A supplier payment over what a bill still owes names that amount; the table's sentence when the server sent none. */
+function supplierOverBalanceCopy(data: Record<string, unknown>): string | null {
+  const { remaining, billNumber } = data;
+  if (typeof remaining !== "number" || !(remaining > 0)) return null;
+  if (data.code === API_ERROR_CODES.SUPPLIER_PAYMENT_OVER_BALANCE)
+    return `That's more than is left to pay on this bill, so nothing was recorded. Enter ${fmt(remaining)} or less.`;
+  return typeof billNumber === "string" && BILL_NUMBER.test(billNumber)
+    ? `Bill ${billNumber} has less left to pay than you entered, so nothing was recorded. Enter ${fmt(remaining)} or less for it.`
+    : null;
 }
 
 /** A decimal quantity as the API prints it ("3", "2.5"); anything else is not shown. */
@@ -883,6 +906,13 @@ export function codedToastCopy(err: unknown): string | null {
   if (unplaced) return routeStopsNotPlacedSentence(unplaced.count, unplaced.names);
   // B986: coded refusals whose server sentence tells the user what to fix; the numbers come from STRUCTURED fields.
   if (code === API_ERROR_CODES.ALLOCATIONS_EXCEED_PAYMENT) return allocationsCopy(data);
+  if (
+    code === API_ERROR_CODES.SUPPLIER_PAYMENT_OVER_BALANCE ||
+    code === API_ERROR_CODES.SUPPLIER_ALLOCATION_OVER_BALANCE
+  ) {
+    const named = supplierOverBalanceCopy(data);
+    if (named) return named;
+  }
   if (code === API_ERROR_CODES.UNLINKED_ITEMS) return unlinkedCopy(data);
   if (code === API_ERROR_CODES.BILL_HAS_PAYMENTS) return billHasPaymentsCopy(data);
   if (code === API_ERROR_CODES.RECEIVED_BEFORE_PACK) return receivedBeforePackCopy(data);
@@ -905,6 +935,7 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.ACTIVATION_PERIOD_ALREADY_ENDED) return activationEndedCopy(err);
   if (code === API_ERROR_CODES.ACTIVATION_OVERLAPS_PAID_PERIOD)
     return activationOverlapsPaidCopy(err);
+  if (code === API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED) return lastPaymentChangedCopy(err);
   // CQ-06 review: a selling-restriction refusal with no dialog of its own says what is wrong and the next step.
   if (code === API_ERROR_CODES.SELLING_RESTRICTED) return sellingRestrictedCopy(data.blockedLines);
   // CQ-06: the license refusal says what is wrong (expired / none on file) and where to fix it (shared with mobile).

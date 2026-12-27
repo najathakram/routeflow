@@ -14,4 +14,10 @@ describe("the invoice item-count loaders select product.unit (W-1185)", () => {
   it("the reminder loader selects the product's unit", () => {
     expect(REMINDER_INVOICE_INCLUDE.items.include.product.select.unit).toBe(true);
   });
+
+  it("the reminder loader selects the levy category that names a charge row (W-3270)", () => {
+    expect(REMINDER_INVOICE_INCLUDE.items.include.trackedCategory.select).toEqual(
+      SEND_SNAPSHOT_INCLUDE.items.include.trackedCategory.select,
+    );
+  });
 });

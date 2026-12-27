@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { calendarDayRange, collectedInPeriod, localInstantRange } from "../common/calendar-date";
 import type { ListMovementsDto } from "./dto/list-movements.dto";
 
 /**
@@ -6,22 +7,20 @@ import type { ListMovementsDto } from "./dto/list-movements.dto";
  * here, so the same filters can never return different rows (CSV-3).
  *
  * B562: the date filter is on `effectiveAt` (the accounting date a backdated movement carries);
- * `createdAt` is write-once insertion time. `to` is inclusive of its whole UTC day.
+ * `createdAt` is write-once insertion time. W-3064: from and to are the business's days (`zone`); a typed day stays that day.
  */
 export function buildMovementsWhere(
   query: Pick<ListMovementsDto, "productId" | "type" | "from" | "to">,
+  zone?: string | null,
 ): Prisma.StockMovementWhereInput {
   const where: Prisma.StockMovementWhereInput = {};
   if (query.productId) where.productId = query.productId;
   if (query.type) where.type = query.type;
   if (query.from || query.to) {
-    where.effectiveAt = {};
-    if (query.from) where.effectiveAt.gte = new Date(query.from);
-    if (query.to) {
-      const toDate = new Date(query.to);
-      toDate.setUTCHours(23, 59, 59, 999);
-      where.effectiveAt.lte = toDate;
-    }
+    where.OR = collectedInPeriod("effectiveAt", {
+      days: calendarDayRange(query.from, query.to),
+      instants: localInstantRange(query.from, query.to, zone),
+    });
   }
   return where;
 }

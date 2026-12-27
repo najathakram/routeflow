@@ -23,7 +23,7 @@ import type {
 } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { tenantTimeZone } from "../common/tenant-time-zone";
-import { calendarStampFromInput, startOfCalendarDay } from "../common/calendar-date";
+import { calendarStampFromInput, startOfCalendarDay, undatedDay } from "../common/calendar-date";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { CustomersService } from "../customers/customers.service";
 import { customerNameViolation } from "../customers/customer-name-guard";
@@ -2314,20 +2314,20 @@ export class ImportService {
           },
         });
         keptInGroup.set(p.key, (keptInGroup.get(p.key) ?? 0) + 1);
-
-        // If this is an inventory purchase, create a vendor bill so it appears
-        // in the Inventory Purchases tab rather than the Other Expenses tab.
         if (inventoryCatIds.has(categoryId)) {
           try {
-            const bill = await this.vendorBillsService.create({
+            const dto = {
               requireSupplier: false,
               supplierId: supplierId ?? undefined,
               totalOwed: amount,
-              billDate: (date === today ? new Date() : date).toISOString(), // no date in the file: as before, W-3087 decides
+              billDate: (date === today ? undatedDay(date) : date).toISOString(), // W-3087
               notes: p.description ?? undefined,
-              items: [],
+              items: [], // the bill puts it in the Inventory Purchases tab
               ...(separate ? { allowDuplicate: true } : {}),
-            });
+            };
+            const bill = await this.vendorBillsService.create(dto, undefined, undefined, [
+              date === today ? new Date() : date, // looked for around now, as before: no one to ask here
+            ]);
             await this.prisma.forTenant().expense.update({
               where: { id: expense.id },
               data: { vendorBillId: bill.id },

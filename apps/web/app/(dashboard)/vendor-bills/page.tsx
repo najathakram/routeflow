@@ -62,9 +62,18 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
+import {
+  CasePackHint,
+  ofOrder,
+  orderItemsOf,
+  qtyUnitWord,
+  tappedPackLeaves,
+  type CaseRow,
+} from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -73,7 +82,7 @@ import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
-import { useProducts } from "@/lib/api/products";
+import { useProducts, useLineProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import {
@@ -88,7 +97,7 @@ import {
   type Expense,
   type ExpenseStatus,
 } from "@/lib/api/finance";
-import { usePreferences, useSavePreferences } from "@/lib/api/users";
+import { usePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { InnerWindow } from "@/components/InnerWindow";
@@ -110,7 +119,7 @@ import {
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing";
+import { billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -162,25 +171,14 @@ function getDaysForBillTerms(terms: string): number | null {
 
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
-interface LineItemRow {
-  /** The operator typed the cost or Pcs/case: a re-pick keeps both. */
-  touched?: boolean;
-  productId: string;
+interface LineItemRow extends CaseRow {
+  touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   description: string;
   unit: string;
-  qty: string;
-  unitCost: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
   packSize?: number;
   unitLabel?: string;
-  suspectCost?: boolean;
 }
-
-/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
-const qtyUnitWord = (row: LineItemRow) => {
-  const u = billLineUnit(row);
-  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
-};
 
 const emptyLineItem = (): LineItemRow => ({
   productId: "",
@@ -203,12 +201,12 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
+  const billSaved = useBillSaved();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
-  const savePrefs = useSavePreferences();
 
   const { data: suppliersData } = useInventorySuppliers();
   // `/inventory/suppliers` selects every Supplier column (no explicit `select`),
@@ -233,6 +231,13 @@ function CreateBillModal({
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
+  // One read for every line: the case hint needs each product's pieces per box.
+  const { data: lineProducts } = useLineProducts(lineItems.map((r) => r.productId));
+  const qtyWord = (r: LineItemRow) =>
+    qtyUnitWord(
+      r,
+      lineProducts.some((p) => p.id === r.productId && p.unitsPerBox > 1),
+    );
   const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.
@@ -340,7 +345,7 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(fill.rows.length > 0 ? fill.rows : [emptyLineItem()]);
+    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -393,6 +398,7 @@ function CreateBillModal({
         return {
           ...row,
           ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...tappedPackLeaves(row, updates, undefined),
           ...updates,
         };
       }),
@@ -440,9 +446,8 @@ function CreateBillModal({
         keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
-        onSuccess: () => {
-          savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast({ title: "Supplier bill created", variant: "success" });
+        onSuccess: (bill) => {
+          billSaved(supplierId, purchaseOrderId, items, bill);
           onClose();
         },
         onError: (err: unknown) => {
@@ -548,7 +553,7 @@ function CreateBillModal({
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
-            <Button type="submit" form="create-bill-form" loading={createBill.isPending}>
+            <Button type="button" onClick={handleSubmit} loading={createBill.isPending}>
               Create bill
             </Button>
           </>
@@ -814,7 +819,7 @@ function CreateBillModal({
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
                       <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
-                        Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
+                        Qty {qtyWord(row) ? `(${qtyWord(row)})` : ""}
                       </label>
                       <input
                         id={`vb-qty-${i}`}
@@ -847,6 +852,7 @@ function CreateBillModal({
                         onChange={(e) =>
                           updateLineItem(i, {
                             touched: true,
+                            packTapped: false,
                             packSize:
                               Number(e.target.value) >= 1
                                 ? Math.trunc(Number(e.target.value))
@@ -875,7 +881,11 @@ function CreateBillModal({
                         value={row.unitCost}
                         {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
                         onChange={(e) =>
-                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                          updateLineItem(i, {
+                            unitCost: e.target.value,
+                            touched: true,
+                            costTyped: true,
+                          })
                         }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
@@ -893,6 +903,14 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+                  <CasePackHint
+                    row={row}
+                    rows={lineItems}
+                    orderItems={orderItemsOf(purchaseOrderId, [...purchaseOrders, fromPo])}
+                    products={lineProducts}
+                    inputId={`vb-pack-${i}`}
+                    onUse={(patch) => updateLineItem(i, patch)}
+                  />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&

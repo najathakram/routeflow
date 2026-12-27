@@ -580,7 +580,7 @@ export class BookkeepingService implements OnModuleInit {
       const invCat = await this.prisma
         .forTenant()
         .expenseCategory.findFirst({ where: { code: "INVENTORY_PURCHASE" } });
-      if (invCat) where.category = { code: { not: "INVENTORY_PURCHASE" } };
+      if (invCat) where.NOT = { category: { code: "INVENTORY_PURCHASE" } };
     }
     if (supplierId) where.supplierId = supplierId;
     if (customerId) where.customerId = customerId;

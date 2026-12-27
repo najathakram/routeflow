@@ -575,6 +575,7 @@ export default function BillingSettingsPage() {
   }
 
   const s = sub.data;
+  const priceForCycle = s.cycle === "ANNUAL" ? s.annualPrice : s.monthlyPrice;
   const payNow = payNowOffer(s, isAdmin); // fix 1 S7/S8: one offer rule for the block and the page's banner
   const priceLine = (
     <span className="text-sm font-medium text-slate-700">
@@ -674,6 +675,11 @@ export default function BillingSettingsPage() {
                 bigger plan.
               </>
             )}
+            {!s.isCustom &&
+              !s.couponCoversAll &&
+              priceForCycle != null &&
+              s.renewalAt &&
+              ` If you keep ${s.planName}, from ${fmtDate(s.renewalAt)} it is ${formatMoney(priceForCycle)} a ${s.cycle === "ANNUAL" ? "year" : "month"}.`}
           </span>
           {/* The only self-service undo: resume() clears downgradeToPlanKey without touching
               the plan or the period (re-subscribing would reset periodStart/periodEnd). */}

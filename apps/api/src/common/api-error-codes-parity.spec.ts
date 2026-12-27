@@ -478,6 +478,8 @@ const RETIRED_NOT_SENT: Record<string, string> = {
     "W-913 / SA-932 A: a walk-in is never auto-applied credit, so open credit no longer refuses a sale and the API stops sending it; the web counter sale and the mobile POS still map it for an older server (removal LATER)",
   PICKUP_ONLY:
     "I-120 (SA-861 rule 1): Complete at counter takes any path (Store pickup first), so the API no longer sends it; the web pickup dialog still maps it until its copy is dropped (removal LATER)",
+  CUSTOM_FEE_PLAN_PICK_REFUSED:
+    "W-3058: a business with a special price picks another plan at its list price, so nothing refuses it; the web still maps the code for an older server (removal LATER)",
 };
 
 describe("API error codes: every code is still sent by the API (#2163)", () => {

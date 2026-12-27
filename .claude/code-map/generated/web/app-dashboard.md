@@ -195,6 +195,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/MirrorDelivery.tsx`: `MirrorDelivery(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx`: `RecordPaymentModal({…})`
@@ -215,6 +216,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx`: `pickedUnitFields(product, scanQty?, count)`, `withChosenUnit(item, option, refresh, tier)`, `NewLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
@@ -269,8 +271,10 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
+- `apps/web/app/(dashboard)/invoices/new/use-after-press.ts`: `useAfterPress()`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
+- `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
@@ -660,9 +664,3 @@
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
 - `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
 - `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`, `useConfirmWindow()`
-- `apps/web/app/(dashboard)/settings/billing/StalePaymentLinkNotice.tsx`: `StalePaymentLinkNotice()`
-- `apps/web/app/(dashboard)/settings/billing/end-trial-toast.ts`: `endTrialToast(result)`
-- `apps/web/app/(dashboard)/settings/billing/page.tsx`: `type EnableAddonError`, `BillingSettingsPage()`
-- `apps/web/app/(dashboard)/settings/import/page.tsx`: `SettingsImportPage()`
-- `apps/web/app/(dashboard)/settings/layout.tsx`: `SettingsLayout({…})`
-- `apps/web/app/(dashboard)/settings/migration/page.tsx`: `MigrationHubPage()`

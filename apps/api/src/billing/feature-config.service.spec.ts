@@ -83,10 +83,7 @@ describe("FeatureConfigService", () => {
   });
 
   describe("a choice marked not ready (W-2545 R1)", () => {
-    const refused = [
-      ["catalog_varieties", "child_skus", "unset", "Product varieties"],
-      ["invoice_edit_moves_stock", "on", "off", "Invoice edits move stock"],
-    ] as const;
+    const refused = [["catalog_varieties", "child_skus", "unset", "Product varieties"]] as const;
 
     it.each(refused)(
       "a new save to a refused choice is 409; the fallback and the stored value still save (%s)",

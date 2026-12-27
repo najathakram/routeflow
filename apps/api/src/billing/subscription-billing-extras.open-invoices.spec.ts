@@ -263,6 +263,7 @@ describe("trimBillingViewForRole (SA-777)", () => {
     openInvoiceDueLabel: "Oct 1",
     billingContactEmail: "dana@example.test",
     openInvoiceAmount: 149,
+    couponCoversAll: true,
   };
 
   it("an operator keeps the state, the date and who to ask - and loses the amount and the pay link", () => {
@@ -277,6 +278,7 @@ describe("trimBillingViewForRole (SA-777)", () => {
     expect(out).not.toHaveProperty("payNowAmount");
     expect(out).not.toHaveProperty("openInvoiceCount");
     expect(out).not.toHaveProperty("settlingCount");
+    expect(out).not.toHaveProperty("couponCoversAll");
     expect(out.openInvoiceAmount).toBeNull();
   });
 

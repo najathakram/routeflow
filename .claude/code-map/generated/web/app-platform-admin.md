@@ -33,6 +33,7 @@
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/StaffRefundDialog.tsx`: `STAFF_REFUND_COPY`, `paymentAmountText(p)`, `type RefundBanner`, `StaffRefundDialog({…})`, `StaffRefundSection({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/TenantPricingCard.tsx`: `derivedYearlyClause(monthlyInput)`, `PRICE_INPUT_ID`, `PAYMENT_LINK_ID`, `TenantPricingCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/WorkspaceIdRow.tsx`: `WorkspaceIdRow({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/set-aside.ts`: `keptPrice(p)`, `keptPriceNotUsed(p, planName)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilitiesCard.tsx`: `CapabilitiesCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityBillingDialog.tsx`: `CapabilityBillingDialog({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityChoices.tsx`: `interface CapabilityChoicesProps`, `CapabilityChoices({…})`
