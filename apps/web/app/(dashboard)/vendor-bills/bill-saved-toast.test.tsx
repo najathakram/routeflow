@@ -13,10 +13,12 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 const mockPost = jest.fn();
+const mockPatch = jest.fn(async (..._: unknown[]) => ({ data: {} }));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({ data: {} })),
     post: (...a: unknown[]) => mockPost(...a),
+    patch: (...a: unknown[]) => mockPatch(...a),
   },
 }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
@@ -96,18 +98,26 @@ describe("After Create bill (W-3048)", () => {
     expect(screen.getByText(STOCK)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "View bill" }));
     expect(mockPush).toHaveBeenCalledWith("/vendor-bills/b1");
+    // the supplier is still remembered for the next bill
+    expect(mockPatch).toHaveBeenCalledWith("/users/me/preferences", {
+      "bill.lastSupplierId": "s2",
+    });
   });
 
-  it("a bill the server answers as received promises nothing", async () => {
-    answer({ id: "b1", status: "RECEIVED" });
+  // A second press or tab is answered from the bill already saved: the sentence follows that bill.
+  it.each([
+    ["received now", { status: "RECEIVED", receivedDate: "2027-01-02" }, "Bill saved."],
+    ["voided, then replayed", { status: "VOID", replayed: true }, "Bill saved."],
+    [
+      "saved by another tab, received since",
+      { status: "PAID", receivedDate: "2027-01-02", replayed: true },
+      "Bill saved.",
+    ],
+    ["saved by another tab, not received", { status: "DRAFT", replayed: true }, STOCK],
+  ])("%s", async (_, bill, said) => {
+    answer({ id: "b1", ...bill });
     await create(productLine);
-    expect(screen.getByText("Bill saved.")).toBeInTheDocument();
-  });
-
-  it("a bill voided before a replay answers promises nothing", async () => {
-    answer({ id: "b1", status: "VOID", replayed: true });
-    await create(productLine);
-    expect(screen.getByText("Bill saved.")).toBeInTheDocument();
+    expect(screen.getByText(said)).toBeInTheDocument();
   });
 
   it("a bill with no product on any line moves no stock and says none", async () => {

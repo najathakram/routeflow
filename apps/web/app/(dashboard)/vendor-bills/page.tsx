@@ -34,6 +34,7 @@ import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclo
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
 import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
+import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import {
@@ -59,37 +60,22 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import {
-  editLine,
-  nextLineKey,
-  placeScan,
-  useSaveAfterScans,
-  whileScanning,
-} from "./_components/bill-scan";
-import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
+import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
+import {
+  CasePackHint,
+  ofOrder,
+  orderItemsOf,
+  qtyUnitWord,
+  tappedPackLeaves,
+  type CaseRow,
+} from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
-import { billSavedToast } from "./_components/bill-saved-toast";
+import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
-import {
-  keptDates,
-  KeptBillNotice,
-  keptRows,
-  useBillDraft,
-  withOrders,
-  type KeptBill,
-} from "./_components/kept-bill";
-import {
-  emptyLineItem,
-  getDaysForBillTerms,
-  patchLine,
-  withQty,
-  type LineItemRow,
-} from "./_components/bill-line";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
@@ -111,7 +97,7 @@ import {
   type Expense,
   type ExpenseStatus,
 } from "@/lib/api/finance";
-import { usePreferences, useSavePreferences } from "@/lib/api/users";
+import { usePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { InnerWindow } from "@/components/InnerWindow";
@@ -127,6 +113,7 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
+import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -165,6 +152,42 @@ const BILL_TERMS_OPTIONS = [
   { value: "Net 60", label: "Net 60" },
 ];
 
+function getDaysForBillTerms(terms: string): number | null {
+  switch (terms) {
+    case "Due on Receipt":
+      return 0;
+    case "Net 15":
+      return 15;
+    case "Net 30":
+      return 30;
+    case "Net 45":
+      return 45;
+    case "Net 60":
+      return 60;
+    default:
+      return null;
+  }
+}
+
+// ─── Line item row ─────────────────────────────────────────────────────────────
+
+interface LineItemRow extends CaseRow {
+  touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
+  description: string;
+  unit: string;
+  /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
+  packSize?: number;
+  unitLabel?: string;
+}
+
+const emptyLineItem = (): LineItemRow => ({
+  productId: "",
+  description: "",
+  unit: "",
+  qty: "1",
+  unitCost: "",
+});
+
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
 function CreateBillModal({
@@ -178,13 +201,12 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
-  const router = useRouter();
+  const billSaved = useBillSaved();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
-  const savePrefs = useSavePreferences();
 
   const { data: suppliersData } = useInventorySuppliers();
   // `/inventory/suppliers` selects every Supplier column (no explicit `select`),
@@ -202,8 +224,6 @@ function CreateBillModal({
   // Set when the operator types straight into the Due Date field: their exact
   // date then wins over the terms-driven recompute (mirrors invoices/new).
   const dueDateEditedRef = React.useRef(false);
-  const billDateEditedRef = React.useRef(false);
-  const termsPickedRef = React.useRef(false);
   // Guards the supplier-default prefill to once per supplier selection, so
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
@@ -230,28 +250,57 @@ function CreateBillModal({
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
+  const [scanInput, setScanInput] = React.useState("");
   const scanInputRef = React.useRef<HTMLInputElement>(null);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
     lineItemsRef.current = lineItems;
   }, [lineItems]);
-  const scannedAt = useScrollToScanned(lineItems, "vb-pack");
 
-  // Matched against the rows of the same update, so two lookups answering together never both add.
-  const addScanned = (product: ProductOption) => {
-    setLineItems((prev) => {
-      const { existing, fresh } = scanTarget(product, prev);
-      const line = {
-        key: nextLineKey(),
-        productId: product.id,
-        description: displayProductName(product),
-        ...fresh,
-      };
-      const placed = placeScan<LineItemRow>(prev, existing, line, withQty, true);
-      scannedAt.current = placed.at;
-      return placed.rows;
-    });
-  };
+  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
+  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
+
+  const handleBillScan = React.useCallback(
+    async (code: string, picked?: ProductOption) => {
+      if (!code.trim() && !picked) return;
+      setScanMatches([]);
+      let product = picked;
+      let miss = "";
+      if (!product) {
+        const found = await resolveBillScan(code);
+        ({ product, miss } = found);
+        setScanMatches(found.matches ?? []);
+      }
+      if (!product) {
+        toast({ title: miss, variant: "error" });
+        setScanInput("");
+        scheduleScannerRefocus(scanInputRef, 50);
+        return;
+      }
+      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
+      if (existing >= 0) {
+        setLineItems((prev) =>
+          prev.map((li, i) =>
+            i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
+          ),
+        );
+      } else {
+        const newItem: LineItemRow = {
+          productId: product.id,
+          description: displayProductName(product),
+          ...fresh,
+        };
+        setLineItems((prev) => {
+          // Replace a single empty item if present
+          if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
+          return [...prev, newItem];
+        });
+      }
+      setScanInput("");
+      scheduleScannerRefocus(scanInputRef, 50);
+    },
+    [toast],
+  );
 
   const { data: posData } = usePurchaseOrders(supplierId ? { supplierId } : undefined);
   // W-1477 S2b: a closed or cancelled PO can't be billed (the server refuses it), so the picker leaves it out.
@@ -259,75 +308,32 @@ function CreateBillModal({
     billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
-  const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
-  const kept = useBillDraft(
-    isOpen && !fromPo,
-    prefs?.[PREF.billLastSupplierId] ?? "",
-    {
-      supplierId,
-      poId: purchaseOrderId,
-      setPoId: setPurchaseOrderId,
-      orders: purchaseOrders,
-      allOrders: (posData as any)?.data ?? [],
-      suppliers,
-      billDate,
-      dueDate,
-      terms: termsLabel,
-      billDateTyped: billDateEditedRef.current,
-      dueDateTyped: dueDateEditedRef.current,
-      termsPicked: termsPickedRef.current,
-      invoiceNumber: supplierInvoiceNumber,
-      notes,
-      lines: lineItems,
-    },
-    startForm,
-  );
-
-  /** A new form: empty, or as it was left (W-2995). */
-  function startForm(was: KeptBill | null) {
-    let sid: string = was ? was.supplierId : (prefs?.[PREF.billLastSupplierId] ?? "");
-    // A kept supplier deleted since: the form asks for one.
-    if (was && suppliers.length > 0 && !suppliers.some((s) => s.id === sid)) sid = "";
-    const preset = fromPo ? undefined : suppliers.find((s) => s.id === sid)?.defaultTerms;
-    const { terms, date, due } = keptDates(was, preset, tenantTodayIso(zone));
-    billDateEditedRef.current = !!was?.billDateTyped;
-    dueDateEditedRef.current = !!was?.dueDateTyped;
-    termsPickedRef.current = !!was?.termsPicked;
-    // Nothing on a kept bill is filled in afterwards.
-    seededSupplierRef.current = was || (!fromPo && suppliers.length > 0) ? sid || null : null;
-    keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
-    const rows = was ? keptRows(was) : [emptyLineItem()];
-    setSupplierId(sid);
-    setPurchaseOrderId(keptPoRef.current?.id ?? "");
-    setBillDate(date);
-    setDueDate(due);
-    setTermsLabel(terms);
-    setNotes(was?.notes ?? "");
-    setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
-    setLineItems(rows);
-    setErrors({});
-    setDuplicate(null);
-    setPoRefusal(null);
-    setSaved(null);
-    keys.current = newKeySet();
-  }
-
-  function startEmpty() {
-    kept.discard();
-    startForm(null);
-    document.getElementById("bill-supplier")?.focus();
-  }
 
   React.useEffect(() => {
-    if (isOpen) startForm(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (isOpen) {
+      setSupplierId("");
+      setPurchaseOrderId("");
+      setBillDate(tenantTodayIso(zone));
+      setDueDate("");
+      setTermsLabel("");
+      dueDateEditedRef.current = false;
+      seededSupplierRef.current = null;
+      setNotes("");
+      setSupplierInvoiceNumber("");
+      setLineItems([emptyLineItem()]);
+      setScanMatches([]);
+      setErrors({});
+      setDuplicate(null);
+      setPoRefusal(null);
+      setSaved(null);
+      keys.current = newKeySet();
+      if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
+    }
   }, [isOpen]);
 
   // A purchase order the bill was opened from stays linked while its own supplier is selected.
   React.useEffect(() => {
-    const was = keptPoRef.current;
-    const back = was?.supplierId === supplierId ? was.id : "";
-    setPurchaseOrderId(fromPo && supplierId === fromPo.supplier?.id ? fromPo.id : back);
+    setPurchaseOrderId(fromPo && supplierId === fromPo.supplier?.id ? fromPo.id : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId]);
 
@@ -339,11 +345,7 @@ function CreateBillModal({
     const fill = prefillBillFromPO(fromPo);
     setSupplierId(fill.supplierId);
     setPurchaseOrderId(fill.poId);
-    setLineItems(
-      fill.rows.length > 0
-        ? ofOrder(fill.rows).map((r) => ({ key: nextLineKey(), ...r }))
-        : [emptyLineItem()],
-    );
+    setLineItems(fill.rows.length > 0 ? ofOrder(fill.rows) : [emptyLineItem()]);
     setByHand(fill.byHand);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, fromPo?.id]);
@@ -372,7 +374,6 @@ function CreateBillModal({
   }, [supplierId, suppliers]);
 
   function handleTermsLabelChange(t: string) {
-    termsPickedRef.current = true;
     setTermsLabel(t);
     const days = getDaysForBillTerms(t);
     if (days !== null) {
@@ -389,9 +390,19 @@ function CreateBillModal({
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
-    // By key: a lookup can answer after a line above was removed.
-    const key = lineItems[i]?.key;
-    setLineItems((prev) => editLine(prev, key, (row) => patchLine(row, updates), withQty));
+    setLineItems((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== i) return row;
+        // A different product is a different unit: the PO line pack and label go with the old one.
+        const swapped = updates.productId !== undefined && updates.productId !== row.productId;
+        return {
+          ...row,
+          ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...tappedPackLeaves(row, updates, undefined),
+          ...updates,
+        };
+      }),
+    );
   }
   function addLineItem() {
     setLineItems((prev) => [...prev, emptyLineItem()]);
@@ -408,19 +419,19 @@ function CreateBillModal({
     ),
   );
 
-  const validate = (rows = lineItems) => billProblems(supplierId, billDate, dueDate, rows);
+  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
   const errors = stillWrong(flagged, validate());
 
-  function createAnyway(rows: LineItemRow[]) {
+  function createAnyway() {
     // The blur pre-check can show the banner before the form is complete.
-    const ok = Object.keys(validate(rows)).length === 0;
-    setErrors(ok ? {} : validate());
-    if (ok) postBill(true, rows);
+    const errs = validate();
+    setErrors(errs);
+    if (Object.keys(errs).length === 0) postBill(true);
     else showWhy();
   }
 
-  function postBill(allowDuplicate: boolean, rows: LineItemRow[]) {
-    const items: CreateVendorBillItem[] = rows.map(billItemFromRow);
+  function postBill(allowDuplicate: boolean) {
+    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
     createBill.mutate(
       {
         supplierId,
@@ -432,20 +443,16 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
-        keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
+        keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: (bill) => {
-          kept.clear();
-          savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast(billSavedToast(purchaseOrderId, items, bill, router.push));
+          billSaved(supplierId, purchaseOrderId, items, bill);
           onClose();
         },
         onError: (err: unknown) => {
           const first = savedTry(err);
           setSaved(first);
-          // The bill this key saved was removed: a new key, or nothing could ever be saved.
-          if (first && !fromPo) allowDuplicate ? kept.anywaySpent() : !first.link && kept.renew();
           if (first) {
             showWhy();
             // That second bill is saved too: the next "Create anyway" is a further one.
@@ -516,23 +523,17 @@ function CreateBillModal({
     );
   }
 
-  const saving = useSaveAfterScans(isOpen, lineItems, (anyway, rows) =>
-    anyway ? createAnyway(rows) : create(rows),
-  );
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    saving.press();
-  }
-
-  function create(rows: LineItemRow[]) {
-    if (Object.keys(validate(rows)).length > 0) {
-      setErrors(validate());
+    const errs = validate();
+    if (Object.keys(errs).length > 0) {
+      setErrors(errs);
       showWhy();
       return;
     }
     setErrors({});
     setDuplicate(null);
-    postBill(false, rows);
+    postBill(false);
   }
 
   return (
@@ -549,15 +550,10 @@ function CreateBillModal({
         description="Record a supplier bill for inventory received."
         footer={
           <>
-            {saving.why && <span className="text-xs text-navy/70">{saving.why}</span>}
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
-            <Button
-              type="button"
-              onClick={handleSubmit}
-              loading={createBill.isPending || saving.waiting}
-            >
+            <Button type="button" onClick={handleSubmit} loading={createBill.isPending}>
               Create bill
             </Button>
           </>
@@ -594,13 +590,12 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {kept.restored && <KeptBillNotice lostOrder={kept.lostOrder} onStartEmpty={startEmpty} />}
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}
             disabled={createBill.isPending}
             invoiceNumber={supplierInvoiceNumber}
-            onCreateAnyway={() => saving.press(true)}
+            onCreateAnyway={createAnyway}
           />
           {poRefusal && (
             <div
@@ -618,6 +613,40 @@ function CreateBillModal({
               <p className="mt-1.5 text-navy/70">{poRefusal.advice}</p>
             </div>
           )}
+          {/* ── Barcode scan strip ── */}
+          <div className="flex items-center gap-2 rounded-lg border border-dashed border-brand-300 bg-brand-50 px-3 py-2">
+            <span className="text-xs font-medium text-brand-600 shrink-0">Scan item:</span>
+            <input
+              ref={scanInputRef}
+              type="text"
+              placeholder="Scan barcode or enter SKU then Enter…"
+              value={scanInput}
+              onChange={(e) => setScanInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleBillScan(scanInput);
+                }
+              }}
+              className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
+            />
+          </div>
+          {scanMatches.length > 0 && (
+            <DidYouMeanPicker
+              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+              onConfirm={(m) =>
+                handleBillScan(
+                  "",
+                  scanMatches.find((p) => p.id === m.id),
+                )
+              }
+              onCancel={() => {
+                setScanMatches([]);
+                scheduleScannerRefocus(scanInputRef, 50);
+              }}
+            />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
@@ -631,7 +660,6 @@ function CreateBillModal({
                 errorId={errors.supplierId ? "bill-supplier-err" : undefined}
                 value={supplierId}
                 onChange={(id: string) => {
-                  keptPoRef.current = null;
                   setSupplierId(id);
                   setDuplicate(null);
                   precheckSupplierInvoiceNumber(id);
@@ -680,7 +708,10 @@ function CreateBillModal({
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
             >
               <option value="">No linked PO</option>
-              {withOrders(purchaseOrders, [fromPo, kept.order]).map((po) => (
+              {(fromPo && !purchaseOrders.some((p) => p.id === fromPo.id)
+                ? [fromPo, ...purchaseOrders]
+                : purchaseOrders
+              ).map((po) => (
                 <option key={po.id} value={po.id}>
                   {po.poNumber}
                 </option>
@@ -695,10 +726,7 @@ function CreateBillModal({
                 {...invalidProps(errors.billDate, "bill-date-err")}
                 type="date"
                 value={billDate}
-                onChange={(e) => {
-                  billDateEditedRef.current = true;
-                  handleBillDateChange(e.target.value);
-                }}
+                onChange={(e) => handleBillDateChange(e.target.value)}
                 className={cn(
                   "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                   errors.billDate ? "border-danger" : "border-surface-border",
@@ -759,20 +787,11 @@ function CreateBillModal({
                 <Plus className="h-3.5 w-3.5" /> Add Item
               </button>
             </div>
-            <div className="mb-3">
-              <BillScanBox
-                inputRef={scanInputRef}
-                onProduct={addScanned}
-                onLookup={saving.onLookup}
-                running={saving.running}
-              />
-            </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
             <div className="space-y-3">
               {lineItems.map((row, i) => (
                 <div
-                  key={row.key}
-                  data-bill-line={row.key}
+                  key={i}
                   className="rounded-lg border border-surface-border bg-surface-raised p-3 space-y-2"
                 >
                   <div>
@@ -785,7 +804,6 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      onLookup={(scan) => whileScanning(scan, row.key, setLineItems)}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);

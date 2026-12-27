@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useProductUnits, useUnitsFlag } from "@/lib/api/product-units";
 import { LineUnitControl } from "../../../new/_components/LineUnitControl";
 import { chooseUnit, type InvoiceUnitFields } from "../../../new/invoice-line-unit-adapter";
@@ -57,24 +58,46 @@ export function withChosenUnit(
   return { ...next!, offeredPrice: next!.unitPrice, startedFrom: undefined };
 }
 
+/** While the unit list is not here the row says which unit the line is billed in: Save sends it as shown. */
+export function useUnitList(item: LineItemState) {
+  const { enabled, isLoading, isError } = useUnitsFlag();
+  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
+  const loading = isLoading || units.isLoading;
+  const failed = enabled && !units.data && (isError || units.isError);
+  const size = Number(item.unitsPerBox ?? 0);
+  const billedBy =
+    item.unitLabel ||
+    (size > 1 ? `${item.unit || (item.id ? "pack" : "box")} of ${size}` : item.unit || "unit");
+  const status =
+    loading || failed ? (
+      <p role="status" className="mt-1 text-xs text-navy/70">
+        Sold by: {billedBy}.{" "}
+        {failed ? "Other units couldn\u2019t be loaded." : "Loading other units\u2026"}
+      </p>
+    ) : null;
+  return { enabled, data: units.data, status };
+}
+
 export function NewLineUnit({
   item,
   tier,
   layer,
   onChoose,
+  onSettled,
 }: {
   item: LineItemState;
   tier: number;
   layer?: readonly CustomerLayerUnit[] | null;
+  /** The units are here (or there are none): the line no longer waits for its default one. */
+  onSettled: () => void;
   onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
 }) {
-  const { enabled, isLoading, isError } = useUnitsFlag();
-  const units = useProductUnits(item.productId ?? "", enabled && !!item.productId);
-  // While the unit list is not here the row says which unit the line is billed in: Save sends it as shown.
-  const loading = isLoading || units.isLoading;
-  const failed = !units.data && (isError || units.isError);
-  const size = Number(item.unitsPerBox ?? 0);
-  const billedBy = size > 1 ? `${item.unit || "box"} of ${size}` : item.unit || "unit";
+  const { enabled, status } = useUnitList(item);
+  const settled = !status && !!item.startOnDefaultUnit;
+  // The picker's own effect has run by now, so a default unit is already chosen.
+  React.useEffect(() => {
+    if (settled) onSettled();
+  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <LineUnitControl
       item={item as UnitItem}
@@ -82,14 +105,7 @@ export function NewLineUnit({
       tier={tier}
       layer={layer}
       onChoose={onChoose}
-      legacy={
-        loading || failed ? (
-          <p role="status" className="mt-1 text-xs text-navy/70">
-            Sold by: {billedBy}.{" "}
-            {failed ? "Other units couldn\u2019t be loaded." : "Loading other units\u2026"}
-          </p>
-        ) : null
-      }
+      legacy={status}
     />
   );
 }

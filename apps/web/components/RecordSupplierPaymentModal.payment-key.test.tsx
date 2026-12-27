@@ -163,9 +163,31 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
     await w.sent(2);
     expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Failed to record payment",
-      description: expect.stringContaining("Your first try was saved as a supplier payment"),
-      variant: "error",
+      title: "Payment already saved",
+      description: expect.stringContaining("Your first try was saved, so nothing was recorded"),
+      variant: "warning",
+    });
+    expect(w.onClose).toHaveBeenCalled();
+  });
+
+  it("410 after a lost answer: already saved, moved to credit, never sent again", async () => {
+    mockPost.mockImplementationOnce(lost).mockImplementationOnce(() =>
+      Promise.reject({
+        response: { status: 410, data: { code: "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED" } },
+      }),
+    );
+    const w = await openWindow();
+    await w.fill("40");
+    await w.press();
+    await w.sent(1);
+    await w.press();
+    await w.sent(2);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Payment already saved",
+      description: expect.stringContaining("moved to supplier credit"),
+      variant: "warning",
     });
     expect(w.onClose).toHaveBeenCalled();
   });
@@ -193,7 +215,7 @@ describe("RecordSupplierPaymentModal: a payment sent again is recorded once (W-3
 
   it.each([
     ["a lost answer", lost, "We don't know if this payment was saved"],
-    ["a refusal", conflict, "Failed to record payment"],
+    ["a refusal", conflict, "Payment already saved"],
   ])("%s after the window is left is still told once", async (_, answer, title) => {
     let finish = () => {};
     mockPost.mockImplementationOnce(

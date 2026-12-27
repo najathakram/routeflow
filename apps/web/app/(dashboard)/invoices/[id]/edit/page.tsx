@@ -35,6 +35,7 @@ import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { UnitLineQty } from "./_components/UnitLineQty";
 import { NewLineUnit, pickedUnitFields, withChosenUnit } from "./_components/NewLineUnit";
+import { StoredLineUnit } from "./_components/StoredLineUnit";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
@@ -42,6 +43,7 @@ import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
 import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
+import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import {
@@ -88,6 +90,7 @@ import {
   lineSplit,
   offersReason,
   carryReason,
+  priceMoved,
   type LineItemState,
 } from "./_components/edit-body";
 import { undoOffer } from "./_components/undo-save";
@@ -463,6 +466,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
+    storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
     // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
     promoFreeUnits: it.promoFreeUnits ?? undefined,
@@ -566,12 +570,12 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-/** B890: a line field with its own label below sm (the column header row is sm+ only). The input
- *  carries the same name as its aria-label, so it is named at every width. */
 /** W-3149: a boxed product sold by the piece: its price is still per box, so both fields say so (as New sale). */
 const byPiece = (it: LineItemState) =>
   it.sellBy === "unit" && Number(it.unitsPerBox) > 1 && !it.unitLabel;
 
+/** B890: a line field with its own label below sm (the column header row is sm+ only). The input
+ *  carries the same name as its aria-label, so it is named at every width. */
 function MobileField({
   label,
   children,
@@ -791,6 +795,7 @@ export default function EditInvoicePage() {
     };
     for (const k of Object.keys(set) as (keyof typeof set)[]) set[k](header[k]);
     setItems(lines);
+    fam.reset();
   }
 
   React.useEffect(() => {
@@ -802,7 +807,7 @@ export default function EditInvoicePage() {
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
-  }, [invoice, initialized, orderLines, setTitle]);
+  }, [invoice, initialized, orderLines, setTitle]); // eslint-disable-line react-hooks/exhaustive-deps -- once per read of the invoice
 
   // W-2602: the sale's lines as sold, plus products added here.
   const soldLines: SoldLine[] = [
@@ -988,6 +993,51 @@ export default function EditInvoicePage() {
     priceLayer,
     productIds: items.map((i) => i.productId),
   }).blockSave;
+  // W-3138: one price for a family; this page's own writers move it.
+  const typePrice = (key: string, unitPrice: number) =>
+    updateItem(key, { unitPrice, startedFrom: undefined, priceEdited: true });
+  const fam = useFamilyPriceOffer({
+    lines: items.map((it) =>
+      storedFamilyLine({
+        key: it.key,
+        productId: it.productId,
+        product:
+          aids.productOf.get(it.productId!) ??
+          invoice?.items?.find((x) => x.product?.id === it.productId)?.product,
+        description: it.description,
+        price: Number(it.unitPrice),
+        // a unit chosen here has no stored row yet: size it by that unit, never as a single
+        stored: it.unitFactor
+          ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
+          : it.storedLine,
+        pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
+        saved: !!it.id, // a swapped row is not the stored line
+        moved: priceMoved(it),
+        // a line still waiting for its default unit has no price of its own yet
+        locked:
+          isNsfLine(it) || !!it.locked || !!it.charge || (orderLines && !!it.startOnDefaultUnit),
+        credited: !!invoice?.creditedLineIds?.includes(it.id!),
+        layerOf: priceLayer.layerOf,
+        customerPrices: customerPricesData,
+        item: it,
+      }),
+    ),
+    hold: priceBlocked || tierPricingPending || !priceEditAllowed || (mirror && !mirrorEdit),
+    customerId: invoice?.customerId,
+    write: {
+      typed: typePrice,
+      move: (keys, unitPrice) => keys.forEach((key) => typePrice(key, unitPrice)),
+      restore: (was) =>
+        setItems((prev) =>
+          prev.map((it) => {
+            const old = was.get(it.key);
+            if (!old) return it;
+            const { unitPrice, startedFrom, offeredPrice, overrideReason, priceEdited } = old;
+            return { ...it, unitPrice, startedFrom, offeredPrice, overrideReason, priceEdited };
+          }),
+        ),
+    },
+  });
   // R-345 F6: a custom days box showing an error holds the save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
 
@@ -1708,6 +1758,7 @@ export default function EditInvoicePage() {
                 {items.map((item) => (
                   <div
                     key={item.key}
+                    onBlur={fam.leave}
                     // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
                     // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
                     // six-column grid applies from sm up.
@@ -1802,12 +1853,49 @@ export default function EditInvoicePage() {
                           });
                         }}
                       />
+                      {saleEdit &&
+                        !item.locked &&
+                        !!item.orderItemId &&
+                        !!item.productId &&
+                        item.id &&
+                        // A save rewrites rows under new ids: no stored row, no picker.
+                        [
+                          invoice.items!.find((l) => l.id === item.id) ??
+                            invoice.items!.find((l) => l.orderItemId === item.orderItemId),
+                        ].map(
+                          (row) =>
+                            row && (
+                              <StoredLineUnit
+                                key="unit"
+                                item={item}
+                                stored={hydrateLine(row, true)}
+                                tier={tierOfProduct(item.productId!)}
+                                layer={priceLayer.layerOf(item.productId!)}
+                                packPriceFor={tierPriceFor}
+                                hold={
+                                  !tierPricingPending
+                                    ? undefined
+                                    : pickGate.failed
+                                      ? PRICE_LAYER_FAILED_COPY
+                                      : "Loading customer pricing…"
+                                }
+                                onReplace={(next) =>
+                                  setItems((prev) =>
+                                    prev.map((it) =>
+                                      it.key === item.key ? { ...next, key: it.key } : it,
+                                    ),
+                                  )
+                                }
+                              />
+                            ),
+                        )}
                       {orderLines && !item.id && item.productId && (
                         <NewLineUnit
                           key={item.productId}
                           item={item}
                           tier={tierOfProduct(item.productId)}
                           layer={priceLayer.layerOf(item.productId)}
+                          onSettled={() => updateItem(item.key, { startOnDefaultUnit: false })}
                           onChoose={(key, option, refresh) => {
                             const tier = tierOfProduct(item.productId!);
                             setItems((prev) =>
@@ -1906,17 +1994,13 @@ export default function EditInvoicePage() {
                         >
                           <MoneyInput
                             aria-label="Unit price"
-                            aria-describedby={byPiece(item) ? `${item.key}-each` : undefined}
+                            aria-describedby={
+                              byPiece(item) && item.unitPrice > 0 ? `${item.key}-each` : undefined
+                            }
                             disabled={orderLines && isNsfLine(item)}
                             min={0}
                             value={item.unitPrice}
-                            onChange={(v) =>
-                              updateItem(item.key, {
-                                unitPrice: v ?? 0,
-                                startedFrom: undefined,
-                                priceEdited: true,
-                              })
-                            }
+                            onChange={(v) => fam.typed(item.key, v ?? 0)}
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
                           {byPiece(item) && item.unitPrice > 0 && (
@@ -1935,7 +2019,10 @@ export default function EditInvoicePage() {
                               item={item}
                               customer={aidsCustomer}
                               invoiceId={id}
-                              onPatch={updateItem}
+                              onPatch={(key, patch) => {
+                                fam.used(key, patch.unitPrice);
+                                updateItem(key, patch);
+                              }}
                             />
                           )}
                           {/* W-2854: an optional reason, only beside a staff price or a saved one. */}
@@ -1999,6 +2086,7 @@ export default function EditInvoicePage() {
                       <span className="text-[11px] font-medium text-navy/60">Line total</span>
                       <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
                     </div>
+                    {fam.under(item.key)}
                   </div>
                 ))}
 

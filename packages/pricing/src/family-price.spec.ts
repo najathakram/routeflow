@@ -39,6 +39,19 @@ describe("familyPriceOffer", () => {
     expect(familyPriceOffer(lines, { key: "a", before: 12 })!.movers).toEqual(["b"]);
   });
 
+  it("a line added while a question is open: its price and its old price stay in force", () => {
+    const kept = (key: string, price: number) => line(key, price, { special: true });
+    const lines = [typed("a", 12), typed("t", 11), kept("b", 13), kept("c", 9), line("new", 14)];
+    const added = { key: "new", before: null };
+    expect(familyPriceOffer(lines, added)).toBeNull(); // a tie
+    const o = familyPriceOffer(lines, { ...added, open: { key: "a", before: 13 } })!;
+    expect(o).toMatchObject({ target: 12, movers: ["b", "new"] });
+    expect(o.stayers.map((l) => l.key)).toEqual(["t", "c"]);
+    const other = [...lines, line("chip", 3, { family: "chips" })];
+    const chip = { key: "chip", before: null, open: { key: "a", before: 13 } };
+    expect(familyPriceOffer(other, chip)).toBeNull();
+  });
+
   it("never moves another size, another family, an unknown one, a locked or a $0.00 line", () => {
     const lines = [
       typed("a", 12),

@@ -1,8 +1,16 @@
+import { useRouter } from "next/navigation";
+import { useToast } from "@routeflow/ui/web";
+import { PREF } from "@routeflow/types";
+import { useSavePreferences } from "@/lib/api/users";
+
+type Items = ReadonlyArray<{ productId?: string }>;
+type Saved = { id?: string; status?: string; receivedDate?: string | null } | undefined;
+
 /** W-3048: the stock sentence only when receiving this bill would move stock. */
-export const billSavedToast = (
+const billSavedToast = (
   purchaseOrderId: string,
-  items: ReadonlyArray<{ productId?: string }>,
-  bill: { id?: string; status?: string; receivedDate?: string | null } | undefined,
+  items: Items,
+  bill: Saved,
   go: (href: string) => void,
 ) => ({
   title: purchaseOrderId
@@ -19,3 +27,14 @@ export const billSavedToast = (
     ? { label: "View bill", onClick: () => go(`/vendor-bills/${bill.id}`) }
     : undefined,
 });
+
+/** After a create: the supplier is remembered for the next bill, and the save is said. */
+export function useBillSaved() {
+  const { toast } = useToast();
+  const router = useRouter();
+  const savePrefs = useSavePreferences();
+  return (supplierId: string, purchaseOrderId: string, items: Items, bill: Saved) => {
+    savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
+    toast(billSavedToast(purchaseOrderId, items, bill, router.push));
+  };
+}
