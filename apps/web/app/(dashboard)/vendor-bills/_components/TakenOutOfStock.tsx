@@ -3,7 +3,7 @@ import type { VendorBill } from "@/lib/api/vendor-bills";
 
 /** W-3320: a bill put back to draft has its goods out until it is received again. */
 const NOTE =
-  "The goods on this bill were taken out of stock when it went back to draft. Stock goes up when you mark it received.";
+  "This bill went back to draft, so its goods are not counted in stock. Stock goes up when you mark it received.";
 
 export const TakenOutOfStockNote = () => (
   <div
@@ -32,6 +32,6 @@ export function revertedText(
 ) {
   if (bill.purchaseOrderId) return "Its purchase order moves the stock, not this bill.";
   if (bill.items?.some((i) => !!i.productId))
-    return "Its goods are out of stock. Stock goes up when you mark it received.";
+    return "Its goods are not counted in stock now. Stock goes up when you mark it received.";
   return `Bill ${bill.billNumber} is now a draft.`;
 }

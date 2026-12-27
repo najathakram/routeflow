@@ -38,7 +38,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 const NOTE =
-  "The goods on this bill were taken out of stock when it went back to draft. Stock goes up when you mark it received.";
+  "This bill went back to draft, so its goods are not counted in stock. Stock goes up when you mark it received.";
 const PO = { purchaseOrderId: "po-1", purchaseOrder: { id: "po-1", poNumber: "PO-1" } };
 
 beforeEach(() => {
@@ -47,7 +47,11 @@ beforeEach(() => {
 
 describe("W-3320", () => {
   it.each([
-    ["goods", {}, "Its goods are out of stock. Stock goes up when you mark it received."],
+    [
+      "goods",
+      {},
+      "Its goods are not counted in stock now. Stock goes up when you mark it received.",
+    ],
     ["a purchase order", PO, "Its purchase order moves the stock, not this bill."],
     [
       "no product line",
