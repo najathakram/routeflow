@@ -129,7 +129,7 @@ export function useScanInNumberField<L extends { key: string }>(
 
   function fieldAdd(code: string, product: any, byHand?: boolean) {
     queue(code, product, byHand);
-    if (!run.current && !jobs.current.some((j) => j.el === document.activeElement)) addWaiting();
+    if (!run.current && !jobs.current.length) addWaiting();
   }
 
   /** Drawn at once: a key pressed before React draws would save the lines without the added piece. */

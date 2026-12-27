@@ -731,14 +731,18 @@ describe("W-3205 the scan field answers for the line whose box is scanned into",
     expect(await sent(user)).toEqual([["p-a", 9, 2]]);
   });
 
-  it("does not wait once the box is left", async () => {
-    const { user, field } = await both(() => price(), "");
+  it("and the count box is left before both answers", async () => {
+    const { user, field } = await both(() => screen.getByLabelText("Qty"), "");
     const own = held();
     await user.keyboard(`${INSIDE_B}{Enter}`);
     await user.click(screen.getByPlaceholderText(/notes/i));
-    await field(BETA);
-    expect(names()).toEqual(["Alpha", "Beta"]);
+    await field(ALPHA);
     await own(catalog[INSIDE_B]);
+    await waitFor(() => expect(names()).toContain("Gamma"));
+    expect(await sent(user)).toEqual([
+      ["p-a", 4, 2],
+      ["p-g", 2, 1],
+    ]);
   });
 });
 
