@@ -1678,8 +1678,9 @@ async function ensurePendingMirrorFixture(tenantId) {
 const FLAVOR_ORDER_NUMBER = "E2E-FIX-ORD-FLAVORS";
 
 async function ensureFlavorOrderFixture(tenantId) {
+  // not customer 0: that one keeps a single order with something left to bill (W-2424)
   const customer = await prisma.customer.findFirstOrThrow({
-    where: { tenantId, businessName: FIXTURE_CUSTOMERS[0].businessName, deletedAt: null },
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
   });
   const skus = ["LIME", "PLUM"].map((name) => `${FLAVOR_FAMILY.sku}-${name}`);
   const flavors = await prisma.product.findMany({
