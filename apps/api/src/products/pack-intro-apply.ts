@@ -216,7 +216,7 @@ export async function applyPackIntroduction(
     (await packIntrosOf(tx, productId)).length > 0 ||
     (!!split && hadSize(split, new Map(orders.map((o) => [o.id, o.said]))));
   const own = answered
-    ? ownPieces(orders.filter((o) => CANCEL_CREDITS_FROM.includes(o.status)))
+    ? ownPieces(orders.filter((o) => CANCEL_CREDITS_FROM.some((s) => s === o.status)))
     : every;
   const src = split && !answered ? split : wholeStock(perSource ? own : new Map(), known);
   if (asks) {
