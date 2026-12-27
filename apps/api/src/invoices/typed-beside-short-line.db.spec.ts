@@ -667,33 +667,11 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await figures(s)).toEqual({ billed: 56, order: 56, stock: [-10, 0, -2] });
     }, 90_000);
 
-    /** The order on a driver's run, and a request to take A off approved there. */
+    /** A request to take A off, approved at the stop. */
     const requestAOff = async (s: Sold, role: "DRIVER" | "TENANT_ADMIN") => {
       const { prisma } = h;
       const { tenantId, orderId } = s;
-      const { customerId } = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
-      const route = await prisma.route.create({ data: { tenantId, name: s.slug } });
-      const at = { routeId: route.id, stopNumber: 1, customerId };
-      const stop = await prisma.routeStop.create({ data: { tenantId, ...at } });
-      const data = { email: `d-${s.slug}@example.invalid`, username: `d-${s.slug}`, tenantId };
-      const { id: sub } = await prisma.user.create({ data: { ...data, role: "DRIVER" } });
-      const driver = await prisma.driver.create({ data: { tenantId, userId: sub } });
-      const run = await prisma.routeRun.create({
-        data: {
-          tenantId,
-          routeId: route.id,
-          scheduledDate: new Date(),
-          status: "IN_PROGRESS",
-          driverId: driver.id,
-        },
-      });
-      const { id: routeRunStopId } = await prisma.routeRunStop.create({
-        data: { tenantId, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1 },
-      });
-      await prisma.order.update({
-        where: { id: orderId },
-        data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId },
-      });
+      const driver = await onRun(s);
       const orderItemId = s.rows[0].id;
       const { id } = await prisma.changeRequest.create({
         data: {
@@ -704,7 +682,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           payload: { orderItemId },
         },
       });
-      const actor = role === "DRIVER" ? { ...s.actor, sub, role } : s.actor;
+      const actor = role === "DRIVER" ? driver : s.actor;
       const before = await everyRow(s);
       const answer = await said(
         h.tenantCtx.run(tenantId, () => h.orders.approveChangeRequestAtStop(id, actor as any)),
@@ -751,6 +729,118 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     const now = await state(s);
     return { billed: now.billed, order: Number(now.order.split(":")[0]), stock: now.stock };
   };
+
+  /** The order goes out on a driver's run; the driver who has it. */
+  const onRun = async (s: Sold) => {
+    const { prisma } = h;
+    const { tenantId, orderId } = s;
+    const { customerId } = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    const route = await prisma.route.create({ data: { tenantId, name: s.slug } });
+    const at = { routeId: route.id, stopNumber: 1, customerId };
+    const stop = await prisma.routeStop.create({ data: { tenantId, ...at } });
+    const data = { email: `d-${s.slug}@example.invalid`, username: `d-${s.slug}`, tenantId };
+    const { id: sub } = await prisma.user.create({ data: { ...data, role: "DRIVER" } });
+    const driver = await prisma.driver.create({ data: { tenantId, userId: sub } });
+    const run = await prisma.routeRun.create({
+      data: {
+        tenantId,
+        routeId: route.id,
+        scheduledDate: new Date(),
+        status: "IN_PROGRESS",
+        driverId: driver.id,
+      },
+    });
+    const { id: routeRunStopId } = await prisma.routeRunStop.create({
+      data: { tenantId, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1 },
+    });
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId },
+    });
+    return { ...s.actor, sub, role: "DRIVER" as const };
+  };
+
+  // W-3086, amendment 3: the drafts share the order's tax, and an edit on one of them leaves the others as they are
+  describe.each([true, false])(
+    "two invoices, nothing short, taxed at 8.25 % (switch on: %s)",
+    (on) => {
+      const taxed: Sale = { lines: WHOLE, split: SPLIT, tax: 0.0825, on };
+      const other = (s: Sold) =>
+        h.prisma.invoice.findUniqueOrThrow({
+          where: { id: s.invoices[1] },
+          include: { payments: true },
+        });
+
+      it("R-4815: eight prices typed in turn all save, and B's draft keeps its own tax", async () => {
+        const lines: Line[] = [
+          { qty: 7, billed: 7, price: 8.3 },
+          { qty: 4, billed: 4, price: 1.57 },
+        ];
+        const split = [
+          [7, 0],
+          [0, 4],
+        ];
+        const s = await sell({ lines, split, tax: 0.0825, on });
+        const steps: [0 | 1, number, number][] = [
+          [0, 6.26, 6.8],
+          [0, 1.78, 6.8],
+          [1, 7.83, 33.9],
+          [0, 13.05, 33.9],
+          [0, 14.57, 33.9],
+          [1, 20.65, 89.41],
+          [1, 1.85, 8.01],
+          [1, 15.3, 66.25],
+        ];
+        const seen: unknown[] = [];
+        for (const [line, unitPrice] of steps) {
+          const answer = await type(s, { [line]: { unitPrice, taxRate: 0.0825 } });
+          seen.push([line, unitPrice, Number((await other(s)).total), answer]);
+        }
+        expect(seen).toEqual(steps.map((step) => [...step, "saved"]));
+      }, 90_000);
+
+      it("the known cent: A off on its own draft leaves the other at 28.14 for 28.15, until the order's next save", async () => {
+        const s = await sell(taxed);
+        const { updatedAt } = await other(s);
+        expect(await type(s, { 0: null })).toBe("saved");
+        expect(await figures(s)).toMatchObject({ order: 28.15, billed: 28.14 });
+        expect((await other(s)).updatedAt).toEqual(updatedAt);
+        expect(await note(s)).toBe("saved");
+        expect(await figures(s)).toMatchObject({ order: 28.15, billed: 28.15 });
+      }, 90_000);
+
+      it.each(["SENT", "PAID"] as const)(
+        "B and C already %s at 28.14, a driver takes A off: the invoice stays as the customer has it",
+        async (status) => {
+          const s = await sell({ ...taxed, pending: true, sent: 1 });
+          const { tenantId, orderId } = s;
+          const invoiceId = s.invoices[1];
+          if (status === "PAID") {
+            const paid = { tenantId, invoiceId, amount: 28.14, method: "CASH", status } as const;
+            await h.prisma.invoicePayment.create({ data: paid });
+            await h.prisma.invoice.update({ where: { id: invoiceId }, data: { status } });
+          }
+          const driver = await onRun(s);
+          const items = [{ id: s.rows[0].id, action: "CANCEL" }];
+          const dto = { replaceAll: false, items, ackSentRevert: true } as any;
+          const takeOff = () => h.orders.updateOrderItems(orderId, dto, driver as any);
+          for (const step of [() => said(h.tenantCtx.run(tenantId, takeOff)), () => note(s)]) {
+            expect(await step()).toBe("saved");
+            const now = await other(s);
+            const paid = now.payments.reduce((n, x) => n + Number(x.amount), 0);
+            expect([now.status, Number(now.total), Number(now.taxAmount), paid]).toEqual([
+              status,
+              28.14,
+              2.14,
+              status === "PAID" ? 28.14 : 0,
+            ]);
+            expect((await figures(s)).order).toBe(28.15);
+          }
+        },
+        90_000,
+      );
+    },
+  );
 
   describe("switch on", () => {
     const raise: Typed = { 0: { qty: 12 } };
