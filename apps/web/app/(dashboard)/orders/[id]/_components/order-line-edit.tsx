@@ -74,6 +74,7 @@ import { derivedUnitPatch } from "@/lib/edit-line-derived-unit";
 import type { UnitOption } from "@/lib/unit-options";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
+import { useOrderFamilyPrice } from "./use-order-family-price";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -831,7 +832,14 @@ export function EditableLineItems({
   lockedLineIds,
   orderStatus,
   focusFirstQty = false,
+  savedLines,
+  creditedLineIds,
+  customerPrices,
 }: {
+  /** W-3138: the stored lines this edit is judged against, those with a credit or a return, and the customer's own rows. */
+  savedLines?: OrderItem[];
+  creditedLineIds?: string[];
+  customerPrices?: unknown;
   /** F08: edit opened from the keyboard - focus the first quantity instead of the scan bar. */
   focusFirstQty?: boolean;
   items: EditItemState[];
@@ -902,6 +910,16 @@ export function EditableLineItems({
   const addRef = React.useRef<HTMLDivElement>(null);
   const addInputRef = React.useRef<HTMLInputElement>(null);
   const linesRef = React.useRef<HTMLDivElement>(null);
+  const fam = useOrderFamilyPrice({
+    ...{ items, onChange, savedLines, creditedLineIds, customerPrices, layerOf, lockedLineIds },
+    customerId: customer?.id,
+    hold: !canEditPrice || !pricingReady,
+    toScan: (now) => {
+      setAddSearch("");
+      if (now) addInputRef.current?.focus({ preventScroll: true });
+      else scheduleScannerRefocus(addInputRef, 30, { preventScroll: true });
+    },
+  });
   // Digit runs that look like a scanned code query the candidate-aware
   // `scanCode` search — a suffix-less wedge scan lands here via the dropdown,
   // and the raw decode contains-misses when the camera's digit count differs
@@ -960,6 +978,7 @@ export function EditableLineItems({
     // W-745 (#3670 review MUST-1): every add path lands here (a scan, the picker, a created product): no price is suggested
     // until the customer's prices are confirmed (a failed or pending read would price at tier 1, LIST).
     if (!pricingReady) return;
+    fam.picked(p);
     // W-3008: a line sold in another size than today's (`ownPack`) counts that size, so goods added now open their own line.
     const otherSize = (it: EditItemState) =>
       it.ownPack != null && it.productId === it.originalProductId;
@@ -1156,6 +1175,7 @@ export function EditableLineItems({
         <div
           key={item.id}
           data-line-id={item.id}
+          onBlur={fam.leave}
           ref={(el) => {
             if (el) rowRefs.current.set(item.id, el);
             else rowRefs.current.delete(item.id);
@@ -1444,9 +1464,7 @@ export function EditableLineItems({
                 unitWord={priceFieldUnitWord(item)}
                 overrideReason={item.overrideReason}
                 showReason={offersReason(item)}
-                onPriceChange={(net) =>
-                  update(item.id, { ...priceWrite(item, net), priceEdited: true })
-                }
+                onPriceChange={(net, done) => (done ? fam.used : fam.typed)(item.id, net)}
                 refusedOff={item.refusedOff}
                 // W-1764: ONE update writes the pre-edit price and the refusal (never basePrice first).
                 onAmountOffRefused={(typed) =>
@@ -1476,6 +1494,8 @@ export function EditableLineItems({
                 }
               />
             )}
+
+          {fam.under(item.id)}
 
           {isLocked(item.id) && !item.cancelled && <DeliveredLockedHint text={item.lockedHint} />}
           {item.correctable && !item.cancelled && (
@@ -1510,6 +1530,7 @@ export function EditableLineItems({
           {substituteOpenId === item.id && (
             <SubstitutePicker
               onSelect={(p) => {
+                fam.picked(p);
                 // Re-denominate the line against the SUBSTITUTE's case size, the
                 // same way mobile's buildSubstituteLine does: the ordered PIECE
                 // count carries across the swap and boxes/pieces are re-derived

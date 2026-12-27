@@ -1460,6 +1460,9 @@ export default function OrderDetailPage() {
                   orderId={order.id}
                   orderStatus={order.status}
                   lockedLineIds={deliveredLockedLineIds(order.status, order.lineItems)}
+                  savedLines={stale.baseLines() ?? order.lineItems}
+                  creditedLineIds={order.creditedLineIds}
+                  customerPrices={customerPrices}
                 />
 
                 {/* Live total preview */}
