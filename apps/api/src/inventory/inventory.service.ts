@@ -2499,9 +2499,9 @@ export class InventoryService {
 
     // SA-1093 Rule 3: a receipt older than a Boxes answer can't be re-entered. One read per product.
     for (const productId of new Set(live.map((m) => m.productId))) {
-      const intros = await boxIntrosOf(tx, productId);
+      const intros = await boxIntrosOf(tx, productId, "received");
       const older = live.some(
-        (m) => m.productId === productId && packFactor(introsAfter(intros, m.createdAt)) > 1,
+        (m) => m.productId === productId && packFactor(introsAfter(intros, m.createdAt, m.id)) > 1,
       );
       if (older) throw receivedBeforePackError("purchase-order");
     }
@@ -3845,6 +3845,8 @@ export class InventoryService {
     const line = await this.prisma.tenantTransaction(async (tx) => {
       // The shared `stock-count` lock, then the status / movements checks (SA-767 L-2.4 B).
       await this.enterSessionEdit(tx, sessionId);
+      // W-2213: a first box size rewrites this line and the stock together; wait for it before either is read.
+      await tx.$queryRaw`SELECT "id" FROM "StockCountLine" WHERE "sessionId" = ${sessionId} AND "productId" = ${dto.productId} FOR UPDATE`;
 
       // The product AND its live stock, read in THIS tx (SA-767 L-2.4 A): the stock is the baseline
       // stamp below, not a stock write, so a plain read is enough (no Product lock).
@@ -3914,6 +3916,12 @@ export class InventoryService {
       );
       const taken = await findOpenCountConflicts(tx, [dto.productId], sessionId);
       if (taken.length > 0) throw productInOpenCount(taken);
+      // W-2213: a first box size holds this lock too, so the stock it left is read after it.
+      const now = await tx.product.findFirst({
+        where: { id: dto.productId },
+        select: { currentStock: true },
+      });
+      if (now) live.currentStock = now.currentStock;
       return tx.stockCountLine.create({
         data: {
           sessionId,
@@ -4440,6 +4448,12 @@ export class InventoryService {
         async (tx) => {
           await this.lockProducts(tx, productIds);
           const lockedMap = await this.readLockedStockRows(tx, productIds);
+          // W-2213: a first box size rewrites the line under the product lock, so its numbers are read again here.
+          const fresh = await tx.stockCountLine.findMany({
+            where: { id: { in: batch.map((l) => l.id) } },
+            select: { id: true, countedQty: true, expectedQty: true, unitCostOverride: true },
+          });
+          const freshById = new Map(fresh.map((l) => [l.id, l]));
 
           // Idempotent resume: a movement of this reference for the product means the line is done.
           const done = await tx.stockMovement.findMany({
@@ -4453,7 +4467,9 @@ export class InventoryService {
           const costMovementIds = done
             .filter((m) => m.type === MovementType.COST_BASIS)
             .map((m) => m.id);
-          let pending = batch.filter((l) => !doneProducts.has(l.productId));
+          let pending = batch
+            .map((l) => ({ ...l, ...freshById.get(l.id) }))
+            .filter((l) => !doneProducts.has(l.productId));
 
           // The pre-checks read these products BEFORE the lock; one can have been variant-assigned (become
           // a FAMILY) since. Re-check `kind` on the locked rows (SA-767 n2): it is permanent, so without

@@ -3,6 +3,8 @@ import { MovementType, Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { reverseAverageCost } from "../inventory/costing";
+import type { StockLineUnits } from "@routeflow/pricing";
+import { needsLivePack } from "../orders/order-stock";
 import type { LockedStock, StockMovementRow } from "../inventory/stock-movements";
 import { scaleLotShape } from "./pack-intro";
 
@@ -13,6 +15,10 @@ import { scaleLotShape } from "./pack-intro";
 export interface BoxIntro {
   at: Date;
   to: number;
+  /** W-2213: the receipt rows it multiplied, and "hand"; absent on an answer that covered everything. */
+  boxRows?: readonly string[];
+  /** Orders open at the answer whose lines in their own unit it left alone. */
+  ownOrders?: readonly string[];
 }
 
 type IntroTx = {
@@ -25,6 +31,8 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+  boxRows?: string[];
+  ownOrders?: string[];
 }
 
 /**
@@ -40,20 +48,32 @@ export async function packIntrosOf(tx: IntroTx, productId: string): Promise<Pack
     },
     orderBy: { createdAt: "asc" },
     select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  })) as { id: string; createdAt: Date; meta: Partial<PackIntroRow> | null }[];
+  return rows.map((r) => ({
+    id: r.id,
+    at: r.createdAt,
+    reading: r.meta?.reading,
+    to: r.meta?.to,
+    boxRows: r.meta?.boxRows,
+    ownOrders: r.meta?.ownOrders,
+  }));
 }
 
+/**
+ * "sold" (the stored reading) or "received": W-2213 lets the two differ, and an answer then names the receipts it multiplied.
+ */
+export type IntroSide = "sold" | "received";
+
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
-export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
+export function boxIntrosIn(rows: readonly PackIntroRow[], side: IntroSide = "sold"): BoxIntro[] {
   return rows
-    .filter((r) => r.reading === "box")
+    .filter((r) => (side === "received" && r.boxRows ? r.boxRows.length > 0 : r.reading === "box"))
     .map((r) => {
       const to = r.to;
       if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
         throw new Error(`Pack introduction ${r.id} has no readable pack size`);
       }
-      return { at: r.at, to };
+      return { at: r.at, to, boxRows: r.boxRows, ownOrders: r.ownOrders };
     });
 }
 
@@ -61,13 +81,25 @@ export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
  * The product's Boxes answers, oldest first. One query per product per undo, on `(entityType, entityId)`. The intro writes
  * its audit row in the same transaction, so this is its record. An unreadable `to` throws: it never falls back to 1.
  */
-export async function boxIntrosOf(tx: IntroTx, productId: string): Promise<BoxIntro[]> {
-  return boxIntrosIn(await packIntrosOf(tx, productId));
+export async function boxIntrosOf(
+  tx: IntroTx,
+  productId: string,
+  side?: IntroSide,
+): Promise<BoxIntro[]> {
+  return boxIntrosIn(await packIntrosOf(tx, productId), side);
 }
 
 /** The answers written after a row, by insertion time. `effectiveAt` is never read: a backdated row was still counted in its own day. */
-export const introsAfter = (intros: readonly BoxIntro[], rowCreatedAt: Date): BoxIntro[] =>
-  intros.filter((i) => i.at > rowCreatedAt);
+export const introsAfter = (
+  intros: readonly BoxIntro[],
+  rowCreatedAt: Date,
+  receiptId?: string,
+): BoxIntro[] =>
+  (receiptId ? introsFor(intros, receiptId) : intros).filter((i) => i.at > rowCreatedAt);
+
+/** The answers that multiplied this receipt row; "hand" stands for stock no row explains. */
+export const introsFor = (intros: readonly BoxIntro[], receiptId: string): BoxIntro[] =>
+  intros.filter((i) => !i.boxRows || i.boxRows.includes(receiptId));
 
 /**
  * SA-1093 A-4: the answers a sold line still has to cross. A stored snapshot above 1 says the line was written at that pack, so
@@ -77,11 +109,15 @@ export const introsAfter = (intros: readonly BoxIntro[], rowCreatedAt: Date): Bo
  */
 export function introsAfterLine(
   intros: readonly BoxIntro[],
-  line: { createdAt: Date; unitsPerBox?: number | null },
+  line: Partial<StockLineUnits> & { createdAt: Date; orderId?: string | null },
   todaysPack: number | null | undefined,
 ): BoxIntro[] {
-  const after = introsAfter(intros, line.createdAt);
-  const snapshot = line.unitsPerBox ?? 1;
+  // An open line in its own unit was in pieces already, so the answer left it alone.
+  const own = !!line.orderId && !needsLivePack(line);
+  const after = introsAfter(intros, line.createdAt).filter(
+    (i) => !own || !i.ownOrders?.includes(line.orderId!),
+  );
+  const snapshot = Number(line.unitsPerBox ?? 1);
   if (snapshot <= 1) return after;
   if (snapshot === todaysPack) return [];
   return after.slice(after.map((i) => i.to).lastIndexOf(snapshot) + 1);

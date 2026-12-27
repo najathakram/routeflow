@@ -1218,6 +1218,7 @@ export class InlineReturnsQuoteService {
             boxes: true,
             pieces: true,
             unitsPerBox: true,
+            unitLabel: true,
             promoFreeUnits: true,
             taxRate: true,
             categoryTaxAmount: true,
@@ -1274,7 +1275,7 @@ export class InlineReturnsQuoteService {
           const intros = await introsOf(item.productId);
           if (intros.some((i) => i.at > item.createdAt)) {
             upb = packFactor(
-              introsAfterLine(boxIntrosIn(intros), { createdAt: item.createdAt }, livePack),
+              introsAfterLine(boxIntrosIn(intros), { ...item, orderId: inv.orderId }, livePack),
             );
           } else if (livePack > 1) packUnknown = true;
         }

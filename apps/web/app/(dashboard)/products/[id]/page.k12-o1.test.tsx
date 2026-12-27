@@ -208,15 +208,15 @@ describe("SA-961 R1: a first pack on a product holding stock", () => {
     await user.type(await screen.findByRole("spinbutton", { name: /per (box|case)/i }), "24");
     await rename(user);
     await user.click(screen.getAllByRole("button", { name: /save/i })[0]);
-    await screen.findByText("Your stock shows 5. Is that 5 boxes or 5 pieces?");
+    await screen.findByText("Your stock shows 5");
   }
 
   it("PI-W14: Boxes sends the same save with the answer, and the form closes", async () => {
     const user = userEvent.setup();
     await saveAPack(user);
-    expect(screen.getByText(/Stock will be 120 pieces \(5 × 24\)/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Boxes" }));
+    await user.click(screen.getByRole("radio", { name: "Boxes of 24" }));
+    await user.click(screen.getByTestId("pack-reading-save"));
 
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
     const [first, second] = patch.mock.calls.map((c) => c[1]);

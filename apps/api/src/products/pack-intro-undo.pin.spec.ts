@@ -101,16 +101,17 @@ const ANSWER_READS: Record<string, () => void> = {
   "returns/returns-restock-pieces.ts | const intros = await boxIntrosOf(tx, item.productId);": () =>
     before("returns/returns-restock.util.ts", "lockProductsForStock(", "resolvePieces(item)", 300),
   // Both callers of appendBillReversals lock the bill's products first.
-  "vendor-bills/vendor-bills.service.ts | const intros = await boxIntrosOf(tx, productId);": () =>
-    before(
-      "vendor-bills/vendor-bills.service.ts",
-      "lockProducts(",
-      "this.appendBillReversals(",
-      400,
-    ),
+  'vendor-bills/vendor-bills.service.ts | const intros = await boxIntrosOf(tx, productId, "received");':
+    () =>
+      before(
+        "vendor-bills/vendor-bills.service.ts",
+        "lockProducts(",
+        "this.appendBillReversals(",
+        400,
+      ),
   // The one caller of reversePoReceipts locks the PO's products first.
-  "inventory/inventory.service.ts | const intros = await boxIntrosOf(tx, productId);": () =>
-    before("inventory/inventory.service.ts", "lockProducts(", "this.reversePoReceipts(", 300),
+  'inventory/inventory.service.ts | const intros = await boxIntrosOf(tx, productId, "received");':
+    () => before("inventory/inventory.service.ts", "lockProducts(", "this.reversePoReceipts(", 300),
 };
 
 describe("reads of the Boxes answers (SA-1093 G5)", () => {

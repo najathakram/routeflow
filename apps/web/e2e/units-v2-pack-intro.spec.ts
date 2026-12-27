@@ -13,7 +13,7 @@ import { VIEWPORTS, requireUnitsV2Flag, shot } from "./helpers/units-v2-support"
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
-const QUESTION = "Your stock shows 10. Is that 10 boxes or 10 pieces?";
+const QUESTION = "Were these boxes or pieces?";
 
 type Ctx = { api: string; headers: Record<string, string> };
 
@@ -83,15 +83,16 @@ for (const vp of VIEWPORTS) {
       try {
         const asked = await saveFirstPack(page, id);
         await expect(asked).toBeVisible({ timeout: 20_000 });
-        await expect(
-          asked.getByText("Stock will be 240 pieces (10 × 24), and cost is divided by 24."),
-        ).toBeVisible();
-        await expect(asked.getByText("Stock stays 10 pieces.")).toBeVisible();
-        const inView = await page.getByTestId("pack-reading-box").evaluate((el) => {
+        await expect(asked.getByText("10 came in at $48.00 each")).toBeVisible();
+        await page.getByTestId("pack-reading-received-piece").check();
+        await expect(asked.getByText(/10 pieces came in: 10 pieces\./)).toBeVisible();
+        await page.getByTestId("pack-reading-received-box").check();
+        await expect(asked.getByText(/10 boxes came in: 240 pieces\./)).toBeVisible();
+        const inView = await page.getByTestId("pack-reading-save").evaluate((el) => {
           const r = el.getBoundingClientRect();
           return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
         });
-        expect(inView, "both answers are on screen").toBe(true);
+        expect(inView, "Save is on screen").toBe(true);
         await shot(page, info, "w867-question");
 
         await page.keyboard.press("Escape");
@@ -105,7 +106,8 @@ for (const vp of VIEWPORTS) {
 
         await saveButton(page).click();
         await expect(asked).toBeVisible({ timeout: 20_000 });
-        await page.getByTestId("pack-reading-box").click();
+        await page.getByTestId("pack-reading-received-box").check();
+        await page.getByTestId("pack-reading-save").click();
         await expect(asked).toBeHidden();
         await expect
           .poll(() => stored(page, ctx, id))
@@ -126,7 +128,8 @@ for (const vp of VIEWPORTS) {
       try {
         const asked = await saveFirstPack(page, id);
         await expect(asked).toBeVisible({ timeout: 20_000 });
-        await page.getByTestId("pack-reading-piece").click();
+        await page.getByTestId("pack-reading-received-piece").check();
+        await page.getByTestId("pack-reading-save").click();
         await expect(asked).toBeHidden();
         await expect
           .poll(() => stored(page, ctx, id))
@@ -180,7 +183,8 @@ for (const vp of VIEWPORTS) {
 
         const asked = page.getByRole("dialog", { name: QUESTION });
         await expect(asked).toBeVisible({ timeout: 20_000 });
-        await page.getByTestId("pack-reading-box").click();
+        await page.getByTestId("pack-reading-received-box").check();
+        await page.getByTestId("pack-reading-save").click();
         await expect(asked).toBeHidden();
         await expect
           .poll(() => stored(page, ctx, id))

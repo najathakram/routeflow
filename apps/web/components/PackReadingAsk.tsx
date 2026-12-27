@@ -1,16 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { API_ERROR_CODES } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  type PackAsk,
+  type PackAskRow,
+  type PackOutcome,
+  type PackReceivedUnit,
+  type PackUnit,
+} from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
-export type PackReading = "box" | "piece";
-
-const count = (n: number) => n.toLocaleString("en-US");
-const boxes = (n: number) => `${count(n)} ${n === 1 ? "box" : "boxes"}`;
-const pieces = (n: number) => `${count(n)} ${n === 1 ? "piece" : "pieces"}`;
+const count = (n: number) => Math.abs(n).toLocaleString("en-US");
+const counted = (n: number, unit: PackReceivedUnit) =>
+  `${count(n)} ${unit === "box" ? (n === 1 ? "box" : "boxes") : n === 1 ? "piece" : "pieces"}`;
 
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
@@ -28,64 +33,148 @@ export const packHeld = (p: {
   return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
 };
 
-/** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
-function costCopy(cost: number, n: number, step?: string) {
-  return {
-    question: `${step ? `${step} · ` : ""}Your cost is ${dollars(cost)}. For a box of ${n}, or for one piece?`,
-    box: {
-      label: "A box",
-      preview: `Cost becomes ${dollars(cost / n)} a piece, ${dollars(cost)} a box.`,
-    },
-    piece: {
-      label: "One piece",
-      preview: `Cost stays ${dollars(cost)} a piece, ${dollars(cost * n)} a box.`,
-    },
-  };
-}
+type Side = PackAskRow["side"];
+type Chosen = Partial<Record<Side, PackReceivedUnit | null>>;
 
-/**
- * SA-961 R1's question. With no stock to ask about, it asks about the number that would change: the cost. W-2159: stock
- * and cost both held asks twice ("1 of 2", "2 of 2"); `cost` null (none, or hidden from this user) asks stock only.
- */
-export function packReadingCopy(stock: number, n: number, cost: number | null = null) {
-  if (stock === 0) {
-    return cost
-      ? costCopy(cost, n)
-      : {
-          question: `Is this product's cost for a box of ${n}, or for one piece?`,
-          box: { label: "A box", preview: `Cost is divided by ${n}.` },
-          piece: { label: "One piece", preview: "Cost stays as it is." },
-        };
-  }
-  const after = Number((stock * n).toFixed(3));
-  if (cost) {
-    return {
-      question: `1 of 2 · Your stock shows ${count(stock)}. Boxes or pieces?`,
-      box: { label: "Boxes", preview: `Stock will be ${pieces(after)} (${count(stock)} × ${n}).` },
-      piece: { label: "Pieces", preview: `Stock stays ${pieces(stock)}.` },
-      cost: costCopy(cost, n, "2 of 2"),
-    };
-  }
-  return {
-    question: `Your stock shows ${count(stock)}. Is that ${boxes(stock)} or ${pieces(stock)}?`,
-    box: {
-      label: "Boxes",
-      preview: `Stock will be ${pieces(after)} (${count(stock)} × ${n}), and cost per piece is the cost divided by ${n}.`,
-    },
-    piece: {
-      label: "Pieces",
-      preview: `Stock stays ${pieces(stock)}, and cost per piece stays as it is.`,
-    },
-  };
+const ROW: Record<Side, (r: PackAskRow) => string> = {
+  received: (r) => `${count(r.qty)} came in${r.each ? ` at ${dollars(r.each)} each` : ""}`,
+  sold: (r) => `${count(r.qty)} went out${r.each ? ` at ${dollars(r.each)} each` : ""}`,
+  hand: (r) => `${count(r.qty)} counted or changed by hand`,
+  all: (r) => (r.qty === 0 ? "Your cost so far" : `Your stock shows ${count(r.qty)}`),
+  cost: (r) => `Your cost is ${dollars(r.each ?? 0)}`,
+};
+const SENTENCE: Partial<Record<Side, string>> = {
+  received: "came in",
+  sold: "went out",
+  hand: "by hand",
+};
+
+/** An older API sends no `ask`: today's one question, with the cost beside it, and no result to show. */
+const askFromHeld = ({ stock, cost }: PackHeld): PackAsk => ({
+  boxPrice: 0,
+  outcomes: [],
+  rows: [
+    { side: "all", qty: stock, suggested: null },
+    ...(cost && stock ? [{ side: "cost" as const, qty: 1, each: cost, suggested: null }] : []),
+  ],
+});
+
+/** The result line: what came in and went out in the chosen units, and the count and cost that saves. */
+function resultOf({ rows }: PackAsk, chosen: Chosen, o: PackOutcome, n: number) {
+  const parts = rows.flatMap((r) => {
+    const verb = SENTENCE[r.side];
+    const unit = chosen[r.side];
+    if (!verb || !unit) return [];
+    return `${unit === "each" ? count(r.qty) : counted(r.qty, unit)} ${verb}`;
+  });
+  const stock = `${o.stock < 0 ? "-" : ""}${counted(o.stock, "piece")}.`;
+  const cost = o.average
+    ? ` Cost is ${dollars(o.average)} a piece, ${dollars(o.average * n)} a box.`
+    : "";
+  return `${parts.length > 0 ? parts.join(", ") : "Stock will be"}${parts.length > 0 ? ":" : ""} ${stock}${cost}`;
 }
 
 const isPackReadingRequired = (e: unknown) =>
   (e as { response?: { data?: { code?: string } } })?.response?.data?.code ===
   API_ERROR_CODES.PACK_READING_REQUIRED;
 
-/** What the person answered: the stock reading, and (both held) what the cost was entered for. */
-export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
-type Asked = PackHeld & { n: number; answer: (a: PackAnswer | null) => void };
+const askOf = (e: unknown): PackAsk | undefined =>
+  (e as { response?: { data?: { ask?: PackAsk } } })?.response?.data?.ask;
+
+/** What the re-sent save carries: `packReading` is what was sold; the other sources only when the server asked for them. */
+export type PackAnswer = {
+  packReading: PackUnit;
+  receivedReading?: PackReceivedUnit;
+  handReading?: PackUnit;
+  costAnswer?: PackUnit;
+};
+type Asked = { ask: PackAsk; n: number; answer: (a: PackAnswer | null) => void };
+
+/** One line per source, filled in where the prices prove it. Every figure comes from the server's outcomes. */
+function Question({ ask, n, answer }: Asked) {
+  const [chosen, setChosen] = React.useState<Chosen>(() =>
+    Object.fromEntries(ask.rows.map((r) => [r.side, r.suggested])),
+  );
+  const complete = ask.rows.every((r) => chosen[r.side]);
+  const outcome = complete
+    ? ask.outcomes.find((o) =>
+        ask.rows.every((r) => o[r.side === "all" ? "hand" : r.side] === chosen[r.side]),
+      )
+    : undefined;
+  const save = () => {
+    if (outcome) {
+      const { received, sold, hand, cost } = outcome;
+      answer({
+        receivedReading: received,
+        packReading: sold,
+        handReading: hand,
+        ...(cost ? { costAnswer: cost } : {}),
+      });
+    } else {
+      const { all, cost } = chosen as Record<Side, PackUnit>;
+      answer({ packReading: all, ...(cost ? { costAnswer: cost } : {}) });
+    }
+  };
+  const mixed = ask.outcomes.some((o) => o.received === "each");
+  const options = (side: Side): [PackReceivedUnit, string][] => [
+    ["piece", side === "cost" ? "One piece" : "Pieces"],
+    ["box", side === "cost" ? `A box of ${n}` : `Boxes of ${n}`],
+    ...(side === "received" && mixed
+      ? [["each", "By each bill's cost"] as [PackReceivedUnit, string]]
+      : []),
+  ];
+  return (
+    <Modal
+      open
+      onClose={() => answer(null)}
+      title="Were these boxes or pieces?"
+      className={DIALOG_FIT}
+      footer={
+        <>
+          <Button variant="secondary" className={DIALOG_FOOTER_BUTTON} onClick={() => answer(null)}>
+            Cancel
+          </Button>
+          <Button
+            className={DIALOG_FOOTER_BUTTON}
+            data-testid="pack-reading-save"
+            disabled={!complete}
+            onClick={save}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4 text-sm text-navy">
+        {ask.rows.map((r) => (
+          <fieldset key={r.side}>
+            <legend className="font-medium tabular-nums">{ROW[r.side](r)}</legend>
+            <div className="flex flex-wrap gap-x-4">
+              {options(r.side).map(([unit, label]) => (
+                <label key={unit} className="flex min-h-11 items-center gap-2">
+                  <input
+                    type="radio"
+                    name={`pack-reading-${r.side}`}
+                    data-testid={`pack-reading-${r.side}-${unit}`}
+                    checked={chosen[r.side] === unit}
+                    onChange={() => setChosen((c) => ({ ...c, [r.side]: unit }))}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+        {ask.boxPrice > 0 && (
+          <p className="text-navy/70">Your price is {dollars(ask.boxPrice)} a box.</p>
+        )}
+        <p aria-live="polite" className="font-medium tabular-nums">
+          {outcome && resultOf(ask, chosen, outcome, n)}
+        </p>
+      </div>
+    </Modal>
+  );
+}
 
 /** The question's own state lives here: a re-render of the products list remounts its table, and an open cell with it. */
 function PackReadingQuestion({
@@ -94,14 +183,6 @@ function PackReadingQuestion({
   opener: React.MutableRefObject<((asked: Asked) => void) | null>;
 }) {
   const [asked, setAsked] = React.useState<Asked | null>(null);
-  const [step, setStep] = React.useState<1 | 2>(1);
-  const [stock, setStock] = React.useState<PackReading | null>(null);
-  const [ready, setReady] = React.useState(true);
-  React.useEffect(() => {
-    if (ready) return;
-    const id = requestAnimationFrame(() => setReady(true));
-    return () => cancelAnimationFrame(id);
-  }, [ready]);
   React.useEffect(() => {
     opener.current = setAsked;
     return () => {
@@ -109,78 +190,11 @@ function PackReadingQuestion({
     };
   }, [opener]);
   if (!asked) return null;
-  const full = packReadingCopy(asked.stock, asked.n, asked.cost);
-  const copy = step === 2 && "cost" in full ? full.cost : full;
-  const finish = (a: PackAnswer | null) => {
-    asked.answer(a);
+  const answer = (a: PackAnswer | null) => {
     setAsked(null);
-    setStep(1);
-    setStock(null);
+    asked.answer(a);
   };
-  // Closing either step saves nothing; the first answer is kept only until the second.
-  // A double-click or a held key on step 1 must not answer step 2 unread: step 2 remounts (key), its buttons stay off
-  // for one frame, and a click that is the 2nd of a multi-click is ignored.
-  const pick = (a: PackReading, e?: React.MouseEvent) => {
-    if (step === 2 && (e?.detail ?? 0) > 1) return;
-    if (step === 1 && "cost" in full) {
-      setStock(a);
-      setStep(2);
-      setReady(false);
-    } else finish(step === 2 && stock ? { packReading: stock, costAnswer: a } : { packReading: a });
-  };
-  const hold = step === 2 && !ready;
-  return (
-    <Modal
-      key={step}
-      open
-      onClose={() => finish(null)}
-      title={copy.question}
-      className={DIALOG_FIT}
-      // Step 2 starts on its heading, so a screen reader reads "2 of 2" and no button holds focus.
-      onOpenAutoFocus={
-        step === 2
-          ? (ev) => {
-              ev.preventDefault();
-              (ev.currentTarget as HTMLElement | null)?.querySelector("h2")?.focus();
-            }
-          : undefined
-      }
-      footer={
-        // Neither is the default: only the person saving knows what the number was counted in.
-        <>
-          <Button
-            variant="secondary"
-            className={DIALOG_FOOTER_BUTTON}
-            data-testid="pack-reading-box"
-            disabled={hold}
-            onClick={(e) => pick("box", e)}
-          >
-            {copy.box.label}
-          </Button>
-          <Button
-            variant="secondary"
-            className={DIALOG_FOOTER_BUTTON}
-            data-testid="pack-reading-piece"
-            disabled={hold}
-            onClick={(e) => pick("piece", e)}
-          >
-            {copy.piece.label}
-          </Button>
-        </>
-      }
-    >
-      <dl className="space-y-2 text-sm text-navy/70">
-        <div>
-          <dt className="font-medium text-navy">{copy.box.label}</dt>
-          <dd className="tabular-nums">{copy.box.preview}</dd>
-        </div>
-        <div>
-          <dt className="font-medium text-navy">{copy.piece.label}</dt>
-          <dd className="tabular-nums">{copy.piece.preview}</dd>
-        </div>
-      </dl>
-    </Modal>
-  );
+  return <Question {...asked} answer={answer} />;
 }
 
 type Vars = { id: string; unitsPerBox?: unknown; [k: string]: unknown };
@@ -195,13 +209,17 @@ type Mutation = {
  */
 export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
-  // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
+  // The cost line is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
-  const ask = (held: PackHeld, vars: Vars) =>
+  const ask = (held: PackHeld, vars: Vars, e: unknown) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
       if (open)
-        open({ ...held, cost: mayCost ? held.cost : null, n: Number(vars.unitsPerBox), answer });
+        open({
+          ask: askOf(e) ?? askFromHeld({ ...held, cost: mayCost ? held.cost : null }),
+          n: Number(vars.unitsPerBox),
+          answer,
+        });
       else answer(null);
     });
 
@@ -211,7 +229,7 @@ export function usePackReadingSave(mutation: Mutation) {
       ...options,
       onError: (e: unknown, ...rest: unknown[]) => {
         if (!isPackReadingRequired(e)) return options.onError?.(e, ...rest);
-        void ask(held, vars).then((answer) => {
+        void ask(held, vars, e).then((answer) => {
           if (answer) mutation.mutate({ ...vars, ...answer }, options);
         });
       },
@@ -221,14 +239,16 @@ export function usePackReadingSave(mutation: Mutation) {
   const mutateAsync = async (
     vars: Vars,
     held: PackHeld,
-  ): Promise<{ answered: PackReading | null } | null> => {
+  ): Promise<{ answered: PackUnit | null } | null> => {
+    let refused: unknown;
     try {
       await mutation.mutateAsync(vars);
       return { answered: null };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
+      refused = e;
     }
-    const answer = await ask(held, vars);
+    const answer = await ask(held, vars, refused);
     if (!answer) return null;
     await mutation.mutateAsync({ ...vars, ...answer });
     return { answered: answer.packReading };

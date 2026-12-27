@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { round4 } from "@routeflow/pricing";
+import type { PackAsk } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -13,7 +14,7 @@ export type PackReading = "box" | "piece";
 export const PACK_READINGS = ["box", "piece"] as const;
 
 /** Largest value a Decimal(10,3) column holds, and the Int4 ceiling the reorder columns share. */
-const MAX_DECIMAL_10_3 = 9_999_999.999;
+export const MAX_DECIMAL_10_3 = 9_999_999.999;
 const MAX_INT4 = 2_147_483_647;
 
 type Num = number | string | { toString(): string } | null | undefined;
@@ -22,6 +23,15 @@ export interface PackIntroLot {
   qty: Num;
   remainingQty: Num;
   unitCost: Num;
+  reference?: string | null;
+}
+/** W-2213: the figures when each source has its own answer; `reading` is then what was sold. */
+export interface PackIntroSplit {
+  stock: number;
+  /** The new average from the rows; null when they don't give today's, and `cost` divides the stored one. */
+  average: number | null;
+  cost: PackReading;
+  lotFactor: (lot: PackIntroLot) => number;
 }
 export interface PackIntroProduct {
   unitsPerBox?: number | null;
@@ -90,33 +100,36 @@ export function packIntroChanges(
   product: PackIntroProduct,
   n: number,
   reading: PackReading,
+  split?: PackIntroSplit,
 ): PackIntroChanges | null {
-  if (reading !== "box" || !isPackIntroduction(product.unitsPerBox, n)) return null;
+  if ((reading !== "box" && !split) || !isPackIntroduction(product.unitsPerBox, n)) return null;
   const overflow: PackIntroField[] = [];
   const out: PackIntroChanges = { product: {}, lots: [], overflow };
 
   const stock = num(product.currentStock);
   if (stock != null) {
-    out.product.currentStock = round3(stock * n);
+    out.product.currentStock = split?.stock ?? round3(stock * n);
     if (Math.abs(out.product.currentStock) > MAX_DECIMAL_10_3) overflow.push("currentStock");
   }
   for (const k of ["reorderPoint", "reorderQty"] as const) {
     const v = product[k];
-    if (v == null) continue;
+    if (v == null || reading !== "box") continue;
     out.product[k] = v * n;
     if (out.product[k]! > MAX_INT4) overflow.push(k);
   }
   for (const k of ["averageCost", "standardCost"] as const) {
     const v = num(product[k]);
-    if (v != null) out.product[k] = round4(v / n);
+    if (v != null && (split?.cost ?? "box") === "box") out.product[k] = round4(v / n);
   }
+  if (split?.average != null) out.product.averageCost = split.average;
   for (const lot of product.stockLots ?? []) {
     const remaining = num(lot.remainingQty) ?? 0;
-    if (remaining <= 0) continue;
+    const f = split ? split.lotFactor(lot) : n;
+    if (remaining <= 0 || f === 1) continue;
     const change = {
       id: lot.id,
-      ...scaleLotShape(lot.qty, lot.unitCost, n),
-      remainingQty: round3(remaining * n),
+      ...scaleLotShape(lot.qty, lot.unitCost, f),
+      remainingQty: round3(remaining * f),
     };
     if (Math.max(change.qty, change.remainingQty) > MAX_DECIMAL_10_3) overflow.push("lotQty");
     out.lots.push(change);
@@ -144,10 +157,11 @@ export function packCostPin(
 }
 
 /** 409: the save introduces a pack on a product that holds stock or cost and does not say what the stock number meant. */
-export function packReadingRequiredError(): ConflictException {
+export function packReadingRequiredError(ask?: PackAsk): ConflictException {
   return new ConflictException({
     code: API_ERROR_CODES.PACK_READING_REQUIRED,
     message: "This product holds stock or cost. Say whether its stock number is boxes or pieces.",
+    ...(ask ? { ask } : {}),
   });
 }
 

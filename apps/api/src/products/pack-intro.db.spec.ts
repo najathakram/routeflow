@@ -5,7 +5,8 @@
  * A product's first units per box: a person says what the stock number meant, and "boxes" turns the per-piece numbers
  * into pieces in the same write. Rows PI-1 to PI-14 of the test plan. Prices are never touched (L-332).
  */
-import { MovementType } from "@prisma/client";
+import { MovementType, Prisma } from "@prisma/client";
+import type { PackAsk } from "@routeflow/types";
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
@@ -15,6 +16,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { FeatureOverrideService } from "../billing/feature-override.service";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
+import { estimateCogs, fetchCostIndex } from "../common/invoiced-sales";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
@@ -84,6 +86,11 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         await prisma.stockLot.deleteMany({ where: { product: { tenantId } } });
         await prisma.stockMovement.deleteMany({ where: { tenantId } });
         await prisma.auditLog.deleteMany({ where: { tenantId } });
+        await prisma.orderItem.deleteMany({ where: { tenantId } });
+        await prisma.order.deleteMany({ where: { tenantId } });
+        await prisma.customer.deleteMany({ where: { tenantId } });
+        await prisma.user.deleteMany({ where: { tenantId } });
+        await prisma.vendorBill.deleteMany({ where: { tenantId } });
         await prisma.product.deleteMany({ where: { tenantId, parentProductId: { not: null } } });
         await prisma.product.deleteMany({ where: { tenantId } });
         await prisma.tenant.delete({ where: { id: tenantId } });
@@ -559,6 +566,272 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       ).toBe(API_ERROR_CODES.PACK_READING_REQUIRED);
       expect(await movements(p.id)).toHaveLength(0);
       expect((await row(p.id)).unitsPerBox).toBeNull();
+    });
+  });
+
+  /** W-2213: bills and sales entered in different units. A box holds 5 and sells for 55.00 unless a row says so. */
+  describe("W-2213: one answer per source", () => {
+    const admin = (tenantId: string) => ({ sub: randomUUID(), tenantId, role: "TENANT_ADMIN" });
+    const save = (
+      tenantId: string,
+      id: string,
+      dto: Record<string, unknown> = {},
+      viewer: object | undefined = admin(tenantId),
+    ) =>
+      tenantCtx.run(tenantId, () =>
+        products.update(
+          id,
+          { expectedUnitsPerBox: null, unitsPerBox: 5, ...dto } as any,
+          { packPrecondition: "client", actorId: null, costVia: "STAFF", viewer } as any,
+        ),
+      );
+    const askOf = (...args: Parameters<typeof save>): Promise<PackAsk> =>
+      save(...args).then(
+        () => Promise.reject(new Error("saved without asking")),
+        (e) => e.response.ask,
+      );
+    const answers = (received: string, sold: string, hand = sold) => ({
+      receivedReading: received,
+      packReading: sold,
+      handReading: hand,
+    });
+    const figures = async (id: string) => {
+      const p = await row(id);
+      return [Number(p.currentStock), Number(p.averageCost)];
+    };
+    const move = (tenantId: string, rows: object[]) =>
+      tenantCtx.run(tenantId, () =>
+        prisma.tenantTransaction((tx) => applyStockMovements(tx as any, tenantId, rows as any)),
+      );
+    type Bill = { qty: number; cost: number; packSize?: number };
+    /** Received bills, then one delivered order of `sold` at `price`. */
+    async function history(
+      label: string,
+      bills: Bill[],
+      sold: number,
+      price = 55,
+      data: Record<string, unknown> = {},
+    ) {
+      const tenantId = await tenantOf(label);
+      const p = await productIn(tenantId, { pricePerUnit: "55.00", ...data });
+      for (const [i, b] of bills.entries()) {
+        const billNumber = `BILL-${label}-${i}`;
+        // eslint-disable-next-line no-await-in-loop
+        await prisma.vendorBill.create({
+          data: {
+            tenantId,
+            billNumber,
+            totalOwed: b.qty * b.cost,
+            items: {
+              create: {
+                tenantId,
+                productId: p.id,
+                description: "Widget",
+                qty: b.qty,
+                unitCost: b.cost,
+                packSize: b.packSize,
+              },
+            },
+          },
+        });
+        const unitCost = new Prisma.Decimal(b.cost).div(b.packSize ?? 1);
+        // eslint-disable-next-line no-await-in-loop
+        await move(tenantId, [
+          {
+            productId: p.id,
+            type: MovementType.PURCHASE,
+            quantity: b.qty * (b.packSize ?? 1),
+            unitCost,
+            average: { receive: unitCost },
+            reference: billNumber,
+          },
+        ]);
+      }
+      if (sold > 0) await sell(tenantId, p.id, sold, price);
+      return { tenantId, id: p.id };
+    }
+    async function sell(tenantId: string, productId: string, qty: number, price: number) {
+      const slug = randomUUID().slice(0, 8);
+      const user = await prisma.user.create({
+        data: { tenantId, email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER" },
+      });
+      const customer = await prisma.customer.create({
+        data: { tenantId, userId: user.id, businessName: `Acme ${slug}`, contactName: "Acme" },
+      });
+      const order = await prisma.order.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderNumber: `ORD-${slug}`,
+          subtotal: 0,
+          tax: 0,
+          total: 0,
+          status: "DELIVERED",
+          lineItems: {
+            create: { tenantId, productId, name: "Widget", qty, unitPrice: price, subtotal: 0 },
+          },
+        } as any,
+      });
+      await move(tenantId, [
+        {
+          productId,
+          type: MovementType.SALE,
+          quantity: -qty,
+          average: "keep",
+          reference: `ORDER:${order.id}`,
+        },
+      ]);
+    }
+    const PIECES = { qty: 100, cost: 10 };
+    const BOXES = { qty: 20, cost: 50 };
+
+    it("PI-15: 100 pieces in at 10.00, 8 boxes out: the question holds both, filled in, and 60 at 10.0000", async () => {
+      const { tenantId, id } = await history("pi15", [PIECES], 8);
+      const ask = await askOf(tenantId, id);
+      expect(ask.boxPrice).toBe(55);
+      expect(ask.rows).toEqual([
+        { side: "received", qty: 100, each: 10, suggested: "piece" },
+        { side: "sold", qty: 8, each: 55, suggested: "box" },
+      ]);
+      expect(ask.outcomes).toHaveLength(4);
+      expect(ask.outcomes).toContainEqual({
+        received: "piece",
+        sold: "box",
+        hand: "box",
+        stock: 60,
+        average: 10,
+      });
+      expect(await figures(id)).toEqual([92, 10]);
+    });
+
+    it("PI-16: the answer piece / box saves 60 at 10.0000 and records each source", async () => {
+      const { tenantId, id } = await history("pi16", [PIECES], 8);
+      await save(tenantId, id, answers("piece", "box"));
+      expect(await figures(id)).toEqual([60, 10]);
+      const [audit] = await audits(id);
+      expect(audit.meta).toMatchObject({
+        reading: "box",
+        receivedReading: "piece",
+        handReading: "box",
+        boxRows: ["hand"],
+        ownOrders: [],
+        stockBefore: 92,
+        stockAfter: 60,
+      });
+    });
+
+    it("PI-17: 20 boxes in, 8 singles out, answer box / piece: 92 at 10.0000", async () => {
+      const { tenantId, id } = await history("pi17", [BOXES], 8, 12);
+      await save(tenantId, id, answers("box", "piece"));
+      expect(await figures(id)).toEqual([92, 10]);
+    });
+
+    it("PI-18: a bill that stated 20 boxes of 5 is never asked about nor multiplied: 60 at 10.0000", async () => {
+      const { tenantId, id } = await history("pi18", [{ ...BOXES, packSize: 5 }], 8);
+      const ask = await askOf(tenantId, id);
+      expect(ask.rows.map((r) => [r.side, r.suggested])).toEqual([["sold", "box"]]);
+      await save(tenantId, id, answers("box", "box"));
+      expect(await figures(id)).toEqual([60, 10]);
+    });
+
+    it("PI-19: bought again dearer: 160 at 11.2500, and the ledger's own fold agrees", async () => {
+      const { tenantId, id } = await history("pi19", [PIECES], 8);
+      await move(tenantId, [
+        {
+          productId: id,
+          type: MovementType.PURCHASE,
+          quantity: 100,
+          unitCost: 12,
+          average: { receive: new Prisma.Decimal(12) },
+        },
+      ]);
+      await save(tenantId, id, answers("piece", "box"));
+      expect(await figures(id)).toEqual([160, 11.25]);
+      const fold = foldLedger(await movements(id), { isStandard: false, averageCost: null });
+      expect([Number(fold.stock), Number(fold.avg)]).toEqual([160, 11.25]);
+    });
+
+    it("PI-20: every outcome shown is the outcome saved", async () => {
+      const shown = await history("pi20", [PIECES, BOXES], 8);
+      const ask = await askOf(shown.tenantId, shown.id);
+      expect(ask.rows.map((r) => r.suggested)).toEqual(["each", "box"]);
+      expect(ask.outcomes).toHaveLength(6);
+      for (const [i, o] of ask.outcomes.entries()) {
+        // eslint-disable-next-line no-await-in-loop
+        const { tenantId, id } = await history(`pi20-${i}`, [PIECES, BOXES], 8);
+        // eslint-disable-next-line no-await-in-loop
+        await save(tenantId, id, answers(o.received, o.sold, o.hand));
+        // eslint-disable-next-line no-await-in-loop
+        expect(await figures(id)).toEqual([o.stock, o.average]);
+      }
+      expect(ask.outcomes.map((o) => o.stock).sort((a, b) => a - b)).toEqual([
+        80, 112, 160, 192, 560, 592,
+      ]);
+    });
+
+    it("PI-20b: the cost row, for a cost typed by hand and a standard cost: shown is saved", async () => {
+      const typed = { currentStock: 40, averageCost: "37.5000", pricePerUnit: "55.00" };
+      const standard = { ...typed, costingMethod: "STANDARD", standardCost: "37.5000" };
+      for (const [label, data] of Object.entries({ typed, standard })) {
+        // eslint-disable-next-line no-await-in-loop
+        const first = await history(`pi20b${label}`, [], 0, 0, data);
+        // eslint-disable-next-line no-await-in-loop
+        const ask = await askOf(first.tenantId, first.id);
+        expect(ask.rows.map((r) => r.side)).toEqual(["hand", "cost"]);
+        for (const [i, o] of ask.outcomes.entries()) {
+          // eslint-disable-next-line no-await-in-loop
+          const { tenantId, id } = await history(`pi20b${label}${i}`, [], 0, 0, data);
+          // eslint-disable-next-line no-await-in-loop
+          await save(tenantId, id, { ...answers(o.received, o.sold, o.hand), costAnswer: o.cost });
+          // eslint-disable-next-line no-await-in-loop
+          const p = await row(id);
+          const cost = label === "standard" ? p.standardCost : p.averageCost;
+          expect([Number(p.currentStock), Number(cost)]).toEqual([o.stock, o.average]);
+        }
+      }
+    });
+
+    it("PI-21: without cost access the question has no cost figure, and its answer saves", async () => {
+      const { tenantId, id } = await history("pi21", [PIECES, BOXES], 8);
+      const operator = { sub: randomUUID(), tenantId, role: "OPERATOR" };
+      const ask = await askOf(tenantId, id, {}, operator);
+      expect(JSON.stringify(ask)).not.toMatch(/average|cost/);
+      expect(ask.rows[0]).not.toHaveProperty("each");
+      await save(tenantId, id, answers("each", "box"), operator);
+      expect((await figures(id))[0]).toBe(160);
+    });
+
+    it.each([
+      ["box", [460, 2]],
+      ["piece", [92, 10]],
+    ])("PI-22: only packReading %s sent keeps the one answer for everything", async (r, want) => {
+      const { tenantId, id } = await history(`pi22${r}`, [PIECES], 8);
+      await save(tenantId, id, { packReading: r });
+      expect(await figures(id)).toEqual(want);
+      expect((await audits(id))[0].meta).not.toHaveProperty("boxRows");
+    });
+
+    it("PI-22: a product answered before gets the single question, and today's result", async () => {
+      const { tenantId, id } = await history("pi22again", [PIECES], 8);
+      await save(tenantId, id, answers("piece", "box"));
+      await prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
+      const ask = await askOf(tenantId, id);
+      expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
+        ["all", 60, null],
+        ["cost", 1, null],
+      ]);
+      expect(new Set(ask.outcomes.map((o) => o.stock))).toEqual(new Set([60, 300]));
+      await save(tenantId, id, answers("box", "box"));
+      expect(await figures(id)).toEqual([300, 2]);
+    });
+
+    it("PI-27: pieces in, boxes out, 4 boxes sold the next day: profit cost 200", async () => {
+      const { tenantId, id } = await history("pi27", [PIECES], 8);
+      await save(tenantId, id, answers("piece", "box"));
+      const issueDate = new Date(Date.now() + 86_400_000);
+      const index = await fetchCostIndex(prisma as any, [id], issueDate);
+      const line = { productId: id, qty: 20, issueDate, isTobacco: false };
+      expect(estimateCogs([line], index, new Map())).toBe(200);
     });
   });
 });

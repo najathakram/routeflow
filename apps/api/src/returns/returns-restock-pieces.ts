@@ -143,6 +143,7 @@ export function standardRestockResolver(
         select: {
           id: true,
           productId: true,
+          orderId: true,
           status: true, // B1531: a product with no live line reads its pack from its cancelled lines
           createdAt: true,
           qty: true,

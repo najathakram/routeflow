@@ -51,6 +51,7 @@ import {
   convertedLotShape,
   inTodaysPieces,
   introsAfter,
+  introsFor,
   lotShapeWhere,
   packFactor,
   packVoidClosingRows,
@@ -2075,12 +2076,12 @@ export class VendorBillsService {
     // receipt's own factor when its lines are plain (the caller stamps it after this reversal); else refused before any write.
     const introsOf = new Map<string, BoxIntro[]>();
     for (const productId of new Set(plan.map((p) => p.item.productId as string))) {
-      const intros = await boxIntrosOf(tx, productId);
+      const intros = await boxIntrosOf(tx, productId, "received");
       introsOf.set(productId, intros);
       if (action !== "reverted to draft") continue;
       const rows = receiptsByProduct.get(productId)?.rows ?? [];
       const pack = revertPackOf(
-        rows.map((r) => packFactor(introsAfter(intros, r.createdAt as Date))),
+        rows.map((r) => packFactor(introsAfter(intros, r.createdAt as Date, r.id))),
         bill.items.filter((i) => i.productId === productId),
       );
       if (!pack) throw receivedBeforePackError("bill");
@@ -2141,8 +2142,9 @@ export class VendorBillsService {
       // SA-1093 Rule 2: a receipt older than a Boxes answer comes out in today's pieces. A line with no receipt row is
       // legacy, so older than every answer. All factors 1 writes what a void always wrote, and nothing more.
       const intros = introsOf.get(productId) as BoxIntro[];
-      const shortfallFactor = shortfall.gt(0) ? packFactor(intros) : 1;
-      const factorOf = (r: LiveBillReceipt) => packFactor(introsAfter(intros, r.createdAt as Date));
+      const shortfallFactor = shortfall.gt(0) ? packFactor(introsFor(intros, "hand")) : 1;
+      const factorOf = (r: LiveBillReceipt) =>
+        packFactor(introsAfter(intros, r.createdAt as Date, r.id));
       const afterPack = shortfallFactor > 1 || mine.some((r) => factorOf(r) > 1);
 
       // SA-808 §3 (A): each row dated at the receipt's own instant so every period nets, UNLESS that
@@ -2154,7 +2156,7 @@ export class VendorBillsService {
           ...original,
           productId,
           name,
-          intros: introsAfter(intros, original.createdAt as Date),
+          intros: introsAfter(intros, original.createdAt as Date, original.id),
         });
         const prior = earliestReversal.get(productId);
         if (!prior || when.effectiveAt < prior) earliestReversal.set(productId, when.effectiveAt);
