@@ -1,4 +1,5 @@
 import * as React from "react";
+import { onlineManager } from "@tanstack/react-query";
 import type { GoodsStillOut } from "@routeflow/types";
 import { buttonVariants } from "@routeflow/ui/web";
 import {
@@ -8,6 +9,7 @@ import {
   screen,
   waitFor,
 } from "@/test-utils/render";
+import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 import { apiClient } from "@/lib/api-client";
 import { useInvoice } from "@/lib/api/invoices";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
@@ -281,10 +283,13 @@ describe("the question opens on a fresh read", () => {
   const answer = (from: number) => ({
     data: { goodsStillOut: goodsOf({ stock: [stockOf(from)] }) },
   });
-  /** The page read 90; the next read waits for its answer. */
+  const appWide = jest.fn(); // the toast of the app's own error handler
+  beforeEach(() => appWide.mockReset());
+  afterEach(() => onlineManager.setOnline(true));
+  /** Over the app's own error handler. The page read 90; the next read waits for its answer. */
   const page = async () => {
     get.mockResolvedValueOnce(answer(90));
-    renderWithProviders(<Page />);
+    renderWithProviders(<Page />, { queryClient: queryClientWithGlobalErrorToast(appWide) });
     await screen.findByRole("button", { name: "Put goods back in stock" });
     let settle!: { arrive: (v: unknown) => void; fail: (e: Error) => void };
     get.mockReturnValueOnce(
@@ -314,21 +319,32 @@ describe("the question opens on a fresh read", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("W-11 a failed read: closed, said, the sign stays, and the next press works", async () => {
-    const read = await page();
-    fireEvent.click(button());
-    read.fail(new Error("Network Error"));
-    expect(await screen.findByText("Couldn't read the stock. Try again.")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(button()).toBeEnabled());
-    get.mockResolvedValueOnce(answer(100));
-    expect(await open()).toHaveTextContent("stock goes from 100 to 110.");
-  });
+  it.each([
+    ["a failed read", true],
+    ["offline", false],
+  ])(
+    "W-11 %s: closed, said once, the sign stays, and the next press works",
+    async (_name, online) => {
+      const read = await page();
+      onlineManager.setOnline(online);
+      fireEvent.click(button());
+      read.fail(new Error("Network Error"));
+      expect(await screen.findByText("Couldn't read the stock. Try again.")).toBeInTheDocument();
+      expect(appWide).not.toHaveBeenCalled(); // one message
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(button()).toBeEnabled());
+      get.mockResolvedValueOnce(answer(100));
+      expect(await open()).toHaveTextContent("stock goes from 100 to 110.");
+    },
+  );
 
-  it("W-12 goods that went back meanwhile: no question, and the sign goes", async () => {
+  it("W-12 goods that went back meanwhile: no question, said, and the sign goes", async () => {
     const read = await page();
     fireEvent.click(button());
     read.arrive({ data: { goodsStillOut: null } });
+    expect(
+      await screen.findByText("This sale changed, so your press did nothing. Check it again."),
+    ).toBeInTheDocument();
     await waitFor(noButton);
     expect(screen.queryByRole("dialog")).toBeNull();
   });

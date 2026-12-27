@@ -27,13 +27,12 @@ const goodsText = (lines: GoodsStillOut["lines"]) =>
 const statusOf = (err: unknown) =>
   (err as { response?: { status?: number } }).response?.status ?? 500; // no answer reads as unknown
 
+const SALE_CHANGED = "This sale changed, so your press did nothing. Check it again.";
 const failureCopy = (err: unknown) => {
   const status = statusOf(err);
   if (status >= 500)
     return "We don't know yet whether the goods went back. Press again: they go back only once.";
-  return status === 409
-    ? "This sale changed, so your press did nothing. Check it again."
-    : genericToastCopy(err);
+  return status === 409 ? SALE_CHANGED : genericToastCopy(err);
 };
 
 export function GoodsStillOutSign({
@@ -52,11 +51,14 @@ export function GoodsStillOutSign({
   const [asking, setAsking] = React.useState<GoodsStillOut | null>(null); // the fresh read the question opened on
   const goods = asking ?? onPage;
   const read = useMutation({
-    mutationKey: ["goods-read"], // the button asks for it: isPending turns it off too late for a fast second press
+    mutationKey: ["goods", invoiceId], // the button asks for it: isPending turns it off too late for a fast second press
     mutationFn: () => apiClient.get<Invoice>(`/invoices/${invoiceId}`), // a failed refetch would hide the page
+    meta: { localErrorToast: true },
+    networkMode: "always", // offline it fails and says so; the default waits without a word
     onSuccess: ({ data }) => {
       qc.setQueryData(["invoices", invoiceId], data);
-      setAsking(data.goodsStillOut ?? null); // none left: the sign goes too
+      setAsking(data.goodsStillOut ?? null);
+      if (!data.goodsStillOut) toast({ title: SALE_CHANGED, variant: "error" }); // the sign goes too
     },
     onError: () => toast({ title: "Couldn't read the stock. Try again.", variant: "error" }),
   });
@@ -124,7 +126,7 @@ export function GoodsStillOutSign({
             variant={added ? "secondary" : "primary"}
             loading={read.isPending || voidSale.isPending}
             disabled={read.isPending || voidSale.isPending || voidSale.isSuccess}
-            onClick={() => !qc.isMutating({ mutationKey: ["goods-read"] }) && read.mutate()}
+            onClick={() => !qc.isMutating({ mutationKey: ["goods", invoiceId] }) && read.mutate()}
           >
             Put goods back in stock
           </WriteButton>
