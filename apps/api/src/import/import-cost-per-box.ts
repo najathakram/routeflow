@@ -5,6 +5,7 @@ import type {
   ImportCostRowAnswers,
   ImportNote,
 } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { MAX_STANDARD_COST } from "./import-columns";
 import {
   boxCostDividedNote,
@@ -74,7 +75,12 @@ export function parseCostRows(raw: string | undefined): ImportCostRowAnswers | u
     rows !== null &&
     !Array.isArray(rows) &&
     Object.entries(rows).every(([k, v]) => /^\d+$/.test(k) && (v === "box" || v === "piece"));
-  if (!ok) throw new BadRequestException('costRows must be { "<row>": "box" or "piece" } as JSON');
+  if (!ok) {
+    throw new BadRequestException({
+      code: API_ERROR_CODES.IMPORT_COST_ROWS_INVALID,
+      message: 'costRows must be { "<row>": "box" or "piece" } as JSON',
+    });
+  }
   return rows as ImportCostRowAnswers;
 }
 

@@ -351,6 +351,8 @@ export const API_ERROR_CODES = {
   IMPORT_FAMILY_PRICING_ON: "IMPORT_FAMILY_PRICING_ON",
   /** 400 from POST /import/products when a file with a Family column has more rows than IMPORT_FAMILY_MAX_ROWS (2500); `max` and `rows` are in the body. Split the file. */
   IMPORT_FAMILY_TOO_MANY_ROWS: "IMPORT_FAMILY_TOO_MANY_ROWS",
+  /** 400 from POST /import/products and its preview: the `costRows` form field is not {"<row>": "box" | "piece"} JSON. Nothing was written. */
+  IMPORT_COST_ROWS_INVALID: "IMPORT_COST_ROWS_INVALID",
   /** `errorCode` of a failed background product import whose reason is not one the page names. */
   IMPORT_JOB_FAILED: "IMPORT_JOB_FAILED",
   FAMILY_NOT_FOUND: "FAMILY_NOT_FOUND",
