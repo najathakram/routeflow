@@ -32,7 +32,8 @@ export class ProductImportProcessor {
   @Process("apply")
   async handle(job: Job<ProductImportJobData>): Promise<unknown> {
     return runAtPlace("product-import.apply", async () => {
-      const { tenantId, userId, impersonatedBy, fileName, costIsPer, fileBase64 } = job.data;
+      const { tenantId, userId, impersonatedBy, fileName, costIsPer, costRows, fileBase64 } =
+        job.data;
       const tenant = await this.prisma.tenant.findUnique({
         where: { id: tenantId },
         select: { status: true },
@@ -51,6 +52,7 @@ export class ProductImportProcessor {
           this.importService.importProducts(Buffer.from(fileBase64, "base64"), userId, {
             fileName,
             costIsPer,
+            costRows,
             impersonatedBy: impersonatedBy ?? null,
             onProgress: (done, total, counts) => {
               const percent = total > 0 ? Math.round((done * 100) / total) : 100;

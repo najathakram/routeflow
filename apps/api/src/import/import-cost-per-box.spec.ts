@@ -5,7 +5,9 @@
  * live tenant. T1-T10 and T13 live here; T11/T12 are in import-pack-cost-warnings.spec.ts, T14 in
  * import-column-aliases.spec.ts, T15 in import-columns.spec.ts and T16 in the commercial-columns DB spec.
  */
+import { BadRequestException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { parseCostRows } from "./import-cost-per-box";
 import { ImportService } from "./import.service";
 import { ProductFamilyImportService } from "./product-family-import.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -20,6 +22,27 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 
 const NO_PACK =
   "Cost per box needs Units Per Box. Add it to this row or to the product, or put the cost of one piece in Cost.";
+
+describe("parseCostRows (W-3297)", () => {
+  it("reads the choices per row; nothing sent is nothing", () => {
+    expect(parseCostRows('{"2":"box","3":"piece"}')).toEqual({ 2: "box", 3: "piece" });
+    expect(parseCostRows(undefined)).toBeUndefined();
+    expect(parseCostRows("")).toBeUndefined();
+  });
+
+  it.each([
+    "{",
+    "null",
+    "3",
+    "[]",
+    '["box"]',
+    '{"2":"case"}',
+    '{"x":"box"}',
+    '{"__proto__":"box"}',
+  ])("refuses %s", (raw) => {
+    expect(() => parseCostRows(raw)).toThrow(BadRequestException);
+  });
+});
 
 describe("products import: Cost per box column (W-2407)", () => {
   let service: ImportService;
@@ -327,10 +350,11 @@ describe("products import: Cost per box column (W-2407)", () => {
       ...over,
     });
     type Answer = "box" | "box-doubtful" | "piece";
-    const preview = (csv: string, costIsPer?: Answer): Promise<any> =>
-      service.importProducts(Buffer.from(csv), "user-1", { dryRun: true, costIsPer });
-    const apply = (csv: string, costIsPer?: Answer): Promise<any> =>
-      service.importProducts(Buffer.from(csv), "user-1", { costIsPer });
+    type Rows = Record<number, "box" | "piece">;
+    const preview = (csv: string, costIsPer?: Answer, costRows?: Rows): Promise<any> =>
+      service.importProducts(Buffer.from(csv), "user-1", { dryRun: true, costIsPer, costRows });
+    const apply = (csv: string, costIsPer?: Answer, costRows?: Rows): Promise<any> =>
+      service.importProducts(Buffer.from(csv), "user-1", { costIsPer, costRows });
     const costOf = (row: any) => row.changes?.standardCost?.to;
 
     const HEAD = "Name,Rate,Units Per Box,Cost\n";
@@ -353,12 +377,101 @@ describe("products import: Cost per box column (W-2407)", () => {
         doubtful: 1,
         boxed: 1,
         example: { cost: 47, pack: 12, price: 48 },
+        rows: [{ row: 1, name: "acme-cola", per: "piece", piece: 47, box: 564, doubtful: true }],
       });
       expect((await preview(MIXED, "box-doubtful")).costQuestion).toEqual({
         answer: "box-doubtful",
         doubtful: 1,
         boxed: 2,
         example: { cost: 47, pack: 12, price: 48 },
+        rows: [
+          { row: 1, name: "acme-a", per: "box", piece: 3.9167, box: 47, doubtful: true },
+          { row: 2, name: "acme-b", per: "piece", piece: 3.92, box: 47.04, doubtful: false },
+        ],
+      });
+    });
+
+    describe("each product has its own choice", () => {
+      // both look wrong, and only the first one is: acme-cheap really costs 3.50 a piece and sells below cost
+      const TWO = `${HEAD}acme-grape,48,12,47\nacme-cheap,40,12,3.50\n`;
+      const saved = () => productsService.create.mock.calls.map(([d]) => d.standardCost);
+      const said = (out: any) => JSON.stringify([out.warnings, out.rows]);
+      const OLD = /above the price|Cost per box column|import again/;
+
+      it("for a box, but the second is for a piece: 3.9167 and 3.50, in the preview and in the import", async () => {
+        stubProductCatalog(prisma, []);
+        const out = await preview(TWO, "box", { 2: "piece" });
+        expect(out.rows.map(costOf)).toEqual([3.9167, 3.5]);
+        expect(out.costQuestion).toMatchObject({
+          answer: "box",
+          rows: [
+            { row: 1, name: "acme-grape", per: "box", piece: 3.9167, box: 47 },
+            { row: 2, name: "acme-cheap", per: "piece", piece: 3.5, box: 42, chosen: true },
+          ],
+        });
+        expect(out.costQuestion.rows[0]).not.toHaveProperty("chosen");
+        await apply(TWO, "box", { 2: "piece" });
+        expect(saved()).toEqual([3.9167, 3.5]);
+      });
+
+      it("one product chosen and no answer for the rest: only that one changes", async () => {
+        stubProductCatalog(prisma, []);
+        await apply(TWO, undefined, { 1: "box" });
+        expect(saved()).toEqual([3.9167, 3.5]);
+        expect((await preview(TWO, undefined, { 1: "box" })).costQuestion).not.toHaveProperty(
+          "answer",
+        );
+      });
+
+      it("a choice for a row that has no question changes nothing", async () => {
+        stubProductCatalog(prisma, []);
+        await apply(`${HEAD}acme-a,48,,5\n`, undefined, { 1: "box", 99: "box" });
+        expect(saved()).toEqual([5]);
+      });
+
+      it("the ones that look wrong come first, then the file's order", async () => {
+        stubProductCatalog(prisma, []);
+        const csv = `${HEAD}acme-b,48,12,3.92\nacme-c,48,12,3.5\nacme-a,48,12,47\n`;
+        const names = (await preview(csv)).costQuestion.rows.map((r: any) => r.name);
+        expect(names).toEqual(["acme-a", "acme-b", "acme-c"]);
+      });
+
+      it.each<[string, Answer | undefined, Rows | undefined]>([
+        ["not answered", undefined, undefined],
+        ["for a box", "box", undefined],
+        ["for one piece", "piece", undefined],
+        ["one row on its own", undefined, { 1: "piece" }],
+      ])("the list replaces the old warning in the preview: %s", async (_w, answer, rows) => {
+        stubProductCatalog(prisma, []);
+        expect(said(await preview(TWO, answer, rows))).not.toMatch(OLD);
+        stubProductCatalog(prisma, stored());
+        const csv = "Name,Cost\nacme-cola,47\n";
+        expect(said(await preview(csv, answer, rows))).not.toMatch(OLD);
+      });
+
+      it("an import with no answer warns as before, and an answered one doesn't", async () => {
+        stubProductCatalog(prisma, []);
+        expect(said(await apply(TWO))).toContain(
+          "2 products have a cost above the price per piece.",
+        );
+        expect(said(await apply(TWO, undefined, { 1: "piece" }))).toContain(
+          "1 product has a cost above the price per piece.",
+        );
+        expect(said(await apply(TWO, "piece"))).not.toMatch(OLD);
+      });
+
+      it("a box cost above the price of the box is still named after the answer", async () => {
+        stubProductCatalog(prisma, []);
+        const out = await preview(`${HEAD}acme-a,48,12,50\n`, "box");
+        expect(out.warnings).toEqual([
+          "Row 1 (acme-a): Cost per box 50 is above the Rate 48.00. Check both figures in the file, then import again.",
+        ]);
+      });
+
+      it("a pack that meets a too high stored average still warns: that figure is not in the list", async () => {
+        stubProductCatalog(prisma, stored({ unitsPerBox: null, standardCost: 3, averageCost: 47 }));
+        const out = await preview("Name,Units Per Box,Cost\nacme-cola,12,3\n");
+        expect(said(out)).toContain("Cost is above the price of one piece");
       });
     });
 

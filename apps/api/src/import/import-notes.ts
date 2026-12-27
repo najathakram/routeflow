@@ -76,7 +76,7 @@ export const boxCostAboveRateNote = (cell: string, rate: unknown): ImportNote =>
 });
 
 export const PACK_COST_ABOVE_PIECE_NOTE: ImportNote = {
-  text: "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box.",
+  text: "Cost is above the price of one piece (the price of a box divided by the pieces in it), so it may be the cost of a whole box.",
   next: "If so, put it in the Cost per box column, or correct it in the product editor.",
 };
 

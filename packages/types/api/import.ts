@@ -344,6 +344,24 @@ export interface ImportNote {
  */
 export type ImportCostIsPer = "box" | "box-doubtful" | "piece";
 
+/** W-3297: the products a person answered one by one: row number in the file -> what its Cost is for. */
+export type ImportCostRowAnswers = Record<number, "box" | "piece">;
+
+/** W-3297: one boxed product of the question and the cost this result saves for it, worked out by the server. */
+export interface ImportCostRow {
+  row: number;
+  name: string;
+  /** How its Cost was read. */
+  per: "box" | "piece";
+  /** The saved cost of one piece, and the same cost for a box. */
+  piece: number;
+  box: number;
+  /** Its Cost looks like a box cost. */
+  doubtful: boolean;
+  /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
+  chosen?: boolean;
+}
+
 /** W-3297: set when a Cost in the file looks like the cost of a whole box. One per file; the import never waits for it. */
 export interface ImportCostQuestion {
   /** The answer this result was made with. */
@@ -354,4 +372,6 @@ export interface ImportCostQuestion {
   boxed: number;
   /** The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. */
   example: { cost: number; pack: number; price: number };
+  /** Every boxed row with a Cost: the ones that look wrong first, then in the file's order. */
+  rows: ImportCostRow[];
 }

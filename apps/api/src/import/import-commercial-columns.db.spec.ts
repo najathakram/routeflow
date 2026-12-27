@@ -343,7 +343,7 @@ describeDb(
         Number((await prisma.product.findUniqueOrThrow({ where: { id } })).standardCost);
       try {
         const seen = await run({ dryRun: true });
-        expect(seen.costQuestion).toEqual({
+        expect(seen.costQuestion).toMatchObject({
           doubtful: 1,
           boxed: 1,
           example: { cost: 36.25, pack: 5, price: 40 },

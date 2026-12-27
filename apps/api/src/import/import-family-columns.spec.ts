@@ -1248,8 +1248,9 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
     });
 
     it("W-3297: a queued apply carries the answer to the cost question", async () => {
-      await apply(regroupFile(IMPORT_FAMILY_SYNC_MAX_ROWS + 1), { costIsPer: "box" });
-      expect(jobs.enqueue.mock.calls[0][0]).toMatchObject({ costIsPer: "box" });
+      const answer = { costIsPer: "box", costRows: { 3: "piece" } };
+      await apply(regroupFile(IMPORT_FAMILY_SYNC_MAX_ROWS + 1), answer);
+      expect(jobs.enqueue.mock.calls[0][0]).toMatchObject(answer);
     });
 
     it("the preview of the same file stays synchronous", async () => {
