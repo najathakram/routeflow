@@ -277,9 +277,17 @@ export function useBillDraft(
     const code = API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT;
     throw { response: { status: 409, data: { code, savedBillId: was.id } } };
   };
+  /** "Create anyway" saved a bill, or its bill is gone: the next one is new. */
+  const anywaySpent = () => {
+    anyway.current = "";
+    draft.flush();
+  };
   const keys = {
-    bill: { ...holder(() => draft.submitKey.current()), answer },
-    anyway: holder(() => (anyway.current ||= newCreateKeys().keyFor("anyway"))),
+    bill: { ...holder(() => draft.submitKey.current()), answer, renew },
+    anyway: {
+      ...holder(() => (anyway.current ||= newCreateKeys().keyFor("anyway"))),
+      renew: anywaySpent,
+    },
   };
   const gone =
     !!restored?.po &&
@@ -298,11 +306,7 @@ export function useBillDraft(
     /** A kept purchase order that can still be picked, and the number of one that can't. */
     order: !closed && restored?.po?.supplierId === form.supplierId ? restored.po : null,
     lostOrder: gone || closed ? restored!.po!.poNumber : undefined,
-    /** "Create anyway" saved a bill, or its bill is gone: the next one is new. */
-    anywaySpent: () => {
-      anyway.current = "";
-      draft.flush();
-    },
+    anywaySpent,
     renew,
     /** The bill is saved, whether or not its window is still open. */
     clear: (bill?: { id?: string }) => {

@@ -82,8 +82,8 @@ export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 export async function postWithKey<T>(
   url: string,
   body: unknown,
-  /** `answer`: what the holder already knows about this body; then nothing is sent. */
-  keys: CreateKeys & { answer?: (body: string) => Promise<unknown> },
+  /** A holder of its own: `answer` what it knows about this body (nothing is sent), `renew` a key whose row is gone. */
+  keys: CreateKeys & { answer?: (body: string) => Promise<unknown>; renew?: () => void },
   again = false,
 ): Promise<T> {
   const sending = JSON.stringify(body);
@@ -103,7 +103,10 @@ export async function postWithKey<T>(
     keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
     // The saved row is gone: send once more under a new key. Only the call whose key was still held does,
     // or a second late 410 would book it twice.
-    if (gone && !again && mine) return postWithKey<T>(url, body, keys, true);
+    if (gone && !again && mine) {
+      keys.renew?.();
+      return postWithKey<T>(url, body, keys, true);
+    }
     throw error;
   }
 }
