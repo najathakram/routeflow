@@ -7,6 +7,7 @@ export type LineChange = { key: string; title: string; detail: string };
 type Line = Pick<InvoiceItem, "description" | "qty" | "unitPrice" | "boxes" | "pieces"> & {
   discount?: number;
   taxRate?: number;
+  unitLabel?: string | null;
   id?: string;
   key?: string;
   productId?: string | null;
@@ -23,7 +24,8 @@ export function lineWords(l: Line, amount: unknown) {
   // What the save compares to keep a row. No unitsPerBox: a pack size alone re-prices nothing.
   const money = [l.qty, l.boxes, l.pieces, l.unitPrice, l.discount ?? 0, l.taxRate ?? 0]
     .map((v) => (v == null ? "" : Number(v)))
-    .join();
+    .join()
+    .concat(l.unitLabel?.trim() ?? ""); // W-3151: another unit is a change at any figures
   const as = JSON.stringify([l.productId ?? null, words, money]);
   return { id: l.id, key: l.key ?? l.id!, words, money, as };
 }

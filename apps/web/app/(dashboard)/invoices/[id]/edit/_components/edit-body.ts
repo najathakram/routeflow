@@ -61,6 +61,8 @@ export interface LineItemState extends NewLineUnitFields {
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;
+  /** The row's own pack, also when it is stored without a split: `qty` then counts boxes (B683). Never sent. */
+  storedPack?: number;
   /** Per-line note (buyer-visible) — MUST round-trip: the update endpoint
    *  delete-and-recreates items, so dropping this wipes order-carried notes. */
   notes?: string;
@@ -221,7 +223,12 @@ export function editBody({
         productId: it.productId,
         description: it.description,
         qty: Number(it.qty),
-        ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
+        ...(it.unitLabel
+          ? { unitLabel: it.unitLabel }
+          : // W-3151: a unit line now on the plain pack says so with a blank unit
+            orderLines && current?.items?.some((x) => x.id === it.id && x.unitLabel?.trim())
+            ? { unitLabel: "" }
+            : {}),
         unitPrice: Number(it.unitPrice),
         // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
         taxRate: isNsfLine(it)

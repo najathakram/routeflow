@@ -112,16 +112,26 @@ describe.each([
     expect(mockPost.mock.calls[2][1]).toEqual(mockPost.mock.calls[1][1]);
   });
 
-  it("after 'deleted since', one press sends the same values under a new key", async () => {
+  it("deleted since: one press saves it", async () => {
+    mockPost
+      .mockRejectedValueOnce(fail(410, { code: "EXPENSE_REPLAY_TARGET_REMOVED" }))
+      .mockResolvedValue({ data: { id: "e1" } });
+    renderWithProviders(<NewExpensePage />);
+    await fillForm();
+    submit();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/vendor-bills"));
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+  });
+
+  it("two 410s in a row: told, no loop", async () => {
     mockPost.mockRejectedValue(fail(410, { code: "EXPENSE_REPLAY_TARGET_REMOVED" }));
     renderWithProviders(<NewExpensePage />);
     await fillForm();
     submit();
     expect(await screen.findByRole("alert")).toHaveTextContent(/Save again/);
-    await waitFor(() => expect(document.querySelector('button[type="submit"]')).toBeEnabled());
-    submit();
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
-    expect(keys()[1]).not.toBe(keys()[0]);
-    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockPost).toHaveBeenCalledTimes(2);
   });
 });

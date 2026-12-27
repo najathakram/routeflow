@@ -30,7 +30,7 @@ export function UnitLineQty({
           {plural(item.unitLabel ?? "", item.qty)}
         </span>
       </div>
-      {!item.id && (item.unitFactor ?? 0) > 1 && (
+      {!item.storedLine && (item.unitFactor ?? 0) > 1 && (
         <span className="block text-right text-xs text-navy/70">
           {item.qty * item.unitFactor!} {unitWords().baseShortFor(item.qty * item.unitFactor!)}
         </span>

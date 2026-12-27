@@ -14,6 +14,8 @@ function serviceReturning(inv: object) {
       getTenantId: () => null, // row 308: the zone lookup short-circuits with no tenant
       forTenant: () => ({
         invoice: { findUnique: jest.fn().mockResolvedValue(inv) },
+        creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+        returnItem: { findMany: jest.fn().mockResolvedValue([]) },
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet

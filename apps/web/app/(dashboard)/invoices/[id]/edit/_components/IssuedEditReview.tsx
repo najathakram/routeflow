@@ -221,6 +221,7 @@ export function IssuedEditReview({
     paid: serverPreview.paid,
     walkIn: creditMemo?.customer.isWalkIn,
     creditedBefore: serverPreview.creditedBefore,
+    cuts,
   };
   const saleRefusal = chosen?.wouldRefuse
     ? reviewRefusal(chosen.wouldRefuse, { ...chosen, ...about })
