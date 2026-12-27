@@ -62,7 +62,7 @@ const line = (name: string, unitPrice = 13, over: Record<string, unknown> = {}) 
 });
 const cases = (name: string, factor: number) =>
   line(name, 13, { unitLabel: "Case", qty: factor * 2, boxes: 2, unitsPerBox: factor });
-/** Stored as a plain count of boxes, its size only on the product (or, once that changed, in `ownPack`). */
+/** Stored as a plain count of boxes, its size only on the product. */
 const counted = (name: string, pack: number, over: Record<string, unknown> = {}) =>
   line(name, 13, {
     qty: 2,
@@ -247,33 +247,6 @@ describe("a price never crosses to another size", () => {
     expect(screen.getByText(/The boxes of 20 stay as they are\./)).toBeInTheDocument();
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00", "13.00"]);
-  });
-
-  it("sold in boxes of 10 before the product went to 20: it goes with the boxes of 10", async () => {
-    const user = await open([
-      counted("Lime", 20, { ownPack: 10 }),
-      counted("Mango", 10),
-      counted("Peach", 20),
-    ]);
-    await type(user, row("Lime"), "12");
-    await tap(user, "Make it $12.00 too");
-    expect(values()).toEqual(["12.00", "12.00", "13.00"]);
-  });
-
-  it("loose pieces typed on it are priced by today's box of 20: it leaves the boxes of 10", async () => {
-    const user = await open([
-      counted("Lime", 20, { ownPack: 10 }),
-      counted("Mango", 10),
-      counted("Peach", 20),
-    ]);
-    await user.click(within(row("Lime")).getByRole("button", { name: /add extra pieces/ }));
-    const boxes = within(row("Lime")).getAllByRole("spinbutton");
-    fireEvent.change(boxes[1], { target: { value: "5" } });
-    await type(user, row("Mango"), "12");
-    expect(offer()).not.toBeInTheDocument();
-    await type(user, row("Peach"), "24");
-    await tap(user, "Make it $24.00 too");
-    expect(values()).toEqual(["24.00", "12.00", "24.00"]);
   });
 
   it("a box sold by the Piece still holds the box price, so it goes with the boxes", async () => {

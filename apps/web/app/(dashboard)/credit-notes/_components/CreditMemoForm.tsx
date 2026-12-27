@@ -34,7 +34,6 @@ import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
 import {
-  AlreadyCredited,
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
@@ -526,7 +525,6 @@ export function CreditMemoForm({
           ) : (
             <p>Credit memo saved.</p>
           )}
-          <AlreadyCredited amount={done.record.alreadyCredited} />
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">
             {done.record.creditNoteId && (
@@ -658,7 +656,7 @@ export function CreditMemoForm({
                       >
                         {lineName(il.invoiceItemId, il.invoiceNumber)}
                         {" · "}
-                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Credited before"}
+                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Already credited"}
                       </li>
                     ))}
                   </ul>
@@ -775,7 +773,7 @@ export function CreditMemoForm({
                         )}
                         {askAgain(l.productId) && (
                           <>
-                            <p className="font-medium">Credited before</p>
+                            <p className="font-medium">Already credited</p>
                             <Input
                               label={`Why credit ${l.productName} again (required)`}
                               value={again[l.productId] ?? ""}

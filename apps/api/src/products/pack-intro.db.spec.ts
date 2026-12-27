@@ -254,7 +254,6 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       stockAfter: 500,
       costBefore: 2,
       costAfter: 0.2,
-      linesUntil: new Date(0).toISOString(), // W-3008: no line of it yet
     });
   });
 
@@ -279,7 +278,6 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       stockAfter: 50,
       costBefore: 2,
       costAfter: 2,
-      linesUntil: new Date(0).toISOString(),
     });
   });
 

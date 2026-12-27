@@ -22,7 +22,6 @@ import { configReaderOf } from "./invoice-line-grouping";
 import { productFamily, roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
-import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { isSaleEdit } from "./invoice-led";
 import { issueSaleOffered } from "../orders/invoice-issue-offer";
 import { returnedPiecesByProduct } from "../returns/returns-pieces.util";
@@ -556,7 +555,6 @@ export async function creditByLineOf(
     : [];
   const lines: Array<{
     id: string;
-    orderItemId: string | null;
     qty: unknown;
     boxes: number | null;
     pieces: number | null;
@@ -567,7 +565,6 @@ export async function creditByLineOf(
         where: { id: { in: lineIds } },
         select: {
           id: true,
-          orderItemId: true,
           qty: true,
           boxes: true,
           pieces: true,
@@ -576,7 +573,6 @@ export async function creditByLineOf(
         },
       })
     : [];
-  await billedAtSoldSize(db, lines); // W-3008: the return counted its pieces at that size
   const perQty = new Map(lines.map((l) => [l.id, piecesPerQtyOf(l)]));
   const onInvoice = new Set(lineIds);
   const creditByLine: Record<string, { qty: number; amount: number; items: number }> = {};

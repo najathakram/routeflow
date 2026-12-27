@@ -214,8 +214,6 @@ export interface InlineReturnQuoteChunk {
 }
 
 export interface InlineReturnQuoteBreakdown {
-  /** W-3008: credited before on these goods, so not in `total`. Absent: nothing was. */
-  alreadyCredited?: number;
   chunks: InlineReturnQuoteChunk[];
   subtotal: number;
   taxAmount: number;
@@ -343,7 +341,6 @@ export interface InlineReturnRecord {
   /** A Prisma Decimal: JSON carries it as a STRING ("22.5000"); consumers parse it (refundAmountOf). */
   refundAmount?: number | string | null;
   refundedAt?: string | null;
-  alreadyCredited?: number;
   kind: "INLINE";
   returnKey?: string | null;
   /** "DRIVER_CAP" while a driver-captured return awaits approval above the driver cap, or "ALREADY_RETURNED" (B961, wins over

@@ -72,7 +72,6 @@ import {
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
 import { bookedPieces } from "./order-stock";
-import { atOwnPack, ownPacksOf } from "../products/pack-history";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
@@ -916,12 +915,9 @@ async function applyLineCorrections(
       : undefined;
     // SA-1533 (w): the booking rule has ONE home (`bookedTerms`, through `bookedPieces`), with the same map the stock settle
     // reads, so the audit row's delta can never drift from what the counter moved.
-    const before = [{ ...h, qty: h.qty }];
-    const after = struck ? [] : [{ ...a, qty: a.qty }];
-    const own = await ownPacksOf(tx, [...before, ...after]);
     const booked = bookedPieces(
-      atOwnPack(before, own),
-      atOwnPack(after, own),
+      [{ ...h, qty: h.qty }],
+      struck ? [] : [{ ...a, qty: a.qty }],
       pack,
       "stable",
       corrected,

@@ -130,8 +130,6 @@ export interface EditItemState {
   originalPackUnitsPerBox?: number | null;
   /** SA-1044 A-2: the stored line's raw `unitsPerBox` (the held level's factor; null = unknown), never the pack fallback. */
   heldUnitsPerBox?: number | null;
-  /** W-3008: the size a plain line was sold in, when its product's pack changed since. */
-  ownPack?: number;
   /** W-2801: a unit line's quantity as stored: its loose pieces count while the unit and the count stay (`storedUnitSplit`). */
   storedLine?: HeldSplitLine;
   /** The line's own price, restored alongside the denomination when a
@@ -378,9 +376,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   const count = isUnitLine ? (unitCount ?? 0) : Math.round(Number(li.qty));
   // SA-1097 A-2: a stored split line with no snapshot reads the pack it was SOLD in (the server's answer), never today's.
   const own = lineOwnPack(li);
-  // W-3008: loose pieces typed onto a plain line are split and priced at today's pack by the server, so the editor counts
-  // them there too. A line sold singly (`ownPack` 1) has no box entry: "5 cases" can't be typed onto 4 singles.
-  const ownLinePack = lineDisplayPack((li.ownPack ?? 0) > 1 ? { ...li, ownPack: undefined } : li);
+  const ownLinePack = lineDisplayPack(li);
   const noPack = own.kind === "none"; // sold with no pack: a plain line, no split sent
   return {
     ...(isLineCorrectable(li)
@@ -423,7 +419,6 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
     originalBoxSplit: isUnitLine || noPack ? false : li.boxes != null || li.pieces != null,
     originalUnitLabel: li.unitLabel ?? undefined,
     heldUnitsPerBox: li.unitsPerBox ?? null,
-    ownPack: li.ownPack,
     storedLine: isUnitLine
       ? {
           qty: li.qty,
@@ -990,10 +985,7 @@ export function EditableLineItems({
     // until the customer's prices are confirmed (a failed or pending read would price at tier 1, LIST).
     if (!pricingReady) return;
     fam.picked(p);
-    // W-3008: a line sold in another size than today's (`ownPack`) counts that size, so goods added now open their own line.
-    const otherSize = (it: EditItemState) =>
-      it.ownPack != null && it.productId === it.originalProductId;
-    const existing = items.find((it) => it.productId === p.id && !it.cancelled && !otherSize(it));
+    const existing = items.find((it) => it.productId === p.id && !it.cancelled);
     const unitScan = scan.isUnitScanOnBoxed(p, level ?? "BOX");
     if (existing) {
       onChange(

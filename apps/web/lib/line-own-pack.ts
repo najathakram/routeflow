@@ -1,4 +1,4 @@
-import { boxesIfUnclear, resolveStoredLinePack, type CountableLine } from "@routeflow/pricing";
+import { resolveStoredLinePack } from "@routeflow/pricing";
 
 /** The order-line fields the answer reads (a structural slice of `OrderItem`, Decimals arrive as numbers or strings). */
 export interface OwnPackLine {
@@ -7,8 +7,6 @@ export interface OwnPackLine {
   boxes?: number | string | null;
   pieces?: number | string | null;
   unitsPerBox?: number | string | null;
-  /** W-3008: the size a plain line was sold in, sent only when its product's pack changed since. */
-  ownPack?: number;
   unitLabel?: string | null;
   unitPrice: number | string;
   subtotal?: number | string | null;
@@ -51,19 +49,12 @@ export function lineOwnPack(li: OwnPackLine): LineOwnPack {
 
 /**
  * The pack a screen shows or splits a line at: the line's own (snapshot, then the stored-line answer), never
- * today's product pack for a stored split line, nor for a plain line sold before the pack changed (`ownPack`, W-3008).
- * null = no pack (or none readable).
+ * today's product pack for a stored split line. null = no pack (or none readable).
  */
 export function lineDisplayPack(li: OwnPackLine): number | null {
   const own = lineOwnPack(li);
   if (own.kind === "pack") return own.pack;
   if (own.kind === "none" || own.kind === "unreadable") return null;
-  const pack = li.unitsPerBox ?? li.ownPack ?? li.product?.unitsPerBox ?? null;
+  const pack = li.unitsPerBox ?? li.product?.unitsPerBox ?? null;
   return pack == null ? null : Number(pack);
 }
-
-/** W-3008: a line for the order's Total quantity, in the size its own row shows (a bare boxed line is boxes, W-2776). */
-export const countAsSold = <L extends OwnPackLine & CountableLine>(li: L): CountableLine =>
-  boxesIfUnclear(
-    li.ownPack == null ? li : { ...li, product: { ...li.product, unitsPerBox: li.ownPack } },
-  );

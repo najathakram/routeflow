@@ -91,8 +91,7 @@ export function useOrderFamilyPrice({
         description: it.productName,
         price: it.unitPrice,
         stored: it.unitLabel ? { unitLabel: it.unitLabel, unitsPerBox: it.unitsPerBox } : undefined,
-        // its old size counts while it is a plain count: with a box and piece split it is priced by today's box
-        pack: (stored && !it.boxSplit ? it.ownPack : undefined) ?? it.unitsPerBox ?? undefined,
+        pack: it.unitsPerBox ?? undefined,
         saved: !it.isNew && stored && it.unitLabel === it.originalUnitLabel,
         moved: !!it.priceEdited,
         stays: staysOf(it),
