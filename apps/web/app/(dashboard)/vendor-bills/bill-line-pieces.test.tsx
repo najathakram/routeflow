@@ -435,3 +435,47 @@ describe("qa- New supplier bill: every case size after the tap, by what is sent"
     expect(words()).toHaveLength(1);
   });
 });
+
+describe("qa- New supplier bill: read again after the swap work", () => {
+  it.each([
+    ["the way back", "30"],
+    ["30 typed", "30"],
+    ["12 typed", "12"],
+  ])("a scanned average that is really a case cost is never multiplied: %s", async (how, size) => {
+    const d = await open();
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === "/products" ? { data: PRODUCTS } : { ...ODD, scanMatch: { levels: ["UNIT"] } },
+      }),
+    );
+    const input = within(d).getByPlaceholderText(/Scan barcode/);
+    fireEvent.change(input, { target: { value: "UNIT" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(row(d)[1]).toBe("40.0000"));
+    pack(d, "30");
+    await tap(d, "1 piece");
+    expect(row(d)).toEqual(["1", "40.0000", "Total: $40.00"]);
+    if (how === "the way back") await tap(d, "1 case");
+    else pack(d, size);
+    expect(row(d)).toEqual([size, "40.0000", "Total: $40.00"]);
+    expect(sent(d)[0]).toMatchObject({ qty: 1, unitCost: 40, packSize: Number(size) });
+  });
+
+  it("the Qty label of a product sold by the box says piece after the tap, and Box again after the way back", async () => {
+    const unit = COLA.unit;
+    COLA.unit = "box";
+    try {
+      const d = await fifteen();
+      const label = () => within(d).getByText(/^Qty/).textContent;
+      expect(label()).toBe("Qty (Box)");
+      await tap(d, "15 pieces");
+      expect(label()).toBe("Qty (piece)");
+      expect(sent(d)[0]).toMatchObject({ qty: 15, packSize: 1 });
+      await tap(d, "15 cases");
+      expect(label()).toBe("Qty (Box)");
+    } finally {
+      COLA.unit = unit;
+    }
+  });
+});

@@ -71,7 +71,8 @@ export function toPieces(
   product: Parameters<typeof caseCostPrefill>[0],
 ) {
   const unitCost = row.unitCost ?? "";
-  const keep = row.costTyped || row.orderCost || unitCost === "";
+  // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
+  const keep = row.costTyped || row.orderCost || unitCost === "" || suspectBlank(product);
   return {
     packSize: 1,
     packTapped: true,
@@ -109,15 +110,20 @@ export function swapPrefill(
   // The tap's own conversion of a filled cost is not a typed cost.
   const converted = !row.costTyped && !!row.casesWas?.piece;
   const costTyped = row.unitCost !== was.unitCost && !converted;
-  const next = { ...fill, costTyped, ...(costTyped ? { unitCost: row.unitCost } : {}) };
+  const n = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  const next = {
+    ...fill,
+    costTyped,
+    ...(costTyped ? { unitCost: row.unitCost } : {}),
+    // A converted cost follows Pcs/case, so the new product's does too.
+    ...(converted && fill.unitCost ? { casesWas: { packSize: n, piece: onePiece(product) } } : {}),
+  };
   if (row.packTapped && row.packSize === "1")
     return next.packSize ? { ...next, ...toPieces(next, product), packSize: "1" } : next;
   if (row.packSize === was.packSize) return next;
-  const n = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
   return {
     ...next,
     packSize: row.packSize,
-    // A converted cost follows Pcs/case, so it does for the new product too.
     ...(converted && next.unitCost
       ? { unitCost: costPerSellingUnit(onePiece(product), n).toFixed(4) }
       : {}),

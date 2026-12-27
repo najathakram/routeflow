@@ -180,6 +180,7 @@ interface LineItemRow extends CaseRow {
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
 const qtyUnitWord = (row: LineItemRow) => {
+  if (row.packTapped && row.packSize === 1) return "piece"; // the product's own unit may be a box
   const u = billLineUnit(row);
   return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
 };
