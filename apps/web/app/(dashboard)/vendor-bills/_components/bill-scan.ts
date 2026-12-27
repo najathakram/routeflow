@@ -56,8 +56,10 @@ export function placeScan<
     return { rows: rows.map((r) => (r === row ? line : r)), at: existing };
   }
   const last = rows[rows.length - 1];
-  // `always`: New bill fills it all the same, an unknown code would leave it empty and Create refuses that.
-  const bare = last && !last.productId && !last.description && (always || !last.scanning);
+  // Never a line looking up its own code: that product takes it. `always`: New bill's only line is filled all
+  // the same, an unknown code would leave it empty and Create refuses that.
+  const mine = last && (!last.scanning || (always && rows.length === 1));
+  const bare = mine && !last.productId && !last.description;
   const untouched = bare && !last.unitCost && !last.packSize && last.qty === "1";
   // A bill's only line is filled whatever was typed there: left empty above the scan, it would refuse Create.
   if (!untouched && !(bare && rows.length === 1))
@@ -139,20 +141,16 @@ let lineKey = 0;
 export const nextLineKey = () => `line-${++lineKey}`;
 
 /** A saved bill's Edit rows as `scanTarget` reads them; a locked line is never counted up. */
-export const rowsForScan = (
-  rows: Array<{
-    productId: string;
-    packSize: string;
-    unitLabel?: string | null;
-    locked?: boolean;
-    scanning?: number;
-  }>,
+export const rowsForScan = <
+  R extends { productId: string; packSize: string; unitLabel?: string | null; locked?: boolean },
+>(
+  rows: R[],
 ) =>
   rows.map((r) => ({
+    ...r,
     productId: r.locked ? "" : r.productId,
     packSize: parseInt(r.packSize, 10) || undefined,
     unitLabel: r.unitLabel ?? undefined,
-    scanning: r.scanning,
   }));
 
 export const packText = ({ packSize }: { packSize?: number }) => (packSize ? String(packSize) : "");

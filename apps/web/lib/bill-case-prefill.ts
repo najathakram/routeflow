@@ -229,25 +229,38 @@ export function pickLineUpdate(
  * A scanned product on the New bill: a distinct piece code adds a piece line; a case code or a shared code
  * adds a case line (a picker tap). A scan counts up only a line of the same unit (`existing`, else -1);
  * another unit is a new line (`fresh`).
- * Nor a line whose own field is looking up a code (`scanning`): that product will take it, count and all.
+ * Nor a line whose own field is looking up a code (`scanning`): that product will take it, count and all. The
+ * scan then goes to a line at the same cost, or to a new one that takes that line's cost, typed or not.
  */
 export function scanTarget(
   p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  rows: Array<{ productId: string; packSize?: number; unitLabel?: string; scanning?: number }>,
+  rows: Array<{
+    productId: string;
+    unitCost?: string;
+    packSize?: number;
+    unitLabel?: string;
+    scanning?: number;
+    touched?: boolean;
+    costTyped?: boolean;
+    orderCost?: boolean;
+  }>,
 ) {
   const boxed = scannedPiece(p) ? null : caseCostPrefill(p);
   const pack = boxed?.packSize ?? 1;
-  const existing = rows.findIndex(
-    (r) =>
-      r.productId === p.id && !r.scanning && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+  const same = rows.filter(
+    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
   );
+  const [line] = same;
+  const free = same.find((r) => !r.scanning && r.unitCost === line.unitCost);
+  const existing = free ? rows.indexOf(free) : -1;
 
   const fresh = {
     unit: p.unit,
     qty: "1",
-    unitCost: boxed?.unitCost ?? pieceCost(p),
+    unitCost: line?.unitCost ?? boxed?.unitCost ?? pieceCost(p),
     ...(boxed ? { packSize: boxed.packSize } : {}),
     ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
+    ...(line && { touched: line.touched, costTyped: line.costTyped, orderCost: line.orderCost }),
   };
   return { existing, fresh };
 }

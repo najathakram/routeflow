@@ -47,6 +47,8 @@ jest.mock("@/lib/api/products", () => ({
 }));
 
 const LIME = { id: "p3", name: "Acme Lime", unit: "piece", averageCost: "5", unitsPerBox: 1 };
+const COLA_PIECE = { ...COLA, scanMatch: { levels: ["UNIT"] } };
+const ICE = { id: "p9", name: "Acme Ice", unit: "piece", averageCost: "12", unitsPerBox: 1 };
 const NO_COST = { id: "p7", name: "Acme New", unit: "piece" };
 
 const mockCreateBill = jest.fn();
@@ -548,7 +550,13 @@ describe("W-3266 New supplier bill: the scan box", () => {
   });
 
   describe("codes looked up as the API does, at its own pace", () => {
-    const CODES: Record<string, object> = { "AC-100": COLA, "AC-200": BAG, "AC-300": NO_COST };
+    const CODES: Record<string, object> = {
+      "AC-100": COLA,
+      "AC-200": BAG,
+      "AC-300": NO_COST,
+      "AC-101": COLA_PIECE,
+      "AC-400": ICE,
+    };
     const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const wait = (ms: number) => act(async () => void (await later(ms)));
     const answerIn = (ms: number) =>
@@ -684,6 +692,250 @@ describe("W-3266 New supplier bill: the scan box", () => {
         ]);
       },
     );
+
+    /** The totals master sends: a line on the bill counts at its own cost, however its code is looked up. */
+    describe.each([
+      ["a code that is unknown", "AC-999"],
+      ["A again", ""],
+    ])("%s, slow in A's field, then A in the box", (_field, slow) => {
+      it.each([
+        ["a cost typed per box", "AC-100", { cost: "7" }, 1, 14],
+        ["a cost typed per box", "AC-100", { cost: "7" }, 3, 28],
+        ["a cost typed per piece", "AC-101", { cost: "1.5" }, 1, 3],
+        ["a cost typed per piece", "AC-101", { cost: "1.5" }, 3, 6],
+        ["no typed cost", "AC-100", {}, 1, 82.5],
+        ["no typed cost", "AC-100", {}, 3, 165],
+        ["boxes of 10 and their cost", "AC-100", { pack: "10", cost: "80" }, 1, 121.25],
+        ["boxes of 10 and their cost", "AC-100", { pack: "10", cost: "80" }, 3, 203.75],
+        ["pieces and their cost", "AC-100", { pack: "1", cost: "1.5" }, 1, 42.75],
+        ["pieces and their cost", "AC-100", { pack: "1", cost: "1.5" }, 3, 125.25],
+      ])("%s (%s, %j) %i times: %d", async (_name, code, line, times, total) => {
+        const typed: { pack?: string; cost?: string } = line;
+        const d = await openDialog();
+        await inBox(d, code);
+        if (typed.pack) type(d, /^Pcs\/case/, typed.pack);
+        if (typed.cost) type(d, /Cost/, typed.cost);
+        answerIn(400);
+        act(() => field(d).focus());
+        wedge(slow || code);
+        await wait(20); // its lookup is on its way
+        answerIn(0);
+        await userEvent.click(box(d));
+        for (let n = 0; n < times; n++) {
+          wedge(code);
+          await wait(40);
+        }
+        await wait(900);
+        create(d);
+        const items: Array<{ qty: number; unitCost: number }> = bills()[0];
+        expect(items.reduce((sum, i) => sum + i.qty * i.unitCost, 0)).toBe(total);
+        expect(items.reduce((sum, i) => sum + i.qty, 0)).toBe(1 + times);
+      });
+    });
+
+    describe("every state a line can be in when the box places a scan", () => {
+      afterEach(() => void delete CODES["CASE-1"]);
+      const [A, B, D] = ["AC-100", "AC-200", "AC-400"];
+      const letters: Record<string, string> = { p5: "A", p1: "B", p9: "D", p3: "Lime" };
+      const add = (d: HTMLElement) =>
+        fireEvent.click(within(d).getByRole("button", { name: /Add Item/ }));
+      const remove = (d: HTMLElement, line: number) =>
+        fireEvent.click(within(d).getAllByRole("button", { name: "" })[line]);
+      const cost = (d: HTMLElement, line: number, value: string) =>
+        fireEvent.change(within(d).getAllByLabelText(/Cost/)[line], { target: { value } });
+      const boxScan = async (d: HTMLElement, ...codes: string[]) => {
+        await userEvent.click(box(d));
+        for (const code of codes) {
+          wedge(code);
+          await wait(40);
+        }
+      };
+      /** A scanner in the line's own field, its lookup on its way. */
+      const slow = async (d: HTMLElement, line: number, code: string) => {
+        answerIn(400);
+        act(() => field(d, line).focus());
+        wedge(code);
+        await wait(20);
+        answerIn(0);
+      };
+      /** The line's camera button, its lookup on its way. */
+      const camera = async (d: HTMLElement, line: number, product?: object) => {
+        if (product) CODES["CASE-1"] = product;
+        answerIn(400);
+        fireEvent.click(
+          within(d).getAllByRole("button", { name: "scan into product field" })[line],
+        );
+        await wait(20);
+        answerIn(0);
+      };
+      type Steps = (d: HTMLElement) => Promise<void>;
+      const withA =
+        (steps: Steps): Steps =>
+        async (d) => {
+          await inBox(d, A);
+          await steps(d);
+        };
+      const twoA =
+        (line: number, ...codes: string[]): Steps =>
+        async (d) => {
+          await inBox(d, A);
+          add(d);
+          await scanIntoField(d, COLA, 1);
+          answerIn(0);
+          cost(d, 0, "7");
+          await slow(d, line, "AC-999");
+          await boxScan(d, ...codes);
+        };
+      it.each<[string, Steps, string]>([
+        ["filled with it", withA((d) => boxScan(d, A)), "A2 = 82.5"],
+        ["filled with another", withA((d) => boxScan(d, D)), "A1 D1 = 53.25"],
+        ["its cost typed", withA(async (d) => (cost(d, 0, "7"), boxScan(d, A))), "A2 = 14"],
+        ["empty, the only one", (d) => boxScan(d, D), "D1 = 12"],
+        ["empty, the second", withA(async (d) => (add(d), boxScan(d, D))), "A1 D1 = 53.25"],
+        [
+          "empty, the second, a cost typed",
+          withA(async (d) => (add(d), cost(d, 1, "7"), boxScan(d, D))),
+          "refused",
+        ],
+        [
+          "empty, its camera looks up B",
+          withA(async (d) => (add(d), await camera(d, 1, BAG), boxScan(d, D))),
+          "A1 B1 D1 = 55.75",
+        ],
+        [
+          "the same, D twice",
+          withA(async (d) => (add(d), await camera(d, 1, BAG), boxScan(d, D, D))),
+          "A1 B1 D2 = 67.75",
+        ],
+        [
+          "the same, D in the box first",
+          withA(async (d) => {
+            add(d);
+            answerIn(150);
+            press(d, D);
+            await camera(d, 1, BAG);
+          }),
+          "A1 B1 D1 = 55.75",
+        ],
+        [
+          "the same, A in the box",
+          withA(async (d) => (add(d), await camera(d, 1, BAG), boxScan(d, A))),
+          "A2 B1 = 85",
+        ],
+        [
+          "empty, its camera looks up an unknown code",
+          withA(async (d) => (add(d), await camera(d, 1), boxScan(d, D))),
+          "refused",
+        ],
+        [
+          "empty, its camera's code failed before",
+          withA(async (d) => (add(d), await camera(d, 1), await wait(900), boxScan(d, D))),
+          "A1 D1 = 53.25",
+        ],
+        [
+          "empty, its field looks up B",
+          withA(async (d) => (add(d), await slow(d, 1, B), boxScan(d, D))),
+          "A1 B1 D1 = 55.75",
+        ],
+        [
+          "the only one, its field looks up B",
+          async (d) => (await slow(d, 0, B), boxScan(d, D)),
+          "B1 D1 = 14.5",
+        ],
+        [
+          "the only one, its camera looks up B",
+          async (d) => (await camera(d, 0, BAG), boxScan(d, D)),
+          "B1 = 2.5",
+        ],
+        [
+          "the only one, its camera looks up B, D twice",
+          async (d) => (await camera(d, 0, BAG), boxScan(d, D, D)),
+          "B1 D1 = 14.5",
+        ],
+        [
+          "the only one, its camera looks up an unknown code, D twice",
+          async (d) => (await camera(d, 0), boxScan(d, D, D)),
+          "D1 D1 = 24",
+        ],
+        [
+          "A, its field looks up B, D in the box",
+          withA(async (d) => (await slow(d, 0, B), boxScan(d, D))),
+          "B1 D1 = 14.5",
+        ],
+        [
+          "A, its code failed before",
+          withA(async (d) => (await slow(d, 0, "AC-999"), await wait(900), boxScan(d, A))),
+          "A2 = 82.5",
+        ],
+        [
+          "A, its lookup failed before, D in the box",
+          withA(async (d) => (await slow(d, 0, "AC-500"), await wait(900), boxScan(d, D))),
+          "A1 D1 = 53.25",
+        ],
+        [
+          "A, a near match open at the box",
+          withA(async (d) => (await inBox(d, "AC-LIM"), boxScan(d, A))),
+          "A2 = 82.5",
+        ],
+        [
+          "empty, a near match open at the box, added",
+          withA(async (d) => (add(d), await inBox(d, "AC-LIM"), on("Add")(d))),
+          "A1 Lime1 = 46.25",
+        ],
+        [
+          "empty, its camera looks up B, a near match added",
+          withA(
+            async (d) => (await inBox(d, "AC-LIM"), add(d), await camera(d, 1, BAG), on("Add")(d)),
+          ),
+          "A1 B1 Lime1 = 48.75",
+        ],
+        [
+          "removed while its field looks up B",
+          withA(async (d) => {
+            await inBox(d, D);
+            await slow(d, 0, B);
+            remove(d, 0);
+            await boxScan(d, A);
+          }),
+          "D1 A1 = 53.25",
+        ],
+        [
+          "removed while the box looks its product up",
+          withA(async (d) => {
+            await inBox(d, D);
+            answerIn(200);
+            press(d, A);
+            await wait(20);
+            remove(d, 0);
+          }),
+          "D1 A1 = 53.25",
+        ],
+        [
+          "a line above removed while the camera looks up B",
+          withA(async (d) => {
+            await inBox(d, A);
+            add(d);
+            add(d);
+            await camera(d, 2, BAG);
+            remove(d, 1);
+            await boxScan(d, D);
+          }),
+          "A2 B1 D1 = 97",
+        ],
+        ["two of A at 7.00 and 41.25, the first looks up", twoA(0, A), "A1 A1 A1 = 55.25"],
+        ["the same, 3 times", twoA(0, A, A, A), "A1 A1 A3 = 69.25"],
+        ["the same, the second looks up", twoA(1, A), "A2 A1 = 55.25"],
+      ])("%s", async (_name, steps, expected) => {
+        const d = await openDialog();
+        await steps(d);
+        await wait(900);
+        create(d);
+        const items: Array<{ productId: string; qty: number; unitCost: number }> = bills()[0] ?? [];
+        const lines = items.map((i) => letters[i.productId] + i.qty).join(" ");
+        const total = items.reduce((sum, i) => sum + i.qty * i.unitCost, 0);
+        expect(items.length ? `${lines} = ${total}` : "refused").toBe(expected);
+      });
+    });
 
     it("scans of B and A in one field, B answered, then B in the box: one of each", async () => {
       const d = await openDialog();
