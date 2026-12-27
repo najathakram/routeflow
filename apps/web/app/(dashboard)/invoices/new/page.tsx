@@ -1150,13 +1150,13 @@ export default function NewInvoicePage() {
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
 
-  const addScanned = (code: string, product: any) =>
+  const addByCode = (code: string, product: any) =>
     addProductFromCatalog(product, scanLevelForHit(code, product), {
       startOnDefaultUnit: scanCodeIsShared(code, product),
     });
   const boxScanOff = saleLocked || (ledOn && basis === "standalone"); // such a fee takes no products
   const more = { rows: rowRefs, who: customer?.id, reprice: resuggestPrices, off: boxScanOff };
-  const boxScan = useScanInNumberField(items, setItems, addScanned, more); // W-3205
+  const [boxScan, addScanned] = useScanInNumberField(items, setItems, addByCode, more); // W-3205
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -1174,7 +1174,7 @@ export default function NewInvoicePage() {
     setDebouncedScanQuery("");
     // 1) Dedicated barcode field; a miss falls through to the SKU/name search
     const byBarcode = await productByBarcode(code).catch(() => null);
-    if (byBarcode) return addScanned(code, byBarcode);
+    if (byBarcode) return addScanned(code, byBarcode, !!shown);
     // 2) SKU / name search; prefer exact SKU, else the first row the operator was shown (M3).
     // Without a shown list (a scan sent before the dropdown rendered) fetch the search instead:
     // only an exact SKU is added from it (row 671).

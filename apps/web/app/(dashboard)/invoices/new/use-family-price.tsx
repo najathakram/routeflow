@@ -209,7 +209,7 @@ export function useFamilyPrice({
     ((offer && anchor?.key) ||
       (has(done.anchor.key)
         ? done.anchor.key
-        : [...done.lines].reverse().find((was) => has(was.key))?.key));
+        : [...done.lines].reverse().find((was) => back.has(was.key))?.key));
 
   /**
    * After any press the cursor leaves the button and any price box, so a scan presses nothing and
