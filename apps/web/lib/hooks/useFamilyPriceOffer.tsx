@@ -20,6 +20,18 @@ import { useAfterPress } from "./useAfterPress";
 /** Why a line never takes the price, after its name or names: "was delivered", "were delivered". */
 export type StayReason = { one: string; many: string; then?: { one: string; many: string } };
 
+/** The reasons every page shares. */
+export const STAYS = {
+  unreadable: { one: "can't be changed here", many: "can't be changed here" },
+  credited: { one: "was credited or returned", many: "were credited or returned" },
+  waiting: {
+    one: "is waiting for its unit",
+    many: "are waiting for their units",
+    then: { one: "it isn't included yet", many: "they aren't included yet" },
+  },
+  noSize: { one: "has no box size here", many: "have no box size here" },
+} satisfies Record<string, StayReason>;
+
 export type FamilyLine<T> = FamilyPriceLine & {
   name: string;
   familyName?: string;
@@ -27,8 +39,6 @@ export type FamilyLine<T> = FamilyPriceLine & {
   sizeWord: string;
   /** The invoice already holds this price. */
   saved?: boolean;
-  /** Something was credited or returned on it: never asked, but named. */
-  credited?: boolean;
   /** Never asked, but named with this reason, in the question and beside the Undo. */
   stays?: StayReason;
   /** What Undo hands back to the page. */
@@ -89,6 +99,7 @@ export function storedFamilyLine<T>(l: {
     : pack
       ? { unit: l.product?.unit, unitsPerBox: pack }
       : undefined;
+  const stays = l.stays ?? (l.credited ? STAYS.credited : size ? undefined : STAYS.noSize);
   return {
     key: l.key,
     productId: l.productId,
@@ -103,10 +114,9 @@ export function storedFamilyLine<T>(l: {
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,
       ),
-    locked: l.locked || l.credited || !!l.stays || !l.productId,
+    locked: l.locked || !!stays || !l.productId,
     saved: l.saved,
-    credited: l.credited,
-    stays: l.stays,
+    stays,
     name: l.product?.name ?? l.description,
     familyName: family?.name,
     sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, pack ?? 1),
@@ -128,13 +138,6 @@ function stayWords(stayers: FamilyLine<unknown>[]): string {
     return `, and ${first.name} stays at ${money(first.price)}.`;
   const n = new Set(stayers.map((l) => l.productId)).size;
   return `, and ${n} flavors keep their own prices.`;
-}
-
-function creditedWords(lines: FamilyLine<unknown>[]): string {
-  if (!lines.length) return "";
-  return lines.length === 1
-    ? ` ${lines[0].name} was credited or returned, so it stays at ${money(lines[0].price)}.`
-    : ` ${lines.length} lines were credited or returned, so they keep their prices.`;
 }
 
 /** " Peach and Kiwi were delivered, so they stay at $13.00.", a sentence for each reason. */
@@ -397,11 +400,8 @@ export function useFamilyPriceOffer<T>({
       offer.min === offer.max ? money(offer.min) : `${money(offer.min)} to ${money(offer.max)}`;
     const still = offer.min === offer.max ? "still " : "";
     const me = lines.find((l) => l.key === anchor.key)!;
-    const credited = lines.filter(
-      (l) => l.credited && l.family === me.family && l.size === me.size && l.price !== offer.target,
-    );
     const notes = stayNotes(lines, me, offer.target);
-    const some = offer.stayers.length + credited.length > 0 || !!notes;
+    const some = offer.stayers.length > 0 || !!notes;
     const otherSizes = lines.filter(
       (l) =>
         l.stays &&
@@ -419,7 +419,6 @@ export function useFamilyPriceOffer<T>({
           (added ? `You set ${at} for this family. ` : "") +
           `${who} ${n === 1 ? "is" : "are"} ${still}${range}` +
           stayWords(offer.stayers) +
-          creditedWords(credited) +
           notes +
           sizeWords([...offer.otherSizes, ...otherSizes])
         }

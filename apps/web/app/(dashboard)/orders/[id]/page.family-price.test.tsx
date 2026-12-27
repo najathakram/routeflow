@@ -560,9 +560,7 @@ describe("a line that can't move is named, and why", () => {
     const split = { qty: 4, boxes: 0, pieces: 4, unitsPerBox: null, subtotal: 52 };
     const user = await open([line("Lime"), line("Mango"), line("Peach", 13, split)]);
     await type(user, row("Lime"), "12");
-    says(
-      "One other flavor is still $13.00. Peach has no box size on this order, so it stays at $13.00.",
-    );
+    says("One other flavor is still $13.00. Peach has no box size here, so it stays at $13.00.");
   });
 
   it("still waiting for its unit", async () => {

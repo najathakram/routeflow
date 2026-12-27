@@ -6,6 +6,7 @@ import type { OrderItem } from "@/lib/api/orders";
 import { fetchProductUnits, productUnitsKey, useUnitsEnabled } from "@/lib/api/product-units";
 import { isShapedLine } from "@/lib/default-unit-line";
 import {
+  STAYS as SHARED,
   storedFamilyLine,
   useFamilyPriceOffer,
   type StayReason,
@@ -18,17 +19,10 @@ type Product = Parameters<typeof storedFamilyLine>[0]["product"];
 
 /** Every reason a line here can't take the family's price, as the page's own words say it. */
 const STAYS = {
+  ...SHARED,
   struck: { one: "is marked not available", many: "are marked not available" },
-  unreadable: { one: "can't be changed here", many: "can't be changed here" },
   delivered: { one: "was delivered", many: "were delivered" },
-  credited: { one: "was credited or returned", many: "were credited or returned" },
   refused: { one: "has an amount off to fix", many: "have an amount off to fix" },
-  waiting: {
-    one: "is waiting for its unit",
-    many: "are waiting for their units",
-    then: { one: "it isn't included yet", many: "they aren't included yet" },
-  },
-  noSize: { one: "has no box size on this order", many: "have no box size on this order" },
 } satisfies Record<string, StayReason>;
 
 export function useOrderFamilyPrice({
@@ -90,7 +84,7 @@ export function useOrderFamilyPrice({
   const fam = useFamilyPriceOffer<EditItemState>({
     lines: items.map((it) => {
       const stored = it.productId === it.originalProductId;
-      const l = storedFamilyLine({
+      return storedFamilyLine({
         key: it.id,
         productId: it.productId || undefined,
         product: productOf(it.productId),
@@ -106,7 +100,6 @@ export function useOrderFamilyPrice({
         customerPrices,
         item: it,
       });
-      return l.size ? l : { ...l, stays: l.stays ?? STAYS.noSize };
     }),
     hold: hold || !allowed,
     customerId,
