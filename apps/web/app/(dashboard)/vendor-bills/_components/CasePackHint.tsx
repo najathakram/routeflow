@@ -21,6 +21,8 @@ export interface CaseRow {
   /** The case line as it stood before "n pieces", for the way back. */
   /** `piece`: the unrounded cost of one, set when the tap converted a filled cost. */
   casesWas?: { packSize: number; packTapped?: boolean; suspectCost?: boolean; piece?: number };
+  /** Before scans counted it up: another product scanned into the line starts from here (W-3266). */
+  beforeScans?: { qty: string; lineTotal?: number | null };
 }
 
 type CasePatch = Pick<CaseRow, "packTapped" | "casesWas" | "suspectCost"> & {

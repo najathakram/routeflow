@@ -435,4 +435,54 @@ describe("W-3266 New supplier bill: the scan box", () => {
     await settle();
     expect(field(d)).toHaveFocus();
   });
+
+  describe("another product scanned into a line that scans counted up", () => {
+    const type = (d: HTMLElement, qty: string) =>
+      fireEvent.change(within(d).getByLabelText(/^Qty/), { target: { value: qty } });
+    const intoField = async (d: HTMLElement, p: object, times = 1) => {
+      for (let n = 0; n < times; n++) await scanIntoField(d, p);
+    };
+    const inBox = async (d: HTMLElement, times: number) => {
+      for (let n = 0; n < times; n++) await scan(d);
+    };
+
+    it("4 scans of A, then B in the line's own field: 1 of B", async () => {
+      const d = await openDialog();
+      await intoField(d, COLA, 4);
+      await intoField(d, BAG);
+      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
+    });
+
+    it("12 typed, A twice, then B: 12 of B", async () => {
+      const d = await openDialog();
+      type(d, "12");
+      await intoField(d, COLA, 2);
+      await intoField(d, BAG);
+      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 12 }]);
+    });
+
+    it("4 scans of A in the box, then B in the line's field: 1 of B", async () => {
+      const d = await openDialog();
+      await inBox(d, 4);
+      await intoField(d, BAG);
+      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 1 }]);
+    });
+
+    it("PIN: 4 scans of A, 7 typed, then B: 7 of B", async () => {
+      const d = await openDialog();
+      await intoField(d, COLA, 4);
+      type(d, "7");
+      await intoField(d, BAG);
+      expect(sent(d)).toMatchObject([{ productId: "p1", qty: 7 }]);
+    });
+
+    it("PIN: 4 scans of A, B picked by hand, then A scanned there: 4 each time", async () => {
+      const d = await openDialog();
+      await inBox(d, 4);
+      await pick(d, "Acme Bag");
+      expect(within(d).getByLabelText(/^Qty/)).toHaveValue(4);
+      await intoField(d, COLA);
+      expect(sent(d)).toMatchObject([{ productId: "p5", qty: 4 }]);
+    });
+  });
 });

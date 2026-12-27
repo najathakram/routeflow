@@ -6,6 +6,7 @@ import {
 } from "@/lib/barcode-resolve";
 import { scanTarget } from "@/lib/bill-case-prefill";
 import { sellableOnly } from "@/lib/product-search-groups";
+import type { CaseRow } from "./CasePackHint";
 import type { ProductOption } from "./ProductCombobox";
 
 /**
@@ -41,13 +42,15 @@ export function placeScan<
     qty: string;
     unitCost: string;
     packSize?: number | string;
+    lineTotal?: number | null;
+    beforeScans?: CaseRow["beforeScans"];
   },
 >(rows: R[], existing: number, fresh: R, countUp: (row: R, qty: string) => R) {
   if (existing >= 0) {
-    const next = rows.map((row, i) =>
-      i === existing ? countUp(row, String(round3(parseFloat(row.qty || "1") + 1))) : row,
-    );
-    return { rows: next, at: existing };
+    const row = rows[existing];
+    const { qty, lineTotal, beforeScans = { qty, lineTotal } } = row;
+    const line = { ...countUp(row, String(round3(parseFloat(qty || "1") + 1))), beforeScans };
+    return { rows: rows.map((r) => (r === row ? line : r)), at: existing };
   }
   const last = rows[rows.length - 1];
   const empty = last && !last.productId && !last.description && !last.unitCost && !last.packSize;
@@ -68,6 +71,10 @@ export const idleField = (field: HTMLInputElement | null) => ({
     return field?.hasAttribute("aria-controls") ? null : field;
   },
 });
+
+/** A typed quantity or a hand pick is the person's own: what scans counted before it is forgotten. */
+export const countLeaves = (patch: object) =>
+  "qty" in patch || "productId" in patch ? { beforeScans: undefined } : {};
 
 let lineKey = 0;
 /** Which row this is, whatever its position: a lookup can answer after rows moved. Screen-only. */

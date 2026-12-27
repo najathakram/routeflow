@@ -60,7 +60,13 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { idleField, nextLineKey, placeScan, scannedUnit } from "./_components/bill-scan";
+import {
+  countLeaves,
+  idleField,
+  nextLineKey,
+  placeScan,
+  scannedUnit,
+} from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import {
@@ -188,6 +194,7 @@ function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): LineItemRow
     ...row,
     ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
     ...tappedPackLeaves(row, updates, undefined),
+    ...countLeaves(updates),
     ...updates,
   };
 }
@@ -279,7 +286,8 @@ function CreateBillModal({
       if (target && target.productId !== product.id && target.productId === into?.productId) {
         const pick = pickLineUpdate(product, target);
         const filled = { ...pick, ...("unitCost" in pick ? scannedUnit(product) : {}) };
-        const line = patchLine(target, { ...filled, description: displayProductName(product) });
+        const description = displayProductName(product);
+        const line = patchLine(target, { ...filled, description, ...target.beforeScans });
         return prev.map((r) => (r === target ? line : r));
       }
       const { existing, fresh } = scanTarget(product, prev);

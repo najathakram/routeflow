@@ -69,6 +69,7 @@ import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import {
+  countLeaves,
   idleField,
   nextLineKey,
   packText,
@@ -733,6 +734,7 @@ function EditLineItems({
   const patched = (row: EditLineItemRow, patch: Partial<EditLineItemRow>) => ({
     ...row,
     ...tappedPackLeaves(row, patch, ""),
+    ...countLeaves(patch),
     ...patch,
   });
   // By the row's key and from the current rows: a picker's lookup can answer after rows moved.
@@ -764,7 +766,8 @@ function EditLineItems({
         const pick = linePrefillFor(product, target);
         const unit = scannedUnit(product);
         const filled = "unitCost" in pick ? { ...unit, packSize: packText(unit) } : {};
-        const line = { ...pick, ...filled, description: displayProductName(product) };
+        const description = displayProductName(product);
+        const line = { ...pick, ...filled, description, ...target.beforeScans };
         return prev.map((r) => (r === target ? patched(r, line) : r));
       }
       // An order's or lot's `unitLabel` line is skipped by scanTarget.

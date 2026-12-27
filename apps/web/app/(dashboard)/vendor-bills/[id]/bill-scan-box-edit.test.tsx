@@ -541,4 +541,34 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     await screen.findAllByText("BILL-000001");
     expect(screen.queryByPlaceholderText(/Scan barcode/)).toBeNull();
   });
+
+  describe("another product scanned into a line that scans counted up", () => {
+    const into = async (p: typeof mockScanned, times = 1) => {
+      mockScanned = p;
+      for (let n = 0; n < times; n++) await inField("scan");
+    };
+
+    it("saved 2 at 80.00, A 4 times, then B: 2 and 80.00, same id", async () => {
+      await edit(CASE);
+      await into(COLA, 4);
+      await into(BAG);
+      expect(await sent()).toMatchObject([
+        { id: "i1", productId: "p1", qty: 2, unitCost: 40, lineTotal: 80 },
+      ]);
+    });
+
+    it.each([null, "p5"])("PIN: a saved 24 (product %s), then B: 24", async (productId) => {
+      await edit({ ...CASE, productId, qty: 24, lineTotal: 960 });
+      await into(BAG);
+      expect(await sent()).toMatchObject([{ id: "i1", productId: "p1", qty: 24, lineTotal: 960 }]);
+    });
+
+    it("PIN: A 4 times, 7 typed, then B: 7", async () => {
+      await edit(CASE);
+      await into(COLA, 4);
+      fireEvent.change(screen.getByDisplayValue("6"), { target: { value: "7" } });
+      await into(BAG);
+      expect(await sent()).toMatchObject([{ id: "i1", productId: "p1", qty: 7 }]);
+    });
+  });
 });
