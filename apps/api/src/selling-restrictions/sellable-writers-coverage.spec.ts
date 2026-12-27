@@ -161,7 +161,7 @@ const TABLE: Record<string, Row> = {
   "returns/returns.service.ts::ReturnsService.create": X("ReturnItem"),
   [vb("create")]: X("VendorBillItem"),
   [vb("update")]: X("VendorBillItem"),
-  [vb("receive")]: X("VendorBillItem"),
+  [vb("receiveUnlessReplayed")]: X("VendorBillItem"),
   [vb("revertToDraft")]: X("VendorBillItem"),
   [vb("delete")]: X("AP bill line delete only: no qty/unit/price write, no sellable product added"),
   [vb("bulkDelete")]: X(

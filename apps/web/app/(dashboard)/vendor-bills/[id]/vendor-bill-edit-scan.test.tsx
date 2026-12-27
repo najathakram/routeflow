@@ -297,6 +297,34 @@ describe("the pieces tap and an exact-code swap", () => {
     expect(await sent()).toEqual({ qty: 5, packSize: 12, unitCost: 6 });
   });
 
+  it.each([
+    ["1", ["1", "0.5000"]],
+    ["", ["", "0.5000"]],
+    ["6", ["24", "12.0000"]],
+  ])(
+    "pieces, '%s' in Pcs/case as the code lands, then 12: the cost follows to 6.00",
+    async (typed, landed) => {
+      const answer = await named();
+      await tap("5 pieces");
+      typeIn(4, "");
+      if (typed) typeIn(4, typed);
+      await answer();
+      expect(boxes()).toEqual(landed);
+      typeIn(4, "12");
+      expect(boxes()).toEqual(["12", "6.0000"]);
+      expect(await sent()).toEqual({ qty: 5, packSize: 12, unitCost: 6 });
+    },
+  );
+
+  it("a swap to a product whose average is really a case cost stays blank for any Pcs/case", async () => {
+    const answer = await named(mints, { ...TAPE, averageCost: "40" });
+    await tap("5 pieces");
+    typeIn(4, "2");
+    await answer();
+    typeIn(4, "12");
+    expect(boxes()).toEqual(["12", ""]);
+  });
+
   it("pieces of a product with no cost, then the swap: a piece cost, never the case cost", async () => {
     const answer = await named({ ...mints, averageCost: null });
     await tap("5 pieces");

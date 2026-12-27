@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
+import { DEFAULT_PACK_LABEL, billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
 import { toPieces } from "@/lib/bill-case-prefill";
 
@@ -83,6 +83,18 @@ export const tappedPackLeaves = <Blank,>(
     ...("packSize" in patch ? { packTapped: false } : {}),
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
   };
+};
+
+/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
+export const qtyUnitWord = (row: {
+  unit: string;
+  unitLabel?: string;
+  packSize?: number;
+  packTapped?: boolean;
+}) => {
+  if (row.packTapped && row.packSize === 1) return "piece"; // the product's own unit may be a box
+  const u = billLineUnit(row);
+  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
 };
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
