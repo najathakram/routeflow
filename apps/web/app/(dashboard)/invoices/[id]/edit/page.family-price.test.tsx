@@ -383,6 +383,50 @@ it("Undo, then Save: the body of a save without the tap, and its reason link is 
   expect(await save(user)).toEqual(without);
 });
 
+it("Undo leaves a price typed after the tap, and a line removed after it stays removed", async () => {
+  const user = await open([line("Lime"), line("Mango"), line("Peach"), line("Grape")]);
+  await type(user, 0, "12");
+  await tap(user, "Make the other 3 $12.00");
+  await type(user, 1, "12.5");
+  await user.click(screen.getAllByRole("button", { name: "Remove line" })[3]);
+  await tap(user, /^Undo/);
+  expect(values()).toEqual(["12.00", "12.50", "13.00"]);
+  expect((await save(user)).items.map((i: any) => [i.id, i.unitPrice])).toEqual([
+    ["li-Lime", 12],
+    ["li-Mango", 12.5],
+    ["li-Peach", 13],
+  ]);
+});
+
+it("Escape in the price box, on the sentence and on the button changes nothing", async () => {
+  const user = await open([line("Lime"), line("Mango")]);
+  await type(user, 0, "12");
+  await user.click(rates()[0]);
+  await user.keyboard("{Escape}");
+  await user.tab();
+  const button = await screen.findByRole("button", { name: "Make it $12.00 too" });
+  act(() => button.focus());
+  await user.keyboard("{Escape}");
+  expect(values()).toEqual(["12.00", "13.00"]);
+  await tap(user, "Make it $12.00 too");
+  await user.keyboard("{Escape}");
+  expect(values()).toEqual(["12.00", "12.00"]);
+  await tap(user, /^Undo/);
+  expect(values()).toEqual(["12.00", "13.00"]);
+});
+
+it("2 boxes and 5 pieces: the amount shown follows the tap and the Undo", async () => {
+  const part = { qty: 25, boxes: 2, pieces: 5 };
+  const user = await open([line("Lime"), line("Mango", 13, { ...part, discount: 1 })]);
+  const amounts = () => screen.getAllByTestId("line-amount").map((e) => e.textContent);
+  expect(amounts()).toEqual(["$26.00", "$31.50"]);
+  await type(user, 0, "12");
+  await tap(user, "Make it $12.00 too");
+  expect(amounts()).toEqual(["$24.00", "$29.00"]);
+  await tap(user, /^Undo/);
+  expect(amounts()).toEqual(["$24.00", "$31.50"]);
+});
+
 it.each([
   ["a read-only sale", { ...mirrored, linesEditableBeforeDelivery: false }],
   ["the price right missing", {}],
