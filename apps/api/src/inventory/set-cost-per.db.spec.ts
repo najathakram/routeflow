@@ -107,6 +107,33 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
     expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(1);
   });
 
+  it.each([
+    // [boxes, loose pieces, cost of a box, pieces in it when typed, pieces in it now, pieces booked, worth]
+    [5, 0, 47, 12, 24, 60, 235],
+    [2, 0, 20, 5, 10, 10, 40],
+    [5, 3, 48, 12, null, 63, 252],
+    [5, 0, 48, 12, 12, 60, 240],
+  ])(
+    "a purchase of %p boxes and %p pieces at %p per box of %p, the box now %p: %p pieces worth %p",
+    async (boxes, pieces, unitCost, seen, now, qty, worth) => {
+      const p = await seed(`buy ${boxes} ${unitCost} ${now}`);
+      await prisma.product.update({
+        where: { id: p.id },
+        data: { unitsPerBox: now, currentStock: 0, averageCost: null },
+      });
+      const out = await tenantCtx.run(tenantId, () =>
+        inventory.recordPurchase(
+          { productId: p.id, boxes, pieces, unitCost, per: "pack", expectedFactor: seen } as never,
+          userId,
+        ),
+      );
+      const lot = await prisma.stockLot.findFirstOrThrow({ where: { productId: p.id } });
+      expect([Number(out.quantity), Number(lot.qty)]).toEqual([qty, qty]);
+      expect(Number(lot.qty) * Number(lot.unitCost)).toBeCloseTo(worth, 1);
+      expect(out).toMatchObject({ sizeChanged: seen !== now });
+    },
+  );
+
   describe("bulk Set cost (W-3298)", () => {
     const bulk = (items: Record<string, unknown>[]) =>
       tenantCtx.run(tenantId, () =>

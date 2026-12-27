@@ -57,7 +57,7 @@ import {
   readFamilyPriceMode,
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
-import { pieceCostForWrite, pieceCostsForBulk, readTypedCost } from "./cost-unit";
+import { pieceCostsForBulk, readTypedCost } from "./cost-unit";
 import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -460,7 +460,8 @@ export class InventoryService {
       ? normalizeBoxesPieces({
           boxes: dto.boxes,
           pieces: dto.pieces,
-          unitsPerBox: product.unitsPerBox,
+          // W-3298: a cost for a box of `expectedFactor` pieces came with boxes of that size.
+          unitsPerBox: (dto.per === "pack" && dto.expectedFactor) || product.unitsPerBox,
         }).qty
       : (dto.quantity ?? 0);
     if (!(qtyPieces > 0)) {
@@ -494,18 +495,19 @@ export class InventoryService {
         // W-2207: a cost that names its unit (`per`) is read as the pack stands under the lock; it replaces the
         // boxes/pieces reading above. Without `per`, the figure is read exactly as before.
         let unitCost = baseUnitCost;
+        let sizeChanged = false;
         if (dto.per !== undefined) {
           await this.lockProducts(tx, [dto.productId]);
           const pack = await tx.product.findUnique({ where: { id: dto.productId } });
           if (!pack) throw new NotFoundException("Product not found");
-          unitCost = costDecimal(
-            await pieceCostForWrite(tx, {
-              productId: dto.productId,
-              pack,
-              cost: dto.unitCost,
-              fields: dto,
-            }),
-          );
+          const read = await readTypedCost(tx, {
+            productId: dto.productId,
+            pack,
+            cost: dto.unitCost,
+            fields: dto,
+          });
+          unitCost = costDecimal(read.cost);
+          sizeChanged = read.sizeChanged;
         }
         // SA-927 §1: the helper locks, reads the counter/average under the lock, stamps stockAfter and
         // avgCostAfter (AVCO blends; STANDARD keeps) and writes the counter - the one writer.
@@ -552,7 +554,7 @@ export class InventoryService {
           });
         }
 
-        return movement;
+        return { ...movement, sizeChanged };
       }),
     );
 
