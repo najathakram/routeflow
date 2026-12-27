@@ -62,20 +62,14 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { nextLineKey, placeScan, useSaveAfterScans, whileScanning } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import {
-  CasePackHint,
-  ofOrder,
-  orderItemsOf,
-  qtyUnitWord,
-  tappedPackLeaves,
-  type CaseRow,
-} from "./_components/CasePackHint";
+import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
-import { useKeptBill } from "./_components/kept-bill";
+import { billSavedToast, KeptBillNotice, useKeptBill } from "./_components/kept-bill";
+import { emptyLineItem, patchLine, type LineItemRow } from "./_components/bill-line";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
@@ -167,40 +161,6 @@ function getDaysForBillTerms(terms: string): number | null {
       return null;
   }
 }
-
-// ─── Line item row ─────────────────────────────────────────────────────────────
-
-interface LineItemRow extends CaseRow {
-  touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
-  key?: string; // screen-only
-  scanning?: number; // screen-only: codes its own field is looking up
-  description: string;
-  unit: string;
-  /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
-  packSize?: number;
-  unitLabel?: string;
-}
-
-/** A line with an edit or a re-pick applied. */
-function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): LineItemRow {
-  // A different product is a different unit: the PO line pack and label go with the old one.
-  const swapped = updates.productId !== undefined && updates.productId !== row.productId;
-  return {
-    ...row,
-    ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
-    ...tappedPackLeaves(row, updates, undefined),
-    ...updates,
-  };
-}
-
-const emptyLineItem = (): LineItemRow => ({
-  key: nextLineKey(),
-  productId: "",
-  description: "",
-  unit: "",
-  qty: "1",
-  unitCost: "",
-});
 
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
@@ -483,16 +443,7 @@ function CreateBillModal({
         onSuccess: (bill) => {
           kept.forget();
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast({
-            // W-3048: a bill on a purchase order never moves stock itself.
-            title: purchaseOrderId
-              ? "Bill saved. Its purchase order moves the stock, not this bill."
-              : "Bill saved. Stock goes up when you mark it received.",
-            variant: "success",
-            action: bill?.id
-              ? { label: "View bill", onClick: () => router.push(`/vendor-bills/${bill.id}`) }
-              : undefined,
-          });
+          toast(billSavedToast(!!purchaseOrderId, bill?.id, router.push));
           onClose();
         },
         onError: (err: unknown) => {
@@ -646,21 +597,7 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {kept.restored && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-1 text-sm text-navy/80"
-            >
-              <span>Kept from before you closed it.</span>
-              <button
-                type="button"
-                onClick={startEmpty}
-                className="min-h-11 shrink-0 px-2 font-medium underline"
-              >
-                Start empty
-              </button>
-            </div>
-          )}
+          {kept.restored && <KeptBillNotice onStartEmpty={startEmpty} />}
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}

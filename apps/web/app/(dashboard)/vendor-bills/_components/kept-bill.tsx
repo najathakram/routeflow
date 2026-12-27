@@ -142,3 +142,34 @@ export function useKeptBill<L extends KeptLine>(
     },
   };
 }
+
+export function KeptBillNotice({ onStartEmpty }: { onStartEmpty: () => void }) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-1 text-sm text-navy/80"
+    >
+      <span>Kept from before you closed it.</span>
+      <button
+        type="button"
+        onClick={onStartEmpty}
+        className="min-h-11 shrink-0 px-2 font-medium underline"
+      >
+        Start empty
+      </button>
+    </div>
+  );
+}
+
+/** W-3048: say what moves the stock. A bill on a purchase order never does it itself. */
+export const billSavedToast = (
+  onPurchaseOrder: boolean,
+  billId: string | undefined,
+  go: (href: string) => void,
+) => ({
+  title: onPurchaseOrder
+    ? "Bill saved. Its purchase order moves the stock, not this bill."
+    : "Bill saved. Stock goes up when you mark it received.",
+  variant: "success" as const,
+  action: billId ? { label: "View bill", onClick: () => go(`/vendor-bills/${billId}`) } : undefined,
+});
