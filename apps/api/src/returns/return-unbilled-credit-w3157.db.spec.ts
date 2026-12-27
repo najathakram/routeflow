@@ -307,13 +307,20 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       };
     };
     /** A truck return of `qty` naming the first line, up to the goods' arrival. */
-    const receive = async (qty: number, role = "TENANT_ADMIN") => {
+    const receive = async (qty: number, role = "TENANT_ADMIN", named = true) => {
       const r: any = await as(() =>
         returns.create(
           {
             orderId: s.order.id,
             reason: "EXCESS_ORDER",
-            items: [{ productId: s.product.id, orderItemId: s.lines[0].id, qty, restock: true }],
+            items: [
+              {
+                productId: s.product.id,
+                orderItemId: named ? s.lines[0].id : undefined,
+                qty,
+                restock: true,
+              },
+            ],
           },
           s.admin.sub,
           role as any,
@@ -325,9 +332,9 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     };
     const refund = (id: string) => as(() => returns.processRefund(id, undefined, s.admin));
     /** Returns `qty` and says what that return credited and froze as never billed. */
-    const back = async (qty: number, role?: string) => {
+    const back = async (qty: number, role?: string, named?: boolean) => {
       const before = await credited();
-      const id = await receive(qty, role);
+      const id = await receive(qty, role, named);
       await refund(id);
       const item = await h.prisma.returnItem.findFirstOrThrow({ where: { returnId: id } });
       return {
@@ -923,6 +930,55 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
         }
         expect([role, first, second]).toEqual([role, 0, bill]);
       }
+    },
+    120_000,
+  );
+
+  // 4 of the 6 packs were never billed, however many returns bring them. A phone names only the product.
+  const DRIVER = (qty: number, named = false) => ["DRIVER", qty, named] as const;
+  const OFFICE = (qty: number) => ["TENANT_ADMIN", qty, true] as const;
+  // a case: its returns, what they and then Record return of 48 credit, and a dead bill of 6
+  it.each([
+    ["two by a driver", [DRIVER(2), DRIVER(2)], [0, 0, 10], undefined],
+    ["three by a driver", [DRIVER(1), DRIVER(1), DRIVER(2)], [0, 0, 0, 10], undefined],
+    ["office 3 then driver 1", [OFFICE(3), DRIVER(1)], [0, 0, 10], undefined],
+    ["driver 1 then office 3", [DRIVER(1), OFFICE(3)], [0, 0, 10], undefined],
+    // an office return of no more than is billed takes the billed packs, as before: once
+    ["office 2 then driver 2", [OFFICE(2), DRIVER(2)], [10, 0, 0], undefined],
+    ["driver 2 then office 2", [DRIVER(2), OFFICE(2)], [0, 10, 0], undefined],
+    ["named, voided", [DRIVER(2, true), DRIVER(2, true)], [0, 0, 10], "VOID"],
+    ["named, 1 then 3, voided", [DRIVER(1, true), DRIVER(3, true)], [0, 0, 10], "VOID"],
+    ["named, written off", [DRIVER(2, true), DRIVER(2, true)], [0, 0, 10], "WRITTEN_OFF"],
+    ["named, 1 then 3, written off", [DRIVER(1, true), DRIVER(3, true)], [0, 0, 10], "WRITTEN_OFF"],
+  ])(
+    "R-4741, a resized pack (%s): 4 packs, then 48 pieces, credit the bill once",
+    async (_, steps, want, dead) => {
+      const s = await resized({});
+      if (dead) {
+        const where = { tenantId: s.tenantId };
+        const {
+          id: _id,
+          invoiceId: _of,
+          ...row
+        } = await h.prisma.invoiceItem.findFirstOrThrow({
+          where,
+        });
+        await h.prisma.invoice.create({
+          data: {
+            ...where,
+            customerId: s.order.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `DEAD-${s.tenantId}`,
+            status: dead as any,
+            subtotal: 30,
+            total: 30,
+            items: { create: [{ ...row, qty: 6, subtotal: 30 }] } as any,
+          },
+        });
+      }
+      const credits: number[] = [];
+      for (const [role, qty, named] of steps) credits.push((await s.back(qty, role, named)).credit);
+      expect([...credits, await s.record(48)]).toEqual(want);
     },
     120_000,
   );
