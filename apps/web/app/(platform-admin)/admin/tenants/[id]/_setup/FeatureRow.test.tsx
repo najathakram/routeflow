@@ -1,8 +1,13 @@
 import * as React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { FeatureRow } from "./FeatureRow";
 import { buildRows } from "./feature-rows";
-import { NOW, SNAPSHOT } from "./setup.fixtures";
+import { eff, NOW, reg, SNAPSHOT } from "./setup.fixtures";
+
+jest.mock("@/lib/platform-admin/features", () => ({
+  writeTenantFeatureConfig: jest.fn(),
+  readTenantFeatureConfig: jest.fn(() => Promise.resolve({})),
+}));
 
 const rows = buildRows(SNAPSHOT);
 const get = (key: string) => rows.find((r) => r.key === key)!;
@@ -127,5 +132,47 @@ describe("FeatureRow says what else is needed (W-1954 A2c, F06)", () => {
     });
     expect(screen.getByText("Ready, nothing else to set")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set it" })).toBeNull();
+  });
+});
+
+describe("FeatureRow: the invoice pair (W-3162)", () => {
+  const A = "invoice_edit_moves_stock";
+  const config = {
+    fallbackMode: "off",
+    modes: [
+      { key: "off", label: "Off (today's behavior)" },
+      { key: "on", label: "On" },
+    ],
+  };
+  const side = (key: string, mode: "on" | "off") =>
+    eff(key, {
+      mode: {
+        value: mode,
+        effective: mode,
+        source: "TENANT",
+        allowed: ["off", "on"],
+        blocked: [],
+      },
+    });
+  const half = buildRows({
+    ...SNAPSHOT,
+    registry: [
+      reg(A, "Invoice edits move stock", { config } as never),
+      reg("invoice_edit_before_delivery", "Edit an invoice before delivery", { config } as never),
+    ],
+    effective: [side(A, "off"), side("invoice_edit_before_delivery", "on")],
+  })[0];
+
+  it("shows the half state on the row, and the radios agree: none is checked", async () => {
+    show(A, { row: half, tenantId: "t-1" });
+    expect(
+      screen.getByText(
+        'Half on: "Edit an invoice before delivery" is on, "Invoice edits move stock" is off',
+      ),
+    ).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Invoice edits move stock" }));
+    });
+    for (const r of screen.getAllByRole("radio")) expect(r).not.toBeChecked();
   });
 });

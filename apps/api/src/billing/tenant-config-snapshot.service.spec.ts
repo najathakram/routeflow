@@ -826,6 +826,77 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
     expect(t.state.snapshots[0].restoredAt).toBeNull();
   });
 
+  it("W-3162: with the moves-stock row held, a before-delivery row that turns it off is still restored", async () => {
+    const row = (id: string, featureKey: string, mode: string) =>
+      cfgRow({ id, featureKey, mode, settings: null });
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const t = fakeTx({ configs: [row("c-a", A, "off"), row("c-b", B, "on")], inTransit: 2 });
+    const id = await seedSnapshot(t, [row("c-a", A, "on"), row("c-b", B, "off")]);
+
+    const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(res!.held).toHaveLength(1);
+    expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
+  });
+
+  it("W-3162: new and changed rows are written in one key order", async () => {
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const row = (id: string, key: string, mode: string) =>
+      cfgRow({ id, featureKey: key, mode, settings: null });
+    // A is missing (a new row), B is off and old (a changed row)
+    const t = fakeTx({ configs: [row("c-b", B, "off")] });
+    const id = await seedSnapshot(t, [row("c-a", A, "on"), row("c-b", B, "on")]);
+    const written: string[] = [];
+    const cfg = t.tx.tenantFeatureConfig as any;
+    const { upsert, updateMany } = cfg;
+    cfg.upsert = async (args: any) => {
+      written.push(args.create.featureKey);
+      return upsert(args);
+    };
+    cfg.updateMany = async (args: any) => {
+      written.push(t.state.configs.find((c) => c.id === args.where.id)!.featureKey);
+      return updateMany(args);
+    };
+
+    await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(written).toEqual([B, A]);
+  });
+
+  it("W-3162: a held moves-stock row holds the before-delivery row too; with nothing open both restore", async () => {
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const row = (id: string, key: string, mode: string) =>
+      cfgRow({ id, featureKey: key, mode, settings: null });
+    const off = [row("c-a", A, "off"), row("c-b", B, "off")];
+    const on = [row("c-a", A, "on"), row("c-b", B, "on")];
+    const t = fakeTx({ configs: off.map((r) => ({ ...r })), inTransit: 2 });
+    const id = await seedSnapshot(t, on);
+
+    const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    const entry = (featureKey: string) => ({
+      kind: "invoice_switch",
+      featureKey,
+      from: "off",
+      to: "on",
+      reason: "INVOICE_SWITCH_OPEN_WORK",
+      openOrders: 2,
+      repeatingInvoices: 0,
+    });
+    expect(res!.held).toEqual([entry(A), entry(B)]);
+    expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
+    expect(res!.report).toMatchObject({ restored: 0, skipped: 2 });
+
+    const clear = fakeTx({ configs: off.map((r) => ({ ...r })) });
+    const id2 = await seedSnapshot(clear, on);
+    const done = await svc.restoreSnapshot(clear.tx, TENANT, id2, HIGH, NOW);
+    expect(done!.held).toEqual([]);
+    expect(clear.state.configs.map((c) => c.mode)).toEqual(["on", "on"]);
+  });
+
   it("a held snapshot supersedes NO older snapshot (it is still claimable, the older ones wait behind it)", async () => {
     const t = fakeTx({ configs: [fmRow("delivery")], inTransit: 1 });
     const older = await seedSnapshot(t, [cfgRow()], [], new Date("2026-09-05T00:00:00.000Z"));
