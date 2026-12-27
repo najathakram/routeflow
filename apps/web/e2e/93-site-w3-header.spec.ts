@@ -78,7 +78,15 @@ test.describe("T48e", () => {
     expect(CHROME_ROUTES.length).toBe(11);
   });
 
-  for (const route of CHROME_ROUTES) {
+  test("T48e /for-stores has no trial button outside its footer: its reader is a store (W-3299)", async ({
+    page,
+  }) => {
+    await open(page, "/for-stores", 393, 844);
+    await expect(page.locator('a.btn[href^="/signup"]')).toHaveCount(0);
+    await expect(page.locator('.site-header .nav a.btn[href="/buyer/login"]')).toBeVisible();
+  });
+
+  for (const route of CHROME_ROUTES.filter((r) => r !== "/for-stores")) {
     test(
       "T48e at 393x844 the header pill shows exactly when no watched trial button is in view: " +
         route,
@@ -259,14 +267,13 @@ for (const { route, scope } of [
 // 1440, where every description wraps to 2 lines, and 1100, where they wrap unevenly. Measured (A1): the wrap is
 // 3-2-2-2 lines from 1084 to 1108 and 2-2-2-2 from 1120, so 1100 is uneven (Starter's .pfor takes 3 lines, the others 2)
 // and 1440 is even. Without the grid rows (a planted no-subgrid) Starter's list starts lower at 1100 and this goes red.
-// "List top": the first li of ul.checks on /pricing. Home has no li (its cards hold a .pm meter, not a list), so on "/" the
-// .pm block's top is the list top.
+// "List top": the top of the .pm meter; the cards of both pages hold one instead of a list (W-3299).
 const PLAN_ALIGN_WIDTHS = [1440, 1100] as const;
 for (const route of ["/pricing", "/"] as const) {
   for (const w of PLAN_ALIGN_WIDTHS) {
     test(`K1 the lists of a plan row start at one top: ${route} @${w}x900`, async ({ page }) => {
       await open(page, route, w, 900);
-      const listSel = route === "/" ? ".pm" : "ul.checks > li:first-child";
+      const listSel = ".pm";
       const read = await page.evaluate((sel) => {
         const cards = Array.from(document.querySelectorAll("#pricing .pgrid--4 .pcard")).filter(
           (c) => c.getBoundingClientRect().height > 0,
@@ -307,13 +314,13 @@ for (const route of ["/pricing", "/"] as const) {
 // first, then the button). The gap from the list's border box bottom to the button's top is the designed one, read
 // from the page's own computed style (the card's row-gap, the list's margin-bottom, the button's margin-top), +-1px. This is what catches a hole between a list and its button (a list row
 // taller than its items, or a button moved without a margin). A margin change is a design change and moves the designed
-// gap with it (SA-1200 A6). The list is ul.checks on /pricing and the .pm meter on "/". The cards are hidden under
+// gap with it (SA-1200 A6). The list is the .pm meter on both pages (W-3299). The cards are hidden under
 // 900px (the plan table shows), so this runs at the K1 widths.
 for (const route of ["/pricing", "/"] as const) {
   for (const w of PLAN_ALIGN_WIDTHS) {
     test(`A4 the button follows right after its own list: ${route} @${w}x900`, async ({ page }) => {
       await open(page, route, w, 900);
-      const listSel = route === "/" ? ".pm" : "ul.checks";
+      const listSel = ".pm";
       const read = await page.evaluate((sel) => {
         const cards = Array.from(document.querySelectorAll("#pricing .pgrid--4 .pcard")).filter(
           (c) => c.getBoundingClientRect().height > 0,

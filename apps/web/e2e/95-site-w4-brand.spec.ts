@@ -33,7 +33,7 @@ for (const { w, h } of SCREENS) {
       [...document.querySelectorAll(".pgrid--4 .pcard")].map((card) => {
         const btn = card.querySelector(".pbtn");
         const pfor = card.querySelector(".pfor");
-        const list = card.querySelector(".checks");
+        const list = card.querySelector(".pm");
         const box = card.getBoundingClientRect();
         const shown = getComputedStyle(card).display !== "none" && box.width > 0 && box.height > 0;
         const top = (el: Element | null) =>

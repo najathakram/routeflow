@@ -103,8 +103,9 @@ html:not(.js-motion) .sc-ill{display:none}
 .stx-two>*{grid-area:1/1}
 .js-motion .stx-prog{display:block;position:absolute;left:0;right:0;top:0;height:4px;background:var(--rf-line)}
 .js-motion .stx-prog b{display:block;height:100%;background:var(--rf-steel);transform-origin:0 50%;transform:scaleX(0)}
-.js-motion .stx-steps{display:flex;visibility:hidden;position:absolute;left:24px;bottom:14px;gap:8px;margin:0;padding:0;list-style:none}
-.js-motion .stx-steps.is-on{visibility:visible}
+.js-motion .stx-steps{display:flex;position:absolute;left:24px;bottom:14px;gap:8px;margin:0;padding:0;list-style:none}
+/* out of their scenes the steps are unseen, but Tab still reaches and shows them, like Skip */
+.js-motion .stx-steps:not(.is-on):not(:has(:focus-visible)){opacity:0;pointer-events:none}
 .js-motion .stx-steps button{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px;border:0;border-radius:999px;font-family:inherit;font-weight:500;font-size:0;color:var(--rf-steel);background:var(--rf-bone);cursor:pointer}
 .js-motion .stx-steps button:hover{background:var(--rf-line)}
 .js-motion .stx-steps i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px/1 var(--rf-font);background:var(--rf-line);color:var(--rf-ink)}
