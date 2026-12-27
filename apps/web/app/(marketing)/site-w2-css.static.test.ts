@@ -258,6 +258,10 @@ describe("D-4: one focus token, set by the band, never a list of selectors", () 
     );
   const setsOnPanel = (decls: Record<string, string>) =>
     norm(decls["--rf-focus"] ?? "") === "var(--rf-on-panel)";
+  // A white surface inside a dark panel puts the text ring back: the panel's white ring is 1:1 on it (W-3299).
+  const whiteSetsText = (decls: Record<string, string>) =>
+    norm(decls["background"] ?? "") === "var(--rf-white)" &&
+    norm(decls["--rf-focus"] ?? "") === "var(--rf-text)";
   const inlineDecls = (style: string): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const d of style.split(";")) {
@@ -283,7 +287,7 @@ describe("D-4: one focus token, set by the band, never a list of selectors", () 
       if (r.selectors.every((s) => s === ":root") && rootOk) continue;
       if (r.selectors.includes(":root"))
         panelOffenders.push(`${where} (a :root setter out of scope)`);
-      setters.push({ where, ok: setsOnPanel(r.decls) });
+      setters.push({ where, ok: setsOnPanel(r.decls) || whiteSetsText(r.decls) });
     }
   };
 
@@ -317,6 +321,11 @@ describe("D-4: one focus token, set by the band, never a list of selectors", () 
       run(".t16-w5{background:var(--rf-panel);--rf-focus:var(--rf-on-panel)}", "x.css", false)
         .offenders,
     ).toEqual([]);
+    // W-3299: only a white surface may set the text ring, and only the text ring
+    const oks = (body: string) => run(`.q{${body}}`, "x.css", false).setters.map((x) => x.ok);
+    expect(oks("background:var(--rf-white);--rf-focus:var(--rf-text)")).toEqual([true]);
+    expect(oks("background:var(--rf-white);--rf-focus:var(--rf-accent)")).toEqual([false]);
+    expect(oks("--rf-focus:var(--rf-text)")).toEqual([false]);
   });
 
   it("the panel pin reads every form of the declaration (planted fixtures)", () => {

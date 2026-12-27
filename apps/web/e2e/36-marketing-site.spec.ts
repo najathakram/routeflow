@@ -53,6 +53,8 @@ const READY_MADE_ROUTES = [
   "/landing",
   "/getting-started",
   "/does-and-doesnt",
+  "/use-cases",
+  "/for-stores",
   "/data-in-and-out",
   "/security",
 ];
@@ -456,6 +458,8 @@ const COUNTED_ROUTES = [
   "/terms",
   "/getting-started",
   "/does-and-doesnt",
+  "/use-cases",
+  "/for-stores",
   "/data-in-and-out",
   "/security",
   "/signup",
@@ -756,6 +760,8 @@ const SITEMAP_PATHS = [
   "/terms",
   "/getting-started",
   "/does-and-doesnt",
+  "/use-cases",
+  "/for-stores",
   "/data-in-and-out",
   "/security",
 ];
@@ -799,7 +805,7 @@ test.describe("T16 — W8: head, share image and sitemap", () => {
     });
   }
 
-  test("T16 — the sitemap lists the 11 public pages and none of the old addresses", async ({
+  test("T16 — the sitemap lists the 13 public pages and none of the old addresses", async ({
     request,
   }) => {
     const response = await request.get("/sitemap.xml");
@@ -864,6 +870,8 @@ test.describe("T19 — ready-made pages are served, linked and clean", () => {
     ["/security", titled("Security and your data"), true],
     ["/company", titled("Company"), true],
     ["/contact", titled("Contact"), true],
+    ["/use-cases", titled("Use cases"), true],
+    ["/for-stores", titled("For stores"), true],
   ];
 
   for (const [route, title, indexable] of PAGES) {
@@ -1535,6 +1543,8 @@ test.describe("T21 — the motion does not depend on the visitor's motion settin
     "/contact",
     "/data-in-and-out",
     "/does-and-doesnt",
+    "/use-cases",
+    "/for-stores",
     "/getting-started",
     "/pricing",
     "/product",
