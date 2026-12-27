@@ -118,7 +118,7 @@ export function BulkSetCostModal({
                 </span>
                 <UnitCostInput
                   className="w-full sm:w-72"
-                  label={(unit) => `Cost per ${unit} for ${fullName(p.id, p.name)}`}
+                  label={(size) => `Cost per ${size} for ${fullName(p.id, p.name)}`}
                   hideLabel
                   placeholder="0.00"
                   sizes={sizesOf(p, entry)}

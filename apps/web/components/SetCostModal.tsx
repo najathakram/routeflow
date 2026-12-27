@@ -187,7 +187,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
           ) : (
             <>
               <UnitCostInput
-                label={(unit) => `Cost per ${unit} ($) *`}
+                label={(size) => `Cost per ${size} ($) *`}
                 required
                 autoFocus
                 placeholder="0.0000"
