@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
+import { REOPEN_ONLY_IF } from "./ReopenDeliveredTier";
 
 /**
  * The reason prompt for demoting an order (to PENDING / CONFIRMED). Extracted verbatim from
@@ -41,7 +42,7 @@ export function DemoteReasonModal({
   const description: Record<string, string> = {
     PENDING: "Why is this order being returned to pending?",
     CONFIRMED: reopening
-      ? "Why is this order being reopened?"
+      ? REOPEN_ONLY_IF
       : unmarkShipped
         ? "Why is this order being unmarked as shipped?"
         : "Why is this order being returned to confirmed?",
@@ -70,7 +71,9 @@ export function DemoteReasonModal({
             className="w-full resize-none rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:outline-none focus:ring-2 focus:ring-brand-500"
             rows={3}
             autoFocus // W-778 (F14): the cursor lands where the reason is typed
-            placeholder="e.g. Customer called to request a change…"
+            placeholder={
+              reopening ? "e.g. The goods never left" : "e.g. Customer called to request a change…"
+            }
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />

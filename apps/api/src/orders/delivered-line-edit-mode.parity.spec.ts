@@ -3,6 +3,7 @@
  * mobile read the shared ones. They must stay equal, word for word.
  */
 import { CORRECTION_BASES, LINE_EDIT_MODES, LOCKED_REASONS } from "./delivered-line-edit-mode";
+import * as copy from "./delivered-line-copy";
 import {
   CORRECT_IDENTITY_MESSAGE,
   LOCKED_COPY,
@@ -81,6 +82,13 @@ describe("line edit mode parity (@routeflow/types vs api)", () => {
       expect(shared().fillLockedCopy?.(reason, words)).toBe(lockedCopy(reason, words));
     }
     expect(shared().fillLockedCopy?.("UNIT", {})).toBe(lockedCopy("UNIT", {}));
+  });
+
+  it("no sentence sends anyone to set the order back, or promises a later update (W-3175)", () => {
+    for (const s of Object.values(copy).flatMap((v) =>
+      typeof v === "string" ? [v] : typeof v === "object" ? Object.values(v) : [],
+    ))
+      expect(s).not.toMatch(/reopen the order|mark the order delivered again|in the next update/i);
   });
 
   it("no sentence tells an admin a delivered line can never be changed (W-1441)", () => {

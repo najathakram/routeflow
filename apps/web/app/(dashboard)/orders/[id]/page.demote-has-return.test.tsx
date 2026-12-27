@@ -70,7 +70,7 @@ const reopenWith = async (refusal: unknown) => {
     </Providers>,
   );
   fireEvent.click(await screen.findByRole("button", { name: /Reopen order/ }));
-  fireEvent.change(await screen.findByPlaceholderText(/Customer called/), {
+  fireEvent.change(await screen.findByPlaceholderText(/goods never left/), {
     target: { value: "office correction" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));

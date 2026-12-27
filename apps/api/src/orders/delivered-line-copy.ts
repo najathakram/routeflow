@@ -5,31 +5,28 @@
  * word for word to these tables by `delivered-line-edit-mode.parity.spec.ts` (L-072); web and mobile import the
  * `@routeflow/types` copy.
  *
- * Every sentence says why and names a step that exists (SA-C 7176923474): "Mark the order delivered again" is the Mark
- * delivered button, "Reopen the order" the order's button. None says a line can never be changed: ROUTE and RETURN say an
- * admin can correct it in the next update (PR-1c, same merge window).
+ * Every sentence says why and names a step that exists (SA-C 7176923474). W-3175: none sends anyone to set the order back
+ * (it never helped a line that stays shut); goods that came back are a return.
  */
 export const LOCKED_COPY = {
-  REOPEN_FIRST: "Reopen the order to correct delivered items.",
   ON_RUN:
     "This order is on a delivery run. Complete its stop on the route, or take it off the run first.",
   ROUTE:
-    "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
-  RETURN:
-    "An item on this order had a return. Admins can correct it in the next update, landing with this one.",
+    "A driver delivered this item. To take goods back, record a return once the order is marked delivered.",
+  RETURN: "An item on this order had a return. To take more goods back, record another return.",
   RETURN_BASIS:
     "{item} has no Units per box set, so its return can't be counted. Set Units per box on the item, then try again.",
   RETURN_REMAINDER:
-    "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. Mark the order delivered again, then record a return.",
+    "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. To take goods back, record a return once the order is marked delivered.",
   RETURN_PRICE:
     "{item} was returned at the old price. To change the price, issue a credit memo for the difference.",
   SPLIT_BILL:
-    "Part of this order is billed on another invoice. Mark the order delivered again, then record a return or add a new order.",
+    "Part of this order is billed on another invoice. To take goods back, record a return once the order is marked delivered.",
   WRITTEN_OFF:
     "Invoice {invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.",
   SHIPMENT_BILLED:
-    "This order was billed when it shipped. Mark the order delivered again, then record a return for the difference.",
-  UNIT: "{item} is sold by unit and already invoiced. Mark the order delivered again, then record a return.",
+    "This order was billed when it shipped. It can be changed once it is marked delivered.",
+  UNIT: "{item} is sold by unit and already invoiced. To take goods back, record a return once the order is marked delivered.",
 } as const;
 
 /** STATUS: one sentence per status that holds a delivered line outside CONFIRMED / PARTIALLY_DELIVERED / DELIVERED. */
@@ -45,9 +42,9 @@ export const OPERATOR_NOTE = "Only an admin can correct a delivered line.";
 
 /** SA-1408 item 3 / SA-C 7176923474 change 2: today's text plus the admin sentence, on a reopened order. */
 export const OPERATOR_BELOW_MESSAGE =
-  "This line's quantity can't be less than what was delivered. Only an admin can correct a delivered line. To take goods back, mark the order delivered again, then record a return.";
+  "This line's quantity can't be less than what was delivered. Only an admin can correct a delivered line. To take goods back, record a return once the order is marked delivered.";
 export const OPERATOR_REMOVED_MESSAGE =
-  "This line was delivered, so it can't be removed. Only an admin can correct a delivered line. To take goods back, mark the order delivered again, then record a return.";
+  "This line was delivered, so it can't be removed. Only an admin can correct a delivered line. To take goods back, record a return once the order is marked delivered.";
 
 /** NEW-H1: CORRECT restates quantity, box split and price, or takes the line off: nothing that changes what the line is. */
 export const CORRECT_IDENTITY_MESSAGE = "To swap this item, take it off and add the right one.";
@@ -56,9 +53,9 @@ export const CORRECT_IDENTITY_MESSAGE = "To swap this item, take it off and add 
 export const CORRECT_WITH_RETURN_MESSAGE =
   "Save the delivered-item changes first, then add the return.";
 
-/** The admin's cut would leave an invoice paid beyond its new total (PR-1a only; "For now" goes with PR-1b, SA-C change 3). */
+/** The admin's cut would leave an invoice paid beyond its new total (PR-1a only). */
 export const CORRECT_OVERPAY_MESSAGE =
-  "This change would leave the invoice below what the customer already paid. For now, mark the order delivered again, then record a return for the difference.";
+  "This change would leave the invoice below what the customer already paid. To take goods back, record a return once the order is marked delivered.";
 
 /**
  * UNPROJECTED (SA-1415 table): the restatement cannot reach every invoice of the order (a line added on the invoice
@@ -75,7 +72,7 @@ export const EMPTIES_INVOICE_MESSAGE =
 
 /** Filed month (SA-1415 table, until PR-4 / SA-1511 replaces it): a correction that moves money in a filed month. */
 export const FILED_MONTH_MESSAGE =
-  "{month} is already filed. Mark the order delivered again, then record a return.";
+  "{month} is already filed. To take goods back, record a return once the order is marked delivered.";
 
 /**
  * SA-1544 P-5: a buyer's edit of a reopened order that still holds delivered goods. PLACEHOLDER until SA-C's words land

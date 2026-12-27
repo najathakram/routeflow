@@ -2,12 +2,13 @@ import * as React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
+import { deliveredRefusalOf } from "./_components/DeliveredLineRefusal";
 import OrderDetailPage from "./page";
 
 /**
- * W-1762: lowering a DELIVERED line is refused (409 LINE_ALREADY_DELIVERED). The refusal stays on the page next to the
- * lines with a "Reopen order" action (the existing reopen flow), never only a toast that disappears. One label for the
- * action: the reason prompt it opens says "Reopen order" too, not "Return to Confirmed".
+ * W-1762: a refused change of a DELIVERED line (409 LINE_ALREADY_DELIVERED) stays on the page next to the lines with the
+ * line's own reason, never only a toast that disappears. W-3175: an admin changes the line on the Delivered order itself, and
+ * no refusal sends anyone to "Reopen order"; the button and its reason box say it is only for goods that were not delivered.
  */
 const get = jest.fn();
 const patch = jest.fn();
@@ -56,27 +57,32 @@ const order = {
       deliveredQty: 5,
       unitPrice: 2,
       status: "DELIVERED",
-      lockedReason: "REOPEN_FIRST",
+      lineEditMode: "LOCKED",
+      lockedReason: "SPLIT_BILL",
     },
   ],
 };
 
-const refusal = (message = "Reopen the order to correct delivered items.") =>
+const refusal = () =>
   Object.assign(new Error("Request failed with status code 409"), {
-    response: { status: 409, data: { code: "LINE_ALREADY_DELIVERED", message } },
+    response: {
+      status: 409,
+      data: { code: "LINE_ALREADY_DELIVERED", message: "raw server text that must not show" },
+    },
   });
 
+const ONLY_IF =
+  "Only if the goods were not delivered. To change items, quantities or prices, use Edit Items: the order stays delivered.";
+
 const lowerAndSave = async (
-  reason?: string,
+  line: Record<string, unknown> = {},
   role: Parameters<typeof seedSession>[0] = "OPERATOR",
 ) => {
   seedSession(role);
   get.mockImplementation((url: string) => {
     if (url === "/orders/o1")
       return Promise.resolve({
-        data: reason
-          ? { ...order, lineItems: [{ ...order.lineItems[0], lockedReason: reason }] }
-          : order,
+        data: { ...order, lineItems: [{ ...order.lineItems[0], ...line }] },
       });
     if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
     return Promise.resolve({ data: [] });
@@ -101,94 +107,90 @@ beforeEach(() => {
 afterEach(() => seedSession(null));
 
 describe("W-1762: a refused edit of a delivered line", () => {
-  it("(a) stays on the page with a Reopen order action", async () => {
-    patch.mockRejectedValueOnce(refusal());
-    await lowerAndSave();
-    const note = await screen.findByTestId("delivered-line-refusal");
-    expect(note).toHaveTextContent(/Reopen the order to correct delivered items/);
-    expect(note).toHaveTextContent(/Nothing was saved/i);
-    expect(within(note).getByRole("button", { name: "Reopen order" })).toBeInTheDocument();
-  });
-
-  it("(b) Reopen order runs the existing reopen flow (reason, then PATCH status CONFIRMED)", async () => {
-    patch
-      .mockRejectedValueOnce(refusal())
-      .mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } });
-    await lowerAndSave();
-    const note = await screen.findByTestId("delivered-line-refusal");
-    fireEvent.click(within(note).getByRole("button", { name: "Reopen order" }));
-    fireEvent.change(await screen.findByPlaceholderText(/Customer called/), {
-      target: { value: "office correction" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
-    expect(patch.mock.calls[1][0]).toMatch(/\/orders\/o1\/status/);
-    expect(patch.mock.calls[1][1]).toMatchObject({ status: "CONFIRMED" });
-  });
-
-  it("(c) the Reopen order prompt never says Return to Confirmed", async () => {
-    patch.mockRejectedValueOnce(refusal());
-    await lowerAndSave();
-    fireEvent.click(
-      within(await screen.findByTestId("delivered-line-refusal")).getByRole("button", {
-        name: "Reopen order",
-      }),
-    );
-    expect(await screen.findByRole("heading", { name: "Reopen order" })).toBeInTheDocument();
-    expect(screen.queryByText(/Return to Confirmed/)).toBeNull();
-  });
-
   it.each([
     ["ROLE", "Delivered. This line can't be changed or removed. Add a note if needed."],
     [
       "ROUTE",
-      "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
+      "A driver delivered this item. To take goods back, record a return once the order is marked delivered.",
     ],
-  ])("%s refusal shows the server's reason and no Reopen order button", async (reason, message) => {
-    patch.mockRejectedValueOnce(refusal("raw server text that must not show"));
-    await lowerAndSave(reason);
-    const note = await screen.findByTestId("delivered-line-refusal");
-    expect(note).toHaveTextContent(message);
-    expect(note).not.toHaveTextContent(/raw server text/);
-    expect(within(note).queryByRole("button", { name: "Reopen order" })).toBeNull();
-    expect(screen.queryByText(/To change it, reopen the order/)).toBeNull();
-  });
+    [
+      "SPLIT_BILL",
+      "Part of this order is billed on another invoice. To take goods back, record a return once the order is marked delivered.",
+    ],
+    // an older server's reason this build does not know: the plain sentence, never a crash
+    ["REOPEN_FIRST", "Delivered. This line can't be changed or removed. Add a note if needed."],
+  ])(
+    "%s: the note names the line, says its reason and offers no Reopen order",
+    async (lockedReason, message) => {
+      patch.mockRejectedValueOnce(refusal());
+      await lowerAndSave({ lockedReason });
+      const note = await screen.findByTestId("delivered-line-refusal");
+      expect(note).toHaveTextContent(`Widget: ${message} Nothing was saved.`);
+      expect(note).not.toHaveTextContent(/reopen|raw server text/i);
+      expect(within(note).queryByRole("button")).toBeNull();
+    },
+  );
 
-  it("names the refused line and shows one Reopen order button while the note is up", async () => {
-    patch.mockRejectedValueOnce(refusal());
-    await lowerAndSave();
-    const note = await screen.findByTestId("delivered-line-refusal");
-    expect(note).toHaveTextContent(/^Widget:/);
-    expect(screen.getAllByRole("button", { name: "Reopen order" })).toHaveLength(1);
-  });
-
-  it("the note is gone after a reopen and a second save", async () => {
-    patch
-      .mockRejectedValueOnce(refusal())
-      .mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } })
-      .mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } });
-    await lowerAndSave();
-    fireEvent.click(
-      within(await screen.findByTestId("delivered-line-refusal")).getByRole("button", {
-        name: "Reopen order",
-      }),
-    );
-    fireEvent.change(await screen.findByPlaceholderText(/Customer called/), {
-      target: { value: "office correction" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(screen.queryByTestId("delivered-line-refusal")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: /^save changes$/i }));
-    await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
-    expect(screen.queryByTestId("delivered-line-refusal")).toBeNull();
-  });
-
-  it("Cancel after the refusal brings the top Reopen order button back", async () => {
+  it("Cancel after the refusal takes the note away", async () => {
     patch.mockRejectedValueOnce(refusal());
     await lowerAndSave();
     await screen.findByTestId("delivered-line-refusal");
     fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
     await waitFor(() => expect(screen.queryByTestId("delivered-line-refusal")).toBeNull());
     expect(screen.getAllByRole("button", { name: "Reopen order" })).toHaveLength(1);
+  });
+});
+
+describe("W-3175: a delivered line changed on the Delivered order", () => {
+  const correctable = { lineEditMode: "CORRECT", correctionBasis: "NONE", lockedReason: null };
+
+  it("an admin sees what changing it does, and a lower quantity is sent as a correction", async () => {
+    patch.mockResolvedValueOnce({ data: order });
+    await lowerAndSave(correctable, "TENANT_ADMIN");
+    expect(patch.mock.calls[0][0]).toBe("/orders/o1/items");
+    expect(patch.mock.calls[0][1].items).toEqual([
+      expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+    ]);
+  });
+
+  it("the note under the line is there before anything is saved, with no Substitute", async () => {
+    patch.mockReturnValueOnce(new Promise(() => undefined)); // the save stays open, so does the editor
+    await lowerAndSave(correctable, "TENANT_ADMIN");
+    expect(screen.getByTestId("correctable-note")).toHaveTextContent(
+      /^Delivered: 5.*Changing this corrects what was delivered\. Stock and the invoice update\./,
+    );
+    expect(screen.queryByText("Substitute")).toBeNull();
+  });
+
+  it("a correction and a return in one save: the next step in fixed words, never 'can't be changed'", () => {
+    const line = { ...order.lineItems[0], ...correctable } as never;
+    const words = (withReturn: boolean, l = line) =>
+      deliveredRefusalOf(refusal(), [l], [{ id: "li-1" }], withReturn)?.message;
+    expect(words(true)).toBe("Save the delivered-item changes first, then add the return.");
+    expect(words(false)).toMatch(/^Delivered\. This line can't be changed/);
+    expect(words(true, order.lineItems[0] as never)).toMatch(/^Part of this order is billed/);
+  });
+
+  it("Reopen order says it is only for goods not delivered, under the button and in its reason box", async () => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve({ data: url === "/orders/o1" ? order : [] }),
+    );
+    patch.mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } });
+    render(
+      <Providers>
+        <OrderDetailPage />
+      </Providers>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Reopen order" }));
+    expect(await screen.findByRole("heading", { name: "Reopen order" })).toBeInTheDocument();
+    expect(screen.getAllByText(ONLY_IF)).toHaveLength(2);
+    expect(screen.queryByText(/Return to Confirmed/)).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("e.g. The goods never left"), {
+      target: { value: "still on the dock" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][0]).toMatch(/\/orders\/o1\/status/);
+    expect(patch.mock.calls[0][1]).toMatchObject({ status: "CONFIRMED" });
   });
 });

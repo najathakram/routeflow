@@ -116,7 +116,7 @@ describe("replace-all refusal and line-delete pins (SA-1149 P-a..P-e)", () => {
     expect(countAcross("isLiveDeliveredLine")).toEqual({
       "orders/delivered-line-edit-mode.ts": 2,
       "orders/delivered-line-facts.ts": 1,
-      "orders/delivered-line-lock.ts": 3,
+      "orders/delivered-line-lock.ts": 4, // W-3175: the price-only entry of a line on a DELIVERED order
       "orders/delivered-stamp.ts": 1,
     });
     expect(

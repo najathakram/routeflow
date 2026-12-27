@@ -678,7 +678,7 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates));
+          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates, !!inlineReturn));
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -1333,10 +1333,7 @@ export default function OrderDetailPage() {
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
-                locked={
-                  !!order.editItemsLocked ||
-                  (isEditing && deliveredRefused?.reason === "REOPEN_FIRST")
-                }
+                locked={!!order.editItemsLocked}
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">
@@ -1436,10 +1433,7 @@ export default function OrderDetailPage() {
                 {overpay.node}
                 {stale.node}
                 {deliveredRefused && localStatus === "DELIVERED" && (
-                  <DeliveredLineRefusal
-                    refusal={deliveredRefused}
-                    onReopen={() => setDemoteTarget("CONFIRMED")}
-                  />
+                  <DeliveredLineRefusal refusal={deliveredRefused} />
                 )}
                 <InvoicedEditNotice invoices={order.invoices} />
                 <EditableLineItems

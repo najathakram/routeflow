@@ -13,10 +13,12 @@ const masterClass = (
   hasTenant: boolean,
   status: string,
   preHolds: boolean,
+  /** W-3175 changed this copy on purpose: on a DELIVERED order, a line the decider lets an admin correct joins the class. */
+  free: boolean,
 ) =>
   role === "TENANT_ADMIN" &&
   hasTenant &&
-  ["CONFIRMED", "PARTIALLY_DELIVERED"].includes(status) &&
+  (["CONFIRMED", "PARTIALLY_DELIVERED"].includes(status) || (status === "DELIVERED" && free)) &&
   preHolds;
 
 const B = [false, true];
@@ -97,7 +99,20 @@ describe("IF-1S PR 2: the correction lock class follows the decider", () => {
                             { role, hasTenant, status: orderStatus, preHolds },
                             preModes(line, f),
                           );
-                          const want = masterClass(role, hasTenant, orderStatus, preHolds);
+                          const want = masterClass(
+                            role,
+                            hasTenant,
+                            orderStatus,
+                            preHolds,
+                            !unitLabel &&
+                              ![
+                                onRun,
+                                routeRunLinked,
+                                liveReturn,
+                                partlyInvoiced,
+                                shipmentBilled,
+                              ].some(Boolean),
+                          );
                           if (got !== want && misses.length < 10)
                             misses.push(
                               `${JSON.stringify({ role, hasTenant, orderStatus, line })}: ${got}`,

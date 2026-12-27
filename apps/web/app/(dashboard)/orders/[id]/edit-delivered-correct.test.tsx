@@ -104,11 +104,11 @@ describe("a correctable delivered line (admin)", () => {
 describe("a locked delivered line shows the server's reason", () => {
   it("renders the line's own sentence", () => {
     render(
-      [line({ id: "l1", lockedHint: "Reopen the order to correct delivered items." })],
+      [line({ id: "l1", lockedHint: "A driver delivered this item." })],
       jest.fn(),
       new Set(["l1"]),
     );
-    expect(screen.getByText("Reopen the order to correct delivered items.")).toBeTruthy();
+    expect(screen.getByText("A driver delivered this item.")).toBeTruthy();
     expect(screen.queryByRole("spinbutton")).toBeNull();
   });
 });

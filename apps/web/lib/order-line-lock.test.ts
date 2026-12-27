@@ -98,8 +98,8 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
     expect(isLineDeliveredLocked("CONFIRMED", { id: "a", deliveredQty: 3 })).toBe(false);
   });
   it("a reason's sentence is the shared copy, with the item and invoice words filled", () => {
-    expect(lockedLineHint({ lockedReason: "REOPEN_FIRST" })).toBe(
-      "Reopen the order to correct delivered items.",
+    expect(lockedLineHint({ lockedReason: "ROUTE" })).toBe(
+      "A driver delivered this item. To take goods back, record a return once the order is marked delivered.",
     );
     expect(lockedLineHint({ lockedReason: "WRITTEN_OFF", lockedInvoiceNumber: "INV-9" })).toContain(
       "INV-9",
@@ -107,6 +107,11 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
     expect(lockedLineHint({ lockedReason: "UNIT" }, "Cola")).toMatch(/^Cola is sold by unit/);
     expect(lockedLineHint({ lockedReason: "STATUS", lockedStatus: "CANCELLED" })).toMatch(
       /cancelled/,
+    );
+  });
+  it("a reason this build does not know (another version's server) reads as the plain sentence", () => {
+    expect(lockedLineHint({ lockedReason: "REOPEN_FIRST" as never })).toBe(
+      DELIVERED_LINE_LOCK_HINT,
     );
   });
   it("ROLE: an operator is told who can correct; otherwise the old hint", () => {
@@ -117,7 +122,6 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
   });
   it("no admin-facing sentence says a line can't be changed or removed", () => {
     for (const r of [
-      "REOPEN_FIRST",
       "ON_RUN",
       "ROUTE",
       "RETURN",

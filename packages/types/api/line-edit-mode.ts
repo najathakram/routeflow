@@ -21,7 +21,6 @@ export const LOCKED_REASON_VALUES = [
   "ROLE",
   "UNIT",
   "STATUS",
-  "REOPEN_FIRST",
   "ON_RUN",
   "ROUTE",
   "RETURN",
@@ -61,26 +60,24 @@ export interface LineEditModeFields {
 
 /** The sentence for a LOCKED reason (Amendment 2 section D). `{n}` / `{item}` are filled by `fillLockedCopy`. */
 export const LINE_LOCKED_COPY: Record<Exclude<LineLockedReason, "ROLE" | "STATUS">, string> = {
-  REOPEN_FIRST: "Reopen the order to correct delivered items.",
   ON_RUN:
     "This order is on a delivery run. Complete its stop on the route, or take it off the run first.",
   ROUTE:
-    "A driver delivered this item. Admins can correct it in the next update, landing with this one.",
-  RETURN:
-    "An item on this order had a return. Admins can correct it in the next update, landing with this one.",
+    "A driver delivered this item. To take goods back, record a return once the order is marked delivered.",
+  RETURN: "An item on this order had a return. To take more goods back, record another return.",
   RETURN_BASIS:
     "{item} has no Units per box set, so its return can't be counted. Set Units per box on the item, then try again.",
   RETURN_REMAINDER:
-    "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. Mark the order delivered again, then record a return.",
+    "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. To take goods back, record a return once the order is marked delivered.",
   RETURN_PRICE:
     "{item} was returned at the old price. To change the price, issue a credit memo for the difference.",
   SPLIT_BILL:
-    "Part of this order is billed on another invoice. Mark the order delivered again, then record a return or add a new order.",
+    "Part of this order is billed on another invoice. To take goods back, record a return once the order is marked delivered.",
   WRITTEN_OFF:
     "Invoice {invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.",
   SHIPMENT_BILLED:
-    "This order was billed when it shipped. Mark the order delivered again, then record a return for the difference.",
-  UNIT: "{item} is sold by unit and already invoiced. Mark the order delivered again, then record a return.",
+    "This order was billed when it shipped. It can be changed once it is marked delivered.",
+  UNIT: "{item} is sold by unit and already invoiced. To take goods back, record a return once the order is marked delivered.",
 };
 
 /** STATUS: one sentence per order status that holds a delivered line but is not CONFIRMED / PARTIALLY_DELIVERED / DELIVERED. */

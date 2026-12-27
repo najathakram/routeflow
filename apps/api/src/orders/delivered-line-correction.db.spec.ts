@@ -580,14 +580,15 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
     },
   );
 
-  it("SA-1536 (y): on a DELIVERED office order an admin's L, N, B1 and take-off are each 409 REOPEN_FIRST, 0 moves", async () => {
-    const REOPEN = "Reopen the order to correct delivered items.";
+  it("SA-1536 (y): on a DELIVERED office order an admin's L, N, B1 and take-off are each saved, the order stays DELIVERED (W-3175)", async () => {
     const cases: Array<{
       name: string;
       q: number;
       d: number;
       rows: boolean;
       item: (id: string) => any;
+      shelf: number;
+      left: [number, number]; // the line's quantity and its delivered figure
     }> = [
       {
         name: "L cut 10/12 to 11",
@@ -595,6 +596,8 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         d: 10,
         rows: false,
         item: (id) => ({ id, qty: 11, correctDelivered: true }),
+        shelf: 91,
+        left: [11, 11],
       },
       {
         name: "N cut 10/12 to 10",
@@ -602,6 +605,8 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         d: 10,
         rows: false,
         item: (id) => ({ id, qty: 10, correctDelivered: true }),
+        shelf: 92,
+        left: [10, 10],
       },
       {
         name: "B1 cut 10/10 to 8",
@@ -609,6 +614,8 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         d: 10,
         rows: true,
         item: (id) => ({ id, qty: 8, correctDelivered: true }),
+        shelf: 92,
+        left: [8, 8],
       },
       {
         name: "take-off 10/10",
@@ -616,6 +623,8 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         d: 10,
         rows: true,
         item: (id) => ({ id, action: "CANCEL", deliveredTo: 0 }),
+        shelf: 100,
+        left: [0, 0],
       },
     ];
     for (const c of cases) {
@@ -623,21 +632,16 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       const o = await reopened([plain(p, c.q, c.d)], "DELIVERED");
       const id = o.lineItems[0].id;
       if (c.rows) await officeRow(o.id, { id, productId: p }, c.d);
-      const read = async () => ({
-        qty: Number((await line(o.id)).qty),
-        d: Number((await line(o.id)).deliveredQty),
-        status: (await line(o.id)).status,
-        rows: await raw.deliveryMutation.count({ where: { orderId: o.id } }),
-      });
-      const before = await read();
-      await expect(edit(o.id, { replaceAll: false, items: [c.item(id)] })).rejects.toMatchObject({
-        status: 409,
-        response: { message: expect.stringContaining(REOPEN) },
-      });
-      expect([c.name, await read()]).toEqual([c.name, before]);
-      expect(await stock(p)).toBe(90);
-      expect(await ledgerNet(p)).toBe(0);
-      expect(await audits(o.id)).toHaveLength(0);
+      await edit(o.id, { replaceAll: false, items: [c.item(id)] }); // master: 409, shelf 90
+      const a = await line(o.id);
+      expect([c.name, Number(a.qty), Number(a.deliveredQty), await stock(p)]).toEqual([
+        c.name,
+        ...c.left,
+        c.shelf,
+      ]);
+      expect(await ledgerNet(p)).toBe(c.shelf - 90);
+      expect(await audits(o.id)).toHaveLength(1);
+      expect((await raw.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("DELIVERED");
     }
   });
 

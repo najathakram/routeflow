@@ -37,20 +37,6 @@ export function stampedLinesOf(lines?: ReadonlyArray<StampedLine> | null) {
     }));
 }
 
-/** An order the server will not let staff answer on yet (REOPEN_FIRST): one line says what to do, no control. */
-export function reopenFirstLinesOf(lines?: ReadonlyArray<StampedLine> | null) {
-  return (lines ?? [])
-    .filter(
-      (l) =>
-        l.id &&
-        l.status !== "CANCELLED" &&
-        l.lineEditMode === "LOCKED" &&
-        l.lockedReason === "REOPEN_FIRST" &&
-        Number(l.deliveredQty ?? 0) - Number(l.qty ?? 0) > EPS,
-    )
-    .map((l) => ({ id: l.id as string, name: orderLineName(l) ?? "item" }));
-}
-
 export function StampedLineAnswers({
   orderId,
   lines,
@@ -60,26 +46,8 @@ export function StampedLineAnswers({
 }) {
   const [answered, setAnswered] = React.useState<Answered[]>([]);
   const open = stampedLinesOf(lines).filter((l) => !answered.some((a) => a.id === l.id));
-  const reopen = reopenFirstLinesOf(lines);
-  if (open.length === 0 && answered.length === 0 && reopen.length === 0) return null; // no mutation hook (no query client needed) on an ordinary order
-  return (
-    <>
-      {reopen.map((l) => (
-        <div
-          key={l.id}
-          role="status"
-          data-testid="stamped-line-reopen"
-          className="basis-full text-sm text-navy"
-        >
-          {l.name} was handed over above the quantity. Reopen the order first to say where the extra
-          pieces are.
-        </div>
-      ))}
-      {(open.length > 0 || answered.length > 0) && (
-        <Panel orderId={orderId} open={open} answered={answered} setAnswered={setAnswered} />
-      )}
-    </>
-  );
+  if (open.length === 0 && answered.length === 0) return null; // no mutation hook (no query client needed) on an ordinary order
+  return <Panel orderId={orderId} open={open} answered={answered} setAnswered={setAnswered} />;
 }
 
 function Panel({

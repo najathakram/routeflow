@@ -78,10 +78,10 @@ describe("deliveredLineEditMode", () => {
     });
   });
 
-  it("4: a DELIVERED order is LOCKED REOPEN_FIRST", () => {
-    expect(deliveredLineEditMode(line, facts({ orderStatus: "DELIVERED" }))).toMatchObject({
-      mode: "LOCKED",
-      reason: "REOPEN_FIRST",
+  it("4: a DELIVERED order answers what a CONFIRMED one does (W-3175)", () => {
+    expect(deliveredLineEditMode(line, facts({ orderStatus: "DELIVERED" }))).toEqual({
+      mode: "CORRECT",
+      basis: "OFFICE",
     });
   });
 
@@ -185,13 +185,13 @@ describe("deliveredLineEditMode", () => {
       });
   });
 
-  it("first hit wins: reopen-first outranks every later reason", () => {
+  it("first hit wins on a DELIVERED order too: the line's own reason", () => {
     expect(
       deliveredLineEditMode(
         line,
         facts({ orderStatus: "DELIVERED", liveReturn: true, partlyInvoiced: true }),
       ),
-    ).toMatchObject({ reason: "REOPEN_FIRST" });
+    ).toMatchObject({ reason: "RETURN" });
   });
 
   it("ROUTE and RETURN are separate named reasons (PR-1c flips each here); ON_RUN and STATUS stay", () => {

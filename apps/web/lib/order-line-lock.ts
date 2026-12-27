@@ -1,5 +1,6 @@
 import type { ItemUpdate } from "@/lib/api/orders";
 import {
+  LOCKED_REASON_VALUES,
   OPERATOR_CORRECT_NOTE,
   fillLockedCopy,
   type LineEditModeFields,
@@ -109,7 +110,7 @@ export function lockedLineHint(
   itemName?: string | null,
 ): string {
   const reason: LineLockedReason | null | undefined = line.lockedReason;
-  if (!reason) return DELIVERED_LINE_LOCK_HINT;
+  if (!reason || !LOCKED_REASON_VALUES.includes(reason)) return DELIVERED_LINE_LOCK_HINT; // another version's server
   if (reason === "ROLE")
     return line.lockedOperatorNote
       ? `Delivered. ${OPERATOR_CORRECT_NOTE}`

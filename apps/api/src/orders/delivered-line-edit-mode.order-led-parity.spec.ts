@@ -31,8 +31,8 @@ function referenceMode(
       operatorNote: facts.role === "OPERATOR" && asAdmin.mode === "CORRECT",
     });
   }
-  if (facts.orderStatus === "DELIVERED") return locked("REOPEN_FIRST");
-  if (!["CONFIRMED", "PARTIALLY_DELIVERED"].includes(facts.orderStatus))
+  // W-3175 changed this copy on purpose: a DELIVERED order was LOCKED (reopen first), it is judged like CONFIRMED now.
+  if (!["CONFIRMED", "PARTIALLY_DELIVERED", "DELIVERED"].includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN");
   const office = facts.officeLineIds.has(line.id);

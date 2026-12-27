@@ -497,7 +497,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
   it("shipped 10, bill 8, came back (admin): one SALE row of +2, delivered 8, order.line-corrected, on-hand 92", async () => {
     const s = await seed();
     const items = [{ id: s.lineA.id, qty: 8, correctDelivered: true }];
-    await edit(s, items); // today: 409 (REOPEN_FIRST copy)
+    await edit(s, items);
     const rows = await newRows(s);
     expect(rows.map((r) => ({ p: r.productId, type: r.type, q: Number(r.quantity) }))).toEqual([
       { p: s.pA.id, type: "SALE", q: 2 },
@@ -1020,13 +1020,12 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   // --- switch off: master's answer --------------------------------------------------------------------------------------
 
-  it("switch off: kept, came back, kept removal and came-back removal each get master's 409, 0 rows", async () => {
+  // W-3175: the two came-back answers save now with the switch off too (delivered-line-while-delivered.db.spec.ts).
+  it("switch off: kept and kept removal each get master's 409, 0 rows", async () => {
     const s = await seed({ on: false, withB: { d: 5 } });
     for (const items of [
       [{ id: s.lineA.id, qty: 8, billOnly: true }],
-      [{ id: s.lineA.id, qty: 8, correctDelivered: true }],
       [{ id: s.lineA.id, action: "CANCEL", billOnly: true }],
-      [{ id: s.lineA.id, action: "CANCEL", deliveredTo: 0 }],
     ]) {
       // eslint-disable-next-line no-await-in-loop
       await expect(edit(s, items)).rejects.toEqual(conflictCode("LINE_ALREADY_DELIVERED"));

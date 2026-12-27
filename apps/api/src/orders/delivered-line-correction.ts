@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, HttpException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { CorrectionBasis } from "@routeflow/types";
@@ -23,6 +23,7 @@ import {
   type DeliveredModes,
 } from "./delivered-line-facts";
 import { CORRECTABLE_STATUSES, isAdminForCorrection } from "./delivered-line-edit-mode";
+import { resolveEditedLineQty } from "./edited-line-qty";
 import {
   assertBillOnlyShape,
   assertDeliveredFiguresKnown,
@@ -231,7 +232,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let projectedNow: DeliveredModeInput["held"] | null = null;
   const modesOn = async (db: any, held: DeliveredModeInput["held"], status: string) => {
     projectedNow = await projectedHeldForCut(db, i.order.id, held, i.dto, i.isDiffPayload);
-    return deliveredLineModes({
+    const modes = await deliveredLineModes({
       deps: i.deps,
       db,
       order: i.order,
@@ -243,6 +244,26 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       mayEditIssued,
       readLed: ledRead,
     });
+    if (status !== OrderStatus.DELIVERED || ledByFacts(modes)) return modes;
+    // W-3175: DELIVERED keeps the ordinary rules (more pieces, a price, a note) for every line whose entry does not correct it:
+    // answer a stamped line, take the line off, or opt in and leave fewer pieces than were handed over.
+    for (const l of held) {
+      const mode = modes.get(l.id);
+      const entry = i.dto.replaceAll
+        ? undefined
+        : i.dto.items?.find((e) => (e.id ?? e.orderItemId) === l.id);
+      if (!mode || entry?.deliveredTo != null || entry?.customerHas != null) continue;
+      const counted = mode.mode === "CORRECT" && mode.basis === "OFFICE"; // else the whole line left
+      const left = counted ? Math.min(Number(l.qty), Number(l.deliveredQty)) : Number(l.qty);
+      const cut = entry?.correctDelivered && entryChangesQuantity(entry, l) ? entry : null;
+      const next = cut && (await resolveEditedLineQty(db, l as any, cut, () => {}).catch(unread));
+      if (!next || next.qty <= 0 || next.qty >= left - EPS) modes.set(l.id, { mode: "EDIT" }); // the write loop skips a 0
+    }
+    return modes;
+  };
+  const unread = (e: unknown) => {
+    if (e instanceof HttpException) return null; // the write loop refuses this entry itself
+    throw e;
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;

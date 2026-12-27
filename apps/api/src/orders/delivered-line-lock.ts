@@ -556,7 +556,9 @@ function reduceRestatedEntries<T extends DeliveredLockEntry>(
   const deliveredLines = new Map(held.filter(isDeliveredLine).map((l) => [l.id, l]));
   const isCorrect = (id: string) => modes.get(id)?.mode === "CORRECT";
   if (deliveredLines.size === 0) return items;
-  if (!perLine && ![...deliveredLines.keys()].some(isCorrect)) return items;
+  // W-3175: DELIVERED keeps the ordinary rules, but a price sent without a quantity would be dropped without a word.
+  const isDelivered = order.status === OrderStatus.DELIVERED;
+  if (!perLine && !isDelivered && ![...deliveredLines.keys()].some(isCorrect)) return items;
   const out = items.map((entry) => {
     const id = entry.id ?? entry.orderItemId;
     const line = id ? deliveredLines.get(id) : undefined;
@@ -576,7 +578,8 @@ function reduceRestatedEntries<T extends DeliveredLockEntry>(
     } else if (entry.billOnly === true) {
       return withoutUnchangedPriceAndUnit(entry, line); // IF-1S PR 2: an honoured "kept" cut on a BILL_ONLY line
     } else if (!pd && !(perLine && isLiveDeliveredLine(line) && !entryTouchesLine(entry, line))) {
-      return entry;
+      const plain = isDelivered && isLiveDeliveredLine(line) && modes.get(id)?.mode === "EDIT";
+      return plain && entryTouchesLine(entry, line) ? withHeldQtyWhenPriceOnly(entry, line) : entry;
     }
     const reduced: Record<string, unknown> = {};
     for (const key of DELIVERED_LINE_ALLOWED_FIELDS) {

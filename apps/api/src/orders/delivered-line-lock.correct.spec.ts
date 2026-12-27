@@ -278,6 +278,20 @@ describe("reduceDeliveredLineEntries (A1 B7 / B8, A2 M8)", () => {
     expect(reduceDeliveredLineEntries({ status: "CONFIRMED" }, live, real, op)).toEqual(real);
   });
 
+  it("W-3175: on DELIVERED a price with no quantity on an EDIT line carries the line's own; nothing else is touched", () => {
+    const edit = modes({ mode: "EDIT" });
+    const reduce = (item: any) =>
+      reduceDeliveredLineEntries({ status: "DELIVERED" }, live, [item], edit)?.[0];
+    expect(reduce({ id: "L1", unitPrice: 2 })).toEqual({ id: "L1", unitPrice: 2, qty: 10 }); // master: no qty, price dropped
+    for (const item of [
+      { id: "L1", unitPrice: 1 }, // the price it has
+      { id: "L1", qty: 12, unitPrice: 2 },
+      { id: "L1", qty: 10, unitPrice: 1 },
+      { id: "L1", notes: "n" },
+    ])
+      expect(reduce(item)).toBe(item);
+  });
+
   it("a status outside CONFIRMED / PARTIALLY_DELIVERED with no CORRECT line returns the items untouched", () => {
     const items = [{ id: "L1", qty: 10, unitPrice: 1 }];
     expect(reduceDeliveredLineEntries({ status: "DELIVERED" }, live, items, new Map())).toBe(items);

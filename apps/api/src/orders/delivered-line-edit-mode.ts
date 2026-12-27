@@ -26,7 +26,7 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  3 not a tenant admin / no tenant: ROLE
  *  3b (IF-1S) invoice-led, a caller who may correct the invoice but is not an admin, where an admin would get CORRECT:
  *     CORRECT (owner box 1), or BILL_ONLY when the business limits restocking to admins; otherwise ROLE
- *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
+ *  4 any status but CONFIRMED / PARTIALLY_DELIVERED / DELIVERED: STATUS (W-3175: a DELIVERED order stays delivered while it is corrected)
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
@@ -43,7 +43,6 @@ export const LOCKED_REASONS = [
   "ROLE",
   "UNIT",
   "STATUS",
-  "REOPEN_FIRST",
   "ON_RUN",
   "ROUTE",
   "RETURN",
@@ -60,7 +59,7 @@ export const CORRECTION_BASES = [
   "ROUTE",
 ] as const satisfies readonly CorrectionBasis[];
 
-/** The statuses a CORRECT may run on (an allow-list, A2 M8). */
+/** The statuses whose every admin edit is in the correction lock class (A2 M8); the decider also corrects a DELIVERED order. */
 export const CORRECTABLE_STATUSES: readonly string[] = [
   OrderStatus.CONFIRMED,
   OrderStatus.PARTIALLY_DELIVERED,
@@ -178,11 +177,8 @@ export function deliveredLineEditMode(
       operatorNote: facts.role === UserRole.OPERATOR && asAdmin.mode === "CORRECT",
     });
   }
-  // 4 (IF-1S): an invoice-led sale is corrected from its invoice after delivery, so DELIVERED is correctable there.
-  const invoiceLedDelivered = facts.invoiceLed && facts.orderStatus === OrderStatus.DELIVERED;
-  if (facts.orderStatus === OrderStatus.DELIVERED && !invoiceLedDelivered)
-    return locked("REOPEN_FIRST");
-  if (!invoiceLedDelivered && !CORRECTABLE_STATUSES.includes(facts.orderStatus))
+  // 4 (W-3175): a DELIVERED order is judged like a CONFIRMED one, and it stays DELIVERED.
+  if (![...CORRECTABLE_STATUSES, OrderStatus.DELIVERED].includes(facts.orderStatus))
     return locked("STATUS", { status: facts.orderStatus });
   if (facts.onRun) return locked("ON_RUN"); // 5
   const office = facts.officeLineIds.has(line.id);

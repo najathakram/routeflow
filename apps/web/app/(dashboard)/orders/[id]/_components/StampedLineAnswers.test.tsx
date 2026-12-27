@@ -1,6 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { StampedLineAnswers, reopenFirstLinesOf, stampedLinesOf } from "./StampedLineAnswers";
+import { StampedLineAnswers, stampedLinesOf } from "./StampedLineAnswers";
 
 const mutateAsync = jest.fn();
 jest.mock("@/lib/api/orders", () => ({
@@ -35,13 +35,17 @@ describe("stampedLinesOf", () => {
   });
 });
 
-describe("a delivered order the server says to reopen first", () => {
-  it("shows one line and no control", () => {
-    const lines = [stamped({ lineEditMode: "LOCKED", lockedReason: "REOPEN_FIRST" })];
-    expect(reopenFirstLinesOf(lines).map((l) => l.id)).toEqual(["L1"]);
-    render(<StampedLineAnswers orderId="o1" lines={lines} />);
-    expect(screen.getByTestId("stamped-line-reopen")).toHaveTextContent("Reopen the order first");
-    expect(screen.queryByRole("button")).toBeNull();
+describe("W-3175: a Delivered order", () => {
+  it("offers the two answers right there, and never says to reopen the order", () => {
+    render(<StampedLineAnswers orderId="o1" lines={[stamped({ status: "DELIVERED" })]} />);
+    expect(screen.getByRole("button", { name: "Customer has them" })).toBeInTheDocument();
+    expect(screen.queryByText(/reopen/i)).toBeNull();
+  });
+
+  it("a locked line shows nothing", () => {
+    const lines = [stamped({ lineEditMode: "LOCKED", lockedReason: "ROUTE" })];
+    const { container } = render(<StampedLineAnswers orderId="o1" lines={lines} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 
