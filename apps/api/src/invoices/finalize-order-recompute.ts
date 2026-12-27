@@ -332,6 +332,8 @@ export async function finalizeOrderRecompute(params: {
   subtotal: number;
   categoryTaxSum: number;
   invoices: any[];
+  /** W-3234: the order's own discount, where its invoices bill only part of it. */
+  discount?: number;
   /** Out-param (row 372 MF2): set when an orphan line was written, so the caller bumps the revision. */
   touched?: { lines: boolean };
 }): Promise<OrderRecomputeTotals> {
@@ -386,9 +388,9 @@ export async function finalizeOrderRecompute(params: {
   // stays in step with what the invoices actually charged. The ONE formula (`sumInvoiceTotals`).
   // W-762 / SA-918: the order's discount, as its invoices carry it (generation allocates Order.discountAmount across
   // them exactly), read the way the fee is read above.
-  const discountSum = roundMoney(
-    invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0),
-  );
+  const discountSum =
+    params.discount ??
+    roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
   const { regularTax: tax, total } = orderTotalsOfSums(
     { subtotal, levy: categoryTaxSum },
     { taxRate: effectiveTaxRate, shipping: shippingFeeSum, discount: discountSum, discountBase },

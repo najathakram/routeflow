@@ -467,8 +467,66 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
 
   describe("switch on", () => {
     const raise: Typed = { 0: { qty: 12 } };
+    const priceA: Typed = { 0: { unitPrice: 6 } };
+    const priceB: Typed = { 1: { unitPrice: 5 } };
+    const boxedRaise: Typed = { 0: { qty: 60, boxes: 5, pieces: 0 } };
 
-    it.each<[string, Sale]>([["wholly billed", { lines: WHOLE }]])(
+    it.each<[string, Sale, Typed, number]>([
+      ["T1 A to 12, one draft", {}, raise, 78],
+      ["T2 A to 12, two drafts", { split: TWO }, raise, 78],
+      ["T3 A at 6.00", {}, priceA, 78],
+      ["T4 the short line B at 5.00", {}, priceB, 71],
+      ["T5 D added, one draft", {}, { addD: true }, 77],
+      ["T6 1.00 off the short line", {}, { 1: { discount: 1 } }, 67],
+      ["T6 1.00 off A", {}, { 0: { discount: 1 } }, 67],
+      ["T7 A at 6.00, the short line sent", { split: TWO, sent: 1 }, priceA, 78],
+      ["T8 boxed, price of A", { lines: BOXED }, { 0: { unitPrice: 31 } }, 141.67],
+      ["T8 boxed, price of the short line", { lines: BOXED }, { 1: { unitPrice: 11 } }, 138.83],
+      ["T8 boxed, A raised", { lines: BOXED }, boxedRaise, 167.67],
+      ["T9 a levy a piece, A at 6.00", { lines: LEVIED }, priceA, 101],
+      ["T9 a levy a piece, A to 12", { lines: LEVIED }, raise, 105],
+      ["T10 order discount 7.60", { discount: 7.6 }, priceA, 71.2],
+      ["T10 fee 7.00", { fee: 7 }, priceA, 85],
+      ["T10 20.00 paid", { paid: 20 }, priceA, 78],
+      ["guard: A cut to 8", {}, { 0: { qty: 8 } }, 58],
+      ["guard: C taken off", {}, { 2: null }, 62],
+      ["guard: nothing typed", {}, {}, 68],
+      ["guard: wholly billed, A to 12", { lines: WHOLE }, raise, 86],
+      ["guard: wholly billed, A at 6.00", { lines: WHOLE }, priceA, 86],
+      ["guard: wholly billed, B at 5.00", { lines: WHOLE }, priceB, 81],
+      ["guard: wholly billed, D added", { lines: WHOLE }, { addD: true }, 85],
+    ])(
+      "%s: kept by two notes on the order",
+      async (_n, sale, typed, right) => {
+        const s = await sell(sale);
+        expect(await type(s, typed)).toBe("saved");
+        const typedAs = await state(s);
+        expect([await note(s), await note(s)]).toEqual(["saved", "saved"]);
+        const now = await state(s);
+        expect({ typed: typedAs.billed, after: now.billed, stock: now.stock }).toEqual({
+          typed: right,
+          after: right,
+          stock: typedAs.stock,
+        });
+      },
+      90_000,
+    );
+
+    it("T11, T12 A at 6.00, then C to 4 on the order bills 84.00, then Update from order bills all of it", async () => {
+      const s = await sell({});
+      expect(await type(s, priceA)).toBe("saved");
+      expect(await cTo4(s)).toBe("saved");
+      expect((await figures(s)).billed).toBe(84);
+      const all = await sell({});
+      expect(await type(all, priceA)).toBe("saved");
+      expect(await updateFromOrder(all)).toBe("saved");
+      expect(await figures(all)).toMatchObject({ billed: 86, order: 86 });
+    }, 90_000);
+
+    it.each<[string, Sale]>([
+      ["wholly billed", { lines: WHOLE }],
+      ["B billed short", {}],
+    ])(
       "S1 A to 12, then Update from order, twice (%s): the order, the invoice and the stock agree",
       async (_n, sale) => {
         const s = await sell(sale);

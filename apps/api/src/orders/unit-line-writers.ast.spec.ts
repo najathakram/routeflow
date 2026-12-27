@@ -1186,6 +1186,10 @@ const REVISIONS: Record<string, RevisionRow> = {
     kind: "BUMPS",
     why: "invoice edit back-synced onto the order's lines: SYSTEM_INVOICE_SYNC revision in tx, only when a sale field was written",
   },
+  "invoices/order-backsync-lines.ts::repriceShortLine": covered(
+    RECOMPUTE,
+    "W-3234: its one caller; beside a line billed short the revision stays on purpose, so a page opened before still saves",
+  ),
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": covered(
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",

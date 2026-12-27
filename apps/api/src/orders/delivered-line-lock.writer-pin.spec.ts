@@ -232,6 +232,10 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "excluded: the invoice is the billing authority (SA-803/B663); B1050 keeps stock booked at max(qty, delivered)",
   },
+  "invoices/order-backsync-lines.ts::repriceShortLine": {
+    kind: "excluded",
+    reason: "excluded: the price and the line's money only, never its quantity (W-3234)",
+  },
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": {
     kind: "excluded",
     reason:

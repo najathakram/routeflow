@@ -26,6 +26,11 @@ const REGISTRY: Record<string, Entry> = {
   "orders/orders.service.ts::approveChangeRequestAtStop": { kind: "order" },
   "order-templates/order-templates.service.ts::createOrderFromTemplate": { kind: "order" },
   "invoices/order-backsync.ts::recomputeOrderFromInvoices": { kind: "order" }, // R-1711 PR-1: moved out of invoices.service.ts
+  "invoices/order-backsync-lines.ts::repriceShortLine": {
+    kind: "exempt",
+    reason:
+      "W-3234: writes only OrderItem.unitPrice and subtotal of a line billed short - no qty, pack or composition column",
+  },
   "invoices/invoice-customer-move.ts::restampMsrp": {
     kind: "exempt",
     reason:

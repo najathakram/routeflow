@@ -1,5 +1,13 @@
-import { normalizeBoxesPieces, roundMoney, splitMatchesQty } from "@routeflow/pricing";
+import {
+  computeLineSubtotal,
+  normalizeBoxesPieces,
+  prorateLineSubtotal,
+  roundMoney,
+  splitMatchesQty,
+} from "@routeflow/pricing";
 import { finiteStoredMoney } from "../common/money-invariants.util";
+import { customerIsTaxExempt } from "../orders/order-totals";
+import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 
 /**
@@ -138,6 +146,36 @@ export function orderLineUnchanged(
       : []),
   ];
   return want.every(([k, v]) => ignore.includes(k) || sameValue(existing[k], v));
+}
+
+/**
+ * W-3234: an order line its one draft bills short takes the price typed there, at its own quantity. Its money is the price's
+ * own figure when a rebuild prorates that back to what the draft says, else the draft's money scaled up (a line discount, an
+ * odd cent). Two invoice rows on it, or an issued one (SA-760): the order's price stands. True when it was written.
+ */
+export async function repriceShortLine(
+  db: any,
+  customerId: string,
+  agg: { line: any; n: number; qty: number; subtotal: number; unitPrice: number; sample: any },
+  invoices: ReadonlyArray<{ id: string; status: unknown }>,
+): Promise<boolean> {
+  const { line, sample, unitPrice } = agg;
+  if (agg.n !== 1 || invoices.find((i) => i.id === sample.invoiceId)?.status !== "DRAFT")
+    return false;
+  const qty = Number(line.qty);
+  const pack = Number(line.unitsPerBox ?? 0);
+  const freeUnits = Number(line.promoFreeUnits ?? 0);
+  const billed = roundMoney(agg.subtotal);
+  const backTo = (sum: unknown) =>
+    prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
+  if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
+  const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
+  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
+  Object.assign(line, { unitPrice, subtotal }); // the caller sums the lines it was handed
+  await db.orderItem.update({ where: { id: line.id }, data: { unitPrice, subtotal } });
+  const exempt = await customerIsTaxExempt(db, customerId);
+  await recomputeLineCategoryTaxes(db, [line], undefined, exempt);
+  return true;
 }
 
 /** Row 372: the columns whose rewrite is bookkeeping, never a change to what the order sells. */

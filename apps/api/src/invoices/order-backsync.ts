@@ -4,6 +4,7 @@ import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { linePositionAllocator } from "../orders/line-position";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
 import { settleBackSyncStock } from "./backsync-stock-settle";
@@ -15,8 +16,14 @@ import {
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
+import { isInvoiceLed } from "./invoice-led";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
-import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
+import {
+  orderLineShape,
+  orderLineUnchanged,
+  repriceShortLine,
+  SALE_NEUTRAL_COLUMNS,
+} from "./order-backsync-lines";
 import { logSkippedMatches } from "./order-item-provenance";
 
 /**
@@ -94,16 +101,29 @@ export async function recomputeOrderFromInvoices(
   logSkippedMatches(host.logger, orderId, freeformSkipped, coverage);
   const touched = { lines: false }; // row 372 MF2: any order line sale field written below
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
+  const partly = !coverage.fullyCovered;
   if (!coverage.fullyCovered) {
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
-    await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
-    return coverage.totals;
+    // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
+    // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
+    const follows =
+      coverage.skippedAmbiguousLineIds.length === 0 &&
+      (await isInvoiceLed(host.featureConfig, tenantId));
+    if (!follows) {
+      await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
+      return coverage.totals;
+    }
   }
 
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of byTarget) {
     const existing = agg.line;
+    if (partly && existing && agg.qty < Number(existing.qty) - QTY_EPSILON) {
+      // billed short on purpose: the order keeps its quantity and takes a new price; its money is summed below
+      if (await repriceShortLine(db, order.customerId, agg, invoices)) touched.lines = true;
+      continue;
+    }
     const lineSubtotal = roundMoney(agg.subtotal);
     const lineCategoryTax = roundMoney(agg.categoryTax);
     // BUY_N_GET_M: mirror the BILLED free units back too, so the order line's
@@ -175,6 +195,12 @@ export async function recomputeOrderFromInvoices(
     }
   }
 
+  // a line billed short, or not at all, stays on the order at its own money
+  for (const li of partly ? [...existingById.values()] : []) {
+    if (li.status === "CANCELLED") continue;
+    subtotal += Number(li.subtotal);
+    categoryTaxSum += Number(li.categoryTaxAmount ?? 0);
+  }
   await syncOrderLineCompositions(db, orderId, tenantId, host.featureConfig);
   // B667: cancelling an orphan and rewriting the order's totals — coverage was already
   // confirmed above, before this loop ran.
@@ -183,7 +209,8 @@ export async function recomputeOrderFromInvoices(
     orderId,
     order,
     deliveredBasis,
-    unbilled: existingById,
+    unbilled: partly ? new Map() : existingById,
+    ...(partly ? { discount: Number(order.discountAmount ?? 0) } : {}), // its invoices carry only their share
     subtotal,
     categoryTaxSum,
     invoices,
@@ -192,6 +219,7 @@ export async function recomputeOrderFromInvoices(
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
   if (touched.lines) await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
+  if (partly) touched.lines = false; // W-3234: beside a short line a page opened before it still saves, as today
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
   return totals;
 }
