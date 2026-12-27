@@ -60,7 +60,7 @@ for (const { w, h } of SCREENS) {
       const [b, t] = [(await mail.boundingBox())!, (await page.locator(".pl-wrap").boundingBox())!];
       expect(b.y).toBeGreaterThan((await page.locator(".pl .plp--w").boundingBox())!.y);
       expect(b.y + b.height).toBeLessThan(t.y + t.height);
-      expect(b.x + b.width).toBeLessThan(t.x + t.width);
+      expect(t.x + t.width - (b.x + b.width), "under Custom, at the right").toBeCloseTo(16, 0);
       return;
     }
     expect(cards.length, "the four plan cards are shown").toBeGreaterThanOrEqual(4);

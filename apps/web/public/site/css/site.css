@@ -290,7 +290,7 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
   .home #pricing .pgrid--4{display:grid;grid-template-columns:1fr;gap:16px}
   /* /pricing/: the Enterprise card's own button stays, inside the plan list under its "Custom" */
   .pg-top .pl-wrap{padding-bottom:60px}
-  .pg-top .pgrid--4{display:block;position:relative;margin:-56px 16px 12px auto}
+  .pg-top .pgrid--4{display:block;position:relative;width:fit-content;margin:-56px 16px 0 auto;padding-bottom:12px}
   .pg-top .pcard,.pg-top .pcard>:not(#contact){display:none}
   .pg-top .pcard:last-child{display:contents}
   .pg-top #contact{width:auto;min-height:44px;padding:0 20px}
