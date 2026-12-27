@@ -11,6 +11,7 @@ const UNCONFIRMED_COPY =
 const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
+const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";
 
 export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
   const api = React.useRef({ toast, dismiss });
@@ -23,8 +24,10 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       if (shown) api.current.dismiss(shown);
       shown = undefined;
     };
-    /** True when the answer is a replay, and then it was said. */
-    const replayed = (invoice: { replayed?: boolean } | undefined) => {
+    /** True when the answer is a replay, and then it was said. A new invoice for a removed one is said too. */
+    const replayed = (invoice: { replayed?: boolean; replacedRemoved?: boolean } | undefined) => {
+      if (invoice?.replacedRemoved)
+        api.current.toast({ title: REPLACED_COPY, variant: "info", duration: LONG_TOAST_MS });
       if (!invoice?.replayed) return false;
       api.current.toast({ title: REPLAYED_COPY, variant: "info", duration: LONG_TOAST_MS });
       return true;
@@ -62,7 +65,9 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       replayed,
       unconfirmed,
       /** Wraps an awaited create, remembering its error so a later catch knows where it came from. */
-      async create<T extends { replayed?: boolean }>(call: Promise<T>): Promise<T> {
+      async create<T extends { replayed?: boolean; replacedRemoved?: boolean }>(
+        call: Promise<T>,
+      ): Promise<T> {
         try {
           const invoice = await call;
           replayed(invoice);

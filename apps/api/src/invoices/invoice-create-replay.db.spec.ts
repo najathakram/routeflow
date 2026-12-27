@@ -184,6 +184,73 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
   });
 
+  it("4f. W-3296: the same save 13 days later is still the same invoice (the web keeps the draft and its key 14 days)", async () => {
+    const key = `if1a-late-${run}`;
+    const first: any = await create(key);
+    const at = new Date(Date.now() - 13 * 24 * 60 * 60 * 1000);
+    await prisma.$executeRaw`UPDATE "IdempotencyKey" SET "createdAt" = ${at} WHERE "keyHash" = ${idem.hashFor(key, tenantId, "invoiceCreate")}`;
+    const late: any = await create(key);
+    expect(await invoiceRows()).toHaveLength(1);
+    expect(late.id).toBe(first.id);
+  });
+
+  /** Re-dates the key's row, as if it had been written `hours` ago. */
+  const age = (key: string, hours: number) =>
+    prisma.$executeRaw`UPDATE "IdempotencyKey" SET "createdAt" = ${new Date(Date.now() - hours * 60 * 60 * 1000)} WHERE "keyHash" = ${idem.hashFor(key, tenantId, "invoiceCreate")}`;
+  const voidInvoice = (id: string) =>
+    prisma.invoice.updateMany({ where: { id }, data: { status: "VOID" } });
+
+  it("4g. after 25 h a changed body saves, and a voided invoice saves", async () => {
+    const changed = `if1a-old-changed-${run}`;
+    await create(changed);
+    await age(changed, 25);
+    await create(changed, 11);
+    expect(await invoiceRows()).toHaveLength(2);
+    await prisma.invoiceItem.deleteMany({ where: { tenantId } });
+    await prisma.invoice.deleteMany({ where: { tenantId } });
+    const voided = `if1a-old-void-${run}`;
+    const first: any = await create(voided);
+    await voidInvoice(first.id);
+    await age(voided, 25);
+    const next: any = await create(voided);
+    const rows = await invoiceRows();
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((r: any) => r.status !== "VOID").map((r: any) => r.id)).toEqual([next.id]);
+  });
+
+  it("4h. after 25 h and a void, two at once make one new invoice", async () => {
+    const key = `if1a-old-race-${run}`;
+    const first: any = await create(key);
+    await voidInvoice(first.id);
+    await age(key, 25);
+    const [a, b]: any[] = await Promise.all([create(key), create(key)]);
+    expect(await invoiceRows()).toHaveLength(2);
+    expect(a.id).toBe(b.id);
+    expect(a.id).not.toBe(first.id);
+  });
+
+  it("4i. W-3296: the same body typed again weeks later on a new form (a new key) makes a second invoice", async () => {
+    const old = `if1a-again-old-${run}`;
+    const first: any = await create(old);
+    await age(old, 21 * 24);
+    const second: any = await create(`if1a-again-new-${run}`);
+    expect(await invoiceRows()).toHaveLength(2);
+    expect(second.id).not.toBe(first.id);
+    expect(second).not.toHaveProperty("replayed");
+  });
+
+  it("4j. W-3296: the same basket for the same customer every week is never caught", async () => {
+    const made: any[] = [];
+    for (const daysAgo of [21, 14, 7, 0]) {
+      const key = `if1a-weekly-${daysAgo}-${run}`;
+      made.push(await create(key));
+      await age(key, daysAgo * 24);
+    }
+    expect(await invoiceRows()).toHaveLength(4);
+    expect(new Set(made.map((m) => m.id)).size).toBe(4);
+    for (const m of made) expect(m).not.toHaveProperty("replayed");
+  });
+
   it("4b. a sequential replay reserves no number: the next new invoice takes the very next one", async () => {
     const first: any = await create(`if1a-seq-${run}`);
     const replay: any = await create(`if1a-seq-${run}`);

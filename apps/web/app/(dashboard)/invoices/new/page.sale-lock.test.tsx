@@ -227,6 +227,30 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
     expect(mockCreateSale.mock.calls[1][0]).toEqual(mockCreateSale.mock.calls[0][0]);
   });
 
+  it("W-3296: voided on Try again: the panel goes, the line is still there, one message says so, and the next press is a new sale", async () => {
+    const user = await ringAndFail(fiveHundred);
+    await user.click(screen.getByRole("button", { name: COPY.tryAgain }));
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(2));
+    mockToast.mockClear();
+    act(() =>
+      callOpts(1).onError({ response: { status: 409, data: { code: "COUNTER_SALE_VOIDED" } } }),
+    );
+    expect(screen.queryByTestId("sale-unknown")).toBeNull();
+    expect(screen.getByDisplayValue("Widget")).toBeInTheDocument();
+    expect(screen.getByLabelText("Unit price")).toBeEnabled();
+    expect(mockToast.mock.calls.map((c) => c[0])).toEqual([
+      expect.objectContaining({
+        title: "Your earlier sale was voided, cancelled or written off",
+        description:
+          "Nothing new was saved, and everything you entered is still here. Check recent orders first. Saving again makes a new sale.",
+        variant: "warning",
+      }),
+    ]);
+    await submit(user);
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
   it.each([
     [
       "orderId",
