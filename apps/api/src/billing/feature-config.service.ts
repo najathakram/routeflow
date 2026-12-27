@@ -485,7 +485,7 @@ export class FeatureConfigService {
         [second]: await this.storedMode(tenantId, second, tx),
       };
       if (expected !== undefined && before[key] !== expected) throw changedMeanwhile();
-      // off and clear are never refused and count nothing
+      // off and clear never ask and count nothing
       const counted = await this.checkInvoiceSwitch(
         tenantId,
         key,
@@ -500,7 +500,8 @@ export class FeatureConfigService {
           where: { tenantId, featureKey: { in: [...INVOICE_PAIR] } },
         });
       } else {
-        for (const featureKey of INVOICE_PAIR) {
+        // the second key first, the order a set-up restore writes them in, so the two never wait on each other
+        for (const featureKey of [second, key]) {
           if (featureKey === key && expected !== undefined) {
             await this.writeIfStillAs(tenantId, key, to, reason, byUserId, expected, tx);
           } else {

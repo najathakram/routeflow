@@ -826,6 +826,20 @@ describe("TenantConfigSnapshotService — held fulfilment_model (BO-13)", () => 
     expect(t.state.snapshots[0].restoredAt).toBeNull();
   });
 
+  it("W-3162: with the moves-stock row held, a before-delivery row that turns it off is still restored", async () => {
+    const row = (id: string, featureKey: string, mode: string) =>
+      cfgRow({ id, featureKey, mode, settings: null });
+    const A = "invoice_edit_moves_stock";
+    const B = "invoice_edit_before_delivery";
+    const t = fakeTx({ configs: [row("c-a", A, "off"), row("c-b", B, "on")], inTransit: 2 });
+    const id = await seedSnapshot(t, [row("c-a", A, "on"), row("c-b", B, "off")]);
+
+    const res = await svc.restoreSnapshot(t.tx, TENANT, id, HIGH, NOW);
+
+    expect(res!.held).toHaveLength(1);
+    expect(t.state.configs.map((c) => c.mode)).toEqual(["off", "off"]);
+  });
+
   it("W-3162: a held moves-stock row holds the before-delivery row too; with nothing open both restore", async () => {
     const A = "invoice_edit_moves_stock";
     const B = "invoice_edit_before_delivery";

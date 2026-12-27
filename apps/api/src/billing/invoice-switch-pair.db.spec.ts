@@ -134,13 +134,13 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
       query: {
         tenantFeatureConfig: {
           upsert({ args, query }) {
-            if (args.where.tenantId_featureKey?.featureKey === B) throw new Error("B failed");
+            if (args.where.tenantId_featureKey?.featureKey === A) throw new Error("A failed");
             return query(args);
           },
         },
       },
     });
-    await expect(service(broken).set(t, A, "on", "r", "admin-1")).rejects.toThrow("B failed");
+    await expect(service(broken).set(t, A, "on", "r", "admin-1")).rejects.toThrow("A failed");
     expect(await rows()).toEqual({ a: "off", b: null });
     expect(await audits()).toHaveLength(0);
   });

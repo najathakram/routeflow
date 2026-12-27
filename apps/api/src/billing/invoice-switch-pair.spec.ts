@@ -141,6 +141,7 @@ function world(
     state,
     rows,
     audits,
+    locks,
     fail,
     store,
     audit,
@@ -154,6 +155,7 @@ describe("the invoice switch pair (W-3162)", () => {
     const w = world();
     await w.set("on");
     expect(w.state()).toEqual({ a: "on", b: "on" });
+    expect([...w.locks.keys()]).toEqual(["fulfilment-settings:t-1"]);
     expect(w.audits).toEqual([
       expect.objectContaining({
         tenantId: "t-1",
@@ -181,7 +183,7 @@ describe("the invoice switch pair (W-3162)", () => {
 
   it("(a) the second write failing leaves neither row and no audit row", async () => {
     const w = world({ [A]: "off" });
-    w.fail.write = B;
+    w.fail.write = A;
     await expect(w.set("on")).rejects.toThrow("write failed");
     expect(w.state()).toEqual({ a: "off", b: null });
     expect(w.audits).toEqual([]);

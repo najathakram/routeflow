@@ -58,7 +58,7 @@ export async function invoiceLedBlockers(
 }
 
 /**
- * W-3162: this business's returns not finished (still to approve, receive or credit; REFUNDED, REJECTED, CANCELLED and
+ * W-3162: this business's returns still open by status (to approve, receive or credit; REFUNDED, REJECTED, CANCELLED and
  * the legacy PROCESSED are done). Only named in the 409: a waiting return alone is never in the way.
  */
 export const waitingReturnCount = (

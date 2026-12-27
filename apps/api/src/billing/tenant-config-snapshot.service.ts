@@ -317,7 +317,7 @@ export class TenantConfigSnapshotService {
    *  - FULFILMENT_MODE_NEEDS_FLEET: the row would write `delivery`/`both` and no fleet module is held
    *    AFTER this restore's own override plan (the rule `FeatureConfigService.set` enforces).
    *  - INVOICE_SWITCH_OPEN_WORK (W-2589): the invoice switch row would turn it on while the business has open
-   *    orders or repeating invoices; a restore cannot ask, so it holds the row and the second invoice switch's.
+   *    orders or repeating invoices; a restore cannot ask, so it holds the row, and the second invoice switch's when that goes on too.
    * Only those config rows are ever held; one row gets one reason (in transit first). No lock: the
    * count is a read, like the Settings writer's.
    */
@@ -381,8 +381,13 @@ export class TenantConfigSnapshotService {
       if (work) {
         const reason = API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK;
         plan = holdConfigEntry(plan, key, reason);
-        // W-3162: the two switches are one question, so the second is held with it
-        plan = holdConfigEntry(plan, INVOICE_EDIT_BEFORE_DELIVERY_KEY, reason);
+        // W-3162: the second switch may not go on without the first; a row that turns it off still does
+        const second = [...plan.configs.create, ...plan.configs.update.map((u) => u.entry)].find(
+          (e) => e.featureKey === INVOICE_EDIT_BEFORE_DELIVERY_KEY,
+        );
+        if (second?.mode === switchRow.mode) {
+          plan = holdConfigEntry(plan, INVOICE_EDIT_BEFORE_DELIVERY_KEY, reason);
+        }
         held.push({
           kind: "invoice_switch",
           featureKey: key,
