@@ -1,6 +1,11 @@
 import type { ImportCostIsPer, ImportCostQuestion, ImportNote } from "@routeflow/types";
 import { MAX_STANDARD_COST } from "./import-columns";
-import { boxCostDividedNote, boxCostSavedAsNote } from "./import-notes";
+import {
+  boxCostDividedNote,
+  boxCostSavedAsNote,
+  pieceCostNotReadNote,
+  pieceCostNotUsedNote,
+} from "./import-notes";
 import {
   costUnitAsk,
   pieceCostFromSellingUnit,
@@ -95,6 +100,7 @@ export class CostQuestion {
  * `values`, before any write door reads them.
  * `n` is the pack the row leaves with: its own Units Per Box cell, else the stored pack (update), else the family's
  * (variant create). No pack, 0 or below 1: the row is refused, never divided and never stored as the box figure.
+ * `pieceCost` is a fallback: it is the cost only when the row has neither of the others, and it is never asked about.
  */
 export async function applyBoxCost(
   values: Row,
@@ -104,15 +110,24 @@ export async function applyBoxCost(
 ): Promise<CostPerBoxResult> {
   const boxCell = values.costPerBox as string | undefined;
   delete values.costPerBox;
+  const pieceCell = values.pieceCost as number | null | undefined;
+  delete values.pieceCost;
   const cost = values.standardCost as number | undefined;
-  if (boxCell === undefined && cost === undefined) return { refused: false, notes: [] };
+  if (boxCell === undefined && cost === undefined) {
+    if (pieceCell != null) values.standardCost = pieceCell;
+    return { refused: false, notes: pieceCell === null ? [pieceCostNotReadNote] : [] };
+  }
+  const unused = (used: number) =>
+    pieceCell != null && roundMoney(pieceCell) !== roundMoney(used)
+      ? [pieceCostNotUsedNote(pieceCell, used)]
+      : [];
 
   const own = values.unitsPerBox as number | undefined;
   const { stored } = pack;
   const fromFamily = own === undefined && !stored ? await pack.family?.() : null;
   const n = Number(own ?? (stored ?? fromFamily)?.unitsPerBox ?? NaN);
   if (boxCell === undefined && !question.readsAsBox(pack.row, cost!, n, values, stored)) {
-    return { refused: false, notes: [] };
+    return { refused: false, notes: unused(cost!) };
   }
   const cell = boxCell ?? String(cost);
   const refuse = (reason: string): CostPerBoxResult => {
@@ -134,7 +149,7 @@ export async function applyBoxCost(
   }
   values.standardCost = piece;
 
-  const notes: ImportNote[] = [];
+  const notes: ImportNote[] = unused(piece);
   if (boxCell !== undefined && own === undefined) {
     const whose = fromFamily ? "the family's" : "this product's";
     notes.push(boxCostDividedNote(cell, whose, n, piece));

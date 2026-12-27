@@ -425,6 +425,71 @@ describe("products import: Cost per box column (W-2407)", () => {
       expect(await preview("Name,Cost\nacme-cola,7.5\n")).not.toHaveProperty("costQuestion");
     });
 
+    describe("a column that names the piece is read only when the row has no other cost", () => {
+      const FILES: [string, string, number | undefined][] = [
+        ["Cost per piece,Cost per box", "3.92,47", 3.9167],
+        ["Piece Cost,Case Cost", "3.92,47", 3.9167],
+        ["Cost (per piece),Cost per box", "3.92,47", 3.9167],
+        ["Cost per piece,Cost per box", "n/a,47", 3.9167],
+        ["Cost per piece,Cost per box", ",47", 3.9167],
+        ["Cost per piece,Cost per box", "3.92,", 3.92],
+        ["Purchase Rate,Cost per piece", "3.50,3.92", 3.5],
+        ["Cost per piece,Purchase Rate", "3.92,3.50", 3.5],
+        ["Cost,Piece Cost", "0,3.92", 0],
+        ["Cost,Piece Cost", "3.50,-1", 3.5],
+        ["Cost,Piece Cost", ",3.92", 3.92],
+        ["Cost per piece", "3.92", 3.92],
+        ["Cost per piece", "n/a", undefined],
+        ["Cost per piece", "", undefined],
+      ];
+      it.each(FILES)("%s = %s saves %s", async (headers, cells, saved) => {
+        // the Rate moves too, so a cost that is not read still leaves a row to write
+        const csv = `Name,Rate,Units Per Box,${headers}\nacme-cola,50,12,${cells}\n`;
+        stubProductCatalog(prisma, []);
+        const made = await preview(csv);
+        await apply(csv);
+        stubProductCatalog(prisma, stored());
+        const changed = await preview(csv);
+        await apply(csv);
+
+        expect([made.skippedRows, changed.skippedRows]).toEqual([[], []]);
+        expect(made.unknownColumns).toEqual([]);
+        expect([costOf(made.rows[0]), costOf(changed.rows[0])]).toEqual([saved, saved]);
+        const created = productsService.create.mock.calls[0][0];
+        const updated = productsService.update.mock.calls[0][1];
+        expect([created.standardCost, updated.standardCost]).toEqual([saved, saved]);
+        expect(updated.pricePerUnit).toBe(50);
+        for (const dto of [created, updated]) expect(dto).not.toHaveProperty("pieceCost");
+      });
+
+      it("is never asked about, and an answer for the Cost column leaves it alone", async () => {
+        stubProductCatalog(prisma, []);
+        const csv = "Name,Rate,Units Per Box,Cost per piece\nacme-cola,48,12,47\n";
+        for (const answer of [undefined, "box", "box-doubtful"] as const) {
+          const out = await preview(csv, answer);
+          expect(out).not.toHaveProperty("costQuestion");
+          expect(costOf(out.rows[0])).toBe(47);
+          expect(out.warnings[1]).toContain(
+            "Cost 47 x Units Per Box 12 = 564.00 is above the Rate",
+          );
+        }
+      });
+
+      it("says so when its figure is left out, and only then", async () => {
+        stubProductCatalog(prisma, []);
+        const said = async (headers: string, cells: string) =>
+          (await preview(`Name,Rate,${headers}\nacme-cola,48,${cells}\n`)).warnings;
+        expect(await said("Purchase Rate,Cost per piece", "3.50,3.92")).toEqual([
+          "Row 1 (acme-cola): The cost of one piece, 3.92, was not used: another cost column on this row gives 3.5. If 3.92 is right, clear the other cost on this row and import again.",
+        ]);
+        expect(await said("Cost per piece", "n/a")).toEqual([
+          "Row 1 (acme-cola): The cost of one piece was not read: it is not a plain amount. Put an amount such as 3.92 in the file and import again, or leave the cell empty.",
+        ]);
+        expect(await said("Units Per Box,Cost per piece,Cost per box", "12,3.92,47")).toEqual([]);
+        expect(await said("Purchase Rate,Cost per piece", "3.50,n/a")).toEqual([]);
+      });
+    });
+
     it.each([
       ["price 0", `${HEAD}acme-a,0,12,47\n`],
       ["the cost is exactly the price of one piece", `${HEAD}acme-a,48,12,4\n`],

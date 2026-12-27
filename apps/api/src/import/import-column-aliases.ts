@@ -49,16 +49,8 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
   },
   {
     field: "standardCost",
-    canonical: "Cost (per piece)",
-    aliases: [
-      "Cost (per piece)",
-      "Cost",
-      "Cost per piece",
-      "Piece Cost",
-      "Purchase Rate",
-      "Standard Cost",
-      "Purchase Price",
-    ],
+    canonical: "Cost",
+    aliases: ["Cost", "Purchase Rate", "Standard Cost", "Purchase Price"],
   },
   {
     field: "costPerBox",
@@ -73,6 +65,11 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
       "Cost/Box",
       "Cost (per box)",
     ],
+  },
+  {
+    field: "pieceCost", // read only when the row has no other cost
+    canonical: "Cost (per piece)",
+    aliases: ["Cost (per piece)", "Cost per piece", "Piece Cost"],
   },
   { field: "msrp", canonical: "MSRP", aliases: ["MSRP", "Retail Price"] },
   { field: "isTobacco", canonical: "Tobacco", aliases: ["Tobacco", "Is Tobacco"] },
