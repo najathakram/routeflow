@@ -100,9 +100,9 @@ export const pieceCostNotUsedNote = (piece: number, used: number): ImportNote =>
   next: `If ${piece} is right, clear the other cost on this row and import again.`,
 });
 
-export const pieceCostLooksBoxedNote = (cost: number, n: number, price: number): ImportNote => ({
-  text: `The cost of one piece, ${cost}, was not saved: it looks like the cost of a box of ${n}, which sells for ${money(price)}.`,
-  next: "Answer the question about the cost in the preview, or correct the cost in the file, and import again.",
+export const pieceCostTooHighNote = (cost: number, n: number, price: number): ImportNote => ({
+  text: `The cost of one piece, ${cost}, was not saved: one piece sells for less (a box of ${n} sells for ${money(price)}).`,
+  next: `If ${cost} is the cost of a box, put it in Cost per box. If one piece really costs ${cost}, put it in Cost and answer "For one piece", or use Set cost on the product.`,
 });
 
 export const pieceCostNotReadNote: ImportNote = {
