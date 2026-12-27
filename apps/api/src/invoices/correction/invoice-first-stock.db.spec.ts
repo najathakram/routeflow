@@ -2703,7 +2703,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       const s = await familySale();
       await cutOnOrder(s);
       await priceB(s, "Acme Cola - Classic");
-      expect(await after(s)).toEqual([55, "Classic"]);
+      expect(await after(s)).toEqual([55, "Acme Cola - Classic"]);
     }, 90_000);
 
     it.each([false, true])(
@@ -2713,7 +2713,33 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         await h.prisma.product.update({ where: { id: s.parent.id }, data: { name: "Acme Fizz" } });
         if (orderSave) await cutOnOrder(s);
         await priceB(s, "Acme Fizz - Classic");
-        expect(await after(s)).toEqual([orderSave ? 55 : 65, "Classic"]);
+        expect(await after(s)).toEqual(orderSave ? [55, "Acme Fizz - Classic"] : [65, "Classic"]);
+      },
+      90_000,
+    );
+
+    it.each([
+      ["the family is renamed", { family: { name: "Acme Fizz" } }],
+      ["the variant is renamed", { variant: { name: "Ruby", variantName: "Ruby" } }],
+      ["the product leaves its family", { variant: { parentProductId: null, variantName: null } }],
+    ])(
+      "after an order cut, %s while the edit page is open: saves, the full name stays",
+      async (_n, change: { family?: object; variant?: object }) => {
+        const s = await familySale();
+        await cutOnOrder(s);
+        if (change.family)
+          await h.prisma.product.update({ where: { id: s.parent.id }, data: change.family });
+        if (change.variant)
+          await h.prisma.product.update({ where: { id: s.pA.id }, data: change.variant });
+        await priceB(s, "Acme Cola - Classic");
+        expect(await after(s)).toEqual([55, "Acme Cola - Classic"]);
+        // the invoice page and the PDF both read the line through `withFamilyNames`
+        const shown: any = await h.tenantCtx.run(s.tenantId, () =>
+          h.invoicesService.findOne(s.invoice.id),
+        );
+        expect(shown.items.find((i: any) => i.productId === s.pA.id).description).toBe(
+          "Acme Cola - Classic",
+        );
       },
       90_000,
     );

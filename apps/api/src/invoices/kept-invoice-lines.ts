@@ -165,7 +165,7 @@ export function keepSentWording<T extends Record<string, any>>(
     );
     // two rows for one line: no telling which text is this line's, so the order's stands
     if (second || !was?.invoice || was.invoice.status === "DRAFT") continue;
-    line.description = was.description;
+    line.description = displayLineDescription(was.description, was.product);
     if (same(was.unitLabel, line.unitLabel)) line.msrp = was.msrp ?? null;
   }
   return lines;
