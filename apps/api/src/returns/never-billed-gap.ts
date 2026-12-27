@@ -356,10 +356,20 @@ export async function readNeverBilledGap(
   for (const row of frozen as any[]) {
     if (row.return?.kind !== "INLINE") {
       // a STANDARD split is stored three places in the line's unit: its pieces read back whole (`frozenPiecesOf`)
-      const standard = {
-        ...row,
-        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? ownSizeOf(gap, row) ?? 1),
-      };
+      // W-3157: off a line whose pack changed since the sale, in the pieces of its bill rows, as its return's count is read
+      const size = soldSizeOf(gap, row.productId, row.sourceOrderItemId);
+      const qty = Number(row.neverBilledQty);
+      const pieces = size
+        ? billedPiecesReturned(
+            { ...row, lineId: row.sourceOrderItemId, inline: false, qty, pieces: qty * size },
+            gap.billedRows.filter(
+              (r) =>
+                r.productId === row.productId &&
+                (!row.sourceOrderItemId || r.lineId === row.sourceOrderItemId),
+            ),
+          )
+        : frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? 1);
+      const standard = { ...row, pieces };
       gap.others.push(standard);
       gap.standardFrozen.push(standard);
       continue;
@@ -413,10 +423,10 @@ export async function readNeverBilledGap(
   return gap;
 }
 
-/** W-3157: a line sold before its pack changed counts in its own size (not once the pack is gone). */
-function ownSizeOf(gap: Pick<NeverBilledGap, "packBases">, row: any): number | undefined {
-  const own = gap.packBases.get(basisKeyOf(gap.packBases, row.productId, row.sourceOrderItemId));
-  return own && "unknown" in own && !packGone(gap.packBases, row.productId) ? own.size : undefined;
+/** W-3157: the pieces in one unit of a line sold before its product's pack changed; undefined for any other. */
+function soldSizeOf(gap: NeverBilledGap, productId: string, lineId?: string | null) {
+  const own = gap.packBases.get(basisKeyOf(gap.packBases, productId, lineId));
+  return own && "unknown" in own ? own.size : undefined;
 }
 
 const piecesOfRow = (it: any) => Number(it.qty) * piecesPerQtyOf(it);
@@ -516,10 +526,13 @@ export function freezeFromGap(
     items,
     gap.lines,
     gap.basis,
-    // a product counted in line units reads an earlier split's stored units, not its pieces
-    gap.others.map((o) =>
-      isSingleUnitUnknown(gap, o.productId) ? { ...o, pieces: undefined } : o,
-    ),
+    // a pool in line units takes a truck return's split as stored, and a Record return's (pieces) by the size sold
+    gap.others.map((o) => {
+      if ((gapFactorOf(gap, o.productId) ?? 1) > 1) return o;
+      const recorded = !gap.standardFrozen.includes(o);
+      const size = soldSizeOf(gap, o.productId) ?? 1;
+      return { ...o, pieces: recorded ? Number(o.pieces) / size : undefined };
+    }),
     gap.invoiced,
     gap.offLine,
     gap.priorOnLine,

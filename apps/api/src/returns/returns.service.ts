@@ -151,7 +151,7 @@ import {
   noLiveLineProducts,
   standardRestockResolver,
   type ProductPackBasis,
-  packEmptied,
+  packCleared,
 } from "./returns-restock-pieces";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { lockReturnCustomer } from "./return-customer-lock";
@@ -1414,11 +1414,8 @@ export class ReturnsService {
     let refundItems: RefundItem[] | undefined;
     let effectiveAmount = amount;
     let effectiveSplit = split;
-    // W-3068: the pack emptied, a dead invoice's goods credit what is left on the live ones, 0.00 too: no refusal, as on master
-    const dead: any[] = (order.invoices ?? []).filter((inv: any) => !creditable.includes(inv));
-    const upToRoom = (id: string) =>
-      packEmptied(packBases, id) &&
-      dead.some((inv) => (inv.items ?? []).some((it: any) => it.productId === id));
+    // the pack changed since the sale: the goods are in, so they credit what is left on the live bills, 0.00 too (W-3068, W-3157)
+    const upToRoom = (id: string) => packCleared(packBases, id);
     if (creditable.length === 1 && source) {
       const itemised = await this.itemiseRefund(items, source, packBases, credited, upToRoom);
       if (itemised.length > 0) {

@@ -26,6 +26,7 @@ import {
   basisKeyOf,
   isLive,
   lineBasisKey,
+  packCleared,
   noLiveLineProducts,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
@@ -330,6 +331,15 @@ export function refundGroups(
   const billed = [...invoices].sort(compareInvoiceFillOrder).flatMap((inv) => inv.items ?? []);
   for (const productId of new Set([...out.values()].map((g) => g.productId))) {
     const rows = billed.filter((it) => it.productId === productId && Number(it.qty) > 0);
+    // W-3157: bill rows that name no line are the whole product's, so a return that names one is too (its pack changed)
+    if (packCleared(packBases, productId) && rows.length && rows.every((it) => !it.orderItemId)) {
+      const qty = [...out.values()].reduce(
+        (n, g) => n + (g.productId === productId ? g.qty : 0),
+        0,
+      );
+      for (const g of [...out.values()]) if (g.productId === productId) out.delete(g.key);
+      out.set(productId, { key: productId, productId, orderItemId: null, qty });
+    }
     const lines = [...new Set(rows.map((it) => it.orderItemId as string | null))].map((id) => {
       const key = lineBasisKey(productId, id ?? "");
       const own = rows.filter((it) => it.orderItemId === id);

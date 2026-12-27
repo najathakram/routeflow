@@ -856,16 +856,35 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   }, 90_000);
 
   /** R-4740: 6 packs of 24 handed over, the product's pack made 12, then the bill cut to 2 packs at 5.00 and sent. */
-  const resized = async ({ two = false, cash = false, taxRate = 0 }) => {
+  const resized = async ({
+    two = false,
+    cash = false,
+    taxRate = 0,
+    to = 12 as number | null,
+    stored = undefined as number | null | undefined,
+    added = 0,
+    split = false,
+    unnamed = false,
+  }) => {
     const before = async (s: any) => {
       await h.prisma.$transaction((tx) =>
-        recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to: 12 }),
+        recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to }),
       );
-      await h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: 12 } });
+      await h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: to } });
     };
-    const billed = two ? 1 : 2;
-    const s = await sale({ first: 6, billed, price: 5, pack: 24, taxRate, before });
+    const billed = two || added ? 1 : 2;
+    const s = await sale({ first: 6, billed, added, price: 5, pack: 24, taxRate, before });
     const where = { tenantId: s.tenantId };
+    // what the bill row stores: 24 when its draft was saved before the change, else none or the new pack
+    if (stored !== undefined)
+      await h.prisma.invoiceItem.updateMany({ where, data: { unitsPerBox: stored } });
+    if (unnamed) await h.prisma.invoiceItem.updateMany({ where, data: { orderItemId: null } });
+    if (split) {
+      const { id, ...row } = await h.prisma.invoiceItem.findFirstOrThrow({ where });
+      const one = { qty: 1, subtotal: 5 };
+      await h.prisma.invoiceItem.update({ where: { id }, data: one });
+      await h.prisma.invoiceItem.create({ data: { ...row, ...one } as any });
+    }
     if (two) {
       const {
         id: _id,
@@ -982,6 +1001,83 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     },
     120_000,
   );
+
+  /** Each step's credit, "x" where refused. D: a driver, naming only the product; C: Create Return; R: Record return. */
+  const run = async (s: Awaited<ReturnType<typeof resized>>, steps: string) => {
+    const got: Array<number | "x"> = [];
+    for (const step of steps.split(" ")) {
+      const qty = Number(step.slice(1));
+      const save =
+        step[0] === "R"
+          ? () => s.record(qty)
+          : async () =>
+              (await s.back(qty, step[0] === "D" ? "DRIVER" : undefined, step[0] === "C")).credit;
+      got.push(await save().catch(() => "x" as const));
+    }
+    return got;
+  };
+  const gone = { to: null, stored: 24 };
+  const never = { to: null, stored: null };
+
+  it.each([
+    ["T1", gone, "D4 R48", [0, 10]],
+    ["T1 2+2", gone, "D2 D2 R48", [0, 0, 10]],
+    ["T1 office", gone, "C4 R48", [0, 10]],
+    ["T1 two invoices", { ...gone, two: true }, "D4 R48", [0, 10]],
+    ["T1 8% tax", { ...gone, taxRate: 0.08 }, "D4 R48", [0, 10.8]],
+    ["T2", gone, "D2 R96", [0, 10]],
+    ["T3", never, "R96 D2", [10, 0]],
+    ["T3 48/4", never, "R48 D4", [10, 0]],
+    ["T3 72/3", never, "R72 D3", [10, 0]],
+    ["T3 24/5", never, "R24 D5", [10, 0]],
+    ["T3 96/1/1", never, "R96 D1 D1", [10, 0, 0]],
+    ["T3 two invoices", { ...never, two: true }, "R96 D2", [10, 0]],
+    ["T4 row 12, 72/3", { stored: 12 }, "R72 D3", [10, 0]],
+    ["T4 row 12, 96/2", { stored: 12 }, "R96 D2", [10, 0]],
+    ["T4 row 24, 72/3", { stored: 24 }, "R72 D3", [10, 0]],
+    ["T4 row 24, 96/2", { stored: 24 }, "R96 D2", [10, 0]],
+    ["T5 a row added", { ...gone, added: 1 }, "D4 R48", [0, 10]],
+    ["T6 a split row", { ...gone, split: true }, "R96 D2", [10, 0]],
+    ["T7 a row naming no line", { unnamed: true }, "C2 C4", [10, 0]],
+    ["T8 pack kept", { to: 24, stored: 24 }, "D4 R48", ["x", 10]],
+  ])(
+    "one unit, %s: %j %s",
+    async (_, make, steps, want) => {
+      expect(await run(await resized(make), steps)).toEqual(want);
+    },
+    120_000,
+  );
+
+  it("one unit, T8: 4 packs back are 96 on the shelf", async () => {
+    const s = await resized({});
+    const before = (await s.now()).shelf;
+    await s.back(4, "DRIVER", false);
+    expect((await s.now()).shelf).toBe(before + 96);
+  }, 90_000);
+
+  it("one unit, T8: a line typed as boxes", async () => {
+    const before = async (s: any) => {
+      const where = { tenantId: s.tenantId };
+      const boxes = { unitsPerBox: 24, pieces: 0 };
+      await h.prisma.orderItem.updateMany({
+        where,
+        data: { ...boxes, boxes: 6, qty: 144, deliveredQty: 144, invoicedQty: 144 },
+      });
+      await h.prisma.invoiceItem.updateMany({
+        where,
+        data: { ...boxes, boxes: 2, qty: 48, subtotal: 10 },
+      });
+      await h.prisma.invoice.updateMany({ where, data: { subtotal: 10, total: 10 } });
+      await h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: 12 } });
+    };
+    const s = await sale({ first: 6, price: 5, pack: 24, before, offAndAgain: async () => {} });
+    await h.prisma.invoice.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { status: "SENT" },
+    });
+    // as before: the boxed line is counted in pieces, and the 96 take the bill
+    expect(await run(s as any, "D96 R48")).toEqual([10, "x"]);
+  }, 90_000);
 
   // each pins one condition of `isCertain`: without it these read as certain and credit 0.00
   it("a second line of the product that never left is not certain: 34 back is 12.00", async () => {
