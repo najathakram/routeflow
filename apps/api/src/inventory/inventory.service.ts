@@ -3423,7 +3423,7 @@ export class InventoryService {
         packLabel: p.packLabel ?? null,
         baseUnitLabel: p.baseUnitLabel ?? null,
         units: (ladders.get(p.id) ?? []).map((u) => ({
-          id: (u as { id: string }).id,
+          id: (u as typeof u & { id: string }).id,
           label: u.label,
           factorToBase: u.factorToBase,
         })),
