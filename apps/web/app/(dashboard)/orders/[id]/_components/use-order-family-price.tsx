@@ -120,6 +120,6 @@ export function useOrderFamilyPrice({
   return {
     ...fam,
     /** A product that came onto a line here: the page keeps only its id. */
-    picked: (p: { id: string }) => void picked.current.set(p.id, p as Product),
+    picked: (p: { id: string } & NonNullable<Product>) => void picked.current.set(p.id, p),
   };
 }
