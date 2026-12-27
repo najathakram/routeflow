@@ -24,7 +24,6 @@ const KEY_SPENT = new Set<string | undefined>([
   API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
   API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
-  API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
 ]);
 export const isSpentKey = (err: unknown) =>
   KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
@@ -56,6 +55,7 @@ export interface SavedTry {
 const ROW_GONE = new Set<string | undefined>([
   API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
   API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
 ]);
 
 const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
@@ -79,7 +79,12 @@ export const savedTry = (err: unknown): SavedTry | null => {
 /** For `meta.localErrorToast`: the page says this one itself. */
 export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 
-export async function postWithKey<T>(url: string, body: unknown, keys: CreateKeys): Promise<T> {
+export async function postWithKey<T>(
+  url: string,
+  body: unknown,
+  keys: CreateKeys,
+  again = false,
+): Promise<T> {
   const key = keys.keyFor(JSON.stringify(body));
   try {
     const res = await apiClient.post(url, body, { headers: { "Idempotency-Key": key } });
@@ -87,8 +92,10 @@ export async function postWithKey<T>(url: string, body: unknown, keys: CreateKey
     return res.data as T;
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
-    const spent = ROW_GONE.has(data?.code) || isSpentKey(error);
-    keys.settle(key, spent ? { ok: true } : { ok: false, error });
+    const gone = ROW_GONE.has(data?.code);
+    keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
+    // The saved row is gone, so nothing can be made twice: send once more, under a new key.
+    if (gone && !again) return postWithKey<T>(url, body, keys, true);
     throw error;
   }
 }

@@ -1076,7 +1076,8 @@ export default function VendorBillDetailPage() {
           return;
         }
         // The goods are in, or this window's delivery is out of date: close it, the bill has re-read.
-        if (isSpentKey(err) || isAlreadyReceived(err)) {
+        const saved = isSpentKey(err) || isAlreadyReceived(err);
+        if (saved) {
           setUnlinkedConfirm(null);
           setPackSizeConfirm(null);
           setIsReceiveOpen(false);
@@ -1093,9 +1094,11 @@ export default function VendorBillDetailPage() {
                   variant: "error",
                 }
               : {
-                  title: `Failed to mark ${bill.billNumber} received`,
+                  title: saved
+                    ? `Already received on ${bill.billNumber}`
+                    : `Failed to mark ${bill.billNumber} received`,
                   description: genericToastCopy(err),
-                  variant: "error",
+                  variant: saved ? "warning" : "error",
                 },
         );
       },
