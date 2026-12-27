@@ -40,6 +40,10 @@ const MODE_KEY = "invoice_edit_before_delivery";
 const LOCKED_400 =
   /^This invoice mirrors order #.* and can't be sent or edited until the order is delivered\. Edit the order instead — the invoice updates automatically\.$/;
 let seq = 0;
+/** Consecutive starts: payment numbers carry an id's first six characters and are unique across businesses. */
+const ID_FROM = parseInt(randomUUID().slice(0, 6), 16);
+const nextId = () =>
+  ((ID_FROM + seq) % 0x1000000).toString(16).padStart(6, "0") + randomUUID().slice(6);
 
 type Role = "TENANT_ADMIN" | "OPERATOR" | "DRIVER" | "CUSTOMER";
 interface Shape {
@@ -112,7 +116,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     const prisma: any = h.prisma;
     seq += 1;
     const slug = assertTestTenant(`qa-w2592-${RUN}-${seq}`, "mirror-door.db.spec.ts");
-    const tenantId = (await prisma.tenant.create({ data: { slug, name: `Acme ${slug}` } })).id;
+    const tenantId = (
+      await prisma.tenant.create({ data: { id: nextId(), slug, name: `Acme ${slug}` } })
+    ).id;
     created.push(tenantId);
     if (o.led) h.switchOn.add(tenantId);
     if (o.deposit)
