@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import { targetKeys, postWithKey } from "../create-key";
+import { isSpentKey, targetKeys, postWithKey } from "../create-key";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import { genericToastCopy } from "../generic-toast-copy";
 import { roundMoney } from "@routeflow/pricing";
@@ -90,15 +90,20 @@ export const alreadySaved = (amount: string) => ({
 });
 
 /** W-3005: a lost answer may have saved the payment; only an answered refusal says it failed. */
-export const paymentFailureToast = (err: unknown, check: string, billNumber?: string) => ({
-  ...(outcomeUnknown(err)
-    ? { title: "We don't know if this payment was saved", description: check }
-    : {
-        title: `Failed to record payment${billNumber ? ` on ${billNumber}` : ""}`,
-        description: genericToastCopy(err),
-      }),
-  variant: "error" as const,
-});
+export const paymentFailureToast = (err: unknown, check: string, billNumber?: string) => {
+  if (outcomeUnknown(err))
+    return {
+      title: "We don't know if this payment was saved",
+      description: check,
+      variant: "error" as const,
+    };
+  const saved = isSpentKey(err);
+  return {
+    title: `${saved ? "Payment already saved" : "Failed to record payment"}${billNumber ? ` on ${billNumber}` : ""}`,
+    description: genericToastCopy(err),
+    variant: saved ? ("warning" as const) : ("error" as const),
+  };
+};
 
 // ─── Supplier statement (running balance) ──────────────────────────────────────
 // Matches VendorBillsService.getSupplierStatement's actual return shape
