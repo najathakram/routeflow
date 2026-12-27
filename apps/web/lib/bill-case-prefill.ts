@@ -1,4 +1,5 @@
-import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { billLineUnit, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { displayProductName } from "@/lib/product-display";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -53,11 +54,128 @@ export function linePrefillFor(
   };
 }
 
+/** The unrounded cost of one piece. */
+const onePiece = (p: Parameters<typeof caseCostPrefill>[0]) =>
+  Number(p.averageCost ?? p.standardCost ?? 0);
+
+/** The "n pieces" tap on a case line (W-3180). A typed cost, an order's or a blank one never changes. */
+export function toPieces(
+  row: {
+    unitCost?: string;
+    packSize?: number | string;
+    costTyped?: boolean;
+    orderCost?: boolean;
+    packTapped?: boolean;
+    suspectCost?: boolean;
+  },
+  product: Parameters<typeof caseCostPrefill>[0],
+) {
+  const unitCost = row.unitCost ?? "";
+  // An average that is really a case cost (the 2x rule) is no piece cost to multiply back.
+  const keep = row.costTyped || row.orderCost || unitCost === "" || suspectBlank(product);
+  return {
+    packSize: 1,
+    packTapped: true,
+    unitCost: keep ? unitCost : pieceCost(product),
+    suspectCost: false,
+    casesWas: {
+      packSize: Math.trunc(Number(row.packSize) || 0),
+      packTapped: row.packTapped,
+      suspectCost: row.suspectCost,
+      piece: keep ? undefined : onePiece(product),
+    },
+  };
+}
+
+/**
+ * W-3265 swap: an exact code takes over from the product first picked by name. What that pick filled
+ * is judged anew; what was typed since stays, and so does a tap on "n pieces" (W-3180). A row the pick
+ * did not fill keeps its cost and pack.
+ */
+export function swapPrefill(
+  product: Parameters<typeof linePrefillFor>[0],
+  from: Parameters<typeof linePrefillFor>[0],
+  row: {
+    filled?: boolean;
+    unitCost: string;
+    packSize: string;
+    costTyped?: boolean;
+    packTapped?: boolean;
+    casesWas?: { piece?: number };
+  },
+) {
+  const was = row.filled ? linePrefillFor(from, {}) : undefined;
+  const fill = linePrefillFor(product, { touched: !was });
+  if (!was) return fill;
+  // The tap's own conversion of a filled cost is not a typed cost.
+  const converted = !row.costTyped && !!row.casesWas?.piece;
+  const costTyped = row.unitCost !== was.unitCost && !converted;
+  const n = Math.max(Math.trunc(Number(row.packSize) || 0), 1);
+  const next = {
+    ...fill,
+    costTyped,
+    ...(costTyped ? { unitCost: row.unitCost } : {}),
+    // A converted cost follows Pcs/case, so the new product's does too.
+    ...(converted && fill.unitCost ? { casesWas: { packSize: n, piece: onePiece(product) } } : {}),
+  };
+  if (row.packTapped && row.packSize === "1")
+    return next.packSize ? { ...next, ...toPieces(next, product), packSize: "1" } : next;
+  if (row.packSize === was.packSize) return next;
+  return {
+    ...next,
+    packSize: row.packSize,
+    ...(converted && next.unitCost
+      ? { unitCost: costPerSellingUnit(onePiece(product), n).toFixed(4) }
+      : {}),
+  };
+}
+
+/**
+ * A picked product on a scan-review line. The price and the unit stay the invoice's: `packSize` is set
+ * only when an exact-code swap (W-3265) replaces the case size the name pick filled and Boxes was
+ * tapped in between. A case size typed or read from the invoice stays.
+ */
+export function scanPickPatch(
+  item: { ppbDraft?: number | null; packSize?: number | null; ppbArmed?: boolean },
+  productId: string,
+  product: Parameters<typeof displayProductName>[0] & { unitsPerBox?: number | null },
+  swapped?: boolean,
+) {
+  const catalogUnitsPerBox =
+    product.unitsPerBox && product.unitsPerBox > 1 ? product.unitsPerBox : null;
+  const refill = !!swapped && !!item.ppbArmed;
+  return {
+    productId,
+    // "<Parent> - <Variant>", so the bill line reads on its own (PR #44).
+    description: displayProductName(product),
+    // A changed product invalidates a split in progress and is no longer "remembered".
+    splits: undefined,
+    matchSource: null,
+    packChoice: undefined,
+    ppbError: undefined,
+    catalogUnitsPerBox,
+    // The Boxes draft comes from the catalog only when the line has none of its own.
+    ppbDraft: (refill ? null : (item.ppbDraft ?? item.packSize)) ?? catalogUnitsPerBox,
+    ppbArmed: refill || (!swapped && item.ppbDraft == null && !item.packSize),
+    ...(refill && item.packSize ? { packSize: catalogUnitsPerBox } : {}),
+  };
+}
+
 /** Per-piece average (standard cost when there is none), 4 places, or "". */
 const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
-  const n = Number(p.averageCost ?? p.standardCost ?? 0);
+  const n = onePiece(p);
   return n > 0 ? n.toFixed(4) : "";
 };
+
+/** A saved line's Pcs/case box: its case size, "1" for a stated "by the piece", else blank. */
+export const savedPackBox = (item: Parameters<typeof billLineUnit>[0]) => {
+  const unit = billLineUnit(item);
+  return unit.boxed ? String(unit.factor) : Number(item.packSize) === 1 ? "1" : "";
+};
+
+/** What Save sends of the case size: one above 1, or a stated 1 so the answer stays. */
+export const packToSend = (pack: number, row: { packSize: string }) =>
+  pack > 1 || Number(row.packSize) === 1 ? { packSize: pack } : {};
 
 /**
  * The New-bill line update for a picked or just-created product, through `linePrefillFor`. A line that

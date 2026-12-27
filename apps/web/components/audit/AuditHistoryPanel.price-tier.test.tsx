@@ -37,4 +37,9 @@ describe("HistoryRow: price tier line", () => {
     expect(screen.queryByText(/^Customer:/)).toBeNull();
     expect(screen.getByText("Price tier: Tier 1 → Wholesale")).toBeInTheDocument();
   });
+
+  it("lets a long name with no spaces wrap inside the row (W-3152)", () => {
+    render(<HistoryRow entry={entry} />);
+    expect(screen.getByRole("listitem")).toHaveClass("[overflow-wrap:anywhere]");
+  });
 });

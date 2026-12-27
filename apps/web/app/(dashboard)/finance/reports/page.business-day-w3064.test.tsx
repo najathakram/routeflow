@@ -121,3 +121,23 @@ it("a period button puts both its dates in the address; a typed date only its ow
     "/finance/reports?report=payments-received&to=2026-11-20",
   );
 });
+
+describe("W-3237: Back and Forward bring the address's dates to the page", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["both dates", "/finance/reports?from=2026-02-01&to=2026-02-28", "2026-02-01", "2026-02-28"],
+    ["no dates: the defaults", "/finance/reports", "2026-01-01", "2026-12-25"],
+    ["leaving the page: nothing moves", "/invoices", "2026-11-01", "2026-11-30"],
+  ])("%s", async (_name, address, from, to) => {
+    mockZone = "Australia/Sydney";
+    const { container } = renderWithProviders(<FinanceReportsPage />);
+    expect(await screen.findByText("Dec 25, 2026")).toBeInTheDocument(); // the zone is in
+    fireEvent.click(screen.getByText("Last Month"));
+    window.history.replaceState(null, "", address);
+    fireEvent.popState(window);
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+    expect(boxes.map((b) => b.value)).toEqual([from, to]);
+    expect(received).toHaveBeenLastCalledWith(to);
+  });
+});

@@ -11,6 +11,24 @@ import { CODED_COPY } from "./generic-toast-copy";
 export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
 
+/** W-3005: one holder per paid bill / supplier / received bill for the session, so Cancel -> reopen keeps an unknown key. */
+const targetHolders = new Map<string, CreateKeys>();
+export const targetKeys = (target: string): CreateKeys => {
+  const keys = targetHolders.get(target) ?? newCreateKeys();
+  targetHolders.set(target, keys);
+  return keys;
+};
+
+/** Payment and receipt key answers that prove the first try landed: only a new key can record another. */
+const KEY_SPENT = new Set<string | undefined>([
+  API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
+  API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
+  API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+  API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
+]);
+export const isSpentKey = (err: unknown) =>
+  KEY_SPENT.has((err as { response?: { data?: { code?: string } } })?.response?.data?.code);
+
 /** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
 export const newKeySet = () => ({
   bill: newCreateKeys(),
@@ -69,7 +87,8 @@ export async function postWithKey<T>(url: string, body: unknown, keys: CreateKey
     return res.data as T;
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
-    keys.settle(key, ROW_GONE.has(data?.code) ? { ok: true } : { ok: false, error });
+    const spent = ROW_GONE.has(data?.code) || isSpentKey(error);
+    keys.settle(key, spent ? { ok: true } : { ok: false, error });
     throw error;
   }
 }

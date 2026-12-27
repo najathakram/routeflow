@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { carrierInTransitCount } from "../orders/carrier-in-transit-guard";
+import { invoiceLedBlockers, isInvoiceSwitch } from "../invoices/invoice-led-change-guard";
 import { featureDefByKey } from "./feature-registry";
 import { OVERRIDE_RULE_ORDER } from "./feature-override-rule";
 import { planRank } from "./plan-catalog.constants";
@@ -314,7 +315,9 @@ export class TenantConfigSnapshotService {
    *    query when it does not) while carrier orders are in flight -> hold it;
    *  - FULFILMENT_MODE_NEEDS_FLEET: the row would write `delivery`/`both` and no fleet module is held
    *    AFTER this restore's own override plan (the rule `FeatureConfigService.set` enforces).
-   * Only the delivery-method row is ever held; one row gets one reason (in transit first). No lock: the
+   *  - INVOICE_SWITCH_OPEN_WORK (W-2589): the invoice switch row would turn it on while the business has open
+   *    orders or repeating invoices; a restore cannot ask, so it holds the row.
+   * Only those two config rows are ever held; one row gets one reason (in transit first). No lock: the
    * count is a read, like the Settings writer's.
    */
   private async planGuarded(
@@ -337,7 +340,7 @@ export class TenantConfigSnapshotService {
         where: { tenantId, active: true },
         select: { addonKey: true, sku: true, active: true, isComp: true, priceSnapshot: true },
       }));
-    const overrideHeld: HeldEntry[] = [];
+    const held: HeldEntry[] = [];
     for (let again = true; again;) {
       again = false;
       const effects = [
@@ -353,7 +356,7 @@ export class TenantConfigSnapshotService {
         });
         if (!reason) continue;
         plan = holdOverrideEntry(plan, entry.featureKey, reason);
-        overrideHeld.push({
+        held.push({
           kind: "override",
           featureKey: entry.featureKey,
           overrideKind: entry.kind,
@@ -364,10 +367,34 @@ export class TenantConfigSnapshotService {
       }
     }
 
+    const switchUpdate = plan.configs.update.find((u) => isInvoiceSwitch(u.entry.featureKey));
+    const switchRow =
+      plan.configs.create.find((e) => isInvoiceSwitch(e.featureKey)) ?? switchUpdate?.entry;
+    if (switchRow) {
+      const key = switchRow.featureKey;
+      const from =
+        current.configs.find((c) => c.id === switchUpdate?.id)?.mode ??
+        featureDefByKey(key)?.config?.fallbackMode ??
+        "unset";
+      const work = await invoiceLedBlockers(tx, tenantId, from, switchRow.mode);
+      if (work) {
+        const reason = API_ERROR_CODES.INVOICE_SWITCH_OPEN_WORK;
+        plan = holdConfigEntry(plan, key, reason);
+        held.push({
+          kind: "invoice_switch",
+          featureKey: key,
+          from,
+          to: switchRow.mode,
+          reason,
+          ...work,
+        });
+      }
+    }
+
     const create = plan.configs.create.find((e) => e.featureKey === FULFILMENT_MODEL_KEY);
     const update = plan.configs.update.find((u) => u.entry.featureKey === FULFILMENT_MODEL_KEY);
     const entry = create ?? update?.entry;
-    if (!entry) return { plan, held: overrideHeld };
+    if (!entry) return { plan, held };
 
     const stored = update ? current.configs.find((c) => c.id === update.id)?.mode : undefined;
     const from = stored ?? featureDefByKey(FULFILMENT_MODEL_KEY)?.config?.fallbackMode ?? "unset";
@@ -379,7 +406,7 @@ export class TenantConfigSnapshotService {
       plan = holdConfigEntry(plan, FULFILMENT_MODEL_KEY, "CARRIER_IN_TRANSIT");
       return {
         plan,
-        held: [...overrideHeld, { ...base, reason: "CARRIER_IN_TRANSIT", count: inTransit }],
+        held: [...held, { ...base, reason: "CARRIER_IN_TRANSIT", count: inTransit }],
       };
     }
     if (to === "delivery" || to === "both") {
@@ -401,11 +428,11 @@ export class TenantConfigSnapshotService {
         );
         return {
           plan,
-          held: [...overrideHeld, { ...base, reason: API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET }],
+          held: [...held, { ...base, reason: API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET }],
         };
       }
     }
-    return { plan, held: overrideHeld };
+    return { plan, held };
   }
 
   /**
