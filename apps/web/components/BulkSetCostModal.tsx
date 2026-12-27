@@ -4,7 +4,16 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { pieceCostFromSellingUnit } from "@routeflow/pricing";
+import {
+  bulkCostRowsOf,
+  costFields,
+  costSizes,
+  refusedEntry,
+  type CostEntry,
+  type CostUnitProduct,
+} from "@/lib/cost-entry";
+import { useUnitsEnabled } from "@/lib/api/product-units";
+import { UnitCostInput } from "./UnitCostInput";
 
 // ─── Bulk Set Costs Modal (products with no cost basis) ───────────────────────
 
@@ -13,24 +22,38 @@ export function BulkSetCostModal({
   fullName,
   onClose,
 }: {
-  products: { id: string; name: string; unitsPerBox?: number | null }[];
+  products: ({
+    id: string;
+    name: string;
+    units?: { id: string; label: string; factorToBase: number }[];
+  } & CostUnitProduct)[];
   fullName: (id: string, stored: string) => string;
   onClose: () => void;
 }) {
   const bulkSet = useBulkSetCostBasis();
   const { toast } = useToast();
-  const [costs, setCosts] = React.useState<Record<string, string>>({});
+  const unitsEnabled = useUnitsEnabled();
+  const [costs, setCosts] = React.useState<Record<string, CostEntry>>({});
+  const listRef = React.useRef<HTMLDivElement>(null);
 
-  const filledCount = Object.values(costs).filter((v) => v.trim() !== "").length;
+  const entryOf = (from: typeof costs, id: string): CostEntry =>
+    from[id] ?? { figure: "", per: "pack" };
+  const sizesOf = (p: (typeof products)[number], entry: CostEntry) =>
+    costSizes(p, (unitsEnabled && p.units) || [], null, entry.resized);
+  const filledCount = Object.values(costs).filter((c) => c.figure.trim() !== "").length;
+  const asked = Object.values(costs).filter((c) => c.ask).length;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  // The list scrolls: bring the first question into view.
+  React.useEffect(() => {
+    if (asked > 0)
+      listRef.current?.querySelector("[role=group]")?.scrollIntoView?.({ block: "nearest" });
+  }, [asked]);
+
+  const save = (from: typeof costs) => {
     const items = products
-      .filter((p) => (costs[p.id] ?? "").trim() !== "")
-      .map((p) => ({
-        productId: p.id,
-        unitCost: pieceCostFromSellingUnit(costs[p.id], p.unitsPerBox),
-      }));
+      .map((p) => ({ p, entry: entryOf(from, p.id) }))
+      .filter(({ entry }) => entry.figure.trim() !== "")
+      .map(({ p, entry }) => ({ productId: p.id, ...costFields(entry, sizesOf(p, entry)) }));
     if (items.length === 0) return;
     bulkSet.mutate(
       { items, notes: "Bulk cost basis entry" },
@@ -43,14 +66,29 @@ export function BulkSetCostModal({
           });
           onClose();
         },
-        onError: (err: unknown) =>
+        onError: (err: unknown) => {
+          const rows = bulkCostRowsOf(err);
+          if (rows) {
+            const next = { ...from };
+            for (const row of rows)
+              next[row.productId] = refusedEntry(entryOf(from, row.productId), row);
+            return setCosts(next);
+          }
           ownedErrorToast(toast, err, () => ({
             title: "Failed to set costs",
             description: "Please try again.",
             variant: "error",
-          })),
+          }));
+        },
       },
     );
+  };
+
+  // The last answer finishes the save the person already asked for.
+  const answer = (id: string, entry: CostEntry) => {
+    const next = { ...costs, [id]: entry };
+    setCosts(next);
+    if (!Object.values(next).some((c) => c.ask || (c.resized && !c.confirmed))) save(next);
   };
 
   return (
@@ -60,11 +98,16 @@ export function BulkSetCostModal({
       title="Set missing cost bases"
       description="These products have no purchase history and no cost. Enter what a box costs you (or one piece, for products sold singly). Leave rows blank to skip them."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(costs);
+        }}
+        className="space-y-4"
+      >
+        <div ref={listRef} className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
           {products.map((p) => {
-            const boxed = Number(p.unitsPerBox ?? 0) > 1;
-            const typed = (costs[p.id] ?? "").trim() !== "";
+            const entry = entryOf(costs, p.id);
             return (
               <div
                 key={p.id}
@@ -73,32 +116,17 @@ export function BulkSetCostModal({
                 <span className="min-w-0 flex-1 basis-40 break-words text-sm text-navy">
                   {fullName(p.id, p.name)}
                 </span>
-                <div className="shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    <div className="relative w-28">
-                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-navy/50">
-                        $
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.0001}
-                        value={costs[p.id] ?? ""}
-                        onChange={(e) => setCosts((c) => ({ ...c, [p.id]: e.target.value }))}
-                        className="w-full rounded border border-surface-border py-1.5 pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                        placeholder="0.00"
-                        aria-label={`${boxed ? "Cost per box" : "Cost per piece"} for ${fullName(p.id, p.name)}`}
-                      />
-                    </div>
-                    {boxed && <span className="text-xs text-navy/70">per box</span>}
-                  </div>
-                  {boxed && (
-                    <p className="mt-0.5 text-[11px] text-navy/60" aria-live="polite">
-                      {typed &&
-                        `$${pieceCostFromSellingUnit(costs[p.id], p.unitsPerBox).toFixed(4)} per piece`}
-                    </p>
-                  )}
-                </div>
+                <UnitCostInput
+                  className="w-full sm:w-72"
+                  label={(unit) => `Cost per ${unit} for ${fullName(p.id, p.name)}`}
+                  hideLabel
+                  placeholder="0.00"
+                  sizes={sizesOf(p, entry)}
+                  entry={entry}
+                  onChange={(next) => setCosts((c) => ({ ...c, [p.id]: next }))}
+                  onAnswer={(next) => answer(p.id, next)}
+                  busy={bulkSet.isPending}
+                />
               </div>
             );
           })}
@@ -108,6 +136,12 @@ export function BulkSetCostModal({
             </p>
           )}
         </div>
+        {asked > 0 && (
+          <p className="text-sm text-navy">
+            {asked === 1 ? "1 cost needs" : `${asked} costs need`} an answer above. Nothing is saved
+            yet.
+          </p>
+        )}
         <div className="flex justify-end gap-2 border-t border-surface-border pt-3">
           <Button variant="secondary" type="button" onClick={onClose}>
             Cancel

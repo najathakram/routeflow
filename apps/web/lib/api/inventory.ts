@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { costRefusalOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
@@ -7,6 +8,7 @@ import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
+  CostUnitFields,
   InventoryValuation,
   ChargeRow,
   ProductCountRequest,
@@ -140,6 +142,9 @@ export function useInventoryValuation() {
   });
 }
 
+/** W-3298: a cost question is answered in the dialog, never toasted as a failure. */
+const askedInTheDialog = (err: unknown) => costRefusalOf(err) !== null;
+
 export function useSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
@@ -151,7 +156,9 @@ export function useSetCostBasis() {
       unitCost: number;
       notes?: string;
       applyToLots?: boolean;
-    }) => apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
+    } & CostUnitFields) =>
+      apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
+    meta: { localErrorToast: askedInTheDialog },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
@@ -163,10 +170,11 @@ export function useBulkSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: {
-      items: { productId: string; unitCost: number }[];
+      items: ({ productId: string; unitCost: number } & CostUnitFields)[];
       notes?: string;
       applyToLots?: boolean;
     }) => apiClient.post("/inventory/cost-basis/bulk", data).then((r) => r.data),
+    meta: { localErrorToast: askedInTheDialog },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
