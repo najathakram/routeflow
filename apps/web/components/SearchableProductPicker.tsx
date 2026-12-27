@@ -90,8 +90,6 @@ interface SearchableProductPickerProps {
    * long composed names never need truncating. Defaults to on.
    */
   preview?: boolean;
-  /** Enter looks this text up as a code: the scan until its answer is on the line. */
-  onLookup?: (scan: Promise<void>) => void;
 }
 
 // A stable empty default: a fresh `[]` per render would change `sourceProducts` every render and
@@ -125,7 +123,6 @@ export function SearchableProductPicker({
   async: asyncMode,
   selectedLabel,
   preview = true,
-  onLookup,
 }: SearchableProductPickerProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -318,8 +315,7 @@ export function SearchableProductPicker({
       const text = search.trim().toLowerCase();
       const named = row && displayProductName(row).toLowerCase().includes(text) ? row : undefined;
       if (named) handleSelect(named);
-      const scan = pickByCode(search, named); // runs whether or not the page listens
-      onLookup?.(scan);
+      void pickByCode(search, named);
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form

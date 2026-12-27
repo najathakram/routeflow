@@ -45,12 +45,7 @@ beforeEach(() => {
   searchRows = [];
 });
 
-async function setup(
-  props: {
-    excludeIds?: string[];
-    onLookup?: (scan: Promise<void>) => void;
-  } = {},
-) {
+async function setup(props: { excludeIds?: string[] } = {}) {
   const view = renderWithProviders(
     <SearchableProductPicker async value="" onChange={onChange} {...props} />,
   );
@@ -496,29 +491,4 @@ it("the open list is placed again when the line under the field appears", async 
   const list = document.querySelector<HTMLElement>("[data-anchored-list]")!;
   expect(list.style.top).toBe("162px");
   rect.mockRestore();
-});
-
-it("a SKU + Enter on its settled list picks at once, also while the code lookup would hang", async () => {
-  held();
-  searchRows = [{ ...OTHER, sku: "10001" }];
-  const { input } = await setup();
-  fireEvent.change(input, { target: { value: "10001" } });
-  await wait(350);
-  await wait(50); // the search for that text is asked once the debounce has rendered
-  fireEvent.keyDown(input, { key: "Enter" });
-  expect(onChange.mock.calls).toEqual([["p-other", searchRows[0]]]);
-});
-
-it("the page gets the lookup, done once its answer is on the line", async () => {
-  const onLookup = jest.fn();
-  const releases = held();
-  const { input } = await setup({ onLookup });
-  await scan(input, CODE);
-  expect(onLookup.mock.calls).toEqual([[expect.any(Promise)]]);
-  let done = false;
-  void onLookup.mock.calls[0][0].then(() => (done = true));
-  await wait(20);
-  expect(done).toBe(false);
-  await act(async () => releases[0](SCANNED));
-  expect(done).toBe(true);
 });

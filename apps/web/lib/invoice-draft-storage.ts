@@ -312,7 +312,7 @@ export function isPristineForm(form: unknown): boolean {
 }
 
 // A support (impersonation) session never touches drafts: they belong to the real user of that tenant.
-export function impersonating(): boolean {
+function impersonating(): boolean {
   try {
     return getImpersonation() !== null;
   } catch {

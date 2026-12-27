@@ -66,25 +66,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { displayProductName } from "@/lib/product-display";
-import {
-  editLine,
-  nextLineKey,
-  packText,
-  placeScan,
-  rowsForScan,
-  useSaveAfterScans,
-  whileScanning,
-} from "../_components/bill-scan";
-import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
-import type { ProductOption } from "../_components/ProductCombobox";
-import {
-  linePrefillFor,
-  packToSend,
-  savedPackBox,
-  scanTarget,
-  swapPrefill,
-} from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -675,12 +657,6 @@ interface EditLineItemRow extends CaseRow {
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
-  /** Screen-only: which row this is, whatever its position (a lookup can answer after rows moved). */
-  key?: string;
-  /** Codes its own field is looking up. */
-  scanning?: number;
-  /** What the scan box counted on it meanwhile. */
-  boxed?: number;
   /** A pick filled cost and pack (the line had none of its own): a swap may fill them again. */
   filled?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
@@ -694,7 +670,6 @@ interface EditLineItemRow extends CaseRow {
 }
 
 const emptyRow = (): EditLineItemRow => ({
-  key: nextLineKey(),
   productId: "",
   description: "",
   qty: "1",
@@ -712,26 +687,15 @@ const costMissing = (row: EditLineItemRow) =>
   parseFloat(row.qty) > 0 &&
   (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
 
-/** The stored line total is sent back on save, so it follows the new count. */
-const withQty = (row: EditLineItemRow, qty: string): EditLineItemRow => ({
-  ...row,
-  qty,
-  ...(row.lineTotal != null && row.unitCost !== ""
-    ? { lineTotal: roundMoney(Number(qty) * Number(row.unitCost)) }
-    : {}),
-});
-
 function EditLineItems({
   items,
   onChange,
   supplierName,
   costRequired,
   orderId,
-  scans,
 }: {
   items: EditLineItemRow[];
-  scans: Pick<ReturnType<typeof useSaveAfterScans>, "onLookup" | "running">;
-  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
+  onChange: (items: EditLineItemRow[]) => void;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
@@ -745,63 +709,22 @@ function EditLineItems({
   // One read for every line: the case hint needs each product's pieces per box.
   const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
-  const patched = (row: EditLineItemRow, patch: Partial<EditLineItemRow>) => ({
-    ...row,
-    ...tappedPackLeaves(row, patch, ""),
-    ...patch,
-  });
-  // By the row's key and from the current rows: a picker's lookup can answer after rows moved.
-  const update = (
-    i: number,
-    patch: Partial<EditLineItemRow> | ((row: EditLineItemRow) => Partial<EditLineItemRow>),
-  ) => {
-    const key = items[i]?.key;
-    onChange((prev) =>
-      editLine(
-        prev,
-        key,
-        (row) => patched(row, typeof patch === "function" ? patch(row) : patch),
-        withQty,
+  const update = (i: number, patch: Partial<EditLineItemRow>) => {
+    onChange(
+      items.map((row, idx) =>
+        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
       ),
     );
   };
 
-  const scanInputRef = React.useRef<HTMLInputElement>(null);
-  const scannedAt = useScrollToScanned(items, "vb-edit-pack");
-
-  // Matched against the rows of the same update, so two lookups answering together both count.
-  const addScanned = (product: ProductOption) => {
-    onChange((prev) => {
-      // An order's or lot's `unitLabel` line is skipped by scanTarget.
-      const { existing, fresh } = scanTarget(product, rowsForScan(prev));
-      const line: EditLineItemRow = {
-        key: nextLineKey(),
-        productId: product.id,
-        description: displayProductName(product),
-        ...fresh,
-        packSize: packText(fresh),
-      };
-      const placed = placeScan(prev, existing, line, withQty);
-      scannedAt.current = placed.at;
-      return placed.rows;
-    });
-  };
-
-  const remove = (i: number) => onChange((prev) => prev.filter((r) => r.key !== items[i]?.key));
-  const add = () => onChange((prev) => [...prev, emptyRow()]);
+  const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
+  const add = () => onChange([...items, emptyRow()]);
 
   return (
     <div className="space-y-2">
-      <BillScanBox
-        inputRef={scanInputRef}
-        onProduct={addScanned}
-        onLookup={scans.onLookup}
-        running={scans.running}
-      />
       {items.map((row, i) => (
         <div
-          key={row.key}
-          data-bill-line={row.key}
+          key={i}
           className="grid grid-cols-1 items-start gap-2 sm:grid-cols-[1fr_72px_72px_100px_32px]"
         >
           <div>
@@ -810,15 +733,10 @@ function EditLineItems({
               value={row.productId}
               selectedLabel={row.description}
               placeholder="Search products… (or leave as custom item)"
-              onLookup={(scan) => whileScanning(scan, row.key, onChange)}
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                // A swap only replaces the row that Enter picked.
-                if (from)
-                  return update(i, (r) =>
-                    r.productId === from.id ? swapPrefill(product, from, r) : {},
-                  );
-                update(i, (r) => ({ ...linePrefillFor(product, r), filled: !r.touched }));
+                if (from) return update(i, swapPrefill(product, from, row));
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (
@@ -1031,8 +949,6 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
-  const saveEdit = React.useRef<(anyway: boolean, rows: EditLineItemRow[]) => void>(() => {});
-  const saving = useSaveAfterScans(isEditing, editItems, (...a) => saveEdit.current(...a));
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1049,7 +965,6 @@ export default function VendorBillDetailPage() {
     setDuplicate(null);
     setEditItems(
       (bill.items ?? []).map((item) => ({
-        key: nextLineKey(),
         id: item.id,
         unitLabel: item.unitLabel ?? null,
         locked: billLineLocked(item),
@@ -1327,13 +1242,13 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleSaveEdit = (allowDuplicate: boolean, rows: EditLineItemRow[]) => {
+  const handleSaveEdit = (allowDuplicate = false) => {
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
-    if (rows.some(costMissing)) {
+    if (editItems.some(costMissing)) {
       setCostRequired(true);
       return;
     }
-    const items: CreateVendorBillItem[] = rows
+    const items: CreateVendorBillItem[] = editItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
         const pack = rowUnit(row).factor;
@@ -1384,8 +1299,6 @@ export default function VendorBillDetailPage() {
       },
     );
   };
-
-  saveEdit.current = handleSaveEdit;
 
   // mutateAsync, not per-call callbacks: those never run once the page is left.
   const handleRecordPayment = async (data: PaymentFormState) => {
@@ -1487,7 +1400,6 @@ export default function VendorBillDetailPage() {
 
           {status === "DRAFT" && isEditing && (
             <>
-              {saving.why && <span className="self-center text-xs text-navy/70">{saving.why}</span>}
               <Button
                 size="sm"
                 variant="secondary"
@@ -1500,8 +1412,8 @@ export default function VendorBillDetailPage() {
               <Button
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
-                onClick={() => saving.press()}
-                loading={updateBill.isPending || saving.waiting}
+                onClick={() => handleSaveEdit()}
+                loading={updateBill.isPending}
               >
                 Save changes
               </Button>
@@ -1595,7 +1507,7 @@ export default function VendorBillDetailPage() {
                   disabled={updateBill.isPending}
                   invoiceNumber={editInvoiceNo}
                   actionLabel="Save anyway"
-                  onCreateAnyway={() => (isEditing ? saving.press(true) : handleSaveNumber(true))}
+                  onCreateAnyway={() => (isEditing ? handleSaveEdit(true) : handleSaveNumber(true))}
                 />
               </div>
             )}
@@ -1800,7 +1712,6 @@ export default function VendorBillDetailPage() {
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}
-                  scans={saving}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>
