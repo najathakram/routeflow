@@ -38,8 +38,8 @@ import type {
 import { useEffect, useRef, useState } from "react";
 import {
   createAttemptKeyHolder,
-  invoiceCreateKeyCopy,
   isInvoiceCreateKeyReused,
+  isInvoiceReplayTargetRemoved,
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -544,21 +544,24 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
     meta: {
       localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
     },
-    mutationFn: async function send(dto, _ctx, again = false): Promise<Invoice> {
+    mutationFn: async function send(dto, _ctx, tries = 0): Promise<Invoice> {
       const key = keys.current();
       try {
         const res = await apiClient.post("/invoices", dto, {
           headers: { "Idempotency-Key": key },
         });
         keys.renew(key);
-        // W-3296: set here, never by the server: the post after a 410 made a new invoice in place of the removed one.
-        return again && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
+        // W-3296: set here, never by the server: a post after a 410 made a new invoice in place of the removed one.
+        const after410 = tries || key.endsWith("~1");
+        return after410 && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
       } catch (err) {
-        if (!invoiceCreateKeyCopy(err)) throw err;
-        keys.renew(key); // 409: the person is told, and the next press saves
-        // 410: the earlier invoice is gone, so nothing can be made twice; post once more instead of asking for a press
-        if (again || isInvoiceCreateKeyReused(err)) throw err;
-        return send(dto, _ctx, true);
+        const removed = isInvoiceReplayTargetRemoved(err);
+        if (!removed && !isInvoiceCreateKeyReused(err)) throw err;
+        // The next key is made from the removed one, so a second tab with the same draft lands on the same invoice.
+        keys.renew(key, removed && !key.endsWith("~1") ? key + "~1" : undefined);
+        // 410: post again by itself. A 409 is told when the person pressed, and posted again when they did not.
+        if (tries > 1 || (!removed && !tries)) throw err;
+        return send(dto, _ctx, tries + 1);
       }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),

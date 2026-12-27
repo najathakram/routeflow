@@ -140,8 +140,8 @@ export interface StoredInvoiceDraft {
 export interface SubmitKey {
   /** The held key; mints one when none is held. */
   current(): string;
-  /** Drops the key only if `sent` is still the held one: a late old answer must not drop a newer key. */
-  renew(sent: string): void;
+  /** Drops the key (or holds `next`) only if `sent` is still the held one: a late old answer must not drop a newer key. */
+  renew(sent: string, next?: string): void;
 }
 
 export function createSubmitKey(onChange?: () => void) {
@@ -154,9 +154,9 @@ export function createSubmitKey(onChange?: () => void) {
       }
       return held;
     },
-    renew(sent: string): void {
+    renew(sent: string, next?: string): void {
       if (held !== sent) return;
-      held = undefined;
+      held = next;
       onChange?.();
     },
     adopt(key: string | undefined): void {
