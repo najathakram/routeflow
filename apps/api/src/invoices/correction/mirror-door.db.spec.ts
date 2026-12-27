@@ -3071,7 +3071,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       body.items.push({ productId: s.pE.id, description: "E", qty: 1, unitPrice: 6 });
       expect(await outcome(save(s, body))).toBe("saved");
       await memoAfter(s, false);
-      expect(await anyNote(s)).toBe("saved");
+      // switch off: as on master, a delivered order's note waits for the row that names no order line
+      const note = await anyNote(s);
+      if (led) expect(note).toBe("saved");
+      else expect(note).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" });
       expect(await totals(s)).toEqual([62, 20]); // no draft is rewritten beside a row that names no order line
     },
     90_000,
@@ -3110,7 +3113,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   const REVIEW = "ORDER_INVOICES_NEED_REVIEW";
   /** How the invoice page came to open, the way back, and what a note, B to 5, a note and the pickup then answer. */
   const OPENED: Array<
-    [string, (s: Seeded) => Promise<void>, (s: Seeded) => Promise<unknown>, string[]]
+    [
+      string,
+      (s: Seeded) => Promise<void>,
+      (s: Seeded) => Promise<unknown>,
+      { off: string[]; on: string[] }, // off: as on master; on: what was typed is on the order too (W-3234)
+    ]
   > = [
     [
       "partly delivered, out again",
@@ -3121,13 +3129,19 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         expect(await toStatus(s, "PARTIALLY_DELIVERED", { deliveries })).toBe("saved");
       },
       (s) => toStatus(s, "OUT_FOR_DELIVERY"),
-      ["saved", "LINE_ALREADY_DELIVERED", "saved", REVIEW],
+      {
+        off: [REVIEW, "LINE_ALREADY_DELIVERED", REVIEW, REVIEW],
+        on: ["saved", "LINE_ALREADY_DELIVERED", "saved", "saved"],
+      },
     ],
     [
       "delivered, reopened",
       async (s) => expect(await deliver(s)).toBe("saved"),
       (s) => toStatus(s, "CONFIRMED"),
-      [REVIEW, "LINE_ALREADY_DELIVERED", REVIEW, "saved"], // as on master: two of B went on a third draft
+      {
+        off: [REVIEW, "LINE_ALREADY_DELIVERED", REVIEW, "saved"], // as on master: two of B went on a third draft
+        on: [REVIEW, "LINE_ALREADY_DELIVERED", REVIEW, "saved"],
+      },
     ],
     [
       "delivered without quantities, reopened",
@@ -3137,7 +3151,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           data: { status: "DELIVERED", deliveredAt: new Date() },
         })),
       (s) => toStatus(s, "CONFIRMED"),
-      ["saved", "saved", "saved", REVIEW],
+      {
+        off: ["saved", "saved", "saved", REVIEW],
+        on: ["saved", "LINE_ALREADY_DELIVERED", "saved", "saved"], // the edit stamped the goods as delivered
+      },
     ],
   ];
   it.each(
@@ -3171,7 +3188,17 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         }
       };
       const answers: unknown[] = [];
-      const bTo5 = () => outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5 }]));
+      const bTo5 = async () => {
+        const answer = await outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5 }]));
+        if (!led || !_w.startsWith("delivered without")) return answer;
+        // the refused line's reason: the page says "Mark the order delivered again, then record a return..."
+        const read: any = await h.tenantCtx.run(s.tenantId, () =>
+          (h.orders as any).findOne(s.order.id, s.principal("TENANT_ADMIN")),
+        );
+        const b = read.lineItems.find((l: any) => l.id === s.items[1].id);
+        expect(b.lockedReason).toBe("SPLIT_BILL");
+        return answer;
+      };
       const done = () => outcome(handOver(s));
       await says(
         () => anyNote(s),
@@ -3179,7 +3206,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         () => anyNote(s),
         done,
       );
-      expect(answers).toEqual(want);
+      expect(answers).toEqual(led ? want.on : want.off);
+      const bills = (await totals(s)).reduce((n: number, t: number) => n + t, 0);
+      const { total } = await (h.prisma as any).order.findUnique({ where: { id: s.order.id } });
+      if (led) expect(bills).toBe(Number(total));
     },
     90_000,
   );
@@ -3318,9 +3348,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await anyNote(s)).toBe("saved");
       await offRun(s);
       expect(await outcome(pickup(s))).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" }); // as on master
-      // W-2846: E's typed row is the one row for the order line the list added: it takes the link
+      // W-2846, switch on: E's typed row is the one row for the order line the list added: it takes the link
       const where = { orderId: s.order.id, productId: s.pE.id };
-      const own = what === "E" && (await h.prisma.orderItem.findFirstOrThrow({ where })).id;
+      const own = led && what === "E" && (await h.prisma.orderItem.findFirstOrThrow({ where })).id;
       expect(await rowNow(id)).toEqual([1, 7, own || null]);
       const loose = { invoice: { orderId: s.order.id }, orderItemId: null };
       expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(own ? 0 : 1);
