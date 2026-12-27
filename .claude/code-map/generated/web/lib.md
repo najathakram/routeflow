@@ -77,7 +77,7 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
-- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
+- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `targetKeys(target)`, `isSpentKey(err)`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
 - `apps/web/lib/credit-back.ts`: `interface CreditBackMemo`, `rememberSavedCredit(invoiceId, customerId, before, saved)`, `readCreditBack(invoiceId)`, `creditBackSources(advances, paymentIds, memo)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
