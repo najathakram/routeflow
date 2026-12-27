@@ -898,7 +898,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
   ])(
     "T-19 %s: the same answer with and without the quantity",
     async (_name, role, denied) => {
-      const out = [];
+      const out: unknown[] = [];
       for (const qty of [undefined, 10]) {
         const s = await seed();
         await h.prisma.user.update({
