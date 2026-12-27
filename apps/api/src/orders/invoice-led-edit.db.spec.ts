@@ -48,6 +48,7 @@ import { NumberingService } from "../import/numbering.service";
 import { ReturnsService } from "../returns/returns.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
+import { writeOffInvoice } from "../invoices/invoice-write-off";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
@@ -1447,4 +1448,145 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR");
     expect(await depositMoney(s)).toEqual({ total: 40, status: "SENT", paid: [60], credit: [] });
   }, 90_000);
+
+  // --- W-3138: the order page's family price is one save with every moved line's price ----------------------------------
+
+  describe.each([false, true])("W-3138: one save, two new prices, switch on: %s", (on) => {
+    /** A 10 at 5.00 and B 5 at 4.00, one sent invoice of 70.00; the page sends each moved line's own quantity too. */
+    const prices = (s: Seeded) => [
+      { id: s.lineA.id, action: "UPDATE", qty: 10, unitPrice: 6 },
+      { id: s.lineB.id, action: "UPDATE", qty: 5, unitPrice: 6 },
+    ];
+    const money = async (s: Seeded) => {
+      const o = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      const invoices = await prisma.invoice.findMany({
+        where: { orderId: s.order.id },
+        orderBy: { invoiceNumber: "asc" },
+      });
+      return { order: Number(o.total), bills: invoices.map((i) => [i.status, Number(i.total)]) };
+    };
+    /** The refusal's code, or "saved"; the page has already asked about a sent invoice (`ackSentRevert`). */
+    const answer = (s: Seeded, items: unknown[]) =>
+      tenantCtx
+        .run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            { replaceAll: false, items, ackSentRevert: true },
+            s.principal("TENANT_ADMIN"),
+          ),
+        )
+        .then(
+          () => "saved",
+          (e: any) => e.response?.code ?? String(e),
+        );
+    const writtenOff = async (s: Seeded) => {
+      await tenantCtx.run(s.tenantId, () =>
+        writeOffInvoice(
+          { prisma, commissionEngine: { syncInvoiceCommissionSafe: async () => undefined } } as any,
+          { id: s.invoice!.id, status: "SENT", orderId: s.order.id } as any,
+          { reason: "uncollectable" } as any,
+          s.users.TENANT_ADMIN,
+        ),
+      );
+      return s;
+    };
+    /** 4 of A's 10 on a second invoice. */
+    const onTwo = async (s: Seeded, second: "SENT" | "DRAFT") => {
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoice!.id, orderItemId: s.lineA.id },
+        data: { qty: 6, subtotal: 30 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice!.id },
+        data: { subtotal: 50, total: 50 },
+      });
+      const { id: _id, createdAt: _c, updatedAt: _u, ...row } = s.invoice as any;
+      await prisma.invoice.create({
+        data: {
+          ...row,
+          invoiceNumber: `${row.invoiceNumber}-2`,
+          status: second,
+          subtotal: 20,
+          total: 20,
+          items: {
+            create: [
+              {
+                tenantId: s.tenantId,
+                orderItemId: s.lineA.id,
+                productId: s.pA.id,
+                description: "A",
+                qty: 4,
+                unitPrice: 5,
+                subtotal: 20,
+              },
+            ],
+          },
+        },
+      });
+      return s;
+    };
+    const notOut = async (s: Seeded) => {
+      await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+      await prisma.deliveryMutation.deleteMany({ where: { orderId: s.order.id } });
+      await prisma.orderItem.updateMany({
+        where: { orderId: s.order.id },
+        data: { status: "PENDING", deliveredQty: 0 },
+      });
+      return s;
+    };
+    const sale = () => seed({ on, withB: { d: 5 } });
+    const refused = { order: 70, bills: [["WRITTEN_OFF", 70]] };
+
+    it.each<[string, () => Promise<Seeded>, string, object]>([
+      ["delivered, sent", sale, "saved", { order: 90, bills: [["SENT", 90]] }],
+      [
+        "not out yet, sent",
+        async () => notOut(await sale()),
+        "saved",
+        { order: 90, bills: [["DRAFT", 90]] },
+      ],
+      [
+        "delivered, written off",
+        async () => writtenOff(await sale()),
+        on ? "LINE_ALREADY_DELIVERED" : "INVOICE_ALREADY_WRITTEN_OFF",
+        refused,
+      ],
+      [
+        "not out yet, written off",
+        async () => writtenOff(await notOut(await sale())),
+        "ORDER_EDIT_INVOICE_HAS_PAYMENTS",
+        refused,
+      ],
+    ])(
+      "%s",
+      async (_n, make, says, then) => {
+        const s = await make();
+        expect(await answer(s, prices(s))).toBe(says);
+        expect(await money(s)).toEqual(then);
+        await answer(s, [{ id: s.lineA.id, action: "UPDATE", notes: "a plain save after it" }]);
+        expect(await money(s)).toEqual(then);
+        expect(await newRows(s)).toEqual([]);
+      },
+      90_000,
+    );
+
+    it.each<[string, (s: Seeded) => Promise<Seeded>]>([
+      ["delivered, both sent", (s) => onTwo(s, "SENT")],
+      ["delivered, sent and draft", (s) => onTwo(s, "DRAFT")],
+      ["not out yet, both sent", async (s) => onTwo(await notOut(s), "SENT")],
+      ["not out yet, sent and draft", async (s) => onTwo(await notOut(s), "DRAFT")],
+    ])(
+      "one line on two invoices, %s: the answer one typed price gets, and a refused save writes nothing",
+      async (_n, make) => {
+        const byHand = await make(await sale());
+        const s = await make(await sale());
+        const before = await money(s);
+        const says = await answer(s, prices(s));
+        expect(says).toBe(await answer(byHand, prices(byHand).slice(0, 1)));
+        const now = await money(s);
+        expect(now).toEqual(says === "saved" ? { ...now, order: 90 } : before);
+      },
+      90_000,
+    );
+  });
 });
