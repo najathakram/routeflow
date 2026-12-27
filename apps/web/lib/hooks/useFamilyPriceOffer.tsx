@@ -49,12 +49,17 @@ const TYPED_BY_HAND: readonly PriceType[] = ["MANUAL", "DISCOUNTED"];
 export function storedFamilyLine<T>(l: {
   key: string;
   productId?: string;
-  product?: (NonNullable<Parameters<typeof productFamily>[0]> & { unit?: string | null }) | null;
+  product?:
+    | (NonNullable<Parameters<typeof productFamily>[0]> & {
+        unit?: string | null;
+        unitsPerBox?: number | string | null;
+      })
+    | null;
   description: string;
   price: number;
   /** The row as stored: a unit line is sized by its own unit. */
   stored?: HeldSplitLine;
-  /** Pieces per priced box; 1 = not boxed, never the live product's pack; undefined = unknown. */
+  /** Pieces per priced box, as the row holds it. Without one, a product that has boxes is left out. */
   pack: number | undefined;
   priceType?: PriceType;
   /** Typed in this edit. */
@@ -66,10 +71,11 @@ export function storedFamilyLine<T>(l: {
 }): FamilyLine<T> {
   const unit = l.stored && isUnitLine(l.stored) ? l.stored : undefined;
   const family = productFamily(l.product);
+  const pack = l.pack ?? (Number(l.product?.unitsPerBox ?? 0) > 1 ? undefined : 1);
   const size = unit
     ? { unitLabel: unit.unitLabel, unitFactor: Number(unit.unitsPerBox) }
-    : l.pack
-      ? { unit: l.product?.unit, unitsPerBox: l.pack }
+    : pack
+      ? { unit: l.product?.unit, unitsPerBox: pack }
       : undefined;
   return {
     key: l.key,
@@ -80,6 +86,7 @@ export function storedFamilyLine<T>(l: {
     typed: l.moved || TYPED_BY_HAND.includes(l.priceType!),
     // not the stored word SPECIAL: a customer on a special tier has it on every line
     special:
+      l.priceType === "PROMO" ||
       !!l.layerOf(l.productId) ||
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,
@@ -87,7 +94,7 @@ export function storedFamilyLine<T>(l: {
     locked: l.locked || !l.productId,
     name: l.product?.name ?? l.description,
     familyName: family?.name,
-    sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, l.pack ?? 1),
+    sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, pack ?? 1),
     item: l.item,
   };
 }
@@ -334,6 +341,12 @@ export function useFamilyPriceOffer<T>({
   return {
     under,
     typed,
+    /** The page read its lines again: the old prices are no longer the ones to go back to. */
+    reset: () => {
+      setAnchor(null);
+      setDone(null);
+      forget();
+    },
     /** "Use this price" from the history: typing and leaving the box in one. */
     used: (key: string, unitPrice: number) => {
       typed(key, unitPrice);

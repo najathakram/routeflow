@@ -29,6 +29,7 @@ const answerLadder = () =>
     mockLadder = "ok";
     mockListeners.forEach((l) => l());
   });
+const mockCola = { parentProductId: "fam", parent: { id: "fam", name: "Cola" } };
 const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
 
 jest.mock("@/lib/api/my-permissions", () => ({
@@ -96,7 +97,7 @@ jest.mock("@/lib/api/customers", () => ({
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: (ids: string[]) => ({
     data: ids.includes("p-mint")
-      ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3 }]
+      ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3, ...mockCola }]
       : ids.includes("p-box")
         ? [{ id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 }]
         : [],
@@ -636,5 +637,65 @@ describe("W-3151 the unit of a stored line", () => {
     await user.selectOptions(picker()!, "Case");
     await user.selectOptions(picker()!, "Crate");
     expect(await sent()).toEqual(asStored);
+  });
+});
+
+/** W-3138: the family price never decides the unit of a line just added. */
+describe("a family price beside a line just added", () => {
+  const lime = {
+    ...caseLine,
+    description: "Lime",
+    qty: 4,
+    boxes: null,
+    pieces: null,
+    unitsPerBox: null,
+    unitLabel: null,
+    unitPrice: 3,
+    product: { id: "p-oj", name: "Lime", ...mockCola },
+  };
+  const typeLime = async () => {
+    mockInvoice = invoice({ items: [lime] });
+    const user = await addMint();
+    const price = screen.getAllByLabelText("Unit price")[0];
+    await user.clear(price);
+    await user.type(price, "2.5");
+    await user.tab();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    return user;
+  };
+  const make = () => screen.queryByRole("button", { name: /^Make / });
+  const sent = async () =>
+    (await review()).items.map((i: any) => [i.unitLabel ?? "", i.qty, i.unitPrice]);
+
+  it("no question while its units load; it still starts on its Case, at the Case price", async () => {
+    mockDefaultSelling = true;
+    mockLadder = "slow";
+    await typeLime();
+    expect(make()).toBeNull();
+    await answerLadder();
+    expect(picker()).toHaveValue("Case");
+    expect(make()).toBeNull();
+    expect(await sent()).toEqual([
+      ["", 4, 2.5],
+      ["Case", 1, 30],
+    ]);
+  });
+
+  it("the question comes once the units are here and it stays a single", async () => {
+    mockLadder = "slow";
+    const user = await typeLime();
+    expect(make()).toBeNull();
+    await answerLadder();
+    await user.click(make()!);
+    expect(await sent()).toEqual([
+      ["", 4, 2.5],
+      ["", 1, 2.5],
+    ]);
+  });
+
+  it("a business without units is asked at once", async () => {
+    mockUnitsOn = false;
+    await typeLime();
+    expect(make()).toHaveTextContent("Make it $2.50 too");
   });
 });

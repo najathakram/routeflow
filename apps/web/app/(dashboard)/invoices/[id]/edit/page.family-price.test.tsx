@@ -12,9 +12,16 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 let mockInvoice: Record<string, unknown>;
+/** What a colleague saved meanwhile: the page reads it at the next re-read. */
+let mockFresh: Record<string, unknown> | undefined;
 const mockUpdate = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useInvoice: () => ({
+    data: mockInvoice,
+    isLoading: false,
+    isError: false,
+    refetch: async () => ({ data: (mockInvoice = mockFresh ?? mockInvoice), isError: false }),
+  }),
   useUpdateInvoice: () => ({ mutate: mockUpdate, mutateAsync: jest.fn(), isPending: false }),
   useVoidInvoice: () => ({ mutate: jest.fn(), isPending: false }),
   useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
@@ -97,6 +104,15 @@ const cases = (name: string, factor: number) =>
   line(name, 13, { unitLabel: "Case", qty: factor, boxes: 1, unitsPerBox: factor });
 const piece = (name: string) =>
   line(name, 13, { qty: 4, boxes: null, pieces: null, unitsPerBox: null });
+/** Stored as a plain count of boxes: no box and piece split, its size only on the row (B683). */
+const counted = (name: string, size: number, unitPrice: number) =>
+  line(name, unitPrice, {
+    qty: 2,
+    boxes: null,
+    pieces: null,
+    unitsPerBox: size,
+    product: { ...line(name).product, unitsPerBox: size },
+  });
 const invoice = (items: unknown[], over: Record<string, unknown> = {}) => ({
   id: "inv-1",
   invoiceNumber: "INV-0001",
@@ -128,6 +144,7 @@ beforeEach(() => {
   mockPrices = { data: [], isLoading: false };
   mockRight = true;
   mockUnits = false;
+  mockFresh = undefined;
   mockPreview.mockReset();
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
@@ -205,6 +222,95 @@ it("a Case of 4 stays when a Case of 2 changes", async () => {
   expect(screen.getByText(/The cases stay as they are\./)).toBeInTheDocument();
   await tap(user, "Make it $12.00 too");
   expect(values()).toEqual(["12.00", "12.00", "13.00"]);
+});
+
+const sale = { status: "SENT", orderId: "o1", issuedEditOn: true, editAction: "EDIT" };
+/** The unit and price of every line the last Save sent. */
+const sent = async (user: User) => {
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  return (mockPreview.mock.calls.at(-1) ?? mockUpdate.mock.calls.at(-1))![0].items.map(
+    (i: { unitLabel?: string; unitPrice: number }) => [i.unitLabel || "", i.unitPrice],
+  );
+};
+
+describe.each([
+  ["a draft", {}],
+  ["a sent sale", sale],
+])("lines stored as a count of boxes, on %s", (_, over) => {
+  it("a price never crosses from a box of 10 to a box of 20", async () => {
+    const user = await open([counted("Lime", 10, 13), counted("Mango", 20, 26)], over);
+    await type(user, 0, "12");
+    expect(offer()).not.toBeInTheDocument();
+    expect(await sent(user)).toEqual([
+      ["", 12],
+      ["", 26],
+    ]);
+  });
+
+  it("the same size is asked, stored with a split or without; the other size is named", async () => {
+    const user = await open(
+      [counted("Lime", 10, 13), counted("Mango", 10, 13), line("Peach"), counted("Grape", 20, 26)],
+      over,
+    );
+    await type(user, 0, "12");
+    expect(screen.getByText(/The boxes of 20 stay as they are\./)).toBeInTheDocument();
+    await tap(user, "Make the other 2 $12.00");
+    expect(await sent(user)).toEqual([
+      ["", 12],
+      ["", 12],
+      ["", 12],
+      ["", 26],
+    ]);
+  });
+});
+
+it("a promo price stays and is named", async () => {
+  const user = await open([line("Lime"), line("Mango"), line("Peach", 9, { priceType: "PROMO" })]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/Peach stays at \$9\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12.00", "12.00", "9.00"]);
+});
+
+/** Undo knows only this page's old prices, so it ends when the page reads the invoice again. */
+describe("a colleague saved in between", () => {
+  const stale = { response: { status: 409, data: { code: "INVOICE_STALE" } } };
+  const newer = (mango: number, over = {}) =>
+    invoice([line("Lime"), line("Mango", mango)], {
+      ...over,
+      updatedAt: "2026-12-21T11:00:00.000Z",
+    });
+
+  it("a sent sale: no Undo over their price, and a second save sends the same", async () => {
+    const user = await open([line("Lime"), line("Mango")], sale);
+    await type(user, 0, "12");
+    await tap(user, "Make it $12.00 too");
+    mockFresh = newer(14, sale);
+    mockPreview.mockImplementationOnce((_dto, o) => o.onError(stale));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/Mango changed while you were editing\. Yours is kept\./);
+    expect(screen.queryByRole("button", { name: /^Undo/ })).not.toBeInTheDocument();
+    const kept = [
+      ["", 12],
+      ["", 12],
+    ];
+    expect(await sent(user)).toEqual(kept);
+    expect(await sent(user)).toEqual(kept);
+  });
+
+  it("a draft: after Reload there is no Undo over their price and no old question", async () => {
+    const user = await open([line("Lime"), line("Mango"), line("Peach")]);
+    await type(user, 0, "12");
+    await tap(user, "Make the other 2 $12.00");
+    mockUpdate.mockImplementationOnce((_dto, o) => o.onError(stale));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    mockInvoice = invoice([line("Lime", 12), line("Mango", 12), line("Peach")], {
+      updatedAt: "2026-12-21T11:00:00.000Z",
+    });
+    await user.click(await screen.findByRole("button", { name: /reload/i }));
+    await waitFor(() => expect(values()).toEqual(["12.00", "12.00", "13.00"]));
+    expect(screen.queryByRole("button", { name: /^(Undo|Make)/ })).not.toBeInTheDocument();
+  });
 });
 
 it("a line sold by the piece stays when the box price changes", async () => {
@@ -302,22 +408,12 @@ describe("after a unit change on a sent sale", () => {
     unitsPerBox: null,
     product: { id: `p-${name}`, name, parentProductId: "fam", parent: { id: "fam", name: "Cola" } },
   });
-  const sale = { status: "SENT", orderId: "o1", issuedEditOn: true, editAction: "EDIT" };
   const openSale = async (...names: string[]) => {
     mockUnits = true;
     return open(names.map(each), sale);
   };
   const sellBy = (user: User, name: string, unit: string) =>
     user.selectOptions(screen.getByRole("combobox", { name: `Sell ${name} by` }), unit);
-  const sent = async (user: User) => {
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    return mockPreview.mock.calls
-      .at(-1)![0]
-      .items.map((i: { unitLabel?: string; unitPrice: number }) => [
-        i.unitLabel || "",
-        i.unitPrice,
-      ]);
-  };
 
   it("a Case price typed after the change goes to the other Case, never to a single", async () => {
     const user = await openSale("Lime", "Mango", "Peach");

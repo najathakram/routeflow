@@ -133,6 +133,36 @@ it("a Case of 4 stays when a Case of 2 changes; a piece line stays when a box ch
   expect(values()).toEqual(["12", "12.00", "13.00", "12", "12.00", "13.00"]);
 });
 
+it("lines stored as a count of boxes: a price never crosses from a box of 10 to a box of 20", async () => {
+  const counted = (name: string, size: number, unitPrice: number) =>
+    line(name, unitPrice, {
+      qty: 2,
+      boxes: null,
+      pieces: null,
+      unitsPerBox: size,
+      product: { ...line(name).product, unitsPerBox: size },
+    });
+  const user = open([counted("Lime", 10, 13), counted("Mango", 20, 26), line("Peach")]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/The boxes of 20 stay as they are\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  await user.click(apply());
+  expect(jest.mocked(apiClient.post).mock.calls[0][1]).toMatchObject({
+    items: [
+      { itemId: "li-Lime", newUnitPrice: 12 },
+      { itemId: "li-Peach", newUnitPrice: 12 },
+    ],
+  });
+});
+
+it("a promo price stays and is named", async () => {
+  const user = open([line("Lime"), line("Mango"), line("Peach", 9, { priceType: "PROMO" })]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/Peach stays at \$9\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12", "12.00", "9.00"]);
+});
+
 it("Undo puts the exact text back", async () => {
   const user = open([line("Lime"), line("Mango")]);
   await type(user, 0, "12");

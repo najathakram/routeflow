@@ -61,6 +61,8 @@ export interface LineItemState extends NewLineUnitFields {
   /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
    *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
   unitsPerBox?: number;
+  /** The row's own pack, also when it is stored without a split: `qty` then counts boxes (B683). Never sent. */
+  storedPack?: number;
   /** Per-line note (buyer-visible) — MUST round-trip: the update endpoint
    *  delete-and-recreates items, so dropping this wipes order-carried notes. */
   notes?: string;

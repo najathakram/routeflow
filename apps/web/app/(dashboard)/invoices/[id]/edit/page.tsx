@@ -466,6 +466,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
     unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
+    storedPack: upb > 1 ? upb : undefined,
     notes: it.notes ?? undefined,
     // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
     promoFreeUnits: it.promoFreeUnits ?? undefined,
@@ -794,6 +795,7 @@ export default function EditInvoicePage() {
     };
     for (const k of Object.keys(set) as (keyof typeof set)[]) set[k](header[k]);
     setItems(lines);
+    fam.reset();
   }
 
   React.useEffect(() => {
@@ -1008,10 +1010,12 @@ export default function EditInvoicePage() {
         stored: it.unitFactor
           ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
           : it.storedLine,
-        pack: it.unitsPerBox ?? 1,
+        pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
         priceType: it.id ? it.priceType : undefined, // a swapped row is not the stored line
         moved: priceMoved(it),
-        locked: isNsfLine(it) || !!it.locked || !!it.charge,
+        // a line still waiting for its default unit has no price of its own yet
+        locked:
+          isNsfLine(it) || !!it.locked || !!it.charge || (orderLines && !!it.startOnDefaultUnit),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
         item: it,
@@ -1890,6 +1894,7 @@ export default function EditInvoicePage() {
                           item={item}
                           tier={tierOfProduct(item.productId)}
                           layer={priceLayer.layerOf(item.productId)}
+                          onSettled={() => updateItem(item.key, { startOnDefaultUnit: false })}
                           onChoose={(key, option, refresh) => {
                             const tier = tierOfProduct(item.productId!);
                             setItems((prev) =>

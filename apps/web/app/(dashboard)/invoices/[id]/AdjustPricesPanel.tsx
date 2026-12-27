@@ -177,7 +177,7 @@ export function AdjustPricesPanel({
         // a blank, unreadable or sub-cent box makes no offer, and that line never moves
         price: subCentPrice(raw) == null ? Number(raw) || 0 : 0,
         stored: item,
-        pack: item.boxes == null ? 1 : upb > 1 ? upb : undefined,
+        pack: upb > 1 ? upb : undefined,
         priceType: item.priceType,
         moved: changed.some((c) => c.itemId === item.id),
         locked: isNsfLine(item),

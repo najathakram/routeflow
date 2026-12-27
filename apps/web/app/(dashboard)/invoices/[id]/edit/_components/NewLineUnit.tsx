@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useProductUnits, useUnitsFlag } from "@/lib/api/product-units";
 import { LineUnitControl } from "../../../new/_components/LineUnitControl";
 import { chooseUnit, type InvoiceUnitFields } from "../../../new/invoice-line-unit-adapter";
@@ -82,13 +83,21 @@ export function NewLineUnit({
   tier,
   layer,
   onChoose,
+  onSettled,
 }: {
   item: LineItemState;
   tier: number;
   layer?: readonly CustomerLayerUnit[] | null;
+  /** The units are here (or there are none): the line no longer waits for its default one. */
+  onSettled: () => void;
   onChoose: (key: string, option: Parameters<typeof chooseUnit>[2], refresh: boolean) => void;
 }) {
   const { enabled, status } = useUnitList(item);
+  const settled = !status && !!item.startOnDefaultUnit;
+  // The picker's own effect has run by now, so a default unit is already chosen.
+  React.useEffect(() => {
+    if (settled) onSettled();
+  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <LineUnitControl
       item={item as UnitItem}
