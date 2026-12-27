@@ -131,18 +131,17 @@ it("says the first try was saved and links it", async () => {
   );
 });
 
-it("after 'deleted since', one press sends the same values under a new key", async () => {
+it("deleted since: one press saves it", async () => {
   const removed = () =>
     Promise.reject(
       Object.assign(new Error("x"), {
         response: { status: 410, data: { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" } },
       }),
     );
-  answer(removed, removed);
+  answer(removed, async () => ({ data: { id: "b1", status: "DRAFT" } }));
   await openReview();
-  await press(1);
-  expect(await screen.findByText(/Save again/, { selector: "p" })).toBeInTheDocument();
   await press(2);
+  await waitFor(() => expect(receives()).toHaveLength(1));
   expect(keys()[1]).not.toBe(keys()[0]);
   expect(saves()[1][1]).toEqual(saves()[0][1]);
 });

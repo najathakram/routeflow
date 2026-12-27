@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { auditHistoryKey } from "./audit";
@@ -67,6 +68,17 @@ export function useProductsByIds(ids: readonly string[]) {
       isError: results.some((r) => r.isError),
     }),
   });
+}
+
+/**
+ * A form's line products, each as this form last read it: a new line never blanks the others while its set
+ * loads, or when that read fails.
+ */
+export function useLineProducts(ids: readonly string[]) {
+  const read = useProductsByIds(ids);
+  const known = useRef(new Map<string, any>());
+  for (const p of read.data) known.current.set(p.id, p);
+  return { ...read, data: ids.flatMap((id) => known.current.get(id) ?? []) };
 }
 
 export function useProduct(id: string) {
