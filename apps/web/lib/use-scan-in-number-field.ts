@@ -119,7 +119,7 @@ export function useScanInNumberField<L extends { key: string }>(
 
   function addScanned(code: string, product: any, byHand = false) {
     if (!byHand) seen.current.add(shape(code));
-    latest.current.add(code, product);
+    add(code, product); // with the page as it was at the scan, as it always did
   }
 
   async function resolve(el: HTMLElement, { digits, before, cents }: Run<L>) {
@@ -130,7 +130,8 @@ export function useScanInNumberField<L extends { key: string }>(
     if (!hit || latest.current.off) return;
     // another customer picked meanwhile: the earlier price was not theirs, so the digits stay in sight
     if (latest.current.who === typed.who) place(undo(since(typed), since(before[hit.i]), key));
-    addScanned(hit.code, hit.product);
+    seen.current.add(shape(hit.code));
+    latest.current.add(hit.code, hit.product);
   }
 
   const leave = () => {

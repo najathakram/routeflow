@@ -7,8 +7,8 @@ import NewInvoicePage from "./page";
 /** W-3205: a scan with the cursor in a price or count box adds the product; the box keeps its value. */
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
-/** The customer's prices are still loading; loading() switches it. */
-let mockLoading = false;
+/** The customer's prices are still loading, or could not be read; loading() switches it. */
+let mockLoading: boolean | "failed" = false;
 const mockViews = new Set<() => void>();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({
@@ -25,6 +25,7 @@ jest.mock("@/lib/api/customers", () => ({
       mockViews.add(redraw);
       return () => void mockViews.delete(redraw);
     }, []);
+    if (mockLoading === "failed") return { data: undefined, isError: true, error: {} };
     return mockLoading ? { data: undefined, isLoading: true, isPending: true } : { data: [] };
   },
 }));
@@ -92,9 +93,15 @@ function mockLookup(code: string): Promise<unknown> {
 }
 /** The answer to a search by name. */
 let mockSearch: Promise<unknown> | undefined;
+/** Selling units on: the answer with Soda's units. */
+let mockUnits: Promise<unknown> | undefined;
 const mockGet = jest.fn((url: string): Promise<unknown> => {
   if (url === "/products" && mockSearch) return mockSearch;
-  if (url === "/settings" && mockRole) return Promise.resolve({ data: { invoiceLed: true } });
+  if (url === "/billing/subscription" && mockUnits)
+    return Promise.resolve({ data: { flags: ["flag.units_v1"] } });
+  if (url === "/products/p-s/units" && mockUnits) return mockUnits;
+  if (url === "/settings" && mockRole && !mockUnits)
+    return Promise.resolve({ data: { invoiceLed: true } });
   if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: {} });
   const code = url.split("/").pop()!;
   return (mockAnswer ?? mockLookup)(code);
@@ -158,7 +165,7 @@ function held() {
   };
 }
 
-const loading = (on: boolean) =>
+const loading = (on: boolean | "failed") =>
   act(async () => {
     mockLoading = on;
     mockViews.forEach((redraw) => redraw());
@@ -168,6 +175,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockLoading = false;
+  mockUnits = undefined;
   mockAnswer = undefined;
   mockSearch = undefined;
   mockRole = undefined;
@@ -731,6 +739,139 @@ describe("W-3205 the customer's prices land or start loading in the middle of a 
     },
     120_000,
   );
+});
+
+describe.each([
+  ["fee", FEE],
+  ["sale", /^new invoice/i],
+] as const)("W-3205 a scan-field scan is never lost to loading prices, %s", (kind, basis) => {
+  const beta = { ...BETA, priceTier2: "6.00" };
+  const pick = async (user: User, name: string) => {
+    const remove = screen.queryByRole("button", { name: /remove customer/i });
+    if (remove) await user.click(remove);
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText(name));
+  };
+  const scan = (user: User, code: string) => user.type(bar(), `${code}{Enter}`);
+  async function lines(user: User) {
+    if (kind === "fee") return sent(user);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await waitFor(() => expect(mockSale).toHaveBeenCalled());
+    const { items } = mockSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> };
+    return items.map(({ productId, unitPrice, qty }) => [productId, unitPrice, qty]);
+  }
+  /** Alpha on Acme Co's invoice, Beta scanned and not answered yet. */
+  async function scanned() {
+    const user = await open(A, "Alpha", basis);
+    const release = held();
+    await scan(user, B);
+    return { user, release };
+  }
+  const two = [
+    ["p-a", 3, 1],
+    ["p-b", 6, 1],
+  ];
+
+  it("another customer picked, prices still loading at the answer", async () => {
+    const { user, release } = await scanned();
+    await loading(true);
+    await pick(user, "Acme Two");
+    await release(beta);
+    await loading(false);
+    expect(await lines(user)).toEqual(two);
+  });
+
+  it("the customer switched twice", async () => {
+    const { user, release } = await scanned();
+    await loading(true);
+    await pick(user, "Acme Two");
+    await pick(user, "Acme Co");
+    await release(beta);
+    await loading(false);
+    expect(await lines(user)).toEqual([
+      ["p-a", 4, 1],
+      ["p-b", 7, 1],
+    ]);
+  });
+
+  it("scanned before any customer was picked", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: basis }));
+    await scan(user, A);
+    await screen.findByDisplayValue("Alpha");
+    const release = held();
+    await scan(user, B);
+    await loading(true);
+    await pick(user, "Acme Two");
+    await release(beta);
+    await loading(false);
+    expect(await lines(user)).toEqual(two);
+  });
+
+  it("the prices cannot be read: the product is there, priced once they are", async () => {
+    const { user, release } = await scanned();
+    await loading("failed");
+    await pick(user, "Acme Two");
+    await release(beta);
+    expect(names()).toEqual(["Alpha", "Beta"]);
+    await loading(false);
+    expect(await lines(user)).toEqual(two);
+  });
+
+  it("two scans open at once, answered second first", async () => {
+    const user = await open(A, "Alpha", basis);
+    const first = held();
+    await scan(user, B);
+    const second = held();
+    await scan(user, INSIDE_B);
+    await loading(true);
+    await pick(user, "Acme Two");
+    await second(GAMMA);
+    await first(beta);
+    await loading(false);
+    expect(await lines(user)).toEqual([
+      ["p-a", 3, 1],
+      ["p-g", 2, 1],
+      ["p-b", 6, 1],
+    ]);
+  });
+
+  it("a piece code open while the code shared by box and piece adds the box", async () => {
+    let units!: (answer: unknown) => void;
+    mockUnits = new Promise((ok) => (units = ok));
+    mockRole = "OPERATOR";
+    const codes = [SODA_PACK, SODA_UNIT, SODA_PACK].map((code, i) => ({
+      code,
+      level: i ? "UNIT" : "BOX",
+    }));
+    const user = await open(A, "Alpha", basis);
+    const piece = held();
+    await scan(user, SODA_UNIT);
+    const box = held();
+    await scan(user, SODA_PACK);
+    await box({ ...SODA, barcodes: codes, scanMatch: { levels: ["BOX", "UNIT"] } });
+    await piece({ ...SODA, barcodes: codes, scanMatch: { levels: ["UNIT"] } });
+    await act(async () =>
+      units({
+        data: [
+          {
+            id: "u-c",
+            productId: "p-s",
+            label: "Case",
+            factorToBase: 12,
+            price: "33.00",
+            isDefaultSelling: true,
+            sortOrder: 0,
+          },
+        ],
+      }),
+    );
+    expect(await lines(user)).toEqual([
+      ["p-a", 4, 1],
+      ["p-s", 60, 25],
+    ]);
+  });
 });
 
 describe("W-3205 after the answer", () => {
