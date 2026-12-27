@@ -12,6 +12,7 @@ import OrderDetailPage from "./page";
  */
 const get = jest.fn();
 const patch = jest.fn();
+const toast = jest.fn();
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "o1" }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -24,7 +25,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: (...a: unknown[]) => toast(...a) }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -71,8 +72,9 @@ const refusal = () =>
     },
   });
 
-const ONLY_IF =
-  "Only if the goods were not delivered. To change items, quantities or prices, use Edit Items: the order stays delivered.";
+const ONLY_IF = "Only if the goods were not delivered.";
+const USE_EDIT =
+  " To change items, quantities or prices, use Edit Items: the order stays delivered.";
 
 const lowerAndSave = async (
   line: Record<string, unknown> = {},
@@ -108,26 +110,36 @@ afterEach(() => seedSession(null));
 
 describe("W-1762: a refused edit of a delivered line", () => {
   it.each([
-    ["ROLE", "Delivered. This line can't be changed or removed. Add a note if needed."],
     [
-      "ROUTE",
-      "A driver delivered this item. To take goods back, record a return once the order is marked delivered.",
+      "ROLE",
+      "Only an admin can correct a delivered line. Ask an admin, or record a return if goods came back.",
     ],
+    ["ROUTE", "A driver delivered this item. To take goods back, record a return."],
     [
       "SPLIT_BILL",
-      "Part of this order is billed on another invoice. To take goods back, record a return once the order is marked delivered.",
+      "Part of this order is billed on another invoice. To take goods back, record a return.",
     ],
     // an older server's reason this build does not know: the plain sentence, never a crash
     ["REOPEN_FIRST", "Delivered. This line can't be changed or removed. Add a note if needed."],
   ])(
-    "%s: the note names the line, says its reason and offers no Reopen order",
+    "%s: the note names the line, says its reason and offers no Reopen order; the one toast says the same",
     async (lockedReason, message) => {
       patch.mockRejectedValueOnce(refusal());
-      await lowerAndSave({ lockedReason });
+      await lowerAndSave({ lockedReason, lockedOperatorNote: lockedReason === "ROLE" });
       const note = await screen.findByTestId("delivered-line-refusal");
       expect(note).toHaveTextContent(`Widget: ${message} Nothing was saved.`);
       expect(note).not.toHaveTextContent(/reopen|raw server text/i);
       expect(within(note).queryByRole("button")).toBeNull();
+      expect(toast.mock.calls).toEqual([
+        [
+          {
+            title: "That line wasn't changed",
+            description: `${message} Nothing was saved.`,
+            variant: "error",
+          },
+        ],
+      ]);
+      expect(screen.getByText(ONLY_IF)).toBeInTheDocument(); // and never "use Edit Items" above a refusal
     },
   );
 
@@ -160,20 +172,26 @@ describe("W-3175: a delivered line changed on the Delivered order", () => {
       /^Delivered: 5.*Changing this corrects what was delivered\. Stock and the invoice update\./,
     );
     expect(screen.queryByText("Substitute")).toBeNull();
+    expect(screen.getByText(ONLY_IF)).toBeInTheDocument(); // the edit button is gone while editing, so it isn't named
   });
 
   it("a correction and a return in one save: the next step in fixed words, never 'can't be changed'", () => {
     const line = { ...order.lineItems[0], ...correctable } as never;
     const words = (withReturn: boolean, l = line) =>
-      deliveredRefusalOf(refusal(), [l], [{ id: "li-1" }], withReturn)?.message;
+      deliveredRefusalOf(refusal(), { ...order, lineItems: [l] }, [{ id: "li-1" }], withReturn)
+        ?.message;
     expect(words(true)).toBe("Save the delivered-item changes first, then add the return.");
     expect(words(false)).toMatch(/^Delivered\. This line can't be changed/);
     expect(words(true, order.lineItems[0] as never)).toMatch(/^Part of this order is billed/);
   });
 
-  it("Reopen order says it is only for goods not delivered, under the button and in its reason box", async () => {
+  it.each([
+    ["a person who may correct a line is told where", correctable, ONLY_IF + USE_EDIT],
+    ["anyone else is not sent to a button that refuses", {}, ONLY_IF],
+  ])("Reopen order, under the button and in its box: %s", async (_name, line, words) => {
+    const data = { ...order, lineItems: [{ ...order.lineItems[0], ...line }] };
     get.mockImplementation((url: string) =>
-      Promise.resolve({ data: url === "/orders/o1" ? order : [] }),
+      Promise.resolve({ data: url === "/orders/o1" ? data : [] }),
     );
     patch.mockResolvedValueOnce({ data: { ...order, status: "CONFIRMED" } });
     render(
@@ -183,7 +201,7 @@ describe("W-3175: a delivered line changed on the Delivered order", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Reopen order" }));
     expect(await screen.findByRole("heading", { name: "Reopen order" })).toBeInTheDocument();
-    expect(screen.getAllByText(ONLY_IF)).toHaveLength(2);
+    expect(screen.getAllByText(words)).toHaveLength(2);
     expect(screen.queryByText(/Return to Confirmed/)).toBeNull();
     fireEvent.change(screen.getByPlaceholderText("e.g. The goods never left"), {
       target: { value: "still on the dock" },

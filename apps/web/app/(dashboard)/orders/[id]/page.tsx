@@ -108,7 +108,7 @@ import {
 import { useReadyForPickupAction } from "./_components/use-ready-for-pickup";
 import { ReadyEmailLine } from "./_components/ReadyEmailLine";
 import { DeleteOrderTier } from "./_components/DeleteOrderTier";
-import { ReopenDeliveredTier } from "./_components/ReopenDeliveredTier";
+import { ReopenDeliveredTier, reopenOnlyIf } from "./_components/ReopenDeliveredTier";
 import { DeliverAgainTier } from "./_components/DeliverAgainTier";
 import { FulfillPathMoveConfirm } from "./_components/FulfillPathMoveConfirm";
 import { OrderStaffFlags } from "./_components/OrderStaffFlags";
@@ -119,6 +119,7 @@ import { DemoteReasonModal } from "./_components/DemoteReasonModal";
 import {
   DeliveredLineRefusal,
   deliveredRefusalOf,
+  deliveredRefusalToast,
   type DeliveredRefusal,
 } from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
@@ -365,6 +366,7 @@ export default function OrderDetailPage() {
   });
   const updateItems = useUpdateOrderItems({
     localErrorToast: (e) => overpay.ownsToast(e) || stale.ownsToast(e) || sentEdit.ownsToast(e),
+    lineDeliveredToast: false, // the refusal below toasts its own reason
   });
   const savingItems = updateItems.isPending;
   const sentEdit = useSentInvoiceEditConfirm(order?.editRevertsSentInvoices, isEditing); // B1372 K2
@@ -511,6 +513,8 @@ export default function OrderDetailPage() {
     localStatus === order.status ? localStatus : "",
     order.cancelBlockedReason === "WITH_CARRIER",
   );
+  const showEdit = canEdit && !order.editItemsLocked && access.editItems && !isEditing;
+  const onlyIf = reopenOnlyIf(showEdit, order.lineItems, isPos);
   const onSplit = access.invoiceActions && !isEditing ? setSplitInvoiceOpen : undefined;
   const changeRequests = order.changeRequests ?? [];
   const pendingChangeRequests = changeRequests.filter((cr) => cr.status === "PENDING");
@@ -678,7 +682,9 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          setDeliveredRefused(deliveredRefusalOf(err, order!.lineItems, updates, !!inlineReturn));
+          const refused = deliveredRefusalOf(err, order!, updates, !!inlineReturn);
+          setDeliveredRefused(refused);
+          if (refused) toast(deliveredRefusalToast(refused));
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -1029,7 +1035,7 @@ export default function OrderDetailPage() {
           data-testid="order-actions"
           className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>:not([data-tier])]:order-5"
         >
-          {canEdit && !order?.editItemsLocked && access.editItems && !isEditing && (
+          {showEdit && (
             <ActionTier tier="secondary">
               <WriteButton
                 size="sm"
@@ -1323,18 +1329,13 @@ export default function OrderDetailPage() {
             </>
           )}
 
-          {/* DELIVERED actions — owner reversed policy 2026-08-25: reopening a
-              delivered order is now a legal staff-only reasoned demotion
-              (DELIVERED → CONFIRMED), wired through the same DemoteReasonModal
-              as every other one-step-back transition. A route-delivered order
-              (routeRunStopId on a COMPLETED stop) 409s server-side — that
-              surfaces via the standard error toast (app/providers.tsx), no
-              special-cased UI needed here. */}
+          {/* DELIVERED: reopening is a staff-only step back with a reason (owner 2026-08-25). The server refuses a
+              route-delivered order (409, standard error toast). */}
           {access.staff && localStatus === "DELIVERED" && (
             <>
               <ReopenDeliveredTier
                 locked={!!order.editItemsLocked}
-                isPos={isPos}
+                onlyIf={onlyIf}
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">
@@ -2168,7 +2169,7 @@ export default function OrderDetailPage() {
         targetStatus={demoteTarget ?? ""}
         fulfillPath={order?.fulfillPath}
         reopen={localStatus === "DELIVERED"}
-        isPos={isPos}
+        onlyIf={onlyIf}
       />
 
       {/* Send invoice modal — shown after marking order as delivered */}

@@ -141,7 +141,7 @@ describe("handleMutationError (#1965)", () => {
       router,
     );
     expect(toast).toHaveBeenCalledTimes(1);
-    expect(toast.mock.calls[0][0].title).toMatch(/delivered line can't be changed or removed/);
+    expect(toast.mock.calls[0][0].title).toBe("That line wasn't changed. Nothing was saved.");
   });
 
   // B1135: the buyer's request form says this refusal inline; a second generic toast would repeat it.

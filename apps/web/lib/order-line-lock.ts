@@ -104,22 +104,27 @@ export function deliveredLockedLineIds(
   );
 }
 
-/** The sentence under a locked line: the server's reason, worded in one place (`fillLockedCopy`). */
+/** The sentence for a locked line: the server's reason, worded in one place (`fillLockedCopy`); on a DELIVERED order its next step is open now. */
 export function lockedLineHint(
   line: Partial<LineEditModeFields>,
   itemName?: string | null,
+  orderStatus?: string | null,
 ): string {
+  const delivered = orderStatus === "DELIVERED";
   const reason: LineLockedReason | null | undefined = line.lockedReason;
   if (!reason || !LOCKED_REASON_VALUES.includes(reason)) return DELIVERED_LINE_LOCK_HINT; // another version's server
-  if (reason === "ROLE")
-    return line.lockedOperatorNote
-      ? `Delivered. ${OPERATOR_CORRECT_NOTE}`
-      : DELIVERED_LINE_LOCK_HINT;
-  return fillLockedCopy(reason, {
+  if (reason === "ROLE") {
+    if (!line.lockedOperatorNote) return DELIVERED_LINE_LOCK_HINT;
+    return delivered
+      ? `${OPERATOR_CORRECT_NOTE} Ask an admin, or record a return if goods came back.`
+      : `Delivered. ${OPERATOR_CORRECT_NOTE}`;
+  }
+  const sentence = fillLockedCopy(reason, {
     item: itemName,
     invoiceNumber: line.lockedInvoiceNumber,
     status: line.lockedStatus,
   });
+  return delivered ? sentence.replace(" once the order is marked delivered", "") : sentence;
 }
 
 /**

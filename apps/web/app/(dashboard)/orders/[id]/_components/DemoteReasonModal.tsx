@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
-import { reopenOnlyIf } from "./ReopenDeliveredTier";
 
 /**
  * The reason prompt for demoting an order (to PENDING / CONFIRMED). Extracted verbatim from
@@ -16,7 +15,7 @@ export function DemoteReasonModal({
   targetStatus,
   fulfillPath,
   reopen,
-  isPos,
+  onlyIf,
 }: {
   open: boolean;
   onClose: () => void;
@@ -27,7 +26,8 @@ export function DemoteReasonModal({
   fulfillPath?: string | null;
   /** W-1762: the order is DELIVERED, so going back to CONFIRMED is the page's "Reopen order" button; one label for it. */
   reopen?: boolean;
-  isPos?: boolean;
+  /** What reopening is for (`reopenOnlyIf`), said in the box too. */
+  onlyIf?: string;
 }) {
   const [reason, setReason] = React.useState("");
 
@@ -44,7 +44,7 @@ export function DemoteReasonModal({
   const description: Record<string, string> = {
     PENDING: "Why is this order being returned to pending?",
     CONFIRMED: reopening
-      ? reopenOnlyIf(isPos)
+      ? (onlyIf ?? "")
       : unmarkShipped
         ? "Why is this order being unmarked as shipped?"
         : "Why is this order being returned to confirmed?",

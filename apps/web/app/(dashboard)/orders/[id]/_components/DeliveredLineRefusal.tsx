@@ -32,13 +32,13 @@ type RefusedLine = {
  */
 export function deliveredRefusalOf(
   err: unknown,
-  lines: ReadonlyArray<RefusedLine>,
+  { status, lineItems }: { status: string; lineItems: ReadonlyArray<RefusedLine> },
   sent: ReadonlyArray<{ id?: string }>,
   withReturn = false,
 ): DeliveredRefusal | null {
   const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
   if (code !== API_ERROR_CODES.LINE_ALREADY_DELIVERED) return null;
-  const delivered = lines.filter((l) => Number(l.deliveredQty ?? 0) > 0);
+  const delivered = lineItems.filter((l) => Number(l.deliveredQty ?? 0) > 0);
   const line = delivered.find((l) => sent.some((u) => u.id === l.id)) ?? delivered[0];
   const p = line?.product;
   const name =
@@ -50,9 +50,16 @@ export function deliveredRefusalOf(
     message:
       withReturn && line?.lineEditMode === "CORRECT"
         ? "Save the delivered-item changes first, then add the return."
-        : lockedLineHint(line ?? {}, name),
+        : lockedLineHint(line ?? {}, name, status),
   };
 }
+
+/** The toast beside the note: the same reason, so the two never disagree. */
+export const deliveredRefusalToast = ({ message }: DeliveredRefusal) => ({
+  title: "That line wasn't changed",
+  description: `${message} Nothing was saved.`,
+  variant: "error" as const,
+});
 
 /**
  * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal also stays here, above

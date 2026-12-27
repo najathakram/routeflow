@@ -622,7 +622,9 @@ export interface ItemUpdate {
   overrideReason?: string; // optional note explaining the override
 }
 
-export function useUpdateOrderItems(options?: LocalErrorToastOption) {
+export function useUpdateOrderItems(
+  options?: LocalErrorToastOption & { lineDeliveredToast?: boolean },
+) {
   const qc = useQueryClient();
   return useMutation<
     Order,
@@ -652,8 +654,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
     } & RestrictionAck
   >({
     meta: {
-      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast).
-      lineDeliveredToast: true,
+      // B1234: a delivered line's 409 LINE_ALREADY_DELIVERED is toasted here (mutation-error-toast), unless the caller does.
+      lineDeliveredToast: options?.lineDeliveredToast ?? true,
       ...(options?.localErrorToast ? { localErrorToast: options.localErrorToast } : {}),
     },
     mutationFn: ({

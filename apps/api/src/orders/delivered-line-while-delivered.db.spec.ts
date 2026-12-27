@@ -889,6 +889,31 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     90_000,
   );
 
+  // --- T-19: a price sent without its quantity needs the same price right as one sent with it -------------------------
+  it.each([
+    ["an admin", "TENANT_ADMIN", []],
+    ["staff who hold the pricing right", "OPERATOR", []],
+    ["staff who are denied the pricing right", "OPERATOR", ["PRICING"]],
+    ["a driver", "DRIVER", []],
+  ])(
+    "T-19 %s: the same answer with and without the quantity",
+    async (_name, role, denied) => {
+      const out = [];
+      for (const qty of [undefined, 10]) {
+        const s = await seed();
+        await h.prisma.user.update({
+          where: { id: s.user().sub },
+          data: { deniedPermissionGroups: denied as any },
+        });
+        const items = [{ id: s.lineA, action: "UPDATE", unitPrice: 45, ...(qty ? { qty } : {}) }];
+        const answer = await save(s, items, {}, role);
+        out.push({ answer, state: await read(s) });
+      }
+      expect(out[0]).toEqual(out[1]);
+    },
+    90_000,
+  );
+
   // --- T-17: a regulated line ----------------------------------------------------------------------------------------
   const ledgerNet = async (s: Seeded) =>
     (await h.prisma.regulatedSalesLedger.findMany({ where: { tenantId: s.tenantId } })).reduce(

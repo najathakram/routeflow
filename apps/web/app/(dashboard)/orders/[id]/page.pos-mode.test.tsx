@@ -214,12 +214,12 @@ describe("POS order page: edit and switch", () => {
     expect(has(/^Switch to delivery$/)).toBe(false);
   });
 
+  const line = { id: "li-1", productId: "p-1", qty: 5, unitPrice: 10, subtotal: 50 };
   // W-3175: an admin's cut puts the goods back, so the note would have them booked twice.
   it.each([
     ["LOCKED", true],
     ["CORRECT", false],
   ])("editing a handed-over order, line %s: no-restock note %s", async (lineEditMode, shown) => {
-    const line = { id: "li-1", productId: "p-1", qty: 5, unitPrice: 10, subtotal: 50 };
     await open("DELIVERED", {
       invoices: INV("SENT"),
       lineItems: [{ ...line, status: "DELIVERED", deliveredQty: 5, lineEditMode }],
@@ -233,7 +233,11 @@ describe("POS order page: edit and switch", () => {
     ["Edit order", {}],
     ["Edit Items", { counterSale: true }],
   ])("Reopen order names the button on the screen: %s", async (name, extra) => {
-    await open("DELIVERED", { invoices: INV("SENT"), ...extra });
+    await open("DELIVERED", {
+      invoices: INV("SENT"),
+      lineItems: [{ ...line, status: "DELIVERED", deliveredQty: 5, lineEditMode: "CORRECT" }],
+      ...extra,
+    });
     expect(screen.getByRole("button", { name })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reopen order" }));
     expect(screen.getAllByText(new RegExp(`use ${name}: the order stays delivered`))).toHaveLength(

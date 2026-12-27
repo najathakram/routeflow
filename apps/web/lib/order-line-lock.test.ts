@@ -120,6 +120,23 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
     );
     expect(lockedLineHint({ lockedReason: "ROLE" })).toBe(DELIVERED_LINE_LOCK_HINT);
   });
+  it("on a DELIVERED order no reason waits for the delivery; before that today's words stay (W-3175)", () => {
+    for (const lockedReason of ["ROUTE", "SPLIT_BILL", "UNIT", "RETURN_REMAINDER"] as const) {
+      expect(lockedLineHint({ lockedReason }, "Cola", "DELIVERED")).toMatch(
+        / To take goods back, record a return\.$/,
+      );
+      expect(lockedLineHint({ lockedReason }, "Cola", "PARTIALLY_DELIVERED")).toMatch(
+        /record a return once the order is marked delivered\.$/,
+      );
+    }
+    const operator = { lockedReason: "ROLE", lockedOperatorNote: true } as const;
+    expect(lockedLineHint(operator, "Cola", "DELIVERED")).toBe(
+      "Only an admin can correct a delivered line. Ask an admin, or record a return if goods came back.",
+    );
+    expect(lockedLineHint(operator, "Cola", "PARTIALLY_DELIVERED")).toBe(
+      "Delivered. Only an admin can correct a delivered line.",
+    );
+  });
   it("no admin-facing sentence says a line can't be changed or removed", () => {
     for (const r of [
       "ON_RUN",
