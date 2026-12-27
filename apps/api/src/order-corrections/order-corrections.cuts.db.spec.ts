@@ -215,12 +215,17 @@ describeDb("W-1726 apply corrections: cut a line to what its paid invoice bills"
    * The plan a person writes: expectBefore is what the script reads now; expectAfter cuts the line and the order and keeps
    * every invoice. The figures the server decides (delivered, stock, row counts) are copied from the first dry run.
    */
-  async function planned(w: World, toQty: number, voidDraftId?: string): Promise<PlanOp> {
+  async function planned(
+    w: World,
+    toQty: number,
+    voidDraftId?: string,
+    otherLines = 0,
+  ): Promise<PlanOp> {
     const op = cutOf(w, toQty, voidDraftId);
     const before = await readNow(op);
     const guess: Figures = {
       ...before,
-      order: { total: (toQty * 10).toFixed(2) },
+      order: { total: (toQty * 10 + otherLines).toFixed(2) },
       line: { ...before.line!, qty: toQty, invoicedQty: toQty },
       invoices: before.invoices.map((i) => (i.id === voidDraftId ? { ...i, status: "VOID" } : i)),
     };
@@ -459,5 +464,71 @@ describeDb("W-1726 apply corrections: cut a line to what its paid invoice bills"
     expect(loser.warnings).toEqual(["op C1: another run did this already"]);
     expect(await applied(w.orderId)).toHaveLength(1);
     expect(Number((await rowsOf(w.orderId)).lines[0].qty)).toBe(20);
+  }, 120_000);
+
+  it("W-3286 T8: cutting another line of a paid invoice keeps the wording of the line it was sent with", async () => {
+    const w = await shapeC1();
+    const cola = await prisma.product.create({
+      data: {
+        tenantId,
+        name: "Acme Cola",
+        unit: "ea",
+        pricePerUnit: "5.00",
+        currentStock: "90",
+      } as never,
+    });
+    const other = await prisma.orderItem.create({
+      data: {
+        tenantId,
+        orderId: w.orderId,
+        productId: cola.id,
+        qty: 10,
+        deliveredQty: 10,
+        invoicedQty: 10,
+        unitPrice: "5.00",
+        subtotal: "50.00",
+      } as never,
+    });
+    await prisma.deliveryMutation.create({
+      data: {
+        orderId: w.orderId,
+        orderItemId: other.id,
+        productId: cola.id,
+        type: "DELIVERED",
+        quantityDelivered: 10,
+        note: "OFFICE_MARKED",
+        tenantId,
+      } as never,
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId,
+        invoiceId: w.invoices[0],
+        orderItemId: other.id,
+        productId: cola.id,
+        description: "Acme Cola 2024",
+        qty: 10,
+        unitPrice: "5.00",
+        subtotal: "50.00",
+      } as never,
+    });
+    await prisma.order.update({
+      where: { id: w.orderId },
+      data: { subtotal: "2060.00", total: "2060.00" },
+    });
+    await prisma.invoice.update({
+      where: { id: w.invoices[0] },
+      data: { subtotal: "2050.00", total: "2050.00" },
+    });
+    await prisma.invoicePayment.updateMany({
+      where: { invoiceId: w.invoices[0] },
+      data: { amount: "2050.00" },
+    });
+    const op = await planned(w, 200, undefined, 50);
+    expect((await svc.apply(plan([op]), actor)).applied).toEqual(["C1"]);
+    const kept = await prisma.invoiceItem.findMany({
+      where: { invoiceId: w.invoices[0], orderItemId: other.id },
+    });
+    expect(kept.map((i) => [i.description, Number(i.subtotal)])).toEqual([["Acme Cola 2024", 50]]);
   }, 120_000);
 });

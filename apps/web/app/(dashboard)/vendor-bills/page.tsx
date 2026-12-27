@@ -73,6 +73,7 @@ import {
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { useBillSaved } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -96,7 +97,7 @@ import {
   type Expense,
   type ExpenseStatus,
 } from "@/lib/api/finance";
-import { usePreferences, useSavePreferences } from "@/lib/api/users";
+import { usePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { InnerWindow } from "@/components/InnerWindow";
@@ -200,12 +201,12 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
+  const billSaved = useBillSaved();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
-  const savePrefs = useSavePreferences();
 
   const { data: suppliersData } = useInventorySuppliers();
   // `/inventory/suppliers` selects every Supplier column (no explicit `select`),
@@ -250,6 +251,7 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const [scanInput, setScanInput] = React.useState("");
+  const [lookingUp, setLookingUp] = React.useState(0); // scans without an answer yet
   const scanInputRef = React.useRef<HTMLInputElement>(null);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
@@ -262,40 +264,35 @@ function CreateBillModal({
   const handleBillScan = React.useCallback(
     async (code: string, picked?: ProductOption) => {
       if (!code.trim() && !picked) return;
+      setScanInput(""); // before the lookup: a scanner's next code must not join this one
       setScanMatches([]);
-      let product = picked;
-      let miss = "";
-      if (!product) {
-        const found = await resolveBillScan(code);
-        ({ product, miss } = found);
-        setScanMatches(found.matches ?? []);
-      }
+      setLookingUp((n) => n + 1);
+      const { product, matches, miss } = picked
+        ? { product: picked, matches: [], miss: "" }
+        : await resolveBillScan(code);
+      setLookingUp((n) => n - 1);
+      setScanMatches(matches ?? []);
       if (!product) {
         toast({ title: miss, variant: "error" });
-        setScanInput("");
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
-      if (existing >= 0) {
-        setLineItems((prev) =>
-          prev.map((li, i) =>
+      // Matched against the rows of the same update, so two answers together both count.
+      setLineItems((prev) => {
+        const { existing, fresh } = scanTarget(product, prev);
+        if (existing >= 0)
+          return prev.map((li, i) =>
             i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
-          ),
-        );
-      } else {
+          );
         const newItem: LineItemRow = {
           productId: product.id,
           description: displayProductName(product),
           ...fresh,
         };
-        setLineItems((prev) => {
-          // Replace a single empty item if present
-          if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
-          return [...prev, newItem];
-        });
-      }
-      setScanInput("");
+        // Replace a single empty item if present
+        if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
+        return [...prev, newItem];
+      });
       scheduleScannerRefocus(scanInputRef, 50);
     },
     [toast],
@@ -445,9 +442,8 @@ function CreateBillModal({
         keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
-        onSuccess: () => {
-          savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast({ title: "Supplier bill created", variant: "success" });
+        onSuccess: (bill) => {
+          billSaved(supplierId, purchaseOrderId, items, bill);
           onClose();
         },
         onError: (err: unknown) => {
@@ -629,8 +625,9 @@ function CreateBillModal({
                   handleBillScan(scanInput);
                 }
               }}
-              className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
+            <small aria-live="polite">{lookingUp > 0 && "Looking up…"}</small>
           </div>
           {scanMatches.length > 0 && (
             <DidYouMeanPicker

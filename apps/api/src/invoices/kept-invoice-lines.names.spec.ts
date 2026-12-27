@@ -89,7 +89,10 @@ describe("SA-1081 through rebuildKeptItems (the draft rebuild's item step)", () 
     await rebuildKeptItems(d, "inv-1", [], [built()]);
     expect(d.invoiceItem.findMany).toHaveBeenCalledWith({
       where: { invoiceId: "inv-1" },
-      include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } },
+      include: {
+        invoice: { select: { status: true } },
+        product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } },
+      },
     });
   });
 
