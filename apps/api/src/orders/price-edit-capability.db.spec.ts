@@ -368,7 +368,8 @@ describeDb("SA-1034 — price-edit capability at the line edit, real Postgres", 
     await raw.invoiceItem.deleteMany({ where: { tenantId } });
     await raw.invoice.deleteMany({ where: { tenantId } });
     await raw.numberingSequence.deleteMany({ where: { tenantId } });
-    await raw.stockMovement.deleteMany({ where: { productId } });
+    await raw.stockMovement.deleteMany({ where: { tenantId } });
+    await raw.productUnit.deleteMany({ where: { tenantId } });
     await raw.product.deleteMany({ where: { tenantId } });
     await raw.customer.deleteMany({ where: { tenantId } });
     await raw.driver.deleteMany({ where: { tenantId } });
@@ -515,6 +516,58 @@ describeDb("SA-1034 — price-edit capability at the line edit, real Postgres", 
       const after = await lineOf(o.lineItems[0].id);
       expect(Number(after.unitPrice)).toBe(10);
       expect(after.overriddenBy).toBeNull();
+    });
+
+    it("W-3138: an added Case (list 50.00, the customer's 45.00) sent at 50.00 loses the save; sent without a price it is 45.00", async () => {
+      const cased = await raw.product.create({
+        data: { name: `sa1034 case ${run}`, unit: "ea", pricePerUnit: "2.00", tenantId },
+      });
+      await raw.productUnit.create({
+        data: {
+          tenantId,
+          productId: cased.id,
+          label: "Case",
+          factorToBase: 40,
+          price: "50.00",
+          priceTier2: "45.00",
+        },
+      });
+      await raw.customer.update({ where: { id: customerId }, data: { pricingTier: 2 } });
+      try {
+        const o = await order();
+        const add = (price: object) =>
+          editOrder(
+            o.id,
+            {
+              replaceAll: false,
+              items: [{ productId: cased.id, qty: 1, unitLabel: "Case", ...price }],
+            },
+            denied(),
+          );
+        expectPriceEditRefused(await caught(add({ unitPrice: 50 })));
+        const cases = () => raw.orderItem.findMany({ where: { orderId: o.id, unitLabel: "Case" } });
+        expect(await cases()).toHaveLength(0);
+        await add({});
+        expect((await cases()).map((l) => Number(l.unitPrice))).toEqual([45]);
+      } finally {
+        await raw.customer.update({ where: { id: customerId }, data: { pricingTier: 1 } });
+      }
+    });
+
+    it("W-3138: the denied operator may put a special price back to the customer's own, so the price box stays open", async () => {
+      const o = await order();
+      const id = o.lineItems[0].id;
+      await raw.orderItem.update({
+        where: { id },
+        data: { unitPrice: "4.00", subtotal: "8.00", priceType: "DISCOUNTED" },
+      });
+      await editOrder(
+        o.id,
+        { replaceAll: false, items: [{ id, qty: 2, unitPrice: 10 }] },
+        denied(),
+      );
+      const after = await lineOf(id);
+      expect([Number(after.unitPrice), after.priceType]).toEqual([10, "STANDARD"]);
     });
 
     it("M-R1 live: the denied operator's invoice line edit is a 403; the line is unchanged", async () => {

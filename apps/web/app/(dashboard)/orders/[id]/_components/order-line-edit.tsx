@@ -233,13 +233,15 @@ function boxedDtoFields(it: { qty: number; unitsPerBox?: number | null; boxSplit
  * DISCOUNTED and above-base to MANUAL, so dropping an upsell here would silently
  * bill the substitute's list price.
  */
-function substituteDtoUpdate(it: EditItemState): ItemUpdate {
+function substituteDtoUpdate(it: EditItemState, priceEditAllowed: boolean): ItemUpdate {
   return {
     id: it.id,
     substituteProductId: it.substituteProductId,
     qty: it.qty,
     ...boxedDtoFields(it),
-    ...(sendsPrice(it) ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason } : {}),
+    ...(sendsPrice(it, priceEditAllowed)
+      ? { unitPrice: it.unitPrice, overrideReason: it.overrideReason }
+      : {}),
   };
 }
 
@@ -271,8 +273,12 @@ function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolea
   return Math.abs(it.unitPrice - it.basePrice) > 0.0001;
 }
 
-/** A new or substitute line sends a typed price even at list: without one the server takes the customer's own. */
-const sendsPrice = (it: EditItemState) => !!it.priceEdited || isPriceOverridden(it);
+/**
+ * A new or substitute line sends a typed price even at list: without one the server takes the customer's own. Not for
+ * someone without the price right: the server would refuse the whole save.
+ */
+const sendsPrice = (it: EditItemState, priceEditAllowed: boolean) =>
+  (priceEditAllowed && !!it.priceEdited) || isPriceOverridden(it);
 
 type PriceMove = Pick<
   EditItemState,
@@ -465,7 +471,11 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
  * against the STORED line's own count (`unitLineCount(orig)`) for a unit line, never its
  * base-piece `qty`.
  */
-export function buildItemUpdates(items: EditItemState[], original: OrderItem[]): ItemUpdate[] {
+export function buildItemUpdates(
+  items: EditItemState[],
+  original: OrderItem[],
+  priceEditAllowed = true,
+): ItemUpdate[] {
   const updates: ItemUpdate[] = [];
 
   for (const edited of items) {
@@ -486,7 +496,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
           qty: edited.qty,
           ...boxedDtoFields(edited),
           ...(edited.unitLabel ? { unitLabel: edited.unitLabel } : {}),
-          ...(sendsPrice(edited)
+          ...(sendsPrice(edited, priceEditAllowed)
             ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
             : {}),
           ...newNote,
@@ -507,7 +517,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     const priceChanged =
       Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001 ||
       // the stored price was for another unit, so the same figure typed here is a new price
-      (!!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
+      (priceEditAllowed && !!edited.priceEdited && edited.unitLabel !== edited.originalUnitLabel);
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
@@ -519,7 +529,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     if (edited.cancelled) {
       updates.push({ id: edited.id, action: "CANCEL", ...takeOffFields(orig) });
     } else if (edited.substituteProductId) {
-      updates.push(substituteDtoUpdate(edited));
+      updates.push(substituteDtoUpdate(edited, priceEditAllowed));
     } else if (edited.isUnlisted && (qtyChanged || priceChanged || nameChanged || noteChanged)) {
       // Rename / reprice an existing unlisted line: { id, name?, qty, unitPrice? }.
       updates.push({

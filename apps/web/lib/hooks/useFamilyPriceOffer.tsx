@@ -149,15 +149,16 @@ function stayNotes(lines: FamilyLine<unknown>[], of: FamilyLine<unknown>, target
   return [...new Set(held.map((l) => l.stays!))]
     .map((why) => {
       const group = held.filter((l) => l.stays === why);
-      // a flavor with another line that can still take the price: only this line stays
+      // a flavor with another line that can still take the price: only these lines of it stay
+      const some = (l: FamilyLine<unknown>) =>
+        lines.some((o) => o.productId === l.productId && !o.stays);
       const names = new Set(
-        group.map((l) =>
-          lines.some((o) => o.productId === l.productId && !o.stays)
-            ? `one ${l.name} line`
-            : l.name,
-        ),
+        group.map((l) => {
+          const k = group.filter((o) => o.productId === l.productId).length;
+          return !some(l) ? l.name : k === 1 ? `one ${l.name} line` : `${k} ${l.name} lines`;
+        }),
       );
-      const n = names.size === 1 ? "one" : "many";
+      const n = names.size === 1 && (group.length === 1 || !some(group[0])) ? "one" : "many";
       const who =
         names.size > 3 ? `${names.size} flavors` : new Intl.ListFormat("en-GB").format(names);
       const same = group.every((l) => l.price === group[0].price);

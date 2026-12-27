@@ -30,7 +30,7 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
     for (const body of sites) expect(body).toContain("expectedRevisionNumber: stale.expected()");
   });
   it("every save diffs against the lines captured at edit-open, never the live refetch (MF3)", () => {
-    const calls = page.match(/buildItemUpdates\(editItems,[^)]*\)/g) ?? [];
+    const calls = page.match(/buildItemUpdates\(\s*editItems,[^)]*\)/g) ?? [];
     expect(calls.length).toBeGreaterThanOrEqual(2);
     for (const c of calls) expect(c).toContain("stale.baseLines()");
   });

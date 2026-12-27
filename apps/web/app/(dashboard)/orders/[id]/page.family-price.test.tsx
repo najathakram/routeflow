@@ -542,6 +542,61 @@ describe("a price equal to the list price, for a customer whose own price is low
     expect(await pricesSent(user)).toEqual([["li-Lime", 13]]);
   });
 
+  /** The server refuses the whole save for a price it may not take, so what master leaves out stays left out. */
+  describe("typed without the price right: not sent, as before", () => {
+    beforeEach(() => {
+      priceEditAllowed = false;
+      seedSession("OPERATOR");
+    });
+
+    it.each([
+      ["typed at list", "50"],
+      ["the box cleared, back to list", "{Backspace}"],
+    ])("an added Case, %s", async (_, keys) => {
+      caseAt45();
+      const user = await open([line("Lime")]);
+      await add(user, "Kiwi");
+      await waitFor(() => expect(values()).toEqual(["13.00", "45.00"]));
+      await type(user, added("Kiwi"), keys);
+      expect(await pricesSent(user)).toEqual([["p-Kiwi", undefined]]);
+    });
+
+    it("a substitute typed at list", async () => {
+      tier = 2;
+      catalog = [variant("Kiwi", { priceTier2: 11 })];
+      const user = await open([line("Lime", 11)]);
+      await swap(user, "Lime", "Kiwi");
+      await type(user, row("Lime"), "13");
+      expect(await pricesSent(user)).toEqual([["li-Lime", undefined]]);
+    });
+
+    it("a saved box line changed to a Case, typed at the box's old price, by Save draft and by Publish", async () => {
+      for (const button of [/^Save draft$/i, /publish/i]) {
+        caseAt45();
+        const user = await open([line("Lime")], { status: "DRAFT" });
+        const unit = await within(row("Lime")).findByRole("combobox", { name: /Sell .* by/ });
+        await user.selectOptions(unit, "Case");
+        await type(user, row("Lime"), "13");
+        fireEvent.change(within(row("Lime")).getAllByRole("spinbutton")[0], {
+          target: { value: "3" },
+        });
+        patch.mockClear();
+        await press(user, button);
+        await waitFor(() => expect(patch).toHaveBeenCalled());
+        const [sent] = patch.mock.calls[0][1].items;
+        expect(sent).toMatchObject({ id: "li-Lime", unitLabel: "Case" });
+        expect(sent).not.toHaveProperty("unitPrice");
+        page.unmount();
+      }
+    });
+
+    it("the customer's own price typed over a stored special one is still sent: the server takes it", async () => {
+      const user = await open([line("Lime", 4, { priceType: "DISCOUNTED" })]);
+      await type(user, row("Lime"), "13");
+      expect(await pricesSent(user)).toEqual([["li-Lime", 13]]);
+    });
+  });
+
   it("a price nobody typed is still not sent", async () => {
     flags = ["flag.units_v1"];
     units = [level({ isDefaultSelling: true })];
@@ -592,6 +647,13 @@ describe("a line that can't move is named, and why", () => {
     );
     await type(user, row("Lime"), "12");
     says("One other flavor is still $13.00. One Mango line was delivered, so it stays at $13.00.");
+  });
+
+  it("a flavor with two lines delivered and one still open counts both", async () => {
+    const gone = [2, 3].map((n) => line("Mango", 13, { ...out, id: `li-Mango-${n}` }));
+    const user = await open([line("Lime"), line("Mango"), ...gone], partly);
+    await type(user, row("Lime"), "12");
+    says("One other flavor is still $13.00. 2 Mango lines were delivered, so they stay at $13.00.");
   });
 
   it("delivered at two prices, and four of them by number", async () => {

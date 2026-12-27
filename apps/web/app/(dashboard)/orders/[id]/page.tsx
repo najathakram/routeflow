@@ -147,6 +147,7 @@ import { parseCreditLimitError, type CreditLimitInfo } from "@/lib/api/credit-li
 import { customerTierFor, roundMoney } from "@routeflow/pricing";
 import { formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PriceLayerNotice, pricesUnconfirmed } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
@@ -200,6 +201,7 @@ export default function OrderDetailPage() {
       setFulfilRowPinned(true);
   }, [orderFulfillPath, staffFulfilment.formMethods]);
   const { data: priceHistory } = useCustomerPriceHistory(order?.customerId);
+  const priceEditAllowed = usePriceEditAllowed();
   // Customer tier pricing (mirrors mobile's edit-items screen): a substituted
   // line prices off the customer's effective tier, not the raw list price.
   const customerQuery = useCustomer(order?.customerId ?? "");
@@ -626,7 +628,7 @@ export default function OrderDetailPage() {
     // Hard-delete (or CANCEL fallback) for lines the user removed with the trash button.
     const updates: ItemUpdate[] = [
       ...deleteUpdates(order!.lineItems, pendingDeletes),
-      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems),
+      ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems, priceEditAllowed),
     ];
 
     // Only send shippingFee when it actually changed — avoids no-op churn (and
@@ -1553,7 +1555,11 @@ export default function OrderDetailPage() {
                             if (refuseLockedUnitLineEdit()) return;
                             const updates: ItemUpdate[] = [
                               ...deleteUpdates(order!.lineItems, pendingDeletes),
-                              ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems),
+                              ...buildItemUpdates(
+                                editItems,
+                                stale.baseLines() ?? order!.lineItems,
+                                priceEditAllowed,
+                              ),
                             ];
                             const doPublish = () =>
                               updateStatus.mutate(
