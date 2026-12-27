@@ -768,7 +768,7 @@ describe("W-3266 New supplier bill: the scan box", () => {
         await wait(20);
         answerIn(0);
       };
-      type Steps = (d: HTMLElement) => Promise<void>;
+      type Steps = (d: HTMLElement) => Promise<unknown>;
       const withA =
         (steps: Steps): Steps =>
         async (d) => {
