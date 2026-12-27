@@ -238,10 +238,28 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     ["Add instead of Remove", { sign: "+" }, 100],
     ["another reason", { reason: "THEFT" }, 80],
     ["another note", { reasonNote: "back room" }, 80],
+    ["another date", { effectiveDate: new Date(Date.now() - 86_400_000).toISOString() }, 80],
+    // 10 Cases of 12 instead of 10 pieces
+    ["another unit", { parts: [{ unit: "Case", quantity: 10 }] }, -30],
   ])(
     "A-5: the same key with a changed entry (%s) saves too",
     async (_name, change, stock) => {
       const w = await seedWorld("a5");
+      await prisma.productUnit.create({
+        data: { tenantId: w.tenantId, productId: w.productId, label: "Case", factorToBase: 12 },
+      });
+      // the opening receipt explains the 100 on hand, so a backdated save is not refused as a ledger gap
+      await prisma.stockMovement.create({
+        data: {
+          tenantId: w.tenantId,
+          productId: w.productId,
+          performedById: w.userId,
+          type: "PURCHASE",
+          quantity: 100,
+          unitCost: 2,
+          effectiveAt: new Date(Date.now() - 30 * 86_400_000),
+        },
+      });
       const key = randomUUID();
       await count(w, {}, key);
       await count(w, change, key);
@@ -249,6 +267,18 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     },
     60_000,
   );
+
+  it("A-9: as the page sends them, Adjust, Set count 100, the same Adjust, three keys: 3 rows, 90", async () => {
+    const w = await seedWorld("a9");
+    await count(w, {}, randomUUID());
+    await count(
+      w,
+      { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: 100 }] },
+      randomUUID(),
+    );
+    await count(w, {}, randomUUID());
+    expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
+  }, 60_000);
 
   it("A-6: from 5, remove 10 twice is -5, one row, no refusal", async () => {
     const w = await seedWorld("a6", { currentStock: 5 });

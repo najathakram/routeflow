@@ -35,6 +35,7 @@ beforeEach(() => {
 
 const amount = () => screen.getByLabelText(/^each\b/) as HTMLInputElement;
 const type = (v: string) => fireEvent.change(amount(), { target: { value: v } });
+const pick = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
 /** Opens the window, on Adjust / Remove 10 (or Set count 10), reason chosen. */
 function openWindow(mode: "Adjust" | "Set count" = "Adjust", queryClient?: QueryClient) {
@@ -89,9 +90,9 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
     expect(general).not.toHaveBeenCalled();
     rerender(<CountAdjustModal product={{ ...product, currentStock: 90 }} onClose={onClose} />);
-    expect(screen.getByTestId("count-preview")).toHaveTextContent("90");
     expect(amount()).toHaveValue("10");
     type("12");
+    expect(screen.getByTestId("count-preview")).toHaveTextContent("90");
     expect(screen.getByRole("alert")).toHaveTextContent(UNSAVED);
     await press(2);
     expect(screen.queryByText(UNSAVED)).toBeNull();
@@ -141,5 +142,103 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     openWindow("Adjust", client);
     await press(1);
     expect(reread.mock.calls.map(([f]) => f?.queryKey)).toEqual([["inventory"], ["products"]]);
+  });
+});
+
+describe("W-3332 one key per contents last sent", () => {
+  it("a Set count sent in between gives the same adjustment a new key", async () => {
+    mockPost.mockRejectedValue(lost);
+    openWindow();
+    await press(1);
+    pick("Set count");
+    type("100");
+    await press(2);
+    pick("Adjust");
+    type("10");
+    await press(3);
+    expect(mockPost.mock.calls[2][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("an Add sent in between gives the same Remove a new key", async () => {
+    mockPost.mockRejectedValue(lost);
+    openWindow();
+    await press(1);
+    pick("Add");
+    await press(2);
+    pick("Remove");
+    await press(3);
+    expect(mockPost.mock.calls[2][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("an entry changed and changed back without a press keeps its key", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    openWindow();
+    await press(1);
+    type("12");
+    type("10");
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("two presses in one instant send one key", async () => {
+    openWindow();
+    const form = screen.getByRole("button", { name: /^save$/i }).getAttribute("form") as string;
+    await act(async () => {
+      fireEvent.submit(document.getElementById(form) as HTMLElement);
+      fireEvent.submit(document.getElementById(form) as HTMLElement);
+    });
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(new Set(mockPost.mock.calls.map((_, n) => keyOf(n))).size).toBe(1);
+  });
+});
+
+describe("W-3332 what the window shows after a lost answer", () => {
+  it("the sentence is not shown on Set count, and is back on Adjust", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    openWindow();
+    await press(1);
+    pick("Set count");
+    expect(screen.queryByText(UNSAVED)).toBeNull();
+    pick("Adjust");
+    expect(screen.getByRole("alert")).toHaveTextContent(UNSAVED);
+  });
+
+  it("the unchanged entry is not previewed again; a changed one is", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose, rerender } = openWindow();
+    await press(1);
+    rerender(<CountAdjustModal product={{ ...product, currentStock: 5 }} onClose={onClose} />);
+    const shown = () => [
+      screen.queryByTestId("count-preview"),
+      screen.queryByTestId("count-below-zero"),
+    ];
+    expect(shown()).toEqual([null, null]);
+    type("12");
+    expect(shown()).not.toContain(null);
+    type("10");
+    expect(shown()).toEqual([null, null]);
+  });
+
+  it("a 502 without a code counts as no answer", async () => {
+    mockPost.mockRejectedValueOnce(
+      Object.assign(new Error("Request failed"), { response: { status: 502, data: {} } }),
+    );
+    openWindow();
+    await press(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
+  });
+
+  it("a 503 with a code is an answer and reads in its own words", async () => {
+    mockPost.mockRejectedValueOnce(
+      Object.assign(new Error("Request failed"), {
+        response: { status: 503, data: { code: "LOCK_UNAVAILABLE" } },
+      }),
+    );
+    openWindow();
+    await press(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This is busy right now.");
+    expect(screen.queryByText(UNSAVED)).toBeNull();
   });
 });
