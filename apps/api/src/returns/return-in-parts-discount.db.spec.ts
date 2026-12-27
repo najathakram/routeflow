@@ -269,11 +269,11 @@ async function buildHarness() {
   }
   /** `n` pieces of a line were handed over, whatever was billed; `qty` come back through the real receive. */
   async function takenIn(s: Seed, line: string, n: number, qty: number) {
-    const { productId } = await prisma.orderItem.update({
+    await prisma.orderItem.update({
       where: { id: s.lines[line] },
       data: { deliveredQty: n, status: "DELIVERED" } as any, // its qty stays at what was billed
     });
-    const sold = { productId, type: MovementType.SALE, quantity: -n };
+    const sold = { productId: s.products[line], type: MovementType.SALE, quantity: -n };
     await inTenant(s, () =>
       prisma.$transaction((tx) =>
         applyStockMovements(tx, s.tenantId, [
