@@ -26,6 +26,8 @@ const CALLERS = [
   "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
   "invoices/invoice-led-change-guard.ts", // W-2589: imports only the key, to know which row the check is for
+  "billing/feature-config.service.ts", // W-3162: imports only the second key, to write both switches together (no stock write)
+  "billing/tenant-config-snapshot.service.ts", // W-3162: imports only the second key, so a restore holds both switches together
 ];
 const NO_STOCK_WRITER = (rel: string) =>
   rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";

@@ -16,6 +16,8 @@ import { sendAfterCommit } from "./send-after-commit";
  *  - The same key with a different body is 409 INVOICE_CREATE_KEY_CONFLICT, before anything is written.
  *  - R-635 M1 / R-633: a key whose invoice has since been deleted or voided is 410 INVOICE_REPLAY_TARGET_REMOVED.
  *    `before()` finds it, so it writes nothing and reserves no number (a client retries with a new key).
+ *  - W-3296: the key has no age limit in `before()` for an unchanged body whose invoice is still live. Any other key
+ *    older than 24 h creates, with no 409 and no 410.
  *  - R-635 M2 (`deliver`): a create-and-send replay found by `before()` sends the invoice when it is still DRAFT (the
  *    first request's send failed after its commit, row 466); `markSent` re-checks the status under its lock. A twin
  *    found in `run()` is never sent here: its own request, still running, sends it.
@@ -26,6 +28,8 @@ const SCOPE = "invoiceCreate";
 interface Stored {
   fingerprint: string;
   invoiceId: string;
+  /** The draft's last change when its create finished; absent on keys saved before W-3296. */
+  updatedAt?: string;
 }
 
 /** The response shape of POST /invoices (create()'s include), read again for a replay. */
@@ -80,11 +84,21 @@ export function invoiceCreateReplay(
     }
     return hit.invoiceId;
   };
-  const load = async (id: string) => {
+  const live = async (id: string) => {
     const inv = await prisma
       .forTenant()
       .invoice.findUnique({ where: { id }, include: CREATED_INCLUDE });
-    if (inv && inv.status !== "VOID") return inv;
+    return inv && inv.status !== "VOID" ? inv : null;
+  };
+  /** A key older than a day: a draft someone changed since is theirs, and a sent invoice only answers Save and send. */
+  const untouched = async (hit: Stored) => {
+    const inv = await live(hit.invoiceId);
+    if (inv?.status !== "DRAFT") return (body as { send?: boolean }).send ? inv : null;
+    return inv.updatedAt.toISOString() === hit.updatedAt ? inv : null;
+  };
+  const load = async (id: string) => {
+    const inv = await live(id);
+    if (inv) return inv;
     throw new GoneException({
       code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED,
       message:
@@ -98,11 +112,17 @@ export function invoiceCreateReplay(
     /** The stored invoice for a committed replay, else null. Runs before any number is reserved. */
     async before() {
       if (!idem || !key) return null;
-      const id = storedId(
-        await prisma.tenantTransaction((tx) => idem.check<Stored>(key, tenantId, SCOPE, tx)),
-      );
-      if (!id) return null;
-      const inv = await load(id);
+      const { old, recent } = await prisma.tenantTransaction(async (tx) => {
+        const old = await idem.check<Stored>(key, tenantId, SCOPE, tx, new Date(0));
+        return { old, recent: old && (await idem.check<Stored>(key, tenantId, SCOPE, tx)) };
+      });
+      if (!old) return null;
+      const inv = recent
+        ? await load(storedId(recent) as string)
+        : old.fingerprint === fingerprint
+          ? await untouched(old)
+          : null;
+      if (!inv) return null;
       replayed = committedReplay = true;
       return inv;
     },
@@ -132,7 +152,9 @@ export function invoiceCreateReplay(
         }
         const created = await write(tx);
         if (idem && key) {
-          await idem.save(key, tenantId, SCOPE, { fingerprint, invoiceId: created.id }, tx);
+          const row = await tx.invoice.findUnique({ where: { id: created.id } }); // after every write above
+          const hit = { fingerprint, invoiceId: created.id, updatedAt: row?.updatedAt };
+          await idem.save(key, tenantId, SCOPE, hit, tx);
         }
         return { created };
       });

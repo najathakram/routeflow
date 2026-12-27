@@ -8,6 +8,7 @@
 // system-config key `entitlements.mode` (audited admin PUT), not a DB column.
 
 import type { TenantCapabilities } from "./fulfilment";
+import type { InvoiceStartMode } from "./invoice-start-mode";
 
 export const FEATURE_SOURCE_VALUES = [
   "OVERRIDE_DENY",
@@ -146,6 +147,10 @@ export interface FeatureModeState {
   source: "TENANT" | "REGISTRY_DEFAULT";
   allowed: string[];
   blocked: string[];
+  /** W-3162: on `invoice_edit_moves_stock` only: how New invoice starts for the business; left out when unread. */
+  invoiceStartMode?: InvoiceStartMode;
+  /** W-3162: on a write's answer only: saved, but its history entry could not be written. */
+  historyNotSaved?: true;
 }
 
 /** W-1954 A1: where a row's "on" comes from, in the words the Setup tab prints. */
