@@ -93,9 +93,11 @@ export async function postWithKey<T>(
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
     const gone = ROW_GONE.has(data?.code);
+    const mine = keys.peek() === key;
     keys.settle(key, gone || isSpentKey(error) ? { ok: true } : { ok: false, error });
-    // The saved row is gone, so nothing can be made twice: send once more, under a new key.
-    if (gone && !again) return postWithKey<T>(url, body, keys, true);
+    // The saved row is gone: send once more under a new key. Only the call whose key was still held does,
+    // or a second late 410 would book it twice.
+    if (gone && !again && mine) return postWithKey<T>(url, body, keys, true);
     throw error;
   }
 }

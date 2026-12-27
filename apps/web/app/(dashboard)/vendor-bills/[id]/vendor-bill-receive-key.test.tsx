@@ -417,6 +417,36 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     expect(receipts()).toHaveLength(2);
   });
 
+  it("pressed again after leaving the page: two late 410s book it once", async () => {
+    let release = () => {};
+    let late = () => {};
+    const held = (set: (go: () => void) => void) => () =>
+      new Promise<{ data: unknown }>((_, reject) => set(() => void undone().catch(reject)));
+    mockPost
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(held((go) => (release = go)))
+      .mockImplementationOnce(held((go) => (late = go)));
+    const client = createTestQueryClient();
+    const f = await page(client);
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press(); // still out when the page is left
+    await waitFor(() => expect(receipts()).toHaveLength(2));
+    f.leave();
+    const again = await page(client);
+    await again.type("4");
+    await again.press();
+    await waitFor(() => expect(receipts()).toHaveLength(3));
+    expect(new Set(keys()).size).toBe(1);
+    release(); // one answers, and its resend books
+    await waitFor(() => expect(receipts()).toHaveLength(4));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(2));
+    late(); // the other answers afterwards
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(3));
+    expect(receipts()).toHaveLength(4);
+  });
+
   it("the unlinked-lines acknowledge retry goes through with a new key", async () => {
     mockPost.mockImplementationOnce(() =>
       Promise.reject({
