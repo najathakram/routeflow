@@ -465,7 +465,7 @@ const CODE_COPY: Record<string, string> = {
     "This is the only product on one of this order's invoices. Void that invoice, then make this change on the order.",
   // W-2938: Split into invoice when all that was delivered is on an invoice already
   [API_ERROR_CODES.ORDER_DELIVERED_ALL_INVOICED]:
-    "Everything delivered on this order is already invoiced.",
+    "Everything delivered on this order is already invoiced. Refresh the page to see its invoices.",
   HANDOFF_CODE_INVALID: "This sign-in link is invalid or has expired. Sign in again.",
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
