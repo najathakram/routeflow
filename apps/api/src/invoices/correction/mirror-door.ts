@@ -14,7 +14,12 @@ import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
-import { readInvoiceLedStrict, readModeStrict, type InvoiceLedConfig } from "../invoice-led";
+import {
+  INVOICE_EDIT_BEFORE_DELIVERY_KEY,
+  readInvoiceLedStrict,
+  readModeStrict,
+  type InvoiceLedConfig,
+} from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
 import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
@@ -30,8 +35,6 @@ import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
  * edit, through the sale translator. This file says when that door is open, for whom, and restates the draft inside the
  * order edit's transaction. It opens no transaction and takes no lock: the engine and the reconcile hold them.
  */
-export const INVOICE_EDIT_BEFORE_DELIVERY_KEY = "invoice_edit_before_delivery";
-
 type DoorPrisma = Pick<PrismaService, "forTenant" | "getTenantId">;
 
 const isOpenStatus = (status: unknown) =>

@@ -20,6 +20,8 @@ function serviceReturning(inv: object, settledCardGroups: string[]) {
       getTenantId: () => null,
       forTenant: () => ({
         invoice: { findUnique: jest.fn().mockResolvedValue(inv) },
+        creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+        returnItem: { findMany: jest.fn().mockResolvedValue([]) },
         buyerPaymentRequest,
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),

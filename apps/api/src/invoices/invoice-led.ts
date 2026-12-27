@@ -12,6 +12,8 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   on for a business is the owner's decision.
  */
 export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoice_edit_moves_stock";
+/** W-2592: the second invoice switch (correction/mirror-door.ts). W-3162: Setup writes it together with the first. */
+export const INVOICE_EDIT_BEFORE_DELIVERY_KEY = "invoice_edit_before_delivery";
 
 export type InvoiceLedConfig =
   { getEffectiveMode(tenantId: string, key: string): Promise<string> } | undefined;

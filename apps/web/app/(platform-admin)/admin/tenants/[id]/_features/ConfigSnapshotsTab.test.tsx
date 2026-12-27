@@ -11,6 +11,8 @@ jest.mock("@/lib/platform-admin/features", () => ({
     Promise.resolve([
       { key: "ocr", label: "OCR document scanning" },
       { key: "driver_payments", label: "Driver payments" },
+      { key: "invoice_edit_moves_stock", label: "Invoice edits move stock" },
+      { key: "invoice_edit_before_delivery", label: "Edit an invoice before delivery" },
     ]),
 }));
 jest.mock("@/lib/platform-admin/config-snapshots", () => ({
@@ -248,6 +250,49 @@ describe("ConfigSnapshotsTab", () => {
       );
       expect(text).toContain("Driver payments: held while a required feature is missing");
       expect(text).not.toContain("ocr:");
+    });
+
+    it("both invoice switches held: one sentence names both and says where to turn them on", async () => {
+      const held = (featureKey: string) => ({
+        kind: "invoice_switch",
+        featureKey,
+        from: "off",
+        to: "on",
+        reason: "INVOICE_SWITCH_OPEN_WORK",
+        openOrders: 2,
+        repeatingInvoices: 0,
+      });
+      mockRestore.mockResolvedValue({
+        ...RESULT,
+        report: { restored: 3, skipped: 2, keptNewer: 0, unchanged: 3 },
+        held: [held("invoice_edit_moves_stock"), held("invoice_edit_before_delivery")],
+      });
+      expect(await confirm()).toBe(
+        "Restored, except Invoice edits move stock and Edit an invoice before delivery: held while there are open orders or repeating invoices; to turn this on, choose On for Invoice edits move stock in the Setup tab. " +
+          `The ${new Date(RESULT.takenAt).toLocaleDateString()} snapshot: 3 restored, 0 kept (changed since), 2 skipped.`,
+      );
+    });
+
+    it("the preview says where to turn it on", async () => {
+      mockPreview.mockResolvedValue({
+        ...PREVIEW,
+        skipped: [
+          {
+            kind: "config",
+            featureKey: "invoice_edit_moves_stock",
+            reason: "INVOICE_SWITCH_OPEN_WORK",
+          },
+        ],
+      });
+      await renderTab();
+      fireEvent.click(await screen.findByRole("button", { name: /^Restore now/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        await within(dialog).findByText(
+          "Open orders or repeating invoices. To turn it on, choose On for Invoice edits move stock in the Setup tab.",
+          { exact: false },
+        ),
+      ).toBeTruthy();
     });
 
     it("an empty held list is a plain restore (no 'except')", async () => {

@@ -1431,14 +1431,24 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "invoice_edit_moves_stock",
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
-    keywords: ["invoice edit", "stock", "invoice-led", "sent invoice"],
+    // W-3162: Setup asks one question under this row for both invoice switches, so it names and finds both
+    keywords: [
+      "invoice edit",
+      "stock",
+      "invoice-led",
+      "sent invoice",
+      "before delivery",
+      "draft invoice",
+      "order",
+    ],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
-      "Changing a sent invoice no longer changes the order or the stock, so staff fix both by hand.",
+      "Changing a sent invoice no longer changes the order or the stock, and an undelivered order's invoice lines change only from the order.",
     kind: "boolean",
     area: "sales",
     label: "Invoice edits move stock",
-    description: "Editing a sent invoice's lines changes the order and moves stock to match.",
+    description:
+      "Editing an invoice's lines, sent or not yet delivered, changes the order and its stock to match.",
     gate: {
       via: "none",
       state: "none",

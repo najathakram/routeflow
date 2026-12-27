@@ -35,6 +35,7 @@ import {
   isStampedAnswer,
   isStampedAnswerOnly,
   reduceDeliveredLineEntries,
+  renamesUnit,
   touchesFigurelessLine,
   type DeliveredLockEntry,
   type DeliveredLockLine,
@@ -303,6 +304,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       i.isDiffPayload,
       modes,
       ledByFacts(modes),
+      !!i.sale,
     );
   return {
     async assertPre() {
@@ -867,7 +869,9 @@ async function applyLineCorrections(
     }
     const neverLeft = entry != null && isStampedAnswer(entry); // W-2172: only `deliveredTo` is left once `customerHas` is handled
     const quantityChanged =
-      struck || neverLeft || (entry != null && entryChangesQuantity(entry, h));
+      struck ||
+      neverLeft ||
+      (entry != null && (renamesUnit(entry, h) || entryChangesQuantity(entry, h)));
     if (!quantityChanged && money(a.unitPrice) === money(h.unitPrice)) continue;
     const heldD = Number(h.deliveredQty ?? 0);
     const figure = heldDeliveredFor({ id: h.id, qty: h.qty }, basis);
