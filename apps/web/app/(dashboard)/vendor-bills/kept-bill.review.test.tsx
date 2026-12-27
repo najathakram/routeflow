@@ -298,7 +298,7 @@ describe("R-4812 seat A", () => {
     expect(s.bills).toHaveLength(2);
   });
 
-  it("T5 a filled (never typed) cost, pack and terms follow the product and supplier on reopening", async () => {
+  it("T5 a filled (never typed) cost, pack and terms stay as they were on screen", async () => {
     server();
     mockProduct = {
       id: "p1",
@@ -322,9 +322,9 @@ describe("R-4812 seat A", () => {
     await pressCreate(d);
     const { items, termsLabel } = saves()[0][1];
     expect({ ...items[0], termsLabel }).toMatchObject({
-      packSize: 24,
-      unitCost: 72,
-      termsLabel: "Net 15",
+      packSize: 12,
+      unitCost: 30,
+      termsLabel: "Net 30",
     });
   });
 

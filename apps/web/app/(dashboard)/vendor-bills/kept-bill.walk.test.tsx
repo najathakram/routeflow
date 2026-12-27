@@ -4,7 +4,7 @@ import VendorBillsPage from "./page";
 
 /**
  * W-2995, the class: whatever was done to the form, reopening shows the same bill and Create sends the same bill.
- * 300 seeded random walks. Only a cost nobody typed may move, and then together with its case size.
+ * 300 seeded random walks, compared with what was on screen: nothing moves, whatever the product did meanwhile.
  */
 
 const mockPush = jest.fn();
@@ -141,7 +141,10 @@ describe("a kept bill, 300 random walks", () => {
   const ops: Array<() => unknown> = [
     () => set(any(all('input[type="number"]')), String(1 + rnd(40))),
     () => set(any(all("textarea")), `note ${rnd(99)}`),
-    () => set(any(all<HTMLSelectElement>("select")), any(["s1", "s2", "Net 15", ""])),
+    () => {
+      const select = any(all<HTMLSelectElement>("select"));
+      set(select, any([...(select?.options ?? [])].map((o) => o.value)));
+    },
     () => set(any(all('input[type="date"]')), `2027-0${1 + rnd(8)}-1${rnd(9)}`),
     // Words typed over a picked product are a search, not the line's value.
     () => set(any(lines().filter((l) => l.value !== "Acme Bag")), `Freight ${rnd(9)}`),
@@ -163,6 +166,19 @@ describe("a kept bill, 300 random walks", () => {
     () => lines().length < 3 && fireEvent.click(button("Add Item")),
   ];
 
+  /** Most walked bills must be complete enough to send: fill what holds one back. */
+  async function complete() {
+    const supplier = all<HTMLSelectElement>("select")[0];
+    if (!supplier.value) set(supplier, any(["s1", "s2"]));
+    for (let i = 0; i < lines().length; i++) {
+      if (!lines()[i].value) set(lines()[i], `Freight ${rnd(9)}`);
+      const cost = all('input[placeholder="0.00"]')[i];
+      if (cost && !cost.value) set(cost, String(1 + rnd(40)));
+      await tick();
+    }
+  }
+
+  let sendable = 0;
   it.each([1, 2, 3, 4, 5, 6])(
     "seed %i: 50 walks",
     async (seed) => {
@@ -188,12 +204,18 @@ describe("a kept bill, 300 random walks", () => {
           await any(ops)();
           await tick();
         }
+        if (rnd(10)) await complete();
         const shown = fields();
         const body = await sent();
+        if (body) sendable++;
         // What the reopened form meets: the product and supplier answers, on time or not at all.
         mockRead = any(["ok", "slow", "fail"]);
         const changed = rnd(6) === 0;
-        if (changed) mockProduct = product(any([2, 2.5, 3]), any([12, 24]));
+        if (changed)
+          mockProduct = {
+            ...product(any([2, 2.5, 3]), any([1, 12, 24])),
+            unit: any(["case", "piece"]),
+          };
         const lateSuppliers = rnd(6) === 0;
         if (lateSuppliers) mockSuppliers = [];
         const reload = rnd(8) === 0;
@@ -204,29 +226,18 @@ describe("a kept bill, 300 random walks", () => {
         } else await close();
         await open();
         const at = `seed ${seed}, walk ${walk}, read ${mockRead}`;
-        const again = await sent();
-        const refreshedPair = (item: any) =>
-          (item.packSize === mockProduct.unitsPerBox &&
-            item.unitCost === Number(mockProduct.averageCost) * mockProduct.unitsPerBox) ||
-          (!(item.packSize > 1) && item.unitCost === Number(mockProduct.averageCost));
-        const expected = body && {
-          ...body,
-          items: body.items.map((item: any, i: number) => {
-            const now = again?.items[i];
-            return now && now.productId && refreshedPair(now)
-              ? { ...item, unitCost: now.unitCost, packSize: now.packSize }
-              : item;
-          }),
-        };
-        expect([at, again]).toEqual([at, expected]);
         if (lateSuppliers) {
           mockSuppliers = supplierList;
           await close();
           await open();
-        } else if (mockRead !== "ok") expect([at, fields()]).toEqual([at, shown]);
+        }
+        expect([at, fields()]).toEqual([at, shown]);
+        expect([at, await sent()]).toEqual([at, body]);
       }
       page.unmount();
     },
     300_000,
   );
+
+  it("most of those bills could be sent", () => expect(sendable).toBeGreaterThan(210));
 });

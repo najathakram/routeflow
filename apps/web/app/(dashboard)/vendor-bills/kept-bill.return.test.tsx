@@ -29,11 +29,14 @@ let mockProduct: any;
 let mockSuppliers: any[];
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async (u: string) =>
-      mockGet && u === "/products/p1"
-        ? mockGet()
-        : { data: u === "/products/p1" ? mockProduct : {} },
-    ),
+    get: jest.fn(async (u: string) => {
+      if (u.startsWith("/products/barcode/")) {
+        const levels = [u.includes("UNIT") ? "UNIT" : "BOX"];
+        return { data: { ...mockProduct, scanMatch: { levels } } };
+      }
+      if (mockGet && u === "/products/p1") return mockGet();
+      return { data: u === "/products/p1" ? mockProduct : {} };
+    }),
     post: (...a: unknown[]) => mockPost(...a),
   },
 }));
@@ -275,7 +278,7 @@ describe("R-4813: coming back to a kept bill", () => {
     await settle();
     expect(po(d).value).toBe("po1");
   });
-  it("P7 suppliers arrive late after a reload: terms and due date still fill", async () => {
+  it("P7 suppliers arrive late after a reload: terms and due date are the kept ones", async () => {
     const page = renderWithProviders(<VendorBillsPage />);
     let d = await open();
     set(supplier(d), "s2");
@@ -293,7 +296,7 @@ describe("R-4813: coming back to a kept bill", () => {
     expect([terms(d).value, box(d, "Due date")]).toEqual(["Net 30", due]);
     p2.unmount();
   });
-  it("P10 slow product answer, quantity changed meanwhile: the cost still comes back", async () => {
+  it("P10 the product's cost moved, quantity changed after the return: the cost is the kept one", async () => {
     const page = renderWithProviders(<VendorBillsPage />);
     let d = await open();
     set(supplier(d), "s2");
@@ -301,13 +304,10 @@ describe("R-4813: coming back to a kept bill", () => {
     const cost = (within(d).getByPlaceholderText("0.00") as HTMLInputElement).value;
     expect(cost).not.toBe("");
     page.unmount();
-    let go: any;
-    mockGet = () => new Promise((r) => (go = () => r({ data: mockProduct })));
+    mockProduct = { ...mockProduct, averageCost: "3" };
     renderWithProviders(<VendorBillsPage />);
     d = await open();
-    await waitFor(() => expect(go).toBeTruthy());
     set(within(d).getByLabelText(/^Qty/), "5");
-    go();
     await settle();
     expect(within(d).getByPlaceholderText("0.00")).toHaveValue(Number(cost));
   });
@@ -484,5 +484,131 @@ describe("round 3", () => {
     await create(d);
     const [a, b] = saves().map((c) => c[2].headers["Idempotency-Key"]);
     expect(b).not.toBe(a);
+  });
+});
+
+/** R-4813 round 4 and R-4812 D7: nothing on a kept bill changes by itself. */
+describe("round 4", () => {
+  beforeEach(() => {
+    mockPrefs = {};
+    mockGet = null;
+    mockProduct = CASED;
+  });
+  const scan = async (d: HTMLElement, code: string) => {
+    const at = within(d).getByPlaceholderText(/Scan barcode/);
+    set(at, code);
+    fireEvent.keyDown(at, { key: "Enter" });
+    await settle();
+  };
+  const figures = (d: HTMLElement) =>
+    [...d.querySelectorAll<HTMLInputElement>("input[type=number]")].map((e) => e.value);
+  const reload = async (page: { unmount: () => void }) => {
+    page.unmount();
+    const next = renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    await settle();
+    return { page: next, d };
+  };
+
+  it.each([
+    ["at a new cost", { averageCost: "3" }],
+    ["no longer sold by the case", { unit: "piece", unitsPerBox: 1 }],
+    ["at 24 to a case", { unitsPerBox: 24, pricePerUnit: "150" }],
+  ])("R1 a case line and a piece line, the product now %s: unchanged", async (_, change) => {
+    const first = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s2");
+    for (const code of ["CASE-1", "CASE-1", "UNIT-1"]) await scan(d, code);
+    const was = figures(d);
+    mockProduct = { ...CASED, ...change };
+    const one = await reload(first);
+    const two = await reload(one.page);
+    d = two.d;
+    expect(figures(d)).toEqual(was);
+    await create(d);
+    expect(saves()[0][1].items.map((i: any) => [i.qty, i.packSize, i.unitCost])).toEqual([
+      [2, 12, 30],
+      [1, undefined, 2.5],
+    ]);
+  });
+
+  it("R30 the supplier's terms changed since: the kept terms and due date stay", async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s2");
+    await pick(d);
+    const was = [terms(d).value, box(d, "Due date")];
+    mockSuppliers = [mockSuppliers[0], { ...mockSuppliers[1], defaultTerms: "Net 15" }];
+    ({ d } = await reload(page));
+    expect([terms(d).value, box(d, "Due date")]).toEqual(was);
+  });
+
+  it("R14 lost answer, the cost moved, Create again: one bill, said as saved", async () => {
+    const s = server();
+    s.loseNext();
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s2");
+    await pick(d);
+    await create(d);
+    mockProduct = { ...CASED, averageCost: "3" };
+    ({ d } = await reload(page));
+    await pressCreate(d);
+    await screen.findByText(/^Bill saved/);
+    expect(s.bills).toHaveLength(1);
+    expect(screen.queryByText(/weren't saved/)).toBeNull();
+  });
+
+  /** Tab B holds the form as it was before tab A saved it; the server has since forgotten the key. */
+  async function savedElsewhere() {
+    mockProduct = { id: "p1", name: "Acme Bag", unit: "piece", unitsPerBox: 1, averageCost: "2.5" };
+    const s = server();
+    const a = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    const before = localStorage.getItem(KEY)!;
+    await pressCreate(d);
+    await screen.findByText(/^Bill saved/);
+    const after = localStorage.getItem(KEY)!;
+    a.unmount();
+    localStorage.setItem(KEY, before);
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    localStorage.setItem(KEY, after);
+    return { s, d };
+  }
+
+  it("D7 saved in another tab, unchanged here: said as saved, with View bill, not sent again", async () => {
+    const { d } = await savedElsewhere();
+    const sends = saves().length;
+    fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /New supplier/ })).toBeNull());
+    expect(saves()).toHaveLength(sends);
+    fireEvent.click(screen.getAllByRole("button", { name: "View bill" }).at(-1)!);
+    expect(mockPush).toHaveBeenLastCalledWith("/vendor-bills/b1");
+  });
+
+  it("D7 saved in another tab, changed here: the saved-already notice, and Create anyway", async () => {
+    const { s, d } = await savedElsewhere();
+    set(numberBox(d), "INV-2");
+    fireEvent.click(within(d).getByRole("button", { name: "Create bill" }));
+    await within(d).findByRole("link", { name: "Open the saved bill" });
+    expect(s.bills).toHaveLength(1);
+    fireEvent.click(within(d).getByRole("button", { name: "Create anyway" }));
+    await waitFor(() => expect(s.bills).toHaveLength(2));
+    expect(s.bills[1].supplierInvoiceNumber).toBe("INV-2");
+  });
+
+  it("an older tab does not write over newer typing", async () => {
+    mockProduct = { id: "p1", name: "Acme Bag", unit: "piece", unitsPerBox: 1, averageCost: "2.5" };
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    await fill(d);
+    const newer = JSON.parse(localStorage.getItem(KEY)!);
+    newer.data.invoiceNumber = "INV-NEWER";
+    localStorage.setItem(KEY, JSON.stringify(newer));
+    fireEvent(window, new Event("pagehide"));
+    await close(d);
+    expect(JSON.parse(localStorage.getItem(KEY)!).data.invoiceNumber).toBe("INV-NEWER");
   });
 });

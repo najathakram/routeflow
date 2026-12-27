@@ -66,14 +66,13 @@ import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
+import { billSavedToast } from "./_components/bill-saved-toast";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import {
-  billSavedToast,
   keptDates,
   KeptBillNotice,
   keptRows,
-  refillKept,
   useBillDraft,
   withOrders,
   type KeptBill,
@@ -202,7 +201,6 @@ function CreateBillModal({
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
   // A kept bill shown before the supplier list arrived: its filled terms are asked again.
-  const staleTermsRef = React.useRef<string | null>(null);
   const [notes, setNotes] = React.useState("");
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
@@ -286,12 +284,12 @@ function CreateBillModal({
     // A kept supplier deleted since: the form asks for one.
     if (was && suppliers.length > 0 && !suppliers.some((s) => s.id === sid)) sid = "";
     const preset = fromPo ? undefined : suppliers.find((s) => s.id === sid)?.defaultTerms;
-    const { follows, terms, date, due } = keptDates(was, preset, tenantTodayIso(zone));
+    const { terms, date, due } = keptDates(was, preset, tenantTodayIso(zone));
     billDateEditedRef.current = !!was?.billDateTyped;
     dueDateEditedRef.current = !!was?.dueDateTyped;
     termsPickedRef.current = !!was?.termsPicked;
-    const seeded = !fromPo && (suppliers.length > 0 || (!!was && !follows));
-    seededSupplierRef.current = seeded ? sid || null : null;
+    // Nothing on a kept bill is filled in afterwards.
+    seededSupplierRef.current = was || (!fromPo && suppliers.length > 0) ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was ? keptRows(was) : [emptyLineItem()];
     setSupplierId(sid);
@@ -307,7 +305,6 @@ function CreateBillModal({
     setPoRefusal(null);
     setSaved(null);
     keys.current = newKeySet();
-    if (was) refillKept(rows, setLineItems);
   }
 
   function startEmpty() {
@@ -361,10 +358,7 @@ function CreateBillModal({
     if (!supplierId || seededSupplierRef.current === supplierId) return;
     seededSupplierRef.current = supplierId;
     const supplierDefault = suppliers.find((s) => s.id === supplierId)?.defaultTerms;
-    // The list may arrive after a kept bill: ask again then.
-    if (!suppliers.length) seededSupplierRef.current = null;
-    const chosen = termsLabel && termsLabel !== staleTermsRef.current;
-    if (!supplierDefault || chosen || dueDateEditedRef.current) return;
+    if (!supplierDefault || termsLabel || dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
     setTermsLabel(supplierDefault);
@@ -374,7 +368,6 @@ function CreateBillModal({
 
   function handleTermsLabelChange(t: string) {
     termsPickedRef.current = true;
-    staleTermsRef.current = null;
     setTermsLabel(t);
     const days = getDaysForBillTerms(t);
     if (days !== null) {
@@ -423,22 +416,35 @@ function CreateBillModal({
 
   function postBill(allowDuplicate: boolean, rows: LineItemRow[]) {
     const items: CreateVendorBillItem[] = rows.map(billItemFromRow);
+    const dto = {
+      supplierId,
+      purchaseOrderId: purchaseOrderId || undefined,
+      billDate,
+      dueDate,
+      termsLabel: termsLabel || undefined,
+      items,
+      notes: notes.trim() || undefined,
+      supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
+    };
+    const before = fromPo || allowDuplicate ? undefined : kept.savedBefore(dto);
+    if (before?.same) {
+      toast(billSavedToast("", [], { id: before.id }, router.push));
+      return onClose();
+    }
+    if (before) {
+      const data = { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: before.id };
+      setSaved(savedTry({ response: { data } }));
+      return showWhy();
+    }
     createBill.mutate(
       {
-        supplierId,
-        purchaseOrderId: purchaseOrderId || undefined,
-        billDate,
-        dueDate,
-        termsLabel: termsLabel || undefined,
-        items,
-        notes: notes.trim() || undefined,
-        supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
+        ...dto,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
         keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: (bill) => {
-          kept.clear();
+          kept.clear(bill?.id, dto);
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
           toast(billSavedToast(purchaseOrderId, items, bill, router.push));
           onClose();
