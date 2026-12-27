@@ -51,7 +51,9 @@ export interface ProductCreateDraft {
 export function userDraftKey(base: string): string | null {
   try {
     const u = getStoredUser();
-    if (u?.id) return `${base}:${u.tenantSlug ?? "-"}:${u.id}`;
+    // A support session carries the user's own id: it keeps its copy apart from theirs.
+    const by = u?.impersonatedBy ? `:support:${u.impersonatedBy}` : "";
+    if (u?.id) return `${base}:${u.tenantSlug ?? "-"}:${u.id}${by}`;
   } catch {
     /* no account, no draft */
   }

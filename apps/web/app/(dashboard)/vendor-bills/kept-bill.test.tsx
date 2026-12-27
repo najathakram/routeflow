@@ -1,5 +1,6 @@
 import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { OP_KEYS } from "@/lib/auth-keys";
 import VendorBillsPage from "./page";
 
 /** W-2995: a half-filled New supplier bill is kept. W-3048: after Create bill, say stock isn't in yet. */
@@ -11,7 +12,7 @@ jest.mock("next/navigation", () => ({
   usePathname: () => "/vendor-bills",
   useSearchParams: () => new URLSearchParams(mockQuery),
 }));
-let mockUser: { id: string; tenantSlug: string } | null;
+let mockUser: { id: string; tenantSlug?: string | null } | null;
 jest.mock("@/lib/auth", () => ({
   ...jest.requireActual("@/lib/auth"),
   getStoredUser: () => mockUser,
@@ -188,6 +189,22 @@ describe("New supplier bill keeps what was typed (W-2995)", () => {
       expectBlank(d);
       await close(d);
     }
+    mockUser = { id: "u1", tenantSlug: "acme" };
+    expectKept(await open());
+  });
+
+  it("a support session on the same browser never sees it, and the person never sees support's", async () => {
+    renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    await close(d);
+    const claims = { sub: "u1", tenantSlug: "acme", impersonatedBy: "sa1" };
+    localStorage.setItem(OP_KEYS.accessToken, `x.${btoa(JSON.stringify(claims))}.y`);
+    mockUser = jest.requireActual("@/lib/auth").getStoredUser();
+    d = await open();
+    expectBlank(d);
+    set(numberBox(d), "SUPPORT");
+    await close(d);
     mockUser = { id: "u1", tenantSlug: "acme" };
     expectKept(await open());
   });
