@@ -78,7 +78,7 @@ import type {
   ImportNote,
   ImportSkippedColumn,
 } from "@routeflow/types";
-import { costFromLevel, costPerSellingUnit } from "@routeflow/pricing";
+import { basePriceText, costFromLevel, costPerSellingUnit } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import { apiClient } from "@/lib/api-client";
 
@@ -239,13 +239,15 @@ function formatCell(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** A piece cost in cents; under one cent, the figure that is saved. */
+const pieceCostText = (n: number) => (n > 0 && n < 0.01 ? basePriceText(n) : formatMoney(n));
+
 /** The saved piece cost in money; at full precision only when cents would show no change. */
 function costChange(from: unknown, to: unknown): string {
-  const money = (v: unknown) =>
-    v == null || v === "" ? "none" : formatMoney(v as string | number);
+  const money = (v: unknown) => (v == null || v === "" ? "none" : pieceCostText(Number(v)));
   const cells = [money(from), money(to)];
   if (cells[0] !== cells[1]) return cells.join(" → ");
-  return [from, to].map((v) => `$${Number(v).toFixed(4)}`).join(" → ");
+  return [from, to].map((v) => basePriceText(Number(v))).join(" → ");
 }
 
 function ChangesCell({ changes }: { changes?: Record<string, { from: unknown; to: unknown }> }) {
@@ -545,19 +547,22 @@ const COST_ROWS_SHOWN = 5;
 function CostRow({
   row: { name, per, piece, box },
   busy,
+  spoken,
   onPick,
 }: {
   row: ImportCostRow;
   busy: boolean;
+  /** The tapped product: its new figure is read out. */
+  spoken: boolean;
   onPick: (per: ImportCostRow["per"]) => void;
 }) {
-  const figures = [`${formatMoney(box)} a box`, `${formatMoney(piece)} a piece`];
+  const figures = [`${formatMoney(box)} a box`, `${pieceCostText(piece)} a piece`];
   if (per === "piece") figures.reverse();
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
       <div className="min-w-0 flex-1 basis-40">
         <p className="break-words font-medium">{name}</p>
-        <p>{figures.join(" = ")}</p>
+        <p aria-live={spoken ? "polite" : "off"}>{figures.join(" = ")}</p>
       </div>
       <div className="flex gap-2">
         {(["box", "piece"] as const).map((value) => {
@@ -594,18 +599,12 @@ function CostQuestion({
   const titleId = React.useId();
   const [showAll, setShowAll] = React.useState(false);
   const { answer, doubtful, boxed, example, rows } = question;
+  const [tapped, setTapped] = React.useState<number | null>(null);
   const chosen = answersOf(question);
-  // a product with its own choice can differ from the answer for the file; that answer then no longer describes the list
-  const holds = (value: ImportCostIsPer) =>
-    answer === value &&
-    rows.every(
-      (r) =>
-        !r.chosen ||
-        (r.per === "box") === (value === "box-doubtful" ? r.doubtful : value === "box"),
-    );
+  const toCheck = rows.filter((r) => r.different).length;
   const { cost, pack, price } = example;
   const choices: [ImportCostIsPer, string][] = [
-    ["box", `For a box: about ${formatMoney(costFromLevel(String(cost), pack))} a piece`],
+    ["box", `For a box: about ${pieceCostText(costFromLevel(String(cost), pack))} a piece`],
     ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
   ];
   if (doubtful > 0 && doubtful < boxed) {
@@ -633,23 +632,31 @@ function CostQuestion({
           <button
             key={value}
             type="button"
-            aria-pressed={holds(value)}
+            aria-pressed={answer === value}
             aria-disabled={busy}
-            onClick={() => onAnswer({ all: value, rows: {} })}
-            className={cn(costButton(holds(value)), "flex-1 basis-56")}
+            onClick={() => onAnswer({ all: value, rows: chosen.rows })}
+            className={cn(costButton(answer === value), "flex-1 basis-56")}
           >
             {words}
           </button>
         ))}
       </div>
       <p className="mt-3 font-medium">What Import saves</p>
+      <p role="status">
+        {toCheck > 0 &&
+          `${plural(toCheck, "product looks", "products look")} different. Check ${toCheck === 1 ? "it" : "them"} first.`}
+      </p>
       <ul className="divide-y divide-surface-border">
         {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (
           <CostRow
             key={r.row}
             row={r}
             busy={busy}
-            onPick={(per) => onAnswer({ all: answer, rows: { ...chosen.rows, [r.row]: per } })}
+            spoken={tapped === r.row}
+            onPick={(per) => {
+              setTapped(r.row);
+              onAnswer({ all: answer, rows: { ...chosen.rows, [r.row]: per } });
+            }}
           />
         ))}
       </ul>

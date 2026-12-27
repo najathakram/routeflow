@@ -360,6 +360,8 @@ export interface ImportCostRow {
   doubtful: boolean;
   /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
   chosen?: boolean;
+  /** The answer for the file saves a cost here that is far from the product's own price, and nobody chose it. */
+  different: boolean;
 }
 
 /** W-3297: set when a Cost in the file looks like the cost of a whole box. One per file; the import never waits for it. */
@@ -372,6 +374,6 @@ export interface ImportCostQuestion {
   boxed: number;
   /** The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. */
   example: { cost: number; pack: number; price: number };
-  /** Every boxed row with a Cost: the ones that look wrong first, then in the file's order. */
+  /** Every boxed row with a Cost: the ones to check first, then the furthest from their own price. */
   rows: ImportCostRow[];
 }

@@ -31,7 +31,17 @@ const ask: ImportCostQuestion = {
   doubtful: 510,
   boxed: 510,
   example: { cost: 47, pack: 12, price: 48 },
-  rows: [{ row: 1, name: "acme-cola", per: "piece", piece: 47, box: 564, doubtful: true }],
+  rows: [
+    {
+      row: 1,
+      name: "acme-cola",
+      per: "piece",
+      piece: 47,
+      box: 564,
+      doubtful: true,
+      different: false,
+    },
+  ],
 };
 const question = () =>
   screen.queryByRole("group", { name: "Is the cost for a box or for one piece?" });
@@ -205,7 +215,7 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
       await waitFor(() =>
         expect(button("Piece: acme-cheap")).toHaveAttribute("aria-pressed", "true"),
       );
-      expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "false"); // no longer true of every product
+      expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "true"); // still the answer for the rest
       await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
       post.mockResolvedValueOnce(result(fixed, false));
       fireEvent.click(screen.getByTestId("p-import-button"));
@@ -217,15 +227,48 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
       expect(sentRows()).toEqual([null, '{"3":"piece"}', '{"3":"piece"}']);
     });
 
-    it("a second tap keeps the first one, and a big button sets them all again", async () => {
+    it("a second tap keeps the first one, and so does a big button", async () => {
       await preview(fixed);
       post.mockResolvedValueOnce(result(fixed));
       fireEvent.click(button("Piece: acme-grape"));
       await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
-      post.mockResolvedValueOnce(result(two));
-      fireEvent.click(button(FOR_BOX));
-      await waitFor(() => expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "true"));
-      expect(sentRows()).toEqual([null, '{"2":"piece","3":"piece"}', null]);
+      post.mockResolvedValueOnce(result({ ...fixed, answer: "piece" }));
+      fireEvent.click(button(FOR_PIECE));
+      await waitFor(() => expect(button(FOR_PIECE)).toHaveAttribute("aria-pressed", "true"));
+      expect(sentRows()).toEqual([null, '{"2":"piece","3":"piece"}', '{"3":"piece"}']);
+    });
+
+    it("one line names how many to check; none, no line", async () => {
+      const marked = (...on: boolean[]) =>
+        ({ ...two, rows: [grape, cheap].map((x, i) => ({ ...x, different: on[i] })) }) as never;
+      await preview(marked(true, true));
+      expect(question()).toHaveTextContent("2 products look different. Check them first.");
+      post.mockResolvedValueOnce(result(marked(false, true)));
+      fireEvent.click(button("Piece: acme-grape"));
+      await waitFor(() =>
+        expect(question()).toHaveTextContent("1 product looks different. Check it first."),
+      );
+      post.mockResolvedValueOnce(result(marked(false, false)));
+      fireEvent.click(button("Piece: acme-cheap"));
+      await waitFor(() => expect(question()).not.toHaveTextContent(/different/));
+    });
+
+    it("the new figure of a tapped product is read out, and only that one", async () => {
+      await preview(two);
+      let land!: (r: unknown) => void;
+      post.mockReturnValueOnce(new Promise((r) => (land = r)));
+      fireEvent.click(button("Piece: acme-cheap"));
+      const live = () => question()!.querySelectorAll("li [aria-live=polite]");
+      expect(live()).toHaveLength(1); // before the figure changes, or a screen reader stays silent
+      land(result(fixed));
+      await waitFor(() => expect(live()[0]).toHaveTextContent("$3.50 a piece = $42.00 a box"));
+    });
+
+    it("a cost under one cent shows what is saved, not $0.00", async () => {
+      const tiny = { ...grape, name: "acme-straw", piece: 0.0021, box: 1 };
+      await preview({ ...two, example: { cost: 1, pack: 480, price: 1.2 }, rows: [tiny] } as never);
+      expect(line("acme-straw")).toHaveTextContent("$1.00 a box = $0.0021 a piece");
+      button("For a box: about $0.0021 a piece");
     });
 
     it("a tap before any answer sends that product only; the question stays open for the rest", async () => {
@@ -264,7 +307,8 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
   it.each([
     [null, 47, "Cost: none → $47.00"],
     ["47.0000", 3.9167, "Cost: $47.00 → $3.92"],
-    ["3.9200", 3.9167, "Cost: $3.9200 → $3.9167"],
+    [null, 0.0021, "Cost: none → $0.0021"],
+    ["3.9200", 3.9167, "Cost: $3.92 → $3.9167"],
   ])("the changes column reads in plain words: %s to %s", async (from, to, words) => {
     const r = result();
     (r.data.rows as unknown[]).push({

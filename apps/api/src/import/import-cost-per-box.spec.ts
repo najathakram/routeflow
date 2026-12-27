@@ -377,18 +377,28 @@ describe("products import: Cost per box column (W-2407)", () => {
         doubtful: 1,
         boxed: 1,
         example: { cost: 47, pack: 12, price: 48 },
-        rows: [{ row: 1, name: "acme-cola", per: "piece", piece: 47, box: 564, doubtful: true }],
+        rows: [
+          {
+            row: 1,
+            name: "acme-cola",
+            per: "piece",
+            piece: 47,
+            box: 564,
+            doubtful: true,
+            different: false,
+          },
+        ],
       });
-      expect((await preview(MIXED, "box-doubtful")).costQuestion).toEqual({
+      expect((await preview(MIXED, "box-doubtful")).costQuestion).toMatchObject({
         answer: "box-doubtful",
         doubtful: 1,
         boxed: 2,
         example: { cost: 47, pack: 12, price: 48 },
-        rows: [
-          { row: 1, name: "acme-a", per: "box", piece: 3.9167, box: 47, doubtful: true },
-          { row: 2, name: "acme-b", per: "piece", piece: 3.92, box: 47.04, doubtful: false },
-        ],
       });
+      expect((await preview(MIXED, "box-doubtful")).costQuestion.rows).toMatchObject([
+        { row: 1, name: "acme-a", per: "box", piece: 3.9167, box: 47, doubtful: true },
+        { row: 2, name: "acme-b", per: "piece", piece: 3.92, box: 47.04, doubtful: false },
+      ]);
     });
 
     describe("each product has its own choice", () => {
@@ -405,11 +415,11 @@ describe("products import: Cost per box column (W-2407)", () => {
         expect(out.costQuestion).toMatchObject({
           answer: "box",
           rows: [
-            { row: 1, name: "acme-grape", per: "box", piece: 3.9167, box: 47 },
             { row: 2, name: "acme-cheap", per: "piece", piece: 3.5, box: 42, chosen: true },
+            { row: 1, name: "acme-grape", per: "box", piece: 3.9167, box: 47 },
           ],
         });
-        expect(out.costQuestion.rows[0]).not.toHaveProperty("chosen");
+        expect(out.costQuestion.rows[1]).not.toHaveProperty("chosen");
         await apply(TWO, "box", { 2: "piece" });
         expect(saved()).toEqual([3.9167, 3.5]);
       });
@@ -429,11 +439,50 @@ describe("products import: Cost per box column (W-2407)", () => {
         expect(saved()).toEqual([5]);
       });
 
-      it("the ones that look wrong come first, then the file's order", async () => {
-        stubProductCatalog(prisma, []);
-        const csv = `${HEAD}acme-b,48,12,3.92\nacme-c,48,12,3.5\nacme-a,48,12,47\n`;
-        const names = (await preview(csv)).costQuestion.rows.map((r: any) => r.name);
-        expect(names).toEqual(["acme-a", "acme-b", "acme-c"]);
+      describe("the products to check come first", () => {
+        // six box costs, then two real piece costs, which "for a box" makes 0.2917 and 0.3267
+        const EIGHT = `${HEAD}${[1, 2, 3, 4, 5, 6].map((i) => `acme-${i},48,12,47\n`).join("")}acme-cheap,40,12,3.50\nacme-fine,48,12,3.92\n`;
+        const list = async (csv: string, answer?: Answer, rows?: Rows) => {
+          stubProductCatalog(prisma, []);
+          const all = (await preview(csv, answer, rows)).costQuestion.rows;
+          return {
+            names: all.map((r: any) => r.name),
+            different: all.filter((r: any) => r.different).map((r: any) => r.name),
+          };
+        };
+
+        it("for a box: both products it makes wrong are the first two, and marked", async () => {
+          const { names, different } = await list(EIGHT, "box");
+          expect(names.slice(0, 3)).toEqual(["acme-fine", "acme-cheap", "acme-1"]);
+          expect(different).toEqual(["acme-fine", "acme-cheap"]);
+        });
+
+        it("one product put right: it is no longer marked, and no row moves", async () => {
+          const before = await list(EIGHT, "box");
+          const after = await list(EIGHT, "box", { 7: "piece" });
+          expect(after.names).toEqual(before.names);
+          expect(after.different).toEqual(["acme-fine"]);
+        });
+
+        it("for one piece: the box costs are first, and marked", async () => {
+          const { names, different } = await list(EIGHT, "piece");
+          expect(names[0]).toBe("acme-1");
+          expect(different).toHaveLength(7); // the six at 47, and 3.50 against a piece price of 3.33
+        });
+
+        it("no answer: nothing is marked, the doubtful ones are first", async () => {
+          const { names, different } = await list(EIGHT);
+          expect(names.at(-1)).toBe("acme-fine");
+          expect(different).toEqual([]);
+        });
+
+        it("a box cost above the price of the box is marked; a normal one isn't", async () => {
+          const csv = `${HEAD}acme-a,48,12,47\nacme-b,48,12,30\nacme-c,48,12,50\n`;
+          expect(await list(csv, "box")).toEqual({
+            names: ["acme-c", "acme-b", "acme-a"],
+            different: ["acme-c"],
+          });
+        });
       });
 
       it.each<[string, Answer | undefined, Rows | undefined]>([
