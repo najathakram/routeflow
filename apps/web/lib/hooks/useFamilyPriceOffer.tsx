@@ -286,6 +286,7 @@ export function useFamilyPriceOffer<T>({
         ? { key: at.key, before: null }
         : { ...at, before: offer.target, of: sizeOf(at.key) },
     );
+    setUndone(undefined);
     setSeq(seq + 1);
     write.move(movers, offer.target);
   }

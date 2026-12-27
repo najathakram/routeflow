@@ -307,6 +307,19 @@ it("tap and Undo send nothing for the moved line, and its reason is back", async
   expect(await save(user)).toEqual([byHand("Lime", 12)]);
 });
 
+it("Make, Undo, Make again: only the Undo sentence, not that the earlier prices are back", async () => {
+  const user = await open([line("Lime"), line("Mango")]);
+  await type(user, row("Lime"), "12");
+  await tap(user, "Make it $12.00 too");
+  await tap(user, UNDO);
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12.00", "12.00"]);
+  expect(screen.getByText("You set 1 Cola flavor to $12.00.")).toBeInTheDocument();
+  expect(screen.queryByText("The earlier prices are back.")).not.toBeInTheDocument();
+  await tap(user, UNDO);
+  expect(values()).toEqual(["12.00", "13.00"]);
+});
+
 it("Undo leaves a price typed after the tap", async () => {
   const user = await open([line("Lime"), line("Mango"), line("Peach")]);
   await type(user, row("Lime"), "12");
