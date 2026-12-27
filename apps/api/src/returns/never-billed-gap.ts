@@ -427,10 +427,7 @@ export async function readNeverBilledGap(
       ...live.map((it) => (it.productId === id && soldSizeOf(gap, id, it.orderItemId)) || 0),
     );
     if (size && !packCleared(packBases, id) && gapFactorOf(gap, id) == null)
-      past(
-        id,
-        booked * size - live.reduce((n, it) => n + (it.productId === id ? piecesOfRow(it) : 0), 0),
-      );
+      past(id, booked - live.reduce((n, it) => n + (it.productId === id ? piecesOfRow(it) : 0), 0));
   }
   return gap;
 }
@@ -546,7 +543,12 @@ export function freezeFromGap(
       return { ...o, pieces: recorded ? Number(o.pieces) / size : undefined };
     }),
     gap.invoiced,
-    gap.offLine,
+    // the shelf gap is stored in pieces, so a pool in packs takes it by the size sold too
+    new Map(
+      [...gap.offLine].map(([p, q]) =>
+        (gapFactorOf(gap, p) ?? 1) > 1 ? [p, q] : [p, q / (soldSizeOf(gap, p) ?? 1)],
+      ),
+    ),
     gap.priorOnLine,
     (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
     overDeliveryOnly,

@@ -719,7 +719,18 @@ export class ReturnsService {
           const size = cap.size ?? 1;
           const sold = soldLineUnits + shelfPiecesOf(shelf, item.productId) / size; // B1531: plus the shelf gap
           const atDoor = door(item.productId, own?.id ?? null, sold * size) / size;
-          const remainingUnits = Math.max(sold - returnedUnits, Math.floor(atDoor + 1e-9));
+          // the shelf gap is the product's: its lines share what is left of what was booked out
+          const back = counts.reduce(
+            (n, c) => n + (c.productId === item.productId ? (c.pieces ?? 0) : 0),
+            0,
+          );
+          const left = shelfPiecesOf(shelf, item.productId)
+            ? ((bookedOut.get(item.productId) ?? 0) - back) / size
+            : Infinity;
+          const remainingUnits = Math.min(
+            left,
+            Math.max(sold - returnedUnits, Math.floor(atDoor + 1e-9)),
+          );
           took(item, cap.size ? Number(item.qty) * cap.size : null);
           if (Number(item.qty) > remainingUnits)
             throw new BadRequestException(

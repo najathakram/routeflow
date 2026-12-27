@@ -1162,6 +1162,113 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     90_000,
   );
 
+  it.each([24, 12])(
+    "R-4741: a row added (stores %i), pack 12: goods past the sale still ask",
+    async (stored) => {
+      const make = { added: 1, stored };
+      expect(await run(await resized(make), "R96 R96")).toEqual([10, "x"]);
+      expect(await run(await resized(make), "R96 R48")).toEqual([10, 0]);
+      expect(await run(await resized(make), "R200")).toEqual([stored === 24 ? 19.17 : 25.56]);
+    },
+    180_000,
+  );
+
+  /** 6 boxes of 24 handed over, 2 billed at 5.00 and sent; the product's pack never changed. */
+  const kept = async () => {
+    const boxes = { unitsPerBox: 24, pieces: 0 };
+    const before = async (s: any) => {
+      const where = { tenantId: s.tenantId };
+      await h.prisma.orderItem.updateMany({
+        where,
+        data: { ...boxes, boxes: 6, qty: 144, deliveredQty: 144, invoicedQty: 48 },
+      });
+      await h.prisma.invoiceItem.updateMany({
+        where,
+        data: { ...boxes, boxes: 2, qty: 48, subtotal: 10 },
+      });
+      await h.prisma.invoice.updateMany({ where, data: { subtotal: 10, total: 10 } });
+    };
+    const s = await sale({ first: 6, price: 5, pack: 24, before, offAndAgain: async () => {} });
+    await h.prisma.invoice.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { status: "SENT" },
+    });
+    return s;
+  };
+
+  // all 6 packs back (D driver, C Create Return, R Record return in pieces): [credit, pieces on the shelf]
+  it.each(
+    [false, true].flatMap((low) =>
+      [24, 12, null].flatMap((to) => ["D", "C", "R"].map((door) => [low, to, door] as const)),
+    ),
+  )(
+    "R-4741 table, line lowered %j, pack %j, %s",
+    async (low, to, door) => {
+      // 24 = the pack never changed (`resized` records a change even to the same size): a boxed line, every door counts pieces
+      const s: any = to === 24 ? await kept() : await resized({ to });
+      const two = to === 24 ? { qty: 48, boxes: 2 } : { qty: 2 };
+      if (low)
+        await h.prisma.orderItem.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { ...two, deliveredQty: two.qty, invoicedQty: two.qty },
+        });
+      const before = (await s.now()).shelf;
+      const got = await run(s, `${door}${to === 24 || door === "R" ? 144 : 6}`);
+      // an unlowered boxed line: Record return prices the 4 unbilled boxes, as on master
+      const credit = to === 24 && door === "R" && !low ? 30 : 10;
+      expect([got, (await s.now()).shelf - before]).toEqual([[credit], 144]);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["D2 D4", [0, 10]],
+    ["D4 D2", [0, 10]],
+    ["D5 R24", [5, 5]],
+  ])(
+    "R-4741, A1 on pack 12 (row stores 24): %s",
+    async (steps, want) => {
+      expect(await run(await lowered({ to: 12, stored: 24 }), steps)).toEqual(want);
+    },
+    90_000,
+  );
+
+  // two lines of 6 packs, both lowered to 2: the 8 packs cut off are shared, not one set each
+  it.each([null, 12].flatMap((to) => [6, 10].map((qty) => [to, qty] as const)))(
+    "R-4741, two lowered lines, pack %j: %i packs back on each",
+    async (to, qty) => {
+      const before = async (s: any) => {
+        await h.prisma.$transaction((tx) =>
+          recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to }),
+        );
+        await h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: to } });
+      };
+      const s: any = await sale({ first: 6, second: 6, billed: 2, price: 5, pack: 24, before });
+      const where = { tenantId: s.tenantId };
+      await h.prisma.orderItem.updateMany({
+        where,
+        data: { qty: 2, deliveredQty: 2, invoicedQty: 2 },
+      });
+      const returns: any = h.module.get(ReturnsService);
+      const back = (line: any) =>
+        s.as(() =>
+          returns.create(
+            {
+              orderId: s.order.id,
+              reason: "EXCESS_ORDER",
+              items: [{ productId: s.product.id, orderItemId: line.id, qty, restock: true }],
+            },
+            s.admin.sub,
+            "TENANT_ADMIN",
+          ),
+        );
+      await back(s.lines[0]);
+      if (qty === 6) await back(s.lines[1]);
+      else await expect(back(s.lines[1])).rejects.toThrow("remaining returnable qty (2)");
+    },
+    90_000,
+  );
+
   // each pins one condition of `isCertain`: without it these read as certain and credit 0.00
   it("a second line of the product that never left is not certain: 34 back is 12.00", async () => {
     const s = await sale({
