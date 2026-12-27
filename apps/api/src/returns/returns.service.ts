@@ -1256,7 +1256,14 @@ export class ReturnsService {
     const neverDelivered = await this.neverDeliveredLines(neverBilled, db);
     if (billed.length === 0 && neverDelivered.length > 0)
       return { amount: 0, split: NO_SPLIT, unbilledItems: neverDelivered };
-    const basis = await this.billedBasisOfBilled(billed, order, db, ownReturnIdOf(returnItems));
+    const id = ownReturnIdOf(returnItems);
+    const basis = await this.billedBasisOfBilled(billed, order, db, id).catch(async (err) => {
+      // W-3157: a driver's goods part never billed, the rest on a dead bill: settled at 0.00, as on master
+      if (!id || !neverDelivered.length || !isNothingBilledRefusal(err)) throw err;
+      const ret = await db.return.findUnique({ where: { id } });
+      if (!takesNeverBilledFirst(ret)) throw err;
+      return { amount: 0, split: NO_SPLIT, unbilledItems: [] };
+    });
     if (neverDelivered.length === 0) return basis;
     return { ...basis, unbilledItems: [...neverDelivered, ...(basis.unbilledItems ?? [])] };
   }

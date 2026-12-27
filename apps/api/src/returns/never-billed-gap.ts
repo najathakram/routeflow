@@ -420,6 +420,18 @@ export async function readNeverBilledGap(
     if (packGone(packBases, id) && live.some((it) => it.productId === id))
       past(id, booked - rows.reduce((n, r) => n + r.units, 0));
   }
+  // W-3157: a changed pack this order cannot count (a row added on the bill): past the bill is never billed, not sold again
+  for (const [id, booked] of bookedOut) {
+    const size = Math.max(
+      0,
+      ...live.map((it) => (it.productId === id && soldSizeOf(gap, id, it.orderItemId)) || 0),
+    );
+    if (size && !packCleared(packBases, id) && gapFactorOf(gap, id) == null)
+      past(
+        id,
+        booked * size - live.reduce((n, it) => n + (it.productId === id ? piecesOfRow(it) : 0), 0),
+      );
+  }
   return gap;
 }
 

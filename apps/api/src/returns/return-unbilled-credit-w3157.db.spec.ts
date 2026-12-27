@@ -1079,6 +1079,27 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     expect(await run(s as any, "D96 R48")).toEqual([10, "x"]);
   }, 90_000);
 
+  it.each([24, null])(
+    "below master (b): the bill (row stores %j) written off, the pack removed, the driver's 6 settle at 0.00",
+    async (stored) => {
+      const s = await resized({ to: null, stored });
+      const where = { tenantId: s.tenantId };
+      await h.prisma.invoice.updateMany({ where, data: { status: "WRITTEN_OFF" } });
+      expect(await run(s, "D6")).toEqual([0]);
+      const ret = await h.prisma.return.findFirstOrThrow({ where });
+      expect([ret.status, (await s.now()).shelf]).toEqual(["REFUNDED", 100]);
+    },
+    90_000,
+  );
+
+  it.each([24, 12])(
+    "below master (c): a row added on the invoice (stores %i), pack 12: 96 pieces credit the bill once",
+    async (stored) => {
+      expect(await run(await resized({ added: 1, stored }), "R96 R48")).toEqual([10, 0]);
+    },
+    90_000,
+  );
+
   // each pins one condition of `isCertain`: without it these read as certain and credit 0.00
   it("a second line of the product that never left is not certain: 34 back is 12.00", async () => {
     const s = await sale({
