@@ -5,7 +5,6 @@
  * live tenant. T1-T10 and T13 live here; T11/T12 are in import-pack-cost-warnings.spec.ts, T14 in
  * import-column-aliases.spec.ts, T15 in import-columns.spec.ts and T16 in the commercial-columns DB spec.
  */
-import { BadRequestException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { parseCostRows } from "./import-cost-per-box";
 import { ImportService } from "./import.service";
@@ -40,7 +39,12 @@ describe("parseCostRows (W-3297)", () => {
     '{"x":"box"}',
     '{"__proto__":"box"}',
   ])("refuses %s", (raw) => {
-    expect(() => parseCostRows(raw)).toThrow(BadRequestException);
+    expect(() => parseCostRows(raw)).toThrow(
+      expect.objectContaining({
+        status: 400,
+        response: expect.objectContaining({ code: "IMPORT_COST_ROWS_INVALID" }),
+      }),
+    );
   });
 });
 

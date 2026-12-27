@@ -211,7 +211,7 @@ export function packIntroWarnings(
 export type BoxNotes = Pick<CostPerBoxResult, "notes" | "cell" | "asked">;
 
 /** The cost question covers the figure (W-3297). Read as a box cost, it is still named when it is above the box price. */
-const settled = (box?: BoxNotes) => !!box?.asked && box.cell === undefined;
+const costAsked = (box?: BoxNotes) => !!box?.asked && box.cell === undefined;
 
 /** The cost-above-the-piece line of an update row: its own words for a row that came in through Cost per box. */
 const aboveWarning = (cell: string | undefined, changes: Row, existing: Row): ImportNote =>
@@ -280,7 +280,7 @@ export async function updateRowNotes(
     notes: [
       ...(box?.notes ?? []),
       ...intro.notes,
-      ...(above && !settled(box) ? [aboveWarning(box?.cell, changes, existing)] : []),
+      ...(above && !costAsked(box) ? [aboveWarning(box?.cell, changes, existing)] : []),
       ...tiers.notes,
     ],
     moved: tiers.moved,
@@ -303,7 +303,7 @@ export async function createRowNotes(
   return {
     notes: [
       ...(box?.notes ?? []),
-      ...(packCost && !settled(box) ? [packCost] : []),
+      ...(packCost && !costAsked(box) ? [packCost] : []),
       ...variant.notes,
     ],
     inherited: variant.inherited,
