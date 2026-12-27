@@ -3,6 +3,7 @@ import { MAX_STANDARD_COST } from "./import-columns";
 import {
   boxCostDividedNote,
   boxCostSavedAsNote,
+  pieceCostLooksBoxedNote,
   pieceCostNotReadNote,
   pieceCostNotUsedNote,
 } from "./import-notes";
@@ -58,9 +59,10 @@ export class CostQuestion {
 
   constructor(private readonly answer?: ImportCostIsPer) {}
 
-  /** Notes a boxed row's Cost, and says whether the answer makes it a box cost. */
-  readsAsBox(row: number, cost: number, pack: number, values: Row, stored?: Row): boolean {
-    if (!(pack > 1) || !(cost > 0)) return false;
+  /** Notes a boxed row's Cost, and says how the answer reads it. `open`: it looks wrong and nobody answered. */
+  read(row: number, cost: number, pack: number, values: Row, stored?: Row) {
+    const as = { box: false, open: false, price: 0 };
+    if (!(pack > 1) || !(cost > 0)) return as;
     const price = Number(values.pricePerUnit ?? stored?.pricePerUnit ?? 0);
     const average = stored?.averageCost == null ? null : Number(stored.averageCost);
     const ask =
@@ -74,7 +76,8 @@ export class CostQuestion {
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
     this.seen.push({ row, cost, pack, price, doubtful });
-    return this.answer === "box" || (this.answer === "box-doubtful" && doubtful);
+    as.box = this.answer === "box" || (this.answer === "box-doubtful" && doubtful);
+    return { ...as, open: doubtful && !this.answer, price };
   }
 
   /** The result's `costQuestion`, or nothing. A row the import leaves out isn't counted. */
@@ -100,7 +103,8 @@ export class CostQuestion {
  * `values`, before any write door reads them.
  * `n` is the pack the row leaves with: its own Units Per Box cell, else the stored pack (update), else the family's
  * (variant create). No pack, 0 or below 1: the row is refused, never divided and never stored as the box figure.
- * `pieceCost` is a fallback: it is the cost only when the row has neither of the others, and it is never asked about.
+ * `pieceCost` is a fallback: only when the row has neither of the others is it read, and then as Cost, question and all.
+ * Until the question is answered a figure too high for one piece isn't saved from it (master never read the column).
  */
 export async function applyBoxCost(
   values: Row,
@@ -110,24 +114,32 @@ export async function applyBoxCost(
 ): Promise<CostPerBoxResult> {
   const boxCell = values.costPerBox as string | undefined;
   delete values.costPerBox;
-  const pieceCell = values.pieceCost as number | null | undefined;
+  let spare = values.pieceCost as number | null | undefined;
   delete values.pieceCost;
-  const cost = values.standardCost as number | undefined;
-  if (boxCell === undefined && cost === undefined) {
-    if (pieceCell != null) values.standardCost = pieceCell;
-    return { refused: false, notes: pieceCell === null ? [pieceCostNotReadNote] : [] };
+  const fallback = boxCell === undefined && values.standardCost === undefined;
+  if (fallback) {
+    if (spare == null)
+      return { refused: false, notes: spare === null ? [pieceCostNotReadNote] : [] };
+    values.standardCost = spare;
+    spare = undefined;
   }
+  const cost = values.standardCost as number | undefined;
   const unused = (used: number) =>
-    pieceCell != null && roundMoney(pieceCell) !== roundMoney(used)
-      ? [pieceCostNotUsedNote(pieceCell, used)]
+    spare != null && roundMoney(spare) !== roundMoney(used)
+      ? [pieceCostNotUsedNote(spare, used)]
       : [];
 
   const own = values.unitsPerBox as number | undefined;
   const { stored } = pack;
   const fromFamily = own === undefined && !stored ? await pack.family?.() : null;
   const n = Number(own ?? (stored ?? fromFamily)?.unitsPerBox ?? NaN);
-  if (boxCell === undefined && !question.readsAsBox(pack.row, cost!, n, values, stored)) {
-    return { refused: false, notes: unused(cost!) };
+  if (boxCell === undefined) {
+    const as = question.read(pack.row, cost!, n, values, stored);
+    if (fallback && as.open) {
+      delete values.standardCost;
+      return { refused: false, notes: [pieceCostLooksBoxedNote(cost!, n, as.price)] };
+    }
+    if (!as.box) return { refused: false, notes: unused(cost!) };
   }
   const cell = boxCell ?? String(cost);
   const refuse = (reason: string): CostPerBoxResult => {

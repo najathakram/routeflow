@@ -425,54 +425,124 @@ describe("products import: Cost per box column (W-2407)", () => {
       expect(await preview("Name,Cost\nacme-cola,7.5\n")).not.toHaveProperty("costQuestion");
     });
 
-    describe("a column that names the piece is read only when the row has no other cost", () => {
-      const FILES: [string, string, number | undefined][] = [
-        ["Cost per piece,Cost per box", "3.92,47", 3.9167],
-        ["Piece Cost,Case Cost", "3.92,47", 3.9167],
-        ["Cost (per piece),Cost per box", "3.92,47", 3.9167],
-        ["Cost per piece,Cost per box", "n/a,47", 3.9167],
-        ["Cost per piece,Cost per box", ",47", 3.9167],
-        ["Cost per piece,Cost per box", "3.92,", 3.92],
-        ["Purchase Rate,Cost per piece", "3.50,3.92", 3.5],
-        ["Cost per piece,Purchase Rate", "3.92,3.50", 3.5],
-        ["Cost,Piece Cost", "0,3.92", 0],
-        ["Cost,Piece Cost", "3.50,-1", 3.5],
-        ["Cost,Piece Cost", ",3.92", 3.92],
-        ["Cost per piece", "3.92", 3.92],
-        ["Cost per piece", "n/a", undefined],
-        ["Cost per piece", "", undefined],
+    describe("every way a cost comes from a file, beside what master 5ad6949e10 saves", () => {
+      type Saved = number | "none" | "skipped"; // none: a stored cost is kept, a new product gets none
+      const same = (v: Saved): [Saved, Saved] => [v, v];
+      const FILES: [string, string, [master: Saved, here: Saved]][] = [
+        ["Cost", "3.92", same(3.92)],
+        ["Cost", "47", same(47)],
+        ["Cost", "0", same(0)],
+        ["Cost", "", same("none")],
+        ["Cost", "n/a", same("skipped")],
+        ["Cost per box", "47", same(3.9167)],
+        ["Cost per box", "600", same(50)],
+        ["Cost per box", "0", same(0)],
+        ["Cost per box", "", same("none")],
+        ["Cost per box", "n/a", same("skipped")],
+        ["Cost,Cost per box", "3.9167,47", same(3.9167)],
+        ["Cost,Cost per box", "3.92,47", same("skipped")],
+        ["Cost,Cost per box", "0,47", same("skipped")],
+        ["Cost,Cost per box", ",47", same(3.9167)],
+        ["Cost,Cost per box", "47,", same(47)],
+        // the piece column alone: master doesn't read it
+        ["Cost per piece", "3.92", ["none", 3.92]],
+        ["Cost per piece", "47", same("none")], // too high for a piece, and nobody answered
+        ["Cost per piece", "0.00", same("none")],
+        ["Cost per piece", "", same("none")],
+        ["Cost per piece", "n/a", same("none")],
+        ["Cost per piece", "-1", same("none")],
+        // the piece column beside another cost: the other one is saved, as on master
+        ["Cost per piece,Cost per box", "3.92,47", same(3.9167)],
+        ["Piece Cost,Case Cost", "3.92,47", same(3.9167)],
+        ["Cost (per piece),Cost per box", "3.92,47", same(3.9167)],
+        ["Cost per piece,Cost per box", "47,47", same(3.9167)],
+        ["Cost per piece,Cost per box", "0,47", same(3.9167)],
+        ["Cost per piece,Cost per box", "n/a,47", same(3.9167)],
+        ["Cost per piece,Cost per box", ",47", same(3.9167)],
+        ["Cost per piece,Cost per box", "3.92,0", same(0)],
+        ["Purchase Rate,Cost per piece", "3.50,3.92", same(3.5)],
+        ["Cost per piece,Purchase Rate", "3.92,3.50", same(3.5)],
+        ["Cost,Piece Cost", "3.50,47", same(3.5)],
+        ["Cost,Piece Cost", "3.50,0", same(3.5)],
+        ["Cost,Piece Cost", "3.50,-1", same(3.5)],
+        ["Cost,Piece Cost", "0,3.92", same(0)],
+        ["Cost,Piece Cost", "n/a,3.92", same("skipped")],
+        ["Cost,Cost per box,Cost per piece", "3.9167,47,3", same(3.9167)],
+        // the piece column beside an empty one
+        ["Cost per box,Cost per piece", ",3.92", ["none", 3.92]],
+        ["Cost per box,Cost per piece", ",47", same("none")],
+        ["Cost per box,Cost per piece", ",0.00", same("none")],
+        ["Cost,Piece Cost", ",3.92", ["none", 3.92]],
+        ["Cost,Piece Cost", ",0", same("none")],
+        ["Cost,Cost per box,Cost per piece", ",,0", same("none")],
       ];
-      it.each(FILES)("%s = %s saves %s", async (headers, cells, saved) => {
+      it.each(FILES)("%s = %s: [master, here] saves %j", async (headers, cells, [, saved]) => {
         // the Rate moves too, so a cost that is not read still leaves a row to write
         const csv = `Name,Rate,Units Per Box,${headers}\nacme-cola,50,12,${cells}\n`;
-        stubProductCatalog(prisma, []);
-        const made = await preview(csv);
-        await apply(csv);
-        stubProductCatalog(prisma, stored());
-        const changed = await preview(csv);
-        await apply(csv);
-
-        expect([made.skippedRows, changed.skippedRows]).toEqual([[], []]);
-        expect(made.unknownColumns).toEqual([]);
-        expect([costOf(made.rows[0]), costOf(changed.rows[0])]).toEqual([saved, saved]);
-        const created = productsService.create.mock.calls[0][0];
-        const updated = productsService.update.mock.calls[0][1];
-        expect([created.standardCost, updated.standardCost]).toEqual([saved, saved]);
-        expect(updated.pricePerUnit).toBe(50);
-        for (const dto of [created, updated]) expect(dto).not.toHaveProperty("pieceCost");
+        const read = (action: string, dto?: { standardCost?: number }) =>
+          action === "skip" ? "skipped" : (dto?.standardCost ?? "none");
+        const seen: unknown[] = [];
+        for (const product of [[], stored({ standardCost: "4.0000" })]) {
+          stubProductCatalog(prisma, product as never);
+          const row = (await preview(csv)).rows[0];
+          seen.push(read(row.action, { standardCost: costOf(row) }));
+          const done = (await apply(csv)).rows[0];
+          const [created] = productsService.create.mock.calls;
+          const [updated] = productsService.update.mock.calls;
+          const dto = done.action === "create" ? created?.[0] : updated?.[1];
+          seen.push(read(done.action, dto));
+          if (done.action !== "skip") {
+            expect(dto).toMatchObject({ pricePerUnit: 50 });
+            expect(dto).not.toHaveProperty("pieceCost");
+          }
+        }
+        expect(seen).toEqual([saved, saved, saved, saved]);
       });
 
-      it("is never asked about, and an answer for the Cost column leaves it alone", async () => {
+      it.each(["Cost", "Cost (per piece)", "Cost per box,Cost per piece"])(
+        "%s: 47 is asked about and a box answer saves 3.9167; 3.92 is not",
+        async (headers) => {
+          const file = (cost: string) =>
+            `Name,Rate,Units Per Box,${headers}\nacme-cola,48,12,${headers.includes(",") ? "," : ""}${cost}\n`;
+          for (const product of [[], stored({ standardCost: "4.0000" })]) {
+            stubProductCatalog(prisma, product as never);
+            const asked = await preview(file("47"));
+            expect(asked.costQuestion).toEqual({
+              doubtful: 1,
+              boxed: 1,
+              example: { cost: 47, pack: 12, price: 48 },
+            });
+            for (const answer of ["box", "box-doubtful"] as const) {
+              const out = await preview(file("47"), answer);
+              expect(costOf(out.rows[0])).toBe(3.9167);
+              expect(out.warnings).toEqual([]);
+            }
+            expect(costOf((await preview(file("47"), "piece")).rows[0])).toBe(47);
+            expect(await preview(file("3.92"))).not.toHaveProperty("costQuestion");
+          }
+        },
+      );
+
+      it("a piece column's 47 with no answer isn't saved: the rest is, and the row says what to do", async () => {
+        const note =
+          "Row 1 (acme-cola): The cost of one piece, 47, was not saved: it looks like the cost of a box of 12, which sells for 48.00. Answer the question about the cost in the preview, or correct the cost in the file, and import again.";
+        const file = "Name,Rate,Units Per Box,Cost per piece\nacme-cola,48,12,47\nacme-b,30,,2\n";
         stubProductCatalog(prisma, []);
-        const csv = "Name,Rate,Units Per Box,Cost per piece\nacme-cola,48,12,47\n";
-        for (const answer of [undefined, "box", "box-doubtful"] as const) {
-          const out = await preview(csv, answer);
-          expect(out).not.toHaveProperty("costQuestion");
-          expect(costOf(out.rows[0])).toBe(47);
-          expect(out.warnings[1]).toContain(
-            "Cost 47 x Units Per Box 12 = 564.00 is above the Rate",
-          );
-        }
+        const out = await apply(file);
+        expect(out).toMatchObject({ created: 2, skipped: 0 });
+        expect(out.warnings).toEqual([note]);
+        const costs = productsService.create.mock.calls.map(([dto]) => dto.standardCost);
+        expect(costs).toEqual([undefined, 2]);
+
+        // nothing else on the row: the product stays as it is, and the result still says why
+        stubProductCatalog(prisma, stored({ standardCost: "4.0000" }));
+        const kept = await apply("Name,Cost per piece\nacme-cola,47\n");
+        expect(kept).toMatchObject({ unchanged: 1, skipped: 0 });
+        expect(kept.warnings).toEqual([note]);
+        expect(productsService.update).not.toHaveBeenCalled();
+
+        await apply("Name,Cost per piece\nacme-cola,47\n", "piece");
+        expect(productsService.update.mock.calls[0][1].standardCost).toBe(47);
       });
 
       it("says so when its figure is left out, and only then", async () => {

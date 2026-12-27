@@ -100,6 +100,11 @@ export const pieceCostNotUsedNote = (piece: number, used: number): ImportNote =>
   next: `If ${piece} is right, clear the other cost on this row and import again.`,
 });
 
+export const pieceCostLooksBoxedNote = (cost: number, n: number, price: number): ImportNote => ({
+  text: `The cost of one piece, ${cost}, was not saved: it looks like the cost of a box of ${n}, which sells for ${money(price)}.`,
+  next: "Answer the question about the cost in the preview, or correct the cost in the file, and import again.",
+});
+
 export const pieceCostNotReadNote: ImportNote = {
   text: "The cost of one piece was not read: it is not a plain amount.",
   next: "Put an amount such as 3.92 in the file and import again, or leave the cell empty.",
