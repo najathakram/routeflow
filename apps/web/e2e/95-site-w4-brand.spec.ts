@@ -54,6 +54,13 @@ for (const { w, h } of SCREENS) {
       // Phones read the plan table instead of the four cards, so there is nothing to measure here.
       expect(cards, "no plan card is shown on a phone").toHaveLength(0);
       await expect(page.locator(".pl-wrap")).toBeVisible();
+      // The Enterprise card's one button stays, inside the table's box under "Custom".
+      const mail = page.locator("#contact");
+      await expect(mail).toBeVisible();
+      const [b, t] = [(await mail.boundingBox())!, (await page.locator(".pl-wrap").boundingBox())!];
+      expect(b.y).toBeGreaterThan((await page.locator(".pl .plp--w").boundingBox())!.y);
+      expect(b.y + b.height).toBeLessThan(t.y + t.height);
+      expect(b.x + b.width).toBeLessThan(t.x + t.width);
       return;
     }
     expect(cards.length, "the four plan cards are shown").toBeGreaterThanOrEqual(4);

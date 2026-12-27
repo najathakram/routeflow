@@ -1874,7 +1874,8 @@ test.describe("T25 — the founder's note", () => {
       expect(c.text).toBe(HEADING);
       expect(c.lines).toBeLessThanOrEqual(3);
       expect(c.docW).toBeLessThanOrEqual(c.winW);
-      expect(c.paras).toBe(9);
+      // Eight since #5801 (12-21): the "Many software teams" paragraph was cut on purpose.
+      expect(c.paras).toBe(8);
       await context.close();
     });
   }

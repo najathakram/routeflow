@@ -33,6 +33,7 @@
 .uc-idx ul{margin:0;padding:0;list-style:none}
 .uc-idx li+li{border-top:1px solid var(--rf-line)}
 .pd main .uc-idx a{display:grid;grid-template-columns:36px minmax(0,1fr) 18px;align-items:center;gap:14px;min-height:52px;padding:8px 12px;border-radius:var(--rf-r-inner);color:var(--rf-text);font-size:18px;line-height:1.25;font-weight:500;text-decoration:none}
+.uc-idx small{display:block;margin-top:2px;font-size:15px;line-height:1.3;font-weight:400;color:var(--rf-text-2)}
 .uc-idx a:hover{background:var(--rf-soft)}
 .uc-idx .pd-ic{width:36px;height:36px;padding:8px}
 .uc-idx a>.ico:last-child{width:18px;height:18px;color:var(--rf-text-2)}

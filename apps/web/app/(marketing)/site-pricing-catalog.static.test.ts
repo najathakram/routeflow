@@ -188,6 +188,7 @@ function allowedFeeTexts(
   const texts = [
     `$${price} a month on ${charged}. No fee on ${waived}.`,
     `${waived} also get regulated items at no fee.`,
+    "Regulated items included", // on the card of a plan that waives the fee, pinned below
   ];
   // "the largest plans" is plural: true only while at least two plans waive the fee
   if (waivedNames.length >= 2) texts.push(`$${price} a month, and no fee on the largest plans.`);
@@ -354,6 +355,7 @@ const NON_FEE_SENTENCES: ReadonlyArray<NonFeeEntry> = [
   ["pricing.html", "Growth"],
   ["pricing.html", "Scale"],
   ["pricing.html", "Enterprise"],
+  ["pricing.html", "Email us about Enterprise"],
   ["pricing.html", "Every trial starts on Starter and lasts 14 days."],
   ["pricing.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["pricing.html", "Every trial starts on Starter and runs for 14 days."],
@@ -492,6 +494,10 @@ describe(`the public prices match the plan catalog on sale (v${ON_SALE_VERSION})
     );
     const carriers = Object.values(byPage).reduce((n, h) => n + splitCarriers(h).texts.length, 0);
     expect(carriers).toBeGreaterThanOrEqual(1);
+    // The short line may stand only on the card of the plan that includes the add-on.
+    const cards = html("pricing.html").split('<div class="pcard').slice(1);
+    const said = cards.filter((c) => c.includes("Regulated items included"));
+    expect(said.map((c) => /<h2>([^<]+)</.exec(c)?.[1])).toEqual(["Scale"]);
   });
 
   describe("the fee claim guard, on planted pages (SA-1287 A1)", () => {

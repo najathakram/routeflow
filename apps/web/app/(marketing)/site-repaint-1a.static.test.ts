@@ -1189,7 +1189,7 @@ const CENSUS_NOW: SourceCensus = {
   svgStyles: 0,
   dataUrls: 1,
   escapes: 0,
-  inlineSvg: 273, // was 223: /use-cases 38, /for-stores 11, home 8, /contact 4, less 11 taken off three other pages
+  inlineSvg: 274, // was 223: /use-cases 38, /for-stores 11, home 8, /contact 4, /pricing 1, less 11 taken off three other pages
   noscript: 0,
   inlineScripts: 13, // was 11: each of the two new pages carries the shared first-line script
 };
