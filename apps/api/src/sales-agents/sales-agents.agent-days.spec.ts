@@ -65,6 +65,9 @@ function fakeDb(zone: string) {
       };
     }
     if (name === "commissionStatement") return { ...row, carriedInto: [] };
+    if (name === "agentAssignment") {
+      return { ...row, agent: rows("salesAgent").find((a) => a.id === row.agentId) };
+    }
     return { ...row };
   };
 
@@ -1136,6 +1139,105 @@ describe("End names the row the page shows", () => {
     await expect(t.service.closeAssignment({ customerId: "c1" })).rejects.toThrow(
       NotFoundException,
     );
+  });
+});
+
+describe("W-3123: the customer page names who still gets today's sales", () => {
+  /** The page's words (the ended agent, else the open one) against who the engine pays for a sale today. */
+  const compare = async (t: ReturnType<typeof setup>, today = TODAY) => {
+    await t.sale("INV-1", today);
+    const paid = ["A", "B"].filter((id) => t.ledger(id).some((m) => m.payable > 0));
+    const page = await t.service.currentAssignment("c1");
+    const open = page.assignment && page.assignment.effectiveFrom <= day(today);
+    const said = page.todayAgent ?? (open ? page.assignment!.agent.name : null);
+    expect([said]).toEqual([paid.length ? { A: "Ann", B: "Ben" }[paid[0]] : null]);
+    return page.todayAgent;
+  };
+  const end = (t: ReturnType<typeof setup>, effectiveTo?: string) =>
+    t.service.closeAssignment({
+      customerId: "c1",
+      assignmentId: t.db.rows("agentAssignment").find((r) => !r.effectiveTo)!.id,
+      effectiveTo,
+    });
+
+  it.each([
+    ["America/Chicago", CHICAGO_EVENING, TODAY],
+    ["Australia/Sydney", SYDNEY_MORNING, "2026-12-26"],
+    ["UTC", "2026-12-25T15:00:00.000Z", TODAY],
+  ])("ended today (%s): the agent; the day after: nobody", async (zone, now, today) => {
+    const t = setup(zone, now);
+    await t.assign("A", day("2026-12-01"));
+    await end(t);
+    expect(await compare(t, today)).toBe("Ann");
+    jest.setSystemTime(new Date(new Date(now).getTime() + 86_400_000));
+    expect((await t.service.currentAssignment("c1")).todayAgent).toBeNull();
+  });
+
+  it("never assigned, or still assigned: nobody extra", async () => {
+    expect(await compare(setup())).toBeNull();
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    expect(await compare(t)).toBeNull();
+  });
+
+  it("taken over today, and the takeover undone: the one before", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: TODAY }, user);
+    expect((await t.service.currentAssignment("c1")).todayAgent).toBeNull();
+    await end(t, at(TODAY));
+    expect(await compare(t)).toBe("Ann");
+  });
+
+  it("started today and undone, nobody before: nobody", async () => {
+    const t = setup();
+    await t.assign("A", day(TODAY));
+    await end(t, at(TODAY));
+    expect(await compare(t)).toBeNull();
+  });
+
+  it("given today, replaced today, the replacement undone: the first one again", async () => {
+    const t = setup();
+    await t.assign("A", day(TODAY));
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: TODAY }, user);
+    await end(t, at(TODAY));
+    expect(await compare(t)).toBe("Ann");
+  });
+
+  it("ended today, then another agent from today: only the new one", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    await end(t);
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: TODAY }, user);
+    expect(await compare(t)).toBeNull();
+  });
+
+  it("ended today, then another agent from before that start: the ended one keeps today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-15"));
+    await end(t);
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: "2026-12-10" }, user);
+    expect(await compare(t)).toBe("Ann");
+  });
+
+  it("started today as a moment, not a day: the engine pays nobody, the page adds nobody", async () => {
+    const t = setup();
+    await t.assign("A", new Date("2026-12-25T20:00:00.000Z"));
+    await end(t);
+    expect(await compare(t)).toBeNull();
+  });
+
+  it("another agent from tomorrow: the page shows them and who has today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"));
+    await t.service.addAssignment("B", { customerId: "c1", effectiveFrom: "2026-12-26" }, user);
+    expect(await compare(t)).toBe("Ann");
+  });
+
+  it("a plan for tomorrow that was replaced tonight never counts for today", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-26"), day("2026-12-26"));
+    expect(await compare(t)).toBeNull();
   });
 });
 

@@ -455,6 +455,7 @@ describe("SalesAgentsService", () => {
           agent: { id: "a1", name: "Agent One", status: "ACTIVE", deletedAt: null },
         },
         customerRatePct: 12.5,
+        todayAgent: null,
       });
     });
 
@@ -467,7 +468,7 @@ describe("SalesAgentsService", () => {
 
       const result = await service.currentAssignment("c1");
 
-      expect(result).toEqual({ assignment: null, customerRatePct: 5 });
+      expect(result).toEqual({ assignment: null, customerRatePct: 5, todayAgent: null });
     });
 
     it("queries the customer rate as of now, so a future-dated row is never returned", async () => {
@@ -481,7 +482,7 @@ describe("SalesAgentsService", () => {
           where: { customerId: "c1", effectiveFrom: { lte: expect.any(Date) } },
         }),
       );
-      expect(result).toEqual({ assignment: null, customerRatePct: null });
+      expect(result).toEqual({ assignment: null, customerRatePct: null, todayAgent: null });
     });
   });
 });

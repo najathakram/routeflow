@@ -140,6 +140,7 @@ describe("billing export projection (B1187)", () => {
         "newMonthly",
       ],
       "plan.downgrade_scheduled": ["fromPlan", "toPlan", "effectiveAt"],
+      "price.changed": [],
       "addon.enabled": ["sku", "quantity", "prorated"],
       "addon.disabled": ["sku", "quantity", "prorated"],
       "seat.added": ["quantity"],

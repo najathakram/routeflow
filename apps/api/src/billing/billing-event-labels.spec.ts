@@ -9,8 +9,11 @@ describe("R-2: the refund.staff event type and its label", () => {
     expect(BILLING_EVENTS.STAFF_REFUND_RECORDED).toBe("refund.staff");
   });
 
-  it("BILLING_EVENT_LABELS names only refund.staff, as Staff refund (every other type reads label null)", () => {
-    expect(BILLING_EVENT_LABELS).toEqual({ "refund.staff": "Staff refund" });
+  it("BILLING_EVENT_LABELS names refund.staff and price.changed only (every other type reads label null)", () => {
+    expect(BILLING_EVENT_LABELS).toEqual({
+      "refund.staff": "Staff refund",
+      "price.changed": "Price changed",
+    });
   });
 
   it("every labelled type is a declared BILLING_EVENTS value", () => {

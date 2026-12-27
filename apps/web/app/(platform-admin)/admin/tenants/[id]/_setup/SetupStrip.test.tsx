@@ -71,6 +71,25 @@ describe("Setup summary strip (W-1954 A2a)", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
+  it("a price kept for another plan is named as not used", () => {
+    const f = buildFacts(
+      {
+        ...SNAPSHOT,
+        pricing: {
+          ...SNAPSHOT.pricing,
+          override: { monthly: null, annual: null },
+          setAside: { planKey: "SCALE", monthly: 100, annual: null },
+        },
+      },
+      { planKey: "GROWTH", trialEndsAt: null },
+      NOW,
+    );
+    render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={f} />);
+    expect(screen.getByRole("group", { name: "Special price" })).toHaveTextContent(
+      "$100.00 a month for Scale, not used on Growth",
+    );
+  });
+
   it("no exceptions and no special price read as plain words", () => {
     const f = buildFacts(
       {

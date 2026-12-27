@@ -371,8 +371,8 @@ describe("BillingCronService", () => {
     expect(emitted(events)).toContain(BILLING_EVENTS.GRACE_EXPIRED);
   });
 
-  // #2223 / SA-444c: a scheduled downgrade moves the PLAN, never a negotiated fee — the snapshot stays
-  // the override, Δ0, priceOverrideMonthly untouched. A catalog row keeps today's catalog delta.
+  // #2223 / SA-444c: a downgrade the back office scheduled (W-3058: the fee names no other plan) moves the PLAN,
+  // never a negotiated fee — the snapshot stays the override, Δ0, priceOverrideMonthly untouched. A catalog row keeps today's catalog delta.
   it("SA-444c: a due downgrade of an override row keeps the fee — snapshot = fee, Δ0, plan moves", async () => {
     const { svc, tx, events } = make({
       downgrades: [
@@ -2215,7 +2215,10 @@ describe("SA-744r2: rollCycles == windowsFor (start AND end)", () => {
       return seed / 4294967296;
     };
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findMany: async () => [], findFirst: async () => null } },
+      {
+        auditLog: { findMany: async () => [] },
+        rfInvoice: { findMany: async () => [], findFirst: async () => null },
+      },
       {},
       {},
     ) as RfInvoiceIssuerService;

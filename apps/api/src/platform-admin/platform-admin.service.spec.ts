@@ -86,6 +86,7 @@ describe("PlatformAdminService — audit provenance", () => {
   };
   let platformPricingService: {
     resolveTenantPricing: jest.Mock;
+    scheduledPrice: jest.Mock;
     resolveCatalogPricing?: jest.Mock;
   };
   let mrrService: {
@@ -125,7 +126,8 @@ describe("PlatformAdminService — audit provenance", () => {
 
   beforeEach(async () => {
     prisma = createMockPrisma();
-    // createMockPrisma omits these two models; the service touches both.
+    // createMockPrisma omits these models; the service touches them.
+    (prisma as any).billingEvent = { findMany: jest.fn().mockResolvedValue([]) }; // W-3058: no move of its own
     (prisma as any).tenantSubscription = {
       upsert: jest.fn().mockResolvedValue({}),
       findUnique: jest.fn().mockResolvedValue(null),
@@ -185,7 +187,10 @@ describe("PlatformAdminService — audit provenance", () => {
       transactionOptions: jest.fn().mockReturnValue(undefined),
       invalidateCaches: jest.fn(),
     };
-    platformPricingService = { resolveTenantPricing: jest.fn() };
+    platformPricingService = {
+      resolveTenantPricing: jest.fn(),
+      scheduledPrice: jest.fn().mockResolvedValue(null), // W-3058: what a waiting move costs, read by the price notices
+    };
     platformPricingService.resolveTenantPricing.mockResolvedValue({
       planKey: "ENTERPRISE",
       planName: "Enterprise",
@@ -1971,6 +1976,7 @@ describe("PlatformAdminService — audit provenance", () => {
         tenantId: TENANT_ID,
         planKey: "STARTER",
         priceOverrideMonthly: 80,
+        priceOverridePlanKey: null,
         basePriceSnapshot: 80,
       });
       expect(prisma.tenant.update.mock.calls[0][0].where).toEqual({
@@ -2142,6 +2148,7 @@ describe("PlatformAdminService — audit provenance", () => {
       data: {
         currentPlan: "PROFESSIONAL",
         planKey: "SCALE",
+        priceOverridePlanKey: null,
         basePriceSnapshot: 499,
         // A committing plan write disarms any scheduled downgrade (round 3, findings 2/9):
         // the 02:00 sweep filters on downgradeEffectiveAt alone, so one left armed would undo
@@ -2520,6 +2527,7 @@ describe("PlatformAdminService — audit provenance", () => {
         where: { tenantId: TENANT_ID },
         data: {
           downgradeToPlanKey: "STARTER",
+          priceOverridePlanKey: null,
           downgradeEffectiveAt: periodEnd,
           retainedUserIds: [],
         },
@@ -3921,7 +3929,10 @@ describe("PlatformAdminService — audit provenance", () => {
         downgradeToPlanKey: "STARTER",
       });
       const restore = jest.fn().mockResolvedValue(undefined);
-      (service as any).scheduledPrice = { restoreIfPushedLocked: restore };
+      (service as any).scheduledPrice = {
+        restoreIfPushedLocked: restore,
+        applyDueLocked: jest.fn(),
+      };
 
       await service.updateTenantPriceOverride(TENANT_ID, { monthly: 80 } as any, ADMIN_ID);
 
@@ -4005,6 +4016,7 @@ describe("PlatformAdminService — audit provenance", () => {
       });
       (service as any).scheduledPrice = {
         restoreIfPushedLocked: jest.fn().mockRejectedValue(new Error("stripe down")),
+        applyDueLocked: jest.fn(),
       };
 
       await expect(
@@ -4016,7 +4028,10 @@ describe("PlatformAdminService — audit provenance", () => {
 
     it("review: no schedule (or no Stripe subscription) -> no restore", async () => {
       const restore = jest.fn();
-      (service as any).scheduledPrice = { restoreIfPushedLocked: restore };
+      (service as any).scheduledPrice = {
+        restoreIfPushedLocked: restore,
+        applyDueLocked: jest.fn(),
+      };
       await service.updateTenantPriceOverride(TENANT_ID, { monthly: 80 } as any, ADMIN_ID);
       expect(restore).not.toHaveBeenCalled();
     });
@@ -4029,7 +4044,7 @@ describe("PlatformAdminService — audit provenance", () => {
       );
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledWith(TENANT_ID, {
         effective: "now_prorated",
-        proposed: { monthly: 80, annual: null },
+        proposed: { monthly: 80, annual: null, planKey: null },
         version: VERSION,
       });
     });
@@ -4057,7 +4072,7 @@ describe("PlatformAdminService — audit provenance", () => {
       await service.updateTenantPriceOverride(TENANT_ID, { annual: null } as any, ADMIN_ID);
       expect(billingServiceMock.pushResolvedPriceToStripe).toHaveBeenCalledWith(
         TENANT_ID,
-        expect.objectContaining({ proposed: { monthly: 100, annual: null } }),
+        expect.objectContaining({ proposed: { monthly: 100, annual: null, planKey: null } }),
       );
     });
 
@@ -4273,6 +4288,7 @@ describe("PlatformAdminService — audit provenance", () => {
         kind: "price_override",
         monthly: 80,
         annual: null,
+        forPlan: null,
         effective: "now_prorated",
         oldPrice: { monthly: 100, annual: 1000, source: "override" },
         newPrice: { monthly: 80, annual: 800, source: "override" },
@@ -4311,9 +4327,21 @@ describe("PlatformAdminService — audit provenance", () => {
       };
       const nextCycle = { synced: true, oldAmount: 99, newAmount: 129, proration: "none" as const };
       let notifyFeeChanged: jest.Mock;
+      let savedAt: Date;
       beforeEach(() => {
         notifyFeeChanged = jest.fn().mockResolvedValue({ status: "sent", recipients: 2 });
-        (service as any).billingNotifications = { notifyFeeChanged };
+        const claimFeeChange = jest.fn().mockResolvedValue(true);
+        (service as any).billingNotifications = { notifyFeeChanged, claimFeeChange };
+        // W-3090: what a save wrote on its event is what its mail is decided from
+        savedAt = new Date("2026-12-01T06:00:00.000Z");
+        (prisma as any).billingNotificationLog = { findFirst: jest.fn().mockResolvedValue(null) };
+        (prisma as any).billingEvent.findMany = jest.fn(async () =>
+          billingEventService.emit.mock.calls.map(([, type, payload]) => ({
+            type,
+            payload,
+            createdAt: savedAt,
+          })),
+        );
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue(cardPayer);
         billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
       });
@@ -4326,12 +4354,14 @@ describe("PlatformAdminService — audit provenance", () => {
         );
         expect(notifyFeeChanged).toHaveBeenCalledTimes(1);
         expect(notifyFeeChanged).toHaveBeenCalledWith(TENANT_ID, {
-          version: VERSION,
-          oldAmount: 99,
-          newAmount: 129,
+          version: savedAt,
+          now: null,
+          due: 129,
           interval: "month",
-          prorated: false,
+          partMonth: false,
+          charged: true,
           onDay: PERIOD_END,
+          claimed: true,
         });
         expect((res as any).notice).toBe("sent");
         // the email goes after the audit row
@@ -4350,9 +4380,10 @@ describe("PlatformAdminService — audit provenance", () => {
           { monthly: 129, effective: "now_prorated" } as any,
           ADMIN_ID,
         );
-        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ prorated: true });
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ partMonth: true, now: 129 });
 
         notifyFeeChanged.mockClear();
+        billingEventService.emit.mockClear();
         billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
         await service.updateTenantPriceOverride(
           TENANT_ID,
@@ -4360,7 +4391,8 @@ describe("PlatformAdminService — audit provenance", () => {
           ADMIN_ID,
         );
         expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({
-          prorated: false,
+          partMonth: false,
+          now: null,
           onDay: PERIOD_END,
         });
       });
@@ -4426,11 +4458,11 @@ describe("PlatformAdminService — audit provenance", () => {
         expect((res as any).notice).toBe("none");
       });
 
-      it("A4.5 the email's figures equal the audit row's sync.oldAmount / sync.newAmount", async () => {
+      it("A4.5 the email's figure equals the audit row's sync.newAmount", async () => {
         await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
         const sync = auditLog.mock.calls[0][0].meta.sync;
         const sent = notifyFeeChanged.mock.calls[0][1];
-        expect([sent.oldAmount, sent.newAmount]).toEqual([sync.oldAmount, sync.newAmount]);
+        expect(sent.due).toBe(sync.newAmount);
       });
 
       it.each([
@@ -4451,7 +4483,7 @@ describe("PlatformAdminService — audit provenance", () => {
       );
 
       it.each([
-        ["unchanged", { ...nextCycle, unchanged: true }],
+        ["unchanged", { ...nextCycle, oldAmount: 129, unchanged: true }],
         ["the same amount", { ...nextCycle, newAmount: 99 }],
         [
           "not synced (no active Stripe subscription)",
@@ -6904,7 +6936,7 @@ describe("PlatformAdminService — audit provenance", () => {
 
       await service.activateManualSubscription(TENANT_ID, activateDto, ADMIN_ID);
 
-      const where = (prisma as any).rfInvoice.findMany.mock.calls[0][0].where;
+      const where = (prisma as any).rfInvoice.findMany.mock.calls.at(-1)[0].where;
       expect(where).toMatchObject({ tenantId: TENANT_ID, status: "OPEN" });
       // the overlap read: the recorded period [now, now+30d) is the window
       expect(where.periodStart.lt.getTime() - where.periodEnd.gt.getTime()).toBe(30 * 86_400_000);
@@ -6950,7 +6982,7 @@ describe("PlatformAdminService — audit provenance", () => {
         expect(branch.periodEnd).toEqual(new Date(P.getTime() + 30 * DAY));
       }
       // the void sees the SAME window, so the invoice is covered and voided
-      const where = (prisma as any).rfInvoice.findMany.mock.calls[0][0].where;
+      const where = (prisma as any).rfInvoice.findMany.mock.calls.at(-1)[0].where;
       expect(where.periodStart.lt).toEqual(new Date(P.getTime() + 30 * DAY));
       expect(where.periodEnd.gt).toEqual(P);
       expect((prisma as any).rfInvoice.updateMany.mock.calls[0][0].data.status).toBe("VOID");
@@ -7073,7 +7105,7 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(out.periodEnd).toEqual(new Date(start.getTime() + 30 * DAY));
       expect((prisma as any).tenantSubscription.upsert).not.toHaveBeenCalled();
       expect(prisma.tenant.update).not.toHaveBeenCalled();
-      expect((prisma as any).rfInvoice.findMany).not.toHaveBeenCalled();
+      expect((prisma as any).rfInvoice.findMany).toHaveBeenCalledTimes(1); // what is paid, no overlap read
       expect((prisma as any).auditLog.create).not.toHaveBeenCalled();
       expect(auditLog).not.toHaveBeenCalled(); // no second TENANT_SUBSCRIPTION_ACTIVATED trail row
     });
@@ -7119,7 +7151,7 @@ describe("PlatformAdminService — audit provenance", () => {
       // refused before any write of the transaction
       expect(prisma.tenant.update).not.toHaveBeenCalled();
       expect((prisma as any).tenantSubscription.upsert).not.toHaveBeenCalled();
-      expect((prisma as any).rfInvoice.findMany).not.toHaveBeenCalled();
+      expect((prisma as any).rfInvoice.findMany).toHaveBeenCalledTimes(1); // what is paid, no overlap read
       expect((prisma as any).rfInvoice.updateMany).not.toHaveBeenCalled();
       expect((prisma as any).auditLog.create).not.toHaveBeenCalled();
     });
@@ -8155,7 +8187,7 @@ describe("PlatformAdminService — audit provenance", () => {
         class: "PRODUCTION",
         deletedAt: null,
       } as any);
-      (prisma as any).tenantSubscription.findUnique.mockResolvedValueOnce({
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
         pastDueInvoiceId: "in_1",
       });
     };
@@ -8187,7 +8219,7 @@ describe("PlatformAdminService — audit provenance", () => {
         class: "PRODUCTION",
         deletedAt: null,
       } as any);
-      (prisma as any).tenantSubscription.findUnique.mockResolvedValueOnce({
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
         pastDueInvoiceId: "in_1",
       });
       const err = await service
@@ -8196,7 +8228,7 @@ describe("PlatformAdminService — audit provenance", () => {
       expect((err as ConflictException).getResponse()).toMatchObject({ code: "PAYMENT_OVERDUE" });
 
       process.env.BILLING_PAUSE_MODE = "dark";
-      (prisma as any).tenantSubscription.findUnique.mockResolvedValueOnce({
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
         pastDueInvoiceId: "in_1",
       });
       const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
@@ -8318,7 +8350,9 @@ describe("PlatformAdminService — audit provenance", () => {
     const at = new Date("2027-01-23T12:00:00.000Z");
     const read = async (sub: Record<string, unknown> | null, move?: jest.Mock) => {
       (platformPricingService as any).resolveScheduledMove = move ?? jest.fn();
-      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(sub);
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(
+        sub && { tenant: { plan: "GROWTH" }, ...sub },
+      );
       return ((await service.getTenantPricing(TENANT_ID)) as any).scheduled;
     };
     const armed = { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: at };

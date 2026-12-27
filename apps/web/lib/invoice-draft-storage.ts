@@ -71,6 +71,8 @@ export interface InvoiceDraftLine {
   overrideReason?: string;
   unit?: string;
   unitLabel?: string;
+  /** Set by a restore from the live ladder (W-3138); never stored in the draft. */
+  unitFactor?: number;
   listPrice?: number;
   priceType?: DraftPackBase["priceType"];
   pricing?: { tierPrice: number; listPrice: number; isSpecialTier: boolean };

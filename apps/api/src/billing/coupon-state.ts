@@ -24,7 +24,7 @@ import type { BillingEventService } from "./billing-event.service";
 import {
   NO_COUPON,
   couponFullFromPreview,
-  firstCouponOfSubscription,
+  lastingCouponOfSubscription,
   type CouponState,
 } from "./coupon-unbilled";
 import { isPayingRow } from "./mrr.service";
@@ -247,7 +247,7 @@ export async function readCouponStateFromStripe(
   if (preview === null) return { kind: "skipped", why: "no_upcoming_invoice" };
   return {
     kind: "state",
-    state: { full: couponFullFromPreview(preview), ...firstCouponOfSubscription(sub) },
+    state: { full: couponFullFromPreview(preview), ...lastingCouponOfSubscription(sub) },
     previewTotalZero: preview?.total === 0,
   };
 }

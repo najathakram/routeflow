@@ -1,6 +1,7 @@
 // Team board, part 2: named members with roles in the specs ops/config.json. A member works from
 // their own computer and Claude account; `rf whoami --member <id>` makes their id the name every
 // event is written under, claims show their display name, and `rf next --role` filters the work.
+import "./local-tree.mjs";
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";

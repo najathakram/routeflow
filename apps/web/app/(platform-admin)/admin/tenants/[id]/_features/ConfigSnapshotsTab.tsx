@@ -26,6 +26,7 @@ const SKIP_REASON_LABELS: Record<ConfigSnapshotSkipReason, string> = {
   // BO-13 compile-only labels (P-WEB owns the final wording): the row is held, the snapshot stays restorable.
   CARRIER_IN_TRANSIT: "Orders are with the carrier",
   FULFILMENT_MODE_NEEDS_FLEET: "Own delivery needs a fleet module",
+  INVOICE_SWITCH_OPEN_WORK: "Open orders or repeating invoices. Turn it on in the Setup tab.",
   // Row 640: a restored grant that nothing pays for, or whose prerequisite is missing.
   ADDON_NOT_PAID:
     "Add-on isn't paid for or included in the plan. Restore again once the add-on is billed.",
@@ -39,6 +40,7 @@ const HELD_FEATURE_LABELS: Record<string, string> = { fulfilment_model: "Deliver
 const HELD_REASON_TEXT: Record<ConfigSnapshotHeld["reason"], string> = {
   CARRIER_IN_TRANSIT: "orders are with the carrier",
   FULFILMENT_MODE_NEEDS_FLEET: "own delivery needs a fleet module",
+  INVOICE_SWITCH_OPEN_WORK: "there are open orders or repeating invoices",
   ADDON_NOT_PAID:
     "the add-on isn't paid for or included in the plan; restore again once it is billed",
   REQUIRES_UNMET: "a required feature is missing",

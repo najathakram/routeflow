@@ -1,5 +1,11 @@
 import { PriceType } from "@prisma/client";
-import { applyBestPromotion, packFromOwnSplit, type CustomerLayerPrice } from "@routeflow/pricing";
+import {
+  applyBestPromotion,
+  computeLineSubtotal,
+  packFromOwnSplit,
+  promotionMatchesProduct,
+  type CustomerLayerPrice,
+} from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
@@ -12,8 +18,11 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * line the buyer left alone was lost. `keptOverrideFor` is the one answer to "does this entry keep its stored
  * price": only an UNCHANGED line (same product, same unit, paired to its stored line by the one pairing helper)
  * that carries an OVERRIDE keeps unitPrice / priceType / originalPrice / overrideReason / overriddenBy. A PLAIN
- * tier line (STANDARD, SPECIAL without a reason, PROMO) re-prices at the current tier (SA-507b, exactly as the
- * unit buyer diff does in `buildUnitLine`), and a new line or a changed product / unit prices fresh.
+ * tier line (STANDARD, SPECIAL without a reason, PROMO) whose quantity changed re-prices at the current tier
+ * (SA-507b, as the unit buyer diff does in `buildUnitLine`), and a new line or a changed product / unit prices fresh.
+ * W-3131: on a customer's save, the UNTOUCHED line of a product with ONE line (same quantity) never gets dearer
+ * because prices, tiers, layers or deals changed: it stays as stored unless today's rules make it cheaper. A product
+ * on two or more lines, stored or sent, is priced by today's rules as before.
  * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type;
  * a new quantity of one without an agreed price is worked out from that price and today's promotions, in its own pack.
  * The subtotal is NOT decided here: the caller feeds the kept price through `computeLineSubtotal`, so a boxed
@@ -217,7 +226,15 @@ export function planPromos(
     const group = plan(pair, pack).get(added.productId!);
     if (group) groups.set(added.packLineId!, group);
   }
-  return groups;
+  // W-3131: its rule covers only a product on one line, in the order as stored (`held` may know a line by two ids)
+  // and in this save.
+  const stored = [...new Set(held.values())].filter((l) => l.status !== "CANCELLED");
+  const twice = (ids: unknown[]) => ids.filter((id, i) => ids.indexOf(id) !== i);
+  const twoLines = new Set<unknown>([
+    ...twice(stored.map((l) => l.productId)),
+    ...twice(items.filter((i) => i.qty).map((i) => i.productId)),
+  ]);
+  return Object.assign(groups, { twoLines });
 }
 
 /**
@@ -251,13 +268,7 @@ export function assertSafeOverrideReasons(
   }
 }
 
-/**
- * The price (and, for a kept override, the stamp) of one line of a replace-all payload. A BUYER's line takes its
- * tier price plus the best promotion, unless it is an unchanged stored override (`keptOverrideFor`). A DRIVER's
- * (B1036) takes the same tier chain, but a line already on the order keeps its stored price (`keptOverrideFor`'s `keptFreeUnits`).
- * Anyone else keeps the list price. A split-promo group (`planPromos`) shares one product's promotion across its lines.
- */
-export function priceReplacedLine(a: {
+type ReplacedLineArgs = {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
   item: { productId: string; sourceLineId?: string; packLineId?: string };
   held: ReadonlyMap<string, HeldPriceLine>;
@@ -269,7 +280,8 @@ export function priceReplacedLine(a: {
   user?: { role?: string } | null;
   /** The live BUY_N_GET_M promotions the diff qty edit rescales with (orders.service.ts `bogoPromos`). */
   bogoPromos?: PromotionRule[];
-  groups: ReadonlyMap<string, SplitPromoGroup>;
+  /** `twoLines` comes with `planPromos`, so only a customer's list has it (W-3131). */
+  groups: ReadonlyMap<string, SplitPromoGroup> & { twoLines?: ReadonlySet<unknown> };
   tier: number;
   /** S19, flag.units_prices_v2 only: the pack's customer-layer price (above sticky history and the tier price). */
   layer?: CustomerLayerPrice | null;
@@ -278,10 +290,88 @@ export function priceReplacedLine(a: {
   qtyUnits: number;
   stickyPrice: number | null;
   denomination: { boxes: number | null; pieces: number | null; unitsPerBox: number };
-}): {
-  priced: KeptOverride["price"];
-  stamp?: KeptOverride["stamp"];
-} {
+};
+type ReplacedLine = { priced: KeptOverride["price"]; stamp?: KeptOverride["stamp"] };
+
+/** The free units a stored line keeps at its new quantity: today's rule if one runs, else what it earned. */
+function earnedFreeUnits(a: ReplacedLineArgs, kept: HeldPriceLine): number {
+  const storedFreeUnits = Number(kept.promoFreeUnits ?? 0);
+  const oldUnits = kept.boxes != null ? Number(kept.boxes) : Number(kept.qty);
+  // A full-list re-send re-lists lines nobody touched: an unchanged quantity keeps its stored free units,
+  // as the diff path leaves an untouched line alone (a live rule must not re-bill it).
+  if (a.qtyUnits === oldUnits) return Math.max(0, storedFreeUnits);
+  return rescaleBogoFreeUnits({
+    promos: (a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? [],
+    productId: a.product.id,
+    category: a.product.category,
+    unitPrice: Number(kept.unitPrice),
+    storedFreeUnits,
+    oldUnits,
+    newUnits: a.qtyUnits,
+  });
+}
+
+const amountOf = (a: ReplacedLineArgs, qty: number, p: ReplacedLine["priced"]) =>
+  computeLineSubtotal({
+    unitPrice: p.unitPrice,
+    qty,
+    ...a.denomination,
+    freeUnits: p.freeUnits,
+  });
+
+/**
+ * W-3131 (owner): a customer keeps the free units they earned from a deal that ended, at any new quantity, as in
+ * the staff save. Never on top of a price deal of today: whichever of the two costs less.
+ */
+function withEarnedFree(
+  a: ReplacedLineArgs,
+  own: HeldPriceLine,
+  qty: number,
+  now: ReplacedLine,
+): ReplacedLine {
+  const ctx = { productId: a.product.id, category: a.product.category, qtyPieces: 0, qtyUnits: 0 };
+  const running = a.buyerPromos.some(
+    (p) => p.type === "BUY_N_GET_M" && promotionMatchesProduct(p, ctx),
+  );
+  if (running) return now;
+  const freeUnits = earnedFreeUnits(a, own);
+  const { priceType, originalPrice, unitPrice } = now.priced;
+  const priced =
+    priceType === PriceType.PROMO && originalPrice != null
+      ? { unitPrice: originalPrice, originalPrice: null, priceType: PriceType.STANDARD, freeUnits }
+      : { unitPrice, originalPrice, priceType, freeUnits };
+  return amountOf(a, qty, priced) < amountOf(a, qty, now.priced) ? { ...now, priced } : now;
+}
+
+/**
+ * The price (and, for a kept override, the stamp) of one line of a replace-all payload. A BUYER's line takes its
+ * tier price plus the best promotion, unless it is an unchanged stored override (`keptOverrideFor`). A DRIVER's
+ * (B1036) takes the same tier chain, but a line already on the order keeps its stored price (`keptOverrideFor`'s `keptFreeUnits`).
+ * Anyone else keeps the list price. A split-promo group (`planPromos`) shares one product's promotion across its lines.
+ */
+export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
+  const now = priceAfresh(a);
+  const own = ownLineOf(a.item, a.held);
+  const { twoLines } = a.groups;
+  if (!own || !twoLines || twoLines.has(a.item.productId)) return now;
+  const qty = a.denomination.boxes != null ? a.qtyPieces : a.qtyUnits; // the quantity the line is written with
+  if (qty !== Number(own.qty)) return withEarnedFree(a, own, qty, now);
+  // a legacy split that cannot say its pack cannot be written back as it was: as before
+  if (own.boxes != null && soldPackOf(own) == null) return now;
+  const asStored: ReplacedLine = {
+    priced: {
+      unitPrice: Number(own.unitPrice),
+      originalPrice: own.originalPrice == null ? null : Number(own.originalPrice),
+      priceType: own.priceType as PriceType,
+      freeUnits: Math.max(0, Number(own.promoFreeUnits ?? 0)),
+    },
+    stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
+  };
+  return amountOf(a, qty, now.priced) < amountOf(a, qty, asStored.priced) ? now : asStored;
+}
+
+/** The line as a fresh sale of this edit would be written. */
+function priceAfresh(a: ReplacedLineArgs): ReplacedLine {
   const driverEdit = !a.isBuyerEdit && isDriverCaller(a.user);
   const livePack = a.product.unitsPerBox;
   const own = ownLineOf(a.item, a.held);
@@ -324,22 +414,7 @@ export function priceReplacedLine(a: {
       },
     };
   }
-  const keptFreeUnits = (kept: HeldPriceLine) => {
-    const storedFreeUnits = Number(kept.promoFreeUnits ?? 0);
-    const oldUnits = kept.boxes != null ? Number(kept.boxes) : Number(kept.qty);
-    // A full-list re-send re-lists lines nobody touched: an unchanged quantity keeps its stored free units,
-    // as the diff path leaves an untouched line alone (a live rule must not re-bill it).
-    if (a.qtyUnits === oldUnits) return Math.max(0, storedFreeUnits);
-    return rescaleBogoFreeUnits({
-      promos: (a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? [],
-      productId: a.product.id,
-      category: a.product.category,
-      unitPrice: Number(kept.unitPrice),
-      storedFreeUnits,
-      oldUnits,
-      newUnits: a.qtyUnits,
-    });
-  };
+  const keptFreeUnits = (kept: HeldPriceLine) => earnedFreeUnits(a, kept);
   const kept =
     a.isBuyerEdit || driverEdit
       ? keptOverrideFor(

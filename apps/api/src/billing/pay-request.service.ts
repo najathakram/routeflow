@@ -225,7 +225,8 @@ export class PayRequestService {
     try {
       const { source } = await this.pricing.resolveTenantPricing(tenantId);
       const offer = await this.billing.checkoutPayNowLines(tenantId, at);
-      return offer.total > 0 ? { ...offer, source } : null;
+      // W-3058: a special price may stay behind on today's plan, so the next plan's price says itself what it is
+      return offer.total > 0 ? { ...offer, source: offer.move?.source ?? source } : null;
     } catch (err) {
       if (err instanceof HttpException) return null;
       throw err;

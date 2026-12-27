@@ -257,7 +257,10 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
 
     // the issuer reads the subscription period the activation wrote: its next invoice starts where it ends
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) } },
+      {
+        auditLog: { findMany: async () => [] },
+        rfInvoice: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
+      },
       {},
       {},
     ) as RfInvoiceIssuerService;
@@ -296,7 +299,11 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
       row({ id: "legacy", periodStart: null, periodEnd: null, periodKey: null }),
       monthly({ id: "other", tenantId: "tenant-2" }),
     ];
-    const w = await resolveActivationWindow(fakeTx(rows), { tenantId: TENANT, now: NOW, days: 14 });
+    const w = await resolveActivationWindow(fakeTx(rows), {
+      tenantId: TENANT,
+      now: NOW,
+      days: 14,
+    });
     expect(w.windowStart).toEqual(NOW);
     expect(w.windowEnd).toEqual(plus(NOW, 14));
   });
@@ -393,7 +400,7 @@ describe("an activation void keeps the period consumed (the issuer's catch-up mu
     );
     const build = jest.fn();
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findFirst, findMany } },
+      { auditLog: { findMany: async () => [] }, rfInvoice: { findFirst, findMany } },
       { build },
       {},
     ) as RfInvoiceIssuerService;
@@ -496,7 +503,11 @@ describe("assertActivationWindowNotEnded (owner ruling: an ended window is refus
         periodEnd: new Date(NOW.getTime() - 10 * DAY_MS),
       }),
     ];
-    const w = await resolveActivationWindow(fakeTx(rows), { tenantId: TENANT, now: NOW, days: 30 });
+    const w = await resolveActivationWindow(fakeTx(rows), {
+      tenantId: TENANT,
+      now: NOW,
+      days: 30,
+    });
     expect(w.windowEnd.getTime()).toBe(NOW.getTime() - 10 * DAY_MS); // the window is resolved unclamped ...
     expect(w.blocking).toMatchObject({ number: "RF-2026-0001" }); // ... the oldest OPEN invoice is the blocker
     expect(() => assertActivationWindowNotEnded(w, NOW)).toThrow(ConflictException); // ... then refused

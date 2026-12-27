@@ -75,6 +75,13 @@
       "machine": "win32"
     },
     {
+      "id": "ops-repack",
+      "command": ["node", "tools/ops-monitor/bin/ops-repack.mjs"],
+      "everyMinutes": 1440,
+      "timeoutSec": 240,
+      "machine": "any"
+    },
+    {
       "id": "ops-health",
       "command": [
         "node",

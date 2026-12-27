@@ -222,7 +222,7 @@ describe("SubscriptionService.getSubscription", () => {
     ).getSubscription("t1");
     expect(s.monthlyPrice).toBe(99); // the catalog TEAM price is 149
     expect(s.monthlyPrice).not.toBe(149);
-    expect(s.ownPrice).toEqual({ monthly: 99 }); // W-3038
+    expect(s.ownPrice).toEqual({ planKey: "GROWTH", monthly: 99, annual: 990 }); // W-3038, W-3058
   });
 
   it("a custom monthly fee with no annual fee shows the whole-cents annual Stripe bills (row 280)", async () => {

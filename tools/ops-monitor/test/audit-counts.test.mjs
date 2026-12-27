@@ -1,5 +1,6 @@
 // rf audit counts: bug fix states print by name, the answered count skips closed rows, and
 // "est 11-15" ETAs parse.
+import "./local-tree.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { auditFromSnapshot, auditFromState } from "../bin/rf.mjs";

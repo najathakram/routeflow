@@ -25,6 +25,8 @@ interface Row {
   planKey: string | null;
   tenantPlan: string;
   priceOverrideMonthly: number | null;
+  /** W-3058: the only plan the price counts on. */
+  priceOverridePlanKey: string | null;
   downgradeToPlanKey: string | null;
   deleted: boolean;
 }
@@ -33,6 +35,7 @@ const row = (over: Partial<Row> & { tenantId: string }): Row => ({
   planKey: "GROWTH",
   tenantPlan: "GROWTH",
   priceOverrideMonthly: null,
+  priceOverridePlanKey: null,
   downgradeToPlanKey: null,
   deleted: false,
   ...over,
@@ -54,17 +57,16 @@ const FIXTURE: Row[] = [
 ];
 const PUSHED = new Set(["d"]);
 
-function make(currentMonthly = 100, currentAnnual: number | null = 1000) {
+function make(currentMonthly = 100, currentAnnual: number | null = 1000, fixture = FIXTURE) {
   const findMany = jest.fn(async ({ where }: any) =>
-    FIXTURE.filter((r) => !(where.tenant?.deletedAt === null && r.deleted))
-      .filter((r) =>
-        where.priceOverrideMonthly === null
-          ? r.priceOverrideMonthly === null
-          : r.priceOverrideMonthly !== null,
-      )
+    fixture
+      .filter((r) => !(where.tenant?.deletedAt === null && r.deleted))
       .map((r) => ({
         tenantId: r.tenantId,
         planKey: r.planKey,
+        priceOverrideMonthly: r.priceOverrideMonthly,
+        priceOverrideAnnual: null,
+        priceOverridePlanKey: r.priceOverridePlanKey,
         downgradeToPlanKey: r.downgradeToPlanKey,
         tenant: { plan: r.tenantPlan },
       })),
@@ -155,14 +157,20 @@ describe("R24 plan price impact (the count behind the price-change confirm)", ()
     const { service, prisma } = make(100);
     await service.getPlanPriceImpact("GROWTH", "149");
     const wheres = prisma.tenantSubscription.findMany.mock.calls.map((c: any) => c[0].where);
-    // the affected selection: no own price, not deleted
-    expect(
-      wheres.some((w: any) => w.priceOverrideMonthly === null && w.tenant.deletedAt === null),
-    ).toBe(true);
-    // the own-price selection: not deleted either
-    expect(
-      wheres.some((w: any) => w.priceOverrideMonthly?.not === null && w.tenant.deletedAt === null),
-    ).toBe(true);
+    expect(wheres).toHaveLength(2);
+    for (const w of wheres) expect(w.tenant.deletedAt).toBeNull();
+  });
+
+  it("W-3058: a price kept for another plan is not a price on this one: the edit reaches that business", async () => {
+    const { service } = make(100, 1000, [
+      ...FIXTURE,
+      row({ tenantId: "i", priceOverrideMonthly: 80, priceOverridePlanKey: "STARTER" }),
+      row({ tenantId: "j", priceOverrideMonthly: 80, priceOverridePlanKey: "TEAM" }),
+    ]);
+    expect(await service.getPlanPriceImpact("GROWTH", "149")).toMatchObject({
+      affected: 4, // a, b, e and i
+      ownPrice: 2, // f and j (TEAM is GROWTH's old name)
+    });
   });
 
   it("writes nothing: no plan row, no Stripe sync, no audit row", async () => {

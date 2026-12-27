@@ -105,3 +105,26 @@ describe("activationOverlapsPaidSentence: ACTIVATION_OVERLAPS_PAID_PERIOD copy b
     expect(text).not.toContain(RAW);
   });
 });
+
+describe("W-3061: the last payment changed after the page was opened", () => {
+  const changed = (data: Record<string, unknown>) => ({
+    response: {
+      data: { code: API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED, message: RAW, ...data },
+    },
+  });
+
+  it("names the payment the page had, with its year, and the last one now", () => {
+    const seen = { recordedAt: "2025-01-10T15:00:00.000Z", days: 365 };
+    const last = { recordedAt: "2025-01-12T15:00:00.000Z", days: null };
+    const text =
+      "Nothing was recorded: the last payment changed after you opened this page. This page had the payment recorded January 10, 2025 (365 days). The last one is now the payment recorded January 12, 2025. Check it, then record yours again.";
+    expect(activationErrorText(changed({ seen, last }))).toBe(text);
+    expect(codedToastCopy(changed({ seen, last }))).toBe(text);
+  });
+
+  it("says what to do when neither payment is named", () => {
+    expect(activationErrorText(changed({ seen: null, last: null }))).toBe(
+      "Nothing was recorded: the last payment changed after you opened this page. Check it, then record yours again.",
+    );
+  });
+});

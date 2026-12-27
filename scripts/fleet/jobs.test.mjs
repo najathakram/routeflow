@@ -863,3 +863,12 @@ test("runner-refresh: a remove that throws is a RED line, not a throw (red c)", 
   assert.equal(r.ok, false);
   assert.match(r.line, /could not remove a stale index\.lock: EBUSY/);
 });
+
+test("seed jobs: the ops clone is repacked daily on every machine, within the run's hard stop", () => {
+  const job = loadJobs().find((j) => j.id === "ops-repack");
+  assert.ok(job, "ops-repack is seeded");
+  assert.deepEqual(job.command, ["node", "tools/ops-monitor/bin/ops-repack.mjs"]);
+  assert.equal(job.everyMinutes, 1440);
+  assert.equal(job.machine, "any");
+  assert.ok(job.timeoutSec * 1000 < 270_000);
+});

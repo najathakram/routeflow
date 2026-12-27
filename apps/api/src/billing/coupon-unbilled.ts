@@ -30,6 +30,21 @@ export interface CouponState {
 /** Nothing applies: every column at its reset value. */
 export const NO_COUPON: CouponState = { full: false, couponId: null, endsAt: null };
 
+/** W-3090: does the stored coupon still lower the bill of `day`? Its end is the first moment it no longer counts. */
+export const couponCountsOn = (
+  row: { couponFull: boolean; couponId: string | null; couponEndsAt: Date | null } | null,
+  day: Date,
+): boolean =>
+  !!row &&
+  (row.couponFull || row.couponId != null) &&
+  (row.couponEndsAt == null || row.couponEndsAt > day);
+
+/** W-3090: how many of a retrieved subscription's coupons (discounts expanded) still count on `day`. */
+export const discountsOn = (sub: any, day: Date): number =>
+  (Array.isArray(sub?.discounts) ? sub.discounts : []).filter(
+    (d: any) => typeof d?.end !== "number" || d.end * 1000 > day.getTime(),
+  ).length;
+
 const sumAmounts = (list: unknown): number =>
   Array.isArray(list)
     ? list.reduce(
@@ -71,23 +86,30 @@ export function couponFullFromPreview(preview: any): boolean {
   });
 }
 
-/** The first discount's coupon id and (repeating coupons) end date, from a retrieved subscription. */
-export function firstCouponOfSubscription(sub: any): {
+/**
+ * The coupon that counts longest (W-3090: one with no end, else the latest end), from a retrieved subscription: with two
+ * coupons, "does one still count on that day" is answered by the last to end.
+ */
+export function lastingCouponOfSubscription(sub: any): {
   couponId: string | null;
   endsAt: Date | null;
 } {
   const discounts: unknown[] = Array.isArray(sub?.discounts) ? sub.discounts : [];
-  const first = discounts.find((d) => d && typeof d === "object") as any;
-  if (!first) return { couponId: null, endsAt: null };
-  const coupon = first.source?.coupon ?? first.coupon;
+  const endOf = (d: any): number =>
+    typeof d.end === "number" && Number.isFinite(d.end) ? d.end : Infinity;
+  const last = discounts
+    .filter((d) => d && typeof d === "object")
+    .reduce<any>((a, d) => (a && endOf(a) >= endOf(d) ? a : d), null);
+  if (!last) return { couponId: null, endsAt: null };
+  const coupon = last.source?.coupon ?? last.coupon;
   const couponId =
     typeof coupon === "string" && coupon
       ? coupon
       : typeof coupon?.id === "string"
         ? coupon.id
         : null;
-  const end = typeof first.end === "number" && Number.isFinite(first.end) ? first.end : null;
-  return { couponId, endsAt: end == null ? null : new Date(end * 1000) };
+  const end = endOf(last);
+  return { couponId, endsAt: end === Infinity ? null : new Date(end * 1000) };
 }
 
 /** Stripe's "this subscription has no upcoming invoice" error (ending or canceled): the stored value stays. */

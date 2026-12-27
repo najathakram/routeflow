@@ -339,6 +339,8 @@ export const GRACE_DAYS = 7;
 export const BILLING_EVENTS = {
   PLAN_CHANGED: "plan.changed",
   PLAN_DOWNGRADE_SCHEDULED: "plan.downgrade_scheduled",
+  /** W-3090: a special price was saved (record only; `amountDelta` is always null). One writer: the platform admin's save. */
+  PRICE_CHANGED: "price.changed",
   ADDON_ENABLED: "addon.enabled",
   ADDON_DISABLED: "addon.disabled",
   /** SA-788: a TenantAddon row changed (record only; `amountDelta` is always null, never part of MRR). */
@@ -384,6 +386,7 @@ export type BillingEventType = (typeof BILLING_EVENTS)[keyof typeof BILLING_EVEN
  */
 export const BILLING_EVENT_LABELS: Readonly<Partial<Record<BillingEventType, string>>> = {
   [BILLING_EVENTS.STAFF_REFUND_RECORDED]: "Staff refund",
+  [BILLING_EVENTS.PRICE_CHANGED]: "Price changed",
 };
 
 /**

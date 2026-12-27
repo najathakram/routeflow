@@ -287,8 +287,15 @@ describe("Ask to Pay", () => {
   ])(
     "W-3091: a scheduled move %s, on the sheet, in the mail and in the record",
     async (_n, at, plan, line) => {
-      const h = build({ total: 99, offer: { move: { planName: "Starter", at: new Date(at) } } });
-      expect(await h.svc.view("t1")).toMatchObject({ planName: plan, price: { monthly: 99 } });
+      const h = build({
+        total: 99,
+        offer: { move: { planName: "Starter", at: new Date(at), source: "catalog" } },
+      });
+      expect(await h.svc.view("t1")).toMatchObject({
+        planName: plan,
+        // W-3058: the special price is today's plan's, and stays there
+        price: { monthly: 99, source: "catalog" },
+      });
       await h.svc.ask("t1", "staff-1");
       expect(h.mails()[0].text).toContain(line);
       expect(JSON.stringify(h.audits)).toContain(`Ask to Pay pressed: ${plan}, $99.00 a month.`);
