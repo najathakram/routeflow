@@ -1589,4 +1589,38 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       90_000,
     );
   });
+
+  it("W-3138: the order names its line that has a credit memo, once two lines share a family", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    const billed = await prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice!.id, orderItemId: s.lineB.id },
+    });
+    await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        invoiceId: s.invoice!.id,
+        creditNoteNumber: "CN-1",
+        amount: 4,
+        reason: "one short",
+        items: {
+          create: [{ tenantId: s.tenantId, invoiceItemId: billed.id, qty: 1, amount: 4 }],
+        },
+      },
+    });
+    const named = () =>
+      tenantCtx.run(s.tenantId, async () => {
+        const read: any = await orders.findOne(s.order.id, s.principal("OPERATOR"));
+        return read.creditedLineIds;
+      });
+    expect(await named()).toEqual([]);
+    const family = await prisma.product.create({
+      data: { tenantId: s.tenantId, name: "Cola", unit: "ea", pricePerUnit: 5 },
+    });
+    await prisma.product.updateMany({
+      where: { id: { in: [s.pA.id, s.pB.id] } },
+      data: { parentProductId: family.id },
+    });
+    expect(await named()).toEqual([s.lineB.id]);
+  }, 90_000);
 });

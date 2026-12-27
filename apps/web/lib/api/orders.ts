@@ -70,6 +70,8 @@ export interface Order {
   updatedAt?: string;
   /** W-1187 BR7: who last rearranged the lines (staff reads only; the buyer never gets it). */
   linesRearranged?: { by: "CUSTOMER" | "STAFF"; at: string };
+  /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
+  creditedLineIds?: string[];
   customerId: string;
   customer?: {
     id: string;
