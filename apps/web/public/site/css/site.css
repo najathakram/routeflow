@@ -38,7 +38,7 @@ ul,ol{padding:0;list-style:none}
 /* The page you're on: ink and a line under the word, so it reads without colour. */
 .nav-links a[aria-current="page"]{color:var(--rf-text);text-decoration:underline;text-decoration-color:var(--rf-accent);text-decoration-thickness:2px;text-underline-offset:9px}
 /* Six links: just above the menu breakpoint, tighten the pills so none wraps. */
-@media (min-width:1081px) and (max-width:1139.98px){.nav-links{gap:2px}.nav-links a{padding:0 8px;font-size:15px}}
+@media (min-width:1081px) and (max-width:1199.98px){.nav-links{gap:2px}.nav-links a{padding:0 8px;font-size:15px}}
 .nav-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
 .nav-signin{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font-size:16px;text-decoration:none;color:var(--rf-text-2)}
 .nav-price{display:none;align-items:center;min-height:44px;padding:0 10px;font-size:16px;font-weight:500;text-decoration:none;color:var(--rf-text)}

@@ -223,22 +223,26 @@ test.describe("T2 — no public page scrolls sideways at 390px", () => {
   }
 });
 
-// ─── T2b — the header fits on one line from 901 to 1440 px, on the ready-made and the React pages ─────
+// ─── T2b — the header fits on one line from 768 to 1440 px, on the ready-made and the React pages ─────
 
 // Above 1080 px the header shows the nav links; at 1080 and below it shows the menu button instead.
 const HEADER_FIT_WIDTHS: Array<[number, boolean]> = [
   [1440, true],
   [1281, true],
+  [1200, true],
+  [1199, true],
+  [1140, true],
   [1100, true],
   [1081, true],
   [1080, false],
   [1024, false],
   [901, false],
+  [768, false],
 ];
 
 test.describe("T2b — the header is one line with no overlap and no sideways scroll", () => {
   for (const [width, navShown] of HEADER_FIT_WIDTHS) {
-    for (const route of ["/", "/company"]) {
+    for (const route of ["/", "/company", "/login"]) {
       test.describe(`at ${width}px`, () => {
         test.use({ ...desktopChrome, viewport: { width, height: 900 } });
 
@@ -250,6 +254,7 @@ test.describe("T2b — the header is one line with no overlap and no sideways sc
           await expect(header).toBeVisible();
           await expect(header.locator("ul.nav-links")).toBeVisible({ visible: navShown });
           await expect(header.locator(".menu-btn")).toBeVisible({ visible: !navShown });
+          await expect(header.locator(".nav-price")).toBeVisible({ visible: !navShown });
 
           const measured = await header.evaluate((el) => {
             const shown = (n: Element) => {
