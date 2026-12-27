@@ -19,7 +19,7 @@ import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
 import { linesOffered } from "./correction/mirror-door";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
-import { invoiceStaffDetailFields } from "./invoice-edit-policy";
+import { creditedLineIdsOf, invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
 import { invoiceLinesInOrder } from "./invoice-line-position";
 import { dropForeignParents, LINE_NAME_PRODUCT_SELECT, withFamilyNames } from "./invoice-line-name";
@@ -155,7 +155,10 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     // #2088: the tracked send state ("emailed, modified since") and the pre-delivery lock, staff only.
     ...(user?.role === UserRole.CUSTOMER
       ? {}
-      : await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
+      : {
+          ...(await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
+          creditedLineIds: await creditedLineIdsOf(db, inv),
+        }),
     // W-2592: the order's edit revision, sent back as `expectedOrderRevisionNumber` with a line edit before delivery
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT
       ? {
