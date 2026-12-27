@@ -43,6 +43,7 @@ import {
 import { CreditAmountPane } from "./CreditAmountPane";
 import { amountAfterSave, beforeSaveLine, productsAfterSave } from "./memo-auto-apply-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
+import { ownedErrorLine } from "@/lib/read-only-refusal";
 import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
@@ -418,7 +419,8 @@ export function CreditMemoForm({
             returnKey.current = "";
             setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
           }
-          setError(extractRefusalMessage(asMemoRefusal(err)));
+          // W-1942b: null = the app-wide handler already toasted a read-only refusal
+          setError(ownedErrorLine(err, () => extractRefusalMessage(asMemoRefusal(err))) ?? "");
         },
       },
     );

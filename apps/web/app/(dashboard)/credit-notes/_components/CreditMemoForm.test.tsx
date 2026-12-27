@@ -6,6 +6,7 @@ import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/ren
 import { InlineReturnSection } from "../../returns/_components/InlineReturnSection";
 import { DEFAULT_RETURN_REASON } from "@routeflow/returns";
 import { CreditMemoForm } from "./CreditMemoForm";
+import { markReadOnlyToasted } from "@/lib/read-only-refusal";
 import type { CreditMemoQuote, CreditMemoQuoteChunk } from "@/lib/api/credit-memos";
 
 /**
@@ -518,6 +519,19 @@ describe("a 403 from the memo routes (ORDERS and FINANCE both required)", () => 
     expect(screen.getByRole("alert").textContent).toBe(
       "You do not have access to this feature. Ask your account admin.",
     );
+  });
+});
+
+describe("W-1942b: a read-only refusal the app already toasted is not said again", () => {
+  it("shows no line in the form", async () => {
+    const err = { response: { status: 403, data: { code: "READ_ONLY", message: "server words" } } };
+    markReadOnlyToasted(err);
+    mockCreateMutate.mockImplementationOnce((_body, opts) => opts.onError(err));
+    renderForm();
+    await addProduct();
+    fireEvent.click(giveButton());
+    expect(mockCreateMutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
