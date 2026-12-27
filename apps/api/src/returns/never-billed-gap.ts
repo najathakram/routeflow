@@ -127,7 +127,6 @@ function isCertain(gap: NeverBilledGap, id: string, invoices: any[], out?: numbe
     rows[0].orderItemId === lines[0].id &&
     gap.invoiced.byLine.has(lines[0].id) &&
     f != null &&
-    !gap.packBases.has(lineBasisKey(id, lines[0].id)) &&
     (out == null || Math.abs(out - Number(lines[0].deliveredQty ?? 0) * f) < EPS)
   );
 }
@@ -359,7 +358,7 @@ export async function readNeverBilledGap(
       // a STANDARD split is stored three places in the line's unit: its pieces read back whole (`frozenPiecesOf`)
       const standard = {
         ...row,
-        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? 1),
+        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? ownSizeOf(gap, row) ?? 1),
       };
       gap.others.push(standard);
       gap.standardFrozen.push(standard);
@@ -412,6 +411,12 @@ export async function readNeverBilledGap(
       past(id, booked - rows.reduce((n, r) => n + r.units, 0));
   }
   return gap;
+}
+
+/** W-3157: a line sold before its pack changed counts in its own size (not once the pack is gone). */
+function ownSizeOf(gap: Pick<NeverBilledGap, "packBases">, row: any): number | undefined {
+  const own = gap.packBases.get(basisKeyOf(gap.packBases, row.productId, row.sourceOrderItemId));
+  return own && "unknown" in own && !packGone(gap.packBases, row.productId) ? own.size : undefined;
 }
 
 const piecesOfRow = (it: any) => Number(it.qty) * piecesPerQtyOf(it);
