@@ -153,12 +153,12 @@ const eq = (got, want, what) => {
     throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
 };
 
-test("all-pass: ten pages, both widths, exit 0", async () => {
+test("all-pass: every page, both widths, exit 0", async () => {
   const x = deps();
   const { exit, result } = await runSpeedRun(opts(), x.d);
   eq(exit, 0, "exit");
-  eq(result.t43.length, 10, "t43 rows");
-  eq(result.t44.length, 20, "t44 rows");
+  eq(result.t43.length, PAGES.length, "t43 rows");
+  eq(result.t44.length, PAGES.length * 2, "t44 rows");
   eq(result.misses, [], "misses");
 });
 
@@ -477,15 +477,19 @@ test("warm: every page and file twice with gzip, one untimed navigation per page
   const probe = fakeProbe();
   const x = deps({ site, probe });
   const { result } = await runSpeedRun(opts(), x.d);
-  eq(result.warm.pages, 10, "pages");
-  eq(result.warm.untimedNavigations, 20, "navigations");
-  eq(probe.warms.length, 20, "probe warms");
+  eq(result.warm.pages, PAGES.length, "pages");
+  eq(result.warm.untimedNavigations, PAGES.length * 2, "navigations");
+  eq(probe.warms.length, PAGES.length * 2, "probe warms");
   const gz = site.calls.filter((c) => c.acceptEncoding === "gzip");
   eq(gz.length, result.warm.requests, "gzip requests recorded");
   eq(gz.filter((c) => c.path === "/pricing").length, 2, "page fetched twice");
-  eq(gz.filter((c) => c.path === "/site/fonts/geist.woff2").length, 20, "font twice per page");
+  eq(
+    gz.filter((c) => c.path === "/site/fonts/geist.woff2").length,
+    PAGES.length * 2,
+    "font twice per page",
+  );
   eq(x.sleeps, [2000], "settle");
-  eq(x.sleepAt, [10], "the settle comes after T43, directly before T44");
+  eq(x.sleepAt, [PAGES.length], "the settle comes after T43, directly before T44");
   eq(
     site.calls.filter((c) => c.acceptEncoding === "identity").length > 0,
     true,

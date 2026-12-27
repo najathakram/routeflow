@@ -31,6 +31,7 @@ const EVERY_PLAN_FLAGS: Record<string, string[]> = {
   "Estimates, recurring invoices": ["flag.estimates", "flag.recurring_invoices"],
   "Credit memos and returns": ["flag.credit_notes", "flag.returns"],
   Suppliers: ["flag.suppliers"],
+  "Your team": [],
   "Email notices to your customers": [],
   "Bookkeeping reports": ["flag.reports"],
   "Supplier bills": ["flag.ap_bills"],

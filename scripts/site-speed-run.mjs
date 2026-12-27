@@ -550,7 +550,7 @@ export async function runSpeedRun(opts, deps) {
 
 const HELP = `usage: node scripts/site-speed-run.mjs [--base-url URL] [--sha SHA] [--out FILE] [--pages /a,/b] [--only bytes|timing]
 
-Gates page weight (T43) and timing (T44) of the ten static site pages against the built Docker
+Gates page weight (T43) and timing (T44) of the static site pages against the built Docker
 images, warmed, no retries. Local URLs only. Run it under the heavy slot:
   node scripts/heavy-slot.mjs run --label site-speed-run -- node scripts/site-speed-run.mjs --sha <sha>
 Exit 0 all held, 1 a miss, 2 environment failure.`;
