@@ -7,8 +7,6 @@
  * then hands everything to the pure `inline-returns-pricing.ts` engine. Read-only:
  * nothing here writes a Return/ReturnItem row (that's PR-1c/1d's capture path).
  */
-import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { ownPacksOf, packSizeOf } from "../products/pack-history";
 import {
   BadRequestException,
   ConflictException,
@@ -19,7 +17,6 @@ import {
 } from "@nestjs/common";
 import {
   InvoiceStatus,
-  type Prisma,
   OrderStatus,
   RouteRunStatus,
   RouteRunStopStatus,
@@ -41,17 +38,11 @@ import {
   isWholeCents,
   packFromOwnSplit,
   refundableInvoiceOf,
-  refundableLineShare,
   roundMoney,
 } from "@routeflow/pricing";
-import {
-  billedPiecesReturned,
-  returnedPiecesByProduct,
-  type ReturnedCount,
-} from "./returns-pieces.util";
+import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
-import { takesNeverBilledFirst, unbilledFirst } from "./never-billed-split";
-import { packCleared } from "./returns-restock-pieces";
+import { takesNeverBilledFirst } from "./never-billed-split";
 import {
   boxIntrosIn,
   introsAfterLine,
@@ -69,8 +60,6 @@ import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
   loadLineCredits,
-  loadOrderPool,
-  orderWideCredits,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
@@ -81,7 +70,8 @@ import {
   noteChunkTaken,
   priceMatchedChunk,
   priceUnreferencedChunk,
-  returnLinesBySize,
+  resolveReturnPackFactor,
+  returnRequestPieces,
   totalChunks,
   type AllocatedChunk,
   type CandidateInvoiceLine,
@@ -180,37 +170,6 @@ export function creditOverridesOf(
   return out;
 }
 
-/** What the cap on goods past the sale reads of an invoice (`lastPaidCapOf`). */
-const LAST_SALE_BILL = {
-  taxAmount: true,
-  discount: true,
-  items: {
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: {
-      id: true,
-      productId: true,
-      boxes: true,
-      unitsPerBox: true,
-      systemKind: true,
-      description: true,
-      qty: true,
-      subtotal: true,
-      taxRate: true,
-      categoryTaxAmount: true,
-      orderItem: {
-        select: {
-          productId: true,
-          createdAt: true,
-          boxes: true,
-          pieces: true,
-          unitsPerBox: true,
-          unitLabel: true,
-        },
-      },
-    },
-  },
-} satisfies Prisma.InvoiceSelect;
-
 @Injectable()
 export class InlineReturnsQuoteService {
   constructor(
@@ -306,26 +265,25 @@ export class InlineReturnsQuoteService {
       ...src.map((r) => r.invoiceId),
       ...orderInvoices.map((i) => i.id),
     ])) {
-      const rows: any[] = await db.invoiceItem.findMany({
-        where: { invoiceId },
-        select: {
-          id: true,
-          orderItemId: true,
-          productId: true,
-          subtotal: true,
-          qty: true,
-          boxes: true,
-          unitsPerBox: true,
-          pieces: true,
-          product: { select: { unitsPerBox: true } },
-        },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      });
-      await billedAtSoldSize(db, rows);
-      const lines = rows.map(toHeadroomLine);
+      const lines = (
+        await db.invoiceItem.findMany({
+          where: { invoiceId },
+          select: {
+            id: true,
+            orderItemId: true,
+            productId: true,
+            subtotal: true,
+            qty: true,
+            boxes: true,
+            unitsPerBox: true,
+            pieces: true,
+            product: { select: { unitsPerBox: true } },
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        })
+      ).map(toHeadroomLine);
       linesOf.set(invoiceId, lines);
-      const own = await loadLineCredits(db, invoiceId, lines);
-      const credited = await orderWideCredits(db, invoiceId, own);
+      const credited = await loadLineCredits(db, invoiceId, lines);
       for (const line of lines) {
         // The capture's own helper, read for BOTH halves: qty room, and (a line that has money) the money room it also binds on.
         // A line whose money is used up takes nothing, whatever qty it has left (SA 02:12Z, L-425). No price math here.
@@ -583,46 +541,13 @@ export class InlineReturnsQuoteService {
     // PR-1a's shared prior-returned reader is keyed per source order — call it once
     // per distinct order in the matching set and merge.
     const distinctOrderIds = [...new Set(matchingSet.map((l) => l.sourceOrderId))];
-    const returnedCounts = new Map<string, ReturnedCount[]>(distinctOrderIds.map((id) => [id, []]));
     const priorReturnedByOrder = await Promise.all(
       distinctOrderIds.map(async (orderId) => ({
         orderId,
-        byProduct: await returnedPiecesByProduct(
-          db as any,
-          orderId,
-          undefined,
-          returnedCounts.get(orderId),
-        ),
+        byProduct: await returnedPiecesByProduct(db as any, orderId),
       })),
     );
     const priorReturnedMap = new Map(priorReturnedByOrder.map((r) => [r.orderId, r.byProduct]));
-    // W-3008: earlier returns in the bill's own pieces (`billedPiecesReturned`), per order and product, and per line (a line
-    // billed twice can't tell which row gave)
-    const billedReturned = new Map<string, number>();
-    for (const [orderId, counts] of returnedCounts)
-      for (const c of counts) {
-        const mine = matchingSet.filter(
-          (l) => l.sourceOrderId === orderId && l.productId === c.productId,
-        );
-        const rows = c.lineId ? mine.filter((l) => l.sourceOrderItemId === c.lineId) : mine;
-        const pieces = billedPiecesReturned(c, rows);
-        const key = `${orderId}::${c.productId}`;
-        billedReturned.set(key, (billedReturned.get(key) ?? 0) + pieces);
-        if (c.lineId && rows.length === 1)
-          rows[0].returnedPieces = (rows[0].returnedPieces ?? 0) + pieces;
-      }
-
-    // W-3008: with several lines to choose from, what the save counts as credited on each (`creditedPieces`)
-    for (const orderId of distinctOrderIds) {
-      const mine = matchingSet.filter((l) => l.sourceOrderId === orderId);
-      if (mine.length === new Set(mine.map((l) => l.productId)).size) continue;
-      const pool = await loadOrderPool(db, orderId);
-      for (const l of mine) {
-        const per = pool.lines.find((p) => p.id === l.sourceInvoiceItemId)?.piecesPerQty ?? 1;
-        const pieces = (pool.credited.get(l.sourceInvoiceItemId)?.qty ?? 0) * per;
-        l.creditedPieces = per > 1 ? Math.round(pieces) : pieces; // a part of a box is stored to 3 decimals
-      }
-    }
 
     // F8: each source order's never-billed gap, read once per quote (cached). On a capture no gap is read or taken outside its
     // order's row lock: the capture's own sorted lock holds the expected set; one outside it is locked here first.
@@ -646,26 +571,18 @@ export class InlineReturnsQuoteService {
     // One read finds the orders that have any; only those read their gap.
     const frozenOrders = await this.ordersWithFrozenNeverBilled(db, distinctOrderIds);
     const priorNeverBilled = new Map<string, Map<string, number>>();
-    for (const orderId of frozenOrders) {
-      const gap = await gapOf(orderId);
-      priorNeverBilled.set(orderId, frozenPiecesByProduct(gap));
-      // W-3157: a truck return's never-billed pieces used up none of the billed line it names
-      for (const f of gap.standardFrozen) {
-        const rows = matchingSet.filter(
-          (l) => l.sourceOrderId === orderId && l.sourceOrderItemId === f.sourceOrderItemId,
-        );
-        if (rows.length === 1)
-          rows[0].returnedPieces = Math.max(0, (rows[0].returnedPieces ?? 0) - (f.pieces ?? 0));
-      }
-    }
+    for (const orderId of frozenOrders)
+      priorNeverBilled.set(orderId, frozenPiecesByProduct(await gapOf(orderId)));
 
     const remainingByKey: RemainingSupply[] = [];
     for (const [key, sold] of soldByOrderProduct) {
       const [sourceOrderId, productId] = key.split("::");
+      const prior = priorReturnedMap.get(sourceOrderId)?.[productId];
       // An unclassifiable prior refuses THIS product's line below; the supply entry is inert.
+      const priorReturned = prior && "pieces" in prior ? prior.pieces : 0;
       const priorBilled = Math.max(
         0,
-        (billedReturned.get(key) ?? 0) - (priorNeverBilled.get(sourceOrderId)?.get(productId) ?? 0),
+        priorReturned - (priorNeverBilled.get(sourceOrderId)?.get(productId) ?? 0),
       );
       remainingByKey.push({
         sourceOrderId,
@@ -741,18 +658,18 @@ export class InlineReturnsQuoteService {
       if (!dto.customerId || !productId)
         throw new Error("lastSaleOf needs a customer and a product");
       const excluded = excludeInvoiceIds;
-      const live = {
-        ...(excluded.length > 0 ? { id: { notIn: [...excluded] } } : {}),
-        OR: [
-          { status: ACCRUAL_REVENUE_STATUSES },
-          { status: InvoiceStatus.DRAFT, order: { status: { in: DELIVERED_ORDER_STATUSES } } },
-        ],
-      };
       const sale = (await db.invoiceItem.findFirst({
         where: {
           productId,
           qty: { gt: 0 },
-          invoice: { customerId: dto.customerId, ...live },
+          invoice: {
+            customerId: dto.customerId,
+            ...(excluded.length > 0 ? { id: { notIn: [...excluded] } } : {}),
+            OR: [
+              { status: ACCRUAL_REVENUE_STATUSES },
+              { status: InvoiceStatus.DRAFT, order: { status: { in: DELIVERED_ORDER_STATUSES } } },
+            ],
+          },
         },
         // SA-1244 A2: the INVOICE is chosen (date, created, id), then the pool takes every line of the product on it
         orderBy: [
@@ -764,8 +681,23 @@ export class InlineReturnsQuoteService {
           id: true,
           invoice: {
             select: {
-              ...LAST_SALE_BILL,
-              order: { select: { invoices: { where: live, select: LAST_SALE_BILL } } },
+              taxAmount: true,
+              discount: true,
+              items: {
+                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                select: {
+                  id: true,
+                  productId: true,
+                  boxes: true,
+                  unitsPerBox: true,
+                  systemKind: true,
+                  description: true,
+                  qty: true,
+                  subtotal: true,
+                  taxRate: true,
+                  categoryTaxAmount: true,
+                },
+              },
             },
           },
         },
@@ -787,20 +719,12 @@ export class InlineReturnsQuoteService {
       // pricing set below (it includes lines already exhausted or at 0 remaining pieces),
       // so the interim can over-refuse a line that pricing itself would never have touched
       // — the safe direction, accepted for this interim guard.
-      // W-3008: only between sales; two sizes on ONE sale go line by line (returnLinesBySize).
-      const {
-        factor: resolvedUnitsPerBox,
-        conflictingPacks,
-        lines: linesBySize,
-        pieces: requestedPieces,
-      } = returnLinesBySize(
-        matchingSet,
-        remainingByKey,
-        item.productId,
-        { qty: item.qty ?? 0, boxes: item.boxes ?? null, pieces: item.pieces ?? null },
-        // W-3068: singles billed as a pack that is gone now: a box from a form opened before is one of them
-        product?.unitsPerBox ??
-          (matchingSet.some((l) => l.productId === item.productId && l.billedSingly) ? 1 : null),
+      const candidatePacksForProduct = matchingSet
+        .filter((l) => l.productId === item.productId)
+        .map((l) => l.unitsPerBox);
+      const { factor: resolvedUnitsPerBox, conflictingPacks } = resolveReturnPackFactor(
+        candidatePacksForProduct,
+        product?.unitsPerBox ?? null,
       );
       const productName = product?.name ?? "This product";
       // SA-159: a prior STANDARD return of THIS product whose basis cannot be classified refuses only
@@ -853,6 +777,13 @@ export class InlineReturnsQuoteService {
         });
       }
 
+      const requestedPieces = returnRequestPieces({
+        qty: item.qty ?? 0,
+        boxes: item.boxes ?? null,
+        pieces: item.pieces ?? null,
+        unitsPerBox: resolvedUnitsPerBox,
+      });
+
       // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
       // They are taken from each source order's gap (W-2663 group first, else newest sale first; a pinned sale alone) through the
       // one take function. A driver takes them first; every other role takes them only from what is past the billed lines (the
@@ -876,24 +807,12 @@ export class InlineReturnsQuoteService {
         overDelivery = false,
         orders: readonly string[] = gapOrders,
         handedOverOnly = false,
-        // W-3157: the over-delivery step widened to every handed-over unbilled piece (not on a cleared pack)
-        anyUnbilled = false,
-        pastSale = false,
       ): Promise<number> => {
         let left = want;
         for (const orderId of orders) {
           if (!(left > 1e-6)) break;
           const gap = await gapOf(orderId);
-          const wide = anyUnbilled && !packCleared(gap.packBases, item.productId);
-          const t = takeNeverBilledPieces(
-            gap,
-            item.productId,
-            left,
-            overDelivery && !wide,
-            handedOverOnly || wide,
-            wide,
-            pastSale,
-          );
+          const t = takeNeverBilledPieces(gap, item.productId, left, overDelivery, handedOverOnly);
           if (t > 0) {
             const had = neverBilledTaken.find(
               (n) => n.sourceOrderId === orderId && n.overDelivery === overDelivery,
@@ -909,7 +828,7 @@ export class InlineReturnsQuoteService {
       if (neverBilledFirst) {
         const taken = await takeGap(requestedPieces);
         allocated = allocateReturnedPieces(
-          linesBySize,
+          matchingSet,
           remainingByKey,
           item.productId,
           requestedPieces - taken,
@@ -920,13 +839,9 @@ export class InlineReturnsQuoteService {
         // the opened order's own group: pieces that never reached the customer do not come first
         const opened = staffGroups.length > 1 ? staffGroups[0] : null;
         for (const orders of staffGroups) {
-          // W-3157: more back than this group still has billed: the handed-over unbilled pieces come first
-          const billedLeft = remainingByKey
-            .filter((r) => r.productId === item.productId && orders.includes(r.sourceOrderId))
-            .reduce((n, r) => n + r.remainingPieces, 0);
-          const extra = await takeGap(want, true, orders, false, unbilledFirst(want, billedLeft));
+          const extra = await takeGap(want, true, orders);
           const part = allocateReturnedPieces(
-            linesBySize.filter((l) => orders.includes(l.sourceOrderId)),
+            matchingSet.filter((l) => orders.includes(l.sourceOrderId)),
             remainingByKey,
             item.productId,
             want - extra,
@@ -940,12 +855,6 @@ export class InlineReturnsQuoteService {
         want = Math.round((want - (await takeGap(want))) * 1000) / 1000;
         // past every sale: the one chunk with no line
         if (want > 1e-6) allocated.push({ line: null, pieces: want });
-      }
-      // W-3068: past the sale of a changed pack, as far as master let it through
-      const past = allocated.find((c) => !c.line);
-      if (past) {
-        past.pieces -= await takeGap(past.pieces, false, gapOrders, false, false, true);
-        if (!(past.pieces > 1e-6)) allocated = allocated.filter((c) => c !== past);
       }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
       if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
@@ -995,15 +904,7 @@ export class InlineReturnsQuoteService {
       // The pack an unreferenced chunk is priced (and so overridden) against.
       const unreferencedUpb = product?.unitsPerBox ?? null;
       // SA-1244 A2: a sold-before chunk never credits more than the product's pooled price on its newest invoice.
-      const lastPaid = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
-      const noPack = packSizeOf(unreferencedUpb) === 1;
-      const bills = (noPack && lastSale?.invoice?.order?.invoices) || [lastSale?.invoice];
-      const sold = lastSale ? await billsAtSoldSize(db, lastSale, bills, item.productId) : null;
-      const soldCap = sold ? lastPaidCapOf(sold, item.productId, unreferencedUpb) : null;
-      const capOf = (pieces: number) => {
-        const caps = [lastPaid?.(pieces), soldCap?.(pieces)].filter((c) => c != null);
-        return caps.length > 0 ? Math.min(...caps) : null;
-      };
+      const capOf = lastSale ? lastPaidCapOf(lastSale, item.productId, unreferencedUpb) : null;
       const chunks: PricedChunk[] = allocated.map((chunk) => {
         const priced = chunk.line
           ? priceMatchedChunk(chunk.line, chunk.pieces, customer.isTaxExempt)
@@ -1013,7 +914,7 @@ export class InlineReturnsQuoteService {
               {
                 unitPrice: unreferencedPrice,
                 source: unreferencedSource,
-                capSubtotal: capOf(chunk.pieces),
+                capSubtotal: capOf ? capOf(chunk.pieces) : null,
                 unitsPerBox: unreferencedUpb,
               },
               fallbackTaxRate,
@@ -1095,12 +996,7 @@ export class InlineReturnsQuoteService {
    */
   private async lifetimeReturned(
     db: any,
-    lines: ReadonlyArray<{
-      sourceOrderId: string;
-      sourceOrderItemId?: string | null;
-      piecesQty: number;
-      qty: number;
-    }>,
+    lines: ReadonlyArray<{ sourceOrderId: string; piecesQty: number; qty: number }>,
     productId: string,
     priorReturnedMap: Map<string, Awaited<ReturnType<typeof returnedPiecesByProduct>>>,
   ): Promise<{ returned: number; unknown: boolean }> {
@@ -1125,7 +1021,7 @@ export class InlineReturnsQuoteService {
           productId,
           return: { orderId: { in: need }, kind: "STANDARD", status: notDead },
         },
-        select: { qty: true, sourceOrderItemId: true, return: { select: { orderId: true } } },
+        select: { qty: true, return: { select: { orderId: true } } },
       }),
       db.returnItem.findMany({
         where: {
@@ -1136,19 +1032,17 @@ export class InlineReturnsQuoteService {
         select: { sourceOrderId: true, qty: true },
       }),
     ]);
-    const factorOf = (of: typeof lines): number => {
-      const qty = of.reduce((n, l) => n + l.qty, 0);
-      return qty > 0 ? of.reduce((n, l) => n + l.piecesQty, 0) / qty : 1;
-    };
+    const factorByOrder = new Map<string, number>();
+    for (const orderId of need) {
+      const mine = lines.filter((l) => l.sourceOrderId === orderId);
+      const qty = mine.reduce((n, l) => n + l.qty, 0);
+      factorByOrder.set(orderId, qty > 0 ? mine.reduce((n, l) => n + l.piecesQty, 0) / qty : 1);
+    }
     for (const it of (standardItems ?? []) as Array<{
       qty: unknown;
-      sourceOrderItemId?: string | null;
       return: { orderId: string };
     }>) {
-      // W-3008: lines of one product can differ in size, so an item that names its line counts at that line's
-      const mine = lines.filter((l) => l.sourceOrderId === it.return.orderId);
-      const named = mine.filter((l) => l.sourceOrderItemId === (it.sourceOrderItemId ?? ""));
-      returned += Number(it.qty) * factorOf(named.length ? named : mine);
+      returned += Number(it.qty) * (factorByOrder.get(it.return.orderId) ?? 1);
     }
     for (const it of (inlineItems ?? []) as Array<{ qty: unknown }>) returned += Number(it.qty);
     return { returned, unknown };
@@ -1330,16 +1224,12 @@ export class InlineReturnsQuoteService {
             // B786 Amendment 1: the line's own date, against the product's pack introductions
             createdAt: true,
             // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
-            orderItem: { select: { unitsPerBox: true, createdAt: true } },
+            orderItem: { select: { unitsPerBox: true } },
           },
         },
       },
     });
 
-    await billedAtSoldSize(
-      db,
-      invoices.flatMap((inv: any) => inv.items),
-    );
     const lines: CandidateInvoiceLine[] = [];
     // B786 Amendment 1: each product's pack introductions, read once and only for a line nothing else resolved
     const introsByProduct = new Map<string, Promise<PackIntroRow[]>>();
@@ -1356,13 +1246,7 @@ export class InlineReturnsQuoteService {
       const view = refundableInvoiceOf(inv);
       const invoiceTaken: TakenAmounts = { net: 0, tax: 0, categoryTax: 0 };
       for (const item of inv.items) takenByItem.set(item.id, invoiceTaken);
-      // W-3008: rows written in one save share a date: the older sale line first, never the lower id
-      const rows = [...inv.items].sort(
-        (a, b) =>
-          Number(a.createdAt) - Number(b.createdAt) ||
-          Number(a.orderItem?.createdAt ?? 0) - Number(b.orderItem?.createdAt ?? 0),
-      );
-      for (const item of rows) {
+      for (const item of inv.items) {
         if (!item.productId || !productIds.includes(item.productId)) continue;
         const qty = Number(item.qty);
         // §3.1/Opus fix-round: piecesQty is the TRUE piece count, computed once here — a
@@ -1403,7 +1287,6 @@ export class InlineReturnsQuoteService {
           sourceInvoiceItemId: item.id,
           sourceOrderItemId: item.orderItemId ?? null,
           productId: item.productId,
-          soldAt: item.orderItem?.createdAt ?? item.createdAt,
           qty,
           piecesQty,
           unitPrice: Number(item.unitPrice),
@@ -1412,7 +1295,6 @@ export class InlineReturnsQuoteService {
           pieces: item.pieces,
           unitsPerBox: upb,
           ...(packUnknown ? { packUnknown: true } : {}),
-          billedSingly: item.unitsPerBox === 1,
           promoFreeUnits: item.promoFreeUnits,
           taxRate: Number(item.taxRate),
           // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this
@@ -1491,36 +1373,4 @@ export class InlineReturnsQuoteService {
       };
     }
   }
-}
-
-/**
- * W-3008: the last sale's bills as one, each row at the size it was sold in and net of its own bill's discount; null when no
- * row was sold by the pack or none has a size of its own. With a pack today it is the newest invoice alone: 2 boxes of 24 for
- * 72.00, billed at a pack of 12, are 48 pieces at 1.50, not 24 at 3.00. With none it is the whole order: 4 packs of 24 and 2
- * singles for 30.00 are 98 pieces, not 6 or the singles' bill alone. A second cap: it only lowers the first.
- */
-async function billsAtSoldSize(
-  db: any,
-  sale: LastSale,
-  bills: ReadonlyArray<LastSale["invoice"] | undefined>,
-  productId: string,
-): Promise<LastSale | null> {
-  const items = bills.flatMap((bill) =>
-    (bill?.items ?? [])
-      .filter((it) => it.productId === productId)
-      .map((it) => {
-        const whole = { lineId: it.id ?? "", returnedQty: Number(it.qty) };
-        const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
-        const invoice = refundableInvoiceOf(bill!);
-        return { ...it, subtotal: refundableLineShare({ invoice, ...whole, prior }).net };
-      }),
-  );
-  const mine = items.filter((it) => it.boxes == null && it.orderItem);
-  const own = await ownPacksOf(
-    db,
-    mine.map((it) => it.orderItem!),
-  );
-  for (const it of mine) it.unitsPerBox = own.get(it.orderItem!) ?? it.unitsPerBox;
-  if (own.size === 0 || !items.some((it) => packSizeOf(it.unitsPerBox) > 1)) return null;
-  return { id: sale.id, invoice: { ...sale.invoice, discount: 0, items } };
 }

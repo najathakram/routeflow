@@ -24,6 +24,7 @@ import { ReturnsService } from "./returns.service";
 import { ParkedRestockResolutionService } from "./parked-restock-resolution.service";
 import { ReturnUndoService } from "./return-undo";
 import { ResolveParkedRestockDto } from "./dto/resolve-parked-restock.dto";
+import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService, INLINE_HOLD_REASONS } from "./inline-returns.service";
 import { ReceiveReturnDto } from "./dto/receive-return.dto";
 import { ProcessRefundDto } from "./dto/process-refund.dto";
@@ -69,6 +70,7 @@ function parseHoldReasonFilter(raw: string): string[] {
 export class ReturnsController {
   constructor(
     private readonly returnsService: ReturnsService,
+    private readonly inlineQuote: InlineReturnsQuoteService,
     private readonly inlineReturns: InlineReturnsService,
     private readonly parkedRestocks: ParkedRestockResolutionService,
     private readonly returnUndo: ReturnUndoService,
@@ -98,7 +100,7 @@ export class ReturnsController {
   @UseGuards(AddonGuard)
   @RequireAddon("orders_inline_returns")
   quoteInline(@Body() dto: QuoteInlineReturnDto, @CurrentUser() user: JwtPayload) {
-    return this.inlineReturns.quote(dto, user); // W-3008: with the save's own cut, so the form shows what is credited
+    return this.inlineQuote.quote(dto, user);
   }
 
   /**

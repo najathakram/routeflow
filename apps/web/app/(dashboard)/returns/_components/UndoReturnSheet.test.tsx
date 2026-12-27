@@ -92,27 +92,6 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(sheet.getByRole("button", { name: "Keep it" })).toBeInTheDocument();
   });
 
-  it.each(["INLINE", "STANDARD"] as const)(
-    "W-3157: a %s return with no memo says there is no credit and names what leaves the shelf",
-    async (kind) => {
-      mockReturn = inlineReturn({
-        kind,
-        status: kind === "INLINE" ? "RECEIVED" : "REFUNDED",
-        refundAmount: 0,
-        creditNoteId: null,
-        creditNote: null,
-        items: [{ ...itemA(true), qty: 34, line: undefined }],
-      } as unknown as Partial<Return>);
-      (apiClient.get as jest.Mock).mockResolvedValue({
-        data: { creditRemoved: 0, invoices: [], stock: [{ productId: "p-a", quantity: 34 }] },
-      });
-      renderWithProviders(<UndoReturnSheet open onClose={jest.fn()} returnId="r1" kind={kind} />);
-      const sheet = within(await screen.findByRole("dialog"));
-      expect(await sheet.findByText("No credit to take back.")).toBeInTheDocument();
-      expect(sheet.getByText(/^34 .+ of .+ go back out of stock$/)).toBeInTheDocument();
-    },
-  );
-
   it("A1: opened from the credit memo, it reads 'Undo credit memo CN-0001?' with primary 'Undo credit memo'", async () => {
     renderWithProviders(
       <UndoReturnSheet open onClose={jest.fn()} returnId="r1" creditNoteId="cn-1" from="memo" />,

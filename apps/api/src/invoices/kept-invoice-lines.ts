@@ -2,7 +2,6 @@ import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
-import { markInvoiceSoldPack } from "../products/sold-pack";
 import { carryProductCategoryLabels } from "./invoice-line-grouping";
 import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 
@@ -99,10 +98,7 @@ function hasNested(data: Record<string, any>): boolean {
 }
 
 function sameLedgerShape(row: Record<string, any>, data: Record<string, any>): boolean {
-  // W-3068: storing the size the line already had (none = 1) books the same pieces, so it is no change.
-  const shape = (v: Record<string, any>, k: string) =>
-    k === "unitsPerBox" ? (v[k] ?? v.shelfPack ?? 1) : v[k];
-  return LEDGER_KEYS.every((k) => k in row && same(shape(row, k), shape(data, k)));
+  return LEDGER_KEYS.every((k) => k in row && same(row[k], data[k]));
 }
 
 const norm = (v: unknown): unknown => {
@@ -144,14 +140,7 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
  * A plain "each" line (no snapshot) is axis 1, so "each to Case x12" is another axis and is refused, never converted.
  */
 export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
-  piecesPerQtyOf(atOwnSize(a)) ===
-  piecesPerQtyOf(atOwnSize({ ...b, product: b.product ?? a.product }));
-
-/** W-3068: a line that stored no pack is on the axis of its own size, like the line rebuilt from its order line. */
-const atOwnSize = (li: Record<string, any>) => ({
-  ...li,
-  unitsPerBox: li.unitsPerBox ?? li.shelfPack,
-});
+  piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product });
 
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */
 interface KeptItemsDb {
@@ -198,7 +187,6 @@ export async function rebuildKeptItems(
     where: { invoiceId },
     include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } }, // unitsPerBox: the axis fallback (sameAxis)
   });
-  await markInvoiceSoldPack(db, existing);
   // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
   const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
   const gone = existing.filter((e) => !nsfKeepIds.includes(e.id) && !kept.keepIds.includes(e.id));

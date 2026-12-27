@@ -18,7 +18,6 @@ import {
   type RoutedPeriod,
 } from "./filing-lock";
 import { resolveSaleLines, type ResolvedSaleLine } from "./sale-line-resolver";
-import { shelfPiecesPerSold } from "../products/sold-pack";
 import { unbookedReversalMeta } from "./unbooked-reversals";
 import { creditItemRoom, loadCreditReversalRoom } from "./credit-reversal-room";
 import { writeAdminNotice } from "../billing/manual-invoice-notice";
@@ -1073,8 +1072,6 @@ export class RegulatedLedgerService {
     lineShapeBySaleId: Map<string, { line: SaleAxisLine | null; productId: string | null }>;
     correctionsBySaleId: Map<string, SaleAxisCorrection[]>;
     packNowByProduct: Map<string, number | null>;
-    /** W-3068 (PIECES only): returned pieces per booked piece of a sale row, where that isn't 1 (sold-pack.ts). */
-    shelfPerSold?: ReadonlyMap<string, number>;
     rows: any[];
     /** SA-182 (resolution only): the return's date, stamped on a row this call parks. */
     parkDate?: Date;
@@ -1133,7 +1130,6 @@ export class RegulatedLedgerService {
     // `classifySaleAxis` is the one shared answer, folding in this row's own prior
     // corrections so an already-corrected row is never re-parked.
     const ownCorrections = correctionsBySaleId.get(s.id) ?? [];
-    const perSold = (ownCorrections.length === 0 && params.shelfPerSold?.get(s.id)) || 1;
     if (returnedUnit === "PIECES") {
       const shape = lineShapeBySaleId.get(s.id) ?? { line: null, productId: null };
       const productPackNow = shape.productId ? packNowByProduct.get(shape.productId) : undefined;
@@ -1151,11 +1147,7 @@ export class RegulatedLedgerService {
       // SA-193: a row whose park this return already RESOLVED carries the operator's attestation as its
       // axis (pack 1 = piece-axis, pack > 1 = fixed by its corrections): it books, never re-parks.
       const attested = params.attestedPackBySaleId?.has(s.id) ?? false;
-      if (
-        !attested &&
-        perSold === 1 &&
-        (verdict.state === "legacy" || verdict.state === "unknown")
-      ) {
+      if (!attested && (verdict.state === "legacy" || verdict.state === "unknown")) {
         const parkRow = {
           tenantId: s.tenantId,
           returnId,
@@ -1194,9 +1186,9 @@ export class RegulatedLedgerService {
     const rowRemainingNative = nativeRemByLine.get(lk) ?? 0;
     if (rowRemainingNative <= 0) return { remaining, parked: false };
     // This chunk CLOSES the line when it consumes all of its remaining native-axis amount.
-    const closesRow = remaining >= rowRemainingNative * perSold;
-    const rNative = Math.min(remaining / perSold, rowRemainingNative);
-    remaining = round3(remaining - rNative * perSold);
+    const closesRow = remaining >= rowRemainingNative;
+    const rNative = Math.min(remaining, rowRemainingNative);
+    remaining -= rNative;
     const frac = rNative / saleNativeAxis; // pro-rate off the LIVE row's own native axis
     const rowRemainingQty = remQtyByLine.get(lk) ?? 0; // the line's OWN unit (boxes, etc.)
     const rowRemainingUnitBasis = remUnitBasisByLine.get(lk) ?? 0; // pieces
@@ -1439,7 +1431,6 @@ export class RegulatedLedgerService {
   async reverseReturnEntries(params: {
     returnId: string;
     orderId: string;
-    /** By product, or by one order line of it (`lineBasisKey`, W-3008): that line's own sale rows alone are reversed. */
     returnedByProduct: Map<string, number>;
     /** Which unit `returnedByProduct`'s values are in — see the doc above. Required, never
      *  defaulted: the two callers disagree, and guessing wrong silently under- or
@@ -1522,7 +1513,6 @@ export class RegulatedLedgerService {
             ...new Set([...lineShapeBySaleId.values()].map((v) => v.productId).filter(Boolean)),
           ] as string[])
         : new Map<string, number | null>();
-    const shelfPerSold = await shelfPiecesPerSold(db, candidateSales, lineShapeBySaleId);
 
     const now = new Date();
     const bucket = periodBucketOf(now);
@@ -1534,15 +1524,12 @@ export class RegulatedLedgerService {
     const nativeRemByLine = returnedUnit === "PIECES" ? remUnitBasisByLine : remQtyByLine;
 
     const unbookedByProduct: Record<string, number> = {};
-    for (const [key, returnedQtyRaw] of returnedByProduct.entries()) {
-      const [productId, lineId] = key.split("|");
+    for (const [productId, returnedQtyRaw] of returnedByProduct.entries()) {
       const remaining = Number(returnedQtyRaw);
       if (!(remaining > 0)) continue;
       const walked = await this.walkSaleRows({
         db,
-        sales: (salesByProduct.get(productId) ?? []).filter(
-          (s) => !lineId || s.orderItemId === lineId,
-        ),
+        sales: salesByProduct.get(productId) ?? [],
         remaining,
         returnId,
         orderId,
@@ -1558,11 +1545,9 @@ export class RegulatedLedgerService {
         lineShapeBySaleId,
         correctionsBySaleId,
         packNowByProduct,
-        shelfPerSold,
         rows,
       });
-      if (walked.remaining > 0 && !walked.parkedOn)
-        unbookedByProduct[productId] = (unbookedByProduct[productId] ?? 0) + walked.remaining;
+      if (walked.remaining > 0 && !walked.parkedOn) unbookedByProduct[productId] = walked.remaining;
     }
 
     // SA-835: a SALE row that resolves nowhere (its line is gone) is never skipped silently. Raise the

@@ -245,7 +245,6 @@ export function UndoReturnSheet({
         ) : (
           <>
             {hasCredit && <p>The {fmt(credit)} credit is taken back.</p>}
-            {!hasCredit && stock.length > 0 && <p>No credit to take back.</p>}
             {stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
             ) : (

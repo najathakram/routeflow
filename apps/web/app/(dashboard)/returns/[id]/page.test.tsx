@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, fireEvent, waitFor, within } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import ReturnDetailPage from "./page";
 import { seedSession } from "@/test-utils/session";
 import type { Return } from "@/lib/api/returns";
@@ -276,55 +276,20 @@ describe("ReturnDetailPage (#2406)", () => {
     }
   });
 
-  it.each([
-    [
-      "a refusal with no code: the server's sentence, and the goods stay in",
-      { response: { status: 400, data: { message: "Refund 30 exceeds the room on INV-7." } } },
-      "Refund 30 exceeds the room on INV-7. Nothing was refunded. The return stays received, and goods already back in stock stay there.",
-    ],
-    [
-      "a server error (B1660 PR-2b): never its text, and check first",
-      { response: { status: 500, data: { message: "RAW SERVER TEXT" } } },
-      "We couldn't confirm whether this went through. Refresh and check before trying again.",
-    ],
-  ])("a resolve that fails, %s", async (_name, error, text) => {
-    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) => opts.onError(error));
+  it("B1660 PR-2b: a resolve that fails with no code shows fixed copy, never the server's text", async () => {
+    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) =>
+      opts.onError({ response: { status: 500, data: { message: "RAW SERVER TEXT" } } }),
+    );
     mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
     const user = userEvent.setup();
     renderWithProviders(<ReturnDetailPage />);
     await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
-    expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
-  });
-
-  it("refunded in a second tab: says so, and the read after it takes Resolve Return away", async () => {
-    mockReturn = { ...baseReturn, kind: "STANDARD", status: "RECEIVED" } as Return;
-    mockRefundMutate.mockImplementation((_vars: unknown, opts: any) => {
-      mockReturn = { ...mockReturn, status: "REFUNDED" } as Return; // what the hook's re-read brings
-      opts.onError({
-        response: {
-          status: 400,
-          data: {
-            code: "RETURN_ALREADY_RESOLVED",
-            message: "Only RECEIVED returns can be refunded",
-          },
-        },
-      });
-    });
-    const user = userEvent.setup();
-    const { rerender } = renderWithProviders(<ReturnDetailPage />);
-    await user.click(await screen.findByRole("button", { name: "Resolve Return" }));
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Resolve Return" }));
     expect(
-      await screen.findByText("This return was already settled or changed. Refresh to see it."),
+      await screen.findByText("Couldn't resolve this return. Nothing was changed."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing was refunded/)).not.toBeInTheDocument();
-    rerender(<ReturnDetailPage />);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Resolve Return" })).not.toBeInTheDocument();
+    expect(screen.queryByText("RAW SERVER TEXT")).not.toBeInTheDocument();
   });
 
   // m8 pin: a held INLINE return (stock never moved, no memo yet) can still be undone.
@@ -340,8 +305,8 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
   });
 
-  // W-3157: a $0.00 capture (never billed) stays RECEIVED with no memo; a mistyped one must still be undoable.
-  it("INLINE closed at 0.00 with no memo: OPERATOR sees 'Undo this return'", async () => {
+  // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
+  it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
     mockReturn = {
       ...baseReturn,
       kind: "INLINE",
@@ -349,87 +314,8 @@ describe("ReturnDetailPage (#2406)", () => {
       refundAmount: 0,
     } as unknown as Return;
     renderWithProviders(<ReturnDetailPage />);
-    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
-  });
-
-  it("W-3157: the resolve dialog says what gets no credit before saving", async () => {
-    mockReturn = {
-      ...baseReturn,
-      kind: "STANDARD",
-      status: "RECEIVED",
-      refundEstimate: 0,
-      items: [
-        { id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: true },
-        { id: "ri-2", productId: "p-b", qty: 2, neverBilledQty: null, restock: true },
-      ],
-    } as unknown as Return;
-    renderWithProviders(<ReturnDetailPage />);
-    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
-    expect(await screen.findByText("34 not billed · no credit")).toBeInTheDocument();
-    expect(
-      screen.getByText("No credit memo is made. The goods stay in stock."),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Mints a/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /refund \(cash/i }));
-    expect(screen.queryByText(/was returned to the customer/)).not.toBeInTheDocument();
-  });
-
-  it("W-3157: a counter sale at 0.00 closes without a 'Refund by'", async () => {
-    mockReturn = {
-      ...baseReturn,
-      kind: "STANDARD",
-      status: "RECEIVED",
-      refundEstimate: 0,
-      order: { counterSale: true },
-      customer: { isWalkIn: true },
-      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: true }],
-    } as unknown as Return;
-    renderWithProviders(<ReturnDetailPage />);
-    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
-    expect(await screen.findByText("Nothing to pay back.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Refund by")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Resolve Return" }).pop()).toBeEnabled();
-  });
-
-  it("W-3157: a 0.00 close with no memo reads 'No credit' as its method", () => {
-    mockReturn = {
-      ...baseReturn,
-      kind: "STANDARD",
-      status: "REFUNDED",
-      refundMethod: "CREDIT_NOTE",
-      refundAmount: 0,
-      refundedAt: "2026-12-01T10:00:00.000Z",
-    } as unknown as Return;
-    renderWithProviders(<ReturnDetailPage />);
-    expect(screen.getByText("No credit")).toBeInTheDocument();
-  });
-
-  it("W-3157: at 0.00 with nothing restocked the dialog claims no stock", async () => {
-    mockReturn = {
-      ...baseReturn,
-      kind: "STANDARD",
-      status: "RECEIVED",
-      refundEstimate: 0,
-      items: [{ id: "ri-1", productId: "p-a", qty: 34, neverBilledQty: 34, restock: false }],
-    } as unknown as Return;
-    renderWithProviders(<ReturnDetailPage />);
-    fireEvent.click(screen.getByRole("button", { name: /resolve/i }));
-    expect(await screen.findByText("No credit memo is made.")).toBeInTheDocument();
-  });
-
-  it("W-3157: a 0.00 return closed as cash offers Undo and never says it was paid back", async () => {
-    mockReturn = {
-      ...baseReturn,
-      kind: "STANDARD",
-      status: "REFUNDED",
-      refundMethod: "EXTERNAL_REFUND",
-      refundAmount: 0,
-      refundedAt: "2026-12-01T10:00:00.000Z",
-    } as unknown as Return;
-    renderWithProviders(<ReturnDetailPage />);
-    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
-    expect(screen.queryByText(/paid back|Refunded \(cash/)).not.toBeInTheDocument();
-    expect(screen.getByText("No credit")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
   });
 });
 

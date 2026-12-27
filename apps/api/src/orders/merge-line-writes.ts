@@ -17,7 +17,6 @@ import { mergeBoxedContributions } from "./buyer-merge-pricing";
 import { groupContributionsByPack, type PackCandidate } from "./merge-pack-resolve";
 import { compositionStampOf } from "./order-composition";
 import { foldTarget } from "./fold-target";
-import { foldedPieceTax, hasPieceTax } from "./held-piece-tax";
 import {
   carryOverrideStamp,
   hasOverrideStamp,
@@ -53,13 +52,6 @@ export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
   backorderedPieces?: unknown;
   /** SA ruling (#3418): the line's author marker; a loser's is RESOLVED first (`loserLinesOf`). Unset = BUYER. */
   authorChannel?: string | null;
-  createdAt?: Date | string | null;
-  /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
-  ownPack?: number;
-  /** W-3068: the pack a taxed plain line was sold in, when it is not today's; unset = today's. */
-  soldPack?: number;
-  /** W-3068: its stored tax, read by the fold only. */
-  categoryTaxAmount?: unknown;
   /** W-1187: a LOSER line's rank in the sequence the merge appends in (`loserLineRanks`); unset on a winner line. */
   appendRank?: number;
 }
@@ -96,8 +88,6 @@ export interface MergeLineWriteData extends OverrideStamp {
   categoryTaxType: CategoryTaxType | null;
   categoryTaxRate: number | null;
   categoryPriceIncludesTax: boolean | null;
-  /** W-3068: the folded lines' per-piece tax, held or priced by the recompute after the merge; absent on other lines. */
-  categoryTaxAmount?: number;
   /** #2717 M3: a moved/created FIXED line keeps the recipe stamp it had; absent on plain lines. */
   compositionMode?: string;
   recipeId?: string | null;
@@ -106,13 +96,11 @@ export interface MergeLineWriteData extends OverrideStamp {
   backorderedPieces?: number;
   /** SA ruling (#3418): the folded line's OWN author: STAFF only when every folded contribution was STAFF. */
   authorChannel: OrderItemAuthorChannel;
-  /** W-3008: the oldest date of the folded lines: what sizes a plain line (products/pack-history.ts). */
-  createdAt?: Date;
 }
 
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
-  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal" | "createdAt" | "categoryTaxAmount"
+  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal"
 > & {
   promoFreeUnits?: number | null;
   backorderedPieces?: number;
@@ -121,8 +109,7 @@ type MergeLineUpdateData = Pick<
 
 export type MergeLineWrite =
   | { kind: "update"; lineId: string; data: MergeLineUpdateData }
-  /** W-3008: `ownPack` is the created line's size when it is not today's pack; read by the free goods step, never stored. */
-  | { kind: "create"; data: MergeLineWriteData; ownPack?: number };
+  | { kind: "create"; data: MergeLineWriteData };
 
 export interface MergeWarning {
   /** SA-124: `packMismatch` is a genuine disagreement (packsSeen has 2+ entries); `livePackFallback`
@@ -141,14 +128,9 @@ export interface BuildMergeLineWritesOptions {
   liveUnitsPerBoxFor: (productId: string) => number;
 }
 
-/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain) and the same own size (W-3008), sold in the same pack (W-3068). */
+/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain). */
 const versionKey = (li: MergeLine): string =>
-  `${li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : ""}|${li.ownPack ?? ""}|${li.soldPack ?? ""}`;
-
-const oldestDate = (lines: readonly MergeLine[]): { createdAt?: Date } => {
-  const dates = lines.flatMap((li) => (li.createdAt ? [new Date(li.createdAt).getTime()] : []));
-  return dates.length > 0 ? { createdAt: new Date(Math.min(...dates)) } : {};
-};
+  li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : "";
 
 /** SA-716: the markers of `lines` summed at the column's 3 decimals; the carried value. */
 const markerSum = (lines: readonly MergeLine[]): number =>
@@ -247,12 +229,7 @@ export function buildMergeLineWrites(
   for (const { productId, winner: winnerLinesForProduct, losers } of buckets) {
     if (losers.length === 0) continue; // nothing contributed by any loser — every winner line is untouched.
 
-    // W-3008: lines of an older size stay plain (their date says the size), so today's pack never splits them.
-    const older = losers[0].ownPack != null || losers[0].soldPack != null;
-    const liveUpb = older ? 1 : opts.liveUnitsPerBoxFor(productId);
-    /** W-3068: the tax of `lines` on the one line they become. */
-    const taxOf = (...lines: MergeLine[]) =>
-      hasPieceTax(lines[0]) ? { categoryTaxAmount: foldedPieceTax(lines) } : {};
+    const liveUpb = opts.liveUnitsPerBoxFor(productId);
     const { groups, disagreement, packsSeen, usedLivePack } = groupContributionsByPack(
       winnerLinesForProduct,
       losers,
@@ -279,7 +256,6 @@ export function buildMergeLineWrites(
         const c = group.contributions[0];
         writes.push({
           kind: "create",
-          ownPack: c.ownPack,
           data: {
             productId,
             appendRank: rankOf(c),
@@ -305,8 +281,6 @@ export function buildMergeLineWrites(
             ...carryOverrideStamp(c), // row 510: a fold keeps the acknowledged sale
             ...(markerSum([c]) > 0 ? { backorderedPieces: markerSum([c]) } : {}),
             authorChannel: authorOfFold([c]), // the moved line keeps its own author
-            ...oldestDate([c]),
-            ...(hasPieceTax(c) ? { categoryTaxAmount: Number(c.categoryTaxAmount ?? 0) } : {}),
           },
         });
         continue;
@@ -363,14 +337,11 @@ export function buildMergeLineWrites(
             ...(stampFill ? carryOverrideStamp(stampFill) : {}),
             // A buyer's quantity folded into the winner's line makes it BUYER; a staff fold leaves its marker.
             ...(authorOfFold(losersInGroup) === "BUYER" ? { authorChannel: "BUYER" as const } : {}),
-            ...oldestDate([group.winnerInGroup!, ...losersInGroup]),
-            ...taxOf(group.winnerInGroup!, ...losersInGroup),
           },
         });
       } else {
         writes.push({
           kind: "create",
-          ownPack: primary.ownPack,
           data: {
             productId,
             appendRank: Math.min(...losersInGroup.map(rankOf)),
@@ -398,8 +369,6 @@ export function buildMergeLineWrites(
               ? { backorderedPieces: markerSum(losersInGroup) }
               : {}),
             authorChannel: authorOfFold(losersInGroup),
-            ...oldestDate(losersInGroup),
-            ...taxOf(...losersInGroup),
           },
         });
       }
