@@ -48,15 +48,17 @@ export interface ProductCreateDraft {
  * is deliberately no shared fallback key, or one staff member's draft could be offered to another on
  * the same browser.
  */
-export function draftKey(): string | null {
+export function userDraftKey(base: string): string | null {
   try {
     const u = getStoredUser();
-    if (u?.id) return `${KEY_BASE}:${u.tenantSlug ?? "-"}:${u.id}`;
+    if (u?.id) return `${base}:${u.tenantSlug ?? "-"}:${u.id}`;
   } catch {
     /* no account, no draft */
   }
   return null;
 }
+
+export const draftKey = () => userDraftKey(KEY_BASE);
 
 export function draftHasInput(fields: DraftFields): boolean {
   return FIELD_KEYS.some((k) => fields[k].trim() !== EMPTY_DRAFT_FORM[k]);

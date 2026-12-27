@@ -75,6 +75,7 @@ import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bi
 import { addDaysIso } from "@/lib/invoice-terms";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
+import { useKeptBill } from "./_components/kept-bill";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
@@ -214,6 +215,7 @@ function CreateBillModal({
   fromPo?: PurchaseOrder | null;
 }) {
   const { toast } = useToast();
+  const router = useRouter();
   const createBill = useCreateVendorBill();
   const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
@@ -237,6 +239,9 @@ function CreateBillModal({
   // Set when the operator types straight into the Due Date field: their exact
   // date then wins over the terms-driven recompute (mirrors invoices/new).
   const dueDateEditedRef = React.useRef(false);
+  // W-2995: with the due date, the choices a person made (an untouched one is worked out again).
+  const billDateEditedRef = React.useRef(false);
+  const termsPickedRef = React.useRef(false);
   // Guards the supplier-default prefill to once per supplier selection, so
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
@@ -293,31 +298,81 @@ function CreateBillModal({
     billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
+  // A kept bill's purchase order, put back after its supplier.
+  const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
+  const standardSupplierId: string = prefs?.[PREF.billLastSupplierId] ?? "";
+  const restoredPoRef = React.useRef<{ id: string; poNumber: string } | null>(null);
+  const linkedPo = purchaseOrders.find((p) => p.id === purchaseOrderId);
+  const kept = useKeptBill<LineItemRow>(
+    isOpen && !fromPo,
+    {
+      supplierId,
+      po: purchaseOrderId
+        ? {
+            id: purchaseOrderId,
+            poNumber:
+              linkedPo?.poNumber ??
+              (restoredPoRef.current?.id === purchaseOrderId ? restoredPoRef.current.poNumber : ""),
+          }
+        : null,
+      billDate: billDateEditedRef.current ? billDate : undefined,
+      dueDate: dueDateEditedRef.current ? dueDate : undefined,
+      termsLabel,
+      termsPicked: termsPickedRef.current,
+      invoiceNumber: supplierInvoiceNumber,
+      notes,
+      lines: lineItems,
+    },
+    standardSupplierId,
+  );
+
+  /** A new form: empty, or as it was left (W-2995). */
+  function startForm() {
+    const { kept: was, bill } = fromPo
+      ? { kept: null, bill: newCreateKeys() }
+      : kept.open(standardSupplierId);
+    const today = tenantTodayIso(zone);
+    const date = was?.billDate ?? today;
+    const terms = was?.termsLabel ?? "";
+    const days = getDaysForBillTerms(terms);
+    billDateEditedRef.current = was?.billDate !== undefined;
+    dueDateEditedRef.current = was?.dueDate !== undefined;
+    termsPickedRef.current = !!was?.termsPicked;
+    seededSupplierRef.current = was?.supplierId || null;
+    keptPoRef.current = was?.po ? { supplierId: was.supplierId, id: was.po.id } : null;
+    restoredPoRef.current = was?.po ?? null;
+    setSupplierId(was ? was.supplierId : standardSupplierId);
+    setPurchaseOrderId(was?.po?.id ?? "");
+    setBillDate(date);
+    setDueDate(was?.dueDate ?? (days !== null && date ? addDaysIso(date, days) : ""));
+    setTermsLabel(terms);
+    setNotes(was?.notes ?? "");
+    setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
+    setLineItems(was ? was.lines.map((l) => ({ ...l, key: nextLineKey() })) : [emptyLineItem()]);
+    setErrors({});
+    setDuplicate(null);
+    setPoRefusal(null);
+    setSaved(null);
+    keys.current = { ...newKeySet(), bill };
+  }
+
+  function startEmpty() {
+    kept.forget();
+    startForm();
+    document.getElementById("bill-supplier")?.focus();
+  }
 
   React.useEffect(() => {
-    if (isOpen) {
-      setSupplierId("");
-      setPurchaseOrderId("");
-      setBillDate(tenantTodayIso(zone));
-      setDueDate("");
-      setTermsLabel("");
-      dueDateEditedRef.current = false;
-      seededSupplierRef.current = null;
-      setNotes("");
-      setSupplierInvoiceNumber("");
-      setLineItems([emptyLineItem()]);
-      setErrors({});
-      setDuplicate(null);
-      setPoRefusal(null);
-      setSaved(null);
-      keys.current = newKeySet();
-      if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
-    }
+    if (isOpen) startForm();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   // A purchase order the bill was opened from stays linked while its own supplier is selected.
   React.useEffect(() => {
-    setPurchaseOrderId(fromPo && supplierId === fromPo.supplier?.id ? fromPo.id : "");
+    const was = keptPoRef.current;
+    keptPoRef.current = null;
+    const back = was?.supplierId === supplierId ? was.id : "";
+    setPurchaseOrderId(fromPo && supplierId === fromPo.supplier?.id ? fromPo.id : back);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId]);
 
@@ -362,6 +417,7 @@ function CreateBillModal({
   }, [supplierId, suppliers]);
 
   function handleTermsLabelChange(t: string) {
+    termsPickedRef.current = true;
     setTermsLabel(t);
     const days = getDaysForBillTerms(t);
     if (days !== null) {
@@ -424,9 +480,19 @@ function CreateBillModal({
         keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
-        onSuccess: () => {
+        onSuccess: (bill) => {
+          kept.forget();
           savePrefs.mutate({ [PREF.billLastSupplierId]: supplierId });
-          toast({ title: "Supplier bill created", variant: "success" });
+          toast({
+            // W-3048: a bill on a purchase order never moves stock itself.
+            title: purchaseOrderId
+              ? "Bill saved. Its purchase order moves the stock, not this bill."
+              : "Bill saved. Stock goes up when you mark it received.",
+            variant: "success",
+            action: bill?.id
+              ? { label: "View bill", onClick: () => router.push(`/vendor-bills/${bill.id}`) }
+              : undefined,
+          });
           onClose();
         },
         onError: (err: unknown) => {
@@ -580,6 +646,21 @@ function CreateBillModal({
               )}
             </div>
           )}
+          {kept.restored && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-1 text-sm text-navy/80"
+            >
+              <span>Kept from before you closed it.</span>
+              <button
+                type="button"
+                onClick={startEmpty}
+                className="min-h-11 shrink-0 px-2 font-medium underline"
+              >
+                Start empty
+              </button>
+            </div>
+          )}
           <BillCreateAnswer
             saved={saved}
             duplicate={duplicate}
@@ -664,14 +745,16 @@ function CreateBillModal({
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-50"
             >
               <option value="">No linked PO</option>
-              {(fromPo && !purchaseOrders.some((p) => p.id === fromPo.id)
-                ? [fromPo, ...purchaseOrders]
-                : purchaseOrders
-              ).map((po) => (
-                <option key={po.id} value={po.id}>
-                  {po.poNumber}
-                </option>
-              ))}
+              {[fromPo, kept.restored?.po]
+                .reduce<Array<{ id: string; poNumber: string }>>(
+                  (all, po) => (po && !all.some((p) => p.id === po.id) ? [po, ...all] : all),
+                  purchaseOrders,
+                )
+                .map((po) => (
+                  <option key={po.id} value={po.id}>
+                    {po.poNumber}
+                  </option>
+                ))}
             </select>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -682,7 +765,10 @@ function CreateBillModal({
                 {...invalidProps(errors.billDate, "bill-date-err")}
                 type="date"
                 value={billDate}
-                onChange={(e) => handleBillDateChange(e.target.value)}
+                onChange={(e) => {
+                  billDateEditedRef.current = true;
+                  handleBillDateChange(e.target.value);
+                }}
                 className={cn(
                   "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                   errors.billDate ? "border-danger" : "border-surface-border",
