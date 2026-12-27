@@ -251,6 +251,7 @@ function CreateBillModal({
   const [createProductForIndex, setCreateProductForIndex] = React.useState<number>(-1);
   const [createProductSearch, setCreateProductSearch] = React.useState("");
   const [scanInput, setScanInput] = React.useState("");
+  const [lookingUp, setLookingUp] = React.useState(0); // scans without an answer yet
   const scanInputRef = React.useRef<HTMLInputElement>(null);
   const lineItemsRef = React.useRef(lineItems);
   React.useEffect(() => {
@@ -263,40 +264,35 @@ function CreateBillModal({
   const handleBillScan = React.useCallback(
     async (code: string, picked?: ProductOption) => {
       if (!code.trim() && !picked) return;
+      setScanInput(""); // before the lookup: a scanner's next code must not join this one
       setScanMatches([]);
-      let product = picked;
-      let miss = "";
-      if (!product) {
-        const found = await resolveBillScan(code);
-        ({ product, miss } = found);
-        setScanMatches(found.matches ?? []);
-      }
+      setLookingUp((n) => n + 1);
+      const { product, matches, miss } = picked
+        ? { product: picked, matches: [], miss: "" }
+        : await resolveBillScan(code);
+      setLookingUp((n) => n - 1);
+      setScanMatches(matches ?? []);
       if (!product) {
         toast({ title: miss, variant: "error" });
-        setScanInput("");
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
-      if (existing >= 0) {
-        setLineItems((prev) =>
-          prev.map((li, i) =>
+      // Matched against the rows of the same update, so two answers together both count.
+      setLineItems((prev) => {
+        const { existing, fresh } = scanTarget(product, prev);
+        if (existing >= 0)
+          return prev.map((li, i) =>
             i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
-          ),
-        );
-      } else {
+          );
         const newItem: LineItemRow = {
           productId: product.id,
           description: displayProductName(product),
           ...fresh,
         };
-        setLineItems((prev) => {
-          // Replace a single empty item if present
-          if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
-          return [...prev, newItem];
-        });
-      }
-      setScanInput("");
+        // Replace a single empty item if present
+        if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
+        return [...prev, newItem];
+      });
       scheduleScannerRefocus(scanInputRef, 50);
     },
     [toast],
@@ -629,8 +625,9 @@ function CreateBillModal({
                   handleBillScan(scanInput);
                 }
               }}
-              className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
+              className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
+            <small aria-live="polite">{lookingUp > 0 && "Looking up…"}</small>
           </div>
           {scanMatches.length > 0 && (
             <DidYouMeanPicker
