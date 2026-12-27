@@ -266,31 +266,27 @@ function CreateBillModal({
       if (!code.trim() && !picked) return;
       setScanInput(""); // before the lookup: a scanner's next code must not join this one
       setScanMatches([]);
-      let product = picked;
-      let miss = "";
-      if (!product) {
-        setLookingUp((n) => n + 1);
-        const found = await resolveBillScan(code);
-        setLookingUp((n) => n - 1);
-        ({ product, miss } = found);
-        setScanMatches(found.matches ?? []);
-      }
+      setLookingUp((n) => n + 1);
+      const { product, matches, miss } = picked
+        ? { product: picked, matches: [], miss: "" }
+        : await resolveBillScan(code);
+      setLookingUp((n) => n - 1);
+      setScanMatches(matches ?? []);
       if (!product) {
         toast({ title: miss, variant: "error" });
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      const scanned = product;
       // Matched against the rows of the same update, so two answers together both count.
       setLineItems((prev) => {
-        const { existing, fresh } = scanTarget(scanned, prev);
+        const { existing, fresh } = scanTarget(product, prev);
         if (existing >= 0)
           return prev.map((li, i) =>
             i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
           );
         const newItem: LineItemRow = {
-          productId: scanned.id,
-          description: displayProductName(scanned),
+          productId: product.id,
+          description: displayProductName(product),
           ...fresh,
         };
         // Replace a single empty item if present
@@ -631,9 +627,7 @@ function CreateBillModal({
               }}
               className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
-            <span aria-live="polite" className="text-xs">
-              {lookingUp > 0 && "Looking up…"}
-            </span>
+            <small aria-live="polite">{lookingUp > 0 && "Looking up…"}</small>
           </div>
           {scanMatches.length > 0 && (
             <DidYouMeanPicker

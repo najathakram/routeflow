@@ -389,7 +389,7 @@ describe("New supplier bill: scanning fast (W-3266)", () => {
     const dialog = await openDialog();
     expect(within(dialog).queryByText("Looking up…")).toBeNull();
     fire(dialog, code);
-    expect(within(dialog).getByText("Looking up…")).toHaveAttribute("aria-live", "polite");
+    expect(within(dialog).getByText("Looking up…").closest("[aria-live=polite]")).toBeVisible();
     await answerAll();
     expect(within(dialog).queryByText("Looking up…")).toBeNull();
   });
