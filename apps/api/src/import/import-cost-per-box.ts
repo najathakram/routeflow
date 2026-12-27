@@ -100,7 +100,7 @@ export class CostQuestion {
  * `values`, before any write door reads them.
  * `n` is the pack the row leaves with: its own Units Per Box cell, else the stored pack (update), else the family's
  * (variant create). No pack, 0 or below 1: the row is refused, never divided and never stored as the box figure.
- * `pieceCost` is a fallback: it is the cost only when the row has neither of the others, and it is never asked about.
+ * `pieceCost` is a fallback: only when the row has neither of the others is it read, and then as Cost, question and all.
  */
 export async function applyBoxCost(
   values: Row,
@@ -110,16 +110,18 @@ export async function applyBoxCost(
 ): Promise<CostPerBoxResult> {
   const boxCell = values.costPerBox as string | undefined;
   delete values.costPerBox;
-  const pieceCell = values.pieceCost as number | null | undefined;
+  let spare = values.pieceCost as number | null | undefined;
   delete values.pieceCost;
-  const cost = values.standardCost as number | undefined;
-  if (boxCell === undefined && cost === undefined) {
-    if (pieceCell != null) values.standardCost = pieceCell;
-    return { refused: false, notes: pieceCell === null ? [pieceCostNotReadNote] : [] };
+  if (boxCell === undefined && values.standardCost === undefined) {
+    if (spare == null)
+      return { refused: false, notes: spare === null ? [pieceCostNotReadNote] : [] };
+    values.standardCost = spare;
+    spare = undefined;
   }
+  const cost = values.standardCost as number | undefined;
   const unused = (used: number) =>
-    pieceCell != null && roundMoney(pieceCell) !== roundMoney(used)
-      ? [pieceCostNotUsedNote(pieceCell, used)]
+    spare != null && roundMoney(spare) !== roundMoney(used)
+      ? [pieceCostNotUsedNote(spare, used)]
       : [];
 
   const own = values.unitsPerBox as number | undefined;
