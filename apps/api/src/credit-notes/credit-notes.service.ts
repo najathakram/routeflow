@@ -1,3 +1,4 @@
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import type { MemoAutoApplyResult } from "@routeflow/types";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
@@ -225,7 +226,8 @@ export class CreditNotesService {
     });
     const totalExisting = roundMoney(ownNotes.reduce((sum, n) => sum + Number(n.amount), 0));
     const invoiceTotal = Number(invoice.total);
-    if (totalExisting + dto.amount > invoiceTotal + 0.001) {
+    // A return's refund over several invoices is one memo: the order-wide checks below hold it, not this one invoice.
+    if (!opts.pooledRefund && totalExisting + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
         `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
@@ -343,6 +345,7 @@ export class CreditNotesService {
     // B960: with the order pool active (2+ creditable invoices) the pool is the ONE source for itemless refund lumps (it attributes
     // each across the COMBINED lines); the per-invoice legacy term would attribute the same lump to THIS invoice's lines and
     // refuse what the pool allows. The line's own credit note items and inline returns still bind per line.
+    await billedAtSoldSize(db, invoice.items ?? []);
     const lineCredits = await loadLineCredits(
       db,
       dto.invoiceId,

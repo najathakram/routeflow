@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { normalizeBoxesPieces, resolveStoredLinePack } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { markOwnPack, packSizeOf } from "../products/pack-history";
 
 /**
  * SA-841 (B207): each product's LIVE pack, as a map, for `foldMergeItems`. One batched, tenant-scoped read of the
@@ -22,6 +23,32 @@ export async function loadLiveUnitsPerBoxByProduct(
     select: { id: true, unitsPerBox: true },
   });
   return new Map(rows.map((product) => [product.id, Number(product.unitsPerBox ?? 0)]));
+}
+
+/** W-3008: `markOwnPack` for a caller that has not read today's packs itself. */
+export async function markOwnPackToday(
+  db: any,
+  lines: Parameters<typeof markOwnPack>[1],
+): Promise<Map<string, number>> {
+  const live = await loadLiveUnitsPerBoxByProduct(
+    db,
+    lines.map((l) => l.productId ?? ""),
+  );
+  await markOwnPack(db, lines, live);
+  return live;
+}
+
+/** The same on the invoice, whose save writes a plain line's own pack on the order line: that line says its size itself. */
+export async function markBilledPackToday(
+  db: any,
+  lines: Parameters<typeof markOwnPack>[1],
+): Promise<void> {
+  const live = await markOwnPackToday(db, lines);
+  for (const li of lines) {
+    if (li.unitsPerBox == null || li.boxes != null || li.pieces != null) continue;
+    const size = packSizeOf(li.unitsPerBox);
+    if (li.productId && size !== packSizeOf(live.get(li.productId))) li.ownPack = size;
+  }
 }
 
 /** The stored line fields `resolveStoredLinePack` reads (a Prisma `orderItem` row, Decimals and all). */

@@ -13,7 +13,6 @@ describe("ReturnsController#findAll limit clamp (W-2258)", () => {
     {} as any,
     {} as any,
     {} as any,
-    {} as any,
   );
   const call = (limit?: string) =>
     controller.findAll(

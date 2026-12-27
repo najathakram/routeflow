@@ -62,7 +62,10 @@ export function refundBusy(): ConflictException {
 
 /** 409: the return was resolved by another request while this one waited. */
 export const refundAlreadyResolved = (): ConflictException =>
-  new ConflictException(REFUND_ALREADY_RESOLVED_MESSAGE);
+  new ConflictException({
+    code: API_ERROR_CODES.RETURN_ALREADY_RESOLVED,
+    message: REFUND_ALREADY_RESOLVED_MESSAGE,
+  });
 
 /** True when `err` is the "nothing billed" refusal of `billedBasisFor` (the plain 400, or its coded RETURN_NOTHING_BILLED form). */
 export function isNothingBilledRefusal(err: unknown): boolean {

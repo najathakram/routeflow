@@ -125,6 +125,9 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 
+/** W-3008: the staff merge reads the stored lines' pack history; these products never changed pack. */
+const NO_PACK_HISTORY = { forTenant: () => ({ auditLog: { findMany: async () => [] } }) };
+
 const operatorPayload = {
   sub: "user-op",
   username: "operator",
@@ -335,6 +338,7 @@ function statefulOrdersService(opts: { orderKey: string | null; throwAfterFirstF
     // Fold stand-in; records the key only when the caller hands it in (the fixed controller does).
     liveTrioByProduct: jest.fn().mockResolvedValue(new Map()),
     liveUnitsPerBoxByProduct: jest.fn().mockResolvedValue(new Map()), // SA-841
+    prisma: NO_PACK_HISTORY,
     updateOrderItems: jest.fn(
       async (
         _id: string,

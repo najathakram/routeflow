@@ -181,6 +181,11 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "re-stamps a surviving line's stored composition after a replace-all; updateOrderItems syncs at its end",
   },
+  "orders/line-rebuild-carry.ts::captureLineCarry": {
+    kind: "exempt",
+    reason:
+      "W-3008: createdAt only, on a line re-created inside updateOrderItems, which syncs at its end",
+  },
   "orders/unit-line-edit.ts::createUnitLine": {
     kind: "exempt",
     reason: "a unit-aware line is never composed (COMPOSED_UNIT_LINE)",

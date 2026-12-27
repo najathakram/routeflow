@@ -24,6 +24,7 @@
  * (see `issueCreditInTx`'s doc comment and `sumInlineReturnCredit`'s), HIGH-3 moves approve's
  * body onto a validated DTO, MED-5/6/7 are documented at their own call sites below.
  */
+import { billedAtSoldSize } from "../products/billed-at-sold-size";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import {
@@ -63,14 +64,18 @@ import {
   loadOrderPool,
   loadOrderRefundRoom,
   orderRoomRefusal,
+  orderWideCredits,
   pooledTakeRefusal,
   toHeadroomLine,
+  withoutMemoPieces,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { IdempotencyService } from "../common/idempotency.service";
 import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
+import { PACK_LINE_SELECT, standardPackBases } from "./returns-pieces.util";
+import { basisKeyOf, type ProductPackBasis } from "./returns-restock-pieces";
 import { restockReturnItems } from "./returns-restock.util";
 import { billedPart } from "./never-billed-split";
 
@@ -80,7 +85,12 @@ const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQ
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
-import { creditOverrideAuditItems } from "./inline-returns-pricing";
+import {
+  creditOverrideAuditItems,
+  cutChunksTo,
+  refit,
+  type PricedChunk,
+} from "./inline-returns-pricing";
 import { assertWalkInCaptureRefused } from "./walk-in-return-guard";
 import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-guard";
 import type { CaptureInlineReturnDto, InlineReturnLinesDto } from "./dto/capture-inline-return.dto";
@@ -129,13 +139,10 @@ import type { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
 import type { InlineReturnHeadroomRefusal } from "@routeflow/types";
 
 /** The chunk fields the line-headroom check reads (the quote's and the capture's priced chunks both carry them). */
-type HeadroomChunk = {
-  sourceInvoiceItemId: string | null;
-  pieces: number;
-  subtotal: number;
-  taxAmount?: number;
-  categoryTax?: number;
-};
+type HeadroomChunk = Pick<
+  PricedChunk,
+  "sourceInvoiceItemId" | "pieces" | "subtotal" | "taxAmount" | "categoryTax" | "unitPrice"
+>;
 
 /** SA-1090 A-1: the standalone capture transaction's budget; the same 15 s the order paths give the same work (orders.service.ts). */
 export const INLINE_CAPTURE_TX_TIMEOUT_MS = 15_000;
@@ -236,11 +243,20 @@ export class InlineReturnsService {
     // from MULTIPLE source orders, unlike a STANDARD return.
     const bySource = new Map<string, Map<string, number>>();
     // F8 (L-427): only the billed part reverses; never-billed pieces were never charged (the STANDARD receive's rule)
+    const basesOf = new Map<string, Map<string, ProductPackBasis>>();
     for (const item of (ret.items as any[]).map(billedPart)) {
-      if (!item.sourceOrderId || !(Number(item.qty) > 0)) continue;
-      const m = bySource.get(item.sourceOrderId) ?? new Map<string, number>();
-      m.set(item.productId, (m.get(item.productId) ?? 0) + Number(item.qty));
-      bySource.set(item.sourceOrderId, m);
+      const orderId = item.sourceOrderId;
+      if (!orderId || !(Number(item.qty) > 0)) continue;
+      if (item.sourceOrderItemId && !basesOf.has(orderId)) {
+        const lines = await tx.orderItem.findMany({ where: { orderId }, select: PACK_LINE_SELECT });
+        basesOf.set(orderId, await standardPackBases(tx, orderId, lines));
+      }
+      // W-3008: on a sale in two sizes, the line the credit came off gives back its own tax, never the first row's
+      const bases = basesOf.get(orderId) ?? new Map();
+      const key = basisKeyOf(bases, item.productId, item.sourceOrderItemId);
+      const m = bySource.get(orderId) ?? new Map<string, number>();
+      m.set(key, (m.get(key) ?? 0) + Number(item.qty));
+      bySource.set(orderId, m);
     }
     for (const [sourceOrderId, returnedByProduct] of bySource) {
       await this.ledger.reverseReturnEntries({
@@ -297,15 +313,15 @@ export class InlineReturnsService {
   async quote(dto: QuoteInlineReturnDto, user: JwtPayload, door: InlineReturnDoor = "inline") {
     await this.assertInlineReturnAllowed(user, door); // the order paths' own check, with the door
     const quoted = await this.quoteService.quote(dto, user, { memoFields: door === "credit-memo" });
-    if (door !== "credit-memo") return quoted;
+    const chunks = quoted.chunks.map((c) => ({ ...c }));
+    const headroomRefusal = await this.lineHeadroomRefusal(this.prisma.forTenant(), chunks, {
+      readOnly: true,
+    });
+    const fitted = headroomRefusal ? quoted : refit(quoted, chunks);
+    if (door !== "credit-memo") return fitted;
     // B1660 PR-3c (plan-w1504 lens ruling): the Credit memo form shows the capture's OWN line-headroom refusal as the clerk types,
-    // read-only and never thrown, from the quote's own priced chunks. The gated order-entry and driver quote pays for no extra read.
-    return {
-      ...quoted,
-      headroomRefusal: await this.lineHeadroomRefusal(this.prisma.forTenant(), quoted.chunks, {
-        readOnly: true,
-      }),
-    };
+    // read-only and never thrown, from the quote's own priced chunks. Every quote reads it (W-3008): it shows what the save credits.
+    return { ...fitted, headroomRefusal };
   }
 
   /**
@@ -380,7 +396,8 @@ export class InlineReturnsService {
     );
     // B961: a staff order create without the already-returned reason refuses HERE, before the number is reserved.
     this.alreadyReturnedPolicy(lines.items, priced.chunks, user);
-    return priced.total;
+    await this.assertWithinLineHeadroom(db, priced.chunks, { readOnly: true }); // W-3008: what the save will credit
+    return refit(priced, priced.chunks).total;
   }
 
   /** Post-commit only, like every credit-note event here. */
@@ -496,6 +513,7 @@ export class InlineReturnsService {
 
     // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
     await this.assertWithinLineHeadroom(tx, priced.chunks);
+    Object.assign(priced, refit(priced, priced.chunks));
 
     // W-913: a walk-in return is a till refund, never store credit: judged before any write (a REFUND keeps assertRefundable)
     if (!opts.forRefund) {
@@ -689,6 +707,7 @@ export class InlineReturnsService {
       });
     }
 
+    Object.assign(created, { alreadyCredited: priced.alreadyCredited });
     return {
       replayed: false as const,
       // B961: tell the driver WHY it is held (readable; not persisted: derived from the `holdReason` COLUMN, here and on a replay)
@@ -893,8 +912,8 @@ export class InlineReturnsService {
   }
 
   /**
-   * B948 / SA-628a (c): refuses (409 RETURN_REFUND_OVER_LINE_HEADROOM, never clips) a capture whose chunks would credit a source
-   * invoice line past what it still has under the ONE shared per-line headroom (credit-note items + the legacy itemless term +
+   * B948 / SA-628a (c): refuses (409 RETURN_REFUND_OVER_LINE_HEADROOM; W-3008: money alone is cut to what is left) a capture whose
+   * chunks would credit a source invoice line past what it still has under the ONE per-line headroom (credit-note items + legacy +
    * earlier inline returns). Lock order Order (already held) -> Invoice rows (id-sorted, tenant-scoped) -> credit reads (SA-214).
    * Chunks with no source line (unreferenced pricing) carry no line to cap.
    */
@@ -915,8 +934,13 @@ export class InlineReturnsService {
   private async lineHeadroomRefusal(
     tx: any,
     chunks: HeadroomChunk[],
-    opts: { readOnly?: boolean } = {},
+    opts: { readOnly?: boolean; cuts?: number } = {},
   ): Promise<InlineReturnHeadroomRefusal | null> {
+    // W-3008: one cut per line, product and order is all there can be; past that it is the plain refusal, never a loop
+    const cuts = (opts.cuts ?? 0) + 1;
+    const cut = (...a: Parameters<typeof cutChunksTo>) =>
+      cuts <= 3 * chunks.length && cutChunksTo(...a);
+    const again = () => this.lineHeadroomRefusal(tx, chunks, { ...opts, cuts });
     const takes = new Map<string, { qty: number; amount: number }>();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -960,6 +984,7 @@ export class InlineReturnsService {
         },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       });
+      await billedAtSoldSize(tx, rows);
       const lines: HeadroomLine[] = rows.map(toHeadroomLine);
       const credited = await loadLineCredits(tx, invoiceId, lines);
       for (const line of lines) {
@@ -978,10 +1003,13 @@ export class InlineReturnsService {
           invoiceProductTakes.set(k, pt);
         }
         // the chunk's pieces, on the line's own qty axis (a boxed selling-unit line counts boxes)
-        const refusal = lineTakeRefusal(line, credited, {
-          qty: take.qty / (line.piecesPerQty ?? 1),
-          amount: take.amount,
-        });
+        const onLine = { qty: take.qty / (line.piecesPerQty ?? 1), amount: take.amount };
+        const goods = async () =>
+          withoutMemoPieces(tx, await orderWideCredits(tx, invoiceId, credited));
+        const refusal =
+          lineTakeRefusal(line, credited, onLine) && lineTakeRefusal(line, await goods(), onLine);
+        const own = chunks.filter((c) => c.sourceInvoiceItemId === line.id);
+        if (refusal && cut(own, refusal)) return again();
         if (refusal) {
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1025,8 +1053,12 @@ export class InlineReturnsService {
     )) {
       if ((await countCreditableInvoices(tx, orderId)) < 2) continue;
       const pool = await loadOrderPool(tx, orderId);
+      pool.credited = await withoutMemoPieces(tx, pool.credited);
       for (const [productId, take] of perProduct) {
         const refusal = pooledTakeRefusal(pool, productId, { amount: take.amount, qty: take.qty });
+        const ids = pool.lines.filter((l) => l.productId === productId).map((l) => l.id);
+        const own = chunks.filter((c) => ids.includes(c.sourceInvoiceItemId ?? ""));
+        if (refusal && cut(own, refusal)) return again();
         if (refusal)
           return {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1044,11 +1076,11 @@ export class InlineReturnsService {
     }
     // SA-1091 (row 631): the order-wide bound, per SOURCE order. The line and pool reads above are net and per line; a lump credit
     // note (no lines) or a recorded refund is invisible to them. The gross of what this return takes from an order's invoices, plus
-    // everything that order has already given back, may not pass what it billed (refused, never clipped). Same rows, same locks
-    // (the source invoices were written above), and the same check serves the quote (readOnly) and the capture.
+    // everything that order has already given back, may not pass what it billed (cut to what is left, refused at nothing). Same
+    // rows, same locks (the source invoices were written above), and the same check serves the quote (readOnly) and the capture.
     const grossBySource = new Map<
       string,
-      { orderId: string | null; invoiceId: string; gross: number }
+      { orderId: string | null; invoiceId: string; gross: number; own: HeadroomChunk[] }
     >();
     for (const c of chunks) {
       if (!c.sourceInvoiceItemId) continue;
@@ -1056,7 +1088,8 @@ export class InlineReturnsService {
       if (!invoiceId) continue;
       const orderId = invoiceOrder.get(invoiceId) ?? null;
       const key = orderId ?? `invoice:${invoiceId}`;
-      const prev = grossBySource.get(key) ?? { orderId, invoiceId, gross: 0 };
+      const prev = grossBySource.get(key) ?? { orderId, invoiceId, gross: 0, own: [] };
+      prev.own.push(c);
       prev.gross += Number(c.subtotal) + Number(c.taxAmount ?? 0) + Number(c.categoryTax ?? 0);
       grossBySource.set(key, prev);
     }
@@ -1065,6 +1098,7 @@ export class InlineReturnsService {
         await loadOrderRefundRoom(tx, { orderId: src.orderId, invoiceId: src.invoiceId }),
         roundMoney(src.gross),
       );
+      if (roomRefusal && cut(src.own, { remainingAmount: roomRefusal.left }, true)) return again();
       if (roomRefusal)
         return {
           code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
@@ -1283,7 +1317,10 @@ export class InlineReturnsService {
       // (the row vanished mid-request) refuses; a retry with the same returnKey replays and
       // returns the issued row.
       if (!reissued) throw new NotFoundException("Return not found");
-      return this.withParkedReversals(reissued);
+      return this.withParkedReversals({
+        ...reissued,
+        alreadyCredited: result.ret.alreadyCredited,
+      });
     }
     const captured = await this.withParkedReversals(result.ret);
     // SA-727: a REFUND capture says so until the refund is recorded (a STORE_CREDIT capture's response is unchanged)

@@ -133,3 +133,24 @@ describe("SA-1097 A-2 — the editor loads a stored line at the pack it was sold
     expect(lineDisplayPack(line({ boxes: null, pieces: null, qty: 4 }))).toBe(NOW_PACK);
   });
 });
+
+describe("W-3008: a plain line sold before its product's pack changed", () => {
+  const singles = (over: Partial<OrderItem> = {}) =>
+    line({ qty: 4, boxes: null, pieces: null, subtotal: 40, ...over });
+
+  it("4 singles load with no box entry, so 5 typed is 5 and no split is sent", () => {
+    const li = singles({ ownPack: 1 });
+    const loaded = buildEditItemFromLine(li);
+    expect(loaded).toMatchObject({ qty: 4, unitsPerBox: 1, boxSplit: false });
+    const edited: EditItemState = { ...loaded, qty: 5 };
+    expect(editLineSubtotal(edited)).toBe(50);
+    const [payload] = buildItemUpdates([edited], [li]);
+    expect(payload).toMatchObject({ id: "li-1", action: "UPDATE", qty: 5 });
+    expect(payload).not.toHaveProperty("boxes");
+    expect(payload).not.toHaveProperty("pieces");
+  });
+
+  it("a line sold in packs of 12 keeps its box entry, at today's pack as the server splits it", () => {
+    expect(buildEditItemFromLine(singles({ ownPack: 12 })).unitsPerBox).toBe(NOW_PACK);
+  });
+});

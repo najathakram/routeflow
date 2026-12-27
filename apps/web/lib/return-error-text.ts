@@ -1,7 +1,13 @@
 import { API_ERROR_CODES } from "@routeflow/types";
-import { RETURN_MIXED_UNIT_PRODUCT_COPY } from "./credit-note-error-copy";
+import {
+  outcomeUnknown,
+  refundErrorMessage,
+  RETURN_MIXED_UNIT_PRODUCT_COPY,
+  UNCONFIRMED_COPY,
+} from "./credit-note-error-copy";
+import { orderErrorText } from "./order-error-text";
 
-const CAP_REFUSAL = /^Return qty exceeds what is left on this line: /;
+const CAP_REFUSAL = /^Return qty (exceeds what is left on this line: |\(.+\) exceeds remaining )/;
 const RETRY = "Please try again.";
 
 /**
@@ -28,6 +34,19 @@ export function createReturnErrorText(err: unknown): string {
   )
     return sentence;
   return RETRY;
+}
+
+/**
+ * The toast text when a received return can't be refunded: the fixed copy for its code, else the server's own sentence
+ * (`orderErrorText`: 400, 404, 409 and 422 only) and what is true of the goods, which came in before the refund was asked
+ * for. A lost answer or a server error may have paid, so it says to check.
+ */
+export function resolveReturnErrorText(err: unknown): string {
+  const coded = refundErrorMessage(err);
+  if (coded) return coded;
+  if (outcomeUnknown(err)) return UNCONFIRMED_COPY;
+  const said = orderErrorText(err);
+  return `${said}${/[.!?]$/.test(said) ? "" : "."} Nothing was refunded. The return stays received, and goods already back in stock stay there.`;
 }
 
 /** A refusal the form explains itself, so the global mutation toast stands down and does not cover the sentence. */

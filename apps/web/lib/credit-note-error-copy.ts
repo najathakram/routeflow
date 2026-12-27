@@ -170,6 +170,10 @@ export const REFUND_NEEDS_PAID_INVOICE_COPY =
 export const RETURN_REFUND_BASIS_CHANGED_COPY =
   "The invoices for this order changed while the refund was being recorded, so nothing was refunded. Review the order and try again, or give store credit or cancel the return.";
 
+/** W-3008: refunded, cancelled or gone since the page was read (a second tab, a lost answer): it may have been paid. */
+export const RETURN_ALREADY_RESOLVED_COPY =
+  "This return was already settled or changed. Refresh to see it.";
+
 /** F4: a sale paid (partly) with store credit goes back as store credit. */
 export const REFUND_PAID_WITH_STORE_CREDIT_COPY =
   "This was paid with store credit, so it goes back as store credit. Give store credit instead.";
@@ -180,7 +184,7 @@ export const REFUND_EXCEEDS_CASH_PAID_COPY =
 
 /**
  * The refund toast text: the fixed copy for REFUND_NEEDS_PAID_INVOICE, REFUND_PAID_WITH_STORE_CREDIT, REFUND_EXCEEDS_CASH_PAID,
- * RETURN_REFUND_OVER_LINE_HEADROOM, RETURN_REFUND_BASIS_CHANGED, RETURN_NOTHING_BILLED, RETURN_ALREADY_REFUNDED, RETURN_MIXED_UNIT_PRODUCT and
+ * RETURN_REFUND_OVER_LINE_HEADROOM, RETURN_REFUND_BASIS_CHANGED, RETURN_ALREADY_RESOLVED, RETURN_NOTHING_BILLED, RETURN_ALREADY_REFUNDED, RETURN_MIXED_UNIT_PRODUCT and
  * COUNTER_SALE_DAY_CLOSED (by `response.data.code`), else the
  * caller's own text. Never the server message for these codes.
  */
@@ -198,6 +202,7 @@ export function refundErrorMessage(err: unknown, otherwise?: string): string | u
   if (code === API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID) return REFUND_EXCEEDS_CASH_PAID_COPY;
   // SA-750r3: a refund dated inside a closed day (a counter sale's register): store credit or a later date.
   if (code === API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED) return REFUND_DAY_CLOSED_COPY;
+  if (code === API_ERROR_CODES.RETURN_ALREADY_RESOLVED) return RETURN_ALREADY_RESOLVED_COPY;
   if (code === API_ERROR_CODES.RETURN_NOTHING_BILLED) return RETURN_NOTHING_BILLED_COPY;
   if (code === API_ERROR_CODES.RETURN_ALREADY_REFUNDED) return RETURN_ALREADY_REFUNDED_COPY;
   if (code === API_ERROR_CODES.RETURN_REFUND_BASIS_CHANGED) return RETURN_REFUND_BASIS_CHANGED_COPY;

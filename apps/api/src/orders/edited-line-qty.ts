@@ -1,5 +1,6 @@
 import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { packForLineEdit, storedLineEditShape } from "./live-pack-map";
+import { markOwnPack } from "../products/pack-history";
 
 /**
  * SA-1506 PR-1 prefactor (SA-065 class, behaviour-neutral): the per-line quantity + box/piece split resolution of
@@ -12,10 +13,16 @@ import { packForLineEdit, storedLineEditShape } from "./live-pack-map";
  *  - else a selling-unit / non-boxed line keeps boxes/pieces null.
  * The box size is resolved for a catalog line even on a qty-ONLY edit. A STORED split line reads the pack it was sold
  * in, never today's product pack; one that can't be read is refused (SA-1097, L-332).
+ *  - W-3008: whole packs typed onto a plain line sold at another size than today's pack ("5 cases" on 4 singles, from a
+ *    screen that showed today's pack) stay a plain count of 5: the same money, and the stock step reads the line's own size.
  */
 export async function resolveEditedLineQty(
   tx: Parameters<typeof packForLineEdit>[0],
-  li: Parameters<typeof packForLineEdit>[1] & { qty: unknown },
+  li: Parameters<typeof packForLineEdit>[1] & {
+    qty: unknown;
+    deliveredQty?: unknown;
+    createdAt?: Date | string | null;
+  },
   item: { qty?: number | null; boxes?: number | null; pieces?: number | null },
   warnSplit: (upb: number) => void,
 ): Promise<{ qty: number; boxes: number | null; pieces: number | null; upb: number }> {
@@ -28,6 +35,14 @@ export async function resolveEditedLineQty(
   if (stored) {
     // SA-1097: a stored split line is edited at the pack it was sold in, never today's (live-pack-map.ts).
     return { ...storedLineEditShape(item, li.qty, unitsPerBox, soldWithNoPack), upb };
+  }
+  if (editHasSplit && !(Number(item.pieces ?? 0) > 0) && li.unitsPerBox == null) {
+    const plain = { ...li, unitsPerBox: null, boxes: null, pieces: null, ownPack: undefined };
+    await markOwnPack(tx, [plain], new Map([[li.productId as string, upb]]));
+    const qty = Number(item.boxes);
+    // A count below what was delivered would be refused where the split saved: that one is left as it was.
+    if (plain.ownPack != null && qty >= Number(li.deliveredQty ?? 0))
+      return { qty, boxes: null, pieces: null, upb: 0 };
   }
   if (editHasSplit) {
     warnSplit(upb);

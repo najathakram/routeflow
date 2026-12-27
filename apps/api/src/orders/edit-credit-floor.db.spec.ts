@@ -53,6 +53,9 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { recordPackChange } from "../products/pack-history";
+import { applyPackIntroduction } from "../products/pack-intro-apply";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
 import { OrdersService } from "./orders.service";
 import { captureProductsReturn } from "./testing/capture-products-return";
@@ -535,6 +538,268 @@ describeDb(
       });
       expect(await lineQty(s.lineA.id)).toBe(10);
     }, 120_000);
+
+    describe.each([
+      ["changed from 24 to 12, billed before", 12, 24, 24],
+      ["changed from 24 to 12, billed after", 12, 12, 24],
+      ["cleared, then 12 answered Boxes, billed before", null, 24, 288],
+      ["cleared, then 12 answered Boxes, billed after", null, 12, 288],
+    ])("4 boxes sold, the pack %s (W-3008)", (_, to, unitsPerBox, box) => {
+      const sold = async () => {
+        const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
+        const inTenant = <T>(fn: () => Promise<T>): Promise<T> => tenantCtx.run(s.tenantId, fn);
+        const productId = s.pA.id;
+        const where = { id: productId };
+        const four = { qty: 4, subtotal: 40 };
+        const line = { ...four, invoicedQty: 4 };
+        await prisma.orderItem.update({ where: { id: s.lineA.id }, data: line });
+        const row = { ...four, unitsPerBox };
+        await prisma.invoiceItem.update({ where: { id: s.invLineA.id }, data: row });
+        const whole = { subtotal: 140, total: 140 };
+        await prisma.order.update({ where: { id: s.order.id }, data: whole });
+        await prisma.invoice.update({ where: { id: s.invoice.id }, data: whole });
+        await prisma.product.update({ where, data: { unitsPerBox: 24 } });
+        await inTenant(() =>
+          prisma.$transaction(async (tx: any) => {
+            await recordPackChange(tx, { tenantId: s.tenantId, productId, to });
+            await tx.product.update({ where, data: { unitsPerBox: to } });
+            if (to != null) return;
+            const data: Record<string, unknown> = { unitsPerBox: 12 };
+            const answer = { from: null, to: 12, reading: "box" as const, data, actorId: null };
+            await applyPackIntroduction(tx, { tenantId: s.tenantId, productId, ...answer });
+            await tx.product.update({ where, data });
+          }),
+        );
+        /** The customer's cart, which writes every order line again; or the driver's one line. */
+        const lower = async (role: "CUSTOMER" | "DRIVER", qty: number) => {
+          const user = await as(s, role);
+          if (role === "DRIVER") return outcome(setLine(s, s.lineA.id, qty, user));
+          const items = [
+            { productId, orderItemId: s.lineA.id, qty },
+            { productId: s.pB.id, orderItemId: s.lineB.id, qty: 10 },
+          ];
+          const cart = { items, namesLines: true };
+          const save = () =>
+            orders.updateOrderItems(s.order.id, cart, user, { buyerLineIds: true });
+          return outcome(inTenant(save));
+        };
+        return { ...s, productId, inTenant, lower };
+      };
+
+      /** One box came back by Record return, which stores pieces. */
+      const oneBack = async (s: Awaited<ReturnType<typeof sold>>) => {
+        const item = {
+          tenantId: s.tenantId,
+          productId: s.productId,
+          qty: box,
+          subtotal: 10,
+          sourceOrderId: s.order.id,
+          sourceOrderItemId: s.lineA.id,
+          sourceInvoiceItemId: s.invLineA.id,
+        };
+        await prisma.return.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.order.id,
+            customerId: s.customerId,
+            kind: "INLINE",
+            reason: "DAMAGED",
+            status: "REFUNDED",
+            returnNumber: `RTN-PACK-${RUN}-${tenantSeq}`,
+            items: { create: [item] },
+          } as any,
+        });
+      };
+
+      it.each(["CUSTOMER", "DRIVER"] as const)(
+        "1 back: a %s lowers the line to 1, not to 0.5",
+        async (role) => {
+          const s = await sold();
+          await oneBack(s);
+          const code = API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT;
+          const credited = { qty: 1, amount: 10, items: 0 };
+          expect(await s.lower(role, 0.5)).toMatchObject({ status: 409, body: { code, credited } });
+          expect(await s.lower(role, 1)).toBe("resolved");
+        },
+      );
+
+      it.each(["CUSTOMER", "DRIVER"] as const)(
+        "a %s lowers the line to 2, and one box back is still 10.00",
+        async (role) => {
+          const s = await sold();
+          expect(await s.lower(role, 2)).toBe("resolved");
+          const delivered = {
+            where: { orderId: s.order.id },
+            data: { status: "DELIVERED" as const },
+          };
+          await prisma.orderItem.updateMany(delivered);
+          await prisma.order.update({ where: { id: s.order.id }, data: { status: "DELIVERED" } });
+          await prisma.invoice.updateMany({ ...delivered, data: { status: "SENT" } });
+          const settings = { get: async () => null, getAll: async () => ({}) };
+          const quotes = new InlineReturnsQuoteService(prisma, settings as any);
+          const items = [{ productId: s.productId, qty: 1, boxes: 0, pieces: box, restock: true }];
+          const ask = { customerId: s.customerId, orderId: s.order.id, items };
+          const { total } = await s.inTenant(() => quotes.quote(ask as any, s.principal));
+          expect(total).toBe(10);
+        },
+      );
+
+      it.each([
+        ["raised to 6, its line named", 6, true, 2, {}],
+        ["set to 3, no line named", 3, false, 2, {}],
+        // as an add at the stop stores it: its pieces beside its boxes
+        ["raised to 6, its line named, 2 boxes", 6, true, 24, { boxes: 2, pieces: 0 }],
+        ["set to 3, no line named, 2 boxes", 3, false, 24, { boxes: 2, pieces: 0 }],
+      ])(
+        "1 back, 2 added since: a customer's list without them, %s, saves",
+        async (_t, qty, named, count, split) => {
+          const s = await sold();
+          const two = { tenantId: s.tenantId, productId: s.productId, unitPrice: 10 };
+          const more = { ...two, ...split, qty: count, subtotal: 20 };
+          const unitsPerBox = count === 2 ? null : 12;
+          const { id: orderItemId } = await prisma.orderItem.create({
+            data: {
+              ...{ ...more, unitsPerBox, orderId: s.order.id, name: "added" },
+              invoicedQty: count,
+            } as any,
+          });
+          const row = { ...more, invoiceId: s.invoice.id, orderItemId, description: "added" };
+          await prisma.invoiceItem.create({ data: { ...row, unitsPerBox: 12 } as any });
+          const whole = { subtotal: 160, total: 160 };
+          await prisma.order.update({ where: { id: s.order.id }, data: whole });
+          await prisma.invoice.update({ where: { id: s.invoice.id }, data: whole });
+          await oneBack(s);
+          const line = (productId: string, orderItemId: string, n: number) =>
+            named ? { productId, orderItemId, qty: n } : { productId, qty: n };
+          const items = [line(s.productId, s.lineA.id, qty), line(s.pB.id, s.lineB.id, 10)];
+          const cart = named ? { items, namesLines: true } : { items };
+          const user = await as(s, "CUSTOMER");
+          const save = () =>
+            orders.updateOrderItems(s.order.id, cart, user, { buyerLineIds: true });
+          expect(await outcome(s.inTenant(save))).toBe("resolved");
+        },
+      );
+    });
+
+    describe("4 packs at 5.00, the pack changed, 2 boxes added at the stop at 5.00: one drop for both lines (W-3008)", () => {
+      type Back = { packs?: number; boxes?: number; memo?: number };
+      type Shape = { sizes?: number[]; before?: boolean; price?: number; off?: number; two?: 1 };
+      /** The two lines on one draft invoice or on two, with what was credited; then the customer's list without the boxes. */
+      const saved = async (back: Back, q: number, named: boolean, shape: Shape = {}) => {
+        const { sizes = [24, 12], before, price = 5, off = 0, two } = shape;
+        const [was, size] = sizes;
+        const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
+        const { tenantId, customerId } = s;
+        const [productId, orderId] = [s.pA.id, s.order.id];
+        const four = { qty: 4, unitPrice: 5, subtotal: 20 };
+        const where = { id: productId };
+        await prisma.product.update({ where, data: { unitsPerBox: was, pricePerUnit: 5 } });
+        const sold = { ...four, invoicedQty: 4 };
+        await prisma.orderItem.update({ where: { id: s.lineA.id }, data: sold });
+        await tenantCtx.run(tenantId, () =>
+          prisma.$transaction(async (tx: any) => {
+            await recordPackChange(tx, { tenantId, productId, to: size });
+            await tx.product.update({ where, data: { unitsPerBox: size } });
+          }),
+        );
+        const first = await prisma.invoiceItem.update({
+          where: { id: s.invLineA.id },
+          data: { ...four, unitsPerBox: before ? was : size },
+        });
+        const box = { tenantId, productId, unitPrice: price, subtotal: 2 * price, qty: 2 * size };
+        const boxed = { ...box, boxes: 2, pieces: 0, unitsPerBox: size };
+        const { id: orderItemId } = await prisma.orderItem.create({
+          data: { ...boxed, orderId, name: "added", invoicedQty: 2 * size } as any,
+        });
+        const total = 120 + 2 * price - off;
+        const whole = { subtotal: 120 + 2 * price, total: 120 + 2 * price };
+        await prisma.order.update({ where: { id: orderId }, data: whole });
+        const bill = { subtotal: 2 * price, total: 2 * price };
+        const second = two
+          ? await prisma.invoice.create({
+              data: { ...bill, tenantId, customerId, orderId, invoiceNumber: `${orderId}-2` },
+            })
+          : s.invoice;
+        const rest = two ? { subtotal: 120, total: 120 } : { ...whole, discount: off, total };
+        await prisma.invoice.update({ where: { id: s.invoice.id }, data: rest });
+        const added = await prisma.invoiceItem.create({
+          data: { ...boxed, invoiceId: second.id, orderItemId, description: "added" } as any,
+        });
+        const share = off ? 0.9 : 1;
+        const items = [
+          [first, (back.packs ?? 0) * was, (back.packs ?? 0) * 5 * share],
+          [added, (back.boxes ?? 0) * size, (back.boxes ?? 0) * price * share],
+        ] as const;
+        const returned = items
+          .filter(([, qty]) => qty > 0)
+          .map(([row, qty, subtotal]) => ({
+            ...{ tenantId, productId, qty, subtotal, sourceOrderId: orderId },
+            ...{ sourceOrderItemId: row.orderItemId, sourceInvoiceItemId: row.id },
+          }));
+        const number = `${RUN}-${tenantSeq}`;
+        if (returned.length)
+          await prisma.return.create({
+            data: {
+              ...{ tenantId, orderId, customerId, kind: "INLINE", reason: "DAMAGED" },
+              ...{ status: "REFUNDED", returnNumber: `RTN-TWO-${number}` },
+              items: { create: returned },
+            } as any,
+          });
+        if (back.memo)
+          await prisma.creditNote.create({
+            data: {
+              ...{ tenantId, customerId, invoiceId: s.invoice.id, status: "ISSUED" },
+              ...{ creditNoteNumber: `CN-TWO-${number}`, amount: back.memo * 5 },
+              items: {
+                create: [
+                  { tenantId, invoiceItemId: first.id, qty: back.memo, amount: back.memo * 5 },
+                ],
+              },
+            },
+          });
+        const line = (p: string, id: string, qty: number) =>
+          named ? { productId: p, orderItemId: id, qty } : { productId: p, qty };
+        const list = [line(productId, s.lineA.id, q), line(s.pB.id, s.lineB.id, 10)];
+        const cart = named ? { items: list, namesLines: true } : { items: list };
+        const user = await as(s, "CUSTOMER");
+        const got = await outcome(
+          tenantCtx.run(tenantId, () =>
+            orders.updateOrderItems(orderId, cart, user, { buyerLineIds: true }),
+          ),
+        );
+        return got === "resolved" ? "saved" : got.body.code;
+      };
+
+      /** Saved exactly when as much is left as was credited, in packs and in money. */
+      it.each<[string, Back, Shape, number]>([
+        ["1 pack back", { packs: 1 }, {}, 1],
+        ["2 packs back", { packs: 2 }, {}, 2],
+        ["4 packs back", { packs: 4 }, {}, 4],
+        ["1 box back", { boxes: 1 }, {}, 1],
+        ["both boxes back", { boxes: 2 }, {}, 2],
+        ["1 pack and 1 box back", { packs: 1, boxes: 1 }, {}, 2],
+        ["a memo by hand for 2", { memo: 2 }, {}, 2],
+        ["2 packs back, billed before", { packs: 2 }, { before: true }, 2],
+        ["1 pack and 1 box back, 12 to 24", { packs: 1, boxes: 1 }, { sizes: [12, 24] }, 2],
+        ["1 single and 1 box back, singles to 24", { packs: 1, boxes: 1 }, { sizes: [1, 24] }, 2],
+        ["1 pack and 1 box back, two drafts", { packs: 1, boxes: 1 }, { two: 1 }, 2],
+        ["2 packs back, two drafts", { packs: 2 }, { two: 1 }, 2],
+        ["2 packs back, the boxes at 7.00", { packs: 2 }, { price: 7 }, 2],
+        ["2 packs back, a discount", { packs: 2 }, { off: 13 }, 2],
+      ])(
+        "%s: a list with that much left saves, one less is refused",
+        async (_t, back, shape, n) => {
+          for (const named of [true, false]) {
+            expect(await saved(back, n, named, shape)).toBe("saved");
+            if (n > 1)
+              expect(await saved(back, n - 1, named, shape)).toBe(
+                API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+              );
+          }
+          expect(await saved(back, 6, true, shape)).toBe("saved");
+        },
+      );
+    });
 
     it("REG-B1595 uncited: a credit note citing no line refuses a cut and lets an increase through", async () => {
       const s = await seed({ credit: "uncited" });
