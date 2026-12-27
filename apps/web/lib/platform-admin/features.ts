@@ -68,6 +68,17 @@ export async function previewTenantFeatures(
   return res.data;
 }
 
+/** `GET /platform-admin/tenants/:id/feature-config/:key`: one setting's mode state. */
+export async function readTenantFeatureConfig(
+  tenantId: string,
+  featureKey: string,
+): Promise<FeatureConfigWriteResponse> {
+  const res = await superAdminClient.get(
+    `/platform-admin/tenants/${tenantId}/feature-config/${featureKey}`,
+  );
+  return res.data;
+}
+
 /** `PUT /platform-admin/tenants/:id/feature-config/:key` (brief C, #837, landed). Response is
  *  `FeatureModeState` directly — no wrapper. */
 export async function writeTenantFeatureConfig(

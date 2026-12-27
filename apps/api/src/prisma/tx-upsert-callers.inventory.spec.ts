@@ -138,7 +138,7 @@ const tally = (cs: Caller[]) =>
 /** The inventory at the base of this PR. A new caller must be added here with its class; UNSAFE is never added. */
 const EXPECTED: Record<string, number> = {
   "billing/billing.service.ts :: tenantSubscription :: tenantId": 2,
-  "billing/feature-config.service.ts :: tenantFeatureConfig :: compound-with-tenantId": 1,
+  "billing/feature-config.service.ts :: tenantFeatureConfig :: compound-with-tenantId": 2,
   "billing/subscription-mutation.service.ts :: tenantSubscription :: tenantId": 1,
   "billing/tenant-addon-writer.ts :: tenantAddon :: compound-with-tenantId": 1,
   "billing/tenant-config-snapshot.service.ts :: tenantFeatureConfig :: compound-with-tenantId": 1,
