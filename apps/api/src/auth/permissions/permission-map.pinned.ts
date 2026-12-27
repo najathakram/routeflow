@@ -1029,6 +1029,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "VendorBillsController.getProductMappings": "FINANCE",
   "VendorBillsController.getScan": "FINANCE",
   "VendorBillsController.getSupplierStatement": "FINANCE",
+  "VendorBillsController.lastBilledPrices": "FINANCE",
   "VendorBillsController.lastUnits": "FINANCE",
   "VendorBillsController.listScans": "FINANCE",
   "VendorBillsController.movePaymentToCredit": "FINANCE",
