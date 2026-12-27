@@ -2637,4 +2637,20 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     },
     90_000,
   );
+
+  it("W-3286 T9: a price change on one line of a sent invoice keeps the other line's wording", async () => {
+    const s = await seed({ withB: true });
+    await h.prisma.product.update({ where: { id: s.pA.id }, data: { name: "Acme Cola" } });
+    await h.prisma.invoiceItem.updateMany({
+      where: { invoiceId: s.invoice.id, productId: s.pA.id },
+      data: { description: "Acme Cola 2024" },
+    });
+    await patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { unitPrice: 3 } }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    const inv = await invoiceOf(s.invoice.id);
+    expect(Number(inv.total)).toBe(65);
+    expect(inv.items.find((i) => i.productId === s.pA.id)?.description).toBe("Acme Cola 2024");
+  }, 90_000);
 });
