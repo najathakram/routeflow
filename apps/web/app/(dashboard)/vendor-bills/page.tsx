@@ -66,6 +66,7 @@ import {
   CasePackHint,
   ofOrder,
   orderItemsOf,
+  qtyUnitWord,
   tappedPackLeaves,
   type CaseRow,
 } from "./_components/CasePackHint";
@@ -117,7 +118,7 @@ import {
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing";
+import { billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -177,13 +178,6 @@ interface LineItemRow extends CaseRow {
   packSize?: number;
   unitLabel?: string;
 }
-
-/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
-const qtyUnitWord = (row: LineItemRow) => {
-  if (row.packTapped && row.packSize === 1) return "piece"; // the product's own unit may be a box
-  const u = billLineUnit(row);
-  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
-};
 
 const emptyLineItem = (): LineItemRow => ({
   productId: "",
