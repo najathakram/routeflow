@@ -580,14 +580,14 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.VENDOR_BILL_ALREADY_RECEIVED]:
     "The goods on this bill are already in, so nothing was added. Check what's received on the bill.",
   [API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT]:
-    "Your first try was saved, so those goods are already in and these changes weren't saved. Check what's received before you receive more.",
+    "Your first try was saved, so nothing was added this time. Check what's received, then enter only what's missing.",
   [API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED]:
     "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
   // W-3005: a repeated supplier payment.
   [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
-    "Your first try was saved as a supplier payment, so these changes weren't saved. Check the saved payment before you record another.",
+    "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what's missing.",
   [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
-    "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
+    "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */

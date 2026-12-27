@@ -160,17 +160,25 @@ describeDb("W-2018 a lost answer on a bill receipt — real Postgres", () => {
     );
   });
 
-  it("a receipt since undone answers 410, also after a new receipt", async () => {
+  it("a receipt since undone answers 410 and puts nothing back", async () => {
     const { w, billId, itemId } = await world("gone");
     await receive(w, billId, four(itemId), "g");
     await rig.inTenant(w, () => rig.bills.revertToDraft(billId, w.userId));
     expect(await code(receive(w, billId, four(itemId), "g"))).toBe(
       "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED",
     );
-    await receive(w, billId, {}, "new");
+    expect(await books(w, billId)).toMatchObject({ stock: 0, received: 0 });
+  });
+
+  it("a receipt undone and received anew counts as received", async () => {
+    const { w, billId, itemId } = await world("anew");
+    await receive(w, billId, four(itemId), "g");
+    await rig.inTenant(w, () => rig.bills.revertToDraft(billId, w.userId));
+    await receive(w, billId, { items: [{ itemId, qty: 3 }] }, "new");
     expect(await code(receive(w, billId, four(itemId), "g"))).toBe(
-      "VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED",
+      "VENDOR_BILL_RECEIVE_KEY_CONFLICT",
     );
-    expect(await books(w, billId)).toMatchObject({ stock: 10, received: 10 });
+    // Receipt, its reversal, the new receipt: the late press wrote none.
+    expect(await books(w, billId)).toMatchObject({ stock: 3, received: 3, movements: 3 });
   });
 });
