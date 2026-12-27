@@ -21,7 +21,9 @@ jest.mock("@/components/BarcodeScannerButton", () => ({
     </button>
   ),
 }));
-const mockProduct = { id: "p-1", name: "Acme Cola", sku: "AC-1", unit: "each", currentStock: 7 };
+const mockProduct: React.ComponentProps<typeof QuickRestockModal>["products"][number] & {
+  sku: string;
+} = { id: "p-1", name: "Acme Cola", sku: "AC-1", unit: "each", currentStock: 7 };
 jest.mock("@/lib/barcode-resolve", () => ({
   resolveProductByCode: async () => ({
     product: mockProduct,
@@ -32,9 +34,9 @@ jest.mock("@/lib/barcode-resolve", () => ({
 }));
 
 /** Opens the window, picks the product and types 3 at 2.00. */
-async function openWindow(onClose = jest.fn(), queryClient?: QueryClient) {
+async function openWindow(onClose = jest.fn(), queryClient?: QueryClient, product = mockProduct) {
   const view = renderWithProviders(
-    <QuickRestockModal suppliers={[]} products={[mockProduct]} onClose={onClose} />,
+    <QuickRestockModal suppliers={[]} products={[product]} onClose={onClose} />,
     { queryClient },
   );
   await act(async () => {
@@ -70,9 +72,45 @@ describe("W-3289 Quick restock after a lost answer", () => {
     await press(1);
     expect(onClose).not.toHaveBeenCalled();
     await press(2);
+    expect(screen.queryByText(ALREADY)).toBeNull(); // a first save never says so
     expect(keyOf(0)).toEqual(expect.any(String));
     expect(keyOf(1)).toBe(keyOf(0));
     expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("changed to 12 after a lost answer: the new stock shows, what was typed stays, 12 is sent and the window closes", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose, qty, rerender } = await openWindow();
+    await press(1);
+    rerender(
+      <QuickRestockModal
+        suppliers={[]}
+        products={[{ ...mockProduct, currentStock: 10 }]}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByText(/current stock/i)).toHaveTextContent("10");
+    expect(qty).toHaveValue(3);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(qty, { target: { value: "12" } });
+    await press(2);
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ quantity: 12, unitCost: 2 });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("a boxed product sends its boxes and pieces, and the same key again after a lost answer", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose } = await openWindow(jest.fn(), undefined, { ...mockProduct, unitsPerBox: 12 });
+    const [boxes, pieces, cost] = document.querySelectorAll<HTMLInputElement>("input[type=number]");
+    fireEvent.change(boxes, { target: { value: "2" } });
+    fireEvent.change(pieces, { target: { value: "0" } });
+    fireEvent.change(cost, { target: { value: "60" } });
+    await press(1);
+    await press(2);
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ boxes: 2, pieces: 0 });
+    expect(mockPost.mock.calls[1][1]).not.toHaveProperty("quantity");
+    expect(keyOf(1)).toBe(keyOf(0));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -100,7 +138,7 @@ describe("W-3289 Quick restock after a lost answer", () => {
 
 const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
-const ALREADY = "Your earlier restock was already saved. It wasn't added again.";
+const ALREADY = "This restock is saved. It was counted once.";
 const refused = Object.assign(new Error("Request failed"), {
   response: { status: 400, data: { message: "no" } },
 });

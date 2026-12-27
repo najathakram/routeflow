@@ -157,9 +157,16 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
   it("R-2: the same at one moment on two connections counts once", async () => {
     const w = await seedWorld("r2");
     const key = randomUUID();
-    const answers = await Promise.all([restock(w, {}, key), restock(w, {}, key)]);
+    // the product row is held while both start, so without the key lock both would miss each other's key
+    const answers = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Product" WHERE id = ${w.productId} FOR UPDATE`;
+      const both = Promise.all([restock(w, {}, key), restock(w, {}, key)]);
+      await new Promise((r) => setTimeout(r, 500));
+      return () => both;
+    });
+    const saved = await answers();
     expect(await booked(w)).toEqual(ONCE);
-    const [first, repeat] = asJson(answers).sort((a: any) => (a.replayed ? 1 : -1));
+    const [first, repeat] = asJson(saved).sort((a: any) => (a.replayed ? 1 : -1));
     expect(repeat).toEqual({ ...first, replayed: true });
   }, 60_000);
 
@@ -198,7 +205,7 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     expect((await keyRows()) - rowsBefore).toBe(1);
   }, 60_000);
 
-  it("R-5: the same key with a changed quantity or cost saves too (never a refusal)", async () => {
+  it("R-5: the same key with a changed quantity, cost or box count saves too (never a refusal)", async () => {
     const more = await seedWorld("r5-qty");
     const dearer = await seedWorld("r5-cost");
     for (const [w, change] of [
@@ -211,6 +218,11 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     }
     expect(await booked(more)).toMatchObject({ movements: 2, stock: 122, average: "2.5410" });
     expect(await booked(dearer)).toMatchObject({ movements: 2, stock: 120, average: "2.5833" });
+    const boxed = await seedWorld("r5-boxes", { unitsPerBox: 12 });
+    const key = randomUUID();
+    for (const boxes of [2, 3])
+      await restock(boxed, { quantity: undefined, boxes, unitCost: 60 }, key);
+    expect(await booked(boxed)).toMatchObject({ movements: 2, stock: 160, average: "3.1250" });
   }, 60_000);
 
   it("R-6: a new key, no key and a 300-character key all save", async () => {

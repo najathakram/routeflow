@@ -142,7 +142,7 @@ export function QuickRestockModal({
       onSuccess: (saved) => {
         if (saved?.replayed) {
           scanToast({
-            title: "Your earlier restock was already saved. It wasn't added again.",
+            title: "This restock is saved. It was counted once.",
             variant: "info",
           });
         }
