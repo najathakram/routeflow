@@ -29,7 +29,7 @@ export const SIZES = [
 /** Scroll shares of the wheel's range that every wheel test visits (test-plan.md §1). */
 export const BEATS = [0, 0.1, 0.2, 0.3, 0.36, 0.45, 0.54, 0.63, 0.72, 0.76, 0.85, 0.93, 1] as const;
 
-/** Every signed-out route the site serves. The static ten come from public/site; the rest are React. */
+/** Every signed-out route the site serves. The static twelve come from public/site; the rest are React. */
 export const STATIC_ROUTES = [
   "/",
   "/pricing",
@@ -41,6 +41,8 @@ export const STATIC_ROUTES = [
   "/does-and-doesnt",
   "/data-in-and-out",
   "/security",
+  "/use-cases",
+  "/for-stores",
 ] as const;
 export const REACT_ROUTES = ["/privacy", "/terms"] as const;
 export const PUBLIC_ROUTES = [...STATIC_ROUTES, ...REACT_ROUTES] as const;

@@ -7,8 +7,8 @@ import { BRAND } from "@routeflow/types/brand";
 
 export const NAV_LINKS = [
   { href: "/product", label: "Product" },
-  { href: "/#use-cases", label: "Use cases" },
-  { href: "/#stores", label: "For stores" },
+  { href: "/use-cases", label: "Use cases" },
+  { href: "/for-stores", label: "For stores" },
   { href: "/pricing", label: "Pricing" },
   { href: "/getting-started", label: "Getting started" },
   { href: "/company", label: "Company" },

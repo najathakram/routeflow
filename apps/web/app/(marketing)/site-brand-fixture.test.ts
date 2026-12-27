@@ -101,8 +101,8 @@ const esc = (v: string) =>
 const collected: string[] = [];
 
 describe("the pages", () => {
-  it("covers the ten tokenised pages (landing joined in wave 1b, home in wave 2) and nothing else is asserted", () => {
-    expect(TOKENISED).toHaveLength(10);
+  it("covers the twelve tokenised pages (landing joined in wave 1b, home in wave 2, use-cases and for-stores in W-3299) and nothing else is asserted", () => {
+    expect(TOKENISED).toHaveLength(12);
     expect(TOKENISED).toContain("home");
     expect(TOKENISED).toContain("landing");
   });

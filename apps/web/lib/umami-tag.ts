@@ -17,6 +17,8 @@ export const STATIC_SITE_PATHS = [
   "/security",
   "/company",
   "/contact",
+  "/use-cases",
+  "/for-stores",
 ] as const;
 
 // The marketing routes come from the one `routes` table. The old /book-a-demo and /sign-in pages

@@ -13,6 +13,8 @@ export const STATIC_SITE_PAGES = {
   security: "/security",
   company: "/company",
   contact: "/contact",
+  "use-cases": "/use-cases",
+  "for-stores": "/for-stores",
 } as const;
 
 export type StaticSitePage = keyof typeof STATIC_SITE_PAGES;

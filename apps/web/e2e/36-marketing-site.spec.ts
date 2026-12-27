@@ -304,8 +304,8 @@ test.describe("T2b — the header is one line with no overlap and no sideways sc
 const REDIRECTS: Array<[string, string, boolean]> = [
   ["/wholesalers", "/product", true],
   ["/distributors", "/product", true],
-  ["/retailers", "/#stores", true],
-  ["/buyer", "/#stores", true],
+  ["/retailers", "/for-stores", true],
+  ["/buyer", "/for-stores", true],
   ["/book-a-demo", "/contact", true],
   ["/demo", "/contact", true],
   ["/sign-in", "/login", true],
@@ -976,10 +976,10 @@ test.describe("T20 — a home anchor is reached as soon as the page paints", () 
   ] as const;
 
   for (const view of views) {
-    // Use cases and For stores are in the header; Founder and Questions have no header link, so they
-    // are reached the way a shared link reaches them.
+    // Questions is in the phone menu. Nothing in the header points at the others any more (use cases and
+    // stores have pages of their own), so they are reached the way an old or shared link reaches them.
     for (const hash of ["use-cases", "stores", "founder", "faq"]) {
-      const viaHeader = hash === "use-cases" || hash === "stores";
+      const viaHeader = view.menu && hash === "faq";
       test(`T20 — ${view.name}: ${viaHeader ? "/pricing to " : ""}/#${hash} lands before the scripts finish and stays put`, async ({
         browser,
       }) => {
@@ -1016,23 +1016,19 @@ test.describe("T20 — a home anchor is reached as soon as the page paints", () 
         if (viaHeader) {
           await page.goto("/pricing", { waitUntil: "commit" });
           await page.waitForSelector(".menu-btn, header a", { timeout: 60_000 });
-          if (view.menu) {
-            // The button is in the HTML before the deferred script that opens it, and a tap before
-            // that does nothing: tap again until it opens (only the script sets aria-expanded).
-            await expect
-              .poll(
-                async () => {
-                  const btn = page.locator(".menu-btn");
-                  if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
-                  return btn.getAttribute("aria-expanded");
-                },
-                { timeout: 60_000, intervals: [500] },
-              )
-              .toBe("true");
-            await page.locator(`#mobile-menu a[href="${href}"]`).click();
-          } else {
-            await page.locator(`header a[href="${href}"]`).click();
-          }
+          // The button is in the HTML before the deferred script that opens it, and a tap before
+          // that does nothing: tap again until it opens (only the script sets aria-expanded).
+          await expect
+            .poll(
+              async () => {
+                const btn = page.locator(".menu-btn");
+                if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
+                return btn.getAttribute("aria-expanded");
+              },
+              { timeout: 60_000, intervals: [500] },
+            )
+            .toBe("true");
+          await page.locator(`#mobile-menu a[href="${href}"]`).click();
         } else {
           await page.goto(href, { waitUntil: "commit" });
         }
@@ -1118,7 +1114,7 @@ test.describe("T20 — a home anchor is reached as soon as the page paints", () 
       });
       await page.goto("/pricing", { waitUntil: "commit" });
       await page.waitForSelector("header a", { timeout: 60_000 });
-      await page.locator('header a[href="/#use-cases"]').click();
+      await page.locator('.site-footer a[href="/#faq"]').click();
       await page.waitForFunction(() => location.pathname === "/" && scrollY > 100, null, {
         timeout: 90_000,
       });

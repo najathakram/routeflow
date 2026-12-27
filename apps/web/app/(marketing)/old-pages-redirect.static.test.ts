@@ -40,8 +40,8 @@ const rewrites = loadConfig<{ beforeFiles: Array<{ source: string; destination: 
 const OLD: Array<[string, string]> = [
   ["/wholesalers", "/product"],
   ["/distributors", "/product"],
-  ["/retailers", "/#stores"],
-  ["/buyer", "/#stores"],
+  ["/retailers", "/for-stores"],
+  ["/buyer", "/for-stores"],
   ["/book-a-demo", "/contact"],
   ["/demo", "/contact"],
   ["/sign-in", "/login"],

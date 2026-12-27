@@ -24,6 +24,8 @@ const PAGES = [
   "security.html",
   "company.html",
   "contact.html",
+  "use-cases.html",
+  "for-stores.html",
 ];
 
 const nav = require(path.join(SITE, "js/auth-nav.js")) as {

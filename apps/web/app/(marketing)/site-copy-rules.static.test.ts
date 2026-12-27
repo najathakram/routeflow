@@ -1,4 +1,4 @@
-// Copy rules for the eight inner pages (wave 1b) and the home page (wave 2): T41 pricing wording
+// Copy rules for the ten inner pages (wave 1b) and the home page (wave 2): T41 pricing wording
 // (plan limits are about customers only, one Enterprise line, no stray lines, one weight) and T37
 // (no sentence ends with the brand name, titles stay short) with a dotted fixture name, plus the
 // SA-1080 rule (no login or seat numbers on any served page). Pages are read as served.
@@ -22,6 +22,8 @@ const PAGES = [
   "does-and-doesnt",
   "data-in-and-out",
   "security",
+  "use-cases",
+  "for-stores",
 ] as StaticSitePage[];
 
 const DOTTED = { ...loadBrand(), name: "FIXTURE.TEST" };
@@ -53,7 +55,7 @@ const served = (p: StaticSitePage) => readServedSitePage(p, { websiteId: undefin
 const titleOf = (html: string) => decode(html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "");
 
 describe("the page list", () => {
-  it("is the eight inner pages", () => {
+  it("is the ten inner pages", () => {
     for (const p of PAGES) expect(STATIC_SITE_PAGE_NAMES).toContain(p);
   });
 });
@@ -111,7 +113,7 @@ describe("T41: plans differ by customers only", () => {
   });
 
   it("the closing band says free and the 14 days in one sentence", () => {
-    for (const p of PAGES.filter((x) => x !== "contact" && x !== "company")) {
+    for (const p of PAGES.filter((x) => !["contact", "company", "for-stores"].includes(x))) {
       const html = served(p);
       expect(html).toContain("free for 14 days</h2><p>No card needed</p>");
       expect(html).not.toContain("free.</h2><p>14 days free. No card needed.</p>");
@@ -310,6 +312,8 @@ const ILLUSTRATIONS: Record<string, number> = {
   pricing: 0,
   product: 5,
   security: 1,
+  "for-stores": 1,
+  "use-cases": 2,
 };
 
 describe("T10: copy rules over the visible text of every page", () => {

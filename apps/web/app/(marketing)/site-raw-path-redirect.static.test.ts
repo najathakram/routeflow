@@ -60,7 +60,7 @@ describe("raw /site/<page>.html of a tokenised page", () => {
 
   it("no page, script or the service worker links to a raw page file", () => {
     const pages =
-      "home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security";
+      "home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores";
     const raw = new RegExp(`/site/(${pages})\\.html`);
     const files = [
       ...fs

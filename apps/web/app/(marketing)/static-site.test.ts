@@ -33,6 +33,8 @@ const PAGES: Array<{ route: string; file: string; indexable: boolean }> = [
   { route: "/security", file: "security.html", indexable: true },
   { route: "/company", file: "company.html", indexable: true },
   { route: "/contact", file: "contact.html", indexable: true },
+  { route: "/use-cases", file: "use-cases.html", indexable: true },
+  { route: "/for-stores", file: "for-stores.html", indexable: true },
 ];
 
 function loadConfig<T>(call: "redirects" | "rewrites" | "headers"): T {
@@ -84,7 +86,7 @@ describe("ready-made pages: served by rewrites", () => {
     "rewrites",
   ).beforeFiles;
 
-  it("R1: exactly these ten addresses are rewritten, each to site-page and its file under public/site", () => {
+  it("R1: exactly these twelve addresses are rewritten, each to site-page and its file under public/site", () => {
     expect(rewrites.map((r) => [r.source, r.destination])).toEqual(
       PAGES.map((p) => [p.route, `/site-page/${p.file.replace(/\.html$/, "")}`]),
     );
@@ -97,7 +99,7 @@ describe("ready-made pages: served by rewrites", () => {
     expect(text).toContain("</html>");
   });
 
-  it("R3: none of the ten is also a page built in Next (a second source of truth)", () => {
+  it("R3: none of the twelve is also a page built in Next (a second source of truth)", () => {
     for (const { route } of PAGES) {
       const dir = route === "/" ? "" : route.slice(1);
       for (const group of ["(marketing)", ""]) {
@@ -112,8 +114,8 @@ describe("ready-made pages: served by rewrites", () => {
       .filter((r) => r.headers.some((h) => h.key === "X-Robots-Tag"))
       .map((r) => r.source);
     expect(sources).toEqual([
-      "/site/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security).html",
-      "/site-page/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security)",
+      "/site/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores).html",
+      "/site-page/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores)",
     ]);
   });
 });

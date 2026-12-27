@@ -18,6 +18,8 @@ const LINKED = [
   "security",
   "company",
   "contact",
+  "use-cases",
+  "for-stores",
   "pricing",
 ];
 const LINK = '<link rel="stylesheet" href="/site/css/mobile.css" media="(max-width:899.98px)">';

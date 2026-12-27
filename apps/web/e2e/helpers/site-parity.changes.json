@@ -1328,5 +1328,817 @@
     "kind": "added",
     "req": "W-2530",
     "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "details|Add sales tax",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "details|Keep customer pages",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "details|Send a reminder",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|/for-stores|See the page for stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|/use-cases|See every use case",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/#faq|Read the questions",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/#stores|See it on the home page",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/#stores|See what stores see",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/for-stores|See the page for stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/data-in-and-out|See data in and out",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/does-and-doesnt|See what it doesn’t do",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/pricing|See the prices",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/security|Read about security",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "id|more-h",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "details|Add sales tax",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "details|Keep customer pages",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "details|Send a reminder",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|/for-stores|See the page for stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|/use-cases|See every use case",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/#faq|Read the questions",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/#stores|See it on the home page",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/#stores|See what stores see",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/for-stores|See the page for stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/getting-started|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/data-in-and-out|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/security|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/company|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/data-in-and-out|See data in and out",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/does-and-doesnt|See what it doesn’t do",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/pricing|See the prices",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/security|Read about security",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "id|more-h",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|desktop",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|desktop",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|desktop",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|desktop",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|phone",
+    "row": "a|/#stores|For stores",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|phone",
+    "row": "a|/#use-cases|Use cases",
+    "kind": "removed",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|phone",
+    "row": "a|/for-stores|For stores",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/privacy|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
+  },
+  {
+    "key": "/terms|phone",
+    "row": "a|/use-cases|Use cases",
+    "kind": "added",
+    "req": "W-3299",
+    "why": "use cases and for stores have pages of their own; the home page keeps a short version"
   }
 ]

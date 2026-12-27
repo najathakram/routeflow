@@ -31,6 +31,8 @@ const PAGES = [
   "does-and-doesnt",
   "data-in-and-out",
   "security",
+  "use-cases",
+  "for-stores",
 ];
 
 describe("sync-site-port tokenise", () => {

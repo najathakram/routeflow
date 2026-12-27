@@ -185,8 +185,8 @@ describe("T43 script caps catch a planted overrun (SA-1187 K1)", () => {
 });
 
 describe("T43 site weight budget (gzip)", () => {
-  test("finds the ten pages and their linked files", () => {
-    expect(STATIC_SITE_PAGE_NAMES).toHaveLength(10);
+  test("finds the twelve pages and their linked files", () => {
+    expect(STATIC_SITE_PAGE_NAMES).toHaveLength(12);
     expect(weights.get("home")?.scripts.length).toBeGreaterThan(3);
   });
 

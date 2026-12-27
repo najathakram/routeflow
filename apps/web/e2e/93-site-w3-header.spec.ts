@@ -75,7 +75,7 @@ test.describe("T48e", () => {
   test.describe.configure({ mode: "serial" });
 
   test("the chrome pages are found", () => {
-    expect(CHROME_ROUTES.length).toBe(9);
+    expect(CHROME_ROUTES.length).toBe(11);
   });
 
   for (const route of CHROME_ROUTES) {

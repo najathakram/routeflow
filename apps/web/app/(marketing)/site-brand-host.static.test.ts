@@ -257,8 +257,8 @@ describe("one hop: every old-host address that ends on a public page", () => {
     expect(at.search).toBe("?utm_source=x");
   });
 
-  it("the ten raw page addresses are all covered", () => {
-    expect(RAW_PATHS).toHaveLength(10);
+  it("the twelve raw page addresses are all covered", () => {
+    expect(RAW_PATHS).toHaveLength(12);
   });
 
   it("the same addresses on the new host take no hop to the other host", () => {

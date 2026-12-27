@@ -20,6 +20,8 @@ const PAGES = [
   "does-and-doesnt",
   "getting-started",
   "security",
+  "use-cases",
+  "for-stores",
 ].map((n) => `${n}.html`);
 const SCRIPTS = [
   "js/home-up.js",

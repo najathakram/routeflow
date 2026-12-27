@@ -560,12 +560,15 @@ test.describe("T9 R10 no heading overlaps the next block while rising", () => {
 // ─── T12 — nothing is lost ──────────────────────────────────────────────────
 
 test.describe("T12 R12 nothing is lost", () => {
+  // These two pages came after the baseline (W-3299): they have nothing to lose yet.
+  const BASELINE_ROUTES = PUBLIC_ROUTES.filter((r) => r !== "/use-cases" && r !== "/for-stores");
+
   // One serial test: the baseline is a single file, so the capture must be one writer.
   test("T12 R12 nothing is lost: parity against the baseline from master", async ({ page }) => {
     test.setTimeout(600_000);
     const now: ParityMap = {};
     for (const size of nonEmpty(PARITY_SIZES, "parity sizes")) {
-      for (const route of nonEmpty(PUBLIC_ROUTES, "public routes")) {
+      for (const route of nonEmpty(BASELINE_ROUTES, "public routes")) {
         await test.step(`capture ${route} ${size.cls}`, async () => {
           await openRoute(page, route, size);
           const rows = await captureParity(page);
@@ -590,7 +593,7 @@ test.describe("T12 R12 nothing is lost", () => {
   });
 });
 
-// ─── T16 + T18c — one Tab walk over the 17 signed-out pages ───────────────────
+// ─── T16 + T18c — one Tab walk over the 19 signed-out pages ───────────────────
 
 /** Pages that must show a focusable element on a dark band: none measured there is a red, not a skip (SA-1203 A12 S4). */
 const DARK_BAND_ON_PAGE: Record<string, string> = {
@@ -610,9 +613,9 @@ test.describe("T16 T18c colour walk", () => {
     disarm?.();
     disarm = undefined;
   });
-  test("the walk covers 17 pages", () => {
-    expect(new Set(WALK_ROUTES).size).toBe(17);
-    expect(WALK_ROUTES).toHaveLength(17);
+  test("the walk covers 19 pages", () => {
+    expect(new Set(WALK_ROUTES).size).toBe(19);
+    expect(WALK_ROUTES).toHaveLength(19);
   });
 
   for (const route of nonEmpty(WALK_ROUTES, "walk routes")) {

@@ -25,6 +25,8 @@
 export const MARKETING_PAGE_PATHS = [
   "/",
   "/product",
+  "/use-cases",
+  "/for-stores",
   "/pricing",
   "/company",
   "/contact",

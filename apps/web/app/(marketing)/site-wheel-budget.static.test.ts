@@ -28,7 +28,7 @@ describe("T13 public site weight and policy", () => {
 
   it("finds the site", () => {
     expect(files.length).toBeGreaterThan(20);
-    expect(pages.length).toBe(10);
+    expect(pages.length).toBe(12);
   });
 
   it("public/site stays under the 5 MB house cap", () => {

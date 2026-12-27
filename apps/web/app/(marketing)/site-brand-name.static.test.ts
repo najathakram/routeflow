@@ -55,8 +55,8 @@ describe("the brand file", () => {
 });
 
 describe("the served pages", () => {
-  it("lists ten pages", () => {
-    expect(STATIC_SITE_PAGE_NAMES).toHaveLength(10);
+  it("lists twelve pages", () => {
+    expect(STATIC_SITE_PAGE_NAMES).toHaveLength(12);
   });
 
   it.each([...STATIC_SITE_PAGE_NAMES])("%s shows the everyday name and no other", (page) => {

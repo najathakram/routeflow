@@ -50,13 +50,15 @@ describe("marketing SEO", () => {
     }
   });
 
-  it("sitemap.ts lists the 11 public URLs once each: the site's pages, Privacy and Terms", () => {
+  it("sitemap.ts lists the 13 public URLs once each: the site's pages, Privacy and Terms", () => {
     const urls = sitemap()
       .map((entry) => entry.url)
       .sort();
     const expected = [
       `${SITE_BRAND.origin}/`,
       `${SITE_BRAND.origin}/product`,
+      `${SITE_BRAND.origin}/use-cases`,
+      `${SITE_BRAND.origin}/for-stores`,
       `${SITE_BRAND.origin}/pricing`,
       `${SITE_BRAND.origin}/company`,
       `${SITE_BRAND.origin}/contact`,

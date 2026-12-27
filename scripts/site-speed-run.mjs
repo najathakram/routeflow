@@ -44,6 +44,8 @@ export const PAGES = [
   "/does-and-doesnt",
   "/data-in-and-out",
   "/security",
+  "/use-cases",
+  "/for-stores",
 ];
 const PROOF_FILE = path.join(ROOT, "apps/web/e2e/helpers/site-proof.ts");
 const BUDGET_NAMES = [

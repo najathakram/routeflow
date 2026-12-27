@@ -1,4 +1,4 @@
-/* The Product page (product/index.html). Loaded after css/site.css and graphics/rf-wheel-up.css; no other page loads it.
+/* The inner pages' frame (Product first; every page with body.pd loads it). Loaded after css/site.css and graphics/rf-wheel-up.css.
    Colours, type sizes, corners and shadows: graphics/rf-graphics.css. Sample cards: graphics/rf-wheel-up.css. The default here is the final state:
    no JS shows every word. Motion: js/product.js and the .reveal rise in js/site.js (they start visible). */
 .pd main{display:block}
@@ -19,6 +19,21 @@
 .pd-go{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-weight:500;font-size:18px;color:var(--rf-link);text-decoration:none}
 .pd-go .ico{width:18px;height:18px;stroke-width:2}
 .pd-note{margin-top:16px;font-size:16px;color:var(--rf-text-2)}
+
+/* ---------- where you are: the way back from a page the header doesn't list ---------- */
+.pd-crumb ol{flex-wrap:wrap;margin:0 0 16px;padding:0;list-style:none}
+.pd-crumb li{display:inline-flex;align-items:center;gap:8px;color:var(--rf-text-2)}
+.pd-crumb li+li::before{content:"/";color:var(--rf-text-2)}
+.pd .pd-crumb a{display:inline-flex;align-items:center;min-height:44px;margin-block:-14px;text-decoration:underline;text-underline-offset:3px}
+
+/* ---------- use cases: what's on the page, as a list to pick from ---------- */
+.uc-idx{align-self:center;width:100%;max-width:480px;justify-self:end;padding:8px;border-radius:var(--r);background:var(--rf-white);box-shadow:var(--rf-ring)}
+.uc-idx ul{margin:0;padding:0;list-style:none}
+.uc-idx li+li{border-top:1px solid var(--rf-line)}
+.pd main .uc-idx a{display:grid;grid-template-columns:36px minmax(0,1fr) 18px;align-items:center;gap:14px;min-height:52px;padding:8px 12px;border-radius:var(--rf-r-inner);color:var(--rf-text);font-size:18px;line-height:1.25;font-weight:500;text-decoration:none}
+.uc-idx a:hover{background:var(--rf-soft)}
+.uc-idx .pd-ic{width:36px;height:36px;padding:8px}
+.uc-idx a>.ico:last-child{width:18px;height:18px;color:var(--rf-text-2)}
 
 /* ---------- the loop ---------- */
 /* 6px down, level with the label beside it */
@@ -62,9 +77,14 @@
 
 /* ---------- use cases ---------- */
 .pd-uses{padding:clamp(72px,9vw,128px) 0 clamp(40px,5vw,72px)}
+.pd-uses--first{padding-top:clamp(16px,2vw,32px)}
+.pd-uses--first .pd-g:first-child{border-top:0}
 .pd-g{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);grid-template-areas:"h c" "s c" "k c";grid-template-rows:auto auto 1fr;gap:0 clamp(32px,5vw,72px);padding:clamp(36px,4.4vw,60px) 0;border-top:1px solid var(--rf-line)}
 .pd-gh{grid-area:h}
-.pd-gh h3{margin-top:16px}
+.pd-gh :is(h2,h3){margin-top:16px}
+.pd-gh .pd-in{display:flex;width:fit-content;margin-top:10px}
+.pd-gh .pd-in+.pd-in{margin-top:0}
+.pd-cs h3{font-size:18px;line-height:1.25;font-weight:560;letter-spacing:0}
 .pd-gh .cap{margin-top:12px}
 .pd-gh p{margin-top:10px;font-size:18px;line-height:1.42;color:var(--rf-text-2);text-wrap:pretty}
 .pd-cs{grid-area:c;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 clamp(24px,3vw,44px);align-content:start;align-items:start;list-style:none;margin:0;padding:0}
@@ -124,6 +144,9 @@
 .pd-cross li::before{background:var(--app-ink-4)}
 
 /* ---------- end ---------- */
+.pd-end--links{padding-top:0;text-align:center}
+.pd-end--links .h3{margin-bottom:12px}
+.pd-end--links .pd-next{margin-bottom:0}
 .pd-end{padding:clamp(48px,6vw,88px) 0 clamp(72px,9vw,128px)}
 .pd-next{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 36px;list-style:none;margin:0 0 clamp(32px,4vw,56px);padding:0}
 

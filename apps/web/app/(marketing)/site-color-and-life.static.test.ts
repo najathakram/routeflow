@@ -17,6 +17,8 @@ const INNER = [
   "security",
   "company",
   "contact",
+  "use-cases",
+  "for-stores",
 ];
 
 const lin = (v: number) => {
@@ -171,9 +173,10 @@ describe("the colour is decoration, not a new claim", () => {
     expect(css).toContain(".home #use-cases .kick::before,");
   });
 
-  it("all eleven use-case cards are there and the page sets no --pc/--pi anywhere (lane 2.3-home took them out)", () => {
+  it("the short list of eight use-case cards is there (every one is on /use-cases) and the page sets no --pc/--pi anywhere (lane 2.3-home took them out)", () => {
     const cards = home.match(/<li class="inc-i"[^>]*>/gi) ?? [];
-    expect(cards).toHaveLength(11);
+    expect(cards).toHaveLength(8);
+    expect(read("use-cases.html").match(/<li class="pd-c">/g)?.length).toBeGreaterThanOrEqual(11);
     expect(home).not.toMatch(/--p[ci]\s*:/);
   });
 

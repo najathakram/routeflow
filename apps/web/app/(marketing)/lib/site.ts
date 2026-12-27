@@ -34,6 +34,18 @@ export const routes: MarketingRoute[] = [
     description: `What ${site.name} does for businesses that sell to stores: orders, bills, payments, stock, delivery, and counter sales. 14 days free, no card needed.`,
   },
   {
+    slug: "use-cases",
+    label: "Use cases",
+    title: "Use cases",
+    description: `What to do in ${site.name} when a store calls, orders online, pays, or is late, and when your stock is low. 14 days free, no card needed.`,
+  },
+  {
+    slug: "for-stores",
+    label: "For stores",
+    title: "For stores",
+    description: `If your seller uses ${site.name}, sign in to order online at your own prices, and to see your orders, invoices, and payments. It’s free for stores.`,
+  },
+  {
     slug: "pricing",
     label: "Pricing",
     title: "Pricing",

@@ -35,6 +35,8 @@ ul,ol{padding:0;list-style:none}
 .nav-links{display:flex;gap:6px;margin-right:auto}
 .nav-links a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:999px;text-decoration:none;font-size:16px;color:var(--rf-text-2);transition:color .2s,background .2s}
 .nav-links a:hover{color:var(--rf-text);background:var(--rf-soft)}
+/* The page you're on: ink and a line under the word, so it reads without colour. */
+.nav-links a[aria-current="page"]{color:var(--rf-text);text-decoration:underline;text-decoration-color:var(--rf-accent);text-decoration-thickness:2px;text-underline-offset:9px}
 /* Six links: just above the menu breakpoint, tighten the pills so none wraps. */
 @media (min-width:1081px) and (max-width:1139.98px){.nav-links{gap:2px}.nav-links a{padding:0 8px;font-size:15px}}
 .nav-actions{display:flex;align-items:center;gap:8px;margin-left:auto}

@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-// SA-1196 K1/A1/A3: the page chrome (analytics hook, header shadow, phone menu, phones header pill) lives in one file, js/chrome.js, loaded once by the nine chrome pages (landing takes none). No other script
+// SA-1196 K1/A1/A3: the page chrome (analytics hook, header shadow, phone menu, phones header pill) lives in one file, js/chrome.js, loaded once by the eleven chrome pages (landing takes none). No other script
 // keeps a copy. The tokens are read from chrome.js itself. Every scan asserts it found its targets (L-202).
 import * as fs from "fs";
 import * as path from "path";
@@ -53,8 +53,8 @@ function chromeTokens(): string[] {
 const GENERIC = new Set(["open"]);
 
 describe("chrome.js is the one home of the page chrome", () => {
-  it("finds the ten ready-made pages", () => {
-    expect(pages.length).toBe(10);
+  it("finds the twelve ready-made pages", () => {
+    expect(pages.length).toBe(12);
     const onDisk = fs
       .readdirSync(SITE)
       .filter((f) => f.endsWith(".html"))
@@ -63,7 +63,7 @@ describe("chrome.js is the one home of the page chrome", () => {
   });
 
   it("every chrome page loads /site/js/chrome.js exactly once, and a no-script page loads no script", () => {
-    expect(chromePages.length).toBe(9);
+    expect(chromePages.length).toBe(11);
     expect(noScriptPages).toEqual(["landing.html"]);
     for (const page of chromePages) {
       // Through the DOM, so a second tag with other quoting is counted too (SA-1200 A1 L2).
@@ -90,7 +90,7 @@ describe("chrome.js is the one home of the page chrome", () => {
         expect({ page, later, before: at < i }).toEqual({ page, later, before: true });
       }
     }
-    expect(ordered).toBe(9);
+    expect(ordered).toBe(11);
   });
 
   it("the tokens are found in chrome.js, and no other script keeps them", () => {
@@ -159,7 +159,7 @@ describe("chrome.js is the one home of the page chrome", () => {
     ].map((m) => m[2]);
     expect(planted).toEqual([".x", ".y"]);
     const docs = chromePages.map((page) => new JSDOM(html(page)).window.document);
-    expect(docs.length).toBe(9);
+    expect(docs.length).toBe(11);
     for (const root of roots) {
       const hits = docs.filter((d) => d.querySelector(root)).length;
       expect({ root, hits: hits > 0 }).toEqual({ root, hits: true });

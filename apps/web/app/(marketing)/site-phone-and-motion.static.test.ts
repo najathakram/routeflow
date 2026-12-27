@@ -18,6 +18,8 @@ const PAGES = [
   "security.html",
   "company.html",
   "contact.html",
+  "use-cases.html",
+  "for-stores.html",
 ];
 const DEPTH = ["does-and-doesnt", "data-in-and-out", "security"];
 

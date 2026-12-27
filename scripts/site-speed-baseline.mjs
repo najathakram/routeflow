@@ -29,6 +29,8 @@ const PAGES = [
   "/does-and-doesnt",
   "/data-in-and-out",
   "/security",
+  "/use-cases",
+  "/for-stores",
 ];
 const VIEWPORTS = {
   desktop: { width: 1440, height: 900, throttle: false },

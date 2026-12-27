@@ -250,6 +250,8 @@ describe("T35: the brand seam", () => {
         "does-and-doesnt",
         "data-in-and-out",
         "security",
+        "use-cases",
+        "for-stores",
       ].map((p) => `public/site/${p}.html`),
       "components/site-frame/SiteFrame.tsx",
       "components/site-frame/SiteFrameHeader.tsx",

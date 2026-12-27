@@ -20,6 +20,8 @@ export const SITE_PAGES = {
   security: "/security",
   company: "/company",
   contact: "/contact",
+  "use-cases": "/use-cases",
+  "for-stores": "/for-stores",
 };
 
 // A page that carries {{brand:key}} tokens is complete only after app/site-page has filled them, so
@@ -234,8 +236,8 @@ export function buildAliasHostRedirects({ origin, oldOrigin, aliasOrigins = [] }
 const LEGACY_ALIASES = [
   { source: "/wholesalers", destination: "/product", permanent: true },
   { source: "/distributors", destination: "/product", permanent: true },
-  { source: "/retailers", destination: "/#stores", permanent: true },
-  { source: "/buyer", destination: "/#stores", permanent: true },
+  { source: "/retailers", destination: "/for-stores", permanent: true },
+  { source: "/buyer", destination: "/for-stores", permanent: true },
   { source: "/book-a-demo", destination: "/contact", permanent: true },
   { source: "/demo", destination: "/contact", permanent: true },
   { source: "/sign-in", destination: "/login", permanent: true },
@@ -348,8 +350,8 @@ const nextConfig = {
     return buildRedirects(readSiteHosts());
   },
 
-  // The home, pricing, product, landing, company, contact and four deep pages (getting-started,
-  // does-and-doesnt, data-in-and-out, security) are ready-made HTML under public/site (page,
+  // The home, pricing, product, landing, company, contact, use-cases, for-stores and four deep pages
+  // (getting-started, does-and-doesnt, data-in-and-out, security) are ready-made HTML under public/site (page,
   // styles, scripts, font and marks together). A beforeFiles rewrite serves each at its own
   // address after the middleware has run. The route behind it (app/site-page) is the file plus the
   // first-touch tag on every page and, when the build has a site ID, the visit-count tags.
@@ -434,7 +436,7 @@ const nextConfig = {
       },
       {
         source:
-          "/:path(product|pricing|landing|company|contact|privacy|terms|getting-started|does-and-doesnt|data-in-and-out|security)",
+          "/:path(product|pricing|landing|company|contact|privacy|terms|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores)",
         headers: [
           {
             key: "Cache-Control",
@@ -447,12 +449,12 @@ const nextConfig = {
       // carry their own canonical link.
       {
         source:
-          "/site/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security).html",
+          "/site/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores).html",
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
       {
         source:
-          "/site-page/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security)",
+          "/site-page/:page(home|pricing|product|landing|company|contact|getting-started|does-and-doesnt|data-in-and-out|security|use-cases|for-stores)",
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],
       },
     ];

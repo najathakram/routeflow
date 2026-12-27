@@ -92,6 +92,8 @@ describe("public site sentences the code backs", () => {
       "getting-started",
       "security",
       "does-and-doesnt",
+      "use-cases",
+      "for-stores",
     ]) {
       const html = page(name);
       expect(html).not.toMatch(/phone app/i);
@@ -145,7 +147,16 @@ describe("public site sentences the code backs", () => {
   // take the order off the run. So "staff mark the order delivered" is false for an order on a run, and no page may say it.
   it("delivery: nobody says staff mark a run's order delivered, on the pages or in the wheel", () => {
     const all = [
-      ...["home", "pricing", "product", "getting-started", "security", "does-and-doesnt"].map(page),
+      ...[
+        "home",
+        "pricing",
+        "product",
+        "getting-started",
+        "security",
+        "does-and-doesnt",
+        "use-cases",
+        "for-stores",
+      ].map(page),
       wheel(),
     ];
     for (const text of all) {
