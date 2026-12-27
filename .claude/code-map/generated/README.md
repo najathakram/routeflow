@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4536 files in 139 modules.
+4538 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 47 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 226 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 227 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -41,7 +41,7 @@
 - api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
 - api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
-- api `apps/api/src/orders/`: 264 files, [orders](api/orders.md)
+- api `apps/api/src/orders/`: 265 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 9 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 58 files, [platform-admin](api/platform-admin.md)

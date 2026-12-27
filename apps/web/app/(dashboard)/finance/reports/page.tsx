@@ -2358,6 +2358,18 @@ function FinanceReportsContent() {
     if (!searchParams.get("to")) setTo(day);
   });
 
+  // W-3237: Back and Forward change the address by themselves; the page's own writes never fire this
+  React.useEffect(() => {
+    const follow = () => {
+      if (window.location.pathname !== "/finance/reports") return;
+      const p = new URLSearchParams(window.location.search);
+      setFrom(p.get("from") ?? `${new Date().getFullYear()}-01-01`);
+      setTo(p.get("to") ?? tenantTodayIso(zone));
+    };
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, [zone]);
+
   const activeInfo = reportGroups.flatMap((g) => g.reports).find((r) => r.id === activeReport);
   const needsDates = ![
     "ar-aging",

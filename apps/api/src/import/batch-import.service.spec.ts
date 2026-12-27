@@ -253,6 +253,10 @@ describe("BatchImportService", () => {
           items: [expect.objectContaining({ productId: "p1", qty: 2, unitCost: 5 })],
           notes: "Batch import — Supplier invoice #VB-1",
         }),
+        undefined,
+        "batch-item:i1:",
+        undefined, // dated: no second look around now
+        [], // W-3087: the row's own key
       );
       // billDate must reflect the EXTRACTED invoice date, not "today".
       const billDateArg = vendorBills.create.mock.calls[0][0].billDate as Date;
@@ -261,9 +265,12 @@ describe("BatchImportService", () => {
         "bill1",
         { acknowledgeUnlinked: true },
         "user-1",
+        undefined, // dated: the stock moves on the bill's date
       );
       expect(prisma.importQueueItem.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "POSTED", vendorBillId: "bill1" } }),
+        expect.objectContaining({
+          data: { status: "POSTED", vendorBillId: "bill1", errorMessage: null },
+        }),
       );
       expect(res.posted).toBe(1);
     });
@@ -337,6 +344,10 @@ describe("BatchImportService", () => {
       await service.postBatch("b1", "user-1");
       expect(vendorBills.create).toHaveBeenCalledWith(
         expect.objectContaining({ supplierInvoiceNumber: "VB-1" }),
+        undefined,
+        "batch-item:i1:",
+        [expect.any(Date), expect.any(Date)], // undated: around now, then its day
+        [],
       );
     });
 
@@ -398,6 +409,7 @@ describe("BatchImportService", () => {
             data: {
               status: "POSTED",
               vendorBillId: "vb-existing",
+              errorMessage: null,
               duplicateOfInvoiceId: "vb-existing",
             },
           }),
@@ -407,12 +419,13 @@ describe("BatchImportService", () => {
       it("leaves a FUZZY match unposted for review rather than discarding its lines", async () => {
         queueItems();
         vendorBills.create.mockRejectedValue(duplicateConflict({ matchedBy: "fuzzy" }));
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
 
         const res = await service.postBatch("b1", "user-1");
 
         expect(res).toMatchObject({ posted: 0, adopted: 0, duplicates: 1 });
         expect(vendorBills.receive).not.toHaveBeenCalled();
-        const data = prisma.importQueueItem.update.mock.calls[0][0].data;
+        const data = prisma.importQueueItem.updateMany.mock.calls[0][0].data;
         expect(data.status).toBe("DUPLICATE");
         expect(data.vendorBillId).toBeUndefined();
         expect(data.duplicateOfInvoiceId).toBe("vb-existing");
@@ -422,6 +435,7 @@ describe("BatchImportService", () => {
       it("does not adopt a 409 that never says what matched", async () => {
         queueItems();
         vendorBills.create.mockRejectedValue(duplicateConflict({ matchedBy: undefined }));
+        prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
 
         const res = await service.postBatch("b1", "user-1");
 
@@ -439,6 +453,7 @@ describe("BatchImportService", () => {
           "vb-existing",
           { acknowledgeUnlinked: true },
           "user-1",
+          undefined,
         );
       });
 
@@ -474,6 +489,7 @@ describe("BatchImportService", () => {
           "bill2",
           { acknowledgeUnlinked: true },
           "user-1",
+          expect.any(Date), // W-3087: undated, so the posting moment
         );
       });
 
@@ -751,6 +767,7 @@ describe("BatchImportService", () => {
         id: "i1",
         batchId: "b1",
         status: "DUPLICATE",
+        invoiceNumber: "A-1",
       });
       await expect(service.resolveItem("i1")).rejects.toThrow(/matches an existing vendor bill/);
     });

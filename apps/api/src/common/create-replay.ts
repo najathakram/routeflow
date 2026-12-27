@@ -22,6 +22,8 @@ export function createReplay<T extends object>(o: {
   gone: { code: ApiErrorCode; message: string };
   /** The saved row in the create's response shape, or null when it has since been removed. */
   load: (id: string) => Promise<T | null>;
+  /** Only when given: a key whose row is gone counts as free (W-3087). Without it, 410 as before. */
+  stillThere?: (tx: any, id: string) => Promise<number>;
 }) {
   const { idempotency, scope } = o;
   const key = idempotency ? o.key : undefined;
@@ -36,7 +38,8 @@ export function createReplay<T extends object>(o: {
       scope,
       tx,
     );
-    return hit ? { id: hit.id, changed: hit.fingerprint !== fingerprint } : null;
+    if (!hit || (o.stillThere && !(await o.stillThere(tx, hit.id)))) return null;
+    return { id: hit.id, changed: hit.fingerprint !== fingerprint };
   };
   // Never called inside the create's transaction: `load` reads on its own connection.
   const replay = async ({ id, changed }: Hit): Promise<T & { replayed: true }> => {
