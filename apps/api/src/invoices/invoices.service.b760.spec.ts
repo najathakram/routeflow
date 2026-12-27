@@ -251,7 +251,12 @@ describe("InvoicesService — B760", () => {
         service.createPartialFromOrder("ord-b760", {
           items: [{ orderItemId: "oi-b760", qty: 1 }],
         } as any),
-      ).rejects.toThrow("Everything delivered on this order is already invoiced.");
+      ).rejects.toMatchObject({
+        response: {
+          code: "ORDER_DELIVERED_ALL_INVOICED", // or the web shows its general sentence
+          message: "Everything delivered on this order is already invoiced.",
+        },
+      });
     });
   });
 });

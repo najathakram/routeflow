@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { TxOrClient } from "../prisma/prisma.service";
 import {
   basisFromRows,
@@ -47,7 +48,10 @@ export function remainingToBill(
 export function assertDeliveryLeft(lines: any[], basis: DeliveredBasis): void {
   if (lines.some((li) => remainingToBill(li, basis, "evidence") > 0.001)) return;
   if (lines.some((li) => billableQtyFromBasis(li, basis) < Number(li.qty)))
-    throw new BadRequestException("Everything delivered on this order is already invoiced.");
+    throw new BadRequestException({
+      code: API_ERROR_CODES.ORDER_DELIVERED_ALL_INVOICED,
+      message: "Everything delivered on this order is already invoiced.",
+    });
 }
 
 /** W-2938: each billed line's delivered-capped remaining, so the order page offers Split only when it would work. */
