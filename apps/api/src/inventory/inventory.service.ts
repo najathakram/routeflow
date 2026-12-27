@@ -8,7 +8,7 @@ import {
 } from "../common/product-locks";
 import { productNameViolation } from "../common/text-cell-guards";
 import { IdempotencyService } from "../common/idempotency.service";
-import { createPurchaseOrderGuarded } from "./po-create-guard";
+import { createPurchaseOrderGuarded, poCreateFingerprint } from "./po-create-guard";
 import {
   ADJUSTMENT_KEY_SCOPE,
   adjustmentBodyHash,
@@ -433,7 +433,7 @@ export class InventoryService {
     };
   }
 
-  async recordPurchase(dto: RecordPurchaseDto, performedById: string) {
+  async recordPurchase(dto: RecordPurchaseDto, performedById: string, idempotencyKey?: string) {
     assertStockReferenceFree(dto.reference); // B640
     const product = await this.prisma
       .forTenant()
@@ -474,12 +474,10 @@ export class InventoryService {
       explicitBoxed && unitsPerBox > 1 ? costDecimal(rawUnitCost.div(unitsPerBox)) : rawUnitCost;
 
     const qty = new Prisma.Decimal(qtyPieces);
-    // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped.
-    const effectiveDate = await stockWriteDate(this.prisma.forTenant(), {
-      tenantId: this.prisma.getTenantId(),
-      productIds: [dto.productId],
-      raw: dto.effectiveDate,
-    });
+    const tenantId = this.prisma.getTenantId();
+    // W-3289: the body is part of the key, so a corrected entry saves and no reuse of a header is ever refused.
+    const header = idempotencyKey?.trim();
+    const key = header ? `${header}:${poCreateFingerprint({ ...dto })}` : undefined;
 
     // SA-767 L-2 (B286 / #2840): lock the product, THEN read the stock and average the blend comes
     // from, inside the tx. The read above only validates (existence, sellable, pack size): a purchase
@@ -487,7 +485,29 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx) => {
+      this.stockTx(async (tx): Promise<StockMovement & { replayed?: true }> => {
+        if (key && this.idempotency) {
+          // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
+          await setStockLockTimeout(tx);
+          await this.idempotency.acquireLock(
+            this.idempotency.hashFor(key, tenantId, "stock.purchase"),
+            tx,
+          );
+          const hit = await this.idempotency.check<StockMovement>(
+            key,
+            tenantId,
+            "stock.purchase",
+            tx,
+          );
+          if (hit) return { ...hit, replayed: true };
+        }
+        // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped. After the key
+        // read, so a repeat whose month was filed since still gets its first answer.
+        const effectiveDate = await stockWriteDate(tx, {
+          tenantId,
+          productIds: [dto.productId],
+          raw: dto.effectiveDate,
+        });
         // W-2207: a cost that names its unit (`per`) is read as the pack stands under the lock; it replaces the
         // boxes/pieces reading above. Without `per`, the figure is read exactly as before.
         let unitCost = baseUnitCost;
@@ -549,11 +569,14 @@ export class InventoryService {
           });
         }
 
+        if (key && this.idempotency) {
+          await this.idempotency.save(key, tenantId, "stock.purchase", movement, tx);
+        }
         return movement;
       }),
     );
 
-    this.fireStockAlerts([dto.productId]);
+    if (!result.replayed) this.fireStockAlerts([dto.productId]);
     return result;
   }
 

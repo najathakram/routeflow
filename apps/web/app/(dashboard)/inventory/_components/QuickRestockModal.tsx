@@ -9,7 +9,12 @@ import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { unitsLabel } from "@/lib/stock-label";
-import { useRecordPurchase, usePurchaseOrders } from "@/lib/api/inventory";
+import {
+  useRecordPurchase,
+  usePurchaseOrders,
+  type RecordPurchaseInput,
+} from "@/lib/api/inventory";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useVendorBills } from "@/lib/api/vendor-bills";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import type { Supplier } from "./purchase-orders-shared";
@@ -132,6 +137,19 @@ export function QuickRestockModal({
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
+  const save = (data: RecordPurchaseInput) =>
+    restock.mutate(data, {
+      onSuccess: (saved) => {
+        if (saved?.replayed) {
+          scanToast({
+            title: "Your earlier restock was already saved. It wasn't added again.",
+            variant: "info",
+          });
+        }
+        onClose();
+      },
+    });
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     // The picker isn't a native required control — enforce selection here.
@@ -160,7 +178,7 @@ export function QuickRestockModal({
       // `boxes`/`pieces` — never `quantity` — for a boxed receive; the API
       // resolves the received piece total from the split and ignores a bare
       // `quantity` when either is present (InventoryService.recordPurchase).
-      restock.mutate({ ...base, boxes, pieces }, { onSuccess: onClose });
+      save({ ...base, boxes, pieces });
       return;
     }
 
@@ -173,7 +191,7 @@ export function QuickRestockModal({
       alert("Quantity must be greater than zero");
       return;
     }
-    restock.mutate({ ...base, quantity: qty }, { onSuccess: onClose });
+    save({ ...base, quantity: qty });
   };
 
   return (
@@ -417,6 +435,12 @@ export function QuickRestockModal({
               />
             )}
           </div>
+          {restock.error && outcomeUnknown(restock.error) && (
+            <p role="alert" className="mx-6 mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
+              We couldn&apos;t confirm that this restock was saved. Press Record restock again: the
+              same entry counts only once. If you change it first, check the stock before you save.
+            </p>
+          )}
           <div className={MODAL_FOOTER}>
             <Button variant="secondary" onClick={onClose} type="button">
               Cancel

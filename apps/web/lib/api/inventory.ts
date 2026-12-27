@@ -3,7 +3,8 @@ import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
@@ -68,9 +69,16 @@ export interface RecordPurchaseInput {
 
 export function useRecordPurchase() {
   const qc = useQueryClient();
+  // W-3289: one key per open window, so a press after a lost answer counts once.
+  const [keys] = React.useState(createAttemptKeyHolder);
   return useMutation({
+    meta: { localErrorToast: outcomeUnknown }, // the window says this one itself
     mutationFn: (data: RecordPurchaseInput) =>
-      apiClient.post("/inventory/movements/purchase", data).then((r) => r.data),
+      withAttemptKey(keys, data, (key) =>
+        apiClient
+          .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
+          .then((r) => r.data),
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
