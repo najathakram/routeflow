@@ -286,6 +286,8 @@ describe("the question opens on a fresh read", () => {
   const appWide = jest.fn(); // the toast of the app's own error handler
   beforeEach(() => appWide.mockReset());
   afterEach(() => onlineManager.setOnline(true));
+  /** The page's own toasts on screen. */
+  const said = () => [...document.querySelectorAll("ol > li")];
   /** Over the app's own error handler. The page read 90; the next read waits for its answer. */
   const page = async () => {
     get.mockResolvedValueOnce(answer(90));
@@ -330,6 +332,7 @@ describe("the question opens on a fresh read", () => {
       fireEvent.click(button());
       read.fail(new Error("Network Error"));
       expect(await screen.findByText("Couldn't read the stock. Try again.")).toBeInTheDocument();
+      expect(said()).toHaveLength(1);
       expect(appWide).not.toHaveBeenCalled(); // one message
       expect(screen.queryByRole("dialog")).toBeNull();
       await waitFor(() => expect(button()).toBeEnabled());
@@ -348,7 +351,33 @@ describe("the question opens on a fresh read", () => {
       ),
     ).toBeInTheDocument();
     await waitFor(noButton);
+    expect(said()).toHaveLength(1);
+    expect(appWide).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("W-14 a READ_ONLY read the app already told: the sign says nothing more", async () => {
+    const read = await page();
+    fireEvent.click(button());
+    read.fail(refusal(403, "READ_ONLY"));
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(appWide).toHaveBeenCalledTimes(1);
+    expect(said()).toHaveLength(0);
+  });
+
+  it.each([
+    ["a lost answer", new Error("Network Error"), /^We don't know yet whether the goods went back/],
+    ["busy", refusal(503, "LOCK_UNAVAILABLE"), /^We don't know yet whether the goods went back/],
+    ["a sale that changed", refusal(409), /^This sale changed, so your press did nothing/],
+  ])("W-15 %s on the put back: one message", async (_name, err, text) => {
+    const read = await page();
+    read.arrive(answer(90));
+    get.mockResolvedValue(answer(90)); // a 409 reads the page again
+    post.mockRejectedValueOnce(err);
+    await press();
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(said()[0]).toHaveTextContent(text);
+    expect(appWide).not.toHaveBeenCalled();
   });
 
   it("W-13 a double press reads once and opens it once", async () => {

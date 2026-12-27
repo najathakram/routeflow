@@ -53,6 +53,8 @@ export function GoodsStillOutSign({
   const sending = React.useRef(false); // a second click before the first settles is dropped
   const [asking, setAsking] = React.useState<GoodsStillOut | null>(null); // the fresh read the question opened on
   const goods = asking ?? onPage;
+  const say = (err: unknown, title: string) =>
+    ownedErrorToast(toast, err, () => ({ title, variant: "error" }));
   const read = useMutation({
     mutationKey: ["goods", invoiceId], // the button asks for it: isPending turns it off too late for a fast second press
     mutationFn: () => apiClient.get<Invoice>(`/invoices/${invoiceId}`), // a failed refetch would hide the page
@@ -61,9 +63,9 @@ export function GoodsStillOutSign({
     onSuccess: ({ data }) => {
       qc.setQueryData(["invoices", invoiceId], data);
       setAsking(data.goodsStillOut ?? null);
-      if (!data.goodsStillOut) toast({ title: NOT_OFFERED, variant: "error" }); // the sign goes too
+      if (!data.goodsStillOut) say(null, NOT_OFFERED); // the sign goes too
     },
-    onError: () => toast({ title: "Couldn't read the stock. Try again.", variant: "error" }),
+    onError: (err) => say(err, "Couldn't read the stock. Try again."),
   });
   const added = goods.added.length > 0 && (
     <p>
@@ -90,7 +92,7 @@ export function GoodsStillOutSign({
       });
     } catch (err) {
       sending.current = false; // after a success it stays shut until the page has read the invoice again
-      ownedErrorToast(toast, err, () => ({ title: failureCopy(err), variant: "error" }));
+      say(err, failureCopy(err));
       if (statusOf(err) === 409) invalidateInvoiceMoney(qc, invoiceId);
     }
   };
