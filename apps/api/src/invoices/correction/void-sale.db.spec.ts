@@ -39,6 +39,8 @@ import { AuditService } from "../../audit/audit.service";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import { NumberingService } from "../../import/numbering.service";
+import { InventoryService } from "../../inventory/inventory.service";
+import { setupBillUnitRig } from "../../vendor-bills/testing/bill-unit-db-rig";
 import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
@@ -70,6 +72,11 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
+    await h.prisma.stockLot.deleteMany(w);
+    await h.prisma.purchaseOrder.deleteMany(w);
+    await h.prisma.vendorBillItem.deleteMany(w);
+    await h.prisma.vendorBill.deleteMany(w);
+    await h.prisma.supplier.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
     await h.prisma.driver.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
@@ -1972,6 +1979,18 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         data: { currentStock: { increment: quantity } },
       });
     };
+    const inventory = () =>
+      new InventoryService(h.prisma, {
+        fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }),
+      } as any);
+    /** Quick restock, through the service its page calls. */
+    const restock = (s: Seeded, quantity: number) =>
+      as(s, () =>
+        inventory().recordPurchase(
+          { productId: s.pA.id, quantity, unitCost: 2 } as any,
+          s.principal.sub,
+        ),
+      );
     /** The sale typed again: a new delivered order of `qty` x A, its stock taken. */
     const typeAgain = (s: Seeded, qty: number) =>
       as(s, () =>
@@ -2013,6 +2032,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
     it("G-2 put back: shelf 100, order CANCELLED, one row of +10, no sign left", async () => {
       const s = await voided();
+      expect((await field(s)).stock).toEqual([{ name: s.pA.name, from: 90, to: 100 }]);
       await putBack(s);
       expect(await onHand(s.pA.id)).toBe(100);
       expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
@@ -2083,6 +2103,13 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       const goods = await field(s);
       expect(goods.lines.map((l: any) => l.qty).sort()).toEqual([10, 5]);
       expect(await field(s, other.id)).toEqual(goods);
+      expect(goods.stock).toHaveLength(2);
+      expect(goods.stock).toEqual(
+        expect.arrayContaining([
+          { name: s.pA.name, from: 90, to: 100 },
+          { name: s.pB.name, from: 95, to: 100 },
+        ]),
+      );
       await run(s, back(s.lineA, s.lineB), randomUUID());
       expect([await onHand(s.pA.id), await onHand(s.pB.id)]).toEqual([100, 100]);
     }, 120_000);
@@ -2117,6 +2144,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(await field(s)).toMatchObject({
         lines: [{ qty: 10 }],
         added: [{ name: s.pA.name, pieces: 1 }],
+        stock: [{ from: 91, to: 101 }],
       });
       await putBack(s);
       expect(await onHand(s.pA.id)).toBe(101);
@@ -2179,6 +2207,148 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await plainVoid(t);
       expect((await field(t)).added).toEqual([]);
     }, 120_000);
+
+    it("G-24 Quick restock of 10 before the void: named, stock 100 to 110", async () => {
+      const s = await seed({ on: false });
+      await restock(s, 10);
+      await plainVoid(s);
+      expect(await field(s)).toMatchObject({
+        added: [{ name: s.pA.name, pieces: 10 }],
+        stock: [{ name: s.pA.name, from: 100, to: 110 }],
+      });
+    }, 90_000);
+
+    it("G-25 Quick restock of 10 after the void: still offered and named; a press gives the 110 it said", async () => {
+      const s = await voided();
+      await restock(s, 10);
+      expect(await field(s)).toMatchObject({
+        added: [{ name: s.pA.name, pieces: 10 }],
+        stock: [{ name: s.pA.name, from: 100, to: 110 }],
+      });
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(110);
+    }, 90_000);
+
+    it("G-26 a purchase order of 5 before the void and a supplier bill of 20 after it: not named, 115 to 125", async () => {
+      const s = await seed({ on: false });
+      const { tenantId } = s;
+      const supplier = await h.prisma.supplier.create({ data: { tenantId, name: "Acme Supply" } });
+      const po = await h.prisma.purchaseOrder.create({
+        data: {
+          tenantId,
+          poNumber: `PO-W3319-${RUN}`,
+          supplierId: supplier.id,
+          status: "SENT",
+          totalAmount: 10,
+          items: {
+            create: [{ tenantId, productId: s.pA.id, qtyOrdered: 5, unitCost: 2, totalCost: 10 }],
+          },
+        },
+        include: { items: true },
+      });
+      await as(s, () =>
+        inventory().receivePurchaseOrder(
+          po.id,
+          { items: [{ itemId: po.items[0].id, qtyReceived: 5 }] },
+          s.principal.sub,
+        ),
+      );
+      await plainVoid(s);
+      const rig = await setupBillUnitRig(async () => s.pA); // its real VendorBillsService, in this sale's tenant
+      const w = {
+        tenantId,
+        userId: s.principal.sub,
+        supplierId: supplier.id,
+        productId: s.pA.id,
+      };
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const bill = await rig.createBill(w, [rig.line(w, { qty: 20, unitCost: 2 })], today);
+        await rig.receive(w, bill.id);
+      } finally {
+        await rig.cleanup();
+      }
+      expect(await onHand(s.pA.id)).toBe(115);
+      expect(await field(s)).toMatchObject({
+        added: [],
+        stock: [{ name: s.pA.name, from: 115, to: 125 }],
+      });
+    }, 120_000);
+
+    it("G-28 one product on two lines, 10 and 5: one entry, 85 to 100, and a press gives 100", async () => {
+      const s = await seed({ on: false, siblings: true });
+      await h.prisma.stockMovement.updateMany({
+        where: { tenantId: s.tenantId, productId: s.pB.id },
+        data: { productId: s.pA.id },
+      });
+      const line = await h.prisma.orderItem.update({
+        where: { id: s.lineB.id },
+        data: { productId: s.pA.id },
+      });
+      await h.prisma.deliveryMutation.updateMany({
+        where: { orderItemId: line.id },
+        data: { productId: s.pA.id },
+      });
+      await h.prisma.invoiceItem.updateMany({
+        where: { orderItemId: line.id },
+        data: { productId: s.pA.id },
+      });
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { currentStock: 85 } });
+      for (const { id } of await h.prisma.invoice.findMany({ where: { orderId: s.order.id } }))
+        await plainVoid(s, id);
+      expect((await field(s)).stock).toEqual([{ name: s.pA.name, from: 85, to: 100 }]);
+      await run(s, back(s.lineA, s.lineB), randomUUID());
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
+
+    it.each([
+      ["8 of 10 delivered", 0],
+      ["the second good refused at the door", 1],
+    ])(
+      "G-29 %s: the press puts back what was booked, and the figures say so",
+      async (_n, which) => {
+        const s = await seed({ on: false, withB: true });
+        const line = which ? s.lineB : s.lineA;
+        const got = which ? 0 : 8;
+        await h.prisma.orderItem.update({ where: { id: line.id }, data: { deliveredQty: got } });
+        await h.prisma.deliveryMutation.updateMany({
+          where: { orderItemId: line.id },
+          data: { quantityDelivered: got },
+        });
+        await plainVoid(s);
+        const { stock } = await field(s);
+        await run(s, back(...(which ? [s.lineA] : [s.lineA, s.lineB])), randomUUID());
+        expect([await onHand(s.pA.id), await onHand(s.pB.id)]).toEqual([100, 100]);
+        expect(stock).toHaveLength(2);
+        expect(stock).toEqual(
+          expect.arrayContaining([
+            { name: s.pA.name, from: 90, to: 100 },
+            { name: s.pB.name, from: 95, to: 100 },
+          ]),
+        );
+      },
+      90_000,
+    );
+
+    it("G-30 2 packs of 12, stored as 2: the figures are in pieces, 76 to 100, and a press gives 100", async () => {
+      const s = await seed({ on: false });
+      const { tenantId } = s;
+      await h.prisma.orderItem.update({
+        where: { id: s.lineA.id },
+        data: { qty: 2, unitsPerBox: 12, deliveredQty: 2, invoicedQty: 2 },
+      });
+      await h.prisma.deliveryMutation.updateMany({
+        where: { tenantId },
+        data: { quantityDelivered: 2 },
+      });
+      await h.prisma.invoiceItem.updateMany({ where: { tenantId }, data: { qty: 2 } });
+      await h.prisma.stockMovement.updateMany({ where: { tenantId }, data: { quantity: -24 } });
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { currentStock: 76 } });
+      await plainVoid(s);
+      expect((await field(s)).stock).toEqual([{ name: s.pA.name, from: 76, to: 100 }]);
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
 
     it("G-11 a sale that never took stock: nothing offered", async () => {
       const s = await voided();
@@ -2259,7 +2429,10 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
 
     it("G-17 a line cut to 8 after 10 were delivered: the sign says 8, put back gives 98", async () => {
       const s = await voided({ cutTo: 8 });
-      expect((await field(s)).lines).toMatchObject([{ qty: 8 }]);
+      expect(await field(s)).toMatchObject({
+        lines: [{ qty: 8 }],
+        stock: [{ from: 90, to: 98 }],
+      });
       await putBack(s);
       expect(await onHand(s.pA.id)).toBe(98);
     }, 90_000);

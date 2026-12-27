@@ -7,7 +7,7 @@ import {
   OnModuleInit,
   Optional,
 } from "@nestjs/common";
-import { MovementType, OrderStatus, type StockMovement } from "@prisma/client";
+import { MovementType, OrderStatus, type Product, type StockMovement } from "@prisma/client";
 import type { GoodsStillOut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
@@ -16,6 +16,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
+import { billReceiptNote } from "../../inventory/bill-revert";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { counterPay } from "../counter-payment-guard";
@@ -32,7 +33,7 @@ import { underKey } from "../../orders/invoice-first-sale";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
-import { orderStockReference } from "../../orders/order-stock";
+import { bookedPieces, orderStockReference } from "../../orders/order-stock";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
@@ -82,6 +83,7 @@ type SaleLine = {
   unitLabel?: string | null;
   unitsPerBox?: number | null;
   boxes?: number | null;
+  pieces?: number | null;
   productId?: string | null;
   countFromInvoice?: true;
 };
@@ -148,6 +150,7 @@ const readSale = async (reader: any, orderId: string) => {
       unitLabel: true,
       unitsPerBox: true,
       boxes: true,
+      pieces: true,
     },
   });
   const basis = await deliveredBasisByLine(reader, orderId);
@@ -267,18 +270,20 @@ export async function goodsStillOut(
     where: { reference: orderStockReference(orderId), type: MovementType.SALE },
     orderBy: { createdAt: "asc" },
   });
-  const corrections: StockMovement[] = await db.stockMovement.findMany({
+  const moved: StockMovement[] = await db.stockMovement.findMany({
     where: {
       productId: { in: productIds },
-      type: MovementType.ADJUSTMENT,
+      type: { in: [MovementType.ADJUSTMENT, MovementType.PURCHASE] },
       createdAt: { gt: wentOut.createdAt },
     },
   });
-  if (corrections.some((c) => c.createdAt > firstVoid.createdAt)) return null;
-  // Before the void it may have been these goods or others: the page says what was added, and a loss never hides it.
+  const counted = moved.filter((m) => m.type === MovementType.ADJUSTMENT);
+  if (counted.some((m) => m.createdAt > firstVoid.createdAt)) return null;
+  // It may have been these goods or others: the page says what was added by hand, and a loss never hides it.
+  // A supplier bill or a purchase order brings other goods.
   const added = new Map<string, number>();
-  for (const { productId, quantity } of corrections)
-    if (Number(quantity) > 0)
+  for (const { productId, quantity, receiptLineId, notes } of moved)
+    if (Number(quantity) > 0 && !receiptLineId && !notes?.startsWith(billReceiptNote("")))
       added.set(productId, Number(((added.get(productId) ?? 0) + Number(quantity)).toFixed(3)));
   try {
     await assertNoCashRefundOfSale(db, orderId);
@@ -290,9 +295,8 @@ export async function goodsStillOut(
   }
   const rows = await db.deliveryMutation.findMany({ where: { orderId } });
   const byDriver = basisFromRows(rows.filter((r: any) => evidenceOrigin(r) === "route")).byLineId;
-  const products: Array<{ id: string; name: string }> = await db.product.findMany({
-    where: { id: { in: shipped.map((l) => l.productId as string) } },
-    select: { id: true, name: true },
+  const products: Product[] = await db.product.findMany({
+    where: { id: { in: lines.flatMap((l) => l.productId ?? []) } },
   });
   const names = new Map(products.map((p) => [p.id, p.name]));
   return {
@@ -300,6 +304,12 @@ export async function goodsStillOut(
     orderNumber: order.orderNumber ?? null,
     driver: out.some((l) => (byDriver.get(l.id) ?? 0) > 0),
     added: [...added].map(([id, pieces]) => ({ name: names.get(id) ?? "Item", pieces })),
+    // The cancel books back every line in full, a short or refused one too: its own sum, in pieces.
+    stock: products.map(({ id, name, currentStock, unitsPerBox }) => {
+      const all = lines.filter((l) => l.productId === id);
+      const to = Number(currentStock) + bookedPieces([], all, unitsPerBox).after;
+      return { name, from: Number(currentStock), to: Number(to.toFixed(3)) };
+    }),
     lines: shipped.map((l) => {
       const qty = unitsBack(l);
       const pack = l.boxes != null && l.unitsPerBox ? l.unitsPerBox : null; // a boxed line's qty is in pieces

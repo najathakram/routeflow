@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { GoodsStillOut } from "@routeflow/types";
+import { buttonVariants } from "@routeflow/ui/web";
 import {
   createTestQueryClient,
   fireEvent,
@@ -27,15 +28,19 @@ const line = (name: string, qty: number, over = {}): GoodsStillOut["lines"][numb
   ...over,
 });
 const JUICE = line("Juice", 24, { unitLabel: "Case", boxes: 2, pieces: 0 });
+const stockOf = (from: number) => ({ name: "Acme Widget", from, to: from + 10 });
+const goodsOf = (over: Partial<GoodsStillOut> = {}): GoodsStillOut => ({
+  orderId: "o1",
+  orderNumber: "ORD-00001",
+  driver: false,
+  added: [],
+  stock: [stockOf(90)],
+  lines: [line("Widget", 10)],
+  ...over,
+});
+const secondary = buttonVariants({ variant: "secondary" }).split(" ");
 const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = false) => {
-  const goods = {
-    orderId: "o1",
-    orderNumber: "ORD-00001",
-    driver: false,
-    added: [],
-    lines: [line("Widget", 10)],
-    ...over,
-  };
+  const goods = goodsOf(over);
   const queryClient = createTestQueryClient();
   const reads = jest.spyOn(queryClient, "invalidateQueries");
   renderWithProviders(
@@ -47,6 +52,12 @@ const sign = (over: Partial<GoodsStillOut> = {}, mayPutBack = true, readOnly = f
   return reads;
 };
 const button = () => screen.getByRole("button", { name: "Put goods back in stock" });
+const confirm = () => screen.getByRole("button", { name: "Put goods back" });
+/** Opens the question and answers it. */
+const press = () => {
+  fireEvent.click(button());
+  fireEvent.click(confirm());
+};
 const noButton = () =>
   expect(screen.queryByRole("button", { name: "Put goods back in stock" })).toBeNull();
 const keyOf = (call: number) => post.mock.calls[call][2].headers["Idempotency-Key"];
@@ -72,7 +83,9 @@ describe("GoodsStillOutSign", () => {
     [[line("Kept", 0), line("Widget", 8)], "8 Acme Widget."],
   ])("W-1 names the goods (%#)", (lines, text) => {
     sign({ lines });
-    expect(screen.getByText(`These goods are still out of stock: ${text}`)).toBeInTheDocument();
+    expect(
+      screen.getByText(`Voiding this invoice didn't put these goods back in stock: ${text}`),
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
         "Put them back if they came back, or if you enter this sale again on a new invoice.",
@@ -93,6 +106,14 @@ describe("GoodsStillOutSign", () => {
     post.mockResolvedValue({ data: { id: "inv-1" } });
     sign({ lines: [line("Widget", 10), line("Kept", 0)] });
     fireEvent.click(button());
+    const question = screen.getByRole("dialog", { name: "Put these goods back in stock?" });
+    expect(question).toHaveTextContent(
+      "This also cancels order ORD-00001. To undo both, reopen the order.",
+    );
+    expect(question).toHaveTextContent("Acme Widget: stock goes from 90 to 100.");
+    expect(question).not.toHaveTextContent("by hand");
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(confirm());
     expect(await screen.findByText("Goods are back in stock")).toBeInTheDocument();
     expect(
       screen.getByText("Order ORD-00001 is cancelled. To undo this, reopen the order."),
@@ -114,7 +135,9 @@ describe("GoodsStillOutSign", () => {
     post.mockResolvedValue({ data: {} });
     sign();
     fireEvent.click(button());
-    fireEvent.click(button());
+    const yes = confirm();
+    fireEvent.click(yes);
+    fireEvent.click(yes);
     await screen.findByText("Goods are back in stock");
     expect(post).toHaveBeenCalledTimes(1);
   });
@@ -122,9 +145,10 @@ describe("GoodsStillOutSign", () => {
   it("W-4 a sale that changed says so and reads the invoice again", async () => {
     post.mockRejectedValue(refusal(409, "INVOICE_VOID_SALE_NOT_A_SALE"));
     const reads = sign();
-    fireEvent.click(button());
+    press();
+    reads.mockClear(); // the question's own read
     expect(
-      await screen.findByText("This sale changed, so nothing was added to stock. Check it again."),
+      await screen.findByText("This sale changed, so your press did nothing. Check it again."),
     ).toBeInTheDocument();
     expect(reads).toHaveBeenCalledWith({ queryKey: ["invoices", "inv-1"] });
   });
@@ -135,14 +159,14 @@ describe("GoodsStillOutSign", () => {
   ])("W-4 %s: press again, with the same key", async (_name, err) => {
     post.mockRejectedValueOnce(err).mockResolvedValueOnce({ data: {} });
     sign();
-    fireEvent.click(button());
+    press();
     expect(
       await screen.findByText(
         "We don't know yet whether the goods went back. Press again: they go back only once.",
       ),
     ).toBeInTheDocument();
     await waitFor(() => expect(button()).toBeEnabled());
-    fireEvent.click(button());
+    press();
     await screen.findByText("Goods are back in stock");
     expect(keyOf(1)).toBe(keyOf(0));
   });
@@ -152,7 +176,7 @@ describe("GoodsStillOutSign", () => {
     noButton();
     expect(
       screen.getByText(
-        "A driver recorded this delivery, so the goods can't be put back here. Bill order ORD-00001 again instead of entering a new invoice. A new invoice takes the goods out twice.",
+        "A driver recorded this delivery, so the goods can't be put back here. To bill them again, open the order and use Split into invoice. A new invoice takes the goods out twice.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Put them back/)).toBeNull();
@@ -161,8 +185,8 @@ describe("GoodsStillOutSign", () => {
   it("W-6 a driver's delivery with a count and without the right: only the driver's words", () => {
     sign({ driver: true, added: [{ name: "Acme Widget", pieces: 10 }] }, false);
     expect(screen.getByRole("status").textContent).toBe(
-      "These goods are still out of stock: 10 Acme Widget." +
-        "A driver recorded this delivery, so the goods can't be put back here. Bill order ORD-00001 again instead of entering a new invoice. A new invoice takes the goods out twice." +
+      "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget." +
+        "A driver recorded this delivery, so the goods can't be put back here. To bill them again, open the order and use Split into invoice. A new invoice takes the goods out twice." +
         "Open order ORD-00001",
     );
   });
@@ -176,7 +200,7 @@ describe("GoodsStillOutSign", () => {
   it("W-6 without the right: the sign, who can put them back, and no button", () => {
     sign({}, false);
     noButton();
-    expect(screen.getByText(/still out of stock/)).toBeInTheDocument();
+    expect(screen.getByText(/didn't put these goods back in stock/)).toBeInTheDocument();
     expect(
       screen.getByText("Someone who can void invoices can put them back."),
     ).toBeInTheDocument();
@@ -184,25 +208,57 @@ describe("GoodsStillOutSign", () => {
   });
 
   it.each([
-    [[{ name: "Acme Widget", pieces: 10 }], "10 pieces of Acme Widget"],
+    [[{ name: "Acme Widget", pieces: 10 }], "10 Acme Widget"],
     [
       [
         { name: "Acme Widget", pieces: 1 },
         { name: "Acme Gadget", pieces: 5 },
       ],
-      "1 piece of Acme Widget and 5 pieces of Acme Gadget",
+      "1 Acme Widget and 5 Acme Gadget",
     ],
-  ])("W-8 a count added stock before the void: check first (%#)", (added, text) => {
-    sign({ added });
+  ])("W-8 stock added by hand: said on the page and in the question (%#)", (added, text) => {
+    const said = `Since this sale, someone added ${text} to stock by hand. If those are the same goods, don't put them back again.`;
+    sign({ added, stock: [{ name: "Acme Widget", from: 100, to: 110 }] });
     const lines = [...screen.getByRole("status").querySelectorAll("p")].map((p) => p.textContent);
     expect(lines.slice(0, 4)).toEqual([
-      "Check before you put these goods back: 10 Acme Widget.",
-      `A count or correction added ${text} after these goods went out. If that was these goods, leave them out.`,
+      "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget.",
+      said,
       "Put them back if they came back, or if you enter this sale again on a new invoice.",
       "Leave them out if the customer keeps them for free, if they are already counted in, or if you bill order ORD-00001 again.",
     ]);
-    expect(screen.queryByText(/still out of stock/)).toBeNull();
+    expect(button()).toHaveClass(...secondary);
+    fireEvent.click(button());
+    const question = screen.getByRole("dialog");
+    expect(question).toHaveTextContent("Acme Widget: stock goes from 100 to 110.");
+    expect(question).toHaveTextContent(said);
+  });
+
+  it("W-8 nothing added by hand: the button is the filled one", () => {
+    sign();
+    expect(button()).not.toHaveClass(...secondary);
+  });
+
+  it("W-9 Not now: nothing sent, the sign stays", async () => {
+    sign();
+    fireEvent.click(button());
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(post).not.toHaveBeenCalled();
     expect(button()).toBeEnabled();
+  });
+
+  it("W-10 the question reads the invoice again and shows the new figures while open", () => {
+    const queryClient = createTestQueryClient();
+    const reads = jest.spyOn(queryClient, "invalidateQueries");
+    const at = (from: number) => (
+      <GoodsStillOutSign invoiceId="inv-1" goods={goodsOf({ stock: [stockOf(from)] })} mayPutBack />
+    );
+    const { rerender } = renderWithProviders(at(90), { queryClient });
+    fireEvent.click(button());
+    expect(reads).toHaveBeenCalledWith({ queryKey: ["invoices", "inv-1"] });
+    expect(screen.getByRole("dialog")).toHaveTextContent("stock goes from 90 to 100.");
+    rerender(at(100));
+    expect(screen.getByRole("dialog")).toHaveTextContent("stock goes from 100 to 110.");
   });
 });
 

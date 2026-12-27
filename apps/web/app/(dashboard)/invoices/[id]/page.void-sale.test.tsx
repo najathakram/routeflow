@@ -260,11 +260,14 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
       orderNumber: "ORD-00001",
       driver: false,
       added: [],
+      stock: [{ name: "Acme Widget", from: 90, to: 100 }],
       lines: [{ orderItemId: "oi-1", name: "Acme Widget", qty: 10, unitLabel: null }],
     };
     renderWithProviders(<InvoiceDetailPage />);
     expect(
-      screen.getByText("These goods are still out of stock: 10 Acme Widget."),
+      screen.getByText(
+        "Voiding this invoice didn't put these goods back in stock: 10 Acme Widget.",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: "Put goods back in stock" })).toHaveLength(
       buttons,

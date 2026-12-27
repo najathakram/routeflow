@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import type { GoodsStillOut } from "@routeflow/types";
 import { buttonVariants, cn, useToast } from "@routeflow/ui/web";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { invalidateInvoiceMoney, useVoidSale } from "@/lib/api/invoices";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -21,8 +22,6 @@ const listText = (all: string[]) => {
 };
 const goodsText = (lines: GoodsStillOut["lines"]) =>
   listText(lines.filter((l) => l.qty > 0).map((l) => `${invoiceLineQtyText(l)} ${l.name}`));
-const addedText = (added: GoodsStillOut["added"]) =>
-  listText(added.map((a) => `${a.pieces} ${a.pieces === 1 ? "piece" : "pieces"} of ${a.name}`));
 
 const statusOf = (err: unknown) =>
   (err as { response?: { status?: number } }).response?.status ?? 500; // no answer reads as unknown
@@ -32,7 +31,7 @@ const failureCopy = (err: unknown) => {
   if (status >= 500)
     return "We don't know yet whether the goods went back. Press again: they go back only once.";
   return status === 409
-    ? "This sale changed, so nothing was added to stock. Check it again."
+    ? "This sale changed, so your press did nothing. Check it again."
     : genericToastCopy(err);
 };
 
@@ -49,7 +48,13 @@ export function GoodsStillOutSign({
   const qc = useQueryClient();
   const { toast } = useToast();
   const sending = React.useRef(false); // a second click before the first settles is dropped
-  const added = !goods.driver && goods.added.length > 0;
+  const [asking, setAsking] = React.useState(false);
+  const added = goods.added.length > 0 && (
+    <p>
+      Since this sale, someone added {listText(goods.added.map((a) => `${a.pieces} ${a.name}`))} to
+      stock by hand. If those are the same goods, don&apos;t put them back again.
+    </p>
+  );
   const number = goods.orderNumber ? ` ${goods.orderNumber}` : "";
 
   const putBack = async () => {
@@ -79,22 +84,16 @@ export function GoodsStillOutSign({
       className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-navy"
     >
       <p className="font-semibold">
-        {added ? "Check before you put these goods back" : "These goods are still out of stock"}:{" "}
-        {goodsText(goods.lines)}.
+        Voiding this invoice didn&apos;t put these goods back in stock: {goodsText(goods.lines)}.
       </p>
       {goods.driver ? (
         <p>
-          A driver recorded this delivery, so the goods can&apos;t be put back here. Bill order
-          {number} again instead of entering a new invoice. A new invoice takes the goods out twice.
+          A driver recorded this delivery, so the goods can&apos;t be put back here. To bill them
+          again, open the order and use Split into invoice. A new invoice takes the goods out twice.
         </p>
       ) : (
         <>
-          {added ? (
-            <p>
-              A count or correction added {addedText(goods.added)} after these goods went out. If
-              that was these goods, leave them out.
-            </p>
-          ) : null}
+          {added}
           <p>
             {mayPutBack
               ? "Put them back if they came back, or if you enter this sale again on a new invoice."
@@ -110,9 +109,13 @@ export function GoodsStillOutSign({
         {mayPutBack && !goods.driver ? (
           <WriteButton
             className="min-h-11"
+            variant={added ? "secondary" : "primary"}
             loading={voidSale.isPending}
             disabled={voidSale.isPending || voidSale.isSuccess}
-            onClick={() => void putBack()}
+            onClick={() => {
+              void qc.invalidateQueries({ queryKey: ["invoices", invoiceId] }); // the question shows stock as it is now
+              setAsking(true);
+            }}
           >
             Put goods back in stock
           </WriteButton>
@@ -125,6 +128,28 @@ export function GoodsStillOutSign({
         </Link>
       </div>
       {mayPutBack && !goods.driver ? <ReadOnlyHint /> : null}
+      <ConfirmDialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          void putBack();
+        }}
+        title="Put these goods back in stock?"
+        description={`This also cancels order${number}. To undo both, reopen the order.`}
+        confirmLabel="Put goods back"
+        cancelLabel="Not now"
+        variant="warning"
+      >
+        <div className="space-y-2 text-sm text-navy">
+          {goods.stock.map((s, i) => (
+            <p key={i}>
+              {s.name}: stock goes from {s.from} to {s.to}.
+            </p>
+          ))}
+          {added}
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }
