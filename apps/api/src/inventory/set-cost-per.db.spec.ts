@@ -122,7 +122,7 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       );
     const rows = (id: string) => prisma.stockMovement.count({ where: { productId: id } });
 
-    it("one doubtful row and one stale row: both asked, nothing written; answered, every row is stored once", async () => {
+    it("one doubtful row and one stale row: both asked, the third saved; answered, every row is stored once", async () => {
       const [ok, doubtful, stale] = [
         await seed("bulk-ok"),
         await seed("bulk-ask"),
@@ -133,25 +133,24 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
         data: { costingMethod: "STANDARD", standardCost: 2 },
       });
       const first = { productId: ok.id, unitCost: 12, per: "pack", expectedFactor: 5 };
-      const refused = await bulk([
+      const asked = await bulk([
         first,
         { productId: doubtful.id, unitCost: 12, per: "base", expectedFactor: 1 },
         { productId: stale.id, unitCost: 12, per: "pack", expectedFactor: 10 },
       ]);
-      expect((refused as ConflictException).getResponse()).toMatchObject({
-        code: "COST_UNIT_CHECK",
+      expect(asked).toMatchObject({
+        updated: 1,
         rows: [
           { productId: doubtful.id, code: "COST_UNIT_CHECK", asTyped: 60, alt: 12, factor: 5 },
           { productId: stale.id, code: "COST_UNIT_STALE", factor: 5 },
         ],
       });
-      for (const p of [ok, doubtful, stale]) {
-        expect(await avg(p.id)).toBe(2);
-        expect(await rows(p.id)).toBe(0);
+      expect([await avg(ok.id), await rows(ok.id)]).toEqual([2.4, 1]);
+      for (const p of [doubtful, stale]) {
+        expect([await avg(p.id), await rows(p.id)]).toEqual([2, 0]);
       }
 
       const saved = await bulk([
-        first,
         {
           productId: doubtful.id,
           unitCost: 12,
@@ -161,8 +160,8 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
         },
         { productId: stale.id, unitCost: 3 },
       ]);
-      expect(saved).toMatchObject({ updated: 3 });
-      expect(await avg(ok.id)).toBe(2.4);
+      expect(saved).toMatchObject({ updated: 2, rows: [] });
+      expect(await rows(ok.id)).toBe(1);
       const std = await prisma.product.findUniqueOrThrow({ where: { id: ok.id } });
       expect(Number(std.standardCost)).toBe(2.4);
       expect(await avg(doubtful.id)).toBe(2.4);
@@ -195,6 +194,113 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
         await prisma.product.delete({ where: { id: theirs.id } });
         await prisma.tenant.delete({ where: { id: other.id } });
       }
+    });
+  });
+
+  /**
+   * W-3298 (R-4809): someone else adds, removes or changes a size while a cost is being typed. The figure keeps the size it
+   * was typed for. `master` is what the dialogs at 5ad6949e10 store: figure / pieces, whatever happened since.
+   */
+  describe("a size changes while the cost is being typed", () => {
+    type Change = { pack?: number | null; inner?: number | null };
+    const CASES: [
+      string,
+      number | null,
+      number,
+      string,
+      number,
+      Change,
+      number | { now: number | null },
+    ][] = [
+      // [what, pack at open, figure, size it is for, its pieces at open, the change, stored or asked]
+      ["a box, nothing changed", 12, 47, "pack", 12, {}, 3.9167],
+      ["a box, pack changed", 12, 47, "pack", 12, { pack: 24 }, { now: 24 }],
+      ["a box, pack removed", 12, 47, "pack", 12, { pack: null }, { now: 1 }],
+      ["a piece, nothing changed", 12, 3.92, "base", 1, {}, 3.92],
+      ["a piece, pack changed", 12, 3.92, "base", 1, { pack: 24 }, 3.92],
+      ["a piece, pack removed", 12, 3.92, "base", 1, { pack: null }, 3.92],
+      ["a piece, pack added", null, 3, "base", 1, { pack: 12 }, 3],
+      ["the one size of a product with no pack, pack added", null, 3, "pack", 1, { pack: 12 }, 3],
+      ["the one size of a product with no pack", null, 3, "pack", 1, {}, 3],
+      ["an inner, pack changed", 12, 23.5, "inner", 6, { pack: 24 }, 3.9167],
+      ["an inner, pack changed to the inner's size", 12, 23.5, "inner", 6, { pack: 6 }, 3.9167],
+      ["an inner, pack removed", 12, 23.5, "inner", 6, { pack: null }, 3.9167],
+      ["an inner, pack added", null, 23.5, "inner", 6, { pack: 12 }, 3.9167],
+      ["an inner, resized", 12, 23.5, "inner", 6, { inner: 8 }, { now: 8 }],
+      ["an inner, removed", 12, 23.5, "inner", 6, { inner: null }, { now: null }],
+    ];
+    const open = async (name: string, pack: number | null, change: Change) => {
+      const p = await seed(name);
+      await prisma.product.update({
+        where: { id: p.id },
+        data: { unitsPerBox: pack, pricePerUnit: 480 },
+      });
+      const inner = await prisma.productUnit.create({
+        data: { tenantId, productId: p.id, label: "Inner", factorToBase: 6 },
+      });
+      if (change.pack !== undefined)
+        await prisma.product.update({ where: { id: p.id }, data: { unitsPerBox: change.pack } });
+      if (change.inner === null) await prisma.productUnit.delete({ where: { id: inner.id } });
+      else if (change.inner)
+        await prisma.productUnit.update({
+          where: { id: inner.id },
+          data: { factorToBase: change.inner },
+        });
+      return { id: p.id, inner: inner.id };
+    };
+
+    it.each(CASES)("%s", async (what, pack, figure, size, pieces, change, want) => {
+      const master = Math.round((figure / pieces) * 1e4) / 1e4;
+      const one = await open(`one ${what}`, pack, change);
+      const listed = await open(`listed ${what}`, pack, change);
+      const [before, after] = [await seed(`before ${what}`), await seed(`after ${what}`)];
+      const fields = (p: typeof one) => ({
+        unitCost: figure,
+        per: size === "inner" ? p.inner : size,
+        expectedFactor: pieces,
+      });
+      const neighbour = (id: string) => ({
+        productId: id,
+        unitCost: 12,
+        per: "pack",
+        expectedFactor: 5,
+      });
+      const single = await setCost(one.id, fields(one)).catch((e: unknown) => e);
+      const list = (await tenantCtx.run(tenantId, () =>
+        inventory
+          .bulkSetCostBasis(
+            {
+              items: [
+                neighbour(before.id),
+                { productId: listed.id, ...fields(listed) },
+                neighbour(after.id),
+              ],
+            } as never,
+            userId,
+          )
+          .catch((e: unknown) => e),
+      )) as { updated: number; rows: unknown[] };
+
+      // no row ever holds up the others
+      expect([await avg(before.id), await avg(after.id)]).toEqual([2.4, 2.4]);
+      if (typeof want === "number") {
+        expect(want).toBe(master);
+        expect([await avg(one.id), await avg(listed.id)]).toEqual([want, want]);
+        expect(list).toMatchObject({ updated: 3, rows: [] });
+        return;
+      }
+      const stale = { code: "COST_UNIT_STALE", factor: want.now };
+      expect((single as ConflictException).getResponse()).toMatchObject(stale);
+      expect(list).toMatchObject({ updated: 2, rows: [{ productId: listed.id, ...stale }] });
+      expect([await avg(one.id), await avg(listed.id)]).toEqual([2, 2]);
+      // the first answer the dialog offers, "as you entered it", stores what master would have
+      await setCost(one.id, {
+        unitCost: master,
+        per: "base",
+        expectedFactor: 1,
+        unitConfirmed: true,
+      });
+      expect(await avg(one.id)).toBe(master);
     });
   });
 });

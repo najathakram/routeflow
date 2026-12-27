@@ -35,7 +35,8 @@ interface CostUnitDb {
 /**
  * The piece cost a cost write stores. Call it INSIDE the write's lock, with the pack as the write leaves it (a pack
  * change in the same request included), so the factor is never read from before a pack edit. Without `per` the figure
- * is returned as sent (per piece, today's contract). With `per`: a stale `expectedFactor` is a 409 COST_UNIT_STALE; a
+ * is returned as sent (per piece, today's contract). With `per`: a figure for one piece (`base`, or a size that held one)
+ * is a piece cost whatever happened to the pack; another size that changed or is gone is a 409 COST_UNIT_STALE; a
  * figure that looks like the other unit is a 409 COST_UNIT_CHECK unless `unitConfirmed`.
  */
 export async function pieceCostForWrite(
@@ -62,21 +63,29 @@ export async function pieceCostForWrite(
       ? ((await loadUnitLadders(db, [p.productId])).get(p.productId) ?? [])
       : [])) as LadderViewUnit[];
   const ladderPack = p.pack as LadderProduct;
-  const row = buildLadderView(ladderPack, units).rows.find((r) => r.ref === fields.per);
-  if (!row) throw new BadRequestException("That size is not one of this product's sizes.");
-  if (fields.expectedFactor !== undefined && fields.expectedFactor !== row.factor) {
+  const expected = fields.expectedFactor;
+  // A size the ladder hides (its label is now the pack's own word) is still the size its id names.
+  const factor =
+    fields.per === "base" || expected === 1
+      ? 1
+      : (buildLadderView(ladderPack, units).rows.find((r) => r.ref === fields.per)?.factor ??
+        units.find((u) => u.id === fields.per)?.factorToBase);
+  if (factor === undefined && expected === undefined) {
+    throw new BadRequestException("That size is not one of this product's sizes.");
+  }
+  if (factor === undefined || (expected !== undefined && expected !== factor)) {
     throw new ConflictException({
       code: API_ERROR_CODES.COST_UNIT_STALE,
       message: "This product's size changed. Reload and enter the cost again.",
-      factor: row.factor,
+      factor: factor ?? null,
     });
   }
-  const pieceCost = costFromLevel(String(typed), row.factor);
+  const pieceCost = costFromLevel(String(typed), factor);
 
   // The ask is about the pack vs the piece. Another ladder size (an inner, a pallet) is never asked.
   const pack = packFactorOf(ladderPack);
-  const perPiece = row.factor === 1;
-  if (pack > 1 && (perPiece || row.factor === pack) && !fields.unitConfirmed && pieceCost > 0) {
+  const perPiece = factor === 1;
+  if (pack > 1 && (perPiece || factor === pack) && !fields.unitConfirmed && pieceCost > 0) {
     const last =
       p.productId && p.known?.bought !== false
         ? await db.stockMovement.findFirst({
@@ -111,7 +120,8 @@ export async function pieceCostForWrite(
 
 /**
  * Bulk Set cost (W-3298): the piece cost of every row that names its unit, all read under the write's lock before any
- * row is written. Every row that needs the person comes back in one 409 (`BulkCostUnitCheckBody` in @routeflow/types).
+ * row is written. The rows that need the person come back in `rows` (`BulkSetCostResult` in @routeflow/types) and are
+ * left out of the write; they never hold up the others.
  */
 export async function pieceCostsForBulk(
   db: CostUnitDb & {
@@ -119,10 +129,11 @@ export async function pieceCostsForBulk(
     stockMovement: { findMany(args: any): Promise<any[]> };
   },
   items: ReadonlyArray<{ productId: string; unitCost: number } & CostUnitDto>,
-): Promise<Map<string, number>> {
+): Promise<{ costs: Map<string, number>; rows: { productId: string }[] }> {
   const named = items.filter((i) => i.per !== undefined);
   const costs = new Map<string, number>();
-  if (named.length === 0) return costs;
+  const rows: { productId: string }[] = [];
+  if (named.length === 0) return { costs, rows };
   const ids = named.map((i) => i.productId);
   const packs = new Map(
     (await db.product.findMany({ where: { id: { in: ids } } })).map((p) => [p.id as string, p]),
@@ -138,7 +149,6 @@ export async function pieceCostsForBulk(
       })
     ).map((m) => m.productId as string),
   );
-  const rows: object[] = [];
   for (const { productId, unitCost, ...fields } of named) {
     try {
       const cost = await pieceCostForWrite(db, {
@@ -154,12 +164,5 @@ export async function pieceCostsForBulk(
       rows.push({ productId, ...(e.getResponse() as object) });
     }
   }
-  if (rows.length > 0) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.COST_UNIT_CHECK,
-      message: "Some costs need a check: for one piece or for a whole pack? Nothing was saved.",
-      rows,
-    });
-  }
-  return costs;
+  return { costs, rows };
 }

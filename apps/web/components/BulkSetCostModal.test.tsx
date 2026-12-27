@@ -48,8 +48,9 @@ describe("W-2135 bulk Set costs", () => {
     ]);
   });
 
-  it("W-3298: doubtful rows are asked in the list, the rest keep their figures, the last answer saves", async () => {
+  it("W-3298: doubtful rows are asked in the list, the rest are saved, the last answer saves them", async () => {
     mutate.mockReset();
+    const onClose = jest.fn();
     renderWithProviders(
       <BulkSetCostModal
         products={[
@@ -63,7 +64,7 @@ describe("W-2135 bulk Set costs", () => {
           { id: "c", name: "Acme C", unitsPerBox: 2 },
         ]}
         fullName={(_id, n) => n}
-        onClose={() => {}}
+        onClose={onClose}
       />,
     );
     const pick = (name: string, size: string) =>
@@ -80,22 +81,20 @@ describe("W-2135 bulk Set costs", () => {
     await pick("Acme C", "base");
     await type("Acme C", "9");
     mutate.mockImplementationOnce((_v, o) =>
-      o.onError({
-        response: {
-          status: 409,
-          data: {
-            code: "COST_UNIT_CHECK",
-            message: "x",
-            rows: [
-              { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
-              { productId: "c", code: "COST_UNIT_CHECK", asTyped: 18, alt: 9, factor: 2 },
-            ],
-          },
-        },
+      o.onSuccess({
+        updated: 1,
+        movementIds: ["m"],
+        rows: [
+          { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
+          { productId: "c", code: "COST_UNIT_CHECK", asTyped: 18, alt: 9, factor: 2 },
+        ],
       }),
     );
     await userEvent.click(screen.getByRole("button", { name: /Set 3 Costs/ }));
+    expect(mutate.mock.calls[0][0].items).toHaveLength(3);
     expect(screen.getByText(/2 costs need an answer above/)).toBeInTheDocument();
+    expect(screen.getByText("1 product updated.")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "$47.00 per box ($3.9167 per piece)" }),
     );
@@ -104,8 +103,40 @@ describe("W-2135 bulk Set costs", () => {
     await userEvent.click(screen.getByRole("button", { name: "$9.00 per piece ($18.00 per box)" }));
     expect(mutate.mock.calls[1][0].items).toEqual([
       { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12, unitConfirmed: true },
-      { productId: "b", unitCost: 6, per: "u", expectedFactor: 6 },
       { productId: "c", unitCost: 9, per: "base", expectedFactor: 1, unitConfirmed: true },
     ]);
+    mutate.mock.calls[1][1].onSuccess({ updated: 2, movementIds: ["m", "n"], rows: [] });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("W-3298: a row whose box size was removed is named with its answers; the others are saved", async () => {
+    mutate.mockReset();
+    renderWithProviders(
+      <BulkSetCostModal
+        products={[
+          { id: "a", name: "Acme A", unitsPerBox: 12 },
+          { id: "b", name: "Acme B", unitsPerBox: 12 },
+        ]}
+        fullName={(_id, n) => n}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText("Cost per box for Acme A"), "47");
+    await userEvent.type(screen.getByLabelText("Cost per box for Acme B"), "24");
+    mutate.mockImplementationOnce((_v, o) =>
+      o.onSuccess({
+        updated: 1,
+        movementIds: ["m"],
+        rows: [{ productId: "b", code: "COST_UNIT_STALE", message: "x", factor: 1 }],
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Set 2 Costs/ }));
+    expect(screen.getByLabelText("Cost per piece for Acme B")).toHaveValue(24);
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "$24.00 for 12 pieces, as you entered it ($2.00 per piece)",
+      }),
+    );
+    expect(mutate.mock.calls[1][0].items).toEqual([{ productId: "b", unitCost: 2 }]);
   });
 });

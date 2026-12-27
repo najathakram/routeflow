@@ -3497,12 +3497,13 @@ export class InventoryService {
       this.stockTx(async (tx) => {
         await this.lockProducts(tx, productIds);
         const lockedMap = await this.readLockedStockRows(tx, productIds);
-        const pieceCosts = await pieceCostsForBulk(tx, dto.items);
+        const { costs, rows } = await pieceCostsForBulk(tx, dto.items);
         const movementIds: string[] = [];
         for (const item of dto.items) {
+          if (rows.some((r) => r.productId === item.productId)) continue; // W-3298: asked, not written
           const locked = lockedMap.get(item.productId);
           if (!locked) throw new NotFoundException("Product not found");
-          const unitCost = pieceCosts.get(item.productId) ?? item.unitCost;
+          const unitCost = costs.get(item.productId) ?? item.unitCost;
           const movement = await this.setCostBasisInTx(
             tx,
             locked,
@@ -3511,7 +3512,7 @@ export class InventoryService {
           );
           movementIds.push(movement.id);
         }
-        return { updated: movementIds.length, movementIds };
+        return { updated: movementIds.length, movementIds, rows };
       }),
     );
   }

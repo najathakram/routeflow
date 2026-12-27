@@ -26,19 +26,22 @@ export interface CostUnitCheckBody {
   factor: number;
 }
 
-/** Body of the 409 COST_UNIT_STALE: `factor` is the pieces in the named size now. Nothing was written. */
+/**
+ * Body of the 409 COST_UNIT_STALE: `factor` is the pieces in the named size now, null when the size is gone. Nothing was
+ * written. A figure for one piece never gets this: a piece is a piece whatever happens to the pack.
+ */
 export interface CostUnitStaleBody {
   /** `API_ERROR_CODES.COST_UNIT_STALE`. */
   code: string;
   message: string;
-  factor: number;
+  factor: number | null;
 }
 
 export type CostUnitRefusal = CostUnitCheckBody | CostUnitStaleBody;
 
-/** Bulk Set cost's 409 COST_UNIT_CHECK: every row that needs the person, at once. No row was written. */
-export interface BulkCostUnitCheckBody {
-  code: string;
-  message: string;
+/** What bulk Set cost answers: `rows` need the person and were not written; every other row is saved. */
+export interface BulkSetCostResult {
+  updated: number;
+  movementIds: string[];
   rows: (CostUnitRefusal & { productId: string })[];
 }

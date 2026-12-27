@@ -12,6 +12,7 @@ import {
   costSizes,
   pieceCostOf,
   refusedEntry,
+  sizeOf,
   type CostEntry,
 } from "@/lib/cost-entry";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
@@ -47,24 +48,21 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(item.id, unitsEnabled);
-  const sizesNow = (resized?: CostEntry["resized"]) =>
-    costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost, resized);
-  // The stored cost in one size: a box to the cent (10.00, not 9.9996), a piece as stored.
-  const storedIn = (per: string, resized?: CostEntry["resized"]): CostEntry => {
-    const size = sizesNow(resized).find((s) => s.ref === per);
-    const figure =
-      item.averageCost == null
-        ? ""
-        : (size?.factor ?? 1) > 1
-          ? (size?.cost ?? 0).toFixed(2)
-          : String(item.averageCost);
-    return { figure, per, resized };
+  const sizesNow = (now?: CostEntry["now"]) =>
+    costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost, now);
+  // The stored cost in one size: a box to the cent (10.00, not 9.9996), a piece as stored. Untouched, it saves as stored.
+  const storedIn = (per: string, now?: CostEntry["now"]): CostEntry => {
+    if (item.averageCost == null) return { figure: "", per, now };
+    const size = sizeOf({ figure: "", per }, sizesNow(now));
+    return {
+      figure: size.factor > 1 ? (size.cost ?? 0).toFixed(2) : String(item.averageCost),
+      per: size.ref,
+      stored: Number(item.averageCost),
+      now,
+    };
   };
   const [entry, setEntry] = React.useState<CostEntry>(() => storedIn("pack"));
-  const sizes = sizesNow(entry.resized);
-  // An untouched field saves the stored cost as it was, whatever size it is shown in.
-  const untouched = (e: CostEntry) =>
-    item.averageCost != null && !e.confirmed && e.figure === storedIn(e.per, e.resized).figure;
+  const sizes = sizesNow(entry.now);
   // W-2159: an unboxed product's cost is per piece; a box cost is entered as box / pieces and never sets the pack.
   const [boxMode, setBoxMode] = React.useState(false);
   const [boxCost, setBoxCost] = React.useState("");
@@ -85,15 +83,11 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   };
 
   const save = (e: CostEntry) => {
-    const perPiece = boxMode
-      ? boxPerPiece
-      : untouched(e)
-        ? Number(item.averageCost)
-        : pieceCostOf(e, sizes);
+    const perPiece = boxMode ? boxPerPiece : pieceCostOf(e, sizes);
     setCostBasis.mutate(
       {
         productId: item.id,
-        ...(boxMode || untouched(e) ? { unitCost: perPiece } : costFields(e, sizes)),
+        ...(boxMode ? { unitCost: perPiece } : costFields(e, sizes)),
         notes: notes || undefined,
         applyToLots: applyToLots || undefined,
       },
@@ -193,12 +187,11 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                 placeholder="0.0000"
                 sizes={sizes}
                 entry={entry}
-                savedPieceCost={untouched(entry) ? item.averageCost : null}
                 // Changing only the size of an untouched field shows the stored cost in that size.
                 onChange={(next) =>
                   setEntry(
-                    next.per !== entry.per && untouched(entry)
-                      ? storedIn(next.per, next.resized)
+                    next.per !== entry.per && entry.stored !== undefined
+                      ? storedIn(next.per, next.now)
                       : next,
                   )
                 }

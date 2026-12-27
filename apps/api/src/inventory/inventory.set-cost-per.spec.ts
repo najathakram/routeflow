@@ -213,37 +213,34 @@ describe("setCostBasis names its unit (W-2207)", () => {
       ]);
     });
 
-    it("asks about every doubtful row at once and writes nothing; the answered list then saves", async () => {
-      const body = await refusal(
-        bulk(
-          [
-            { productId: "a", unitCost: 47, per: "base", expectedFactor: 1 },
-            { productId: "b", unitCost: 3 },
-            { productId: "c", unitCost: 60, per: "pack", expectedFactor: 6 },
-          ],
-          [a(), b, a({ id: "c" })],
-        ),
+    it("asks about every doubtful row at once and saves the others; the answered row then saves", async () => {
+      const body = await bulk(
+        [
+          { productId: "a", unitCost: 47, per: "base", expectedFactor: 1 },
+          { productId: "b", unitCost: 3 },
+          { productId: "c", unitCost: 60, per: "pack", expectedFactor: 6 },
+        ],
+        [a(), b, a({ id: "c" })],
       );
       expect(body).toMatchObject({
-        code: "COST_UNIT_CHECK",
+        updated: 1,
         rows: [
           { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
           { productId: "c", code: "COST_UNIT_STALE", factor: 12 },
         ],
       });
-      expect(stockHelper.written()).toHaveLength(0);
+      expect(costs()).toEqual([["b", "3"]]);
 
       await bulk([
         { productId: "a", unitCost: 47, per: "base", expectedFactor: 1, unitConfirmed: true },
-        { productId: "b", unitCost: 3 },
       ]);
       expect(costs()).toEqual([
-        ["a", "47"],
         ["b", "3"],
+        ["a", "47"],
       ]);
     });
 
-    it("a size that is not the product's is still a 400, and no unit reads no sizes", async () => {
+    it("a size the caller names without its pieces is still a 400 when the product hasn't got it, and no unit reads no sizes", async () => {
       await expect(bulk([{ productId: "a", unitCost: 1, per: "u-nope" }])).rejects.toBeInstanceOf(
         BadRequestException,
       );
@@ -255,14 +252,12 @@ describe("setCostBasis names its unit (W-2207)", () => {
     it("a row that was bought before is judged by its last bill; the others cost no read of their own", async () => {
       prisma.stockMovement.findMany.mockResolvedValue([{ productId: "a" }] as never);
       lastBill(3);
-      const body = await refusal(
-        bulk(
-          [
-            { productId: "a", unitCost: 3, per: "pack", expectedFactor: 12 },
-            { productId: "c", unitCost: 3, per: "pack", expectedFactor: 12 },
-          ],
-          [a(), a({ id: "c" })],
-        ),
+      const body = await bulk(
+        [
+          { productId: "a", unitCost: 3, per: "pack", expectedFactor: 12 },
+          { productId: "c", unitCost: 3, per: "pack", expectedFactor: 12 },
+        ],
+        [a(), a({ id: "c" })],
       );
       expect(body.rows).toMatchObject([{ productId: "a", asTyped: 3, alt: 36, factor: 12 }]);
       expect(prisma.stockMovement.findFirst).toHaveBeenCalledTimes(1);

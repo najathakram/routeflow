@@ -174,7 +174,6 @@ export function useBulkSetCostBasis() {
       notes?: string;
       applyToLots?: boolean;
     }) => apiClient.post("/inventory/cost-basis/bulk", data).then((r) => r.data),
-    meta: { localErrorToast: askedInTheDialog },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });

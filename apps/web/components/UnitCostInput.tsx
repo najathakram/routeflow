@@ -6,9 +6,12 @@ import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import {
   costReadings,
+  needsAnswer,
   pieceCostOf,
   pieceMoney,
+  sizeMoved,
   sizeOf,
+  typedFor,
   type CostEntry,
   type CostSize,
 } from "@/lib/cost-entry";
@@ -25,7 +28,6 @@ export function UnitCostInput({
   hideLabel,
   sizes,
   entry,
-  savedPieceCost,
   onChange,
   onAnswer,
   busy,
@@ -36,8 +38,6 @@ export function UnitCostInput({
   hideLabel?: boolean;
   sizes: readonly CostSize[];
   entry: CostEntry;
-  /** An untouched field saves the stored cost as it is: show that figure, not the rounded one divided again. */
-  savedPieceCost?: number | null;
   onChange: (next: CostEntry) => void;
   /** The person tapped one of the two readings. */
   onAnswer: (next: CostEntry) => void;
@@ -47,16 +47,18 @@ export function UnitCostInput({
   const id = React.useId();
   const size = sizeOf(entry, sizes);
   const text = label(wordOf(size));
-  const { figure, resized, ask } = entry;
+  const { figure, now, factor } = entry;
+  const moved = !entry.ask && sizeMoved(entry, sizes);
   const pack = sizes.find((s) => s.ref === "pack") ?? size;
-  const reading = (e: CostEntry) => {
+  const typed = pieceMoney(Number(figure));
+  const reading = (e: CostEntry, i: number) => {
     const s = sizeOf(e, sizes);
-    const piece = pieceCostOf(e, sizes);
-    const other =
-      s.factor === 1
-        ? `${formatMoney(roundMoney(piece * pack.factor))} per ${wordOf(pack)}`
-        : `${pieceMoney(piece)} per piece`;
-    return `${pieceMoney(Number(e.figure))} per ${wordOf(s)} (${other})`;
+    const piece = `${pieceMoney(pieceCostOf(e, sizes))} per piece`;
+    if (moved && i === 0) return `${typed} for ${factor} pieces, as you entered it (${piece})`;
+    const each = `${pieceMoney(Number(e.figure))} per ${wordOf(s)}`;
+    if (moved) return s.factor === 1 ? each : `${each} of ${s.factor} (${piece})`;
+    const box = formatMoney(roundMoney(pieceCostOf(e, sizes) * pack.factor));
+    return `${each} (${s.factor === 1 ? `${box} per ${wordOf(pack)}` : piece})`;
   };
   return (
     <div className={className}>
@@ -77,7 +79,7 @@ export function UnitCostInput({
             min={0}
             step={0.0001}
             value={figure}
-            onChange={(e) => onChange({ figure: e.target.value, per: entry.per, resized })}
+            onChange={(e) => onChange(typedFor(e.target.value, size, now))}
             className="h-10 w-full rounded border border-surface-border pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             {...input}
           />
@@ -87,7 +89,9 @@ export function UnitCostInput({
             <Select
               aria-label={`Size for ${text}`}
               value={size.ref}
-              onChange={(e) => onChange({ figure, per: e.target.value, resized })}
+              onChange={(e) =>
+                onChange(typedFor(figure, sizeOf({ figure, per: e.target.value }, sizes), now))
+              }
               options={sizes.map((s) => ({
                 value: s.ref,
                 label: s.factor === 1 ? s.label : `${s.label} of ${s.factor}`,
@@ -99,27 +103,24 @@ export function UnitCostInput({
       {sizes.length > 1 && (
         <p className="mt-1 text-xs text-navy/70" data-testid="cost-per-piece" aria-live="polite">
           {figure !== "" &&
+            !moved &&
             size.factor > 1 &&
-            `Saves as ${pieceMoney(savedPieceCost ?? pieceCostOf(entry, sizes))} a piece`}
+            `Saves as ${pieceMoney(pieceCostOf(entry, sizes))} a piece`}
         </p>
       )}
-      {resized?.ref === size.ref && (
-        <p role="alert" className="mt-1 text-xs text-navy">
-          The size changed while this was open: 1 {size.label.toLowerCase()} is now {size.factor}{" "}
-          {size.factor === 1 ? "piece" : "pieces"}. Check the cost, then save again.
-        </p>
-      )}
-      {ask && (
+      {needsAnswer(entry, sizes) && (
         <div
           role="group"
           aria-labelledby={`${id}-ask`}
           className="mt-2 rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
         >
           <p id={`${id}-ask`} role="alert" className="font-medium">
-            Is this cost per {wordOf(pack)} or per piece?
+            {moved
+              ? `This product's sizes changed while you were typing. What is ${typed} for?`
+              : `Is this cost per ${wordOf(pack)} or per piece?`}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {costReadings(entry, ask, sizes).map((next) => (
+            {costReadings(entry, sizes).map((next, i) => (
               <button
                 key={`${next.per}-${next.figure}`}
                 type="button"
@@ -130,7 +131,7 @@ export function UnitCostInput({
                   busy && "opacity-50",
                 )}
               >
-                {reading(next)}
+                {reading(next, i)}
               </button>
             ))}
           </div>

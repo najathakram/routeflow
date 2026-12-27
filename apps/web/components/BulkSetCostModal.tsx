@@ -4,10 +4,11 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import type { BulkSetCostResult } from "@routeflow/types";
 import {
-  bulkCostRowsOf,
   costFields,
   costSizes,
+  needsAnswer,
   refusedEntry,
   type CostEntry,
   type CostUnitProduct,
@@ -39,9 +40,12 @@ export function BulkSetCostModal({
   const entryOf = (from: typeof costs, id: string): CostEntry =>
     from[id] ?? { figure: "", per: "pack" };
   const sizesOf = (p: (typeof products)[number], entry: CostEntry) =>
-    costSizes(p, (unitsEnabled && p.units) || [], null, entry.resized);
+    costSizes(p, (unitsEnabled && p.units) || [], null, entry.now);
   const filledCount = Object.values(costs).filter((c) => c.figure.trim() !== "").length;
-  const asked = Object.values(costs).filter((c) => c.ask).length;
+  const asksIn = (from: typeof costs) =>
+    products.filter((p) => needsAnswer(entryOf(from, p.id), sizesOf(p, entryOf(from, p.id))))
+      .length;
+  const asked = asksIn(costs);
 
   // The list scrolls: bring the first question into view.
   React.useEffect(() => {
@@ -58,22 +62,23 @@ export function BulkSetCostModal({
     bulkSet.mutate(
       { items, notes: "Bulk cost basis entry" },
       {
-        onSuccess: (result: { updated: number }) => {
-          toast({
-            title: "Cost bases set",
-            description: `${result.updated} product${result.updated === 1 ? "" : "s"} updated.`,
-            variant: "success",
-          });
-          onClose();
+        onSuccess: ({ updated, rows }: BulkSetCostResult) => {
+          if (updated > 0) {
+            toast({
+              title: "Cost bases set",
+              description: `${updated} product${updated === 1 ? "" : "s"} updated.`,
+              variant: "success",
+            });
+          }
+          if (rows.length === 0) return onClose();
+          // The rest is saved: only the rows that need an answer keep their figures.
+          setCosts(
+            Object.fromEntries(
+              rows.map((row) => [row.productId, refusedEntry(entryOf(from, row.productId), row)]),
+            ),
+          );
         },
         onError: (err: unknown) => {
-          const rows = bulkCostRowsOf(err);
-          if (rows) {
-            const next = { ...from };
-            for (const row of rows)
-              next[row.productId] = refusedEntry(entryOf(from, row.productId), row);
-            return setCosts(next);
-          }
           ownedErrorToast(toast, err, () => ({
             title: "Failed to set costs",
             description: "Please try again.",
@@ -88,7 +93,7 @@ export function BulkSetCostModal({
   const answer = (id: string, entry: CostEntry) => {
     const next = { ...costs, [id]: entry };
     setCosts(next);
-    if (!Object.values(next).some((c) => c.ask || (c.resized && !c.confirmed))) save(next);
+    if (asksIn(next) === 0) save(next);
   };
 
   return (
@@ -138,8 +143,7 @@ export function BulkSetCostModal({
         </div>
         {asked > 0 && (
           <p className="text-sm text-navy">
-            {asked === 1 ? "1 cost needs" : `${asked} costs need`} an answer above. Nothing is saved
-            yet.
+            {asked === 1 ? "1 cost needs" : `${asked} costs need`} an answer above.
           </p>
         )}
         <div className="flex justify-end gap-2 border-t border-surface-border pt-3">
