@@ -15,6 +15,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
@@ -22,6 +23,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { NumberingService } from "../import/numbering.service";
 import * as draftGuard from "../invoices/whole-sale-draft-guard";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { recordPackChange } from "../products/pack-history";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RoutesService } from "../routes/routes.service";
@@ -86,7 +88,14 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
   }, 120_000);
 
   /** 40 (plus `second`) handed over, stamped, on a DELIVERED order with a draft invoice; shelf 100 less what left. */
-  async function seed({ first = 40, second = 0, taxRate = 0, price = 2, onRoute = 0 } = {}) {
+  async function seed({
+    first = 40,
+    second = 0,
+    taxRate = 0,
+    price = 2,
+    onRoute = 0,
+    pack = 0,
+  } = {}) {
     const { prisma } = h;
     const slug = assertTestTenant(
       `qa-w3157-${RUN}-${tenants.length + 1}`,
@@ -127,7 +136,14 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
       },
     });
     const product = await prisma.product.create({
-      data: { name: `P ${slug}`, unit: "ea", pricePerUnit: price, currentStock: 100, tenantId },
+      data: {
+        name: `P ${slug}`,
+        unit: "ea",
+        pricePerUnit: price,
+        currentStock: 100,
+        unitsPerBox: pack || null,
+        tenantId,
+      },
     });
     const qtys = second ? [first, second] : [first];
     const lines: Array<{ id: string }> = [];
@@ -151,7 +167,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     await h.bookSale(
       tenantId,
       order.id,
-      qtys.map((qty) => ({ productId: product.id, qty })),
+      qtys.map((qty) => ({ productId: product.id, qty: qty * (pack || 1) })),
     );
     const invoice = await prisma.invoice.create({
       data: {
@@ -248,6 +264,7 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     // a sale from before B1659: its bill could still be cut below what a stop delivered
     const old = jest.spyOn(draftGuard, "assertWholeSaleDraftNotBelowDelivered");
     if (rest.onRoute > billed) old.mockResolvedValue(undefined);
+    await rest.before?.(s);
     if (rest.offAndAgain) await rest.offAndAgain(s);
     else
       await as(() =>
@@ -829,6 +846,127 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     const s = await sale();
     expect(await s.back(20)).toEqual({ credit: 0, frozen: 20 });
     expect(await s.back(3)).toEqual({ credit: 6, frozen: 0 });
+  }, 90_000);
+
+  /** R-4740: 6 packs of 24 handed over, the product's pack made 12, then the bill cut to 2 packs at 5.00 and sent. */
+  const resized = async ({ two = false, cash = false, taxRate = 0 }) => {
+    const before = async (s: any) => {
+      await h.prisma.$transaction((tx) =>
+        recordPackChange(tx, { tenantId: s.tenantId, productId: s.product.id, to: 12 }),
+      );
+      await h.prisma.product.update({ where: { id: s.product.id }, data: { unitsPerBox: 12 } });
+    };
+    const billed = two ? 1 : 2;
+    const s = await sale({ first: 6, billed, price: 5, pack: 24, taxRate, before });
+    const where = { tenantId: s.tenantId };
+    if (two) {
+      const {
+        id: _id,
+        invoiceId: _of,
+        ...row
+      } = await h.prisma.invoiceItem.findFirstOrThrow({
+        where,
+      });
+      const total = roundMoney(5 * (1 + taxRate));
+      await h.prisma.invoice.create({
+        data: {
+          ...where,
+          customerId: s.order.customerId,
+          orderId: s.order.id,
+          invoiceNumber: `INV2-${s.tenantId}`,
+          status: "SENT",
+          subtotal: 5,
+          taxAmount: roundMoney(total - 5),
+          total,
+          items: { create: [row] } as any,
+        },
+      });
+    }
+    if (cash)
+      for (const inv of await h.prisma.invoice.findMany({ where })) {
+        await h.prisma.invoicePayment.create({
+          data: {
+            ...where,
+            invoiceId: inv.id,
+            amount: inv.total,
+            method: "CASH",
+            status: "PAID",
+            paidAt: new Date(),
+          },
+        });
+        await h.prisma.invoice.update({ where: { id: inv.id }, data: { status: "PAID" } });
+      }
+    return s;
+  };
+
+  it.each([
+    ["no tax", {}, 10],
+    ["8% tax", { taxRate: 0.08 }, 10.8],
+    ["cash the second time", { cash: true }, 10],
+    ["two invoices", { two: true }, 10],
+  ])(
+    "R-4740, a pack resized before billing (%s): 4 packs back are never billed, then 48 pieces are the bill",
+    async (_, make, bill) => {
+      for (const role of ["TENANT_ADMIN", "DRIVER"]) {
+        const s = await resized(make);
+        const first = (await s.back(4, role)).credit;
+        const cash = (make as any).cash;
+        let second = await s.record(48, cash ? "REFUND" : "STORE_CREDIT");
+        // cash makes no memo: the money is on the saved Record return
+        if (cash) {
+          const where = { tenantId: s.tenantId, kind: "INLINE" as const };
+          const { id } = await h.prisma.return.findFirstOrThrow({ where });
+          await s.as(() => s.inline.refund(id, { tender: "CASH", expectedAmount: bill }, s.admin));
+          second = Number(
+            (await h.prisma.return.findUniqueOrThrow({ where: { id } })).refundAmount,
+          );
+        }
+        expect([role, first, second]).toEqual([role, 0, bill]);
+      }
+    },
+    120_000,
+  );
+
+  // each pins one condition of `isCertain`: without it these read as certain and credit 0.00
+  it("a second line of the product that never left is not certain: 34 back is 12.00", async () => {
+    const s = await sale({
+      second: 10,
+      before: async (s: any) => {
+        const where = { orderItemId: s.lines[1].id };
+        await h.prisma.invoiceItem.deleteMany({ where });
+        s.invoice.items = s.invoice.items.filter((it: any) => it.orderItemId !== s.lines[1].id);
+        await h.prisma.orderItem.update({
+          where: { id: s.lines[1].id },
+          data: { deliveredQty: 0, status: "PENDING" },
+        });
+        await h.prisma.stockMovement.deleteMany({ where: { reference: `ORDER:${s.order.id}` } });
+        await h.bookSale(s.tenantId, s.order.id, [{ productId: s.product.id, qty: 40 }]);
+      },
+    });
+    expect(await s.back(34)).toEqual({ credit: 12, frozen: 0 });
+  }, 90_000);
+
+  it("its only bill voided is not certain: nothing is frozen as never billed", async () => {
+    const s = await sale();
+    await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "VOID" } });
+    await s.receive(34);
+    const item = await h.prisma.returnItem.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+    expect(Number(item.neverBilledQty ?? 0)).toBe(0);
+  }, 90_000);
+
+  it("the one bill row not naming the line is not certain: nothing is frozen as never billed", async () => {
+    const s = await sale();
+    const where = { tenantId: s.tenantId };
+    const { id, invoiceId, ...row } = await h.prisma.invoiceItem.findFirstOrThrow({ where });
+    const other = await h.prisma.product.create({
+      data: { ...where, name: `O ${s.tenantId}`, unit: "ea", pricePerUnit: 2, currentStock: 0 },
+    });
+    // the line's row now sells another product, and this product has one row added by hand
+    await h.prisma.invoiceItem.update({ where: { id }, data: { productId: other.id } });
+    await h.prisma.invoiceItem.create({ data: { ...row, invoiceId, orderItemId: null } as any });
+    await s.receive(34);
+    const item = await h.prisma.returnItem.findFirstOrThrow({ where });
+    expect(Number(item.neverBilledQty ?? 0)).toBe(0);
   }, 90_000);
 
   it("two receives at once, 34 and 6: 12.00 in all, 34 frozen once", async () => {
