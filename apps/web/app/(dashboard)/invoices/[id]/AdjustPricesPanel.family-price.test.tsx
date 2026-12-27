@@ -139,6 +139,8 @@ it("Undo puts the exact text back", async () => {
   await tap(user, "Make it $12.00 too");
   await tap(user, /^Undo/);
   expect(values()).toEqual(["12", "13.00"]);
+  await tap(user, "Make it $12.00 too");
+  expect(screen.queryByText(/earlier prices are back/)).not.toBeInTheDocument();
 });
 
 it("Apply is off again when Undo leaves nothing changed", async () => {

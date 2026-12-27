@@ -178,7 +178,10 @@ export function useFamilyPriceOffer<T>({
     if (customerId) setChanged(true);
   }, [customerId]);
   // Any customer change, the first pick too: the old prices are not this customer's.
-  React.useEffect(() => setDone(null), [customerId]);
+  React.useEffect(() => {
+    setDone(null);
+    setUndone(undefined);
+  }, [customerId]);
 
   /** The screen's typed price, remembering the price before the first keystroke of this change. */
   function typed(key: string, unitPrice: number) {
@@ -245,6 +248,7 @@ export function useFamilyPriceOffer<T>({
     // an added line's offer stays one: its own price (maybe special) is never read as typed
     if (anchor.before !== null)
       setAnchor({ ...anchor, before: offer.target, of: sizeOf(anchor.key) });
+    setUndone(undefined);
     setSeq(seq + 1);
     write.move(movers, offer.target);
   }
