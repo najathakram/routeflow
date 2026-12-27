@@ -34,7 +34,10 @@ jest.mock("@/lib/api/vendor-bills", () => ({
     isPending: false,
   }),
 }));
-jest.mock("@/lib/api/products", () => ({ useProductsByIds: () => mockProducts }));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => mockProducts,
+  useProducts: () => ({ data: { data: [] }, isLoading: false }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async (url: string) => ({
@@ -52,18 +55,23 @@ jest.mock("@/lib/api-client", () => ({
 jest.mock("@/lib/scan-invoice-tenant-dates", () => ({ useFillTenantDates: () => undefined }));
 jest.mock("./SupplierSelect", () => ({ SupplierSelect: () => null }));
 let mockPick: (...a: unknown[]) => void;
-jest.mock("./SearchableProductPicker", () => ({
-  SearchableProductPicker: (p: { onChange: typeof mockPick }) => {
-    mockPick = p.onChange;
-    return null;
-  },
-}));
+let mockRealPicker = false;
+jest.mock("./SearchableProductPicker", () => {
+  const real = jest.requireActual("./SearchableProductPicker");
+  return {
+    SearchableProductPicker: (p: { onChange: typeof mockPick }) => {
+      mockPick = p.onChange;
+      return mockRealPicker ? <real.SearchableProductPicker {...p} /> : null;
+    },
+  };
+});
 jest.mock("./ProductCreateModal", () => ({ ProductCreateModal: () => null }));
 jest.mock("@/components/PdfPreview", () => ({
   PDF_PREVIEW_UNAVAILABLE: "x",
   PdfPreview: () => null,
 }));
 
+import { apiClient } from "@/lib/api-client";
 import { ScanInvoiceModal } from "./ScanInvoiceModal";
 
 const boxed = [
@@ -71,7 +79,7 @@ const boxed = [
   { id: "p2", unitsPerBox: 24 },
 ];
 
-async function openReview(line: object = {}) {
+async function openReview(line: object = {}, bill: object = {}) {
   mockScan.mockResolvedValue({
     supplier: null,
     invoiceNumber: "A-1",
@@ -94,6 +102,7 @@ async function openReview(line: object = {}) {
         ...line,
       },
     ],
+    ...bill,
   });
   const { container } = render(<ScanInvoiceModal open onClose={jest.fn()} />);
   const input = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -457,5 +466,41 @@ describe("ScanInvoiceModal another product picked by hand (W-3266)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
     pick("p2", 12, true);
     expect(screen.getByText(/per case of 24/)).toBeTruthy();
+  });
+});
+
+describe("ScanInvoiceModal with the real product field (W-3266)", () => {
+  const LIME = { id: "p2", name: "Acme Lime", unitsPerBox: 12, isActive: true };
+  const get = apiClient.get as jest.Mock;
+  const usual = get.getMockImplementation();
+  beforeEach(() => {
+    mockRealPicker = true;
+    mockDuplicate = null;
+    mockProducts = { data: boxed, isLoading: false, isError: false };
+    get.mockImplementation(async (url: string) => ({
+      data: url.startsWith("/products/barcode/") ? LIME : { data: [] },
+    }));
+  });
+  afterEach(() => {
+    mockRealPicker = false;
+    get.mockImplementation(usual);
+  });
+
+  it("another product's code scanned into a line replaces it and sends its own case size", async () => {
+    await openReview({}, { supplier: "Acme", supplierId: "s1", invoiceDate: "2026-02-10" });
+    const field = screen.getByDisplayValue("Acme Cola");
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "012345678905" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByDisplayValue("12")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
+    mockCreate.mockClear();
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [expect.objectContaining({ productId: "p2", qty: 5, packSize: 12, unitCost: 3.1 })],
+      }),
+    );
   });
 });
