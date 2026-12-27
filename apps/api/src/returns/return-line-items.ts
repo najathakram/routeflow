@@ -186,7 +186,11 @@ export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
       const cap = capBasis(packBases, lineBasisKey(item.productId, l.id!));
       return cap.mode === "lineUnit" && cap.size == null;
     });
-    if (mine.length < 2 || sizeless || named || item.unit != null || !(rest > 0)) return [item];
+    // W-3157: packs on one line, boxes counted in pieces on another: a bare count doesn't say which. Master refuses it too.
+    const whole = packBases.get(item.productId);
+    const twoUnits = !(whole && "factor" in whole) && new Set(mine.map(takesSplit)).size > 1;
+    if (mine.length < 2 || sizeless || twoUnits || named || item.unit != null || !(rest > 0))
+      return [item];
     const left = (l: OrderLineForPieces) => Math.max(0, leftOn(l) - (used.get(l.id!) ?? 0));
     const holds = mine.find((l) => left(l) >= rest);
     const last = mine[mine.length - 1];

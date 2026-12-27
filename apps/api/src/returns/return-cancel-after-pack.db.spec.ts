@@ -2028,7 +2028,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await record(w, box)).toEqual([["new", 24, 5]]); // was refused
       });
 
-      it("a return that names no line: the oldest line that holds the count, else oldest first", async () => {
+      it("a return that names no line, packs beside boxes: refused, as on master", async () => {
         const unnamed = async (w: Two, qty: number) => {
           const dto = { orderId: w.orderId, reason: "CUSTOMER_REFUSED" };
           const items = [{ productId: w.productId, qty }];
@@ -2037,15 +2037,9 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
           return rows.map((i) => [w.names[i.sourceOrderItemId!], Number(i.qty)]).sort();
         };
         const w = await twoSizes(12, 24); // 4 old boxes, 1 new box stored as 24 pieces
-        expect(await unnamed(w, 1)).toEqual([["old", 1]]); // was 409
-        expect(await unnamed(w, 24)).toEqual([["new", 24]]);
-        await expect(unnamed(w, 4)).rejects.toMatchObject({ status: 400 });
-        expect(await unnamed(w, 3)).toEqual([["old", 3]]);
-        const all = await twoSizes(12, 24);
-        expect(await unnamed(all, 28)).toEqual([
-          ["new", 24],
-          ["old", 4],
-        ]);
+        // W-3157: packs on one line, boxes on another: a bare count does not say which, as on master (409)
+        for (const qty of [1, 24, 3, 28])
+          await expect(unnamed(w, qty)).rejects.toMatchObject({ status: 409 });
       });
     });
   });

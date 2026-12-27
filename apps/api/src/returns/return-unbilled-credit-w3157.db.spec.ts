@@ -1218,6 +1218,62 @@ describeDb("W-3157: pieces never billed come back at 0.00, before the paid ones"
     expect(await run(s, "C2 R48")).toEqual(["x", 48]);
   }, 90_000);
 
+  /** 6 packs beside 2 boxes, billed in full, the lines dated after the edge and a day apart, then the pack changed. */
+  const beside = async (boxesOlder: boolean, to: number | null) => {
+    const s = await fromApp({ mixed: true });
+    const where = { tenantId: s.tenantId, productId: s.product.id };
+    for (const boxed of [false, true])
+      await h.prisma.orderItem.updateMany({
+        where: { ...where, boxes: boxed ? { not: null } : null },
+        data: { createdAt: new Date(boxed === boxesOlder ? "2001-01-01" : "2001-01-02") },
+      });
+    await (to ? change(s, to) : changeToNone(s));
+    return s;
+  };
+  const made = [
+    [12, true],
+    [48, true],
+    [12, false],
+    [48, false],
+  ] as const;
+
+  it.each(made)(
+    "packs beside boxes, the pack made %i, boxes older %s: a driver's 4 naming no line is refused as on master",
+    async (to, boxesOlder) => {
+      const s = await beside(boxesOlder, to);
+      const before = (await s.now()).shelf;
+      await expect(s.back(4, "DRIVER", false)).rejects.toMatchObject({ status: 409 });
+      const where = { tenantId: s.tenantId };
+      expect([(await s.now()).shelf, await h.prisma.return.count({ where })]).toEqual([before, 0]);
+      // the way out: Record return
+      expect([await s.record(96), (await s.now()).shelf]).toEqual([96, before + 96]);
+    },
+    120_000,
+  );
+
+  it.each(made)(
+    "the same sale, made %i, boxes older %s: a driver's 4 naming the packs is 96.00",
+    async (to, boxesOlder) => {
+      const s = await beside(boxesOlder, to);
+      const before = (await s.now()).shelf;
+      expect((await s.back(4, "DRIVER", true)).credit).toBe(96);
+      expect((await s.now()).shelf).toBe(before + 96);
+    },
+    120_000,
+  );
+
+  it.each([
+    [true, 4],
+    [false, 96],
+  ])(
+    "packs beside boxes, the pack removed, boxes older %s: a driver's 4 naming no line stays %i.00, as on master",
+    async (boxesOlder, credit) => {
+      const s = await beside(boxesOlder, null);
+      expect((await s.back(4, "DRIVER", false)).credit).toBe(credit);
+    },
+    120_000,
+  );
+
   it("one unit, T8: 4 packs back are 96 on the shelf", async () => {
     const s = await resized({});
     const before = (await s.now()).shelf;
