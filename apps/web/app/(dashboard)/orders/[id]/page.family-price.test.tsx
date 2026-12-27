@@ -249,6 +249,54 @@ describe("a price never crosses to another size", () => {
     expect(values()).toEqual(["12.00", "12.00", "13.00"]);
   });
 
+  /** Lime is saved without a size: its boxes may have been smaller when 13.00 was agreed. */
+  describe("typed on a line that holds no size", () => {
+    const kiwi = (pricePerUnit: number) => [variant("Kiwi", { unitsPerBox: 20, pricePerUnit })];
+
+    it("a flavor added at another list price is not asked", async () => {
+      catalog = kiwi(26);
+      const user = await open([counted("Lime", 20)]);
+      await type(user, row("Lime"), "12");
+      await add(user, "Kiwi");
+      expect(values()).toEqual(["12.00", "26.00"]);
+      expect(offer()).not.toBeInTheDocument();
+      expect(await pricesSent(user)).toEqual([
+        ["li-Lime", 12],
+        ["p-Kiwi", undefined],
+      ]);
+    });
+
+    it("a line substituted at another list price is not asked", async () => {
+      catalog = kiwi(26);
+      const user = await open([counted("Lime", 20), line("Mango", 11)]);
+      await user.click(within(row("Mango")).getByRole("button", { name: "Substitute" }));
+      await user.click(await screen.findByRole("button", { name: /Cola - Kiwi/ }));
+      await type(user, row("Lime"), "12");
+      expect(values()).toEqual(["12.00", "26.00"]);
+      expect(offer()).not.toBeInTheDocument();
+    });
+
+    it("a flavor added at the same list price is asked", async () => {
+      catalog = kiwi(13);
+      const user = await open([counted("Lime", 20)]);
+      await type(user, row("Lime"), "12");
+      await add(user, "Kiwi");
+      expect(screen.getByText(/1 flavor is still \$13\.00\./)).toBeInTheDocument();
+      await tap(user, /^Make /);
+      expect(values()).toEqual(["12.00", "12.00"]);
+    });
+
+    it("the other way round, the saved line is not asked", async () => {
+      catalog = kiwi(26);
+      const user = await open([counted("Lime", 20)]);
+      await add(user, "Kiwi");
+      const at = screen.getByText("Cola - Kiwi").closest<HTMLElement>("[data-line-id]")!;
+      await type(user, at, "24");
+      expect(values()).toEqual(["13.00", "24.00"]);
+      expect(offer()).not.toBeInTheDocument();
+    });
+  });
+
   it("a box sold by the Piece still holds the box price, so it goes with the boxes", async () => {
     flags = ["flag.units_v1"];
     units = [{ ...level({}), factorToBase: 40 }];

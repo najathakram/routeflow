@@ -92,6 +92,8 @@ export function useOrderFamilyPrice({
         price: it.unitPrice,
         stored: it.unitLabel ? { unitLabel: it.unitLabel, unitsPerBox: it.unitsPerBox } : undefined,
         pack: it.unitsPerBox ?? undefined,
+        list: it.listReference,
+        unsized: !it.isNew && stored && !it.unitLabel && !it.boxSplit && it.heldUnitsPerBox == null,
         saved: !it.isNew && stored && it.unitLabel === it.originalUnitLabel,
         moved: !!it.priceEdited,
         stays: staysOf(it),

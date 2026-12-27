@@ -87,6 +87,8 @@ export function storedFamilyLine<T>(l: {
   locked?: boolean;
   credited?: boolean;
   stays?: StayReason;
+  list?: number | null;
+  unsized?: boolean;
   layerOf?: (productId: string | undefined) => unknown;
   customerPrices?: unknown;
   item: T;
@@ -116,6 +118,8 @@ export function storedFamilyLine<T>(l: {
       ),
     locked: l.locked || !!stays || !l.productId,
     saved: l.saved,
+    list: l.list,
+    unsized: l.unsized,
     stays,
     name: l.product?.name ?? l.description,
     familyName: family?.name,
