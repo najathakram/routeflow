@@ -41,7 +41,7 @@ import {
 } from "./delivered-line-edit-mode";
 import { linesPriceAtCustomerTier } from "./driver-line-price";
 import { orderTotalsOf } from "./order-totals";
-import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 
 /**
@@ -570,15 +570,13 @@ export async function updateUnitLine(
     beforeQty !== undefined && !isSubstitute
       ? raisedBy(ctx.authorOf.editor, beforeQty, rest.qty)
       : {};
-  // #2577: { id, orderId }, never bare
-  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }, isSubstitute);
+  await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }); // #2577: { id, orderId }, never bare
 }
 
 /**
  * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
  * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
  * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
- * W-3068: nor does a wrong tax the save puts right (`creditTotalOf`).
  */
 export async function totalWithoutKeptPieces(
   tx: unknown,
@@ -606,11 +604,10 @@ export async function totalWithoutKeptPieces(
       subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
     };
   });
-  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true, held);
+  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
   const discountBase = discountModeOf(order);
   const discount = Number(order.discountAmount ?? 0);
-  const { total } = orderTotalsOf(whole, { ...o, discount, discountBase });
-  return creditTotalOf(tx, whole, Math.max(0, total)); // W-3068
+  return Math.max(0, orderTotalsOf(whole, { ...o, discount, discountBase }).total);
 }
 
 /**

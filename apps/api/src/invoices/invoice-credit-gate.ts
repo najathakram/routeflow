@@ -3,8 +3,6 @@ import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { CreditEnforcementDeps } from "../orders/credit-limit-guard";
-import { creditTotalOf } from "../orders/recompute-line-category-taxes";
-import type { EditedLine } from "./invoice-edit-plan";
 import {
   creditSiteActs,
   judgeCreditAt,
@@ -174,21 +172,13 @@ export function judgeInvoiceRaise(
   preview = false,
   /** Given only by a real write (in its transaction): a Watch hit is recorded against it. A preview or pre-flight omits it. */
   entity?: CreditEntity,
-  /** W-3068: the tax put right that `raise` leaves out (`CreditFacts.leftOut`). */
-  leftOut = 0,
 ): Promise<unknown> {
   return judgeCreditAt(
     "invoice.raise",
     { db, check, logger, record: entity && !preview ? true : undefined },
-    { customerId, projectedTotal: raise, leftOut, entity, preview },
+    { customerId, projectedTotal: raise, entity, preview },
   );
 }
-
-/** W-3068: an edited line as `creditTotalOf` reads it: this page billed a kept row that stored no pack per single piece. */
-export const creditLine = ({ rowId, data }: EditedLine) => ({
-  ...data,
-  unitsPerBox: data.unitsPerBox ?? (rowId ? 1 : null),
-});
 
 /**
  * Judge an issued plain invoice's raise, inside the edit's transaction, under the invoice row lock. The issued invoice is
@@ -204,17 +194,9 @@ export async function assertIssuedRaiseCredit(
   preview = false,
   /** A real write: a Watch hit is recorded against the invoice, in the same transaction. */
   record = false,
-  /** The lines the save writes: a tax it only puts right is no raise (W-3068, `creditTotalOf`). */
-  lines: readonly any[] = [],
-  /** W-3068: the tax a bulk run already put right on its other invoices: no part of this raise. */
-  righted = 0,
 ): Promise<void> {
   if (!check || inv.orderId || newTotal === undefined) return;
-  const own = roundMoney(newTotal - Number(inv.total));
-  if (own <= 0) return;
-  const raise = roundMoney(
-    (await creditTotalOf(tx, lines, newTotal)) - righted - Number(inv.total),
-  );
+  const raise = roundMoney(newTotal - Number(inv.total));
   if (raise <= 0) return;
   await judgeInvoiceRaise(
     tx,
@@ -223,6 +205,5 @@ export async function assertIssuedRaiseCredit(
     raise,
     preview,
     record && inv.id ? { type: "Invoice", id: inv.id } : undefined,
-    roundMoney(own - raise),
   );
 }

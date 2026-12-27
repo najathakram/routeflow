@@ -149,13 +149,3 @@ describe("buildRefundSlip", () => {
     ).toBe("NONE");
   });
 });
-
-it.each(["EXTERNAL_REFUND", "CREDIT_NOTE"])(
-  "W-3157: a 0.00 %s slip says there is nothing to pay back",
-  (refundMethod) => {
-    expect(build({ refundMethod, refundAmount: 0 }).payout).toEqual({
-      kind: "NOTHING",
-      label: "Nothing to pay back.",
-    });
-  },
-);

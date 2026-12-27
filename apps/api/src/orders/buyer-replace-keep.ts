@@ -426,8 +426,7 @@ function priceAfresh(a: ReplacedLineArgs): ReplacedLine {
       : null;
   if (kept) return { priced: kept.price, stamp: kept.stamp };
   const atTier = a.isBuyerEdit || linesPriceAtCustomerTier(a.user);
-  const shared = a.groups.get(a.product.id);
-  const group = shared?.covers(a.item) ? shared : undefined;
+  const group = a.groups.get(a.product.id);
   const raw = atTier
     ? resolveBuyerLinePrice(
         a.product,

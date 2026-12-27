@@ -620,7 +620,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     return { b, line, invoice, edit };
   }
 
-  it("(b2) ordered 160, stamped delivered 160 (no evidence), draft cut to 23: 137 back is unbilled first, 23 back paid first, both doors", async () => {
+  it("(b2) ordered 160, stamped delivered 160 (no evidence), draft cut to 23: paid first, nothing frozen, both doors", async () => {
     const { b, line, invoice, edit } = await b2(false);
     await edit();
     const after = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
@@ -639,8 +639,8 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     }).toEqual({
       storedQty: 23,
       deliveredQty: 160,
-      draftQuote: 0, // W-3157: 137 back on 23 billed, so the unbilled 114 come first
-      sentQuote: 0,
+      draftQuote: 57.5,
+      sentQuote: 57.5,
       paid23: 57.5,
       frozen: 0,
     });
@@ -665,14 +665,14 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     expect(await frozenOf(created.id)).toBe(0);
   }, 60_000);
 
-  it("(a) with no evidence row, 137 back on 23 billed (W-3157): 0.00, the 137 are the stamped gap", async () => {
+  it("(a) with no evidence row the same 23/160 line is paid first: 57.50, the stamped gap beyond the billed 23 is master's 114", async () => {
     const b = await base("a-noev");
     const o = await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23, evidence: false });
     const q = await quote(b, 137);
     const r = await capture(b, o.orderId, 137);
     expect({ quoted: q.total, frozen: await frozenOf(retOf(r).id) }).toEqual({
-      quoted: 0,
-      frozen: 137,
+      quoted: 57.5,
+      frozen: 114, // master: 23 billed, the 114 beyond them is the stamped gap
     });
   }, 60_000);
 
@@ -775,26 +775,5 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     expect(Number((await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } })).qty)).toBe(
       160,
     );
-  }, 60_000);
-
-  it("W-3157: after a truck return took unbilled pieces on a line, a Record return still credits the billed ones, with no reason", async () => {
-    const b = await base("w3157-then");
-    const o = await addOrder(b, { ordered: 20, delivered: 40, invoiced: 20, evidence: false });
-    const created: any = await inTenant(b, () =>
-      returns.create(
-        {
-          orderId: o.orderId,
-          reason: "EXCESS_ORDER",
-          items: [{ productId: b.productId, orderItemId: o.lineId, qty: 22 }],
-        } as any,
-        b.operatorId,
-        "OPERATOR",
-      ),
-    );
-    await inTenant(b, () => returns.approve(created.id));
-    await inTenant(b, () => returns.receive(created.id, b.operatorId));
-    expect(await frozenOf(created.id)).toBe(20);
-    const r = await capture(b, o.orderId, 11);
-    expect(Number(retOf(r).creditSubtotal)).toBe(11 * PRICE);
   }, 60_000);
 });

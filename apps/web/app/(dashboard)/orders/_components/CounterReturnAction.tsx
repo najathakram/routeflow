@@ -22,8 +22,6 @@ import {
   REFUND_COPY,
   refundedLine,
   creditResultLine,
-  NO_CREDIT_MEMO,
-  NOTHING_TO_PAY_BACK,
 } from "@/app/(dashboard)/returns/_components/refund-copy";
 import { orderActionAccess } from "../[id]/order-action-access";
 
@@ -60,19 +58,13 @@ function CreditedLine({
 }
 
 /** SA-929: the words come from what the server recorded (RecordedInfo is read off its answer). */
-function recordedLine(
-  recorded: RecordedInfo,
-  customer: string | null | undefined,
-  walkIn: boolean,
-): string {
+function recordedLine(recorded: RecordedInfo, customer: string | null | undefined): string {
   if (recorded.saleVoided) return REFUND_COPY.voidedReceipt;
   if (recorded.pending) return REFUND_COPY.pendingReceipt;
   if (recorded.resolution === "REFUND" && recorded.amount !== undefined) {
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";
     return `Return recorded. ${refundedLine(recorded.tender, money(recorded.amount))}${hand}`;
   }
-  if (recorded.amount === 0)
-    return `Return recorded. ${walkIn ? NOTHING_TO_PAY_BACK : NO_CREDIT_MEMO}`;
   return storeCreditLine(recorded.amount, customer);
 }
 
@@ -175,7 +167,7 @@ export function CounterReturnAction({
               customer={order.customer?.businessName}
             />
           ) : (
-            recordedLine(recorded, order.customer?.businessName, !!order.customer?.isWalkIn)
+            recordedLine(recorded, order.customer?.businessName)
           )}
         </p>
       ) : null}

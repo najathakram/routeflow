@@ -72,13 +72,12 @@ import {
   type QtySplitLine,
 } from "./qty-split-consistency";
 import { warnOrderLine } from "./order-line-ambiguity";
-import { heldMergeTarget, mergeIntoStoredLine } from "./stored-line-merge";
+import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
 import { addedBoxSplit, addedLineShape } from "./added-line-split";
 import {
   loadLiveUnitsPerBoxByProduct,
   noPackEditQty,
   storedLinePackForEdit,
-  markOwnPackToday,
 } from "./live-pack-map";
 import { resolveEditedLineQty } from "./edited-line-qty";
 import {
@@ -217,7 +216,7 @@ import {
   type StockLine,
   type StockLineUnits,
 } from "./order-stock";
-import { creditTotalOf, recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
@@ -272,7 +271,7 @@ import { buyerRememberedPrices, customerPricing, stickyFor } from "./units-price
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
-import { captureLineCarry } from "./line-rebuild-carry";
+import { captureCompositionCarry } from "./order-edit-composition";
 import { loadActivePromotionRules } from "./promotion-rules";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
@@ -416,8 +415,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * An exempt customer's lines are zeroed there (RF-079 / RF-4), as on the invoice.
    */
   // not private: order-merge-fold.ts reads it off `self` (SA-1162)
-  recomputeLineCategoryTaxes(tx: any, lines: any[], isTaxExempt: boolean, held: any[]) {
-    return recomputeLineCategoryTaxes(tx, lines, this.logger, isTaxExempt, false, held);
+  recomputeLineCategoryTaxes(tx: any, lines: any[], isTaxExempt: boolean): Promise<number> {
+    return recomputeLineCategoryTaxes(tx, lines, this.logger, isTaxExempt);
   }
 
   async reorderLines(orderId: string, dto: ReorderLinesDto, user: JwtPayload) {
@@ -2036,9 +2035,6 @@ export class OrdersService implements OnApplicationBootstrap {
     await unitAware.assertOrderEditAllowed(order, dto, user, findOwner);
     // SA-507a/b: the buyer-diff 400 runs AFTER the guard (ownership, then the 409 shapes).
     await assertBuyerDiffShape(order, dto, user, isDiffPayload, findOwner);
-    // W-3008: a customer's list that names no line (a tab from before row 352) may meet one product in two sizes.
-    if (opts?.buyerLineIds && !isDiffPayload && !dto.namesLines)
-      await markOwnPackToday(this.prisma.forTenant(), order.lineItems);
     guardBuyerEditLineIds(order, dto, user, opts, isDiffPayload);
 
     // units_v1 (A1): resolve every dto item's unit-awareness ONCE, up front — see unit-line-edit.ts.
@@ -2364,7 +2360,7 @@ export class OrdersService implements OnApplicationBootstrap {
           const held = keep.heldByName(heldById, order.lineItems ?? [], list.items); // W-3100: a line re-created meanwhile
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
-          const carry = await captureLineCarry(tx, order.lineItems ?? [], list.items); // #2717 SA-591(b)
+          const carry = await captureCompositionCarry(tx, order.lineItems ?? [], list.items); // #2717 SA-591(b)
           lineIdentity = await markLinesRecreated(tx, orderId, heldItems); // SA-763r M2
           await tx.orderItem.deleteMany({
             where: {
@@ -2678,7 +2674,7 @@ export class OrdersService implements OnApplicationBootstrap {
             }
 
             // #2717 SA-591(b): a surviving FIXED line keeps its stamp + components (I11).
-            const carry = await captureLineCarry(tx, order.lineItems ?? [], dto.items);
+            const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items);
             if (opts?.isCreateMerge) markerCarry = await captureMarkerCarry(tx, orderId);
             lineIdentity = await markLinesRecreated(tx, orderId, heldItems); // SA-763r M2
             await tx.orderItem.deleteMany({ where: { orderId } });
@@ -3282,7 +3278,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // edited set and fold Σ into the total (kept out of the `tax` column, which
         // stays regular tax only). `total` is reused by the credit guard + revision.
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
-        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, heldItems);
+        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
         // Staff may set/change the fee on edit; everyone else keeps the stored fee.
         // Reading the STORED fee here is what stops an ordinary item edit from
         // silently zeroing shipping (the fee-wipe regression).
@@ -3351,11 +3347,11 @@ export class OrdersService implements OnApplicationBootstrap {
               {
                 customerId: order.customerId,
                 excludeOrderId: orderId,
-                // The exact total the order.update below writes: Σ of stored computeLineSubtotal results
-                // + regular tax + category tax, cents-rounded, less the order's discount (W-762).
+                // The exact total the order.update below writes — Σ of stored
+                // computeLineSubtotal results + regular tax + category tax, cents-
+                // rounded, less the order's discount (W-762).
                 projectedTotal: total,
                 storedTotal: priorOrderTotal,
-                raisedTotal: () => creditTotalOf(tx, activeItems, total), // W-3068
                 refusalTotal: () =>
                   unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
                     taxRate,
@@ -4079,7 +4075,12 @@ export class OrdersService implements OnApplicationBootstrap {
           // lock, then read its authoritative qty/price through the tx — the pre-tx snapshot can
           // name a line a concurrent edit has since cancelled, delivered or re-quantified.
           // SA-841 / SA-124b: by product, then unit, then the resolved pack the add was filed at
-          const heldMatch = await heldMergeTarget(tx, heldItems, product, payload as any);
+          const heldMatch = pickHeldMergeTarget(
+            heldItems as any[],
+            product.id,
+            payload as any,
+            upb,
+          );
           const existing = heldMatch
             ? await tx.orderItem.findUnique({ where: { id: heldMatch.id } })
             : null;
@@ -4281,7 +4282,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // RF-4: re-derive + persist each regulated line's category tax from the
         // post-change set and fold Σ into the total (kept out of the `tax` column).
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
-        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, heldItems);
+        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
         const shippingFee = Number((live as any).shippingFee ?? 0);
         const totals = editedOrderTotals(activeItems, live, {
           taxRate,
@@ -4295,9 +4296,10 @@ export class OrdersService implements OnApplicationBootstrap {
         // A throw rolls back the claim AND the merge. Resolver role drives the
         // stock guard's block/warn semantics (DRIVER hard-blocks; operators
         // warn-only, matching create()/edit posture). Credit blocks all roles.
-        // WP1: this now also SETTLES the delta into currentStock (order.status is always
-        // PENDING/CONFIRMED/OUT_FOR_DELIVERY here — see the CHANGE_WINDOW_CLOSED guard above — so
-        // settleStockForEdit's internal DRAFT no-op never triggers on this call site).
+        // WP1: this now also SETTLES the delta into currentStock (order.status
+        // is always PENDING/CONFIRMED/OUT_FOR_DELIVERY here — see the
+        // CHANGE_WINDOW_CLOSED guard above — so settleStockForEdit's internal
+        // DRAFT no-op never triggers on this call site).
         const blockCredits = await carrierGuard.blockCreditsUnderLock(tx, order.id, carrier); // SA-696
         await this.settleStockForEdit(tx, order, heldItems, activeItems, resolver, undefined, {
           blockCredits,
@@ -4310,7 +4312,6 @@ export class OrdersService implements OnApplicationBootstrap {
             excludeOrderId: order.id,
             projectedTotal: total,
             storedTotal: Number(live.total),
-            raisedTotal: () => creditTotalOf(tx, activeItems, total), // W-3068
             refusalTotal: () =>
               unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, live, {
                 taxRate,

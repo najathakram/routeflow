@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { isDayClosedRefusal } from "../day-closed-copy";
 import { isCreateReturnRefusal } from "../return-error-text";
 import { invalidateInvoiceMoney } from "./invoices";
 import type {
@@ -33,8 +34,6 @@ export type ReturnReason =
   "DAMAGED" | "WRONG_ITEM" | "EXCESS_ORDER" | "CUSTOMER_REFUSED" | "QUALITY_ISSUE";
 
 export interface ReturnItem {
-  /** W-3157: part of `qty` frozen as never billed at receive. */
-  neverBilledQty?: number | string | null;
   id: string;
   productId: string;
   product?: { id: string; name: string; unit?: string };
@@ -252,10 +251,8 @@ export function useProcessRefund() {
   return useMutation<ProcessRefundResult, Error, ProcessRefundDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data),
-    // SA-750r3: the return page answers every refusal itself (resolveReturnErrorText): no second toast over it.
-    meta: { localErrorToast: true },
-    // W-3008: refused as already settled, or the answer was lost: show the return as it is now
-    onError: () => void qc.invalidateQueries({ queryKey: ["returns"] }),
+    // SA-750r3: the return page answers a closed-day refusal with its own fixed copy (refundErrorMessage): no second toast.
+    meta: { localErrorToast: isDayClosedRefusal },
     onSuccess: (res, { id }) => {
       qc.invalidateQueries({ queryKey: ["returns"] });
       qc.invalidateQueries({ queryKey: ["returns", id] });

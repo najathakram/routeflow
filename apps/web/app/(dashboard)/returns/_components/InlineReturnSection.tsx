@@ -55,12 +55,7 @@ import {
 } from "@routeflow/returns";
 import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
-import {
-  creditOutcomeLine,
-  isNothingBilled,
-  NO_CREDIT_MEMO,
-  type CreditContext,
-} from "./refund-copy";
+import { creditOutcomeLine, type CreditContext } from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 
@@ -71,11 +66,6 @@ const UW = unitWords();
 // synthetic row identity (never sent on the wire) so two rows of the same product — a Case
 // line and a pack line from a source order, say — can be edited/removed independently.
 type SectionLine = InlineReturnLineDraft & { lineKey: string };
-
-export const AlreadyCredited = ({ amount }: { amount?: number }) =>
-  amount ? (
-    <p className="text-sm">{money(amount)} was already credited, so it isn&apos;t given again.</p>
-  ) : null;
 
 /** A-4 (M3): the quote has priced at least one chunk of this product, so its neverSold flag is an answer rather than an absence. */
 function quotePricedProduct(facts: LineQuoteFacts): boolean {
@@ -690,13 +680,10 @@ export function InlineReturnSection({
                   <span>Total</span>
                   <span>{money(detailQuote.total)}</span>
                 </div>
-                <AlreadyCredited amount={detailQuote.alreadyCredited} />
                 {current && quoteNote !== null && !refusal && (
                   <p className="mt-2 text-xs text-navy/70">
                     {quoteNote ??
-                      (isNothingBilled(detailQuote)
-                        ? NO_CREDIT_MEMO
-                        : creditOutcomeLine(money(detailQuote.total), creditContext, customerName))}
+                      creditOutcomeLine(money(detailQuote.total), creditContext, customerName)}
                   </p>
                 )}
               </>
@@ -832,18 +819,15 @@ function ReturnLine({
     stocks === null ? null : stocks ? "Back to stock" : "Not added to stock",
   ].filter(Boolean);
 
-  const freePieces = facts?.extraDeliveryPieces ?? 0;
-  const excessPick = onlyBoughtActive ? "Return only what was bought" : "Credit at current price";
-  const both = freePieces > 0 && hasExcess; // W-3157: one heading, split by what each part gets
   const flagWords = [
-    both
-      ? `${freePieces + facts!.notOnInvoicePieces} not billed · ${freePieces} no credit · ${facts!.notOnInvoicePieces} ${onlyBoughtActive ? "not returned" : "at current price"}`
-      : freePieces > 0
-        ? `${freePieces} not billed · no credit`
-        : null,
+    facts && facts.extraDeliveryPieces > 0
+      ? `${facts.extraDeliveryPieces} extra from the delivery · no credit`
+      : null,
     hasAlreadyReturned ? ALREADY_RETURNED_LABEL : null,
-    hasExcess && !both
-      ? `${facts!.notOnInvoicePieces} not on any invoice · ${excessPick}`
+    hasExcess
+      ? `${facts!.notOnInvoicePieces} not on any invoice · ${
+          onlyBoughtActive ? "Return only what was bought" : "Credit at current price"
+        }`
       : onlyBoughtActive
         ? "Returning only what was bought"
         : null,

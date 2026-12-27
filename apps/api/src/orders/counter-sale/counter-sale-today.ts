@@ -15,7 +15,6 @@ import {
   counterTenderSplit,
   isOwnReturn,
   returnSettlement,
-  isNothingOwedReturn,
   settlementTotals,
   type SettlementCreditNote,
   foldItemNames,
@@ -403,7 +402,6 @@ export const orderReturnSelect = {
   refundedAt: true,
   creditNoteId: true,
   refundAmount: true,
-  holdReason: true,
   creditSubtotal: true,
   creditTax: true,
   creditCategoryTax: true,
@@ -731,10 +729,7 @@ function resolutionOf(r: {
   refundMethod?: string | null;
   refundedAt?: Date | null;
   creditNoteId?: string | null;
-  refundAmount?: unknown;
-  holdReason?: string | null;
 }): TodaysSaleReturnResolution {
-  if (isNothingOwedReturn(r)) return null;
   // A refund chosen at capture but not recorded yet (`refundedAt` null): the clerk still has to hand the money back.
   if (r.refundMethod === REFUND_METHOD_EXTERNAL && r.refundedAt === null) return "PENDING";
   if (r.refundMethod === REFUND_METHOD_EXTERNAL) return "REFUND";
@@ -991,7 +986,6 @@ export function toTodaysSaleRow(
   let returnState: TodaysSaleReturnState;
   if (returns.length === 0) returnState = "NONE";
   else if (returns.some((r) => r.resolution === "PENDING")) returnState = "PENDING";
-  else if (liveReturns.every(isNothingOwedReturn)) returnState = "NO_CREDIT";
   else returnState = total > 0 && returnedAmount >= total ? "FULL" : "PARTLY";
 
   const shown = live[0] ?? o.invoices[0];

@@ -17,7 +17,13 @@ describe("ReturnsController#findAll — kind query whitelist (#2406)", () => {
 
   beforeEach(() => {
     findAllForUser.mockClear();
-    controller = new ReturnsController({ findAllForUser } as any, {} as any, {} as any, {} as any);
+    controller = new ReturnsController(
+      { findAllForUser } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
   });
 
   it("omitted kind defaults to STANDARD", async () => {
@@ -83,7 +89,13 @@ describe("ReturnsController#findAll — ?pendingRefund (SA-727b)", () => {
   const findAllForUser = jest.fn().mockResolvedValue({ data: [], meta: {} });
   const user = { sub: "u1", role: "OPERATOR" } as any;
   const call = (pending?: string) =>
-    new ReturnsController({ findAllForUser } as any, {} as any, {} as any, {} as any).findAll(
+    new ReturnsController(
+      { findAllForUser } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    ).findAll(
       user,
       undefined,
       undefined,

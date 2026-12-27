@@ -32,12 +32,6 @@ function gapFor(pack: number): NeverBilledGap {
     inlinePieces: new Map(),
     gone: new Set(),
     priorOnLine: new Map(),
-    clearedLeft: new Map(),
-    earlier: [],
-    billedRows: [],
-    everBilled: new Map(),
-    pastSale: new Map(),
-    certain: new Set(),
   };
 }
 
@@ -126,17 +120,17 @@ function fakeTx(o: {
     deliveryMutation: { findMany: async () => [] },
     returnItem: {
       findMany: async (args?: any) =>
-        args?.where?.neverBilledQty
-          ? (o.frozen ?? []).map((r) => ({
-              productId: "P",
-              neverBilledQty: r.nb,
-              sourceOrderItemId: null,
-              return: { kind: r.kind },
-            }))
-          : (o.named ?? []).map((r) => ({
+        args?.where?.sourceOrderItemId
+          ? (o.named ?? []).map((r) => ({
               productId: "P",
               qty: r.qty,
               sourceOrderItemId: "L",
+              return: { kind: r.kind },
+            }))
+          : (o.frozen ?? []).map((r) => ({
+              productId: "P",
+              neverBilledQty: r.nb,
+              sourceOrderItemId: null,
               return: { kind: r.kind },
             })),
     },
@@ -308,12 +302,6 @@ describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
     inlinePieces: new Map(),
     gone: new Set(),
     priorOnLine: new Map(),
-    clearedLeft: new Map(),
-    earlier: [],
-    billedRows: [],
-    everBilled: new Map(),
-    pastSale: new Map(),
-    certain: new Set(),
   });
 
   it("MINOR 1: with two live lines, a fully billed line takes none of the product's shelf gap", () => {
@@ -364,12 +352,6 @@ describe("#4943 master's R-920 MINOR 1 and B1531b rules, in pieces", () => {
       inlinePieces: new Map(),
       gone: new Set(["P"]),
       priorOnLine: new Map(),
-      clearedLeft: new Map(),
-      earlier: [],
-      billedRows: [],
-      everBilled: new Map(),
-      pastSale: new Map(),
-      certain: new Set(),
     };
     expect(takeNeverBilledPieces(gap, "P", 100)).toBe(6); // before: 10 (what the invoice charged was never taken off)
   });

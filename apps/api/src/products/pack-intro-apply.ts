@@ -15,7 +15,6 @@ import { CANCEL_CREDITS_FROM } from "../orders/order-status-transitions";
 import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { writeCostChanged } from "./cost-audit";
-import { packRowClock } from "./pack-history";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
@@ -211,10 +210,8 @@ export async function applyPackIntroduction(
     }
   }
 
-  const { createdAt, linesUntil } = await packRowClock(tx, productId); // W-3008
   await tx.auditLog.create({
     data: {
-      createdAt,
       tenantId,
       userId: input.actorId ?? null,
       action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
@@ -228,7 +225,6 @@ export async function applyPackIntroduction(
         stockAfter,
         costBefore,
         costAfter,
-        linesUntil,
         ...(input.costAnswer ? { costAnswer: input.costAnswer, costPinned: pin } : {}),
       },
     },

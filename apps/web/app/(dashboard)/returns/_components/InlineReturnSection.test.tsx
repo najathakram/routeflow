@@ -154,16 +154,6 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     expect(quoteMutate).not.toHaveBeenCalled();
   });
 
-  it("goods credited before (W-3008): the Total is what is left, and the form says why", async () => {
-    renderSection();
-    await addProductAndQuote("10");
-    resolveNextQuote({ ...quoteResponse([chunk()]), alreadyCredited: 5 });
-    await screen.findByText(/from an earlier order/i);
-    expect(screen.getByTestId("return-summary")).toHaveTextContent(
-      "$5.00 was already credited, so it isn't given again.",
-    );
-  });
-
   it("adding a product, entering qty + reason, quotes by itself, shows covered chunks and forwards state", async () => {
     const states = renderSection();
     await addProductAndQuote("10");
@@ -174,7 +164,6 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     resolveNextQuote(quoteResponse([chunk()]));
     await screen.findByText(/from an earlier order/i);
     expect(screen.getByText("Net $20.00")).toBeInTheDocument();
-    expect(screen.queryByText(/already credited/)).toBeNull();
     // subtotal + tax, as the summary's Total and as the line's own credit
     expect(within(screen.getByTestId("return-summary")).getByText("$22.00")).toBeInTheDocument();
     expect(screen.getByTestId("return-line-summary-prod-1")).toHaveTextContent("Credit $22.00");
@@ -199,20 +188,6 @@ describe("InlineReturnSection — lines to quote (#2406)", () => {
     );
     fireEvent.click(optionsToggle());
     expect(screen.getByRole("radio", { name: /credit at current price/i })).toBeChecked();
-  });
-
-  it("W-3157: never-billed pieces and pieces beyond the invoice read as one 'not billed' count", async () => {
-    renderSection();
-    await addProductAndQuote("40");
-    resolveNextQuote(
-      quoteResponse([
-        chunk({ pieces: 34, neverBilled: true, subtotal: 0 }),
-        chunk({ sourceOrderId: null, sourceInvoiceItemId: null, pieces: 6, subtotal: 15 }),
-      ]),
-    );
-    expect(await screen.findByTestId("return-line-flag-prod-1")).toHaveTextContent(
-      "40 not billed · 34 no credit · 6 at current price",
-    );
   });
 
   it("getQuoteEnabled=false asks nothing even with qty entered (dialog's own carrying-order gate)", async () => {

@@ -27,8 +27,7 @@ function bodyOf(src: string, signature: RegExp): string {
   throw new Error("tripwire: unbalanced braces");
 }
 
-/** `shelfPack` (W-3068) is no column: it is worked out from the product's pack history, and `productId` is pinned. */
-const RELATIONS = new Set(["product", "shelfPack"]);
+const RELATIONS = new Set(["product"]);
 /**
  * Row 510: the staff restriction-override stamp (`restrictionOverride*`) is an AUDIT ANNOTATION the builder copies
  * verbatim, never money, pack or quantity, so it is not part of the billing basis the CAS pins: a stamp added or cleared

@@ -57,8 +57,6 @@ import {
   splitMatchesQty,
   type CategoryTaxType,
 } from "@routeflow/pricing";
-import { hasPieceTax, heldPieceTax } from "../orders/held-piece-tax";
-import { isPlainLine } from "../products/pack-history";
 import { priceReplacedLine, resolveUpdateLinePack } from "./update-pack-resolution";
 
 /** The formula-character check of a newly written reason (change-only). */
@@ -375,21 +373,7 @@ function keptDescription(
   return sent === displayLineDescription(stored, product) ? stored : sent;
 }
 
-/** W-3068: the row each changed line of a client that sends no ids (the new-invoice form) replaces: one of its product with no split or unit. */
-function replacedRows(ctx: PlanCtx): Array<StoredEditRow | undefined> {
-  if (ctx.items.some((i) => i.id != null)) return [];
-  const spare = ctx.stored.filter(
-    (r) => isPlainLine({ ...r, unitsPerBox: null }) && !ctx.matches.some((m) => m.row === r),
-  );
-  return ctx.items.map((item, i) => {
-    if (ctx.matches[i].row || !item.productId || !isPlainLine(item)) return undefined;
-    const at = spare.findIndex((r) => r.productId === item.productId);
-    return at < 0 ? undefined : spare.splice(at, 1)[0];
-  });
-}
-
 export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
-  const replaced = replacedRows(ctx);
   return ctx.items.map((sentItem, i): EditedLine => {
     const { row, untouched, productChanged, leftUnit } = ctx.matches[i];
     if (row && untouched) {
@@ -532,11 +516,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const lineSub = priceReplacedLine(item as any, { qty, boxes, pieces, unitsPerBox, freeUnits });
     const keepsRow = row != null && !productChanged;
     // The levy basis reads the SAME resolved pack the money used (SA-180): never the live pack for a stored line.
-    const was = keepsRow ? row : replaced[i];
-    // W-3068: a row with a tax per piece was sold in a pack even when it stored none, or only the shelf size.
-    const taxed = was && hasPieceTax(was) ? was : null;
-    const kept = attestedPack ?? taxed?.soldPack ?? unitsPerBox ?? ownPack ?? taxed?.unitsPerBox;
-    const basisPack = Number(kept ?? (row && !taxed ? 0 : livePack) ?? 0);
+    const basisPack = Number(unitsPerBox ?? ownPack ?? (row ? 0 : livePack) ?? 0);
     const pieceQty = regulatedUnitBasis(
       // A label that resolved to the pack (the only way one reaches this branch) is a pack line.
       { qty, boxes, pieces, unitLabel: null },
@@ -549,9 +529,6 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       pieceQty,
       lineSub,
     });
-    const pack = keepsRow ? (unitsPerBox ?? ownPack ?? null) : was?.unitsPerBox;
-    const now = { ...item, ...levy.categoryTrio, trackedCategoryId: levy.lineCategoryId, qty };
-    Object.assign(now, { boxes, pieces, unitsPerBox: pack, unitLabel: null });
     return {
       rowId: row?.id ?? null,
       untouched: false,
@@ -579,7 +556,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         trackedSubcategoryId: keepsRow
           ? (row.trackedSubcategoryId ?? null)
           : (product?.trackedSubcategoryId ?? null),
-        categoryTaxAmount: heldPieceTax(was, now, basisPack, livePack, levy.amount),
+        categoryTaxAmount: levy.amount,
         ...levy.categoryTrio,
         ...editedLineLabel(keepsRow, {
           product,
@@ -588,7 +565,6 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         notes: item.notes ?? null,
         msrp: null as number | null,
         ...stamp,
-        ...(!row && was && { createdAt: was.createdAt }), // sold when the row it replaces was
       },
     };
   });

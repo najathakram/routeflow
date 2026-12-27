@@ -13,40 +13,22 @@
  *
  * Read it under the order's row lock when the caller takes from it (the receive holds it; the capture takes it per source order).
  */
-import { ReturnStatus } from "@prisma/client";
-import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { packHistoryOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import {
   PACK_LINE_SELECT,
   bookedOutByProduct,
-  returnedPiecesByProduct,
-  billedPiecesReturned,
-  type ReturnedCount,
   shelfGapByProduct,
-  shippedQtyOf,
   standardPackBases,
 } from "./returns-pieces.util";
 import { chargedByProductOf } from "./returns-returnable";
-import {
-  basisKeyOf,
-  isLive,
-  lineBasisKey,
-  noLiveLineProducts,
-  packCleared,
-  packEmptied,
-  packGone,
-  type ProductPackBasis,
-} from "./returns-restock-pieces";
+import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
 import {
   freezeNeverBilled,
   frozenPiecesOf,
   neverBilledPools,
-  neverLeftPieces,
   overDeliveryLeft,
-  unbilledFirst,
   type FreezeItem,
   type FreezeLine,
   type FrozenElsewhere,
@@ -76,59 +58,8 @@ export interface NeverBilledGap {
   inlinePieces: Map<string, number>;
   /** B1531b: the products with no live line on the order (`noLiveLineProducts`, the one predicate). */
   gone: Set<string>;
-  /** W-3008, in PIECES: what an INLINE return may still take of a product whose pack was cleared since the sale. */
-  clearedLeft: Map<string, number>;
-  /** W-3068, in PIECES: how far past the sale a changed pack's goods come back at 0.00 with no question. */
-  pastSale: Map<string, number>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
-  /** W-3157: the products whose never-billed count is certain (`isCertain`); any other is read as before. */
-  certain: Set<string>;
-  /** The other live returns' items on this order, both kinds, named line or not. */
-  earlier: any[];
-  /** The creditable invoices' rows, as `billedPiecesReturned` reads them; empty on an order with no live invoice. */
-  billedRows: BilledRow[];
-  /** order line -> what any invoice, dead ones too, billed on it, in the line's own unit */
-  everBilled: ReadonlyMap<string, number>;
-}
-
-interface BilledRow {
-  productId: string | null;
-  lineId: string | null;
-  boxes: number | null;
-  qty: number;
-  piecesQty: number;
-}
-
-const toBilledRows = (items: any[]): BilledRow[] =>
-  items.map((it) => ({
-    productId: it.productId,
-    lineId: it.orderItemId,
-    boxes: it.boxes,
-    qty: Number(it.qty),
-    piecesQty: Number(it.qty) * piecesPerQtyOf(it),
-  }));
-
-/**
- * W-3157: one live line in one known pack, one bill row naming it, and what was handed over is what left the shelf. Only then is
- * "handed over less billed" certainly never billed. A row added by hand, split, voided, taken off and added again, merged, or
- * sold in another pack is none of these: its return is read as before.
- */
-function isCertain(gap: NeverBilledGap, id: string, invoices: any[], out?: number): boolean {
-  const lines: any[] = gap.lines.filter((l) => l.productId === id);
-  const rows = invoices.flatMap((inv) =>
-    (inv.items ?? []).filter((it: any) => it.productId === id),
-  );
-  const f = gapFactorOf(gap, id);
-  return (
-    lines.length === 1 &&
-    isLive(lines[0]) &&
-    rows.length === 1 &&
-    rows[0].orderItemId === lines[0].id &&
-    gap.invoiced.byLine.has(lines[0].id) &&
-    f != null &&
-    (out == null || Math.abs(out - Number(lines[0].deliveredQty ?? 0) * f) < EPS)
-  );
 }
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
@@ -162,12 +93,7 @@ export function invoicedQtyFromInvoices(
   for (const inv of invoices) {
     if ((CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status)) continue;
     for (const it of inv.items ?? []) {
-      const own = it.orderItemId && packBases.get(lineBasisKey(it.productId, it.orderItemId));
-      // W-3068: a plain row of a line sold before its pack changed already counts in that line's own unit
-      const ownUnit = it.boxes == null && own && "unknown" in own && own.size != null;
-      const units = ownUnit
-        ? Number(it.qty)
-        : (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
+      const units = (Number(it.qty ?? 0) * piecesPerQtyOf(it)) / factorOf(it.productId);
       if (!(units > 0)) continue;
       if (it.orderItemId) byLine.set(it.orderItemId, (byLine.get(it.orderItemId) ?? 0) + units);
       else if (it.productId)
@@ -189,15 +115,12 @@ const GAP_ORDER_SELECT = {
       status: true,
       items: {
         select: {
-          id: true,
           orderItemId: true,
           productId: true,
           qty: true,
           boxes: true,
           unitsPerBox: true,
           pieces: true,
-          updatedAt: true,
-          categoryTaxType: true,
           product: { select: { unitsPerBox: true } },
         },
       },
@@ -244,10 +167,11 @@ export async function readNeverBilledGap(
     }),
     tx.order.findUnique({ where: { id: orderId }, select: GAP_ORDER_SELECT }),
     bookedOutByProduct(tx, orderId),
-    // R-920 MINOR 1: what other live returns already took, line by line (both doors); W-3157 reads the unnamed ones too
+    // R-920 MINOR 1: what other live returns already named on each line (both doors)
     tx.returnItem.findMany({
       where: {
         ...notOwn,
+        sourceOrderItemId: { not: null },
         OR: [
           { return: { orderId, kind: "STANDARD", status: { notIn: DEAD } } },
           { sourceOrderId: orderId, return: { kind: "INLINE", status: { notIn: DEAD } } },
@@ -257,8 +181,7 @@ export async function readNeverBilledGap(
         productId: true,
         qty: true,
         sourceOrderItemId: true,
-        neverBilledQty: true,
-        return: { select: { kind: true, status: true } },
+        return: { select: { kind: true } },
       },
     }),
   ]);
@@ -267,48 +190,6 @@ export async function readNeverBilledGap(
   const creditable = invoices.filter(
     (inv) => !(CREDIT_SOURCE_EXCLUDED as readonly string[]).includes(inv.status),
   );
-  // W-3008: a voided or written-off invoice billed its goods too, unless its line is all billed again: never "never billed".
-  // A void one only beside a live bill of the product: with none, the goods go by what was delivered, as they always did.
-  const live = creditable.flatMap((inv) => (inv.items ?? []) as any[]);
-  const left = new Map<string, number>(((lines as any[]) ?? []).map((l) => [l.id, Number(l.qty)]));
-  for (const it of live) left.set(it.orderItemId, left.get(it.orderItemId)! - Number(it.qty));
-  const open = (it: any, inv: any) =>
-    !(left.get(it.orderItemId)! <= 0) &&
-    (inv.status === "WRITTEN_OFF" || live.some((l) => l.productId === it.productId));
-  const others = invoices.filter((inv) => !creditable.includes(inv));
-  const dead = others.flatMap((inv) => ((inv.items ?? []) as any[]).filter((it) => open(it, inv)));
-  for (const it of dead) {
-    const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
-    if (own && "size" in own) it.unitsPerBox = own.size;
-  }
-  const billedRows = [...live, ...dead];
-  // a taxed row stores its line's own size: master wrote the pack of that day there
-  const resized = live.filter((it) => {
-    const own = packBases.get(basisKeyOf(packBases, it.productId, it.orderItemId));
-    const taxed = it.unitsPerBox === 1 || (it.unitsPerBox != null && it.categoryTaxType != null);
-    return taxed && own != null && "size" in own;
-  });
-  const history = await packHistoryOf(
-    tx,
-    resized.map((it) => it.productId),
-  );
-  // two sizes on one order, the pack gone: master kept them as one line of the pack, so each unit is a whole pack there
-  const foldedPack = (id: string) => {
-    const own = [...packBases].filter(([k]) => k.startsWith(lineBasisKey(id, "")));
-    const sizes = own.map(([, o]) => ("size" in o && o.size) || ("factor" in o && o.factor) || 1);
-    return packGone(packBases, id) && new Set(sizes).size > 1 ? Math.max(...sizes) : null;
-  };
-  const packThen = (it: any) => {
-    const changes = resized.includes(it) ? (history.get(it.productId) ?? []) : [];
-    const last = changes.filter((c) => c.at <= it.updatedAt).pop();
-    return Math.max(it.unitsPerBox ?? 1, last?.to ?? 1, foldedPack(it.productId) ?? 1);
-  };
-  const stored = live.map((it) =>
-    it.unitsPerBox == null && !foldedPack(it.productId)
-      ? null
-      : piecesOfRow({ ...it, unitsPerBox: packThen(it) }),
-  );
-  await billedAtSoldSize(tx, billedRows);
   const gap: NeverBilledGap = {
     lines,
     basis,
@@ -324,15 +205,6 @@ export async function readNeverBilledGap(
     inlinePieces: new Map(),
     gone: noLiveLineProducts((lines as any[]) ?? []),
     priorOnLine: new Map(),
-    clearedLeft: new Map(),
-    earlier: (named as any[]) ?? [],
-    certain: new Set(),
-    billedRows: toBilledRows(creditable.flatMap((inv) => (inv.items ?? []) as any[])),
-    everBilled: invoicedQtyFromInvoices(
-      invoices.map((inv) => ({ items: inv.items, status: "SENT" })),
-      await refundPackBases(tx, order),
-    ).byLine,
-    pastSale: new Map(),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -341,9 +213,7 @@ export async function readNeverBilledGap(
       gap.offLine.set(productId, g.pieces);
       gap.shelfFactor.set(productId, g.factor);
     }
-  for (const { productId: id } of gap.lines)
-    if (id && isCertain(gap, id, invoices, bookedOut.get(id))) gap.certain.add(id);
-  for (const o of gap.earlier) {
+  for (const o of (named as any[]) ?? []) {
     if (!o.sourceOrderItemId) continue;
     const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
     const pieces =
@@ -358,7 +228,7 @@ export async function readNeverBilledGap(
       // a STANDARD split is stored three places in the line's unit: its pieces read back whole (`frozenPiecesOf`)
       const standard = {
         ...row,
-        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? ownSizeOf(gap, row) ?? 1),
+        pieces: frozenPiecesOf(row, gapFactorOf(gap, row.productId) ?? 1),
       };
       gap.others.push(standard);
       gap.standardFrozen.push(standard);
@@ -368,58 +238,8 @@ export async function readNeverBilledGap(
     const pieces = Number(row.neverBilledQty ?? 0);
     recordInlineSplit(gap, row.productId, pieces, row.sourceOrderItemId ?? null);
   }
-  // W-3068: before each line kept its own size, a bill row counted at its stored pack and an emptied pack's goods as singles.
-  // What that let past the sale without a question still comes back, at 0.00.
-  const past = (id: string, n: number) => gap.pastSale.set(id, (gap.pastSale.get(id) ?? 0) + n);
-  live.forEach((it, i) => past(it.productId, (stored[i] ?? piecesOfRow(it)) - piecesOfRow(it)));
-  // with the pack emptied, a dead invoice's goods beside a live one credit nothing, as on master
-  const emptied = (id: string) =>
-    packEmptied(packBases, id) && live.some((it) => it.productId === id);
-  // W-3008: its lines count in their own size, but an invoice row written after the change reads as pieces: what left, less
-  // what came back and what is billed and still to come
-  const cleared = [...bookedOut].filter(([id]) => packCleared(packBases, id));
-  const counts: ReturnedCount[] = [];
-  if (cleared.length) await returnedPiecesByProduct(tx, orderId, packBases, counts);
-  for (const [id, booked] of cleared) {
-    const mine = counts.filter((c) => c.productId === id);
-    if (mine.some((c) => c.pieces == null)) continue;
-    const rows = billedRows
-      .filter((it) => it.productId === id && !(emptied(id) && dead.includes(it)))
-      .map((it) => ({
-        lineId: it.orderItemId,
-        boxes: it.boxes,
-        qty: Number(it.qty),
-        piecesQty: Number(it.qty) * piecesPerQtyOf(it),
-        units: it.boxes == null ? Number(it.qty) : it.boxes + Number(it.pieces ?? 0),
-      }));
-    const billedBack = mine.reduce(
-      (n, c) =>
-        n +
-        billedPiecesReturned(
-          c,
-          rows.filter((r) => !c.lineId || r.lineId === c.lineId),
-        ),
-      0,
-    );
-    const back = mine.reduce((n, c) => n + c.pieces!, 0);
-    const billed = rows.reduce((n, r) => n + Math.max(0, r.piecesQty), 0);
-    const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
-    const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
-    gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
-    // singles beside a line of boxes too
-    if (packGone(packBases, id) && live.some((it) => it.productId === id))
-      past(id, booked - rows.reduce((n, r) => n + r.units, 0));
-  }
   return gap;
 }
-
-/** W-3157: a line sold before its pack changed counts in its own size (not once the pack is gone). */
-function ownSizeOf(gap: Pick<NeverBilledGap, "packBases">, row: any): number | undefined {
-  const own = gap.packBases.get(basisKeyOf(gap.packBases, row.productId, row.sourceOrderItemId));
-  return own && "unknown" in own && !packGone(gap.packBases, row.productId) ? own.size : undefined;
-}
-
-const piecesOfRow = (it: any) => Number(it.qty) * piecesPerQtyOf(it);
 
 /** An INLINE split joins the frozen list in PIECES, as stored (no division), and the pieces tally. */
 function recordInlineSplit(
@@ -446,19 +266,9 @@ export function takeNeverBilledPieces(
   overDeliveryOnly = false,
   // W-2663: leave the pieces a delivery count says were never handed over (ordered minus counted, counted lines only)
   handedOverOnly = false,
-  pastSale = false,
 ): number {
   if (!(pieces > EPS)) return 0;
-  if (pastSale) {
-    const left =
-      (gap.pastSale.get(productId) ?? 0) - (frozenPiecesByProduct(gap).get(productId) ?? 0);
-    const taken = Math.min(pieces, Math.max(0, left));
-    recordInlineSplit(gap, productId, taken, null);
-    return taken;
-  }
-  const cleared = gap.clearedLeft.get(productId);
-  const factorOf = (p: string) => (p === productId && cleared != null ? 1 : gapFactorOf(gap, p));
-  const f = factorOf(productId);
+  const f = gapFactorOf(gap, productId);
   if (f == null) return 0;
   // #4943 R-1357, REG-F8R3: pieces end to end. Every pool input is pieces (`neverBilledPools` with the order's packs), so
   // r3 here is float hygiene on a pieces value, and a boxed product's pieces are whole (floor: never past what the pool
@@ -470,22 +280,28 @@ export function takeNeverBilledPieces(
     gap.others,
     gap.invoiced,
     gap.offLine,
-    factorOf,
+    (p) => gapFactorOf(gap, p),
     gap.priorOnLine,
   );
-  let avail = cleared ?? r3(productPool.get(productId) ?? 0);
+  let avail = r3(productPool.get(productId) ?? 0);
   // W-2146 O1: a non-driver first takes only the units handed over above the ordered qty, from this order alone
   if (overDeliveryOnly)
     avail = Math.min(
       avail,
-      overDeliveryLeft(gap.lines, gap.others, factorOf, gap.basis).get(productId) ?? 0,
+      overDeliveryLeft(gap.lines, gap.others, (p) => gapFactorOf(gap, p), gap.basis).get(
+        productId,
+      ) ?? 0,
     );
-  if (handedOverOnly) avail = r3(avail - neverLeftPieces(gap.lines, gap.basis, productId, f));
+  if (handedOverOnly)
+    for (const li of gap.lines) {
+      const counted = gap.basis.byLineId.get(li.id);
+      if (counted !== undefined && li.productId === productId && isLive(li))
+        avail = r3(avail - Math.max(0, Number(li.qty ?? 0) - counted) * f);
+    }
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
   recordInlineSplit(gap, productId, taken, null);
-  if (cleared != null) gap.clearedLeft.set(productId, r3(cleared - taken));
   return taken;
 }
 
@@ -510,88 +326,18 @@ export function freezeFromGap(
   gap: NeverBilledGap,
   items: readonly FreezeItem[],
   overDeliveryOnly = false,
-  unbilledFirstIds?: ReadonlySet<string>,
 ): Map<string, number> {
   return freezeNeverBilled(
     items,
     gap.lines,
     gap.basis,
-    // a product counted in line units reads an earlier split's stored units, not its pieces
-    gap.others.map((o) =>
-      isSingleUnitUnknown(gap, o.productId) ? { ...o, pieces: undefined } : o,
-    ),
+    gap.others,
     gap.invoiced,
     gap.offLine,
     gap.priorOnLine,
     (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
     overDeliveryOnly,
-    unbilledFirstIds,
   );
-}
-
-/** A truck return has taken nothing until its goods arrived; its split is frozen then. */
-const ARRIVED: string[] = [ReturnStatus.RECEIVED, ReturnStatus.REFUNDED, ReturnStatus.PROCESSED];
-
-/**
- * W-3157: the items of an office truck return that take unbilled pieces first (`unbilledFirst`). Still billed = what the live
- * invoice charged less the billed pieces earlier returns took. Only a product whose count is certain.
- */
-export function unbilledFirstItems(gap: NeverBilledGap, items: readonly FreezeItem[]): Set<string> {
-  const earlier = gap.earlier.filter(
-    (o) => o.return?.kind === "INLINE" || ARRIVED.includes(o.return?.status),
-  );
-  const first = (id: string) => {
-    const f = gapFactorOf(gap, id) ?? 1;
-    const back = items.reduce((n, o) => n + (o.productId === id ? Number(o.qty ?? 0) * f : 0), 0);
-    const taken = earlier.reduce((n, o) => {
-      if (o.productId !== id) return n;
-      const unit = o.return?.kind === "INLINE" ? 1 : f;
-      return n + Number(o.qty ?? 0) * unit - frozenPiecesOf(o, unit);
-    }, 0);
-    return unbilledFirst(back, Math.max(0, (gap.invoiced.chargedByProduct?.get(id) ?? 0) - taken));
-  };
-  return new Set(
-    items.filter((it) => gap.certain.has(it.productId) && first(it.productId)).map((it) => it.id),
-  );
-}
-
-/**
- * W-3157 over W-3008: a line that counts by itself is paid from the product's other lines when it has no live bill, so what
- * no invoice EVER billed on it is frozen here (a bill written off or voided did bill it). Office rows: only past what is still billed.
- */
-export function neverBilledOwnLines(
-  gap: NeverBilledGap,
-  items: FreezeItem[],
-  driver: boolean,
-): Map<string, number> {
-  const out = new Map<string, number>();
-  const sum = (rows: any[], lineId: string) =>
-    rows.reduce((n, r) => n + (r.sourceOrderItemId === lineId ? Number(r.qty ?? 0) : 0), 0);
-  for (const it of items) {
-    const line = gap.lines.find((l) => l.id === it.sourceOrderItemId);
-    if (!line || !isSingleUnitUnknown(gap, it.productId)) continue;
-    // nothing of the product on a live bill: no other line to pay it from, so as before
-    const billed = gap.billedRows.some((r) => r.productId === it.productId && r.piecesQty > 0);
-    if (!billed || gap.invoiced.unattributed.has(it.productId)) continue;
-    const frozen = (rows: any[]) =>
-      rows.reduce(
-        (n, r) => n + (r.sourceOrderItemId === line.id ? Number(r.neverBilledQty ?? 0) : 0),
-        0,
-      );
-    const earlier = gap.earlier.filter((o) => ARRIVED.includes(o.return?.status));
-    const billedLeft =
-      (gap.invoiced.byLine.get(line.id) ?? 0) - sum(earlier, line.id) + frozen(earlier);
-    if (!driver && !unbilledFirst(sum(items, line.id), Math.max(0, billedLeft))) continue;
-    const taken = sum(
-      items.filter((o) => out.has(o.id)).map((o) => ({ ...o, qty: out.get(o.id) })),
-      line.id,
-    );
-    const never =
-      shippedQtyOf(line) - (gap.everBilled.get(line.id) ?? 0) - frozen(gap.others) - taken;
-    const take = r3(Math.min(Number(it.qty), never));
-    if (take > EPS) out.set(it.id, take);
-  }
-  return out;
 }
 
 /**

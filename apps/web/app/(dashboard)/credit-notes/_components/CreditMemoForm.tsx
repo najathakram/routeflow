@@ -5,7 +5,6 @@
 // Pick the customer, then the products, then Save. Products reuses InlineReturnSection on the memo quote route
 // (POST /credit-memos/quote) and saves with POST /credit-memos; "Just an amount" is today's credit note form
 // (CreditAmountPane, POST /credit-notes). No money is worked out here: every figure shown is the server's, formatted.
-import { isNothingBilled, RECORD_NO_CREDIT } from "../../returns/_components/refund-copy";
 import { invoiceLineLabel } from "@/lib/product-display";
 import * as React from "react";
 import { Search, X } from "lucide-react";
@@ -27,7 +26,6 @@ import {
   useCreateCreditMemo,
   useCreditMemoQuote,
   type CreditMemoQuote,
-  unbilledPieces,
 } from "@/lib/api/credit-memos";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
 import { useCustomer, useCustomers } from "@/lib/api/customers";
@@ -36,14 +34,12 @@ import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { fmt } from "@/lib/formatting";
 import {
-  AlreadyCredited,
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
 import { CreditAmountPane } from "./CreditAmountPane";
 import { amountAfterSave, beforeSaveLine, productsAfterSave } from "./memo-auto-apply-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
-import { ownedErrorLine } from "@/lib/read-only-refusal";
 import { invoiceTakesCredit, offersUseOn } from "./memo-invoice-status";
 import { memoPlanGateLine } from "./memo-plan-gate";
 
@@ -272,9 +268,7 @@ export function CreditMemoForm({
   // The price each product was quoted at, before any lower price the clerk typed (only a comparison is made on it).
   React.useEffect(() => {
     for (const c of quote?.chunks ?? []) {
-      // W-3157: a never-billed chunk reads 0.00; it is not the selling price
-      if (c.unitPrice != null && !c.neverBilled)
-        basePrice.current[c.productId] = c.originalPrice ?? c.unitPrice;
+      if (c.unitPrice != null) basePrice.current[c.productId] = c.originalPrice ?? c.unitPrice;
     }
   }, [quote]);
 
@@ -363,8 +357,6 @@ export function CreditMemoForm({
   const headroomWords = headroom
     ? `Only ${fmt(headroom.remaining)} of credit is left on ${headroom.orderBound ? "this sale" : "this line"}.`
     : "";
-  // W-3157: everything typed was never billed: say so before saving (the goods can still be taken back)
-  const unbilled = unbilledPieces(quote?.chunks ?? []);
   const malformed = !!quote && quote.carryingOrderId === undefined;
   const current =
     sec?.quoteStatus === "current" &&
@@ -419,8 +411,7 @@ export function CreditMemoForm({
             returnKey.current = "";
             setRefused(data.productId ? [...(refused ?? []), data.productId] : null);
           }
-          // W-1942b: null = the app-wide handler already toasted a read-only refusal
-          setError(ownedErrorLine(err, () => extractRefusalMessage(asMemoRefusal(err))) ?? "");
+          setError(extractRefusalMessage(asMemoRefusal(err)));
         },
       },
     );
@@ -455,11 +446,7 @@ export function CreditMemoForm({
           Cancel
         </Button>
         <Button disabled={blocked} onClick={give}>
-          {!(current && quote)
-            ? "Give credit"
-            : isNothingBilled(quote)
-              ? RECORD_NO_CREDIT
-              : `Give ${fmt(quote.total)} credit`}
+          {current && quote ? `Give ${fmt(quote.total)} credit` : "Give credit"}
         </Button>
       </>
     ) : undefined;
@@ -536,11 +523,8 @@ export function CreditMemoForm({
               )}
             </>
           ) : (
-            <p>
-              {done.record.creditNoteId ? "Credit memo saved." : "Return saved. No credit memo."}
-            </p>
+            <p>Credit memo saved.</p>
           )}
-          <AlreadyCredited amount={done.record.alreadyCredited} />
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">
             {done.record.creditNoteId && (
@@ -672,7 +656,7 @@ export function CreditMemoForm({
                       >
                         {lineName(il.invoiceItemId, il.invoiceNumber)}
                         {" · "}
-                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Credited before"}
+                        {il.leftToCredit > 0 ? `up to ${il.leftToCredit}` : "Already credited"}
                       </li>
                     ))}
                   </ul>
@@ -760,11 +744,6 @@ export function CreditMemoForm({
                       }}
                     />
                   )}
-                  {unbilled > 0 && (
-                    <p role="status" className="text-sm text-navy">
-                      {`${unbilled === 1 ? "This 1 piece was" : `These ${unbilled} pieces were`} never billed, so there's nothing to credit. To give money anyway, use Just an amount.`}
-                    </p>
-                  )}
                   {eff === "products" &&
                     products.map((l) => (
                       <div key={l.productId} className="space-y-1 text-sm text-navy">
@@ -794,7 +773,7 @@ export function CreditMemoForm({
                         )}
                         {askAgain(l.productId) && (
                           <>
-                            <p className="font-medium">Credited before</p>
+                            <p className="font-medium">Already credited</p>
                             <Input
                               label={`Why credit ${l.productName} again (required)`}
                               value={again[l.productId] ?? ""}

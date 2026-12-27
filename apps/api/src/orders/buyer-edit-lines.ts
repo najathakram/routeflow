@@ -13,7 +13,6 @@ import { assertBuyerLinesWithinCap } from "./buyer-line-cap";
 import { linePackOf } from "./buyer-replace-keep";
 import { carriedLineFor } from "./carry-line-category";
 import { foldTarget, liveTrioFor, type FoldTrio } from "./fold-target";
-import { sortOrderLines } from "./line-position";
 // SA-1118 MUST-1: the pack-or-pieces decision lives in the pure `buyer-denomination` module (shared with the selling-limit mirror).
 export { denominationGate, piecesDenominated } from "./buyer-denomination";
 
@@ -31,8 +30,7 @@ export { denominationGate, piecesDenominated } from "./buyer-denomination";
  *  - no id: a new line stamped live. LEGACY FALLBACK (one dated release, `BUYER_EDIT_IDLESS_FALLBACK`), ONLY
  *    for a client that does not say `namesLines`: an id-less entry with exactly ONE unclaimed line of the
  *    same product and unit is that line; with two or more it is refused 409 ORDER_EDIT_NEEDS_LINE_IDS (a
- *    refresh gives the client the ids), never guessed. A CUSTOMER's two lines that differ ONLY in the size they were
- *    sold in (W-3008) were one line before: they take the entries in the order the page lists them (`soldInOneRow`);
+ *    refresh gives the client the ids), never guessed;
  *  - an id that is not a live line of this order, or belongs to another product: 400, nothing written.
  *
  * Pure: the caller (updateOrderItems' buyer branch) hands it the pre-edit lines and the live trios already
@@ -57,10 +55,6 @@ export interface StoredEditLine extends FoldTrio {
   overrideReason?: string | null;
   unitPrice?: unknown;
   createdAt?: Date | string | null;
-  position?: number | null;
-  unitsPerBox?: unknown;
-  /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
-  ownPack?: number;
 }
 
 export interface BuyerEditEntry {
@@ -94,12 +88,6 @@ export interface ResolveBuyerEditArgs {
   upbByProduct: ReadonlyMap<string, number>;
   allowIdlessFallback?: boolean;
 }
-
-/** W-3008: these lines of one product differ in the size they were sold in and in nothing a fold looks at. */
-const soldInOneRow = (lines: readonly StoredEditLine[]): boolean =>
-  lines.some((l) => l.ownPack != null) &&
-  new Set(lines.map((l) => Number(l.unitsPerBox) || l.ownPack || 0)).size === lines.length &&
-  lines.every((l) => foldTarget(lines[0], l) === "ADD");
 
 const isBoxSplit = (l: { boxes?: unknown; pieces?: unknown }) =>
   l.boxes != null || l.pieces != null;
@@ -141,7 +129,7 @@ function withQty(
 export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntry[] {
   const { items, lineItems, liveTrioByProduct, upbByProduct } = args;
   const allowFallback = args.allowIdlessFallback ?? BUYER_EDIT_IDLESS_FALLBACK;
-  const live = sortOrderLines(lineItems.filter((l) => l.productId && l.status !== "CANCELLED"));
+  const live = lineItems.filter((l) => l.productId && l.status !== "CANCELLED");
   const byId = new Map(live.map((l) => [l.id, l]));
   const claimed = new Set<string>();
   // A pre-paired entry (a fold's `sourceLineId`) keeps its line: nothing else may claim it by the fallback.
@@ -160,7 +148,6 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
     }
     claimed.add(own.id);
   }
-  const named = new Set(claimed);
   const idlessCount = new Map<string, number>();
   for (const it of items) {
     if (it.productId && !it.orderItemId && !it.sourceLineId) {
@@ -183,18 +170,13 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
     const productId = it.productId;
     let own: StoredEditLine | undefined = it.orderItemId ? byId.get(it.orderItemId) : undefined;
     if (!own && allowFallback) {
-      const unnamed = live.filter(
+      const candidates = live.filter(
         (l) =>
           l.productId === productId &&
-          !named.has(l.id) &&
+          !claimed.has(l.id) &&
           (l.unitLabel ?? null) === (it.unitLabel ?? null),
       );
-      const candidates = unnamed.filter((l) => !claimed.has(l.id));
-      const entries = idlessCount.get(productId)!;
-      if (
-        (candidates.length > 1 || (candidates.length === 1 && entries > 1)) &&
-        !(args.role === "BUYER" && entries <= unnamed.length && soldInOneRow(unnamed))
-      ) {
+      if (candidates.length > 1 || (candidates.length === 1 && idlessCount.get(productId)! > 1)) {
         throw new ConflictException({
           code: API_ERROR_CODES.ORDER_EDIT_NEEDS_LINE_IDS,
           message: "This order has more than one line for the same product. Refresh and try again.",
@@ -314,7 +296,6 @@ export function preflightBuyerEditLines(
     liveTrioByProduct: new Map(),
     upbByProduct: new Map(),
     allowIdlessFallback: !namesLines,
-    role: "BUYER",
   });
 }
 
