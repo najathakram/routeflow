@@ -15,17 +15,18 @@ const pieces = (n: number) => `${count(n)} ${n === 1 ? "piece" : "pieces"}`;
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
-export type PackHeld = { stock: number; cost: number | null };
+export type PackHeld = { stock: number; cost: number | null; name?: string };
 
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
 export const packHeld = (p: {
+  name?: string;
   currentStock?: unknown;
   averageCost?: unknown;
   standardCost?: unknown;
   costingMethod?: string | null;
 }): PackHeld => {
   const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
+  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, name: p.name };
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
@@ -169,6 +170,7 @@ function PackReadingQuestion({
         </>
       }
     >
+      {asked.name && <p className="mb-2 text-sm font-medium text-navy">{asked.name}</p>}
       <dl className="space-y-2 text-sm text-navy/70">
         <div>
           <dt className="font-medium text-navy">{copy.box.label}</dt>
@@ -179,6 +181,12 @@ function PackReadingQuestion({
           <dd className="tabular-nums">{copy.piece.preview}</dd>
         </div>
       </dl>
+      {asked.stock !== 0 && step === 1 && (
+        <p className="mt-3 text-sm text-navy/70">
+          Bought in pieces and sold in boxes, or the other way round? Then neither number is right.
+          Choose Pieces, then set the count with Count / Adjust on the product&apos;s page.
+        </p>
+      )}
     </Modal>
   );
 }

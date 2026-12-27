@@ -4,7 +4,7 @@ import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/re
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
-import { packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
+import { packHeld, packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
 
 /** SA-961 R1: the save goes first; the server's 409 opens the question, and the answer re-sends the same save. */
 const required = {
@@ -22,7 +22,7 @@ function Harness({
   onResult?: (r: unknown) => void;
   options?: Record<string, unknown>;
   useAsync?: boolean;
-  held?: { stock: number; cost: number | null };
+  held?: { stock: number; cost: number | null; name?: string };
 }) {
   const save = usePackReadingSave(mutation as any);
   const vars = { id: "p1", name: "Acme", unitsPerBox: 24 };
@@ -76,7 +76,7 @@ describe("packReadingCopy", () => {
 describe("W-2159: stock and cost both held", () => {
   const held = { stock: 40, cost: 37.5 };
   const harnessVars = { id: "p1", name: "Acme", unitsPerBox: 24 };
-  const open = async (h: { stock: number; cost: number | null }) => {
+  const open = async (h: { stock: number; cost: number | null; name?: string }) => {
     const user = userEvent.setup();
     const mutation = {
       mutate: jest.fn((_vars, opts) => opts.onError(required)),
@@ -95,6 +95,38 @@ describe("W-2159: stock and cost both held", () => {
     );
     expect(copy.cost.box.preview).toBe("Cost becomes $7.50 a piece, $37.50 a box.");
     expect(copy.cost.piece.preview).toBe("Cost stays $37.50 a piece, $187.50 a box.");
+  });
+
+  it("PI-W27: names the product, on both steps", async () => {
+    const product = { name: "Acme Cola", currentStock: "40.000", averageCost: "37.5000" };
+    const { user } = await open(packHeld(product));
+    expect(await screen.findByText("Acme Cola")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Pieces" }));
+    await screen.findByText(/2 of 2/);
+    expect(screen.getByText("Acme Cola")).toBeInTheDocument();
+  });
+
+  const neither =
+    "Bought in pieces and sold in boxes, or the other way round? Then neither number is right. Choose Pieces, then set the count with Count / Adjust on the product's page.";
+  it("PI-W28: says when neither number is right, under both results, and not on the cost step", async () => {
+    const { user } = await open(held);
+    const after = await screen.findByText("Stock will be 960 pieces (40 × 24).");
+    const note = screen.getByText(neither);
+    expect(after.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await user.click(screen.getByRole("button", { name: "Pieces" }));
+    await screen.findByText(/2 of 2/);
+    expect(screen.queryByText(neither)).not.toBeInTheDocument();
+  });
+
+  it("PI-W28: also when only the stock is asked", async () => {
+    await open({ stock: 40, cost: null });
+    expect(await screen.findByText(neither)).toBeInTheDocument();
+  });
+
+  it("PI-W28: nothing about the count when the stock is 0", async () => {
+    await open({ stock: 0, cost: 37.5 });
+    await screen.findByText(/Your cost is \$37.50/);
+    expect(screen.queryByText(neither)).not.toBeInTheDocument();
   });
 
   it("both answers go in one re-send", async () => {
