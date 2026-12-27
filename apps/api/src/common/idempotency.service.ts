@@ -105,16 +105,16 @@ export class IdempotencyService {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${IdempotencyService.LOCK_NAMESPACE}), hashtext(${hash}))`;
   }
 
-  /** The stored response for this key, scoped to tenant+scopeSuffix, inside the 24h window,
+  /** The stored response for this key, scoped to tenant+scopeSuffix, inside the 24h window (or since `cutoff`),
    *  else null. Runs on `tx`'s connection, inside its own SAVEPOINT (see class docstring). */
   async check<T = unknown>(
     key: string,
     tenantId: string | null,
     scopeSuffix: string,
     tx: any,
+    cutoff: Date = new Date(Date.now() - 24 * 60 * 60 * 1000),
   ): Promise<T | null> {
     const hash = this.keyHash(key, this.scopeFor(tenantId, scopeSuffix));
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
     try {
       await tx.$executeRaw`SAVEPOINT idempotency_check`;
       const rows = await tx.$queryRaw<{ response: string }[]>`

@@ -16,6 +16,7 @@ window.HTMLElement.prototype.scrollIntoView = jest.fn();
 const UNCONFIRMED =
   "We couldn't confirm that your invoice was saved. Press Save again. It won't be made twice.";
 const REPLAYED = "Your earlier invoice had already been saved. No second invoice was made.";
+const REPLACED = "Your earlier invoice was voided or deleted, so this is a new one.";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/auth-context", () => ({
@@ -288,6 +289,8 @@ describe("W-2762: the create key survives a lost answer", () => {
       expect(keyOf(1)).toBe(keyOf(0));
       expect(keyOf(2)).not.toBe(keyOf(0));
       expect(JSON.stringify(toasts())).not.toContain(INVOICE_REPLAY_TARGET_REMOVED_COPY);
+      await waitFor(() => expect(said(REPLACED)).toHaveLength(1));
+      if (button === SAVE) await waitFor(() => expect(said("Draft saved")).toHaveLength(1));
     },
   );
 

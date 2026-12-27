@@ -4,7 +4,7 @@ import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-req
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { savedWithoutInvoice } from "@routeflow/types";
 import { keptDraftInvoiceId, keptOrderId } from "../kept-draft-invoice";
-import { isDefinitiveSaleRefusal } from "@routeflow/types/sale-attempt";
+import { isDefinitiveSaleRefusal, isSaleVoided } from "@routeflow/types/sale-attempt";
 import type {
   ActiveOrderSummary,
   BatchShipRequest,
@@ -463,8 +463,11 @@ export function useCreateSale() {
     CreateSaleDto & { idempotencyKey?: string }
   >({
     // Row 485: an UNKNOWN outcome (a 5xx, a dropped connection, a body naming a committed sale) is rendered by the
-    // page's lock panel alone; the global toast would contradict it. A definitive refusal still reaches the toast.
-    meta: { localErrorToast: (err: unknown) => !isDefinitiveSaleRefusal(err) },
+    // page's lock panel alone; the global toast would contradict it. A definitive refusal still reaches the toast,
+    // except a voided sale, which the page says in its own words (W-3296).
+    meta: {
+      localErrorToast: (err: unknown) => !isDefinitiveSaleRefusal(err) || isSaleVoided(err),
+    },
     mutationFn: async ({ idempotencyKey, ...dto }) => {
       // W-1870 V2: while this sale is in flight its own "New order placed" echo waits for the reply (it names the order).
       const sale = beginSaleInFlight();
