@@ -84,6 +84,8 @@ export interface OverpayJudgeScope {
    * this transaction: the restatement bails after commit otherwise, with stock already moved.
    */
   requireFullProjection?: boolean;
+  /** W-2667: may drafts split by hand stay as they are (`handSplitDrafts`)? Read beside `requireFullProjection`. */
+  handSplit?: boolean;
   /** SA-1506 PR-1a: the words of the overpay refusal when an admin correction is the edit (SA-C change 3). */
   overpayMessage?: string;
   /** W-1900: a staff correction or sale edit that restates in its own tx may move an excess to customer credit instead of refusing. */
@@ -210,7 +212,7 @@ async function assertOrderTotalCoversUnprojected(
   orderId: string,
   projected: ReadonlyArray<{ invoiceId: string }>,
   priorOrderTotal: number | undefined,
-  scope: Pick<OverpayJudgeScope, "requireFullProjection" | "overpayMessage"> = {},
+  scope: Pick<OverpayJudgeScope, "requireFullProjection" | "handSplit" | "overpayMessage"> = {},
 ): Promise<void> {
   const live: Array<{ id: string; invoiceNumber?: string }> = await tx.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
@@ -220,7 +222,7 @@ async function assertOrderTotalCoversUnprojected(
   const covered = new Set(projected.map((p) => p.invoiceId));
   if (live.every((i) => covered.has(i.id))) return;
   // W-2667: hand-split drafts that can't be projected stay as they are, with the notice
-  if (scope.requireFullProjection && !(await handSplitDrafts(tx, orderId))) {
+  if (scope.requireFullProjection && !(await handSplitDrafts(tx, orderId, scope.handSplit))) {
     // SA-1415 table: the sentence follows the direction of the edit (adding vs cutting what is billed).
     const now = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
     const adding =
@@ -547,7 +549,10 @@ async function judgeTail(
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.
     ...(edit.routedByHeldLines === true || edit.hasCorrectEntry === true
-      ? { requireFullProjection: true }
+      ? {
+          requireFullProjection: true,
+          handSplit: edit.invoiceLed || !shouldSkipInPlaceResync(floor.held),
+        }
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
@@ -583,7 +588,8 @@ async function relinkFullList(
   floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
 ) {
   const { held } = floor;
-  if (!(await handSplitDrafts(tx, orderId))) return held;
+  const may = floor.restates || !shouldSkipInPlaceResync(held);
+  if (!(await handSplitDrafts(tx, orderId, may))) return held;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
   if (left === held.length) return held; // nothing replaced
   await withOrderBillingLock(tx, deps.tenantId, orderId);

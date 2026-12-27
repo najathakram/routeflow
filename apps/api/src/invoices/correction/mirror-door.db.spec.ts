@@ -1757,27 +1757,32 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ),
     );
 
-  it("W-2667 partly billed stays partly billed after a full-list save", async () => {
-    const s = await seed({ partials: true });
-    const prisma: any = h.prisma;
-    const { id, createdAt, updatedAt, ...held } = s.items[1];
-    await prisma.orderItem.create({
-      data: { ...held, productId: s.pC.id, qty: 3, unitPrice: 10, subtotal: 30, invoicedQty: 0 },
-    });
-    const kept = [
-      { productId: s.pA.id, qty: 10, unitPrice: 5 },
-      { productId: s.pB.id, qty: 5, unitPrice: 4 },
-    ];
-    await fullList(s, [...kept, { productId: s.pC.id, qty: 3, unitPrice: 10 }]);
-    expect(await totals(s)).toEqual([50, 20]);
-    const c = await prisma.orderItem.findFirstOrThrow({
-      where: { orderId: s.order.id, productId: s.pC.id, status: { not: "CANCELLED" } },
-    });
-    const saved: any = await itemsBy(s, [{ id: c.id, qty: 2 }]);
-    expect(await totals(s)).toEqual([50, 20]);
-    expect(saved.invoiceOutOfStep).toBeUndefined(); // the list links A and B again; C stays to bill
-    expect(await flagged(s)).toBe(false);
-  }, 90_000);
+  it.each([false, true])(
+    "W-2667 a full list beside an unbilled C, switch %s (false: the links go, as on master)",
+    async (led) => {
+      const s = await seed({ partials: true, led });
+      const prisma: any = h.prisma;
+      const { id, createdAt, updatedAt, ...held } = s.items[1];
+      await prisma.orderItem.create({
+        data: { ...held, productId: s.pC.id, qty: 3, unitPrice: 10, subtotal: 30, invoicedQty: 0 },
+      });
+      const kept = [
+        { productId: s.pA.id, qty: 10, unitPrice: 5 },
+        { productId: s.pB.id, qty: 5, unitPrice: 4 },
+      ];
+      await fullList(s, [...kept, { productId: s.pC.id, qty: 3, unitPrice: 10 }]);
+      expect(await totals(s)).toEqual([50, 20]);
+      const c = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: s.order.id, productId: s.pC.id, status: { not: "CANCELLED" } },
+      });
+      const saved: any = await itemsBy(s, [{ id: c.id, qty: 2 }]);
+      expect(await totals(s)).toEqual([50, 20]);
+      // switch on, the list links A and B again and C stays to bill; off, their links go, as on master, and the save says so
+      expect(saved.invoiceOutOfStep?.reason).toBe(led ? undefined : "RESYNC_BAILED");
+      expect(await flagged(s)).toBe(!led);
+    },
+    90_000,
+  );
 
   it("W-2667 custom rows replaced by a product in a full list: the first draft bills it, the other stays at 0.00", async () => {
     const s = await seed({ partials: true });
@@ -2730,7 +2735,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ),
     ),
   )(
-    "W-2667 r13 pickup table: %s (A %s), %s, switch %s, by %s: asked = billed = recorded",
+    "W-2667 r13 pickup table: %s (A %s), %s, switch %s, by %s: asked = billed = recorded (a list, B partly billed, switch false: refused, as on master)",
     async (way, qty, credit, led, by) => {
       const s = await seed({ ...PARTS, led });
       if (by === "CHECK") await taxed(s);
@@ -2759,6 +2764,11 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           return expect(done).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" });
         expect(done).toBe("saved");
         expect(await owed(s)).toEqual({ customer: goods, order: goods });
+      } else if (partly && !led && !below && way.includes("list")) {
+        // switch off, the list took the drafts' links: the pickup sends the office to the invoice, as on master
+        return expect(await outcome(handOver(s, by))).toMatchObject({
+          code: "ORDER_INVOICES_NEED_REVIEW",
+        });
       } else expect(await handOver(s, by)).toBe(cents(goods * (by === "CHECK" ? 1.0825 : 1)));
       // nothing was cut and B is on two invoices now: beside a credit a later note is refused, as on master
       if (partly && below) expect(await anyNote(s)).toMatchObject({ reason: "SHARED_LINE" });
@@ -3290,7 +3300,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ["F", role, false],
     ]),
   )(
-    "W-2667 r16: %s typed on a draft a credit holds, a list by %s with every product (switch %s): saved, it stays",
+    "W-2667 r16: %s typed on a draft a credit holds, a list by %s with every product (switch %s): saved, it stays (false: no row is linked again, as on master)",
     async (what, role, led) => {
       const s = await seed({ ...PARTS, led });
       const F = { productId: await productF(s), description: "F" };
@@ -3305,7 +3315,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       const own = led && what === "E" && (await h.prisma.orderItem.findFirstOrThrow({ where })).id;
       expect(await rowNow(id)).toEqual([1, 7, own || null]);
       const loose = { invoice: { orderId: s.order.id }, orderItemId: null };
-      expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(own ? 0 : 1);
+      expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(led ? 0 : 5); // off: no row is linked again, as on master
     },
     90_000,
   );

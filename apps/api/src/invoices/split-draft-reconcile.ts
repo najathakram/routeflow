@@ -184,8 +184,10 @@ async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
 /**
  * W-2667: open drafts split by hand: no line or product on two of them (that is part billing), and no category split
  * (its own rule). No save and no delivery is refused over them.
+ * `may`: false with the switch off and something billed short before the save: then every save answers as before W-2667.
  */
-export async function handSplitDrafts(db: any, orderId: string) {
+export async function handSplitDrafts(db: any, orderId: string, may = true) {
+  if (!may) return false;
   const invoices = await openDrafts(db, orderId);
   if (!invoices) return false;
   const holder = new Map<string, string>();

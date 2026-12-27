@@ -587,6 +587,93 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     });
   });
 
+  // W-2667, amended twice 2026-12-27: with something billed short and the switch off, every save answers as on master
+  describe("two drafts made by hand, B billed 3 of 5, the order changed", () => {
+    const EMPTIES = "409 ORDER_EDIT_EMPTIES_ONE_INVOICE";
+    const off = async (s: Sold, place = 0, action = "CANCEL") => {
+      const { productId } = s.rows[place];
+      const line = await h.prisma.orderItem.findFirstOrThrow({
+        where: { orderId: s.orderId, productId, status: { not: "CANCELLED" } },
+      });
+      return save(s, { items: [{ id: line.id, action, deliveredTo: 0 }] });
+    };
+    /** The whole list, as staff send it from the list editor: the order lines are made anew. */
+    const list = (s: Sold, ...places: number[]) =>
+      save(s, {
+        replaceAll: true,
+        items: places.map((i) => {
+          const { productId, qty, unitPrice } = s.rows[i];
+          return { productId, qty: Number(qty), unitPrice: Number(unitPrice) };
+        }),
+      });
+    const everyRow = async ({ orderId }: Sold) => ({
+      order: await h.prisma.order.findUnique({
+        where: { id: orderId },
+        include: { lineItems: { orderBy: { id: "asc" } } },
+      }),
+      invoices: await h.prisma.invoice.findMany({
+        where: { orderId },
+        orderBy: { id: "asc" },
+        include: { items: { orderBy: { id: "asc" } } },
+      }),
+    });
+    const drafts = async (s: Sold) =>
+      (await state(s)).invoices.map((i: string) => Number(i.split(":")[0]));
+    const pending: Sale = { split: TWO, pending: true, on: false };
+
+    it.each<[string, Sale, string]>([
+      ["delivered, nothing recorded", { split: TWO, by: "nobody", on: false }, "CANCEL"],
+      ["not delivered", pending, "CANCEL"],
+      ["not delivered, deleted", pending, "DELETE"],
+    ])(
+      "switch off, %s: A off is refused, and the goods leave stock once",
+      async (_n, sale, how) => {
+        const s = await sell(sale);
+        expect(await off(s, 0, how)).toBe(EMPTIES);
+        expect(await note(s)).toBe("saved");
+        expect(await updateFromOrder(s)).toBe("saved");
+        expect(await drafts(s)).toEqual([58, 18]);
+        expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-10, -5, -2] });
+      },
+      90_000,
+    );
+
+    it("switch off, the same list sent again, then A off: saved, the drafts stay", async () => {
+      const s = await sell(pending);
+      expect(await list(s, 0, 1, 2)).toBe("saved");
+      expect(await off(s)).toBe("saved");
+      expect(await drafts(s)).toEqual([50, 18]);
+      expect(await figures(s)).toEqual({ billed: 68, order: 26, stock: [0, -5, -2] });
+    }, 90_000);
+
+    it("switch off, a list without A: refused, and not one row changes", async () => {
+      const s = await sell(pending);
+      const before = await everyRow(s);
+      expect(await list(s, 1, 2)).toBe(EMPTIES);
+      expect(await everyRow(s)).toEqual(before);
+    }, 90_000);
+
+    it("switch off, all billed: a line taken off isn't short, so A off after C off saves", async () => {
+      const s = await sell({ lines: WHOLE, split: SPLIT, pending: true, on: false });
+      expect([await off(s, 2), await off(s)]).toEqual(["saved", "saved"]);
+      expect(await drafts(s)).toEqual([0, 20]);
+      expect(await figures(s)).toEqual({ billed: 20, order: 20, stock: [0, -5, 0] });
+    }, 90_000);
+
+    it("switch off, B off leaves nothing billed short: the next save brings its draft in step", async () => {
+      const s = await sell(pending);
+      expect([await off(s, 1), await note(s)]).toEqual(["saved", "saved"]);
+      expect(await drafts(s)).toEqual([50, 6]);
+      expect(await figures(s)).toEqual({ billed: 56, order: 56, stock: [-10, 0, -2] });
+    }, 90_000);
+
+    it("switch on, A off saves and its draft follows", async () => {
+      const s = await sell({ split: TWO, pending: true });
+      expect(await off(s)).toBe("saved");
+      expect(await drafts(s)).toEqual([0, 18]);
+    }, 90_000);
+  });
+
   /** What the invoices bill in all, the order's total, and the lines of A. */
   const figures = async (s: Sold) => {
     const now = await state(s);

@@ -91,6 +91,24 @@ describe("assertPartKeepsALine (W-2646)", () => {
     ).resolves.toBeUndefined();
   });
 
+  it.each([
+    ["switch off, a line billed short: refused, as on master", 1, false, false],
+    ["switch on, a line billed short", 1, true, true],
+    ["switch off, nothing billed short", 2, false, true],
+  ])("W-2667: drafts split by hand, %s", async (_n, invoicedQty, led, saved) => {
+    jest
+      .mocked(handSplitDrafts)
+      .mockImplementationOnce(async (_db: any, _id: string, may = true) => may);
+    const lines = [line("a", { qty: 2, invoicedQty }), line("b", { qty: 2, invoicedQty: 2 })];
+    const held = await readPartLines(tx(two, lines), "o");
+    const edit = assertPartKeepsALine(tx(two, [lines[0], struck]), "o", held, "OPERATOR", led);
+    if (saved) await expect(edit).resolves.toBeUndefined();
+    else
+      await expect(edit).rejects.toMatchObject({
+        response: { code: "ORDER_EDIT_EMPTIES_ONE_INVOICE" },
+      });
+  });
+
   it("never refuses a draft that was already empty before the edit", async () => {
     const held = await readPartLines(tx(two, [line("a"), struck]), "o");
     await expect(
