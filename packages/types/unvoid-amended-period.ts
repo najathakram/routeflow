@@ -41,6 +41,21 @@ export function unvoidAmendedPeriodNote(
   return `Restored. The void was in ${voidMonth}, which is already filed. This sale is booked in ${bookedMonth}; an amended return for ${voidMonth} may be needed.`;
 }
 
+/** The unvoid toast's text: the drafts that gave the goods back (W-2938), then the filed-month line. "" when neither. */
+export const unvoidedNote = (
+  res: UnvoidInvoiceResult | undefined,
+  money: (amount: number) => string,
+): string =>
+  [
+    ...(res?.invoicesRestated ?? []).map(
+      (r) =>
+        `${r.invoiceNumber ?? "A draft invoice"} changed from ${money(r.totalBefore)} to ${money(r.totalAfter)}.`,
+    ),
+    unvoidAmendedPeriodNote(res?.amendedPeriod),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
 /**
  * SA-839 §3, the undo twin: a cancelled return or a voided credit note whose regulated reversal sat in
  * a FILED month. The correction books in the current month; the response carries `amendedPeriod`.
