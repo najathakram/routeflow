@@ -9,6 +9,7 @@ import {
   readOnlySplitDeps,
   splitDraftPairs,
   type SplitReconcileDeps,
+  type DraftReconcileOpts,
 } from "./split-draft-reconcile";
 
 /**
@@ -60,11 +61,16 @@ export async function finishedCounts(
   db: any,
   order: any,
   items: ReadonlyArray<{ orderItemId?: string | null }>,
-  handOver: boolean,
+  finish: DraftReconcileOpts["finish"],
 ): Promise<HeldCounts | undefined> {
-  if (await invoicesNeedReview(db, order.id)) return undefined;
+  if (!finish || (await invoicesNeedReview(db, order.id))) return undefined;
   const lines: any[] = order.lineItems;
-  const { basis, routeLines } = await readRouteHeldBasis(db, order.id, order.tenantId, handOver);
+  const { basis, routeLines } = await readRouteHeldBasis(
+    db,
+    order.id,
+    order.tenantId,
+    finish.handOver,
+  );
   const left = (li: any) => Math.max(0, remainingToBill(li, basis, "routeHeld", routeLines));
   const rest = lines.filter((li) => left(li) > 0.001);
   const elsewhere = rest.some((li) => !items.some((it) => it.orderItemId === li.id));

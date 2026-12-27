@@ -216,10 +216,15 @@ const VOIDED = "VoidedInvoice";
  */
 export async function giveBackTaken(
   tx: OwedTx,
-  { id: invoiceId, orderId }: { id: string; orderId?: string | null },
+  {
+    id: invoiceId,
+    orderId,
+    tenantId,
+  }: { id: string; orderId?: string | null; tenantId?: string | null },
   invoices: { reconcileOrderDraftInvoice(orderId: string, opts: object): Promise<unknown> },
+  featureConfig: InvoiceLedConfig,
 ): Promise<InvoiceRestated[]> {
-  if (!orderId) return [];
+  if (!orderId || !(await isInvoiceLed(featureConfig, tenantId ?? null))) return []; // switch off: as before W-2938
   const rows = await tx.auditLog.findMany({
     where: { entityType: VOIDED, entityId: invoiceId, action: AUDIT_ACTIONS.ORDER_INVOICE_OWED },
     select: { meta: true },
@@ -324,19 +329,20 @@ export async function rebuildOwed<R>(
   orderId: string,
   opts: { owed?: true; held?: HeldCounts; actor?: string | null },
   featureConfig: InvoiceLedConfig,
-  rebuild: (held: HeldCounts | undefined) => Promise<R>,
+  rebuild: (o: { held?: HeldCounts; finish?: false }) => Promise<R>,
 ): Promise<R | typeof RECONCILE_KEPT> {
   const { held } = opts;
-  if (!opts.owed) return rebuild(held);
-  // switch off: the draft bills the whole order, as before W-2846
-  if (!(await isInvoiceLed(featureConfig, tenantId))) return rebuild(undefined);
+  if (!opts.owed) return rebuild({ held });
+  // switch off: the draft bills the whole order, and a finished order's rest gets its own invoice, as before W-2846
+  if (!(await isInvoiceLed(featureConfig, tenantId)))
+    return rebuild({ held: undefined, finish: false });
   const by = { orderId, tenantId, userId: opts.actor };
   const live = await liveInvoices(tx, by.orderId);
   const owed = standing(await newestOwed(tx, by.orderId), live);
   if (owed?.kept) return RECONCILE_KEPT;
   const now = await countStanding(tx, by.orderId, asked(await linesNow(tx, by.orderId), owed));
   const billsNow = now.some((l) => Number(l.qty) > 0 && Number(l.invoicedQty) > QTY_EPSILON);
-  const out = await rebuild(billsNow ? heldShortCounts(now) : held);
+  const out = await rebuild({ held: billsNow ? heldShortCounts(now) : held });
   if (out && (out as unknown) !== RECONCILE_PARTIALS)
     await write(tx, by, { kept: false, invoices: live, lines: [] });
   return out;

@@ -9,7 +9,10 @@ jest.mock("../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import { roundMoney } from "@routeflow/pricing";
 import { describeDb } from "../common/testing/db-spec";
-import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "./correction/testing/invoice-led-db-harness";
 import { UpdateFromOrderService } from "./update-from-order";
 import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -45,6 +48,7 @@ interface Opt {
 describeDb("W-3086: an order's discount is shared over its invoices", () => {
   let h: any;
   let seq = 0;
+  const created: string[] = [];
   beforeAll(async () => {
     h = await buildInvoiceLedHarness();
     const config = {
@@ -57,14 +61,16 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     h.orders.fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
   }, 120_000);
   afterAll(async () => {
+    if (h) await deleteTestTenants(h.prisma, created);
     await h?.prisma?.$disconnect();
-  });
+  }, 600_000);
 
   async function world(o: Opt = {}) {
     seq += 1;
     const p = h.prisma;
     const slug = assertTestTenant(`qa-w3086-${RUN}-${seq}`, "order-discount-share.db.spec.ts");
     const tenantId = (await p.tenant.create({ data: { slug, name: slug } })).id;
+    created.push(tenantId);
     if (o.led) h.switchOn.add(tenantId);
     await p.systemConfig.create({ data: { tenantId, key: "settings.taxRate", value: "8.25" } });
     const userOf = async (role: string) => {

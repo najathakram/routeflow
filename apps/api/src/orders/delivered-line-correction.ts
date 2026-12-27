@@ -379,7 +379,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       heldCounts,
       keptInvoiceId,
       linesBefore: i.order.lineItems,
-      owedInvoiceId,
+      owedInvoiceId: rebuilds ? owedInvoiceId : undefined, // switch off: as silent as before W-2846
       unbilled,
       behind,
     }),
@@ -504,7 +504,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (rebuilt === null && !(await handSplitDrafts(tx, i.order.id))) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         // W-2938: split after an edit that kept a count: saved, the invoices stay as they are and the answer says so
-        const second = !i.sale && !i.correction && (await splitAfterEdit(tx, i.order.id));
+        const second = led && !i.sale && !i.correction && (await splitAfterEdit(tx, i.order.id));
         if (!second) throw needReview("the invoices cannot be restated"); // an unclean partition
         kept = true;
         restatedByEdit = second;
@@ -531,7 +531,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         items: { none: {} },
       };
       if (editReplacesLines(i.dto, i.user?.role) && (await tx.invoice.count({ where: emptied })))
-        await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
+        await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role, led);
       restated = true;
       restatedRows = rebuilt ?? [];
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
@@ -638,7 +638,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);
           keptInvoiceId = leftId ?? (await invoiceLeftBehind(tx, i.order.id, asked));
         },
-        checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role),
+        checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role, ledOn),
       };
     },
     async applyCorrections(tx, modes, held, lineIdentity) {

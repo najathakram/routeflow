@@ -64,6 +64,7 @@ export async function assertPartKeepsALine(
   orderId: string,
   before: PartLines | null | undefined,
   role: string | undefined,
+  invoiceLed = false,
 ): Promise<void> {
   if (!before?.parts.length) return;
   const now = await linesOf(tx, orderId);
@@ -93,7 +94,7 @@ export async function assertPartKeepsALine(
   // W-2667: split by hand, the emptied draft follows to 0.00
   if (await handSplitDrafts(tx, orderId)) return;
   // W-2938: split after an edit that kept a count: saved, the invoices stay as they are
-  if (await splitAfterEdit(tx, orderId)) return;
+  if (invoiceLed && (await splitAfterEdit(tx, orderId))) return;
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;
   const products = emptied.billed.length;

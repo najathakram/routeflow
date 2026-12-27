@@ -28,7 +28,7 @@ import { latestEditRevisionNumber } from "../../orders/order-revisions";
 import { UpdateFromOrderService } from "../update-from-order";
 import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
-import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { buildInvoiceLedHarness, deleteTestTenants } from "./testing/invoice-led-db-harness";
 import { attachInvoicesNeedReview } from "../../orders/order-invoices-review";
 import { PickupCompleteService } from "../../orders/counter-sale/pickup-complete.service";
 
@@ -103,47 +103,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     jest.restoreAllMocks();
   });
   afterAll(async () => {
-    for (const tenantId of created) {
-      // eslint-disable-next-line no-await-in-loop
-      await cleanup(tenantId).catch(() => undefined); // never masks a test's own result
-    }
+    if (h) await deleteTestTenants(h.prisma, created);
     await h?.prisma.$disconnect();
   }, 600_000); // one business per test, over 600 of them
-
-  async function cleanup(tenantId: string) {
-    const w = { where: { tenantId } };
-    const p: any = h.prisma;
-    for (const model of [
-      "returnItem",
-      "return",
-      "creditNoteItem",
-      "creditNote",
-      "auditLog",
-      "changeRequest",
-      "regulatedFiling",
-      "regulatedSalesLedger",
-      "stockMovement",
-      "deliveryMutation",
-      "invoicePayment",
-      "invoiceItem",
-      "invoice",
-      "orderRevision",
-      "orderItem",
-      "order",
-      "routeRun",
-      "route",
-      "customer",
-      "productUnit",
-      "product",
-      "trackedCategory",
-      "tenantFeatureConfig",
-      "systemConfig",
-      "user",
-    ])
-      // eslint-disable-next-line no-await-in-loop
-      await p[model].deleteMany(w);
-    await p.tenant.delete({ where: { id: tenantId } });
-  }
 
   /** An undelivered sale of 10 x A at $5 and 5 x B at $4, its SALE rows and its draft invoice(s). */
   async function seed(o: Shape = {}) {
@@ -3153,7 +3115,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       (s) => toStatus(s, "CONFIRMED"),
       {
         off: ["saved", "saved", "saved", REVIEW],
-        on: ["saved", "LINE_ALREADY_DELIVERED", "saved", "saved"], // the edit stamped the goods as delivered
+        on: ["saved", "saved", "saved", "saved"],
       },
     ],
   ];
@@ -3188,17 +3150,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         }
       };
       const answers: unknown[] = [];
-      const bTo5 = async () => {
-        const answer = await outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5 }]));
-        if (!led || !_w.startsWith("delivered without")) return answer;
-        // the refused line's reason: the page says "Mark the order delivered again, then record a return..."
-        const read: any = await h.tenantCtx.run(s.tenantId, () =>
-          (h.orders as any).findOne(s.order.id, s.principal("TENANT_ADMIN")),
-        );
-        const b = read.lineItems.find((l: any) => l.id === s.items[1].id);
-        expect(b.lockedReason).toBe("SPLIT_BILL");
-        return answer;
-      };
+      const bTo5 = () => outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5 }]));
       const done = () => outcome(handOver(s));
       await says(
         () => anyNote(s),

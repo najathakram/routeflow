@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 import type { TxOrClient } from "../prisma/prisma.service";
 import {
   basisFromRows,
@@ -44,20 +45,31 @@ export function remainingToBill(
   return billable - Number(li.invoicedQty ?? 0);
 }
 
-/** W-2938: nothing left on any line because of what was delivered: one plain sentence, not a per-line one. */
-export function assertDeliveryLeft(lines: any[], basis: DeliveredBasis): void {
+/** W-2938, switch on: nothing left on any line because of what was delivered: one plain sentence, not a per-line one. */
+export async function assertDeliveryLeft(
+  { lineItems: lines, tenantId }: { lineItems: any[]; tenantId: string | null },
+  basis: DeliveredBasis,
+  featureConfig: InvoiceLedConfig,
+): Promise<void> {
   if (lines.some((li) => remainingToBill(li, basis, "evidence") > 0.001)) return;
-  if (lines.some((li) => billableQtyFromBasis(li, basis) < Number(li.qty)))
+  const short = lines.some((li) => billableQtyFromBasis(li, basis) < Number(li.qty));
+  if (short && (await isInvoiceLed(featureConfig, tenantId)))
     throw new BadRequestException({
       code: API_ERROR_CODES.ORDER_DELIVERED_ALL_INVOICED,
       message: "Everything delivered on this order is already invoiced.",
     });
 }
 
-/** W-2938: each billed line's delivered-capped remaining, so the order page offers Split only when it would work. */
-export async function attachToBill(db: TxOrClient, order: any, role: string): Promise<void> {
+/** W-2938, switch on: each billed line's delivered-capped remaining, so the order page offers Split only when it would work. */
+export async function attachToBill(
+  db: TxOrClient,
+  order: any,
+  role: string,
+  featureConfig: InvoiceLedConfig,
+): Promise<void> {
   if (role === "CUSTOMER" || !order.lineItems?.some((li: any) => Number(li.invoicedQty) > 0))
     return;
+  if (!(await isInvoiceLed(featureConfig, order.tenantId))) return;
   const basis = await deliveredBasisByLine(db, order.id);
   for (const li of order.lineItems) li.toBill = remainingToBill(li, basis, "evidence");
 }

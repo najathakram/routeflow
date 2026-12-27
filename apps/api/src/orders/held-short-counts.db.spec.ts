@@ -27,7 +27,10 @@ import { randomUUID } from "crypto";
 import type { OrderItem } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
-import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "../invoices/correction/testing/invoice-led-db-harness";
 import { invoicesNeedReview } from "../invoices/invoice-partition";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
@@ -87,40 +90,9 @@ describeDb(
       h.orders.fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
     }, 120_000);
     afterAll(async () => {
-      // one after another, never masking a test's own result
-      await tenants.reduce(
-        (prev, id) => prev.then(() => cleanup(id).catch(() => undefined)),
-        Promise.resolve<unknown>(undefined),
-      );
+      if (h) await deleteTestTenants(h.prisma, tenants);
       await h?.prisma.$disconnect();
     }, 120_000);
-
-    async function cleanup(tenantId: string) {
-      const w = { where: { tenantId } };
-      const { prisma } = h;
-      await prisma.creditNoteItem.deleteMany(w);
-      await prisma.creditNote.deleteMany(w);
-      await prisma.regulatedSalesLedger.deleteMany(w);
-      await prisma.auditLog.deleteMany(w);
-      await prisma.stockMovement.deleteMany(w);
-      await prisma.deliveryMutation.deleteMany(w);
-      await prisma.changeRequest.deleteMany(w);
-      await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
-      await prisma.invoiceItem.deleteMany(w);
-      await prisma.invoice.deleteMany(w);
-      await prisma.orderRevision.deleteMany(w);
-      await prisma.orderItem.deleteMany(w);
-      await prisma.order.deleteMany(w);
-      await prisma.routeRunStop.deleteMany(w);
-      await prisma.routeRun.deleteMany(w);
-      await prisma.routeStop.deleteMany(w);
-      await prisma.route.deleteMany(w);
-      await prisma.customer.deleteMany(w);
-      await prisma.product.deleteMany(w);
-      await prisma.trackedCategory.deleteMany(w);
-      await prisma.user.deleteMany(w);
-      await prisma.tenant.delete({ where: { id: tenantId } });
-    }
 
     async function seed(o: Seed = {}) {
       const { prisma, invoicesService } = h;
@@ -1407,14 +1379,17 @@ describeDb(
           await stays(s, [145]);
         }, 120_000);
 
-        it("a failed step, C billed by hand and voided: 155.00; un-voided, C is billed once", async () => {
+        it("switch off, a failed step, C billed by hand and voided: 155.00, and as before no un-void beside it", async () => {
           const s = await seed(full);
           await failed(s, { items: [{ id: s.b.id, qty: 3 }, ...(await addC(s)).items] });
           const own = await byHand(s);
           await voided(s, own);
           await stays(s, [155]); // was 130
-          await unvoided(s, own); // the draft gives C back first
-          await stays(s, [135, 20]);
+          // switch on the draft gives C back first (W-2938, "un-void takes them back" below)
+          await expect(unvoided(s, own)).rejects.toMatchObject({
+            response: { code: "ORDER_BILLING_CHANGED" },
+          });
+          await stays(s, [155]);
         }, 120_000);
         it("kept, 2 of 5 of C billed by hand: B follows, the person's 2 of 5 stays", async () => {
           const s = await keptWithC();
@@ -1683,8 +1658,10 @@ describeDb(
       it("raised while the switch was off, billed by the first save after it goes on: 145.00", async () => {
         const s = await seed({ on: false });
         const items = [...otherQty(s).items, ...(await addC(s)).items];
-        await expectKept(s, await save(s, { items }), 120); // was silent
-        await expectKept(s, await save(s, orderNote()), 120);
+        for (const dto of [{ items }, orderNote()]) {
+          expect(await save(s, dto)).toBe("saved");
+          expect([await total(s), marker]).toEqual([[120], undefined]); // switch off: silent, as before W-2846
+        }
         h.switchOn.add(s.tenantId);
         for (const _ of [1, 2]) {
           expect(await save(s, orderNote())).toBe("saved");
@@ -1712,7 +1689,7 @@ describeDb(
 
       it.each([
         ["bills all that was handed over", true, false, [135]],
-        ["bills all that was handed over", false, false, [135]],
+        ["the rest on its own invoice, as before W-2846", false, false, [120, 15]],
         ["its invoice step fails, a later save bills B", true, true, [125]],
       ])(
         "an approved change, off the run, then the office marks it delivered: %s (switch on: %s)",
@@ -1787,6 +1764,13 @@ describeDb(
                 if (invoice === "SENT" && _n === "nothing") continue; // a sent invoice keeps its second one, below
                 await first(s);
                 await handedOver(s);
+                if (!on && /^(nothing|an approved)/.test(_n)) {
+                  // switch off: no edit had filled the draft, so the rest is its own invoice, as before W-2846
+                  expect(await total(s)).toEqual([120, right - 120]);
+                  expect(await save(s, orderNote())).toMatch(/^409 ORDER_INVOICES_NEED_REVIEW/);
+                  expect(await total(s)).toEqual([120, right - 120]);
+                  continue;
+                }
                 expect(await total(s)).toEqual([right]);
                 expect(
                   (await billed(s)).every((l) => l.split(" of ")[0] === l.split(" of ")[1]),
@@ -1927,7 +1911,7 @@ describeDb(
         const back = { items };
         await expectBilled(s, await save(s, back), [0]); // B is no longer owed; master: 6.00
         await h.prisma.auditLog.updateMany({
-          where: { tenantId: s.tenantId },
+          where: { tenantId: s.tenantId, entityType: "Order", action: "ORDER_INVOICE_OWED" },
           data: { createdAt: new Date("2026-01-01") },
         });
         expect(await save(s, aAt(s, 30))).toBe("saved");

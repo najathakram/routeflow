@@ -4,6 +4,7 @@ import * as carrierGuard from "./order-carrier-guard";
 import { holdsLiveDeliveredLine } from "./delivered-line-lock";
 import { IDEMPOTENCY_REPLAY_NEEDS_RECONCILE, shouldSkipInPlaceResync } from "./merge-idempotency";
 import type { AppliedCreditNoteDto } from "./dto/create-order.dto";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { orderInvoiceReach } from "../invoices/invoice-order-match";
 
 const needsReconcile = (orderId: string) =>
@@ -78,7 +79,8 @@ export async function replayMergeReconcile(
       // current lines: resync when the order is wholly invoiced, skip when partially.
       skipInPlaceResync = shouldSkipInPlaceResync(lines);
       // B1659: the fold's judge refuses an edit its invoices cannot follow; a replay asks the same rule (current rows).
-      const at = await orderInvoiceReach(deps.prisma.forTenant(), orderId, lines, false);
+      const led = await isInvoiceLed(deps.featureConfig, deps.prisma.getTenantId());
+      const at = await orderInvoiceReach(deps.prisma.forTenant(), orderId, lines, led);
       if (at.reach === "OUT_OF_STEP") {
         deps.logger.warn(
           `replay reconcile refused: invoices out of step order=${orderId} (${at.reason})`,

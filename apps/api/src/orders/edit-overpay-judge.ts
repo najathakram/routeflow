@@ -463,7 +463,8 @@ async function judgeOrKeepInvoices(
 ): Promise<boolean> {
   // an invoice the last save left as it was stays left while the money still stands above it
   const { keepInvoices } = edit;
-  const wasKept = keepInvoices && !edit.sale ? await keptOnRecord(tx, orderId) : undefined;
+  const wasKept =
+    keepInvoices && edit.invoiceLed && !edit.sale ? await keptOnRecord(tx, orderId) : undefined;
   if (!keepInvoices || !(edit.heldCounts || wasKept)) return judgeTail(deps, tx, orderId, edit);
   let refused = false;
   const orKeep = (e: unknown): boolean => {

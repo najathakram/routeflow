@@ -1335,8 +1335,8 @@ export class InvoicesService {
   async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (held) =>
-        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, held }),
+      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
+        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
       ),
     );
   }
@@ -1416,8 +1416,7 @@ export class InvoicesService {
   private splitDeps(): drafts.SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
-        this.rebuildSiblingDrafts(order, pairs, basis, db, opts),
+      rebuildSiblingDrafts: (...args) => this.rebuildSiblingDrafts(...args),
     };
   }
 
@@ -1460,7 +1459,7 @@ export class InvoicesService {
     const tenantId = this.prisma.getTenantId();
     let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
-      held = opts.finish && (await finishedCounts(db, order, priorItems, opts.finish.handOver)); // W-2846
+      held = await finishedCounts(db, order, priorItems, opts.finish); // W-2846
       if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
@@ -2406,7 +2405,7 @@ export class InvoicesService {
     const deliveredBasis = await deliveredBasisByLine(this.prisma.forTenant(), orderId);
     const itemsData: any[] = [];
     let subtotal = 0;
-    assertDeliveryLeft(order.lineItems, deliveredBasis);
+    await assertDeliveryLeft(order, deliveredBasis, this.featureConfig);
     for (const req of dto.items) {
       const li: any = itemById.get(req.orderItemId);
       if (!li) {
@@ -3449,7 +3448,7 @@ export class InvoicesService {
       await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
-      const invoicesRestated = await giveBackTaken(tx, inv, this); // W-2938
+      const invoicesRestated = await giveBackTaken(tx, inv, this, this.featureConfig); // W-2938
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
       // goods (or the line is CANCELLED) it throws 409 ORDER_BILLING_CHANGED before the status flip writes.
       await this.adjustInvoicedQtyForInvoice(tx, id, inv.orderId, 1);

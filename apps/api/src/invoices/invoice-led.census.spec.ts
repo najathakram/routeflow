@@ -26,6 +26,9 @@ const CALLERS = [
   "order-corrections/order-corrections.service.ts", // W-1726 PR2: the owner-run script's cut report prints the switch (no stock write)
   "invoices/order-invoice-text.ts", // W-2584: the default "Order #N" note is left out with the switch on (words only, no stock)
   "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
+  "invoices/remaining-to-bill.ts", // W-2938: the plain sentence and the hidden Split button, switch on only (words, no stock)
+  "invoices/invoice-order-match.ts", // W-2846: a driver's approved change on an order split after an edit, switch on only
+  "orders/replay-merge-reconcile.ts", // W-2846: the same rule for a cart sent again
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
 ];
 const NO_STOCK_WRITER = (rel: string) =>

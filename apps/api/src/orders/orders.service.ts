@@ -3905,7 +3905,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // before any mutation. Throws if it carries payments (money never detaches).
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
-        const left = await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
+        const { left, led } = await assertDoorReachesInvoices(tx, this, order.id); // B1659: before any write
         const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
@@ -4350,7 +4350,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role, led);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d

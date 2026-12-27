@@ -3,6 +3,7 @@ import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { OrderEditNextStep } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { shouldSkipInPlaceResync } from "../orders/merge-idempotency";
+import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 import { withOrderBillingLock } from "./order-billing-lock";
 import { relinkExactPairs } from "./invoice-line-relink";
 import { orderLineTest } from "@routeflow/pricing";
@@ -43,10 +44,7 @@ export type ReachLine = { id?: string; qty?: unknown; invoicedQty?: unknown };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an invoice item row (orderItemId, productId, systemKind, description, qty)
 type ReachInvoice = { id: string; status?: string; items?: Array<Record<string, any>> | null };
-type DatedInvoice = ReachInvoice & {
-  createdAt: Date;
-  order?: { deliveredAt?: Date | null } | null;
-};
+type DatedInvoice = ReachInvoice & { createdAt: Date };
 
 type ReachArgs = ReadonlyArray<ReachInvoice>;
 type LiveLines = KeepFacts["lines"];
@@ -167,7 +165,7 @@ export async function orderInvoiceReach(
   db: any,
   orderId: string,
   heldLines: ReadonlyArray<ReachLine>,
-  invoiceLed?: boolean, // W-2846: given, an order split after an edit passes
+  invoiceLed?: boolean, // W-2846: with the switch on, an order split after an edit passes
 ): Promise<ReachAnswer> {
   const invoices: DatedInvoice[] = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
@@ -176,7 +174,7 @@ export async function orderInvoiceReach(
       id: true,
       status: true,
       createdAt: true,
-      order: { select: { createdAt: true, deliveredAt: true } }, // the discount mode (PR-K): no new query
+      order: { select: { createdAt: true } }, // the discount mode (PR-K): no new query
       items: {
         select: {
           orderItemId: true,
@@ -196,15 +194,13 @@ export async function orderInvoiceReach(
     select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
   const answer = judgeOrderInvoiceReach(invoices, lines, heldLines);
-  if (answer.reason !== "SHARED_LINE" || invoiceLed === undefined) return answer;
+  if (answer.reason !== "SHARED_LINE" || !invoiceLed) return answer;
   // W-2846: two invoices bill the line only because an order edit kept its short count: the edit came after the first
-  // invoice and before the one that bills the rest. Such an order takes its edits and its invoices stay as they are. An
-  // edit after delivery kept the count before W-2846 too, unless the invoice leads.
+  // invoice and before the one that bills the rest. Such an order takes its edits and its invoices stay as they are.
   const { invoiceId, reason } = answer;
   const [first] = invoices;
   const shared = invoices.find((i) => i.id === invoiceId)?.createdAt;
-  const until = invoiceLed ? [shared] : [shared, first.order?.deliveredAt ?? shared];
-  const between = { gt: first.createdAt, lt: new Date(Math.min(...until.map(Number))) };
+  const between = { gt: first.createdAt, lt: shared };
   const source = { in: ["EDIT", "CHANGE_REQUEST"] };
   if (!(await db.orderRevision.count({ where: { orderId, source, createdAt: between } })))
     return answer;
@@ -305,21 +301,23 @@ export async function assertEditReachesInvoices(
 
 /**
  * The door change request's check, inside its transaction under the Order lock, before any write: OUT_OF_STEP, or a
- * DRAFT on a delivery batch (the sole-draft rebuild never reaches one), is a 409. Returns the invoice the change leaves as
- * it is because two invoices bill a line (W-2846, `orderInvoiceReach`).
+ * DRAFT on a delivery batch (the sole-draft rebuild never reaches one), is a 409. `left` is the invoice the change leaves
+ * as it is because two invoices bill a line (W-2846, `orderInvoiceReach`); `led` is the switch.
  */
 export async function assertDoorReachesInvoices(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the approve transaction
   tx: any,
-  tenantId: string | null,
+  deps: { prisma: { getTenantId(): string | null }; featureConfig?: InvoiceLedConfig },
   orderId: string,
-): Promise<string | undefined> {
+): Promise<{ left?: string; led: boolean }> {
+  const tenantId = deps.prisma.getTenantId();
+  const led = await isInvoiceLed(deps.featureConfig, tenantId);
   await withOrderBillingLock(tx, tenantId, orderId);
   const held: ReachLine[] = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     select: { id: true, qty: true, invoicedQty: true },
   });
-  const answer = await orderInvoiceReach(tx, orderId, held, false);
+  const answer = await orderInvoiceReach(tx, orderId, held, led);
   if (answer.reach === "OUT_OF_STEP")
     throw outOfStepError(editCopyFor(undefined, answer.nextStep), answer, answer.nextStep);
   const batchDraft = await tx.invoice.findFirst({
@@ -332,7 +330,7 @@ export async function assertDoorReachesInvoices(
       { reach: "OUT_OF_STEP", invoiceId: batchDraft.id },
       "CHANGE_INVOICE",
     );
-  return answer.reason && answer.invoiceId;
+  return { left: answer.reason && answer.invoiceId, led };
 }
 
 /**

@@ -182,7 +182,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   ); // W-1995 (staff only): each invoice's dueDate, balanceDue, isOverdue
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
-  await attachToBill(self.prisma.forTenant(), order, user.role); // W-2938 (staff only)
+  await attachToBill(self.prisma.forTenant(), order, user.role, self.featureConfig); // W-2938 (staff only)
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
 
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here
