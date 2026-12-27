@@ -86,6 +86,8 @@ export async function postWithKey<T>(
   again = false,
 ): Promise<T> {
   const key = keys.keyFor(JSON.stringify(body));
+  // A resend may be saved from the start: a count typed while it is out sends its key, so only one books.
+  if (again) keys.settle(key, { ok: false, error: null });
   try {
     const res = await apiClient.post(url, body, { headers: { "Idempotency-Key": key } });
     keys.settle(key, { ok: true });

@@ -459,6 +459,47 @@ describe("VendorBillDetailPage: a delivery sent again is received once (W-2018)"
     },
   );
 
+  it("undone, the resend still out, another count after coming back: one of them books", async () => {
+    let stock = 0;
+    const booked = new Map<string, number>();
+    /** The server: a key books once; with another count it is refused. */
+    const book = (key: string, qty: number) => {
+      if (booked.has(key) && booked.get(key) !== qty)
+        return refused(409, "VENDOR_BILL_RECEIVE_KEY_CONFLICT")();
+      if (!booked.has(key)) stock += qty;
+      booked.set(key, qty);
+      return answer({})();
+    };
+    let release = () => {};
+    mockPost
+      .mockImplementationOnce(lost)
+      .mockImplementationOnce(undone)
+      .mockImplementationOnce(
+        (_url, _body, config) =>
+          new Promise((resolve, reject) => {
+            release = () => void book(config!.headers!["Idempotency-Key"], 4).then(resolve, reject);
+          }),
+      )
+      .mockImplementationOnce((_url, _body, config) =>
+        book(config!.headers!["Idempotency-Key"], 5),
+      );
+    const f = await page();
+    await f.type("4");
+    await f.press();
+    await f.sent(1);
+    await f.press();
+    await waitFor(() => expect(receipts()).toHaveLength(3)); // the resend is out
+    f.leave();
+    const again = await page();
+    await again.type("5");
+    await again.press();
+    await waitFor(() => expect(receipts()).toHaveLength(4));
+    release();
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(3));
+    expect(stock).toBe(5);
+    expect(keys()[3]).toBe(keys()[2]);
+  });
+
   it("the unlinked-lines acknowledge retry goes through with a new key", async () => {
     mockPost.mockImplementationOnce(() =>
       Promise.reject({
