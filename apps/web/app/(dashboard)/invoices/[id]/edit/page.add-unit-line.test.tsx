@@ -96,17 +96,20 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: (ids: string[]) => ({
-    data: ids.includes("p-mint")
-      ? [{ id: "p-mint", name: "Mint", pricePerUnit: 3, ...mockCola }]
-      : ids.includes("p-box")
-        ? [{ id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 }]
-        : [],
+    data: [
+      { id: "p-mint", name: "Mint", pricePerUnit: 3, ...mockCola },
+      { id: "p-kiwi", name: "Kiwi", pricePerUnit: 4, ...mockCola },
+      { id: "p-chips", name: "Chips", pricePerUnit: 3 },
+      { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
+    ].filter((p) => ids.includes(p.id)),
   }),
   useProducts: () => ({
     data: {
       data: [
         { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
         { id: "p-mint", name: "Mint", pricePerUnit: 3, priceTier2: 2 },
+        { id: "p-kiwi", name: "Kiwi", pricePerUnit: 4 },
+        { id: "p-chips", name: "Chips", pricePerUnit: 3 },
       ],
     },
   }),
@@ -195,15 +198,18 @@ beforeEach(() => {
   });
 });
 
-const addMint = async () => {
-  renderWithProviders(<EditInvoicePage />);
-  const user = userEvent.setup();
+const add = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   await user.click(screen.getByRole("button", { name: /add line item/i }));
   await user.type(
     screen.getAllByPlaceholderText(/search for a product|description \/ product/i).at(-1)!,
-    "Mint",
+    name,
   );
-  await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+};
+const addMint = async () => {
+  renderWithProviders(<EditInvoicePage />);
+  const user = userEvent.setup();
+  await add(user, "Mint");
   return user;
 };
 const picker = () => screen.queryByRole("combobox", { name: /sell mint by/i });
@@ -730,14 +736,103 @@ describe("a family price beside a line just added", () => {
       await user.clear(price);
       await user.type(price, "2.5");
       await user.tab();
-      await user.click(screen.getByRole("button", { name: /add line item/i }));
-      await user.type(
-        screen.getAllByPlaceholderText(/search for a product|description \/ product/i).at(-1)!,
-        "Mint",
-      );
-      await user.click(await screen.findByRole("button", { name: /^Mint/ }));
+      await add(user, "Mint");
       expect(await screen.findByText(/^You set \$2\.50 .*Lime stays at \$3\.50\./)).toBeVisible();
       expect(make()).toHaveTextContent("Make it $2.50 too");
+    });
+  });
+
+  describe.each([
+    ["a saved draft", { status: "DRAFT", orderId: null, editAction: null, issuedEditOn: false }],
+    ["a sent sale", {}],
+  ])("a flavor added to %s while the question is open", (_, over) => {
+    const values = () => screen.getAllByLabelText("Unit price").map((e: any) => Number(e.value));
+    const remove = (user: any) =>
+      user.click(screen.getAllByRole("button", { name: "Remove line" }).at(-1)!);
+    const retype = async (user: any, row: number, to: string) => {
+      const price = screen.getAllByLabelText("Unit price")[row];
+      await user.clear(price);
+      await user.type(price, to);
+      await user.tab();
+      await act(() => new Promise((r) => setTimeout(r, 0)));
+    };
+    /** Lime 2.50 is typed; the others are saved at 3.00, or at `at`. */
+    const asked = async (at: Record<string, number> = {}) => {
+      mockUnitsOn = false;
+      const stored = (name: string, n: number) => ({
+        ...lime,
+        id: `li-${n}`,
+        orderItemId: `oi-${n}`,
+        productId: `p-${name}`,
+        description: name,
+        unitPrice: at[name] ?? 3,
+        product: { id: `p-${name}`, name, ...mockCola },
+      });
+      const items = ["Lime", "Mango", "Grape", "Plum"].map(stored);
+      mockInvoice = invoice({ items, ...over });
+      renderWithProviders(<EditInvoicePage />);
+      const user = userEvent.setup();
+      await retype(user, 0, "2.5");
+      return user;
+    };
+
+    it("covers all four, and one tap moves them", async () => {
+      const user = await asked();
+      expect(make()).toHaveTextContent("Make the other 3 $2.50");
+      await add(user, "Mint");
+      expect(
+        screen.getByText("You set $2.50 for this family. 4 flavors are still $3.00."),
+      ).toBeVisible();
+      await user.click(make()!);
+      expect(values()).toEqual([2.5, 2.5, 2.5, 2.5, 2.5]);
+      await new Promise((r) => setTimeout(r, 650)); // a second tap at once is no Undo
+      await user.click(screen.getByRole("button", { name: /^Undo/ }));
+      expect(values()).toEqual([2.5, 3, 3, 3, 3]);
+      expect(make()).toHaveTextContent("Make the 4 $2.50");
+    });
+
+    it("two added in a row, the second at another price; each removed again", async () => {
+      const user = await asked();
+      await add(user, "Mint");
+      await add(user, "Kiwi");
+      expect(screen.getByText(/5 flavors are \$3\.00 to \$4\.00\./)).toBeVisible();
+      await remove(user);
+      expect(screen.getByText("The other 4 flavors are still $3.00.")).toBeVisible();
+      await remove(user);
+      expect(screen.getByText("The other 3 flavors are still $3.00.")).toBeVisible();
+      await user.click(make()!);
+      expect(values()).toEqual([2.5, 2.5, 2.5, 2.5]);
+    });
+
+    it("the price typed once more goes to all four", async () => {
+      const user = await asked();
+      await add(user, "Mint");
+      await retype(user, 0, "2.25");
+      expect(make()).toHaveTextContent("Make the other 4 $2.25");
+    });
+
+    it("another price typed before it does not end the question", async () => {
+      const user = await asked();
+      await retype(user, 1, "2");
+      await add(user, "Mint");
+      expect(screen.getByText(/^You set \$2\.00 .*3 flavors are still \$3\.00/)).toBeVisible();
+    });
+
+    it("a product of no family leaves the question where it is", async () => {
+      const user = await asked();
+      await add(user, "Chips");
+      expect(make()).toHaveTextContent("Make the other 3 $2.50");
+    });
+
+    it("once the offer is taken only the new flavor is asked for", async () => {
+      const user = await asked({ Plum: 2 });
+      await user.click(make()!);
+      await add(user, "Mint");
+      expect(
+        screen.getByText(
+          "You set $2.50 for this family. 1 flavor is still $3.00, and Plum stays at $2.00.",
+        ),
+      ).toBeVisible();
     });
   });
 

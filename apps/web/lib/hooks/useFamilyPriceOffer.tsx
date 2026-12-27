@@ -22,11 +22,18 @@ export type FamilyLine<T> = FamilyPriceLine & {
   familyName?: string;
   /** Its unit and size in words ("boxes of 20"). */
   sizeWord: string;
+  /** The invoice already holds this price. */
+  saved?: boolean;
+  /** Something was credited or returned on it: never asked, but named. */
+  credited?: boolean;
   /** What Undo hands back to the page. */
   item: T;
 };
-/** `of` = the product and size a price was typed on; another one means nobody typed this price. */
-type Anchor = { key: string; before: number | null; of?: string };
+/**
+ * `of` = the product and size a price was typed on; another one means nobody typed this price.
+ * `open` = the typed line whose open question an added line took over.
+ */
+type Anchor = { key: string; before: number | null; of?: string; open?: Anchor };
 /** The last tap, for its Undo. */
 type Done<T> = { anchor: Anchor; target: number; byLine: boolean; lines: FamilyLine<T>[] };
 /** A second tap of a double tap is neither an Undo nor a new offer. */
@@ -63,6 +70,7 @@ export function storedFamilyLine<T>(l: {
   /** Typed in this edit. */
   moved: boolean;
   locked: boolean;
+  credited: boolean;
   layerOf?: (productId: string | undefined) => unknown;
   customerPrices?: unknown;
   item: T;
@@ -89,7 +97,9 @@ export function storedFamilyLine<T>(l: {
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,
       ),
-    locked: l.locked || !l.productId,
+    locked: l.locked || l.credited || !l.productId,
+    saved: l.saved,
+    credited: l.credited,
     name: l.product?.name ?? l.description,
     familyName: family?.name,
     sizeWord: familySizeWord(unit?.unitLabel, l.product ?? undefined, pack ?? 1),
@@ -98,16 +108,26 @@ export function storedFamilyLine<T>(l: {
 }
 
 const nouns = (n: number, byLine: boolean) => `${byLine ? "line" : "flavor"}${n === 1 ? "" : "s"}`;
-const theOther = (n: number, byLine: boolean) =>
-  n === 1 ? `The other ${nouns(n, byLine)}` : `The other ${n} ${nouns(n, byLine)}`;
+/** "The other 3 flavors"; with some that stay, "3 other flavors": there are more. */
+const theOther = (n: number, byLine: boolean, some: boolean) =>
+  some
+    ? `${n === 1 ? "One" : n} other ${nouns(n, byLine)}`
+    : `The other ${n === 1 ? "" : `${n} `}${nouns(n, byLine)}`;
 
 function stayWords(stayers: FamilyLine<unknown>[]): string {
-  if (!stayers.length) return "";
+  if (!stayers.length) return ".";
   const [first] = stayers;
   if (stayers.every((l) => l.productId === first.productId && l.price === first.price))
-    return ` ${first.name} stays at ${money(first.price)}.`;
+    return `, and ${first.name} stays at ${money(first.price)}.`;
   const n = new Set(stayers.map((l) => l.productId)).size;
-  return ` ${n} flavors keep their own prices.`;
+  return `, and ${n} flavors keep their own prices.`;
+}
+
+function creditedWords(lines: FamilyLine<unknown>[]): string {
+  if (!lines.length) return "";
+  return lines.length === 1
+    ? ` ${lines[0].name} was credited or returned, so it stays at ${money(lines[0].price)}.`
+    : ` ${lines.length} lines were credited or returned, so they keep their prices.`;
 }
 
 function sizeWords(others: FamilyLine<unknown>[]): string {
@@ -161,6 +181,8 @@ export function useFamilyPriceOffer<T>({
     return l && `${l.productId} ${l.size}`;
   };
   if (anchor && anchor.before !== null && anchor.of !== sizeOf(anchor.key)) setAnchor(null);
+  if (anchor?.open && anchor.open.of !== sizeOf(anchor.open.key))
+    setAnchor({ ...anchor, open: undefined });
 
   // One line added (a pick, a scan) takes the offer; many at once (a restored draft) do not.
   const seen = React.useRef(new Set<string>());
@@ -169,7 +191,11 @@ export function useFamilyPriceOffer<T>({
     const added = picked.filter((id) => !seen.current.has(id));
     seen.current = new Set(picked);
     if (added.length !== 1) return;
-    setAnchor({ key: added[0].split(" ")[0], before: null });
+    // Saved lines move only from the typed line's old price, so a question open on them is kept.
+    const last = anchor?.before === null ? anchor.open : anchor;
+    const asks = last && familyPriceOffer(lines, last);
+    const open = asks && lines.some((l) => l.saved && asks.movers.includes(l.key));
+    setAnchor({ key: added[0].split(" ")[0], before: null, open: open ? last : undefined });
     forget();
   }, [picked.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -194,11 +220,18 @@ export function useFamilyPriceOffer<T>({
     setDone((d) => d && { ...d, lines: d.lines.filter((l) => l.key !== key) });
     setEditing(true);
     const of = sizeOf(key);
-    setAnchor((a) => (a?.key === key && a.before !== null ? a : { key, before, of }));
+    setAnchor((a) => {
+      const last = a?.before === null ? a.open : a;
+      return last?.key === key ? last : { key, before, of };
+    });
     write.typed(key, unitPrice);
   }
 
-  const offer = !hold && !editing && anchor ? familyPriceOffer(lines, anchor) : null;
+  const ask = (a?: Anchor | null) => (!hold && !editing && a ? familyPriceOffer(lines, a) : null);
+  const own = ask(anchor);
+  // the added line is gone, or not one of the family: the question it took over is asked again
+  const at = own ? anchor : (anchor?.open ?? anchor);
+  const offer = own ?? ask(anchor?.open);
   // Undo ends only at a customer change (or with the page). It reaches only a line that is still the
   // product, unit and price the tap left behind.
   const back = new Map(
@@ -218,7 +251,7 @@ export function useFamilyPriceOffer<T>({
   const has = (key: string) => lines.some((l) => l.key === key);
   const doneAt =
     done &&
-    ((offer && anchor?.key) ||
+    ((offer && at?.key) ||
       (has(done.anchor.key)
         ? done.anchor.key
         : [...done.lines].reverse().find((was) => has(was.key))?.key));
@@ -237,19 +270,22 @@ export function useFamilyPriceOffer<T>({
   }
 
   function apply(e: React.MouseEvent<HTMLElement>) {
-    if (!offer || !anchor || tooSoon()) return;
+    if (!offer || !at || tooSoon()) return;
     tappedAt.current = Date.now();
     offButton(e);
     const movers = new Set(offer.movers);
     setDone({
-      anchor,
+      anchor: at,
       target: offer.target,
       byLine: offer.byLine,
       lines: lines.filter((l) => movers.has(l.key)),
     });
     // an added line's offer stays one: its own price (maybe special) is never read as typed
-    if (anchor.before !== null)
-      setAnchor({ ...anchor, before: offer.target, of: sizeOf(anchor.key) });
+    setAnchor(
+      at.before === null
+        ? { key: at.key, before: null }
+        : { ...at, before: offer.target, of: sizeOf(at.key) },
+    );
     setSeq(seq + 1);
     write.move(movers, offer.target);
   }
@@ -281,8 +317,8 @@ export function useFamilyPriceOffer<T>({
     if (note) return <FamilyPriceOffer text={note} />;
     const undoHere = done && key === doneAt && back.size > 0 && undoAt(done);
     const offerHere =
-      anchor?.key === key && offer
-        ? offerAt(anchor, offer)
+      at?.key === key && offer
+        ? offerAt(at, offer)
         : undone === key &&
           !offer && <FamilyPriceOffer key={seq + 1} text="The earlier prices are back." />;
     // The new offer first, the Undo under it.
@@ -319,15 +355,21 @@ export function useFamilyPriceOffer<T>({
     const range =
       offer.min === offer.max ? money(offer.min) : `${money(offer.min)} to ${money(offer.max)}`;
     const still = offer.min === offer.max ? "still " : "";
-    const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine);
+    const me = lines.find((l) => l.key === anchor.key)!;
+    const credited = lines.filter(
+      (l) => l.credited && l.family === me.family && l.size === me.size && l.price !== offer.target,
+    );
+    const some = offer.stayers.length + credited.length > 0;
+    const who = added ? `${n} ${nouns(n, offer.byLine)}` : theOther(n, offer.byLine, some);
     return (
       <FamilyPriceOffer
         key={seq + 1}
         onScanKey={toScan && (() => toScan(true))}
         text={
           (added ? `You set ${at} for this family. ` : "") +
-          `${who} ${n === 1 ? "is" : "are"} ${still}${range}.` +
+          `${who} ${n === 1 ? "is" : "are"} ${still}${range}` +
           stayWords(offer.stayers) +
+          creditedWords(credited) +
           sizeWords(offer.otherSizes)
         }
         action={n === 1 ? `Make it ${at} too` : `Make the ${added ? "" : "other "}${n} ${at}`}

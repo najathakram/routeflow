@@ -1015,11 +1015,8 @@ export default function EditInvoicePage() {
         moved: priceMoved(it),
         // a line still waiting for its default unit has no price of its own yet
         locked:
-          isNsfLine(it) ||
-          !!it.locked ||
-          !!it.charge ||
-          (orderLines && !!it.startOnDefaultUnit) ||
-          !!invoice?.creditedLineIds?.includes(it.id!),
+          isNsfLine(it) || !!it.locked || !!it.charge || (orderLines && !!it.startOnDefaultUnit),
+        credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
         item: it,

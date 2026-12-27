@@ -161,6 +161,9 @@ it("a returned or credited line is not asked and does not ask", async () => {
   await type(user, 1, "12");
   expect(offer()).not.toBeInTheDocument();
   await type(user, 0, "11");
+  expect(
+    screen.getByText(/Mango was credited or returned, so it stays at \$12\.00\./),
+  ).toBeInTheDocument();
   await tap(user, "Make it $11.00 too");
   expect(values()).toEqual(["11", "12", "11.00"]);
 });

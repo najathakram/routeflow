@@ -162,7 +162,8 @@ export function AdjustPricesPanel({
         pack: upb > 1 ? upb : undefined,
         saved: true,
         moved: changed.some((c) => c.itemId === item.id),
-        locked: isNsfLine(item) || !!invoice.creditedLineIds?.includes(item.id),
+        locked: isNsfLine(item),
+        credited: !!invoice.creditedLineIds?.includes(item.id),
         item: raw,
       });
     }),

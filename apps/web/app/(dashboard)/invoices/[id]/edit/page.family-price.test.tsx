@@ -276,6 +276,11 @@ it.each([
   await type(user, 1, "12");
   expect(offer()).not.toBeInTheDocument();
   await type(user, 0, "11");
+  expect(
+    screen.getByText(
+      "One other flavor is still $13.00. Mango was credited or returned, so it stays at $12.00.",
+    ),
+  ).toBeInTheDocument();
   await tap(user, "Make it $11.00 too");
   expect(values()).toEqual(["11.00", "12.00", "11.00"]);
 });
@@ -288,7 +293,9 @@ it.each([
   async (_, over) => {
     const user = await open([line("Lime"), line("Mango"), line("Grape", 11)], over);
     await type(user, 0, "12");
-    expect(screen.getByText(/Grape stays at \$11\.00\./)).toBeInTheDocument();
+    expect(
+      screen.getByText("One other flavor is still $13.00, and Grape stays at $11.00."),
+    ).toBeInTheDocument();
     await tap(user, "Make it $12.00 too");
     expect(values()).toEqual(["12.00", "12.00", "11.00"]);
   },
