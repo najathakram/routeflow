@@ -61,6 +61,7 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       return true;
     };
     return {
+      ask,
       close,
       replayed,
       unconfirmed,

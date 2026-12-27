@@ -143,6 +143,7 @@ export function saleCreateOptions(
     ...(sale.creditPaidNow ? { creditPaidNow: sale.creditPaidNow } : {}),
     ...(idempotencyKey
       ? {
+          saleReplay: true as const,
           onReplay: (order, cart) => {
             markReplay();
             sale.onReplay?.(order, cart);

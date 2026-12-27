@@ -99,6 +99,8 @@ export interface CreateOrderOptions {
   lineAuthor?: OrderItemAuthorChannel;
   priceEditAllowed?: boolean;
   onReplay?: (order: ReplayedOrder, cart?: ReplayedCart) => void;
+  /** W-3296: a keyed sale. A cancelled order then answers "voided" before the carts are compared: its lines are all cancelled. */
+  saleReplay?: true;
   beforeWrite?: (priced: PricedForWrite) => void | Promise<void>;
   /**
    * SA-1172 K2: the buyer cart quote (order-quote.ts is the ONLY setter; never a DTO field). create() prices as for a

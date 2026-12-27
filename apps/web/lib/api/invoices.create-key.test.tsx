@@ -51,7 +51,8 @@ it("W-2762: a changed body after a refusal keeps the key (the server stored none
   post.mockRejectedValueOnce({ response: { status: 400, data: { message: "bad" } } });
   post.mockResolvedValue({ data: { id: "inv-2" } });
   await act(() => result.current.mutateAsync(dto(10) as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto(11) as any));
+  const saved = await act(() => result.current.mutateAsync(dto(11) as any));
+  expect(saved).toEqual({ id: "inv-2" }); // an ordinary save never says an earlier invoice was voided
   expect(keyOf(1)).toBe(keyOf(0));
 });
 
