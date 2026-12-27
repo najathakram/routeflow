@@ -204,7 +204,7 @@ async function mergedRows(db: any, found: readonly [DatedLine, PackChange[]][]) 
   if (first.size === 0) return merged;
   const rows: any[] = await db.orderItem.findMany({
     where: { id: { in: [...first.keys()] } },
-    select: { id: true, orderId: true, productId: true, qty: true },
+    select: { id: true, orderId: true, productId: true, qty: true, deliveredQty: true },
   });
   const sales: any[] = await db.stockMovement.findMany({
     where: { type: "SALE", reference: { in: rows.map((r) => `ORDER:${r.orderId}`) } },
@@ -212,7 +212,7 @@ async function mergedRows(db: any, found: readonly [DatedLine, PackChange[]][]) 
   });
   for (const r of rows) {
     const { at, to } = first.get(r.id)!;
-    const qty = Number(r.qty);
+    const qty = Math.max(Number(r.qty), Number(r.deliveredQty)); // what left: a bill cut since lowers qty only
     const mine = sales.filter(
       (m) => m.reference === `ORDER:${r.orderId}` && m.productId === r.productId,
     );

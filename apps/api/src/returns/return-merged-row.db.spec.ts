@@ -32,8 +32,8 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 
-/** One order line: its count, when it was written, what the bill row stored as its pack, and how much was billed. */
-type Row = { qty: number; at: Date; pack: number | null; billed?: number };
+/** One order line: its count, when it was written, what the bill row stored as its pack, and how much was billed or stamped. */
+type Row = { qty: number; at: Date; pack: number | null; billed?: number; stamped?: number };
 type Sale = {
   rows: Row[];
   out: { pieces: number; at: Date }[];
@@ -140,7 +140,7 @@ describeDb("W-3157: a row that holds singles and packs reads as it always did", 
             position,
             status: "DELIVERED",
             qty: r.billed ?? r.qty,
-            deliveredQty: r.qty,
+            deliveredQty: r.stamped ?? r.qty,
             unitPrice: 5,
             subtotal: (r.billed ?? r.qty) * 5,
             createdAt: r.at,
@@ -275,6 +275,26 @@ describeDb("W-3157: a row that holds singles and packs reads as it always did", 
     const s = await sell(merged(24));
     await s.driver(2);
     expect([await s.credited(), await s.shelf()]).toEqual([0, 50]);
+  });
+
+  it("billed after the clearing and the bill cut to 5: a driver's return of 2 is still saved", async () => {
+    const s = await sell({
+      rows: [{ qty: 6, at: minutesAgo(60), pack: null, billed: 5 }],
+      out: OUT,
+      packNow: null,
+    });
+    await s.driver(2);
+    expect([await s.credited(), await s.shelf()]).toEqual([0, 50]);
+  });
+
+  it("a row with no delivered stamp is read the same: 24 pieces back are one pack, 5.00", async () => {
+    const s = await sell({
+      rows: [{ qty: 6, at: minutesAgo(60), pack: 24, stamped: 0 }],
+      out: OUT,
+      packNow: null,
+    });
+    await s.record(24);
+    expect([await s.credited(), await s.shelf()]).toEqual([5, 72]);
   });
 
   it("one pack back, then a memo for the other 5 units: 30.00 in all", async () => {
