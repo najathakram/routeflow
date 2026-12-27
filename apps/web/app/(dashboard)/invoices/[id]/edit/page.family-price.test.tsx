@@ -272,6 +272,20 @@ it("a promo price stays and is named", async () => {
   expect(values()).toEqual(["12.00", "12.00", "9.00"]);
 });
 
+it("a discount over the new total: saved as before without the tap; after it the page says why, and Undo saves", async () => {
+  const user = await open([line("Lime"), line("Mango", 13, { discount: 25 })]);
+  await type(user, 0, "12");
+  const without = await save(user);
+  expect(without.items[1]).toMatchObject({ unitPrice: 13, discount: 25 });
+  await tap(user, "Make it $12.00 too");
+  await save(user);
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Line discount cannot exceed the line total.")).toBeInTheDocument();
+  await tap(user, /^Undo/);
+  expect(await save(user)).toEqual(without);
+  expect(mockUpdate).toHaveBeenCalledTimes(2);
+});
+
 /** Undo knows only this page's old prices, so it ends when the page reads the invoice again. */
 describe("a colleague saved in between", () => {
   const stale = { response: { status: 409, data: { code: "INVOICE_STALE" } } };

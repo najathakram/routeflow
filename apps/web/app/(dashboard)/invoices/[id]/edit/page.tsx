@@ -807,7 +807,7 @@ export default function EditInvoicePage() {
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
-  }, [invoice, initialized, orderLines, setTitle]);
+  }, [invoice, initialized, orderLines, setTitle]); // eslint-disable-line react-hooks/exhaustive-deps -- once per read of the invoice
 
   // W-2602: the sale's lines as sold, plus products added here.
   const soldLines: SoldLine[] = [
