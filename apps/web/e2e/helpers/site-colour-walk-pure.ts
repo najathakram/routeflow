@@ -147,13 +147,6 @@ export type SizeOnly = {
 export const T16_SIZE_ONLY: readonly SizeOnly[] = [
   {
     page: "/",
-    size: "1440x900",
-    selector: ".fd-more",
-    state: "not-rendered",
-    reason: "phones only: a wide window shows the whole founder note, so there is no rest to open",
-  },
-  {
-    page: "/",
     size: "390x844",
     selector: ".fq-x > summary",
     state: "not-rendered",
@@ -168,7 +161,7 @@ export const ALLOWED_SKIPS = ["disabled", "inert", "closed-dialog"] as const;
 export const UNREACHED = "unreached";
 
 /** The length pin on the exemption list: an entry is added only by a reviewed diff that changes this number. */
-export const T16_SIZE_ONLY_LENGTH = 2;
+export const T16_SIZE_ONLY_LENGTH = 1;
 export const sizeOnlyLengthOk = (list: readonly unknown[]): boolean =>
   list.length === T16_SIZE_ONLY_LENGTH;
 

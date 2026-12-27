@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>For stores{{brand:titleSeparator}}{{brand:name}}</title>
+<title>Store sign-in and online ordering{{brand:titleSeparator}}{{brand:name}}</title>
 <meta name="description" content="If your seller uses {{brand:name}}, sign in to order online at your own prices, and to see your orders, invoices, and payments. It’s free for stores.">
 <link rel="canonical" href="{{brand:origin}}/for-stores">
 <meta property="og:site_name" content="{{brand:name}}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{brand:origin}}/for-stores">
-<meta property="og:title" content="For stores{{brand:titleSeparator}}{{brand:name}}">
+<meta property="og:title" content="Store sign-in and online ordering{{brand:titleSeparator}}{{brand:name}}">
 <meta property="og:description" content="If your seller uses {{brand:name}}, sign in to order online at your own prices, and to see your orders, invoices, and payments. It’s free for stores.">
 <meta property="og:image" content="{{brand:origin}}/opengraph-image">
 <meta property="og:image:width" content="1200">
@@ -17,7 +17,7 @@
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:alt" content="{{brand:name}}. {{brand:shareLine}}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="For stores{{brand:titleSeparator}}{{brand:name}}">
+<meta name="twitter:title" content="Store sign-in and online ordering{{brand:titleSeparator}}{{brand:name}}">
 <meta name="twitter:description" content="If your seller uses {{brand:name}}, sign in to order online at your own prices, and to see your orders, invoices, and payments. It’s free for stores.">
 <meta name="twitter:image" content="{{brand:origin}}/opengraph-image">
 <meta name="theme-color" content="#ffffff">
@@ -49,26 +49,27 @@
 <header class="site-header hero-btn-in"><div class="wrap nav">
   <a class="brand" href="/" aria-label="{{brand:name}} home"><img src="{{brand:logo.onLight}}" width="30" height="30" alt=""><span>{{brand:name}}</span></a>
   <nav aria-label="Main"><ul class="nav-links">
-    <li><a href="/product">Product</a></li><li><a href="/use-cases">Use cases</a></li><li><a href="/for-stores" aria-current="page">For stores</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/getting-started">Getting started</a></li><li><a href="/company">Company</a></li>
+    <li><a href="/product">Product</a></li><li><a href="/use-cases">Use cases</a></li><li><a href="/for-stores" aria-current="page">Help for stores</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/getting-started">Getting started</a></li><li><a href="/company">Company</a></li>
   </ul></nav>
   <div class="nav-actions">
     <a class="nav-price" href="/pricing">Pricing</a>
-    <a class="nav-signin" href="/login" data-signin>Sign in</a>
-    <a class="btn btn-primary btn-sm" href="/signup" data-track="trial_start_click" data-where="header">Start free trial</a>
+    <a class="btn btn-primary btn-sm" href="/buyer/login" data-signin>Sign in as a store</a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu"><svg class="ico"><use href="#i-menu"/></svg></button>
   </div>
 </div></header>
 <div class="mobile-menu" id="mobile-menu"><nav aria-label="Mobile">
-  <a href="/product">Product</a><a href="/use-cases">Use cases</a><a href="/for-stores" aria-current="page">For stores</a><a href="/pricing">Pricing</a><a href="/getting-started">Getting started</a><a href="/does-and-doesnt">What it does and doesn’t do</a><a href="/data-in-and-out">Data in and out</a><a href="/security">Security and your data</a><a href="/company">Company</a><a href="/#faq">Questions</a><a href="/login" data-signin>Sign in</a>
-  <a class="btn btn-primary btn-lg" href="/signup" data-track="trial_start_click" data-where="mobile_menu">Start free trial</a>
+  <a href="/product">Product</a><a class="mm-sub" href="/does-and-doesnt">What it does and doesn’t do</a><a class="mm-sub" href="/data-in-and-out">Data in and out</a><a class="mm-sub" href="/security">Security and your data</a><a href="/use-cases">Use cases</a><a href="/for-stores" aria-current="page">Help for stores</a><a href="/pricing">Pricing</a><a href="/getting-started">Getting started</a><a href="/company">Company</a><a href="/#faq">Questions</a>
+  <a class="btn btn-primary btn-lg" href="/buyer/login">Sign in as a store</a>
 </nav></div>
 
 <main id="main">
 
 
+<p class="fs-note"><span class="w">Do you sell to stores? <a href="/product#stores">See store ordering</a></span></p>
+
 <section class="pd-top" aria-labelledby="pd-h"><div class="w pd-top-in">
   <div class="pd-copy">
-    <p class="kick">For stores</p>
+    <p class="kick">Help for stores</p>
     <h1 id="pd-h">Order online from your seller</h1>
     <p class="pd-lede">If your seller uses {{brand:name}}, sign in to order and to see your orders and invoices.</p>
     <div class="pd-cta">
@@ -125,6 +126,20 @@
 </div></section>
 
 
+<section class="pd-uses fs-help" id="help" aria-labelledby="help-h"><div class="w">
+  <div class="pd-head">
+    <h2 id="help-h">If something isn’t right</h2>
+    <p class="sub">A password, a price, a payment, or an order</p>
+  </div>
+  <ul class="pd-cs" role="list">
+    <li class="pd-c"><h3>I forgot my password</h3><p>Ask for a new one and we email you a link. Use it within 15 minutes. This also works if you signed up with Google.</p><a class="link pd-in" href="/buyer/forgot-password">Reset your password <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
+    <li class="pd-c"><h3>A price looks wrong</h3><p>Your seller sets your prices. Ask your seller to check it before you order.</p></li>
+    <li class="pd-c"><h3>How do I pay?</h3><p>Open Payments. You can pay by card if your seller takes cards there. If your seller added other ways to pay, like a check or ACH, you see them too.</p></li>
+    <li class="pd-c"><h3>I need to change my order</h3><p>Open the order. You can change it or cancel it until your seller confirms it. After that, ask your seller.</p></li>
+  </ul>
+</div></section>
+
+
 <section class="pd-end" aria-labelledby="cta-h"><div class="wrap">
   <div class="cta-band reveal"><h2 id="cta-h">Do you sell to stores?</h2><p>Each store sees its own prices and your stock.</p>
     <div class="cta-row"><a class="btn btn-light btn-lg" href="/product#stores">See store ordering <svg class="ico"><use href="#i-arrow"/></svg></a></div></div>
@@ -133,7 +148,7 @@
 <footer class="site-footer"><div class="wrap">
   <div class="footer-grid">
     <div><a class="brand" href="/"><img src="{{brand:logo.onLight}}" width="28" height="28" alt=""><span>{{brand:name}}</span></a><p class="foot-about">Orders, invoices, and payments for wholesalers</p><p class="foot-mail">Email: <a href="mailto:{{brand:email}}">{{brand:email}}</a></p></div>
-    <div><h2>Explore</h2><ul><li><a href="/product">Product</a></li><li><a href="/use-cases">Use cases</a></li><li><a href="/for-stores" aria-current="page">For stores</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/getting-started">Getting started</a></li><li class="foot-depth"><a href="/does-and-doesnt">What it does and doesn’t do</a></li><li class="foot-depth"><a href="/data-in-and-out">Data in and out</a></li><li class="foot-depth"><a href="/security">Security and your data</a></li></ul></div>
+    <div><h2>Explore</h2><ul><li><a href="/product">Product</a></li><li><a href="/use-cases">Use cases</a></li><li><a href="/for-stores" aria-current="page">Help for stores</a></li><li><a href="/pricing">Pricing</a></li><li><a href="/getting-started">Getting started</a></li><li class="foot-depth"><a href="/does-and-doesnt">What it does and doesn’t do</a></li><li class="foot-depth"><a href="/data-in-and-out">Data in and out</a></li><li class="foot-depth"><a href="/security">Security and your data</a></li></ul></div>
     <div><h2>Company</h2><ul><li><a href="/company">About us</a></li><li><a href="/#faq">Questions</a></li><li><a href="/contact">Contact</a></li></ul></div>
     <div><h2>Account</h2><ul><li><a href="/signup" data-track="trial_start_click" data-where="footer">Start free trial</a></li><li><a href="/login" data-signin>Sign in</a></li><li><a href="/buyer/login">Store sign in</a></li></ul></div>
   </div>

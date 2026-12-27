@@ -201,6 +201,11 @@
 .rf-frame--app .nav-price {
   font-weight: 600;
 }
+@media (min-width: 700px) and (max-width: 1080px) {
+  .rf-frame--app .nav-price {
+    display: none;
+  }
+}
 .rf-frame--app .btn {
   padding: 0 26px;
   font-size: 17px;
@@ -221,6 +226,11 @@
     font-size: 22px;
     font-weight: 600;
     letter-spacing: -0.02em;
+  }
+  .rf-frame--app .mobile-menu a.mm-sub {
+    font-size: 17px;
+    font-weight: 500;
+    letter-spacing: 0;
   }
 }
 .rf-frame--app .kick {

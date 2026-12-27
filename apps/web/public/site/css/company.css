@@ -13,10 +13,10 @@
 .co-mono{display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:var(--rf-panel);color:var(--rf-on-panel);font-size:16px;font-weight:560;letter-spacing:.02em;--rf-focus:var(--rf-on-panel)}
 .co-sig b{display:block;font-weight:500;color:var(--rf-text)}
 .co-sig span span{display:block;font-size:16px;color:var(--rf-text-2)}
-.co-ask{padding:clamp(40px,6vw,88px) 0 clamp(72px,9vw,128px);border-top:1px solid var(--rf-line);text-align:center}
+.co-ask{padding:clamp(40px,6vw,88px) 0 clamp(56px,6.4vw,96px);border-top:1px solid var(--rf-line);text-align:center}
 .co-ask .sub{margin:12px auto 0;max-width:30em}
 .co-ask .pd-cta{justify-content:center}
-.co-where{padding:clamp(24px,4vw,56px) 0 clamp(72px,9vw,128px)}
+.co-where{padding:clamp(24px,4vw,56px) 0 clamp(56px,6.4vw,96px)}
 @media (max-width:899.98px){
   .co-story>.w{grid-template-columns:minmax(0,1fr)}
   .co-where .pd-cs--three{grid-template-columns:minmax(0,1fr)}

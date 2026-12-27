@@ -348,16 +348,12 @@ const NON_FEE_SENTENCES: ReadonlyArray<NonFeeEntry> = [
   ["home.html", "Every trial starts on Starter"],
   ["home.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["home.html", "Every trial starts on Starter and runs for 14 days."],
-  ["home.html", "for Starter, Growth, and Scale before you start."],
   ["company.html", "for Starter, Growth, and Scale before you start."],
   ["pricing.html", "Regulated items We turn it on for you."],
   ["pricing.html", "Starter"],
   ["pricing.html", "Growth"],
-  ["pricing.html", "Everything in Starter, plus:"],
   ["pricing.html", "Scale"],
-  ["pricing.html", "Everything in Growth, plus:"],
   ["pricing.html", "Enterprise"],
-  ["pricing.html", "Everything in Scale, plus:"],
   ["pricing.html", "Every trial starts on Starter and lasts 14 days."],
   ["pricing.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["pricing.html", "Every trial starts on Starter and runs for 14 days."],
@@ -733,7 +729,8 @@ describe(`the public prices match the plan catalog on sale (v${ON_SALE_VERSION})
     }
     // exact: the pricing page keeps its plan cards and table (R-210 M2), and the "more than N customers"
     // lines on home and pricing read prices.js too (R-4080 A1: six more)
-    expect(seen).toBe(42);
+    // W-3299: and the first screen's "Plans from $99 a month"
+    expect(seen).toBe(43);
     expect(bad).toEqual([]);
   });
 

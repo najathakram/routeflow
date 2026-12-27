@@ -30,7 +30,7 @@
     { k: "inventory", t: "Inventory", s: "See what you have, box by box." },
     { k: "orders", t: "Orders", s: "Take orders in boxes or pieces." },
     { k: "routes", t: "Routes", s: "Put the stops in order, or let it sort them for you.", n: ADD },
-    { k: "delivery", t: "Delivery", s: "Drivers see each stop and can start or skip it.", n: ADD },
+    { k: "delivery", t: "Delivery", s: "Drivers can start, finish, or skip a stop.", n: ADD },
     { k: "invoices", t: "Invoices", s: "Turn the order into an invoice. Send it after delivery." },
     { k: "payments", t: "Payments", s: "Record the check. The balance goes to zero, and you see who still owes you." },
     { k: "customers", t: "Customers", s: "One page for each customer." },

@@ -42,6 +42,8 @@ ul,ol{padding:0;list-style:none}
 .nav-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
 .nav-signin{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font-size:16px;text-decoration:none;color:var(--rf-text-2)}
 .nav-price{display:none;align-items:center;min-height:44px;padding:0 10px;font-size:16px;font-weight:500;text-decoration:none;color:var(--rf-text)}
+/* The width where the menu closes up but a word still fits: Pricing stays out, beside the button. */
+@media (min-width:700px) and (max-width:1080px){.nav-price{display:inline-flex}}
 .menu-btn{display:none;width:44px;height:44px;border:0;background:transparent;border-radius:12px;color:var(--rf-text);cursor:pointer}
 .mobile-menu{display:none}
 
@@ -76,11 +78,11 @@ h3{font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em
 .cap{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;background:var(--rf-soft);color:var(--rf-text);font-size:14px;font-weight:500;letter-spacing:0;white-space:nowrap}
 .cap::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--rf-accent)}
 .cta-band p,.faq summary{letter-spacing:0}
-.skip,.link,.hx-more,.pd-go,.fd-more,.fd-sig b,.pprice small,.checks li,.pfor,.pm-n,.cmp-list li,.faq details p,.jr-txt>p,.fd-note,.fd-short,.ans-cap,.ct-note,.st-note,.pl-why,.pl-inc,.risk-s,.pd-k p,.pd-c>p,.pd-gh p,.pd-foot,.pd-list li,.pd-tick li,.pd-cross li,.pd-t,.pd-q>p{letter-spacing:0}
+.skip,.link,.hx-more,.pd-go,.fd-more,.fd-sig b,.pprice small,.checks li,.pfor,.pm-n,.cmp-list li,.faq details p,.jr-txt>p,.fd-short,.ans-cap,.ct-note,.st-note,.pl-why,.pl-inc,.risk-s,.pd-k p,.pd-c>p,.pd-gh p,.pd-foot,.pd-list li,.pd-tick li,.pd-cross li,.pd-t,.pd-q>p{letter-spacing:0}
 .small{font-size:16px}.muted{color:var(--rf-text-2)}.center{text-align:center}
 
 /* ---------- sections ---------- */
-.section{padding:clamp(80px,11vw,152px) 0}
+.section{padding:clamp(56px,6.4vw,96px) 0}
 .section.alt{background:var(--rf-soft)}
 /* Band roles: the three backgrounds, as classes. A page names the role in its html. Rules that still paint a band themselves: .pcard.featured, .cta-band, .risk, .site-header.on-dark (site.css), .home .sl/.jr/.ct/#pricing and .pb/.end (home.css, home-color.css), .pd-how/.pd-who/.pd-deep (product.css, color-deep.css). */
 .band-white{background:var(--rf-white);color:var(--rf-text)}
@@ -150,6 +152,8 @@ h3{font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em
   .mobile-menu{position:fixed;inset:var(--rf-header-h) 0 0;background:var(--rf-white);padding:8px 24px 24px;z-index:49;overflow:auto;display:block;visibility:hidden;opacity:0;transform:translateY(-8px);transition:opacity .2s,transform .2s,visibility 0s .2s}
   .mobile-menu.open{visibility:visible;opacity:1;transform:none;transition:opacity .2s,transform .2s}
   .mobile-menu a{display:flex;align-items:center;min-height:48px;font-size:20px;font-weight:560;letter-spacing:-.02em;text-decoration:none;border-bottom:1px solid var(--rf-line)}
+  .mobile-menu a.mm-sub{min-height:44px;padding-left:20px;font-size:17px;font-weight:500;letter-spacing:0;color:var(--rf-text-2)}
+  .mobile-menu a[aria-current="page"]{color:var(--rf-accent)}
   .mobile-menu .btn{margin-top:16px;width:100%}
   body.menu-open{overflow:hidden}
   .footer-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -204,10 +208,16 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
 /* Each card takes its seven rows (heading, from-line, price, year line, description, button, list) from the grid, so a row is as tall as its tallest card and no taller; the list is the last row, so a shorter card’s leftover sits below it. The 7 is the card’s child count on / and /pricing (pinned in site-w3-header.static.test.ts). The list sits one gap under the button: the card’s 6px row gap plus the list’s own top margin. */
 @supports (grid-template-rows:subgrid){.pgrid--4 .pcard{display:grid;grid-template-rows:subgrid;grid-row:span 6}.pgrid--4 .pcard>*{align-self:start}.pgrid--4 .pfor{min-height:0}}
 @supports not (grid-template-rows:subgrid){.pgrid--4 .pfor{min-height:4.6em}}
+.pm{margin:20px 0 28px}
+.pm-n{font-size:16px;line-height:1.3}
+.pm-n b{font-weight:560;font-variant-numeric:tabular-nums}
+.pm-bar{display:block;height:8px;margin-top:10px;border-radius:4px;background:var(--rf-soft);overflow:hidden}
+.pm-bar i{display:block;width:calc(var(--v)*100%);height:100%;border-radius:4px;background:var(--rf-accent);transform-origin:0 50%}
+.featured .pm-bar{background:rgba(255,255,255,.22)}
+.featured .pm-bar i{background:var(--rf-accent-on-panel)}
 .pbtn{margin-top:0;width:100%}
 .pcard .checks{margin-bottom:20px}
 .pcard.featured .btn-light{color:var(--rf-text)}
-.custom{margin-top:clamp(56px,7vw,96px)}
 .custom .section-head{margin-bottom:36px}
 .custom-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
 .ccol{background:var(--rf-white);border-radius:var(--r);padding:clamp(24px,3vw,40px);box-shadow:var(--rf-ring)}
@@ -324,7 +334,7 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
 /* a phrase that must not break: the brand and its verb in a headline, an unbreakable name */
 .nb{white-space:nowrap}
 /* the founder note keeps its own line: a pin in site-company-contact reads it, so it stays though .nb above already covers it */
-.fd-short .nb,.fd-note .nb,.co-body .nb{white-space:nowrap}
+.fd-short .nb,.co-body .nb{white-space:nowrap}
 
 /* ---------- print ---------- */
 /* Print is the page at rest: no animation or transition, nothing sticky or fixed (a sticky bar would repeat on every printed page

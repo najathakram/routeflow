@@ -121,7 +121,12 @@ export function SiteFrameHeader({
       >
         <nav aria-label="Mobile">
           {MENU_LINKS.map((l) => (
-            <Link key={l.label} href={l.href}>
+            <Link
+              key={l.label}
+              className={l.sub ? "mm-sub" : undefined}
+              href={l.href}
+              aria-current={current === l.href ? "page" : undefined}
+            >
               {l.label}
             </Link>
           ))}

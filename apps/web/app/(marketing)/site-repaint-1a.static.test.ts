@@ -906,8 +906,6 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
   ["components/site-frame/site-frame.css", ".rf-frame--app", "--rf-link", LINK],
   ["components/site-frame/site-frame.css", ".rf-legal a", "color", LINK],
   ["css/company.css", ".co-body a", "color", LINK],
-  [HOME_MQ, ".fd-more", "color", LINK],
-  ["css/home.css", ".fd-note a", "color", LINK],
   ["css/home.css", ".home .fq a", "color", LINK],
   [HOME_MQ, ".home #pricing .pl-inc a", "color", LINK],
   ["css/home.css", ".hx-more", "color", LINK],
@@ -1180,19 +1178,20 @@ const siteJsFiles = (): JsFile[] => {
 };
 
 // The pinned source census (A20 R4, A24 item 7): a new source is a reviewed diff, never a re-pin.
+// W-3299: the four counts with a reason were re-pinned for the pages /use-cases and /for-stores (lead's ruling, 2026-12-27).
 const CENSUS_NOW: SourceCensus = {
   stylesheets: 14,
   styleBlocks: 1,
-  paletteBlocks: 10,
-  styleAttrs: 24,
+  paletteBlocks: 12, // was 10: each of the two new pages carries the shared palette block
+  styleAttrs: 27, // was 24: four customer bars on /pricing, less the dot taken off home's van
   svgFiles: 0,
   templates: 0,
   svgStyles: 0,
   dataUrls: 1,
   escapes: 0,
-  inlineSvg: 223,
+  inlineSvg: 273, // was 223: /use-cases 38, /for-stores 11, home 8, /contact 4, less 11 taken off three other pages
   noscript: 0,
-  inlineScripts: 11,
+  inlineScripts: 13, // was 11: each of the two new pages carries the shared first-line script
 };
 const censusReds = (census: SourceCensus): string[] =>
   (Object.keys(CENSUS_NOW) as Array<keyof SourceCensus>)
@@ -1855,7 +1854,7 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       const keys = copperScan([base]).uses.map((u) => u.key);
       expect(keys).toContain("css/home.css :: .fd-more :: color");
       expect(allowedKeys()).not.toContain("css/home.css :: .fd-more :: color");
-      expect(allowedKeys()).toContain(HOME_MQ + " :: .fd-more :: color");
+      expect(allowedKeys()).toContain(HOME_MQ + " :: .home #pricing .pl-inc a :: color");
     });
     it("P-A19b: an upper-case typed copper hex in home.css is a copper use that is not allowed", () => {
       const r: CopperRule = {

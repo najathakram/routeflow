@@ -9,6 +9,8 @@
 .pd-ic{display:block;width:44px;height:44px;padding:10px;border-radius:var(--rf-r-tile);background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text));stroke-width:1.8}
 .pd-head{text-align:center;margin-bottom:clamp(40px,5vw,72px)}
 .pd-head .sub{margin-inline:auto;text-wrap:balance}
+.pd-deep .pd-go{color:var(--rf-on-panel)}
+.pd-ic--mark{object-fit:contain;padding:8px;background:var(--rf-white);box-shadow:var(--rf-ring)}
 .pd-foot{margin-top:clamp(28px,3vw,40px);text-align:center;font-size:18px;color:var(--rf-text-2)}
 
 /* ---------- top ---------- */
@@ -55,7 +57,7 @@
 .lp-s4{left:15%;top:50%}
 
 /* ---------- all eight ---------- */
-.pd-all{padding:clamp(40px,5vw,72px) 0 clamp(72px,8vw,112px)}
+.pd-all{padding:clamp(40px,5vw,72px) 0 clamp(56px,6.4vw,96px)}
 .pd-all h2{text-align:center;margin-bottom:clamp(28px,4vw,52px)}
 .pd-all .pd-head h2{margin-bottom:0}
 .pd-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;list-style:none;margin:0;padding:0}
@@ -67,7 +69,7 @@
 .pd-tile span{font-size:16px;line-height:1.35;color:var(--rf-text-2)}
 
 /* ---------- three kinds, four roles ---------- */
-.pd-how,.pd-who{background:var(--rf-soft);padding:clamp(72px,9vw,128px) 0}
+.pd-how,.pd-who{background:var(--rf-soft);padding:clamp(56px,6.4vw,96px) 0}
 .pd-three,.pd-four{display:grid;gap:16px;list-style:none;margin:0;padding:0}
 .pd-three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .pd-four{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -76,7 +78,7 @@
 .pd-k p{margin-top:8px;font-size:16px;line-height:1.42;color:var(--rf-text-2);text-wrap:pretty}
 
 /* ---------- use cases ---------- */
-.pd-uses{padding:clamp(72px,9vw,128px) 0 clamp(40px,5vw,72px)}
+.pd-uses{padding:clamp(56px,6.4vw,96px) 0}
 .pd-uses--first{padding-top:clamp(16px,2vw,32px)}
 .pd-uses--first .pd-g:first-child{border-top:0}
 .pd-g{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);grid-template-areas:"h c" "s c" "k c";grid-template-rows:auto auto 1fr;gap:0 clamp(32px,5vw,72px);padding:clamp(36px,4.4vw,60px) 0;border-top:1px solid var(--rf-line)}
@@ -111,8 +113,25 @@
 .pd-know b{color:var(--rf-text);font-weight:500}
 .pd-g--flat{grid-template-areas:"h c";grid-template-rows:auto}
 
+/* ---------- use cases: what you do, and what happens ---------- */
+.uc-steps{grid-area:c;align-self:start;list-style:none;margin:0;padding:0}
+.uc-s{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:clamp(16px,2vw,24px);padding-bottom:clamp(24px,2.4vw,32px)}
+.uc-s:last-child{padding-bottom:0}
+.uc-s:not(:last-child)::after{content:"";position:absolute;left:19px;top:48px;bottom:8px;width:2px;background:var(--rf-line)}
+.uc-n{grid-row:span 2;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-text);font-size:18px;font-weight:560;font-variant-numeric:tabular-nums}
+.uc-s h3{margin-top:7px;font-size:20px;line-height:1.3;font-weight:560;letter-spacing:-.01em;text-wrap:balance}
+.uc-s p{margin-top:4px;font-size:18px;line-height:1.42;color:var(--rf-text-2);text-wrap:pretty}
+/* wide: the sample card stands beside the steps, so a section is one screen high */
+.uc-g .pd-gh p{margin-top:10px}
+@media (max-width:1199.98px){.uc-g .pd-s{margin-top:36px}}
+@media (min-width:1200px){.uc-g{grid-template-columns:290px minmax(0,1fr) 360px;grid-template-areas:"h c s";grid-template-rows:auto;column-gap:48px}.uc-g .pd-s{margin-top:0}}
+/* the page for stores: one line on top for the seller who came here by mistake */
+.fs-note{padding:12px 0;background:var(--rf-soft);font-size:16px;color:var(--rf-text-2)}
+.fs-note .w{display:block}
+.fs-help .pd-cs{max-width:1000px;margin-inline:auto}
+
 /* ---------- grow ---------- */
-.pd-grow{padding:clamp(72px,9vw,128px) 0}
+.pd-grow{padding:clamp(56px,6.4vw,96px) 0}
 .pd-grow-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:start}
 .pd-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;margin:clamp(22px,2.6vw,32px) 0 10px;padding:0;max-width:440px}
 .pd-nums li{padding:16px 16px 12px;border-radius:var(--rf-r-inner);background:var(--rf-soft)}
@@ -124,14 +143,13 @@
 .pd-list b{color:var(--rf-text);font-weight:500}
 
 /* ---------- the details ---------- */
-.pd-deep{padding:clamp(72px,9vw,128px) 0;background:var(--rf-panel);color:var(--rf-on-panel);--rf-focus:var(--rf-on-panel)}
+.pd-deep{padding:clamp(56px,6.4vw,96px) 0;background:var(--rf-panel);color:var(--rf-on-panel);--rf-focus:var(--rf-on-panel)}
 .pd .pd-head--deep .kick{color:var(--rf-on-panel)}
 .pd .pd-head--deep .kick::before{background:var(--rf-accent-on-panel)}
 .pd-deep .sub{color:var(--rf-on-panel-2)}
 .pd-q{padding:clamp(22px,2.6vw,36px);border-radius:var(--r);background:var(--rf-white);box-shadow:var(--rf-ring);color:var(--rf-text);--rf-focus:var(--rf-text)}
 .pd-q>p{margin-top:12px;font-size:16px;line-height:1.45;color:var(--rf-text-2);text-wrap:pretty}
 .pd-qs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
-@media (min-width:900px){#limits{grid-row:span 2}#fit{grid-column:1/-1}#fit .pd-tick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}}
 .pd-t{width:100%;margin-top:16px;border-collapse:collapse;font-size:16px;line-height:1.4}
 .pd-t th,.pd-t td{padding:12px 20px 12px 0;text-align:left;vertical-align:top;border-bottom:1px solid var(--rf-line)}
 .pd-t thead th{padding-block:0 10px;font-size:15px;font-weight:500;letter-spacing:0;color:var(--rf-text-2)}
@@ -150,7 +168,7 @@
 .pd-end--links{padding-top:0;text-align:center}
 .pd-end--links .h3{margin-bottom:12px}
 .pd-end--links .pd-next{margin-bottom:0}
-.pd-end{padding:clamp(48px,6vw,88px) 0 clamp(72px,9vw,128px)}
+.pd-end{padding:clamp(28px,3.2vw,48px) 0 clamp(56px,6.4vw,96px)}
 .pd-next{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 36px;list-style:none;margin:0 0 clamp(32px,4vw,56px);padding:0}
 
 /* ---------- widths ---------- */
@@ -159,12 +177,13 @@
   .pd-g{grid-template-columns:minmax(0,1fr);grid-template-areas:"h" "c" "s" "k";grid-template-rows:auto;gap:0}
   .pd-g--flat{grid-template-areas:"h" "c"}
   .pd-cs{margin-top:16px}
+  .uc-steps{margin-top:28px}
   .pd-s{max-width:460px}
 }
 @media (max-width:899.98px){
   .pd-top-in{grid-template-columns:minmax(0,1fr)}
   .lp{max-width:460px;margin-top:0}
-  .uc-idx{max-width:560px;justify-self:start}
+  .uc-idx{max-width:none;justify-self:stretch}
   .pd-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
   .pd-three{grid-template-columns:minmax(0,1fr)}
   .pd-grow-in{grid-template-columns:minmax(0,1fr)}
@@ -174,7 +193,7 @@
 @media (max-width:560px){
   .pd .w{width:calc(100% - 40px)}
   .pd-head{text-align:left}
-  .pd-head .sub{margin-inline:0}
+  .pd-head .sub{margin:10px 0 0}
   .pd-foot{text-align:left}
   .pd-all h2{text-align:left}
   .pd-cta .btn{width:100%}

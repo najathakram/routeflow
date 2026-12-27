@@ -60,7 +60,14 @@ const READY_MADE_ROUTES = [
 ];
 
 // components/site-frame/site-frame-nav.ts (NAV_LINKS), the same list the ready-made pages carry.
-const NAV_ITEMS = ["Product", "Use cases", "For stores", "Pricing", "Getting started", "Company"];
+const NAV_ITEMS = [
+  "Product",
+  "Use cases",
+  "Help for stores",
+  "Pricing",
+  "Getting started",
+  "Company",
+];
 
 // ─── T1 — the pages under the site header and footer ────────────────────────
 
@@ -861,8 +868,8 @@ test.describe("T17 — W8 / S5: heading order on the public pages", () => {
 test.describe("T19 — ready-made pages are served, linked and clean", () => {
   const PAGES: Array<[string, RegExp, boolean]> = [
     ["/", /Wholesale orders, invoices, and payments/, true],
-    ["/pricing", titled("Pricing"), true],
-    ["/product", titled("Product"), true],
+    ["/pricing", titled("Pricing: plans from $99 a month"), true],
+    ["/product", titled("Wholesale order and invoice software"), true],
     ["/landing", /Software for wholesalers and distributors/, false],
     ["/getting-started", titled("Getting started"), true],
     ["/does-and-doesnt", titled("What it does and doesn’t do"), true],
@@ -870,8 +877,8 @@ test.describe("T19 — ready-made pages are served, linked and clean", () => {
     ["/security", titled("Security and your data"), true],
     ["/company", titled("Company"), true],
     ["/contact", titled("Contact"), true],
-    ["/use-cases", titled("Use cases"), true],
-    ["/for-stores", titled("For stores"), true],
+    ["/use-cases", titled("Orders, deliveries, and late payments"), true],
+    ["/for-stores", titled("Store sign-in and online ordering"), true],
   ];
 
   for (const [route, title, indexable] of PAGES) {
@@ -1775,15 +1782,8 @@ test.describe("T25 — the founder's note", () => {
       await page.goto("/", { waitUntil: "load" });
       await page.waitForSelector("#founder", { state: "attached", timeout: 60_000 });
       await page.waitForTimeout(2500);
-      // the short version shows below 900 px, the full note at 900 and up; open the note on a phone to check it too
       let seen = await rects();
       expect(seen.length, "a co-founder’s span is on screen").toBeGreaterThan(0);
-      const more = page.locator(".fd-more");
-      if (await more.isVisible()) {
-        await more.click();
-        await page.waitForTimeout(800);
-        seen = seen.concat(await rects());
-      }
       await page.goto("/company", { waitUntil: "load" });
       await page.waitForSelector(".co-body", { state: "attached" });
       await page.waitForTimeout(1500);
@@ -1797,7 +1797,7 @@ test.describe("T25 — the founder's note", () => {
   }
 
   for (const v of VIEWS) {
-    test(`T25 — ${v.name}: home #founder heading wraps in 3 lines or fewer, Read the rest opens in place`, async ({
+    test(`T25 — ${v.name}: home #founder heading wraps in 3 lines or fewer, Read the rest goes to Company`, async ({
       browser,
     }) => {
       test.setTimeout(120_000);
@@ -1834,32 +1834,9 @@ test.describe("T25 — the founder's note", () => {
       expect(h.lines, "heading lines").toBeLessThanOrEqual(3);
       expect(h.right, "heading stays on screen").toBeLessThanOrEqual(h.winW);
       expect(h.docW, "no sideways scroll").toBeLessThanOrEqual(h.winW);
-      const more = page.locator(".fd-more");
-      if (await more.isVisible()) {
-        const y0 = await page.evaluate(() => window.scrollY);
-        await more.click();
-        await page.waitForTimeout(1200);
-        const after = await page.evaluate(() => ({
-          y: window.scrollY,
-          expanded: document.querySelector(".fd-more")!.getAttribute("aria-expanded"),
-          paras: [...document.querySelectorAll(".fd-note p")].filter(
-            (p) => (p as HTMLElement).offsetHeight > 0,
-          ).length,
-        }));
-        expect(Math.abs(after.y - y0), "the tap does not move the page").toBeLessThanOrEqual(1);
-        expect(after.expanded).toBe("true");
-        expect(after.paras, "the full note shows all nine paragraphs").toBe(9);
-      } else {
-        // desktop shows the whole note with no button
-        const paras = await page.evaluate(
-          () =>
-            [...document.querySelectorAll(".fd-note p")].filter(
-              (p) => (p as HTMLElement).offsetHeight > 0,
-            ).length,
-        );
-        expect(paras).toBe(9);
-      }
       expect(errors).toEqual([]);
+      await page.locator(".fd-more").click();
+      await page.waitForURL("**/company");
       await context.close();
     });
 

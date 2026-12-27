@@ -28,12 +28,11 @@ const paragraphs = (html: string, from: string, to: string) => {
 };
 
 describe("Company page", () => {
-  it("tells the founder's story in the same eight paragraphs as the home page", () => {
-    const onHome = paragraphs(home, 'id="fd-note"', "</div>");
-    const onCompany = paragraphs(company, 'class="co-body"', 'class="co-sig"');
+  it("tells the founder's story in eight paragraphs; the home page has the short version and a link to it", () => {
     // owner 12-21: the "imagine a wholesaler's day" paragraph is cut (nine became eight)
-    expect(onHome).toHaveLength(8);
-    expect(onCompany).toEqual(onHome);
+    expect(paragraphs(company, 'class="co-body"', 'class="co-sig"')).toHaveLength(8);
+    expect(home).toContain('<a class="fd-more" href="/company">Read the rest</a>');
+    expect(home).not.toContain("fd-note");
   });
 
   it("has the same heading on both pages, a plain sentence and not a quote", () => {
@@ -47,7 +46,7 @@ describe("Company page", () => {
   });
 
   it("every claim in the note is one the site and the code back (the links go to real pages)", () => {
-    const note = paragraphs(home, 'id="fd-note"', "</div>").join(" ");
+    const note = paragraphs(company, 'class="co-body"', 'class="co-sig"').join(" ");
     for (const href of ["/does-and-doesnt", "/pricing", `mailto:${BRAND.email}`]) {
       expect(note).toContain(`href="${href}"`);
     }
@@ -57,7 +56,7 @@ describe("Company page", () => {
     // owner 12-21: the note shows it is honest instead of announcing it
     expect(note).not.toContain("I want to be honest");
     expect(
-      paragraphs(home, 'id="fd-note"', "</div>").some((p) =>
+      paragraphs(company, 'class="co-body"', 'class="co-sig"').some((p) =>
         p.startsWith(`${BRAND.name} is still new.`),
       ),
     ).toBe(true);
@@ -91,16 +90,14 @@ describe("Company page", () => {
       expect(note).toContain(owner);
     for (const cut of ["imagine a wholesaler", "fill that gap", "so we know what you need"])
       expect(note).not.toContain(cut);
-    // the short version on a phone opens on the same first sentence and the same ask for help
+    // the short version on the home page opens on the same first sentence and the same ask for help
     const short = paragraphs(home, 'class="fd-short"', "</div>");
     expect(short).toHaveLength(3);
     // "co-founder’s" is one unbreakable word in the short version and in the full note, with a rule that holds at every width
     expect(short[1]).toContain('my <span class="nb">co-founder’s</span> father');
     expect(note).toContain('with my <span class="nb">co-founder’s</span> father, a wholesaler.');
-    expect(read("css/site.css")).toContain(
-      ".fd-short .nb,.fd-note .nb,.co-body .nb{white-space:nowrap}",
-    );
-    expect(short[0]).toBe(paragraphs(home, 'id="fd-note"', "</div>")[0]);
+    expect(read("css/site.css")).toContain(".fd-short .nb,.co-body .nb{white-space:nowrap}");
+    expect(short[0]).toBe(paragraphs(company, 'class="co-body"', 'class="co-sig"')[0]);
     expect(short[1]).toBe(
       `We built ${BRAND.name} with wholesalers who use it every day, starting with my <span class="nb">co-founder’s</span> father.`,
     );

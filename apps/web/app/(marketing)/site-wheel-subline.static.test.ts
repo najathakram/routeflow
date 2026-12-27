@@ -85,13 +85,12 @@ describe("K14a: the wheel's sub line is one string in home.html and rf-wheel-up.
 
   // The home page has no wheel still and no sub line any more: its one wheel is the story's ring, drawn by
   // home-scenes.js. What the page says about the name moved to the story's opening line, which reads the token.
-  // Owner 12-21: the opening line says what the product does ("From the order to the payment, by the box or the
-  // piece") instead of naming a category, so the name now reaches the page only through the token.
+  // Owner 12-21: the opening line says what the product does, of naming a category (the line above it does that, W-3299), so the name now reaches the page only through the token.
   it("the page has no wheel still, and the story's opening line says what it does, with no typed name", () => {
     expect(home).not.toContain('data-scene="wheel"');
     const raw = servedWithSentinel();
     expect(raw).toContain(
-      '<h1 id="hx-h">From the order to the payment, by the box or the piece</h1>',
+      '<h1 id="hx-h">Take&nbsp;orders. Send&nbsp;invoices. Get&nbsp;paid.</h1>',
     );
     expect(raw).not.toContain("is an app for wholesalers");
     expect(raw).not.toContain(BRAND.name + " is an app for wholesalers");

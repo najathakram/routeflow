@@ -30,25 +30,25 @@ export const routes: MarketingRoute[] = [
   {
     slug: "product",
     label: "Product",
-    title: "Product",
+    title: "Wholesale order and invoice software",
     description: `What ${site.name} does for businesses that sell to stores: orders, bills, payments, stock, delivery, and counter sales. 14 days free, no card needed.`,
   },
   {
     slug: "use-cases",
     label: "Use cases",
-    title: "Use cases",
+    title: "Orders, deliveries, and late payments",
     description: `What to do in ${site.name} when a store calls, orders online, pays, or is late, and when your stock is low. 14 days free, no card needed.`,
   },
   {
     slug: "for-stores",
-    label: "For stores",
-    title: "For stores",
+    label: "Help for stores",
+    title: "Store sign-in and online ordering",
     description: `If your seller uses ${site.name}, sign in to order online at your own prices, and to see your orders, invoices, and payments. It’s free for stores.`,
   },
   {
     slug: "pricing",
     label: "Pricing",
-    title: "Pricing",
+    title: "Pricing: plans from $99 a month",
     description: `${site.name} plans from $99 a month. Starter, Growth, Scale, and Enterprise. 14 days free, no card needed.`,
   },
   {

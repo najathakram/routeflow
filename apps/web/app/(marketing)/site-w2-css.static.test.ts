@@ -195,14 +195,7 @@ describe("P14: the plan-table header cells share a baseline", () => {
 // .band-ink: used by no static page (a role class for the React pages); .site-header.on-dark: the class is set by script.
 const RUN_TIME_ONLY: string[] = [".band-ink", ".site-header.on-dark"];
 /** Surfaces painted with the ink token, directly or as --rf-text or --rf-btn (A10). None has a focusable element inside it; some (.btn-primary, .cta) are controls themselves. The walk reads rings on every row against the live backdrop, so it needs no list of bands. */
-const INK_SURFACES: string[] = [
-  ".btn-primary",
-  ".cta",
-  ".gs-n",
-  ".home .inc-i .inc-ic",
-  ".pd-cross li",
-  ".pd-tick li",
-];
+const INK_SURFACES: string[] = [".btn-primary", ".cta", ".gs-n", ".pd-cross li", ".pd-tick li"];
 /** The tokens that resolve to the ink colour the walk calls a band: the ink itself, the text token and the button token (S4, S15). */
 const INK_TOKENS: string[] = ["--rf-ink", "--rf-text", "--rf-btn"]; // --rf-btn is the site blue since 12-22, dark like ink
 

@@ -10,7 +10,7 @@
 .home .w{width:min(1200px,100% - 48px);margin-inline:auto}
 .home main{display:block}
 
-.sl-big,.fd-short,.fd-more{display:none}
+.sl-big{display:none}
 
 /* ---------- app kit: one look for every product screen (modelled on apps/web) ---------- */
 .a-line{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.2fr) auto;gap:14px;align-items:center;padding:11px 14px;border-top:1px solid var(--app-line)}
@@ -35,7 +35,7 @@
 /* ---------- 2. Problem ---------- */
 
 /* ---------- 3. Sell ---------- */
-.sl-a{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:56px;align-items:center;padding:clamp(100px,11vw,150px) 0 clamp(40px,5vw,72px)}
+.sl-a{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:56px;align-items:center;padding:clamp(56px,6.4vw,96px) 0 clamp(40px,5vw,72px)}
 .sl-vis{position:relative}
 .sl-art{width:100%;max-width:540px;margin:0 auto -18px;overflow:visible}
 .sl-floor{fill:rgba(15,27,45,.07)}
@@ -52,7 +52,7 @@
 .a-line--big .a-q>p:first-child{font-size:15px}
 .a-line--big .a-help{font-size:13.5px}
 .sl-math{margin:0 16px;padding-top:12px;border-top:1px solid var(--app-line);font:500 14px var(--app);color:var(--app-ink-3);font-variant-numeric:tabular-nums}
-.sl-b{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:56px;align-items:center;padding:clamp(40px,5vw,72px) 0 clamp(100px,11vw,150px)}
+.sl-b{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:56px;align-items:center;padding:clamp(40px,5vw,72px) 0 clamp(56px,6.4vw,96px)}
 .sl-tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;list-style:none;margin:0;padding:0}
 .tier{position:relative;background:var(--rf-white);border-radius:var(--r);box-shadow:var(--rf-ring);padding:20px 20px 20px;font-family:var(--app)}
 .tier-ic{display:block;width:44px;height:44px;padding:10px;border-radius:var(--rf-r-tile);background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text));stroke-width:1.8;margin-bottom:16px}
@@ -77,16 +77,17 @@
 .ct-note{margin-top:16px;font-size:16px;font-weight:500;color:var(--ink)}
 
 /* ---------- 8b. Use cases, by name ---------- */
-.inc{background:var(--rf-white);padding:clamp(100px,11vw,150px) 0 clamp(64px,7vw,96px);scroll-margin-top:var(--rf-header-h)}
+.inc{background:var(--rf-white);padding:clamp(56px,6.4vw,96px) 0;scroll-margin-top:var(--rf-header-h)}
 .inc-head{text-align:center;margin-bottom:clamp(48px,6vw,80px)}
 .inc-head .sub{margin-inline:auto}
 .inc-grid,.inc-more{list-style:none;margin:0;padding:0}
-.inc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(28px,3vw,44px) clamp(20px,2.6vw,36px)}
+.inc-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(28px,3vw,44px) clamp(20px,2.6vw,36px)}
 .inc summary{display:block;list-style:none}
 .inc summary::-webkit-details-marker{display:none}
 .inc-i .inc-ic{display:block;width:44px;height:44px;padding:10px;border-radius:var(--rf-r-tile);background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text));stroke-width:1.8}
 .inc-i h3{margin-top:16px}
 .inc-i p{margin-top:6px;font-size:16px;line-height:1.45;color:var(--rf-text-2)}
+.inc-go{margin-top:8px;font-size:16px}
 .inc-plus{display:none}
 .inc-all{margin-top:clamp(28px,3.4vw,48px)}
 .inc-label{margin-top:clamp(48px,6vw,72px);text-align:center;font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em}
@@ -103,10 +104,8 @@
 .fd{background:var(--rf-white)}
 .fd-in{max-width:880px;padding:clamp(100px,11vw,160px) 0}
 .fd-q{font-size:clamp(40px,5.6vw,84px);line-height:1.04;letter-spacing:-.04em;font-weight:560;text-wrap:balance}
-.fd-note{margin-top:clamp(36px,4vw,56px);font-size:clamp(19px,1.45vw,21px);line-height:1.62;color:var(--rf-text-2);max-width:37em}
-.fd-note p+p{margin-top:1em}
-.fd-note:focus{outline:none}
-.fd-note a{color:var(--rf-link);font-weight:500;text-underline-offset:3px}
+.fd-short p+p{margin-top:.8em}
+.fd-more{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-size:18px;font-weight:500}
 .fd-sig{display:flex;align-items:center;gap:16px;margin-top:36px}
 .fd-mono{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--rf-panel);color:var(--rf-on-panel);font-weight:560;font-size:18px;letter-spacing:.02em;--rf-focus:var(--rf-on-panel)}
 .fd-sig b{display:block;font-size:18px;font-weight:560}
@@ -223,14 +222,6 @@
   /* Founder */
   .fd-in{padding:60px 0}
   .fd-q{font-size:clamp(32px,9vw,46px);line-height:1.08;letter-spacing:-.03em}
-  .fd-short,.fd-note{margin-top:20px;font-size:18px;line-height:1.42}
-  .fd-short p+p,.fd-note p+p{margin-top:.6em}
-  .fd-short{color:var(--rf-text-2)}
-  .fd-more{align-items:center;min-height:44px;margin-top:6px;padding:0;border:0;background:none;font:inherit;font-size:18px;font-weight:500;color:var(--rf-link);cursor:pointer}
-  .js .fd:not(.open) .fd-note{display:none}
-  .js .fd:not(.open) .fd-short{display:block}
-  .js .fd-more{display:inline-flex}
-  .js .fd.open .fd-more{display:none}
   .fd-sig{margin-top:16px}
   .fd-mono{width:48px;height:48px;font-size:16px}
 

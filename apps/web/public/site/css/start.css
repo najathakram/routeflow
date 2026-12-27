@@ -1,6 +1,7 @@
 /* Getting started. Sits on product.css (same tokens, same page frame); only the numbered steps are new. */
 .pd-top .pd-s{grid-area:auto;align-self:center;margin-top:0;width:100%;max-width:440px;justify-self:end}
-.gs-steps{padding:clamp(24px,4vw,56px) 0 clamp(72px,9vw,128px)}
+.gs-steps{padding:clamp(24px,4vw,56px) 0 clamp(56px,6.4vw,96px)}
+.gs-steps--join{padding-top:clamp(56px,6.4vw,96px)}
 .gs-list{list-style:none;margin:0 auto;padding:0;max-width:880px;counter-reset:gs;display:grid;gap:0}
 .gs-step{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);column-gap:clamp(16px,2.4vw,28px);padding-bottom:clamp(28px,3.4vw,44px)}
 .gs-step:last-child{padding-bottom:0}
@@ -29,7 +30,7 @@
   .gs-step p{font-size:16px}
 }
 
-.gs-people{padding:clamp(72px,9vw,128px) 0}
+.gs-people{padding:clamp(56px,6.4vw,96px) 0}
 .gs-people .pd-head{margin-bottom:clamp(40px,5vw,72px)}
 /* Five answers in two columns: the last one spans both, so no cell sits empty. */
 @media (min-width:900px){.gs-q #q-help{grid-column:1/-1}}

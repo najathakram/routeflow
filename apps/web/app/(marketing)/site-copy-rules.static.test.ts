@@ -313,7 +313,7 @@ const ILLUSTRATIONS: Record<string, number> = {
   product: 5,
   security: 1,
   "for-stores": 1,
-  "use-cases": 2,
+  "use-cases": 4,
 };
 
 describe("T10: copy rules over the visible text of every page", () => {

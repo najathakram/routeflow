@@ -35,8 +35,9 @@
     });
   }
   var header = $(".site-header"); // the shared chrome (hook, shadow, menu) is js/chrome.js
-  /* The header turns dark over a dark section. A thin strip at header height decides; no scroll reads. */
-  var darks = $$(".pb, .end");
+  /* The header turns dark over a dark section. A thin strip at header height decides; no scroll reads.
+     section.end, not .end: a label inside three drawings carries that class too. */
+  var darks = $$(".pb, section.end");
   if (header && darks.length && "IntersectionObserver" in W) {
     var under = new IntersectionObserver(function (en) {
       en.forEach(function (e) { e.target.__rfUnder = e.isIntersecting; });
@@ -44,15 +45,6 @@
     }, { rootMargin: "-30px 0px -92% 0px" });
     darks.forEach(function (x) { under.observe(x); });
   }
-  /* Founder: about 50 words first; the button swaps in the full note, which is unchanged. */
-  var fdMore = $(".fd-more");
-  if (fdMore) fdMore.addEventListener("click", function () {
-    var fd = fdMore.closest(".fd"), note = $(".fd-note", fd);
-    fd.classList.add("open"); fdMore.setAttribute("aria-expanded", "true");
-    if (note) note.focus({ preventScroll: true });
-    if (W.gsap && note && html.classList.contains("js-motion")) W.gsap.from(note, { opacity: 0, y: 12, duration: 0.5, clearProps: "all" });
-    if (refreshSoon) refreshSoon();
-  });
   /* Use cases: on a wide screen everything is open and there is nothing to tap. On a phone, the names first; a tap opens one.
      Without JS the details stay open, so nothing is ever out of reach. */
   var ucs = $$(".inc details"), wide = W.matchMedia("(min-width: 900px)");
@@ -321,7 +313,7 @@
       /* The block only moves (its heading is never faded; the lines under it fade through revealOnce below). Starts visible. */
       g.fromTo($(".fd-in", s), { y: 64 }, { y: 0, immediateRender: false, duration: 1, ease: "power3.out", scrollTrigger: { trigger: s, start: EDGE, onEnter: go, toggleActions: "none none none none", refreshPriority: BELOW } });
       settle($(".fd-q", s), BELOW, c.desk ? 1.08 : 1.05, c.desk ? "top 88%" : EDGE);
-      revealOnce($$(".fd .kick, .fd-short p, .fd-more, .fd-note p, .fd-sig", s), BELOW, 18, 0.1);
+      revealOnce($$(".fd .kick, .fd-short p, .fd-more, .fd-sig", s), BELOW, 18, 0.1);
     });
   }
   function initPricing(s) {

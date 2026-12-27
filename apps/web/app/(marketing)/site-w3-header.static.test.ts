@@ -185,8 +185,8 @@ describe("P01 and the band line", () => {
     expect(Number(css.match(/\.pcard \.checks\{margin-bottom:(\d+)px/)?.[1])).toBeLessThanOrEqual(
       23,
     );
-    // home's cards hold a .pm meter, not a list: it does not push itself apart from the text above it either
-    expect(read("css/home-up.css")).not.toMatch(/\.pm\{[^}]*margin:auto/);
+    // the cards hold a .pm meter, not a list: it does not push itself apart from the text above it either
+    expect(css).not.toMatch(/\.pm\{[^}]*margin:auto/);
   });
 
   it("the card rows come from the grid: no typed min-height on .pfor outside the no-subgrid fallback (SA-1200 K1)", () => {
@@ -218,14 +218,7 @@ describe("P01 and the band line", () => {
       const doc = new JSDOM(html).window.document;
       const cards = Array.from(doc.querySelectorAll(".pgrid--4 > .pcard"));
       expect(cards.length).toBe(4);
-      const order = [
-        page === "home" ? "h3" : "h2",
-        ".pfrom",
-        ".pprice",
-        ".pfor",
-        page === "home" ? ".pm" : "ul.checks",
-        "a.pbtn",
-      ];
+      const order = [page === "home" ? "h3" : "h2", ".pfrom", ".pprice", ".pfor", ".pm", "a.pbtn"];
       for (const c of cards) {
         const kids = Array.from(c.children);
         counts.push(kids.length);

@@ -115,16 +115,16 @@ const blockAfter = (s: string, from: number): string => {
 describe("W13 (SA-1203 A12 K4): the T16_SIZE_ONLY exemption list is short and its length is pinned", () => {
   it("holds only controls one window size leaves out", () => {
     expect(T16_SIZE_ONLY.map((e) => [e.size, e.selector, e.state])).toEqual([
-      ["1440x900", ".fd-more", "not-rendered"],
       ["390x844", ".fq-x > summary", "not-rendered"],
     ]);
-    expect(T16_SIZE_ONLY_LENGTH).toBe(2);
+    expect(T16_SIZE_ONLY_LENGTH).toBe(1);
     expect(sizeOnlyLengthOk(T16_SIZE_ONLY)).toBe(true);
     expect(sizeOnlyEntryProblems(T16_SIZE_ONLY)).toEqual([]);
   });
 
   it("W13: a list with one added entry turns the length pin red", () => {
     const planted = [
+      ...T16_SIZE_ONLY,
       {
         page: "/",
         size: "1440x900",

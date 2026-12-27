@@ -25,7 +25,6 @@ const PAGES = [
   "company.html",
   "contact.html",
   "use-cases.html",
-  "for-stores.html",
 ];
 
 const nav = require(path.join(SITE, "js/auth-nav.js")) as {
@@ -91,4 +90,18 @@ describe("every page carries the swap", () => {
       expect(html).toContain('href="/buyer/login">Store sign in</a>');
     },
   );
+
+  // W-3299: whoever reads the page for stores is a store, so its header and menu offer the store's door only
+  it("for-stores.html: the header and the phone menu sign in a store; the seller's door is in the footer", () => {
+    const html = fs.readFileSync(path.join(SITE, "for-stores.html"), "utf8");
+    const footer = html.indexOf('<footer class="site-footer"');
+    expect(footer).toBeGreaterThan(0);
+    const top = html.slice(0, footer);
+    expect(
+      top.match(/href="\/buyer\/login"[^>]*>Sign in as a store/g)?.length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(top).not.toContain('href="/login"');
+    expect(html.slice(footer)).toMatch(/<a[^>]*href="\/login"[^>]*>Sign in<\/a>/);
+    expect(html).toContain('<script src="/site/js/auth-nav.js"></script>');
+  });
 });

@@ -173,10 +173,12 @@ describe("the colour is decoration, not a new claim", () => {
     expect(css).toContain(".home #use-cases .kick::before,");
   });
 
-  it("the short list of eight use-case cards is there (every one is on /use-cases) and the page sets no --pc/--pi anywhere (lane 2.3-home took them out)", () => {
+  it("the short list of nine use-case cards is there, each with a link to its own part of a page, and the page sets no --pc/--pi anywhere (lane 2.3-home took them out)", () => {
     const cards = home.match(/<li class="inc-i"[^>]*>/gi) ?? [];
-    expect(cards).toHaveLength(8);
-    expect(read("use-cases.html").match(/<li class="pd-c">/g)?.length).toBeGreaterThanOrEqual(11);
+    expect(cards).toHaveLength(9);
+    const links = [...home.matchAll(/class="link inc-go" href="\/(use-cases|product)#([a-z]+)"/g)];
+    expect(links).toHaveLength(9);
+    for (const [, page, id] of links) expect(read(`${page}.html`)).toContain(`id="${id}"`);
     expect(home).not.toMatch(/--p[ci]\s*:/);
   });
 

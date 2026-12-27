@@ -8,20 +8,22 @@ import { BRAND } from "@routeflow/types/brand";
 export const NAV_LINKS = [
   { href: "/product", label: "Product" },
   { href: "/use-cases", label: "Use cases" },
-  { href: "/for-stores", label: "For stores" },
+  { href: "/for-stores", label: "Help for stores" },
   { href: "/pricing", label: "Pricing" },
   { href: "/getting-started", label: "Getting started" },
   { href: "/company", label: "Company" },
 ] as const;
 
-export const MENU_LINKS = [
-  ...NAV_LINKS.slice(0, 5),
-  { href: "/does-and-doesnt", label: "What it does and doesn’t do" },
-  { href: "/data-in-and-out", label: "Data in and out" },
-  { href: "/security", label: "Security and your data" },
-  { href: "/company", label: "Company" },
+// The three pages the header has no room for sit under Product, where their breadcrumb puts them.
+export const MENU_LINKS: readonly { href: string; label: string; sub?: boolean }[] = [
+  NAV_LINKS[0],
+  { href: "/does-and-doesnt", label: "What it does and doesn’t do", sub: true },
+  { href: "/data-in-and-out", label: "Data in and out", sub: true },
+  { href: "/security", label: "Security and your data", sub: true },
+  ...NAV_LINKS.slice(1),
   { href: "/#faq", label: "Questions" },
-] as const;
+  { href: "/buyer/login", label: "Store sign in" },
+];
 
 export const FOOTER_COLUMNS = [
   {

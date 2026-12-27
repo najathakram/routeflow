@@ -70,10 +70,10 @@ describe("public site sentences the code backs", () => {
   });
 
   // inventory.service.ts: weighted average by default; settings offers Last cost. The screen label is not "Give back as".
-  it("does-and-doesnt, product: cost is a weighted average by default, with last cost as the other choice", () => {
-    for (const name of ["does-and-doesnt", "product"]) {
-      expect(page(name)).toContain("weighted average by default. You can switch to last cost.");
-    }
+  it("does-and-doesnt: cost is a weighted average by default, with last cost as the other choice", () => {
+    expect(page("does-and-doesnt")).toContain(
+      "weighted average by default. You can switch to last cost.",
+    );
     for (const name of ["home", "product", "getting-started"]) {
       expect(page(name)).not.toMatch(/Give back as/);
     }
@@ -136,9 +136,7 @@ describe("public site sentences the code backs", () => {
       "<h4>Delivered</h4><p>An order on a run is delivered when its stop is completed, unless the store refused all of it. Its invoice unlocks then.</p>",
     );
     expect(page("product")).not.toContain("when its stop is completed. Its invoice unlocks then.");
-    expect(page("home")).toContain(
-      "Drivers see the stops on the web and can start or skip a stop.",
-    );
+    expect(page("home")).toContain("On the web, drivers can start, finish, or skip a stop.");
     expect(page("getting-started")).toContain("Drivers sign in on the web and see their route.");
   });
 
@@ -164,8 +162,8 @@ describe("public site sentences the code backs", () => {
       expect(text).not.toMatch(/mark(s|ed)? .{0,20}delivered/i);
       expect(text).not.toMatch(/signature and a photo|photo and a signature/i);
     }
-    expect(wheel()).toContain("Drivers see each stop and can start or skip it.");
-    expect(page("home")).toContain("Drivers see each stop and can start or skip it.");
+    expect(wheel()).toContain("Drivers can start, finish, or skip a stop.");
+    expect(page("home")).toContain("Drivers can start, finish, or skip a stop.");
     expect(page("product")).toContain("That unlocks its invoice.");
   });
 

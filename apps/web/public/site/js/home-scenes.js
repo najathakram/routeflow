@@ -189,6 +189,7 @@
     place(q(".ripple"), R0.x, R0.y, { scale: R0.s, autoAlpha: 0 });
     place(q(".pill"), 200, FRONT_O + 24, { autoAlpha: 0 });
     place(q(".oshadow"), 200, FRONT_O, { autoAlpha: 0 });
+    g.set([q(".stx-ord"), q(".stx-inv")], { xPercent: -50, yPercent: -50, autoAlpha: 0 }); g.set([q(".stx-check")].concat(qa(".stx-now")), { autoAlpha: 0 });
     qa(".stx-svg .obj").forEach(function (o) { place(o, 200, FRONT_O - 22, { autoAlpha: 0 }); });
     bts.forEach(function (b) { place(b, -32, -6, { scale: 0.5, autoAlpha: 0 }); });
     place(tws[0], -28, -8); place(tws[1], 26, -8);
@@ -208,6 +209,9 @@
     function turnI(deg, t, dur) { tl.to([ringI, wallI], { rotation: deg, duration: dur, ease: IO }, t); }
     function objIn(sel, y, t) { tl.fromTo(sel, { y: y - 20, autoAlpha: 0 }, { y: y, autoAlpha: 1, duration: 0.22, ease: OUT, immediateRender: false }, t); }
     function objOut(sel, t, extra) { tl.to(sel, Object.assign({ y: "-=14", autoAlpha: 0, duration: 0.14, ease: IN }, extra || {}), t); }
+    // The two sample cards are HTML over the wheel, so their words are as large as on the other pages.
+    function cardIn(sel, t) { tl.fromTo(q(sel), { y: 36, scale: 0.92, autoAlpha: 0 }, { y: 0, scale: 1, autoAlpha: 1, duration: 0.24, ease: OUT, immediateRender: false }, t); }
+    function cardOut(sel, t) { tl.to(q(sel), { y: -28, autoAlpha: 0, duration: 0.16, ease: IN }, t); }
     function lit(p, t, on) { tl.to(p.col, { opacity: on ? 1 : 0, duration: on ? 0.25 : 0.24, ease: on ? OUT : IO }, t).to(p.icl, { opacity: on ? 1 : 0, duration: on ? 0.25 : 0.24, ease: on ? OUT : IO }, t); }
 
     // 1 - the mess falls in, each piece lands in its own segment
@@ -232,11 +236,10 @@
     tl.to(q(".pill"), { autoAlpha: 1, duration: 0.15 }, 2.85).to(q(".pill"), { autoAlpha: 0, duration: 0.12 }, 3.28);
 
     // 3 - Orders
-    cap(3, 3.3);
-    tl.to(q(".oshadow"), { autoAlpha: 1, duration: 0.2 }, 3.4); objIn(q(".oSheet"), FRONT_O, 3.38);
+    cap(3, 3.3); cardIn(".stx-ord", 3.36);
 
     // 4 - Box or piece (inner ring)
-    cap(4, 4.4); objOut(q(".oSheet"), 4.4);
+    cap(4, 4.4); cardOut(".stx-ord", 4.4); tl.to(q(".oshadow"), { autoAlpha: 1, duration: 0.2 }, 4.7);
     turnI(180, 4.42, 0.5);
     tl.to(q(".oshadow"), { y: FRONT_I, scaleX: 1.5, duration: 0.3 }, 4.5).set([q(".oBox"), q(".oBottles")], { x: 214, y: FRONT_I - 22 }, 4.5);
     objIn(q(".oBox"), FRONT_I, 4.86); tl.set(q(".oBottles"), { y: FRONT_I, autoAlpha: 1 }, 4.9).to(q(".oBox .flapL"), { y: -8, autoAlpha: 0, duration: 0.16, ease: OUT }, 5.02);
@@ -253,33 +256,41 @@
     // 6 - Invoices
     cap(6, 6.8);
     tl.to(q(".oTruck"), { x: 290, autoAlpha: 0, duration: 0.26, ease: IN }, 6.82).to(tws, { rotation: -1000, duration: 0.26, ease: IN }, 6.82);
-    turnO(-36, 6.9, 0.45); tl.to(q(".oshadow"), { scaleX: 1, duration: 0.2 }, 7.0); objIn(q(".oInv"), FRONT_O, 7.3);
+    tl.to(q(".oshadow"), { autoAlpha: 0, duration: 0.15 }, 6.9); turnO(-36, 6.9, 0.45); cardIn(".stx-inv", 7.1);
 
     // 7 - Payments
     cap(7, 8.0);
     turnO(-72, 8.06, 0.45);
-    tl.fromTo(q(".oCheck"), { x: 214, y: FRONT_O - 150, rotation: 16, autoAlpha: 0 }, { y: FRONT_O - 30, rotation: -8, autoAlpha: 1, duration: 0.3, ease: IN, immediateRender: false }, 8.44);
+    tl.fromTo(q(".stx-check"), { y: -150, rotation: 16, autoAlpha: 0 }, { y: 0, rotation: -8, autoAlpha: 1, duration: 0.3, ease: IN, immediateRender: false }, 8.3)
+      .to(qa(".stx-was"), { autoAlpha: 0, duration: 0.1 }, 8.6).to(qa(".stx-now"), { autoAlpha: 1, duration: 0.14 }, 8.64);
 
-    // 8 - the ring finishes the circle
-    cap(8, 9.25); objOut([q(".oInv"), q(".oCheck")], 9.24); tl.to(q(".oshadow"), { autoAlpha: 0, duration: 0.15 }, 9.24);
-    turnO(-360, 9.32, 1.7);
-    tl.to(q(".pill"), { autoAlpha: 1, duration: 0.12 }, 9.48).to(q(".pill"), { autoAlpha: 0, duration: 0.12 }, 10.72);
+    // 8 - the ring goes on past the four parts the story has not shown yet; the name waits at each one
+    cap(8, 9.25); cardOut(".stx-inv", 9.24);
+    [-108, -144, -180, -252].forEach(function (deg, k) {
+      var t = 9.32 + k * 0.4;
+      turnO(deg, t, 0.18); tl.to(q(".pill"), { autoAlpha: 1, duration: 0.05 }, t + 0.13).to(q(".pill"), { autoAlpha: 0, duration: 0.05 }, t + 0.38);
+    });
 
-    // 9 - one system: the wheel closes and ripples
-    OUTER.concat(INNER).forEach(function (dd, k) { var p = pcs[dd[0]]; tl.to([p.top, p.wall], { x: 0, y: 0, duration: 0.5, ease: IO }, 10.7 + k * 0.012); lit(p, 10.95 + k * 0.012, false); });
-    tl.to(q(".hub"), { y: 0, duration: 0.4, ease: IO }, 10.8)
-      .to(tiltW, { autoAlpha: 0, duration: 0.2, ease: "none" }, 10.95)
-      .to([tilt, tiltW], { x: R0.x, y: R0.y, scaleX: R0.s, scaleY: R0.s, duration: 0.55 }, 10.95)
-      .fromTo(q(".ripple"), { autoAlpha: 0.9, scale: R0.s }, { autoAlpha: 0, scale: R0.s * 1.32, duration: 0.5, ease: OUT, immediateRender: false }, 11.5)
-      .to({}, { duration: 0.5 }, 11.7);
+    // 9 - one system: the wheel closes, ripples, and lets the page go
+    turnO(-360, 10.92, 0.55);
+    OUTER.concat(INNER).forEach(function (dd, k) { var p = pcs[dd[0]]; tl.to([p.top, p.wall], { x: 0, y: 0, duration: 0.4, ease: IO }, 10.92 + k * 0.006); lit(p, 11.02 + k * 0.006, false); });
+    tl.to(q(".hub"), { y: 0, duration: 0.4, ease: IO }, 10.96)
+      .to(tiltW, { autoAlpha: 0, duration: 0.18, ease: "none" }, 11.02)
+      .to([tilt, tiltW], { x: R0.x, y: R0.y, scaleX: R0.s, scaleY: R0.s, duration: 0.5 }, 11.02)
+      .fromTo(q(".ripple"), { autoAlpha: 0.9, scale: R0.s }, { autoAlpha: 0, scale: R0.s * 1.32, duration: 0.3, ease: OUT, immediateRender: false }, 11.45);
 
     var marks = [0.2, 2.15, 3.4, 4.5, 5.7, 6.9, 8.1, 9.35], last = -1;
     function hud() {
       var t = tl.time(), n = 0; marks.forEach(function (x) { if (t >= x) n++; });
       g.set(progB, { scaleX: tl.progress() });
-      if (n !== last) { last = n; steps.forEach(function (li, k) { var s = k + 3; li.className = n === s ? "on" : (n > s ? "done" : ""); }); q(".stx-steps").style.opacity = (n >= 3 && n <= 7) ? 1 : 0; }
+      if (n !== last) { last = n; steps.forEach(function (li, k) { var s = k + 3; li.className = n === s ? "on" : (n > s ? "done" : ""); li.firstChild.setAttribute("aria-current", n === s ? "step" : "false"); }); q(".stx-steps").classList.toggle("is-on", n >= 3 && n <= 7); }
+      q(".stx-skip").classList.toggle("is-on", t > 0.1 && t < 11.2);
     }
     hud();
-    ST.create({ trigger: sec, start: function () { return "top " + (d.querySelector(".site-header, header") ? d.querySelector(".site-header, header").offsetHeight : 64); }, end: "bottom bottom", scrub: 0.5, animation: tl });
+    var st = ST.create({ trigger: sec, start: function () { return "top " + (d.querySelector(".site-header, header") ? d.querySelector(".site-header, header").offsetHeight : 64); }, end: "bottom bottom", scrub: 0.5, animation: tl });
+    // A step takes you to its scene, a little way in, so its card or its object is there.
+    steps.forEach(function (li, k) {
+      li.firstChild.addEventListener("click", function () { W.scrollTo({ top: st.start + (st.end - st.start) * (marks[k + 2] + 0.8) / tl.duration(), behavior: "smooth" }); });
+    });
   })();
 })();
