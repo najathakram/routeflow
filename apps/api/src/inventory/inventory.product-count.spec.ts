@@ -498,6 +498,35 @@ describe("InventoryService reasons and countProduct (SA-828 / SA-804(3))", () =>
       );
     });
 
+    it("W-3332: a repeat under the same key sends no stock alert", async () => {
+      const store = new Map<string, unknown>();
+      (service as any).idempotency = {
+        hashFor: (key: string) => key,
+        acquireLock: jest.fn(),
+        check: jest.fn(async (key: string) => store.get(key) ?? null),
+        save: jest.fn(async (key: string, _t: string, _s: string, v: unknown) => {
+          store.set(key, JSON.parse(JSON.stringify(v)));
+        }),
+      };
+      const empty = row({ currentStock: D(0) });
+      prisma.product.findUnique.mockResolvedValue(empty);
+      prisma.product.findMany.mockResolvedValue([empty]);
+      prisma.product.update.mockResolvedValue({ currentStock: D(12) });
+      const alerts = jest.spyOn(service, "fireStockAlerts").mockImplementation(() => undefined);
+      const again = () =>
+        (service.countProduct as (...a: unknown[]) => Promise<unknown>).call(
+          service,
+          "prod-1",
+          adjust({ sign: "+" }),
+          "u-1",
+          "key-1",
+        );
+      await again();
+      await expect(again()).resolves.toMatchObject({ replayed: true });
+      expect(prisma.stockMovement.create).toHaveBeenCalledTimes(1);
+      expect(alerts.mock.calls).toEqual([[["prod-1"]], [[]]]);
+    });
+
     it("an undated count does not replay", async () => {
       prisma.product.update.mockResolvedValue({ currentStock: D(36) });
       const spy = jest.spyOn(service, "recomputeProductInTx").mockResolvedValue(undefined as never);

@@ -125,13 +125,18 @@ export function useRecordAdjustment() {
  */
 export function useProductCount(productId: string) {
   const qc = useQueryClient();
+  // W-3332: one key per open window, as in useRecordPurchase.
+  const [key] = React.useState(mintSaleKey);
   return useMutation({
     meta: { localErrorToast: true },
     mutationFn: (body: ProductCountRequest) =>
       apiClient
-        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body)
+        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
+          headers: { "Idempotency-Key": key },
+        })
         .then((r) => r.data),
-    onSuccess: () => {
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

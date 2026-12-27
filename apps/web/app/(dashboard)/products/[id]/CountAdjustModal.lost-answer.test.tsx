@@ -1,0 +1,145 @@
+import * as React from "react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithProviders } from "@/test-utils/render";
+import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
+import { CountAdjustModal } from "./CountAdjustModal";
+
+/** W-3332: Save pressed again after a lost answer must send the same Idempotency-Key, so an adjustment counts once. */
+
+const mockPost = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    post: (...a: unknown[]) => mockPost(...a),
+    get: jest.fn().mockResolvedValue({ data: { data: [] } }),
+  },
+}));
+jest.mock("@/lib/api/product-units", () => ({
+  useUnitsEnabled: () => false,
+  useProductUnits: () => ({ data: undefined }),
+}));
+
+const product = { id: "p-1", name: "Acme Cola", unit: "each", currentStock: 100 };
+const UNSAVED =
+  "We couldn't confirm that this adjustment was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.";
+const ALREADY = "This adjustment is saved. It was counted once.";
+const lost = Object.assign(new Error("Network Error"), { isAxiosError: true, code: "ERR_NETWORK" });
+const refused = Object.assign(new Error("Request failed"), {
+  response: { status: 400, data: { message: "no" } },
+});
+
+beforeEach(() => {
+  mockPost.mockReset();
+  mockPost.mockResolvedValue({ data: { stockAfter: 90 } });
+});
+
+const amount = () => screen.getByLabelText(/^each\b/) as HTMLInputElement;
+const type = (v: string) => fireEvent.change(amount(), { target: { value: v } });
+
+/** Opens the window, on Adjust / Remove 10 (or Set count 10), reason chosen. */
+function openWindow(mode: "Adjust" | "Set count" = "Adjust", queryClient?: QueryClient) {
+  const onClose = jest.fn();
+  const view = renderWithProviders(<CountAdjustModal product={product} onClose={onClose} />, {
+    queryClient,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: mode }));
+  type("10");
+  fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "DAMAGED" } });
+  return { ...view, onClose };
+}
+const press = async (sent: number) => {
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^save$/i })));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(sent));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^save$/i })).not.toBeDisabled());
+};
+const keyOf = (n: number): string | undefined =>
+  (mockPost.mock.calls[n][2] as { headers?: Record<string, string> } | undefined)?.headers?.[
+    "Idempotency-Key"
+  ];
+
+describe("W-3332 Count or adjust after a lost answer", () => {
+  it("W-1: the second press sends the same key and contents, and then the window closes", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose } = openWindow();
+    await press(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await press(2);
+    expect(keyOf(0)).toEqual(expect.any(String));
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("W-2: a repeat says it was counted once, not the new stock, and closes", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    mockPost.mockResolvedValueOnce({ data: { stockAfter: 90, replayed: true } });
+    const { onClose } = openWindow();
+    await press(1);
+    await press(2);
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(screen.queryByText(/stock updated/i)).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("W-3: the new stock shows, what was typed and the sentence stay while typing, and 12 is sent", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const general = jest.fn();
+    const { onClose, rerender } = openWindow("Adjust", queryClientWithGlobalErrorToast(general));
+    await press(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
+    expect(general).not.toHaveBeenCalled();
+    rerender(<CountAdjustModal product={{ ...product, currentStock: 90 }} onClose={onClose} />);
+    expect(screen.getByTestId("count-preview")).toHaveTextContent("90");
+    expect(amount()).toHaveValue("10");
+    type("12");
+    expect(screen.getByRole("alert")).toHaveTextContent(UNSAVED);
+    await press(2);
+    expect(screen.queryByText(UNSAVED)).toBeNull();
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ parts: [{ unit: null, quantity: 12 }] });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("W-4: one window always sends the same key, after a save and a refusal too; a new window has a new one", async () => {
+    mockPost.mockResolvedValueOnce({ data: { stockAfter: 90 } });
+    mockPost.mockRejectedValueOnce(lost);
+    mockPost.mockRejectedValueOnce(refused);
+    const first = openWindow();
+    for (const n of [1, 2, 3, 4]) await press(n);
+    expect(new Set([0, 1, 2, 3].map(keyOf)).size).toBe(1);
+    first.unmount();
+    openWindow();
+    await press(5);
+    expect(keyOf(4)).toEqual(expect.any(String));
+    expect(keyOf(4)).not.toBe(keyOf(0));
+  });
+
+  it("W-5: an ordinary refusal reads as before and clears on typing", async () => {
+    mockPost.mockRejectedValueOnce(refused);
+    openWindow();
+    await press(1);
+    expect(await screen.findByRole("alert")).not.toHaveTextContent(UNSAVED);
+    type("12");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("W-5: a lost Set count reads as before, and a first save never says counted once", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const { onClose } = openWindow("Set count");
+    await press(1);
+    expect(await screen.findByRole("alert")).not.toHaveTextContent(UNSAVED);
+    type("12");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await press(2);
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("W-6: after a lost answer the stock is read again", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const client = queryClientWithGlobalErrorToast(jest.fn());
+    const reread = jest.spyOn(client, "invalidateQueries");
+    openWindow("Adjust", client);
+    await press(1);
+    expect(reread.mock.calls.map(([f]) => f?.queryKey)).toEqual([["inventory"], ["products"]]);
+  });
+});
