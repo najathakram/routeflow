@@ -344,7 +344,7 @@ describe("the question opens on a fresh read", () => {
     read.arrive({ data: { goodsStillOut: null } });
     expect(
       await screen.findByText(
-        "These goods are already back, or this sale changed. This press moved nothing. Check the stock.",
+        "These goods are already back, or the sale or its stock changed. This press moved nothing. Check the stock.",
       ),
     ).toBeInTheDocument();
     await waitFor(noButton);

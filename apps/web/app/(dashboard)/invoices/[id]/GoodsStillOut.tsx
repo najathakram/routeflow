@@ -28,7 +28,7 @@ const statusOf = (err: unknown) =>
   (err as { response?: { status?: number } }).response?.status ?? 500; // no answer reads as unknown
 
 const NOT_OFFERED =
-  "These goods are already back, or this sale changed. This press moved nothing. Check the stock.";
+  "These goods are already back, or the sale or its stock changed. This press moved nothing. Check the stock.";
 const failureCopy = (err: unknown) => {
   const status = statusOf(err);
   if (status >= 500)
