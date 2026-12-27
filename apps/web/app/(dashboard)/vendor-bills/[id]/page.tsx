@@ -733,15 +733,16 @@ function EditLineItems({
   const add = () => onChange((items) => [...items, emptyRow()]);
   const addScanned = (product: ProductOption, at: number) =>
     onChange((items) => {
-      const asRows = items.map((r) => ({
-        productId: r.locked ? "" : r.productId, // a lot or split child edits its price only
-        packSize: parseInt(r.packSize, 10) || undefined,
-        unitLabel: r.unitLabel ?? undefined,
-      }));
+      const asRows = items.map((r) => {
+        const { factor, label } = rowUnit(r);
+        // a lot or split child edits its price only
+        const productId = r.locked ? "" : r.productId;
+        return { productId, packSize: factor, unitLabel: label ?? undefined };
+      });
       const { existing, fresh } = scanTarget(product, asRows);
+      const { packSize = "", ...own } = fresh;
       const description = displayProductName(product);
-      const packSize = fresh.packSize ? String(fresh.packSize) : "";
-      const line = { productId: product.id, description, ...fresh, packSize };
+      const line = { productId: product.id, description, ...own, packSize: String(packSize) };
       return placeScan<EditLineItemRow>(items, existing, line, at);
     });
 
