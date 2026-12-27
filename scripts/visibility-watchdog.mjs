@@ -609,7 +609,10 @@ function openerLabel() {
 function writeWindowMarker({ repo, openedAt, deadline }) {
   try {
     if (Date.parse(deadline) - Date.parse(openedAt) > MAX_WINDOW_MS) {
-      log("marker-failed", "window exceeds the 4h marker maximum; not published");
+      log(
+        "marker-failed",
+        `window exceeds the ${MAX_WINDOW_MS / 3600_000}h marker maximum; not published`,
+      );
       return;
     }
     const endpoint = `repos/${MARKER_REPO}/contents/${MARKER_PATH}`;

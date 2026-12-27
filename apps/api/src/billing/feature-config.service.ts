@@ -16,6 +16,12 @@ import { FeatureConfigStore } from "./feature-config.store";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isFulfilmentLockedKey, underFulfilmentLock } from "./fulfilment-settings-lock";
 import { assertNoCarrierInTransit } from "../orders/carrier-in-transit-guard";
+import {
+  invoiceLedBlockers,
+  invoiceLedConflict,
+  invoiceLedOpenWork,
+  isInvoiceSwitch,
+} from "../invoices/invoice-led-change-guard";
 
 export const FEATURE_CONFIG_SET_ACTION = "FEATURE_CONFIG_SET";
 export const FEATURE_CONFIG_CLEARED_ACTION = "FEATURE_CONFIG_CLEARED";
@@ -29,6 +35,16 @@ export function fleetNeededConflict(key: string, mode: string): ConflictExceptio
     mode,
     missing: [...FLEET_KEYS],
     message: "Own delivery needs Routes or Order delivery turned on for this account first.",
+  });
+}
+
+/** The 409 of a compare-and-set that lost: the value moved since the admin's page read it. */
+function changedMeanwhile(): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
+    message: "Changed by someone else. Nothing was saved. Reload and review again.",
+    cause: "CHANGED",
   });
 }
 
@@ -276,13 +292,12 @@ export class FeatureConfigService {
     byUserId: string | null,
     /** W-1954 A5-api: the stored mode the admin saw (null = no row). Compared inside the write; absent = no check. */
     expectedValue?: string | null,
+    /** W-2589: the admin was told what is open and goes on anyway (the invoice switch only). */
+    acknowledged?: boolean,
   ): Promise<void> {
-    if (isFulfilmentLockedKey(key)) {
-      return underFulfilmentLock(tenantId, () =>
-        this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue),
-      );
-    }
-    return this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue);
+    const write = () =>
+      this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue, acknowledged);
+    return isFulfilmentLockedKey(key) ? underFulfilmentLock(tenantId, write) : write();
   }
 
   /**
@@ -316,6 +331,31 @@ export class FeatureConfigService {
   }
 
   /**
+   * W-2589: the check before the invoice switch, made at the write so a count is never older than the save. Open
+   * work is a 409 unless `acknowledged`; a value changed meanwhile wins over it. Returns what the audit row records.
+   * Turning off (and clearing, which puts "off" back) is never refused and reads nothing.
+   */
+  private async checkInvoiceSwitch(
+    tenantId: string,
+    key: string,
+    to: string,
+    acknowledged?: boolean,
+    expected?: string | null,
+  ): Promise<Record<string, unknown>> {
+    if (!isInvoiceSwitch(key) || to === this.registryRow(key)?.config?.fallbackMode) return {};
+    const stored = await this.storedMode(tenantId, key);
+    if (expected !== undefined && stored !== expected) throw changedMeanwhile();
+    const from = stored ?? this.registryRow(key)?.config?.fallbackMode ?? "unset";
+    const work = await invoiceLedBlockers(this.prisma, tenantId, from, to);
+    if (work && !acknowledged) throw invoiceLedConflict(key, to, work);
+    return {
+      openOrders: work?.openOrders ?? 0,
+      repeatingInvoices: work?.repeatingInvoices ?? 0,
+      acknowledged: acknowledged === true,
+    };
+  }
+
+  /**
    * W-1954 A5-api: the dry run of `set()`. Runs the same checks (`validate`, the carrier-in-transit rule), reads the
    * stored mode and writes nothing, takes no lock. `confirm` is the server's: the fulfilment model moves the billing
    * moment, so it needs a tick; every other mode key needs none.
@@ -326,11 +366,14 @@ export class FeatureConfigService {
     const before = (await this.storedMode(tenantId, key)) ?? null;
     // No stored row reads as the registry fallback ("Not set: works as today"), so setting that same mode changes nothing.
     const unchanged = (before ?? this.registryRow(key)?.config?.fallbackMode) === mode;
+    const from = before ?? this.registryRow(key)?.config?.fallbackMode ?? "unset";
     return {
       key,
       before,
       after: mode,
       unchanged,
+      // W-2589: the invoice switch also says what is open, whichever way it goes
+      ...(isInvoiceSwitch(key) ? await invoiceLedOpenWork(this.prisma, tenantId, from, mode) : {}),
       confirm: (isFulfilmentLockedKey(key) && !unchanged ? "tick" : "none") as
         "none" | "tick" | "typed",
       lines: [{ key, from: before, to: mode }],
@@ -368,14 +411,7 @@ export class FeatureConfigService {
       });
       won = r.count === 1;
     }
-    if (!won) {
-      throw new ConflictException({
-        statusCode: 409,
-        code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
-        message: "Changed by someone else. Nothing was saved. Reload and review again.",
-        cause: "CHANGED",
-      });
-    }
+    if (!won) throw changedMeanwhile();
   }
 
   private async setUnlocked(
@@ -385,9 +421,11 @@ export class FeatureConfigService {
     reason: string,
     byUserId: string | null,
     expectedValue?: string | null,
+    acknowledged?: boolean,
   ): Promise<void> {
     await this.validate(tenantId, key, mode);
     await this.assertNoCarrierInTransitFor(tenantId, key, mode);
+    const counted = await this.checkInvoiceSwitch(tenantId, key, mode, acknowledged, expectedValue);
 
     if (expectedValue === undefined) {
       await this.prisma.tenantFeatureConfig.upsert({
@@ -406,7 +444,7 @@ export class FeatureConfigService {
       action: FEATURE_CONFIG_SET_ACTION,
       entityType: "TenantFeatureConfig",
       entityId: key,
-      meta: { key, mode, reason },
+      meta: { key, mode, reason, ...counted },
     });
   }
 
@@ -429,6 +467,8 @@ export class FeatureConfigService {
     meta: Record<string, unknown>,
   ): Promise<void> {
     await this.validate(tenantId, key, mode);
+    // a tenant's own writer cannot acknowledge, so open work refuses it
+    const counted = await this.checkInvoiceSwitch(tenantId, key, mode);
 
     await tx.tenantFeatureConfig.upsert({
       where: { tenantId_featureKey: { tenantId, featureKey: key } },
@@ -443,7 +483,7 @@ export class FeatureConfigService {
         action: FEATURE_CONFIG_SET_ACTION,
         entityType: "TenantFeatureConfig",
         entityId: key,
-        meta: { key, mode, ...meta },
+        meta: { key, mode, ...meta, ...counted },
       },
     });
   }
@@ -476,6 +516,8 @@ export class FeatureConfigService {
       throw new BadRequestException(`"${key}" has no config modes`);
     }
     await this.assertNoCarrierInTransitFor(tenantId, key, null);
+    // puts the default ("off") back, which the invoice check never refuses
+    await this.checkInvoiceSwitch(tenantId, key, row.config.fallbackMode);
 
     await this.prisma.tenantFeatureConfig.deleteMany({
       where: { tenantId, featureKey: key },
