@@ -12,8 +12,12 @@ const src = readFileSync(join(__dirname, "_components", "order-line-edit.tsx"), 
 describe("order-edit typed price survives a picker remount (#2381)", () => {
   it("typing a price marks the line", () => {
     expect(src).toMatch(
-      /onPriceChange=\{\(net\) =>\s*update\(item\.id, \{ \.\.\.priceWrite\(item, net\), priceEdited: true \}\)\s*\}/,
+      /onPriceChange=\{\(net, done\) => \(done \? fam\.used : fam\.typed\)\(item\.id, net\)\}/,
     );
+    // W-3138: the family price hook writes it, for the typed line and the lines a tap moves
+    const hook = readFileSync(join(__dirname, "_components", "use-order-family-price.tsx"), "utf8");
+    expect(hook).toMatch(/typed: \(key, price\) => write\(/);
+    expect(hook).toMatch(/\.\.\.priceWrite\(it, price\), priceEdited: true/);
   });
 
   it("the picker is told the line was typed", () => {
