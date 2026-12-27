@@ -1,6 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import { EmailService } from "../email/email.service";
-import { buildInvoiceEmailPayload } from "./invoice-email-payload";
+import { buildInvoiceEmailPayload, buildReminderEmailPayload } from "./invoice-email-payload";
 
 /** W-3270: the lines of the invoice email add up to its total, in the HTML and in the plain text. */
 const service = () =>
@@ -119,6 +119,36 @@ describe("W-3270 the invoice email adds up", () => {
       ["Total", 108],
     ]);
     expect(out.html.indexOf(">Tax</td>")).toBeLessThan(out.html.indexOf(">Total</td>\n"));
+  });
+
+  it("a partly paid payment reminder adds up for its reader, in HTML and plain text", () => {
+    const inv = invoice(
+      { taxAmount: 10, discount: 5, shippingFee: 7.5, total: 112.5, payments: paid(50) },
+      2,
+    );
+    const payload = buildReminderEmailPayload(inv, CTX);
+    const out = service().buildInvoiceEmail(payload, "Acme Supply");
+    const rows = [
+      ["Tax", 8, "$8.00"],
+      ["CRV deposit", 2, "$2.00"],
+      ["Discount", -5, "-$5.00"],
+      ["Shipping", 7.5, "$7.50"],
+      ["Amount Paid", 50, "$50.00"],
+      ["Balance Due", 62.5, "$62.50"],
+    ] as const;
+    expect(totals(out.text)).toEqual(rows.map(([label, amount]) => [label, amount]));
+    expect(roundMoney(100 + 8 + 2 - 5 + 7.5 - 50)).toBe(payload.balanceDue);
+    let at = 0;
+    for (const [label, , shown] of rows) {
+      at = out.html.indexOf(`>${label}</td>`, at + 1);
+      expect(at).toBeGreaterThan(0);
+      expect(out.html.slice(at).split("</td>")[1].endsWith(`>${shown}`)).toBe(true);
+    }
+  });
+
+  it("leaves a payment reminder with every extra at 0 without the rows", () => {
+    const payload = buildReminderEmailPayload(invoice({ payments: paid(40) }), CTX);
+    expect(payload).not.toHaveProperty("chargeRows");
   });
 
   it("is unchanged, byte for byte, when every extra is 0", () => {

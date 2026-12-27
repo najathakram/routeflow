@@ -46,6 +46,30 @@ describeDb("W-2953 expense list total covers every page", () => {
     await prisma.expense.create({ data: { tenantId: other, amount: 999, date: DATE } });
   });
 
+  it("W-2958: keeps uncategorized expenses when Inventory Purchase exists", async () => {
+    const id = await seed.tenant("uncat");
+    const code = (name: string, c: string) =>
+      prisma.expenseCategory.create({ data: { tenantId: id, name, code: c } });
+    const row = (amount: number, category?: string) => ({
+      tenantId: id,
+      categoryId: category,
+      amount,
+      date: DATE,
+    });
+    await prisma.expense.createMany({
+      data: [
+        row(100, (await code("Fuel", "FUEL")).id),
+        row(50),
+        row(30, (await code("Inventory Purchase", "INVENTORY_PURCHASE")).id),
+      ],
+    });
+    const { data, meta } = await tenantCtx.run(id, () =>
+      buildDbPaymentServices(prisma).bookkeeping.listExpenses({}),
+    );
+    expect(meta).toMatchObject({ total: 2, totalAmount: 150 });
+    expect(data.map((e) => Number(e.amount)).sort((a, b) => a - b)).toEqual([50, 100]);
+  });
+
   afterAll(async () => {
     const swallow = () => undefined;
     for (const id of seed?.tenantIds ?? []) {
