@@ -4,6 +4,7 @@ import {
   packFromOwnSplit,
   refundableInvoiceOf,
   roundMoney,
+  signedCents,
   type StoredInvoice,
 } from "@routeflow/pricing";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
@@ -342,7 +343,7 @@ function countWhatWasGiven(
     const more = roundMoney(gave.reduce((n, g) => n + g.net, 0) - goods);
     const on = more > 0 ? of.flatMap(left) : items;
     const byLine = [...new Map(on.map((it) => [it.invoiceItemId, it])).values()];
-    const weights = byLine.map((it) => Math.round(it.amount * 100));
+    const weights = byLine.map((it) => signedCents(it.amount));
     if (more < -0.01 * gave.length - EPS || !weights.some((w) => w > 0)) continue;
     allocateCentsLargestRemainder(Math.abs(more), weights).forEach((cents, i) => {
       const line = out.get(byLine[i].invoiceItemId) ?? { amount: 0, qty: 0 };

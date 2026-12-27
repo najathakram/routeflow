@@ -2190,7 +2190,7 @@ export class ReturnsService {
                   expectedAmount == null
                     ? API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM
                     : API_ERROR_CODES.REFUND_AMOUNT_CHANGED,
-                message: `Only $${refundAmount.toFixed(2)} is left to give back on this sale. Review the amount and confirm again.`,
+                message: `Only $${roundMoney(refundAmount).toFixed(2)} is left to give back on this sale. Review the amount and confirm again.`,
                 amount: refundAmount,
                 orderBound: true,
                 remaining: refundAmount,
