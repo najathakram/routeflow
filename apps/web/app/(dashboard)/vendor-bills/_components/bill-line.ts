@@ -4,7 +4,6 @@ import { tappedPackLeaves, type CaseRow } from "./CasePackHint";
 /** One line of the New supplier bill form. */
 export interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
-  packTyped?: boolean; // Pcs/case typed: kept with the bill (W-2995)
   key?: string; // screen-only
   scanning?: number; // screen-only: codes its own field is looking up
   description: string;
@@ -34,3 +33,21 @@ export const emptyLineItem = (): LineItemRow => ({
   qty: "1",
   unitCost: "",
 });
+
+/** Days a bill's terms put between its date and its due date. */
+export function getDaysForBillTerms(terms: string): number | null {
+  switch (terms) {
+    case "Due on Receipt":
+      return 0;
+    case "Net 15":
+      return 15;
+    case "Net 30":
+      return 30;
+    case "Net 45":
+      return 45;
+    case "Net 60":
+      return 60;
+    default:
+      return null;
+  }
+}

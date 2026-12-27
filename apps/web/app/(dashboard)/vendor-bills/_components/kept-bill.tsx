@@ -7,11 +7,12 @@ import { pickLineUpdate, toPieces } from "@/lib/bill-case-prefill";
 import { impersonating, INVOICE_DRAFT_MAX_AGE_MS } from "@/lib/invoice-draft-storage";
 import { useInvoiceDraft, type DraftKind } from "../../invoices/new/use-invoice-draft";
 import { nextLineKey } from "./bill-scan";
-import type { LineItemRow } from "./bill-line";
+import { getDaysForBillTerms, type LineItemRow } from "./bill-line";
+import { addDaysIso } from "@/lib/invoice-terms";
 
 /**
- * W-2995: what a half-filled New supplier bill keeps, for `useInvoiceDraft`. Only what a person entered: a filled cost,
- * pack or supplier term is filled in again. A support session keeps nothing, as on New invoice.
+ * W-2995: what a half-filled New supplier bill keeps, for `useInvoiceDraft`: the bill as shown, plus which fields the
+ * person typed. A support session keeps nothing, as on New invoice.
  */
 export function billDraftKey(tenant?: string | null, userId?: string | null): string | null {
   return tenant && userId ? `routeflow:supplier-bill-draft:v1:${tenant}:${userId}` : null;
@@ -20,21 +21,21 @@ export function billDraftKey(tenant?: string | null, userId?: string | null): st
 /** The server forgets a create key after 24 h: past this a sent copy is not offered. */
 const SENT_MAX_AGE_MS = 23 * 60 * 60 * 1000;
 
-export type KeptLine = Pick<
-  LineItemRow,
-  "productId" | "description" | "unit" | "qty" | "touched" | "costTyped" | "packTapped" | "casesWas"
-> & { unitCost: string; packSize?: LineItemRow["packSize"]; packTyped?: boolean; byCase?: boolean };
-
 export interface KeptBill {
   supplierId: string;
   po: { id: string; poNumber: string; supplierId: string } | null;
-  /** Dates and terms are present only when the person set them. */
-  billDate?: string;
-  dueDate?: string;
-  terms?: string;
+  billDate: string;
+  dueDate: string;
+  terms: string;
+  /** Which of the three the person set: the others may follow the supplier's answer. */
+  billDateTyped: boolean;
+  dueDateTyped: boolean;
+  termsPicked: boolean;
+  /** The supplier's own terms then: only terms that were those may follow a changed one. */
+  supplierTerms?: string;
   invoiceNumber: string;
   notes: string;
-  lines: KeptLine[];
+  lines: Omit<LineItemRow, "key" | "scanning">[];
   submitKey?: string;
   /** "Create anyway" is a second bill, under a key of its own. */
   anywayKey?: string;
@@ -54,21 +55,6 @@ interface Stored {
   done?: string[];
   data?: KeptBill;
 }
-
-/** Kept as they are; cost and pack only when the person set them. */
-const AS_IS =
-  "productId description unit qty touched costTyped packTapped packTyped casesWas".split(
-    " ",
-  ) as (keyof LineItemRow)[];
-
-const typed = (l: LineItemRow) =>
-  ({
-    ...Object.fromEntries(AS_IS.map((k) => [k, l[k]])),
-    byCase: Number(l.packSize) > 1,
-    unitCost: l.costTyped || !l.productId ? l.unitCost : "",
-    // A typed cost is the cost of this case size.
-    packSize: l.costTyped || l.packTyped || l.packTapped || !l.productId ? l.packSize : undefined,
-  }) as KeptLine;
 
 function raw(key: string): Stored | null {
   try {
@@ -96,9 +82,9 @@ const isEmpty = (form: unknown) => {
   return (
     f.supplierId === f.standardSupplierId &&
     !f.po &&
-    f.billDate === undefined &&
-    f.dueDate === undefined &&
-    f.terms === undefined &&
+    !f.billDateTyped &&
+    !f.dueDateTyped &&
+    !f.termsPicked &&
     !f.invoiceNumber &&
     !f.notes &&
     f.lines.length <= 1 &&
@@ -146,7 +132,13 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
       submitKey,
       sentAt: sentAt === 0 ? undefined : ((old?.saved ? undefined : old?.sentAt) ?? sentAt),
       done: old?.done,
-      data: { ...rest, lines: lines.map(typed) },
+      data: {
+        ...rest,
+        // Another tab's "Create anyway" key stays until it is spent ("").
+        anywayKey:
+          rest.anywayKey ?? (old?.submitKey === submitKey ? old?.data?.anywayKey : undefined),
+        lines: lines.map(({ key: _key, scanning: _scanning, ...line }) => line),
+      },
     });
   },
   clear(key, held, saved) {
@@ -160,57 +152,49 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
   },
 };
 
-/** A restored line with what was filled in worked out again from the product as it is now. */
-export function refilled(
-  row: LineItemRow,
-  kept: KeptLine,
-  product: Parameters<typeof pickLineUpdate>[0],
-): LineItemRow {
-  const fill = pickLineUpdate(product, {});
-  const pieceTap = !!kept.packTapped && Number(kept.packSize) === 1 && !!kept.casesWas;
-  // Booked by the piece (a piece code was scanned) on a product sold by the case.
-  const byPiece = !kept.byCase && !kept.packTyped && !kept.packTapped && !!fill.packSize;
-  const piece = !kept.costTyped && (pieceTap || byPiece) ? toPieces(fill, product) : null;
-  return {
-    ...row,
-    unit: fill.unit,
-    unitCost: kept.costTyped ? row.unitCost : (piece?.unitCost ?? fill.unitCost ?? ""),
-    packSize:
-      kept.costTyped || kept.packTyped || kept.packTapped
-        ? row.packSize
-        : piece
-          ? undefined
-          : fill.packSize,
-    suspectCost: piece ? false : fill.suspectCost,
-    ...(pieceTap && piece ? { casesWas: piece.casesWas } : {}),
-  };
+export const keptRows = (was: KeptBill): LineItemRow[] =>
+  was.lines.map((line) => ({ ...line, key: nextLineKey() }));
+
+/**
+ * The terms and dates a form opens with. A kept bill is shown as it was; terms still the supplier's own, with no
+ * due date typed on them, follow the supplier's.
+ */
+export function keptDates(was: KeptBill | null, preset: string | undefined, today: string) {
+  const follows =
+    !was || (!was.termsPicked && !was.dueDateTyped && was.terms === (was.supplierTerms ?? ""));
+  const filled = preset && getDaysForBillTerms(preset) !== null ? preset : undefined;
+  const terms = (follows ? filled : undefined) ?? was?.terms ?? "";
+  const date = was?.billDate ?? today;
+  const days = getDaysForBillTerms(terms);
+  const due =
+    was && terms === was.terms ? was.dueDate : days !== null && date ? addDaysIso(date, days) : "";
+  return { follows, terms, date, due };
 }
 
-export const keptRows = (was: KeptBill): LineItemRow[] =>
-  was.lines.map(({ byCase: _byCase, ...l }) => ({
-    ...l,
-    packSize: l.packSize as number | undefined,
-    key: nextLineKey(),
-  }));
+/** A line with its filled-in cost and case size as the product has them now, both together or neither. */
+function refreshed(row: LineItemRow, product: Parameters<typeof pickLineUpdate>[0]): LineItemRow {
+  if (row.touched || row.costTyped || row.packTapped) return row;
+  const fill = pickLineUpdate(product, {});
+  if (!fill.unitCost) return row;
+  // A piece line of a product sold by the case (a piece code was scanned) stays a piece line.
+  if (fill.packSize && !(Number(row.packSize) > 1))
+    return { ...row, unit: fill.unit, unitCost: toPieces(fill, product).unitCost };
+  const { unit, unitCost, packSize, suspectCost } = fill;
+  return { ...row, unit, unitCost, packSize, suspectCost };
+}
 
-/** Fill in again what the person had not typed, before or since it came back. */
+/** What was filled in follows the product's answer; no answer changes nothing. */
 export function refillKept(
-  was: KeptBill,
   rows: LineItemRow[],
   setRows: React.Dispatch<React.SetStateAction<LineItemRow[]>>,
 ) {
-  was.lines.forEach((line, i) => {
-    if (!line.productId || (line.costTyped && line.packTyped)) return;
-    apiClient.get(`/products/${line.productId}`).then(
+  rows.forEach(({ key, productId }) => {
+    if (!productId) return;
+    apiClient.get(`/products/${productId}`).then(
       ({ data }) => {
-        if (data?.id !== line.productId) return;
+        if (data?.id !== productId) return;
         setRows((prev) =>
-          prev.map((r) => {
-            if (r.key !== rows[i].key || r.productId !== line.productId) return r;
-            const { costTyped, packTyped, packTapped, casesWas } = r;
-            const now = { ...line, costTyped, packTyped, packTapped, casesWas };
-            return refilled(r, { ...now, packSize: r.packSize }, data);
-          }),
+          prev.map((r) => (r.key === key && r.productId === productId ? refreshed(r, data) : r)),
         );
       },
       () => {},
@@ -229,13 +213,16 @@ export function useBillDraft(
     allOrders,
     suppliers,
     ...form
-  }: Omit<BillForm, "standardSupplierId" | "submitKey" | "sentAt" | "anywayKey" | "po"> & {
+  }: Omit<
+    BillForm,
+    "standardSupplierId" | "submitKey" | "sentAt" | "anywayKey" | "po" | "supplierTerms"
+  > & {
     poId: string;
     setPoId: (id: string) => void;
     orders: ReadonlyArray<{ id: string; poNumber: string }>;
     /** Every order of the supplier, billable or not. */
     allOrders: ReadonlyArray<{ id: string }>;
-    suppliers: ReadonlyArray<{ id: string }>;
+    suppliers: ReadonlyArray<{ id: string; defaultTerms?: string }>;
   },
   open: (was: KeptBill | null) => void,
 ) {
@@ -243,7 +230,7 @@ export function useBillDraft(
   const standard = React.useRef(standardSupplierId);
   const sentAt = React.useRef<number | undefined>(undefined);
   const anyway = React.useRef<string | undefined>(undefined);
-  const sent = React.useRef<{ storage: string | null; key: string }>();
+  const sent = React.useRef<{ storage: string | null; key: string } | undefined>(undefined);
   const [restored, setRestored] = React.useState<KeptBill | null>(null);
   const known =
     orders.find((o) => o.id === poId) ?? (restored?.po?.id === poId ? restored.po : undefined);
@@ -253,6 +240,9 @@ export function useBillDraft(
     {
       ...form,
       po: poId ? { id: poId, poNumber: known?.poNumber ?? "", supplierId: form.supplierId } : null,
+      supplierTerms: suppliers.length
+        ? suppliers.find((x) => x.id === form.supplierId)?.defaultTerms
+        : restored?.supplierTerms,
       standardSupplierId: standard.current,
       get sentAt() {
         return sentAt.current;
@@ -288,6 +278,9 @@ export function useBillDraft(
     let unanswered = false;
     return {
       keyFor: () => {
+        // Another tab may have sent "Create anyway" since this one opened: use its key.
+        const old = storage ? raw(storage) : null;
+        if (old && old.submitKey === draft.heldKey()) anyway.current ||= old.data?.anywayKey;
         const key = next();
         sent.current = { storage, key: draft.submitKey.current() };
         unanswered = !!sentAt.current;
@@ -328,7 +321,7 @@ export function useBillDraft(
     lostOrder: gone || closed ? restored!.po!.poNumber : undefined,
     /** "Create anyway" saved a bill, or its bill is gone: the next one is new. */
     anywaySpent: () => {
-      anyway.current = undefined;
+      anyway.current = "";
       draft.flush();
     },
     /** The bill this key saved is gone: what is on screen is a new bill. */

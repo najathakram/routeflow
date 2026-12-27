@@ -70,6 +70,7 @@ import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import {
   billSavedToast,
+  keptDates,
   KeptBillNotice,
   keptRows,
   refillKept,
@@ -77,7 +78,12 @@ import {
   withOrders,
   type KeptBill,
 } from "./_components/kept-bill";
-import { emptyLineItem, patchLine, type LineItemRow } from "./_components/bill-line";
+import {
+  emptyLineItem,
+  getDaysForBillTerms,
+  patchLine,
+  type LineItemRow,
+} from "./_components/bill-line";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
@@ -153,23 +159,6 @@ const BILL_TERMS_OPTIONS = [
   { value: "Net 60", label: "Net 60" },
 ];
 
-function getDaysForBillTerms(terms: string): number | null {
-  switch (terms) {
-    case "Due on Receipt":
-      return 0;
-    case "Net 15":
-      return 15;
-    case "Net 30":
-      return 30;
-    case "Net 45":
-      return 45;
-    case "Net 60":
-      return 60;
-    default:
-      return null;
-  }
-}
-
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
 function CreateBillModal({
@@ -207,12 +196,13 @@ function CreateBillModal({
   // Set when the operator types straight into the Due Date field: their exact
   // date then wins over the terms-driven recompute (mirrors invoices/new).
   const dueDateEditedRef = React.useRef(false);
-  // W-2995: with the due date, the choices a person made (an untouched one is worked out again).
   const billDateEditedRef = React.useRef(false);
   const termsPickedRef = React.useRef(false);
   // Guards the supplier-default prefill to once per supplier selection, so
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
+  // A kept bill shown before the supplier list arrived: its filled terms are asked again.
+  const staleTermsRef = React.useRef<string | null>(null);
   const [notes, setNotes] = React.useState("");
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
@@ -277,14 +267,12 @@ function CreateBillModal({
       orders: purchaseOrders,
       allOrders: (posData as any)?.data ?? [],
       suppliers,
-      billDate: billDateEditedRef.current ? billDate : undefined,
-      // A date left on screen by terms since set to none is the person's too.
-      dueDate:
-        dueDateEditedRef.current ||
-        (termsPickedRef.current && getDaysForBillTerms(termsLabel) === null && dueDate)
-          ? dueDate
-          : undefined,
-      terms: termsPickedRef.current ? termsLabel : undefined,
+      billDate,
+      dueDate,
+      terms: termsLabel,
+      billDateTyped: billDateEditedRef.current,
+      dueDateTyped: dueDateEditedRef.current,
+      termsPicked: termsPickedRef.current,
       invoiceNumber: supplierInvoiceNumber,
       notes,
       lines: lineItems,
@@ -298,19 +286,18 @@ function CreateBillModal({
     // A kept supplier deleted since: the form asks for one.
     if (was && suppliers.length > 0 && !suppliers.some((s) => s.id === sid)) sid = "";
     const preset = fromPo ? undefined : suppliers.find((s) => s.id === sid)?.defaultTerms;
-    const terms = was?.terms ?? (preset && getDaysForBillTerms(preset) !== null ? preset : "");
-    const date = was?.billDate ?? tenantTodayIso(zone);
-    const days = getDaysForBillTerms(terms);
-    billDateEditedRef.current = was?.billDate !== undefined;
-    dueDateEditedRef.current = was?.dueDate !== undefined;
-    termsPickedRef.current = was?.terms !== undefined;
-    seededSupplierRef.current = !fromPo && suppliers.length > 0 ? sid || null : null;
+    const { follows, terms, date, due } = keptDates(was, preset, tenantTodayIso(zone));
+    billDateEditedRef.current = !!was?.billDateTyped;
+    dueDateEditedRef.current = !!was?.dueDateTyped;
+    termsPickedRef.current = !!was?.termsPicked;
+    const seeded = !fromPo && (suppliers.length > 0 || (!!was && !follows));
+    seededSupplierRef.current = seeded ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was ? keptRows(was) : [emptyLineItem()];
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
     setBillDate(date);
-    setDueDate(was?.dueDate ?? (days !== null && date ? addDaysIso(date, days) : ""));
+    setDueDate(due);
     setTermsLabel(terms);
     setNotes(was?.notes ?? "");
     setSupplierInvoiceNumber(was?.invoiceNumber ?? "");
@@ -320,7 +307,7 @@ function CreateBillModal({
     setPoRefusal(null);
     setSaved(null);
     keys.current = newKeySet();
-    if (was) refillKept(was, rows, setLineItems);
+    if (was) refillKept(rows, setLineItems);
   }
 
   function startEmpty() {
@@ -376,7 +363,8 @@ function CreateBillModal({
     const supplierDefault = suppliers.find((s) => s.id === supplierId)?.defaultTerms;
     // The list may arrive after a kept bill: ask again then.
     if (!suppliers.length) seededSupplierRef.current = null;
-    if (!supplierDefault || termsLabel || dueDateEditedRef.current) return;
+    const chosen = termsLabel && termsLabel !== staleTermsRef.current;
+    if (!supplierDefault || chosen || dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
     setTermsLabel(supplierDefault);
@@ -386,6 +374,7 @@ function CreateBillModal({
 
   function handleTermsLabelChange(t: string) {
     termsPickedRef.current = true;
+    staleTermsRef.current = null;
     setTermsLabel(t);
     const days = getDaysForBillTerms(t);
     if (days !== null) {
@@ -847,7 +836,6 @@ function CreateBillModal({
                         onChange={(e) =>
                           updateLineItem(i, {
                             touched: true,
-                            packTyped: true,
                             packTapped: false,
                             packSize:
                               Number(e.target.value) >= 1

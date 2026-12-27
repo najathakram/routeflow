@@ -3,7 +3,7 @@ import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-
 import { OP_KEYS } from "@/lib/auth-keys";
 import VendorBillsPage from "./page";
 
-/** W-2995 review cases (R-4813): what was typed, and its purchase order, come back. */
+/** W-2995 review cases (R-4813): what was on screen comes back, at once and as it was. */
 
 const mockPush = jest.fn();
 let mockPrefs: any = {};
@@ -349,17 +349,140 @@ describe("R-4813: coming back to a kept bill", () => {
     expect(within(d).getAllByPlaceholderText(/Search product/)).toHaveLength(1);
   });
 });
-it("WHICH", async () => {
-  mockPrefs = {};
-  renderWithProviders(<VendorBillsPage />);
-  const d = await open();
-  set(numberBox(d), "Z");
-  await settle();
-  process.stdout.write(
-    "WHICH " +
-      require.resolve("@/app/(dashboard)/vendor-bills/page") +
-      " " +
-      localStorage.getItem("routeflow:supplier-bill-draft:v1:acme:u1") +
-      "\n",
-  );
+
+const CASED = {
+  id: "p1",
+  name: "Acme Bag",
+  unit: "case",
+  averageCost: "2.5",
+  unitsPerBox: 12,
+  pricePerUnit: "60",
+};
+const line = (d: HTMLElement) => ({
+  qty: (within(d).getByLabelText(/^Qty/) as HTMLInputElement).value,
+  pack: (within(d).getByLabelText("Pcs/case") as HTMLInputElement).value,
+  cost: (within(d).getByPlaceholderText("0.00") as HTMLInputElement).value,
+});
+const never = () => new Promise(() => {});
+describe("round 3", () => {
+  beforeEach(() => {
+    mockPrefs = {};
+    mockGet = null;
+    mockProduct = CASED;
+  });
+  const start = async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    set(supplier(d), "s2");
+    await pick(d);
+    set(within(d).getByLabelText(/^Qty/), "2");
+    return { page, d, was: line(d) };
+  };
+  it("Q0 control: a filled case line comes back as a case line", async () => {
+    const { page, was } = await start();
+    page.unmount();
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    await settle();
+    expect(line(d)).toEqual(was);
+  });
+  it("Q1 reopened and left before the product answers, then reopened: still a case line", async () => {
+    const { page, was } = await start();
+    page.unmount();
+    mockGet = never;
+    const p2 = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await settle();
+    p2.unmount();
+    mockGet = null;
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    await settle();
+    if (saves().length === 0) await create(d);
+    expect(line(d)).toEqual(was);
+  });
+  it("Q1b same page: Cancel before the product answers", async () => {
+    const { was, d: d0 } = await start();
+    await close(d0);
+    mockGet = never;
+    let d = await open();
+    await close(d);
+    mockGet = null;
+    d = await open();
+    await settle();
+    expect(line(d)).toEqual(was);
+  });
+  it("Q2 the product request fails: what the line shows, and what is sent after typing the cost", async () => {
+    const { page, was } = await start();
+    page.unmount();
+    mockGet = () => Promise.reject(new Error("Network Error"));
+    renderWithProviders(<VendorBillsPage />);
+    const d = await open();
+    await settle();
+    set(within(d).getByPlaceholderText("0.00"), was.cost);
+    await create(d);
+    expect(saves()[0][1].items[0].packSize).toBe(12);
+  });
+  it("Q3 closed with X, then the server refuses: still there", async () => {
+    let no: any;
+    answer(() => new Promise((_, r) => (no = r)));
+    const { d: d0 } = await start();
+    set(numberBox(d0), "INV-1");
+    await create(d0);
+    fireEvent.click(within(d0).getByRole("button", { name: "Close" }));
+    no(Object.assign(new Error("x"), { response: { status: 400, data: { message: "no" } } }));
+    await settle();
+    const d = await open();
+    await settle();
+    expect(numberBox(d)).toHaveValue("INV-1");
+  });
+  it("Q4 the kept order is not in the list: stays picked, refused, can be taken off and saved", async () => {
+    const page = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    set(supplier(d), "s1");
+    set(po(d), "po1");
+    await pick(d);
+    set(within(d).getByLabelText("Due date"), "2027-02-01");
+    const stored = JSON.parse(localStorage.getItem(KEY)!);
+    stored.data.po = { ...stored.data.po, id: "po9", poNumber: "PO-9" };
+    page.unmount();
+    localStorage.setItem(KEY, JSON.stringify(stored));
+    renderWithProviders(<VendorBillsPage />);
+    d = await open();
+    await settle();
+    expect(po(d).value).toBe("po9");
+    answer(() =>
+      Promise.reject(
+        Object.assign(new Error("x"), {
+          response: { status: 404, data: { message: "Purchase order not found" } },
+        }),
+      ),
+    );
+    await create(d);
+    await screen.findByText(/Purchase order not found/);
+    set(po(d), "");
+    answer(() => Promise.resolve({ data: { id: "b1" } }));
+    await waitFor(() =>
+      expect(within(d).getByRole("button", { name: "Create bill" })).toBeEnabled(),
+    );
+    await create(d);
+    await screen.findByText(/^Bill saved/);
+    expect(saves()[1][1].purchaseOrderId).toBeUndefined();
+  });
+  it("Q5 after an X-closed save, the next bill goes under another key", async () => {
+    let land: any;
+    answer(() => new Promise((r) => (land = r)));
+    const { d: d0 } = await start();
+    await create(d0);
+    fireEvent.click(within(d0).getByRole("button", { name: "Close" }));
+    land({ data: { id: "b1" } });
+    await screen.findByText(/^Bill saved/);
+    answer(() => Promise.resolve({ data: { id: "b2" } }));
+    const d = await open();
+    set(supplier(d), "s2");
+    await pick(d);
+    await create(d);
+    const [a, b] = saves().map((c) => c[2].headers["Idempotency-Key"]);
+    expect(b).not.toBe(a);
+  });
 });

@@ -399,4 +399,29 @@ describe("R-4812 round 2", () => {
     const now = JSON.parse(localStorage.getItem(KEY)!);
     expect([now.submitKey === k, now.data]).toEqual([false, undefined]);
   });
+
+  it("D1 two tabs, same kept bill: Create anyway in each after a lost answer = 1 second bill", async () => {
+    const s = server();
+    const a = renderWithProviders(<VendorBillsPage />);
+    let d = await open();
+    await fill(d);
+    const before = localStorage.getItem(KEY)!; // what tab B opened with
+    s.refuseNext(DUP);
+    await create(d);
+    await within(d).findByRole("button", { name: "Create anyway" });
+    s.loseNext();
+    await anyway(d);
+    await waitFor(() => expect(s.bills).toHaveLength(1));
+    const now = localStorage.getItem(KEY)!;
+    a.unmount();
+    localStorage.setItem(KEY, before);
+    renderWithProviders(<VendorBillsPage />); // tab B
+    d = await open();
+    localStorage.setItem(KEY, now); // tab A's copy, with its key, is what is stored
+    s.refuseNext(DUP);
+    await pressCreate(d);
+    await within(d).findByRole("button", { name: "Create anyway" });
+    await anyway(d);
+    expect(s.bills).toHaveLength(1);
+  });
 });
