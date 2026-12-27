@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { round4 } from "@routeflow/pricing";
-import type { PackAsk } from "@routeflow/types";
+import type { PackAsk, PackUnit } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /**
@@ -10,7 +10,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  * per-piece numbers are rescaled: stock, reorder levels and open cost lots x N, cost / N. The "piece"
  * reading (every import, SA-961 R1) changes nothing. Prices are never touched (L-332). Pure: no I/O.
  */
-export type PackReading = "box" | "piece";
+export type PackReading = PackUnit;
 export const PACK_READINGS = ["box", "piece"] as const;
 
 /** Largest value a Decimal(10,3) column holds, and the Int4 ceiling the reorder columns share. */

@@ -7,6 +7,7 @@ import { describeDb } from "../common/testing/db-spec";
 import { type CountWorld, useCountDbHarness } from "../inventory/testing/count-db-harness";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { applyPackIntroduction } from "./pack-intro-apply";
+import { plainOrder } from "./testing/plain-order";
 
 describeDb("W-2213: a first box size and an open count", () => {
   const h = useCountDbHarness("pack-intro-open-count.db.spec.ts");
@@ -20,6 +21,7 @@ describeDb("W-2213: a first box size and an open count", () => {
       where: { id },
       data: { averageCost: null, pricePerUnit: 55 },
     });
+    const reference = await plainOrder(h.A.prisma, w.tenantId, id, 8);
     await h.inTenant(h.A, w, () =>
       h.A.prisma.tenantTransaction((tx) =>
         applyStockMovements(tx as any, w.tenantId, [
@@ -30,7 +32,7 @@ describeDb("W-2213: a first box size and an open count", () => {
             unitCost,
             average: { receive: unitCost },
           },
-          { productId: id, type: MovementType.SALE, quantity: -8, average: "keep" },
+          { productId: id, type: MovementType.SALE, quantity: -8, average: "keep", reference },
         ]),
       ),
     );

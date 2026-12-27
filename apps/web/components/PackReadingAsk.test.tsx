@@ -22,7 +22,7 @@ function Harness({
   onResult?: (r: unknown) => void;
   options?: Record<string, unknown>;
   useAsync?: boolean;
-  held?: { stock: number; cost: number | null };
+  held?: { stock: number; cost: number | null; name?: string };
 }) {
   const save = usePackReadingSave(mutation as any);
   const vars = { id: "p1", name: "Acme", unitsPerBox: 24 };
@@ -44,6 +44,7 @@ function Harness({
 
 /** 100 pieces in at 10.00, 8 boxes of 24 out, by the server's own figures. */
 const PROVEN: PackAsk = {
+  stock: 92,
   boxPrice: 55,
   rows: [
     { side: "received", qty: 100, each: 10, suggested: "piece" },
@@ -63,7 +64,10 @@ const saveButton = () => screen.getByTestId("pack-reading-save");
 
 describe("W-2213: one dialog, a line per source", () => {
   const vars = { id: "p1", name: "Acme", unitsPerBox: 24 };
-  const open = async (error: unknown, held?: { stock: number; cost: number | null }) => {
+  const open = async (
+    error: unknown,
+    held?: { stock: number; cost: number | null; name?: string },
+  ) => {
     const user = userEvent.setup();
     const mutation = {
       mutate: jest.fn((_vars, opts) => opts.onError(error)),
@@ -81,9 +85,10 @@ describe("W-2213: one dialog, a line per source", () => {
     expect(screen.getByTestId("pack-reading-received-piece")).toBeChecked();
     expect(screen.getByTestId("pack-reading-sold-box")).toBeChecked();
     expect(screen.getByText("100 came in at $10.00 each")).toBeInTheDocument();
-    expect(screen.getByText(/100 pieces came in, 8 boxes went out: 60 pieces\./)).toHaveTextContent(
-      "Cost is $10.00 a piece, $240.00 a box.",
-    );
+    // PI-W19
+    expect(
+      screen.getByText("Stock: 92 now, 60 pieces after. Cost is $10.00 a piece, $240.00 a box."),
+    ).toBeInTheDocument();
     await user.click(saveButton());
     await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
     expect(mutation.mutate.mock.calls[1][0]).toEqual({
@@ -97,9 +102,9 @@ describe("W-2213: one dialog, a line per source", () => {
   it("PI-W15: changing a line changes the result, from the server's outcomes", async () => {
     const { user } = await open(asking(PROVEN));
     await user.click(screen.getByTestId("pack-reading-sold-piece"));
-    expect(screen.getByText(/8 pieces went out: 92 pieces\./)).toBeInTheDocument();
+    expect(screen.getByText(/Stock: 92 now, 92 pieces after\./)).toBeInTheDocument();
     await user.click(screen.getByTestId("pack-reading-received-box"));
-    expect(screen.getByText(/100 boxes came in, 8 pieces went out: 492 pieces\./)).toBeVisible();
+    expect(screen.getByText(/Stock: 92 now, 492 pieces after\./)).toBeVisible();
   });
 
   it("PI-W16: nothing proven: nothing is chosen, and Save waits for every answer", async () => {
@@ -113,24 +118,43 @@ describe("W-2213: one dialog, a line per source", () => {
     expect(saveButton()).toBeEnabled();
   });
 
-  it("offers each bill's own cost only when the server has a result for it", async () => {
-    const { user, mutation } = await open(
-      asking({
-        ...PROVEN,
-        outcomes: [
-          ...PROVEN.outcomes,
-          { received: "each", sold: "box", hand: "box", stock: 160, cost: "box" },
-        ],
-      }),
-    );
-    await user.click(screen.getByRole("radio", { name: "By each bill's cost" }));
-    expect(screen.getByText(/100 came in, 8 boxes went out: 160 pieces\.$/)).toBeInTheDocument();
-    await user.click(saveButton());
-    await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
-    expect(mutation.mutate.mock.calls[1][0]).toMatchObject({
-      receivedReading: "each",
-      costAnswer: "box",
-    });
+  it("PI-W20: a result below zero says so, and Save stays on", async () => {
+    const [first, ...rest] = PROVEN.outcomes;
+    await open(asking({ ...PROVEN, outcomes: [{ ...first, stock: -20 }, ...rest] }));
+    expect(
+      screen.getByText(/-20 pieces after\. That is below zero: check your answers\./),
+    ).toBeVisible();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  const WAITING = "Answer each line to see the new stock.";
+  const FILLED = /Filled in from your prices: change what is wrong\./;
+
+  it("PI-W21: the waiting sentence goes with the last answer", async () => {
+    const rows = PROVEN.rows.map((r) => ({ ...r, suggested: null }));
+    const { user } = await open(asking({ ...PROVEN, rows }));
+    expect(screen.getByText(WAITING)).toBeInTheDocument();
+    await user.click(screen.getByTestId("pack-reading-received-piece"));
+    expect(screen.getByText(WAITING)).toBeInTheDocument();
+    await user.click(screen.getByTestId("pack-reading-sold-box"));
+    expect(screen.queryByText(WAITING)).not.toBeInTheDocument();
+    expect(screen.queryByText(FILLED)).not.toBeInTheDocument(); // PI-W22: nothing was filled in
+  });
+
+  it("PI-W22, PI-W24: says what was filled in, and where to correct the stock later", async () => {
+    await open(asking(PROVEN));
+    expect(screen.getByText(FILLED)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "If the stock is wrong later, set it with Count / Adjust on the product's page.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("PI-W23: more came back than went out", async () => {
+    const [received, sold] = PROVEN.rows;
+    await open(asking({ ...PROVEN, rows: [received, { ...sold, qty: -3, each: undefined }] }));
+    expect(screen.getByText("3 came back")).toBeInTheDocument();
   });
 
   it("PI-W17: a 409 without `ask` (an older API) asks today's question and sends only its fields", async () => {
@@ -270,6 +294,33 @@ describe("usePackReadingSave", () => {
       await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
       expect((mutation.mutateAsync.mock.calls as unknown[][])[1][0]).toMatchObject({
         packReading: "box",
+      });
+    });
+
+    it("PI-W9: the quick edit's re-send carries the cost answer too", async () => {
+      const user = userEvent.setup();
+      const onResult = jest.fn();
+      const mutation = {
+        mutate: jest.fn(),
+        mutateAsync: jest.fn().mockRejectedValueOnce(required),
+      };
+      const held = { stock: 40, cost: 37.5, name: "Acme Widget" };
+      renderWithProviders(<Harness mutation={mutation} onResult={onResult} useAsync held={held} />);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      mutation.mutateAsync.mockResolvedValue({});
+      // PI-W18
+      await screen.findByRole("dialog", { name: "Boxes or pieces? Acme Widget" });
+      await user.click(screen.getByTestId("pack-reading-all-box"));
+      await user.click(screen.getByTestId("pack-reading-cost-piece"));
+      await user.click(saveButton());
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
+      expect(mutation.mutateAsync).toHaveBeenCalledTimes(2);
+      expect(mutation.mutateAsync.mock.calls[1][0]).toEqual({
+        id: "p1",
+        name: "Acme",
+        unitsPerBox: 24,
+        packReading: "box",
+        costAnswer: "piece",
       });
     });
 

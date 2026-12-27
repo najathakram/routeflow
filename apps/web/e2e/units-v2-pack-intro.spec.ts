@@ -13,7 +13,7 @@ import { VIEWPORTS, requireUnitsV2Flag, shot } from "./helpers/units-v2-support"
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
-const QUESTION = "Were these boxes or pieces?";
+const QUESTION = /^Boxes or pieces\?/;
 
 type Ctx = { api: string; headers: Record<string, string> };
 
@@ -85,9 +85,9 @@ for (const vp of VIEWPORTS) {
         await expect(asked).toBeVisible({ timeout: 20_000 });
         await expect(asked.getByText("10 came in at $48.00 each")).toBeVisible();
         await page.getByTestId("pack-reading-received-piece").check();
-        await expect(asked.getByText(/10 pieces came in: 10 pieces\./)).toBeVisible();
+        await expect(asked.getByText(/Stock: 10 now, 10 pieces after\./)).toBeVisible();
         await page.getByTestId("pack-reading-received-box").check();
-        await expect(asked.getByText(/10 boxes came in: 240 pieces\./)).toBeVisible();
+        await expect(asked.getByText(/Stock: 10 now, 240 pieces after\./)).toBeVisible();
         const inView = await page.getByTestId("pack-reading-save").evaluate((el) => {
           const r = el.getBoundingClientRect();
           return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;

@@ -32,6 +32,12 @@ describe("product DTO validation (tolerant optionals)", () => {
     expect(dto.parentProductId).toBeNull();
   });
 
+  it("PI-31b: receivedReading takes box or piece only", async () => {
+    expect((await validateUpdate({ receivedReading: "piece" })).errors).toHaveLength(0);
+    const { errors } = await validateUpdate({ receivedReading: "each" });
+    expect(errors.map((e) => e.property)).toEqual(["receivedReading"]);
+  });
+
   it("still accepts a real parent UUID and rejects a malformed one", async () => {
     const ok = await validateUpdate({ parentProductId: "b4b2ff28-9d55-4c62-8f39-1d1a0f6f4e11" });
     expect(ok.errors).toHaveLength(0);

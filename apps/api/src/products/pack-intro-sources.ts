@@ -1,14 +1,8 @@
 import { MovementType, Prisma } from "@prisma/client";
 import { billLinePieceView, billLineUnit, round3 } from "@routeflow/pricing";
-import type {
-  PackAsk,
-  PackAskRow,
-  PackOutcome,
-  PackReadings,
-  PackReceivedUnit,
-  PackUnit,
-} from "@routeflow/types";
+import type { PackAsk, PackAskRow, PackOutcome, PackReadings, PackUnit } from "@routeflow/types";
 import { foldLedger, isReplayCorrection } from "../inventory/fold-ledger";
+import { countNote } from "../inventory/stock-count-commit";
 import { orderStockReference } from "../orders/order-stock";
 import {
   packCostPin,
@@ -30,7 +24,7 @@ export interface SourceRow {
   effectiveAt?: Date;
   /** Its bill or order line states a unit, so it was booked in pieces. */
   stated?: boolean;
-  /** The part of a sale that open lines with their own unit made (signed as `quantity`), already in pieces. */
+  /** The part of a sale or return that lines with their own unit made (signed as `quantity`), already in pieces. */
   own?: number;
   /** The number a posted count set the stock to. */
   counted?: number;
@@ -70,6 +64,9 @@ const sideOf = (r: SourceRow): "received" | "sold" | "hand" =>
       ? "sold"
       : "hand";
 
+const orderOf = (r: { reference?: string | null }) =>
+  (r.reference ?? "").replace(orderStockReference(""), "");
+
 /** Where the shortest run at the end of `rows` that adds up to `moved` begins, or -1. */
 function since(rows: readonly SourceRow[], moved: number): number {
   let run = 0;
@@ -81,16 +78,11 @@ function since(rows: readonly SourceRow[], moved: number): number {
 }
 
 function scale(src: Sources, read: PackReadings) {
-  const by = (unit: PackReceivedUnit | null | undefined) => (unit === "box" ? src.n : 1);
+  const by = (unit: PackUnit | undefined) => (unit === "box" ? src.n : 1);
   const factorOf = (r: SourceRow) => {
     if (r.stated) return 1;
     if (r.type === MovementType.COST_BASIS) return by(read.cost ?? read.received);
-    const side = sideOf(r);
-    return by(
-      side === "received" && read.received === "each"
-        ? fits(r.unitCost, src, COST_FIT)
-        : read[side],
-    );
+    return by(read[sideOf(r)]);
   };
   return {
     by,
@@ -172,61 +164,30 @@ function lotFactor(src: Sources, read: PackReadings, lot: PackIntroLot): number 
   return scale(src, read).factorOf(row ?? { type: MovementType.PURCHASE, quantity, unitCost });
 }
 
-/** The units the costs of the bills with no stated unit fit. */
-const billUnits = (src: Sources) =>
-  new Set(
-    src.rows
-      .filter((r) => sideOf(r) === "received" && !r.stated && r.quantity > 0)
-      .map((r) => fits(r.unitCost, src, COST_FIT)),
-  );
-
 export type Evidence = {
   sale?: Range;
-  cost?: number | null;
+  seesCost: boolean;
   priceTyped?: boolean;
-  /** An open count of the product: its number, and the stock when it was counted. */
-  open?: { counted: number; expected: number; adds?: boolean };
 };
-type Suggestion = { [K in keyof PackReadings]-?: PackReadings[K] | null };
 
-/** The answers the prices prove. Nothing is filled in while the price itself may be for one piece. */
-export function suggest(src: Sources, { sale, cost, priceTyped, open }: Evidence): Suggestion {
-  const { rows } = src;
-  const kinds = billUnits(src);
-  const received = kinds.has(null) ? null : kinds.size > 1 ? "each" : ([...kinds][0] ?? null);
+/** The answers the prices prove, in the plain case only: one unit on every bill, one on every sale. The rest is asked empty. */
+export function suggest(src: Sources, { sale, seesCost, priceTyped }: Evidence) {
+  const bills = src.rows.filter((r) => seesCost && sideOf(r) === "received" && r.quantity > 0);
+  const unit = (r: SourceRow) => fits(r.unitCost, src, COST_FIT);
+  const kinds = new Set(bills.filter((r) => !r.stated).map(unit));
   const low = fits(sale?.min, src, PRICE_FIT);
   const sold = low === fits(sale?.max, src, PRICE_FIT) ? low : null;
-  const priceIsForABox =
-    priceTyped ||
-    sold === "piece" ||
-    rows.some(
-      (r) =>
-        sideOf(r) === "received" && r.quantity > 0 && fits(r.unitCost, src, COST_FIT) === "piece",
-    );
-  if (!priceIsForABox) return { received: null, sold: null, hand: null, cost: null };
-
-  let hand = received === sold ? sold : null;
-  const last = rows.findLastIndex((r) => r.counted != null);
-  const counted = open?.counted ?? rows[last]?.counted;
-  // Nothing unstated came in: the bills are in pieces whatever the answer.
-  const came = received ?? (kinds.size === 0 ? "piece" : null);
-  if (counted != null && !open?.adds && came && sold) {
-    const read: PackReadings = { received: came, sold, hand: "piece" };
-    const before = open ? open.expected : rows[last].stockAfter! - rows[last].quantity;
-    const at = open ? src : { ...src, foldable: false, rows: rows.slice(0, last), stock: before };
-    const { expected } = carryCount(at, read, { counted, expected: before });
-    if (expected > 0) {
-      const off = (pieces: number) => Math.abs(pieces - expected);
-      hand = off(counted) <= off(counted * src.n) ? "piece" : "box";
-    }
-  }
-  return { received, sold, hand, cost: fits(cost, src, COST_FIT) };
+  // Else the price itself may be for one piece.
+  const forABox = priceTyped || sold === "piece" || bills.some((r) => unit(r) === "piece");
+  return forABox
+    ? { received: kinds.size === 1 ? [...kinds][0] : null, sold }
+    : { received: null, sold: null };
 }
 
-const COUNT_NOTE = /\bmode=REPLACE counted=(-?[\d.]+)\)?$/;
+const COUNT_NOTE = new RegExp(`\\b${countNote("REPLACE", "(-?[\\d.]+)")}\\)?$`);
 const decimal = (v: Prisma.Decimal | null) => (v == null ? null : Number(v));
 
-/** Reads the product's rows under the stock lock. `own`: the pieces of open lines in their own unit, by order. */
+/** Reads the product's rows under the stock lock. `own`: the pieces of lines in their own unit, by order. */
 export async function readSources(
   tx: Prisma.TransactionClient,
   product: { id: string; averageCost: unknown; costingMethod: string },
@@ -274,18 +235,33 @@ export async function readSources(
     );
   };
 
-  const ownLeft = new Map(
-    [...own].flatMap(([id, q]) => [[id, q] as const, [orderStockReference(id), q] as const]),
+  const returns = await tx.return.findMany({
+    where: { items: { some: { productId: product.id } } },
+    select: {
+      id: true,
+      kind: true,
+      orderId: true,
+      items: { where: { productId: product.id }, select: { sourceOrderId: true } },
+    },
+  });
+  // Goods sold in their own unit come back in it; an inline return names the order of each line.
+  const cameBack = returns.filter((r) =>
+    r.items.every((i) => own.has(i.sourceOrderId ?? (r.kind === "INLINE" ? "" : r.orderId))),
   );
+  const ownReturns = new Set<string | null>(
+    cameBack.flatMap(({ id }) => ["RET-", "RET-CANCEL-"].map((ref) => ref + id.slice(0, 8))),
+  );
+  const ownLeft = new Map(own);
   const rows = moves.map((m): SourceRow => {
     const quantity = Number(m.quantity);
     const stockAfter = decimal(m.stockAfter);
     const noted = m.type === "ADJUSTMENT" && stockAfter != null ? (m.notes ?? "") : "";
     const counted =
       noted === "Zoho stock sync" ? stockAfter : (COUNT_NOTE.exec(noted)?.[1] ?? null);
-    const left = m.type === "SALE" && quantity < 0 ? (ownLeft.get(m.reference ?? "") ?? 0) : 0;
-    const taken = Math.min(left, -quantity);
-    if (left > 0) ownLeft.set(m.reference!, left - taken);
+    const left = m.type === "SALE" && quantity < 0 ? (ownLeft.get(orderOf(m)) ?? 0) : 0;
+    const taken = left > 0 ? Math.min(left, -quantity) : 0;
+    if (left > 0) ownLeft.set(orderOf(m), left - taken);
+    const part = m.type === "RETURN" && ownReturns.has(m.reference) ? quantity : -taken;
     return {
       ...m,
       quantity,
@@ -294,7 +270,7 @@ export async function readSources(
       costValue: decimal(m.costValue),
       avgCostAfter: decimal(m.avgCostAfter),
       stated: m.type === "PURCHASE" && isStated(m.reference, quantity, decimal(m.unitCost)),
-      ...(left > 0 ? { own: -taken } : {}),
+      ...(part ? { own: part } : {}),
       ...(counted != null ? { counted: Number(counted) } : {}),
     };
   });
@@ -307,6 +283,15 @@ export async function readSources(
   return src;
 }
 
+/** More went out on an order (or on no order) than its lines say: a box size was set then, so those rows are in pieces. */
+export function hadSize({ rows }: Sources, said: ReadonlyMap<string, number>) {
+  const out = new Map<string, number>();
+  for (const r of rows.filter((m) => m.type === MovementType.SALE)) {
+    out.set(orderOf(r), (out.get(orderOf(r)) ?? 0) - r.quantity);
+  }
+  return [...out].some(([id, q]) => round3(q) > round3(said.get(id) ?? 0));
+}
+
 /** One answer for everything: the stock as one figure, bar the pieces of open lines in their own unit. */
 export function wholeStock(
   own: ReadonlyMap<string, number>,
@@ -314,16 +299,17 @@ export function wholeStock(
 ) {
   const pieces = -[...own.values()].reduce((t, q) => t + q, 0);
   const rows = pieces
-    ? [{ type: MovementType.SALE, quantity: 0, unitCost: null, own: pieces }]
+    ? [{ type: MovementType.SALE, quantity: pieces, unitCost: null, own: pieces }]
     : [];
   return { ...rest, rows, foldable: false };
 }
 
-export interface PackAskInput extends Omit<Evidence, "cost"> {
+export interface PackAskInput extends Evidence {
   held: PackIntroProduct & { costingMethod: string };
   /** The product was asked before: one answer for the whole stock. */
   answered: boolean;
-  seesCost: boolean;
+  /** The number of an open count. */
+  openCount?: number;
 }
 
 const costColumn = (held: { costingMethod: string }) =>
@@ -332,14 +318,13 @@ const costColumn = (held: { costingMethod: string }) =>
 /** What one set of answers makes of the product: the one function behind the figure shown and the figure saved. */
 export function convertPack(src: Sources, held: PackAskInput["held"], read: PackReadings) {
   const { stock, average, boxRows } = inPieces(src, read);
-  const came: PackUnit = read.received === "box" ? "box" : "piece";
   const changes = packIntroChanges(held, src.n, read.sold, {
     stock,
     average,
-    cost: came,
+    cost: read.received,
     lotFactor: (lot) => lotFactor(src, read, lot),
   });
-  const pin = src.foldable ? null : packCostPin(held, src.n, came, read.cost);
+  const pin = src.foldable ? null : packCostPin(held, src.n, read.received, read.cost);
   const column = costColumn(held);
   return {
     changes,
@@ -356,22 +341,22 @@ export function convertPack(src: Sources, held: PackAskInput["held"], read: Pack
 
 /** The question: a line per source with something no document states, and what every combination of answers saves. */
 export function packAsk(src: Sources, input: PackAskInput): PackAsk {
-  const { held, answered, seesCost, sale, open } = input;
+  const { held, answered, seesCost, sale, openCount } = input;
   const cost = Number(held[costColumn(held)] ?? 0);
-  const proven = suggest(src, { ...input, cost });
+  const proven = suggest(src, input);
   const unstated = (side: string) =>
     src.rows.filter((r) => sideOf(r) === side && !r.stated && r.type !== MovementType.COST_BASIS);
   const row = (side: "received" | "sold" | "hand", qty: number, range?: Range | false) => ({
     side,
     qty: round3(qty),
     ...(range && range.min && range.min === range.max ? { each: range.min } : {}),
-    suggested: proven[side],
+    suggested: side === "hand" ? null : proven[side],
   });
   const { gap } = inPieces(src, AS_IS);
   const received = unstated("received");
   const costs = received.map((r) => r.unitCost ?? 0);
   const went = sum(unstated("sold"), (r) => (r.own ?? 0) - r.quantity);
-  const count = open?.counted ?? src.rows.findLast((r) => r.counted != null)?.counted;
+  const count = openCount ?? src.rows.findLast((r) => r.counted != null)?.counted;
   const rows: PackAskRow[] = [
     row(
       "received",
@@ -389,20 +374,18 @@ export function packAsk(src: Sources, input: PackAskInput): PackAsk {
     );
   // With nothing in stock the one answer is about the cost already.
   if (seesCost && cost > 0 && asksCost && !(rows[0].side === "all" && src.stock === 0)) {
-    rows.push({ side: "cost", qty: 1, each: cost, suggested: proven.cost });
+    rows.push({ side: "cost", qty: 1, each: cost, suggested: null });
   }
 
   const units: PackUnit[] = ["piece", "box"];
   const given = (side: PackAskRow["side"]) => (rows.some((r) => r.side === side) ? units : [null]);
-  const kinds = billUnits(src);
-  const mixed = rows[0].side === "received" && kinds.size === 2 && !kinds.has(null);
   const outcomes: PackOutcome[] = [];
-  for (const came of mixed ? [...units, "each" as const] : given("received"))
+  for (const came of given("received"))
     for (const sold of given("sold"))
       for (const hand of rows[0].side === "all" ? units : given("hand"))
         for (const costUnit of given("cost")) {
           // A side with nothing to ask follows the others, so the one answer given stands for all.
-          const rest = hand ?? sold ?? (came === "box" ? "box" : "piece");
+          const rest = hand ?? sold ?? came ?? "piece";
           const read: PackReadings = {
             received: came ?? rest,
             sold: sold ?? rest,
@@ -412,5 +395,5 @@ export function packAsk(src: Sources, input: PackAskInput): PackAsk {
           const { stock, cost: average } = convertPack(src, held, read);
           outcomes.push({ ...read, stock, ...(seesCost && average > 0 ? { average } : {}) });
         }
-  return { rows, boxPrice: src.boxPrice, outcomes };
+  return { rows, boxPrice: src.boxPrice, stock: src.stock, outcomes };
 }

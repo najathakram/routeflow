@@ -37,49 +37,54 @@ const figures = (o: ReturnType<typeof inPieces>) => [o.stock, o.average];
 describe("the count after a first box size (W-2213)", () => {
   it("S-1: pieces in, boxes out: piece / box is filled in and gives 60 at 10.0000", () => {
     const src = sources([bill(100, 10), sale(8)]);
-    expect(suggest(src, { sale: at(55) })).toMatchObject({ received: "piece", sold: "box" });
+    expect(suggest(src, { seesCost: true, sale: at(55) })).toMatchObject({
+      received: "piece",
+      sold: "box",
+    });
     const out = inPieces(src, read("piece", "box", "piece"));
     expect(figures(out)).toEqual([60, 10]);
     expect(out.boxRows).toEqual([]);
-  });
-
-  it("S-2: two bills, two units: each / box, 160 at 10.0000, and only the box bill is recorded", () => {
-    const src = sources([bill(100, 10), bill(20, 50), sale(8)]);
-    expect(suggest(src, { sale: at(55) })).toMatchObject({ received: "each", sold: "box" });
-    const out = inPieces(src, read("each", "box", "piece"));
-    expect(figures(out)).toEqual([160, 10]);
-    expect(out.boxRows).toEqual([src.rows[1].id]);
   });
 
   it("S-3: a stated line is never multiplied", () => {
     const both = sources([bill(20, 10, true), bill(20, 50), sale(8)]);
     expect(figures(inPieces(both, read("box", "box")))).toEqual([80, 10]);
     const caseOf12 = sources([bill(120, 10, true), sale(8)]);
-    expect(suggest(caseOf12, { sale: at(55) }).sold).toBe("box");
+    expect(suggest(caseOf12, { seesCost: true, sale: at(55) }).sold).toBe("box");
     expect(figures(inPieces(caseOf12, read("box", "box")))).toEqual([80, 10]);
   });
 
   it("S-4: a count resets the sum, in the unit it was counted in", () => {
     const pieces = sources([bill(100, 10), sale(8), count(60, 92), sale(2)]);
-    expect(suggest(pieces, { sale: at(55) }).hand).toBe("piece");
     expect(figures(inPieces(pieces, read("piece", "box", "piece")))).toEqual([50, 10]);
 
     const boxes = sources([bill(100, 10), sale(8), count(12, 92), sale(2)]);
-    expect(suggest(boxes, { sale: at(55) }).hand).toBe("box");
     const out = inPieces(boxes, read("piece", "box", "box"));
     expect(figures(out)).toEqual([50, 10]);
     expect(out.boxRows).toEqual(["hand"]);
   });
 
   it("S-5: a price that may be per piece fills in nothing", () => {
-    const none = { received: null, sold: null, hand: null, cost: null };
-    expect(suggest(sources([bill(100, 10), sale(8)], 11), { sale: at(11) })).toEqual(none);
+    const none = { received: null, sold: null };
+    expect(
+      suggest(sources([bill(100, 10), sale(8)], 11), { seesCost: true, sale: at(11) }),
+    ).toEqual(none);
     const case2 = sources([bill(20, 50), sale(8)]);
-    expect(suggest(case2, { sale: at(55) })).toEqual(none);
-    expect(suggest(case2, { sale: at(55), priceTyped: true })).toMatchObject({
+    expect(suggest(case2, { seesCost: true, sale: at(55) })).toEqual(none);
+    expect(suggest(case2, { seesCost: true, sale: at(55), priceTyped: true })).toMatchObject({
       received: "box",
       sold: "box",
     });
+  });
+
+  it("one bill or one sale that fits the other unit, or neither, leaves its line empty", () => {
+    const evidence = { seesCost: true, sale: { min: 12, max: 55 }, priceTyped: true };
+    for (const other of [bill(20, 50), bill(5, 17)]) {
+      expect(suggest(sources([bill(100, 10), other, sale(8)]), evidence)).toEqual({
+        received: null,
+        sold: null,
+      });
+    }
   });
 
   it("S-6: the same answer everywhere equals today's two answers", () => {

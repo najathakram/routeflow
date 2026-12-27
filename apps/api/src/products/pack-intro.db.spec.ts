@@ -21,6 +21,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { withImportPackReading } from "../import/import-pack-reading";
+import { plainOrder } from "./testing/plain-order";
 import { foldLedger } from "../inventory/fold-ledger";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { PrismaService } from "../prisma/prisma.service";
@@ -650,36 +651,11 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       if (sold > 0) await sell(tenantId, p.id, sold, price);
       return { tenantId, id: p.id };
     }
-    async function sell(tenantId: string, productId: string, qty: number, price: number) {
-      const slug = randomUUID().slice(0, 8);
-      const user = await prisma.user.create({
-        data: { tenantId, email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER" },
-      });
-      const customer = await prisma.customer.create({
-        data: { tenantId, userId: user.id, businessName: `Acme ${slug}`, contactName: "Acme" },
-      });
-      const order = await prisma.order.create({
-        data: {
-          tenantId,
-          customerId: customer.id,
-          orderNumber: `ORD-${slug}`,
-          subtotal: 0,
-          tax: 0,
-          total: 0,
-          status: "DELIVERED",
-          lineItems: {
-            create: { tenantId, productId, name: "Widget", qty, unitPrice: price, subtotal: 0 },
-          },
-        } as any,
-      });
+    /** `moved`: what the stock row says went out, when a size was set at the time. */
+    async function sell(tenantId: string, id: string, qty: number, price: number, moved = qty) {
+      const reference = await plainOrder(prisma, tenantId, id, qty, price);
       await move(tenantId, [
-        {
-          productId,
-          type: MovementType.SALE,
-          quantity: -qty,
-          average: "keep",
-          reference: `ORDER:${order.id}`,
-        },
+        { productId: id, type: MovementType.SALE, quantity: -moved, average: "keep", reference },
       ]);
     }
     const PIECES = { qty: 100, cost: 10 };
@@ -751,11 +727,12 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect([Number(fold.stock), Number(fold.avg)]).toEqual([160, 11.25]);
     });
 
-    it("PI-20: every outcome shown is the outcome saved", async () => {
+    it("PI-20 / PI-31: bills in both units: 'came in' is asked empty, and every outcome shown is saved", async () => {
       const shown = await history("pi20", [PIECES, BOXES], 8);
       const ask = await askOf(shown.tenantId, shown.id);
-      expect(ask.rows.map((r) => r.suggested)).toEqual(["each", "box"]);
-      expect(ask.outcomes).toHaveLength(6);
+      expect(ask.stock).toBe(112);
+      expect(ask.rows.map((r) => r.suggested)).toEqual([null, "box"]);
+      expect(ask.outcomes.map((o) => o.stock).sort((a, b) => a - b)).toEqual([80, 112, 560, 592]);
       for (const [i, o] of ask.outcomes.entries()) {
         // eslint-disable-next-line no-await-in-loop
         const { tenantId, id } = await history(`pi20-${i}`, [PIECES, BOXES], 8);
@@ -764,9 +741,6 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         // eslint-disable-next-line no-await-in-loop
         expect(await figures(id)).toEqual([o.stock, o.average]);
       }
-      expect(ask.outcomes.map((o) => o.stock).sort((a, b) => a - b)).toEqual([
-        80, 112, 160, 192, 560, 592,
-      ]);
     });
 
     it("PI-20b: the cost row, for a cost typed by hand and a standard cost: shown is saved", async () => {
@@ -797,8 +771,81 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       const ask = await askOf(tenantId, id, {}, operator);
       expect(JSON.stringify(ask)).not.toMatch(/average|cost/);
       expect(ask.rows[0]).not.toHaveProperty("each");
-      await save(tenantId, id, answers("each", "box"), operator);
-      expect((await figures(id))[0]).toBe(160);
+      await save(tenantId, id, answers("piece", "box"), operator);
+      expect((await figures(id))[0]).toBe(80);
+    });
+
+    it("PI-33: an operator's question differs only in the price, for ten prices", async () => {
+      const { tenantId, id } = await history("pi33", [PIECES], 0);
+      const operator = { sub: randomUUID(), tenantId, role: "OPERATOR" };
+      const bodies = new Set<string>();
+      for (const price of [1, 5, 10, 20, 40, 55, 80, 160, 320, 640]) {
+        // eslint-disable-next-line no-await-in-loop
+        const { boxPrice, ...body } = await askOf(tenantId, id, { pricePerUnit: price }, operator);
+        expect(boxPrice).toBe(price);
+        bodies.add(JSON.stringify(body));
+      }
+      expect(bodies.size).toBe(1);
+    });
+
+    /** Sold and come back while a size of 5 was set, so those rows are in pieces; the size was then taken off. */
+    it.each([
+      ["PI-28: 8 boxes sold with the size on", [[8, 40]], 0, 60, 300],
+      ["PI-29: the same, 7 boxes came back", [[8, 40]], 35, 95, 475],
+      [
+        "PI-30: 1 box sold with the size on, 8 after it was off",
+        [
+          [1, 5],
+          [8, 8],
+        ],
+        0,
+        87,
+        435,
+      ],
+    ] as [string, [number, number][], number, number, number][])(
+      "%s: today's one question, nothing filled in",
+      async (name, sales, back, pieces, boxes) => {
+        for (const [reading, want] of [
+          ["piece", pieces],
+          ["box", boxes],
+        ] as const) {
+          // eslint-disable-next-line no-await-in-loop
+          const { tenantId, id } = await history(`${name.slice(0, 5)}${reading}`, [PIECES], 0);
+          // eslint-disable-next-line no-await-in-loop
+          for (const [qty, moved] of sales) await sell(tenantId, id, qty, 55, moved);
+          if (back > 0) {
+            // eslint-disable-next-line no-await-in-loop
+            await move(tenantId, [
+              { productId: id, type: MovementType.RETURN, quantity: back, average: "keep" },
+            ]);
+          }
+          // eslint-disable-next-line no-await-in-loop
+          const ask = await askOf(tenantId, id);
+          expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
+            ["all", pieces, null],
+            ["cost", 1, null],
+          ]);
+          expect(new Set(ask.outcomes.map((o) => o.stock))).toEqual(new Set([pieces, boxes]));
+          // eslint-disable-next-line no-await-in-loop
+          await save(tenantId, id, answers(reading, reading));
+          // eslint-disable-next-line no-await-in-loop
+          expect((await figures(id))[0]).toBe(want);
+        }
+      },
+    );
+
+    it("PI-32: a count is asked empty", async () => {
+      const { tenantId, id } = await history("pi32", [PIECES], 8);
+      const notes = "mode=REPLACE counted=60";
+      await move(tenantId, [
+        { productId: id, type: MovementType.ADJUSTMENT, quantity: -32, average: "keep", notes },
+      ]);
+      const ask = await askOf(tenantId, id);
+      expect(ask.rows.map((r) => [r.side, r.qty, r.suggested])).toEqual([
+        ["received", 100, "piece"],
+        ["sold", 8, "box"],
+        ["hand", 60, null],
+      ]);
     });
 
     it.each([

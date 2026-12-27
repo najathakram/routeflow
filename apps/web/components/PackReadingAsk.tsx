@@ -6,7 +6,6 @@ import {
   type PackAsk,
   type PackAskRow,
   type PackOutcome,
-  type PackReceivedUnit,
   type PackUnit,
 } from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
@@ -14,44 +13,41 @@ import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 const count = (n: number) => Math.abs(n).toLocaleString("en-US");
-const counted = (n: number, unit: PackReceivedUnit) =>
-  `${count(n)} ${unit === "box" ? (n === 1 ? "box" : "boxes") : n === 1 ? "piece" : "pieces"}`;
+const signed = (n: number) => `${n < 0 ? "-" : ""}${count(n)}`;
 
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
-export type PackHeld = { stock: number; cost: number | null };
+export type PackHeld = { stock: number; cost: number | null; name?: string };
 
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
 export const packHeld = (p: {
+  name?: string;
   currentStock?: unknown;
   averageCost?: unknown;
   standardCost?: unknown;
   costingMethod?: string | null;
 }): PackHeld => {
   const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
+  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, name: p.name };
 };
 
 type Side = PackAskRow["side"];
-type Chosen = Partial<Record<Side, PackReceivedUnit | null>>;
+type Chosen = Partial<Record<Side, PackUnit | null>>;
 
 const ROW: Record<Side, (r: PackAskRow) => string> = {
   received: (r) => `${count(r.qty)} came in${r.each ? ` at ${dollars(r.each)} each` : ""}`,
-  sold: (r) => `${count(r.qty)} went out${r.each ? ` at ${dollars(r.each)} each` : ""}`,
+  sold: (r) =>
+    `${count(r.qty)} ${r.qty < 0 ? "came back" : "went out"}${r.each ? ` at ${dollars(r.each)} each` : ""}`,
   hand: (r) => `${count(r.qty)} counted or changed by hand`,
   all: (r) => (r.qty === 0 ? "Your cost so far" : `Your stock shows ${count(r.qty)}`),
   cost: (r) => `Your cost is ${dollars(r.each ?? 0)}`,
-};
-const SENTENCE: Partial<Record<Side, string>> = {
-  received: "came in",
-  sold: "went out",
-  hand: "by hand",
 };
 
 /** An older API sends no `ask`: today's one question, with the cost beside it, and no result to show. */
 const askFromHeld = ({ stock, cost }: PackHeld): PackAsk => ({
   boxPrice: 0,
+  stock,
   outcomes: [],
   rows: [
     { side: "all", qty: stock, suggested: null },
@@ -59,19 +55,13 @@ const askFromHeld = ({ stock, cost }: PackHeld): PackAsk => ({
   ],
 });
 
-/** The result line: what came in and went out in the chosen units, and the count and cost that saves. */
-function resultOf({ rows }: PackAsk, chosen: Chosen, o: PackOutcome, n: number) {
-  const parts = rows.flatMap((r) => {
-    const verb = SENTENCE[r.side];
-    const unit = chosen[r.side];
-    if (!verb || !unit) return [];
-    return `${unit === "each" ? count(r.qty) : counted(r.qty, unit)} ${verb}`;
-  });
-  const stock = `${o.stock < 0 ? "-" : ""}${counted(o.stock, "piece")}.`;
+/** The result line: the stock now, and the count and cost these answers save. A result below zero saves too. */
+function resultOf(ask: PackAsk, o: PackOutcome, n: number) {
   const cost = o.average
     ? ` Cost is ${dollars(o.average)} a piece, ${dollars(o.average * n)} a box.`
     : "";
-  return `${parts.length > 0 ? parts.join(", ") : "Stock will be"}${parts.length > 0 ? ":" : ""} ${stock}${cost}`;
+  const low = o.stock < 0 ? " That is below zero: check your answers." : "";
+  return `Stock: ${signed(ask.stock)} now, ${signed(o.stock)} pieces after.${low}${cost}`;
 }
 
 const isPackReadingRequired = (e: unknown) =>
@@ -84,14 +74,14 @@ const askOf = (e: unknown): PackAsk | undefined =>
 /** What the re-sent save carries: `packReading` is what was sold; the other sources only when the server asked for them. */
 export type PackAnswer = {
   packReading: PackUnit;
-  receivedReading?: PackReceivedUnit;
+  receivedReading?: PackUnit;
   handReading?: PackUnit;
   costAnswer?: PackUnit;
 };
-type Asked = { ask: PackAsk; n: number; answer: (a: PackAnswer | null) => void };
+type Asked = { ask: PackAsk; n: number; name?: string; answer: (a: PackAnswer | null) => void };
 
 /** One line per source, filled in where the prices prove it. Every figure comes from the server's outcomes. */
-function Question({ ask, n, answer }: Asked) {
+function Question({ ask, n, name, answer }: Asked) {
   const [chosen, setChosen] = React.useState<Chosen>(() =>
     Object.fromEntries(ask.rows.map((r) => [r.side, r.suggested])),
   );
@@ -115,19 +105,15 @@ function Question({ ask, n, answer }: Asked) {
       answer({ packReading: all, ...(cost ? { costAnswer: cost } : {}) });
     }
   };
-  const mixed = ask.outcomes.some((o) => o.received === "each");
-  const options = (side: Side): [PackReceivedUnit, string][] => [
+  const options = (side: Side): [PackUnit, string][] => [
     ["piece", side === "cost" ? "One piece" : "Pieces"],
     ["box", side === "cost" ? `A box of ${n}` : `Boxes of ${n}`],
-    ...(side === "received" && mixed
-      ? [["each", "By each bill's cost"] as [PackReceivedUnit, string]]
-      : []),
   ];
   return (
     <Modal
       open
       onClose={() => answer(null)}
-      title="Were these boxes or pieces?"
+      title={name ? `Boxes or pieces? ${name}` : "Boxes or pieces?"}
       className={DIALOG_FIT}
       footer={
         <>
@@ -166,10 +152,17 @@ function Question({ ask, n, answer }: Asked) {
           </fieldset>
         ))}
         {ask.boxPrice > 0 && (
-          <p className="text-navy/70">Your price is {dollars(ask.boxPrice)} a box.</p>
+          <p className="text-navy/70">
+            Your price is {dollars(ask.boxPrice)} a box.
+            {ask.rows.some((r) => r.suggested) &&
+              " Filled in from your prices: change what is wrong."}
+          </p>
         )}
         <p aria-live="polite" className="font-medium tabular-nums">
-          {outcome && resultOf(ask, chosen, outcome, n)}
+          {outcome ? resultOf(ask, outcome, n) : "Answer each line to see the new stock."}
+        </p>
+        <p className="text-navy/70">
+          If the stock is wrong later, set it with Count / Adjust on the product&apos;s page.
         </p>
       </div>
     </Modal>
@@ -218,6 +211,7 @@ export function usePackReadingSave(mutation: Mutation) {
         open({
           ask: askOf(e) ?? askFromHeld({ ...held, cost: mayCost ? held.cost : null }),
           n: Number(vars.unitsPerBox),
+          name: held.name,
           answer,
         });
       else answer(null);

@@ -13,7 +13,6 @@ import {
   Min,
 } from "class-validator";
 import { Transform } from "class-transformer";
-import type { PackReceivedUnit } from "@routeflow/types";
 import { CostUnitDto } from "../../inventory/cost-unit";
 import { PACK_READINGS, type PackReading } from "../pack-intro";
 import { CostingMethod } from "@prisma/client";
@@ -89,8 +88,8 @@ export class UpdateProductDto extends CostUnitDto {
   @IsOptional() @IsInt() @Min(1) unitsPerBox?: number;
   // SA-946: what the price was for when a pack is introduced on a product with stock or cost. An answer, never a column.
   @IsOptional() @IsIn(PACK_READINGS) packReading?: PackReading;
-  // W-2213: the same question for what came in ("each": every bill by its own cost) and what was counted by hand.
-  @IsOptional() @IsIn([...PACK_READINGS, "each"]) receivedReading?: PackReceivedUnit;
+  // W-2213: the same question for what came in and what was counted by hand.
+  @IsOptional() @IsIn(PACK_READINGS) receivedReading?: PackReading;
   @IsOptional() @IsIn(PACK_READINGS) handReading?: PackReading;
   // W-2159: what the COST was entered for, when it differs from the stock answer. An answer, never a column.
   @IsOptional() @IsIn(PACK_READINGS) costAnswer?: PackReading;

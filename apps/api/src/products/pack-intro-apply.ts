@@ -30,6 +30,7 @@ import {
 import {
   carryCount,
   convertPack,
+  hadSize,
   packAsk,
   readSources,
   wholeStock,
@@ -43,50 +44,43 @@ const TYPED_WINS = ["reorderPoint", "reorderQty", "standardCost"] as const;
  * SA-1093 Rule 6: a line with its own unit or box split never reads the live pack, so a cancel after the answer would credit
  * the old unit into converted stock, and a stored line is never rewritten. Read under the stock lock, so a sale that holds it
  * has committed. From Order, because a child row's tenant may be null. W-2213: with an answer for each source those lines
- * keep their own pieces, so nothing refuses: returned are the pieces of those lines, by order.
+ * keep their own pieces, so nothing refuses, and closed orders are read too.
  */
-async function openOwnUnitPieces(
+async function ordersOf(
   tx: Prisma.TransactionClient,
   tenantId: string,
   productId: string,
-  refuse: boolean,
-): Promise<Map<string, number>> {
+  { perSource, refuse }: { perSource: boolean; refuse: boolean },
+) {
   const orders = await tx.order.findMany({
     where: {
       tenantId,
-      status: { in: CANCEL_CREDITS_FROM },
-      lineItems: {
-        some: {
-          productId,
-          status: { not: "CANCELLED" },
-          OR: [
-            { unitLabel: { not: null } },
-            { boxes: { not: null } },
-            { pieces: { not: null } },
-            { unitsPerBox: { not: null } },
-          ],
-        },
-      },
+      status: perSource ? { notIn: ["DRAFT", "CANCELLED"] } : { in: CANCEL_CREDITS_FROM },
+      lineItems: { some: { productId, status: { not: "CANCELLED" } } },
     },
     select: {
       id: true,
       orderNumber: true,
+      status: true,
       lineItems: {
         where: { productId, status: { not: "CANCELLED" } },
-        select: { ...STOCK_LINE_UNIT_SELECT, qty: true },
+        select: { ...STOCK_LINE_UNIT_SELECT, qty: true, deliveredQty: true, unitPrice: true },
       },
     },
     orderBy: { createdAt: "asc" },
   });
-  const own = new Map(
-    orders.flatMap((o) => {
-      const lines = o.lineItems.filter((li) => !needsLivePack(li));
-      const pieces = lines.reduce((t, li) => t + toPieces(li, li.qty, null), 0);
-      return lines.length > 0 ? [[o.id, pieces] as const] : [];
-    }),
-  );
-  const held = refuse && orders.find((o) => own.has(o.id));
-  if (!held) return own;
+  const read = orders.map((o) => {
+    const plain = o.lineItems.filter(needsLivePack);
+    const lines = o.lineItems.filter((li) => !needsLivePack(li));
+    // Delivered goods stay booked when their line is cut.
+    const booked = (li: (typeof lines)[number]) =>
+      toPieces(li, Math.max(Number(li.qty), Number(li.deliveredQty)), null);
+    const own = lines.length > 0 ? lines.reduce((t, li) => t + booked(li), 0) : null;
+    const said = plain.reduce((t, li) => t + Number(li.qty), own ?? 0);
+    return { ...o, own, said, prices: plain.map((li) => Number(li.unitPrice)) };
+  });
+  const held = refuse && read.find((o) => o.own != null);
+  if (!held) return read;
   throw new ConflictException({
     code: API_ERROR_CODES.PACK_OPEN_LINES,
     orderId: held.id,
@@ -94,6 +88,9 @@ async function openOwnUnitPieces(
     message: `Order ${held.orderNumber ?? ""} has a line in its own unit. Finish or cancel the order first, or choose pieces.`,
   });
 }
+type ReadOrder = Awaited<ReturnType<typeof ordersOf>>[number];
+const ownPieces = (orders: ReadOrder[]) =>
+  new Map(orders.flatMap((o) => (o.own == null ? [] : [[o.id, o.own] as const])));
 
 /** The product's lines on open counts (one, bar legacy overlaps), without a line its count has posted already. */
 async function openCountLines(tx: Prisma.TransactionClient, productId: string) {
@@ -184,12 +181,6 @@ export async function applyPackIntroduction(
     if (taken.length > 0) throw productInOpenCount(taken);
   }
   await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
-  const own = await openOwnUnitPieces(
-    tx,
-    tenantId,
-    productId,
-    reading === "box" && !input.receivedReading,
-  );
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
     select: {
@@ -210,41 +201,35 @@ export async function applyPackIntroduction(
   const asks = !input.reading && holdsStockOrCost(held);
 
   // Asked before, or one answer for everything: the whole stock as one figure, bar the open lines already in pieces.
-  const answered = (await packIntrosOf(tx, productId)).length > 0;
+  const perSource = asks || !!input.receivedReading;
+  const orders = await ordersOf(tx, tenantId, productId, {
+    perSource,
+    refuse: reading === "box" && !perSource,
+  });
   const boxPrice = Number(data.pricePerUnit ?? stored.pricePerUnit);
   const known = { stock: Number(stored.currentStock), n: to, boxPrice };
-  const src =
-    (asks || input.receivedReading) && !answered
-      ? await readSources(tx, { id: productId, ...stored }, own, known)
-      : wholeStock(input.receivedReading ? own : new Map(), known);
+  const every = ownPieces(orders);
+  const split = perSource
+    ? await readSources(tx, { id: productId, ...stored }, every, known)
+    : null;
+  const answered =
+    (await packIntrosOf(tx, productId)).length > 0 ||
+    (!!split && hadSize(split, new Map(orders.map((o) => [o.id, o.said]))));
+  const own = answered
+    ? ownPieces(orders.filter((o) => CANCEL_CREDITS_FROM.includes(o.status)))
+    : every;
+  const src = split && !answered ? split : wholeStock(perSource ? own : new Map(), known);
   if (asks) {
     const [open] = await openCountLines(tx, productId);
-    const sale = await tx.orderItem.aggregate({
-      where: {
-        productId,
-        unitPrice: { gt: 0 },
-        status: { not: "CANCELLED" },
-        order: { tenantId, status: { notIn: ["DRAFT", "CANCELLED"] } },
-        unitLabel: null,
-        boxes: null,
-        pieces: null,
-        unitsPerBox: null,
-      },
-      _min: { unitPrice: true },
-      _max: { unitPrice: true },
-    });
+    const prices = orders.flatMap((o) => o.prices);
     throw packReadingRequiredError(
       packAsk(src, {
         held,
         answered,
         seesCost: !!input.mayPinCost,
         priceTyped: boxPrice !== Number(stored.pricePerUnit),
-        sale: { min: Number(sale._min.unitPrice), max: Number(sale._max.unitPrice) },
-        open: open && {
-          counted: Number(open.countedQty),
-          expected: Number(open.expectedQty),
-          adds: open.mode === "ADD",
-        },
+        sale: { min: Math.min(...prices), max: Math.max(...prices) },
+        openCount: open && Number(open.countedQty),
       }),
     );
   }

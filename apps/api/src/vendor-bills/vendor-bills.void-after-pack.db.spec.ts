@@ -25,6 +25,7 @@ import { StorageService } from "../storage/storage.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { VendorBillsService } from "./vendor-bills.service";
+import { dropPlainOrders, plainOrder } from "../products/testing/plain-order";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -108,6 +109,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
           where: { vendorBillId: { in: vb.map((b) => b.id) } },
         });
         await prisma.vendorBill.deleteMany({ where: { tenantId } });
+        await dropPlainOrders(prisma, tenantId);
         await prisma.auditLog.deleteMany({ where: { tenantId } });
         await prisma.tobaccoReport.deleteMany({ where: { tenantId } });
         await prisma.stockLot.deleteMany({ where: { tenantId } });
@@ -237,7 +239,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
         await whileOpen?.();
       }),
     );
-  const sell = (w: World, qty: number) =>
+  const sell = (w: World, qty: number, reference = "acme-sale") =>
     inTenant(w, () =>
       prisma.tenantTransaction((tx) =>
         applyStockMovements(tx as any, w.tenantId, [
@@ -246,7 +248,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
             type: MovementType.SALE,
             quantity: -qty,
             average: "keep",
-            reference: "acme-sale",
+            reference,
           },
         ]),
       ),
@@ -947,12 +949,14 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     /** Size, what remains and cost: a lot some of which was sold stays, with nothing left in it. */
     const left = async (w: World) =>
       (await lots(w)).map((l) => [l.qty, l.remainingQty, l.unitCost].map(Number));
+    const sellOnOrder = async (w: World, qty: number) =>
+      sell(w, qty, await plainOrder(prisma, w.tenantId, w.productId, qty));
     const world = (label: string) => seedWorld(label, { pricePerUnit: 55 });
 
     it("V-15: 100 pieces in, 8 boxes out: voiding the bill takes 60 to -40, not -440", async () => {
       const w = await world("v15");
       const bill = await receivedBill(w, 100, 10);
-      await sell(w, 8);
+      await sellOnOrder(w, 8);
       await split(w, "piece", "box");
       expect(await stock(w)).toBe(60);
       await voidIt(w, bill.id);
@@ -968,7 +972,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       async (received, qty, cost, sold, after, without) => {
         const w = await world(`v15r${received}`);
         const bill = await receivedBill(w, qty, cost);
-        await sell(w, 8);
+        await sellOnOrder(w, 8);
         await split(w, received, sold);
         await inTenant(w, () => bills.revertToDraft(bill.id, w.userId) as Promise<any>);
         expect(await stock(w)).toBe(without);
@@ -981,7 +985,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     it("V-16: 20 boxes in, 8 singles out: voiding the bill takes 92 to -8", async () => {
       const w = await world("v16");
       const bill = await receivedBill(w, 20, 50);
-      await sell(w, 8);
+      await sellOnOrder(w, 8);
       await split(w, "box", "piece");
       expect(await stock(w)).toBe(92);
       await voidIt(w, bill.id);
@@ -1002,7 +1006,7 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
       );
       await inTenant(w, () => bills.receive(stated.id, undefined, w.userId) as Promise<any>);
       await receivedBill(w, 20, 50);
-      await sell(w, 8);
+      await sellOnOrder(w, 8);
       await split(w, "box", "box");
       expect(await stock(w)).toBe(80);
       expect(await average(w)).toBe(10);
@@ -1017,11 +1021,38 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     it("V-18: an answer without `boxRows` voids as before: 460 to -40", async () => {
       const w = await world("v18");
       const bill = await receivedBill(w, 100, 10);
-      await sell(w, 8);
+      await sellOnOrder(w, 8);
       await answer(w, 5);
       expect(await stock(w)).toBe(460);
       await voidIt(w, bill.id);
       expect(await stock(w)).toBe(-40);
     });
+
+    it.each([
+      ["piece", 112, -8],
+      ["box", 560, -40],
+    ] as const)(
+      "V-19: one bill, 100 at 10.00 and 20 at 50.00, back to draft after %s",
+      async (reading, after, without) => {
+        const w = await world(`v19${reading}`);
+        const line = { productId: w.productId, description: "Widget" };
+        const bill: any = await inTenant(w, () =>
+          bills.create({
+            supplierId: w.supplierId,
+            billDate: BILL_DATE,
+            items: [
+              { ...line, qty: 100, unitCost: 10 },
+              { ...line, qty: 20, unitCost: 50 },
+            ],
+          } as never),
+        );
+        await inTenant(w, () => bills.receive(bill.id, undefined, w.userId) as Promise<any>);
+        await sellOnOrder(w, 8);
+        await split(w, reading, reading);
+        expect(await stock(w)).toBe(after);
+        await inTenant(w, () => bills.revertToDraft(bill.id, w.userId) as Promise<any>);
+        expect(await stock(w)).toBe(without);
+      },
+    );
   });
 });

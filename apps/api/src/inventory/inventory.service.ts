@@ -145,6 +145,7 @@ import {
   COUNT_LOCK_ATTEMPTS,
   COUNT_LOCK_RETRY_MS,
   computeCommitProgress,
+  countNote,
   productInOpenCount,
   refuseIfSeeding,
   refuseWhileSeeding,
@@ -1484,8 +1485,8 @@ export class InventoryService {
       }
 
       const itemNotes = notes
-        ? `${notes} (mode=${item.mode} counted=${counted.toString()})`
-        : `mode=${item.mode} counted=${counted.toString()}`;
+        ? `${notes} (${countNote(item.mode, counted.toString())})`
+        : countNote(item.mode, counted.toString());
 
       // A cost corrected earlier in this transaction must be what the movement
       // and any new lot are valued at — otherwise the correction is stamped
