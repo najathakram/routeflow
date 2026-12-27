@@ -168,7 +168,7 @@ export class VendorBillsController {
   }
 
   // W-3053: what this supplier last charged for each product, per case size. Before :id.
-  @Get("last-prices") lastPrices(
+  @Get("last-prices") lastBilledPrices(
     @Query("supplierId") supplierId?: string,
     @Query("productIds") productIds?: string,
   ) {
