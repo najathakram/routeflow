@@ -1154,11 +1154,9 @@ export default function NewInvoicePage() {
     addProductFromCatalog(product, scanLevelForHit(code, product), {
       startOnDefaultUnit: scanCodeIsShared(code, product),
     });
-  // W-3205; a fee takes no products while the invoice-led switch is on
-  const boxScan = useScanInNumberField(items, setItems, addScanned, {
-    ...{ rows: rowRefs, who: customer?.id, reprice: resuggestPrices },
-    off: saleLocked || (ledOn && basis === "standalone"),
-  });
+  const boxScanOff = saleLocked || (ledOn && basis === "standalone"); // such a fee takes no products
+  const more = { rows: rowRefs, who: customer?.id, reprice: resuggestPrices, off: boxScanOff };
+  const boxScan = useScanInNumberField(items, setItems, addScanned, more); // W-3205
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
