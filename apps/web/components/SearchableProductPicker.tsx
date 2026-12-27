@@ -291,16 +291,13 @@ export function SearchableProductPicker({
     const usable = here && !!one && !isFamilyProduct(one) && !excludeSet.has(one.id);
     // `value` is still the line as it stood at Enter: its own code scanned again is a plain code pick.
     const swaps = named && named.id !== one?.id;
-    if (held.current !== expected) return; // the line moved on: never write over it
-    if (usable && (swaps || !named || value === one!.id))
+    const moved = held.current !== expected; // the line moved on: never write over it
+    if (usable && !moved && (swaps || !named || value === one!.id))
       selectRef.current(one!, swaps ? named : true);
-    else if (named) {
-      if (!hit) setLookupNote(LOOKUP_FAILED);
-      else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    } else if (fallback && here) selectRef.current(fallback);
+    else if (fallback && !named && here && !moved) selectRef.current(fallback);
     else if (!hit) setLookupNote(LOOKUP_FAILED);
     else if (hit.archived) setLookupNote(archivedMessage(hit.product));
-    else setLookupNote(`No product was picked for "${code.trim()}".`);
+    else if (!named && !moved) setLookupNote(`No product was picked for "${code.trim()}".`);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

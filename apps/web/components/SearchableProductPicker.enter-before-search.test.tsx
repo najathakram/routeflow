@@ -330,7 +330,7 @@ it("a pick by name after a lookup that found nothing sends two values", async ()
   expect(mockGet.mock.calls.some(([u]) => u.startsWith("/products/barcode/"))).toBe(true);
 });
 
-it("only the saved supplier bill reads the third value; the other users ignore it", () => {
+it("only the saved supplier bill and the scan review read the third value; the other users ignore it", () => {
   const readers = (dir: string): string[] =>
     fs.readdirSync(dir, { withFileTypes: true }).flatMap((f) => {
       const p = path.join(dir, f.name);
@@ -344,8 +344,8 @@ it("only the saved supplier bill reads the third value; the other users ignore i
   expect(
     ["app", "components"]
       .flatMap((d) => readers(path.join(web, d)))
-      .map((p) => path.relative(web, p)),
-  ).toEqual(["app/(dashboard)/vendor-bills/[id]/page.tsx"]);
+      .map((p) => path.relative(web, p).replace(/\\/g, "/")),
+  ).toEqual(["app/(dashboard)/vendor-bills/[id]/page.tsx", "components/ScanInvoiceModal.tsx"]);
 });
 
 it("the same text put back after closing the list: Enter picks the settled row", async () => {

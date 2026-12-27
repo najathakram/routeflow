@@ -37,6 +37,7 @@ import {
   type DuplicateVendorBillInfo,
   useSaveProductMapping,
   getUnlinkedItemsError,
+  isAlreadyReceived,
   type UnlinkedItemsError,
   getPackSizeUnknownError,
   type PackSizeUnknownError,
@@ -53,6 +54,9 @@ import {
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
+import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
+import { isSpentKey } from "@/lib/create-key";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -62,12 +66,18 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor, scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { nextLineKey, packText, placeScan, rowsForScan } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
+import {
+  linePrefillFor,
+  packToSend,
+  savedPackBox,
+  scanTarget,
+  swapPrefill,
+} from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -116,7 +126,8 @@ function RecordPaymentModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onRecord: (data: PaymentFormState) => void;
+  /** Resolves to true when the answer was lost: the form then stays as sent. */
+  onRecord: (data: PaymentFormState) => Promise<boolean | void>;
   balance: number;
   isPending: boolean;
   defaultMethod?: PaymentFormState["method"];
@@ -129,8 +140,12 @@ function RecordPaymentModal({
   });
   const [amountError, setAmountError] = React.useState("");
 
+  // Follows the bill and the usual method until the person types, or a press loses its answer: then it
+  // stays until the form is opened again. A refused press changes nothing.
+  const touched = React.useRef(false);
   React.useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) touched.current = false;
+    else if (!touched.current && !isPending) {
       setForm({
         method: defaultMethod ?? "ACH",
         amount: balance > 0 ? balance.toFixed(2) : "",
@@ -139,7 +154,7 @@ function RecordPaymentModal({
       });
       setAmountError("");
     }
-  }, [isOpen, balance, defaultMethod]);
+  }, [isOpen, balance, defaultMethod, isPending]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -149,7 +164,9 @@ function RecordPaymentModal({
       return;
     }
     setAmountError("");
-    onRecord(form);
+    void onRecord(form).then((lost) => {
+      if (lost) touched.current = true;
+    });
   }
 
   return (
@@ -169,7 +186,13 @@ function RecordPaymentModal({
         </>
       }
     >
-      <form id="bill-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form
+        id="bill-payment-form"
+        onSubmit={handleSubmit}
+        onChange={() => (touched.current = true)}
+        noValidate
+        className="space-y-4"
+      >
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment method</label>
           <select
@@ -415,6 +438,26 @@ function lineRemaining(bill: VendorBill, item: VendorBillItem): number {
   return Math.max(0, Number(item.qty) - received);
 }
 
+/** W-2018: the message for a delivery that had already been saved. */
+function alreadyIn(bill: VendorBill, billNumber: string) {
+  const linked = (bill.items ?? []).filter((i) => i.productId);
+  const sum = (of: (i: VendorBillItem) => number) =>
+    Number(linked.reduce((n, i) => n + of(i), 0).toFixed(3));
+  const total = sum((i) => Number(i.qty));
+  const left = sum((i) => lineRemaining(bill, i));
+  return {
+    title: `Already received on ${billNumber}${left > 0 ? `: ${Number((total - left).toFixed(3))} of ${total}` : ""}`,
+    description:
+      left > 0
+        ? `Nothing was added again. If this is a new delivery, press ${receiveLabelOf(bill)} and enter what arrived.`
+        : "All goods on this bill are in. Nothing was added again.",
+    variant: "success" as const,
+  };
+}
+
+const receiveLabelOf = (bill: VendorBill) =>
+  bill.receivedDate ? "Receive remaining" : "Mark received";
+
 /**
  * How much of a line has been received so far, converted from the bill's own
  * denomination (cases, when `packSize > 1`) into `Product.currentStock`'s
@@ -434,6 +477,7 @@ function ReceiveBillModal({
   onClose,
   onConfirm,
   isPending,
+  answerLost,
 }: {
   bill: VendorBill;
   isOpen: boolean;
@@ -441,23 +485,41 @@ function ReceiveBillModal({
   /** undefined = no linked lines to quantify (expense-only bill). */
   onConfirm: (items: ReceiveVendorBillLine[] | undefined) => void;
   isPending: boolean;
+  answerLost: boolean;
 }) {
   const linked = (bill.items ?? []).filter((i) => i.productId);
   const unlinkedCount = (bill.items ?? []).length - linked.length;
   const [qtys, setQtys] = React.useState<Record<string, string>>({});
 
-  // Re-prime the inputs to "everything outstanding" each time the modal opens.
+  // "Everything outstanding", following the bill until the person types, or a press loses its answer: then it
+  // stays until the window is opened again. A refused press changes nothing.
+  const touched = React.useRef(false);
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (answerLost) touched.current = true;
+  }, [answerLost]);
+  React.useEffect(() => {
+    if (!isOpen) touched.current = false;
+    if (!isOpen || touched.current || isPending) return;
     setQtys(Object.fromEntries(linked.map((i) => [i.id, String(lineRemaining(bill, i))])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, bill]);
+  }, [isOpen, bill, isPending]);
 
-  const parsed = linked.map((item) => {
-    const remaining = lineRemaining(bill, item);
+  const entered = linked.map((item) => {
     const raw = qtys[item.id] ?? "";
-    const qty = raw.trim() === "" ? 0 : Number(raw);
-    const invalid = !Number.isFinite(qty) || qty < 0 || qty > remaining;
+    return { item, qty: raw.trim() === "" ? 0 : Number(raw) };
+  });
+  // By id: a re-read can list the lines in another order, and the same delivery must compare as the same.
+  const toSend = entered
+    .filter((p) => p.qty > 0)
+    .map((p) => ({ itemId: p.item.id, qty: p.qty }))
+    .sort((a, b) => a.itemId.localeCompare(b.itemId));
+  // W-2018: what was sent can always be sent again (while it is out, or after a lost or refused answer), also
+  // when a re-read already counts it; the server decides.
+  const sent = React.useRef("");
+  const resend = JSON.stringify(toSend) === sent.current;
+  const parsed = entered.map(({ item, qty }) => {
+    const remaining = lineRemaining(bill, item);
+    const invalid = !Number.isFinite(qty) || qty < 0 || (!resend && qty > remaining);
     return { item, remaining, qty, invalid };
   });
   const anyInvalid = parsed.some((p) => p.invalid);
@@ -476,13 +538,10 @@ function ReceiveBillModal({
             Cancel
           </Button>
           <Button
-            onClick={() =>
-              onConfirm(
-                linked.length === 0
-                  ? undefined
-                  : parsed.filter((p) => p.qty > 0).map((p) => ({ itemId: p.item.id, qty: p.qty })),
-              )
-            }
+            onClick={() => {
+              sent.current = JSON.stringify(toSend);
+              onConfirm(linked.length === 0 ? undefined : toSend);
+            }}
             loading={isPending}
             disabled={anyInvalid || (linked.length > 0 && totalEntered <= 0)}
             data-testid="receive-confirm"
@@ -518,10 +577,13 @@ function ReceiveBillModal({
                   <input
                     type="number"
                     min="0"
-                    max={remaining}
+                    max={resend ? undefined : remaining}
                     step="0.001"
                     value={qtys[item.id] ?? ""}
-                    onChange={(e) => setQtys((q) => ({ ...q, [item.id]: e.target.value }))}
+                    onChange={(e) => {
+                      touched.current = true;
+                      setQtys((q) => ({ ...q, [item.id]: e.target.value }));
+                    }}
                     className={cn(
                       "h-9 w-24 shrink-0 rounded border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
                       invalid ? "border-red-400" : "border-surface-border",
@@ -741,7 +803,6 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                const swapped = from && from !== true ? from : undefined;
                 if (from) {
                   const own = document.querySelector<HTMLInputElement>(
                     `[data-bill-line="${row.key}"] input`,
@@ -753,17 +814,14 @@ function EditLineItems({
                     preventScroll: true,
                   });
                   if (from === true) return addScanned(product as ProductOption, row.key);
+                  // A swap never counts, and only replaces the row that Enter picked.
+                  return update(i, (r) =>
+                    r.productId === from.id ? swapPrefill(product, from, r) : {},
+                  );
                 }
-                // W-3265 swap: never counted, only over the row that Enter picked; what the first pick
-                // filled is judged anew, what was typed since stays.
-                update(i, (r) => {
-                  if (swapped && r.productId !== swapped.id) return {};
-                  const was = swapped && r.filled ? linePrefillFor(swapped, {}) : undefined;
-                  const fill = linePrefillFor(product, swapped ? { touched: !was } : r);
-                  if (was && r.unitCost !== was.unitCost) fill.unitCost = r.unitCost;
-                  if (was && r.packSize !== was.packSize) fill.packSize = r.packSize;
-                  return swapped ? fill : { ...fill, filled: !r.touched };
-                });
+                update(i, (r) => ({ ...linePrefillFor(product, r), filled: !r.touched }));
+                if (from) return update(i, swapPrefill(product, from, row));
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (
@@ -917,11 +975,17 @@ export default function VendorBillDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const { setTitle } = usePageTitle();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
+  const receiveErrors = React.useRef<string[]>([]); // W-2018: old messages go when a receive goes through
 
   const tenantToday = useTenantToday(); // SA-964 §4
-  const { data: bill, isLoading, isError } = useVendorBill(id);
-  const receiveBill = useReceiveVendorBill();
+  const { data: bill, isLoading, error: readError } = useVendorBill(id);
+  const receiveBill = useReceiveVendorBill(true);
+  const onPage = React.useRef(true); // after it is left: toasts, no dialogs, the bill named
+  React.useEffect(() => {
+    onPage.current = true;
+    return () => void (onPage.current = false);
+  }, []);
   const voidBill = useVoidVendorBill();
   const recordPayment = useRecordVendorBillPayment();
   const revertToDraft = useRevertVendorBillToDraft();
@@ -998,11 +1062,7 @@ export default function VendorBillDetailPage() {
         qty: String(item.qty),
         unitCost: String(item.unitCost),
         // A saved 1 is the "by the piece" answer: keep it, or the reopened line asks again and saves none.
-        packSize: billLineUnit(item).boxed
-          ? String(billLineUnit(item).factor)
-          : Number(item.packSize) === 1
-            ? "1"
-            : "",
+        packSize: savedPackBox(item),
         sku: item.sku ?? null,
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),
@@ -1019,7 +1079,8 @@ export default function VendorBillDetailPage() {
     );
   }
 
-  if (isError || !bill) {
+  // A failed re-read keeps the bill on screen, except when the server says it is gone.
+  if (!bill || (readError as { response?: { status?: number } } | null)?.response?.status === 404) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Supplier bill not found.</p>
@@ -1056,7 +1117,7 @@ export default function VendorBillDetailPage() {
     .reduce((sum, i) => sum + lineRemaining(bill, i), 0);
   const canReceive =
     status !== "VOID" && (bill.receivedDate == null ? status !== "RECEIVED" : outstandingQty > 0);
-  const receiveLabel = bill.receivedDate ? "Receive remaining" : "Mark received";
+  const receiveLabel = receiveLabelOf(bill);
 
   // ── Action handlers ──────────────────────────────────────────────────────────
 
@@ -1066,63 +1127,84 @@ export default function VendorBillDetailPage() {
     acknowledgePackSizeUnknown = false,
   ) => {
     setLastAckUnlinked(acknowledgeUnlinked);
-    receiveBill.mutate(
-      { id: bill.id, acknowledgeUnlinked, acknowledgePackSizeUnknown, items },
-      {
-        onSuccess: (updated) => {
+    // Not per-call mutate callbacks: those never run once the page is left.
+    const done = {
+      onSuccess: (updated: Awaited<ReturnType<typeof receiveBill.mutateAsync>>) => {
+        receiveErrors.current.splice(0).forEach((t) => dismiss(t));
+        setUnlinkedConfirm(null);
+        setPackSizeConfirm(null);
+        setIsReceiveOpen(false);
+        setPendingReceiveItems(undefined);
+        const partial = updated?.status === "PARTIAL";
+        const saved = {
+          title: partial ? "Partial delivery received" : "Bill marked as received",
+          description: bill.purchaseOrder
+            ? // A PO-linked bill is money only — the purchase order moves the stock (guard e).
+              `Recorded on the bill only — stock is moved by purchase order ${bill.purchaseOrder.poNumber}, not by this bill.${
+                partial ? ` The rest of bill ${bill.billNumber} stays outstanding.` : ""
+              }`
+            : partial
+              ? `Stock updated for what arrived — the rest of bill ${bill.billNumber} stays outstanding.`
+              : `Bill ${bill.billNumber} is now in Received status.`,
+          variant: "success" as const,
+        };
+        toast(updated?.replayed ? alreadyIn(updated, bill.billNumber) : saved);
+        // B562: quantity was still received for every line and costed
+        // normally (the weighted-average bump uses the real currentStock,
+        // independent of this) — this only flags that a product's
+        // HISTORICAL cost snapshots weren't recomputed because its stock
+        // ledger has a gap (usually past sales). The copy must not imply
+        // the cost wasn't updated — that reads as an invitation to hand-fix
+        // a value that is already correct.
+        // This receive-time toast says "Ask an admin" (nothing is blocked; the cost history
+        // just needs a look). The revert path's INVENTORY_LEDGER_GAP conflict is different: it
+        // refuses, so its text says to void the bill and enter it again. Neither says "No
+        // action needed" any more — it is one ledger gap, told honestly per surface.
+        const gapsToast = costHistoryGapToast(updated?.gapsDetected, "received");
+        if (gapsToast) toast(gapsToast);
+      },
+      onError: (err: any) => {
+        // B743: lines of a case-sold product with no units per case → an explicit choice.
+        const packUnknown = getPackSizeUnknownError(err);
+        if (packUnknown && onPage.current) {
+          setUnlinkedConfirm(null);
+          setPackSizeConfirm(packUnknown);
+          return;
+        }
+        // Unmapped lines → show the confirm dialog listing what gets skipped
+        const unlinked = getUnlinkedItemsError(err);
+        if (unlinked && onPage.current) {
+          setUnlinkedConfirm(unlinked);
+          return;
+        }
+        // The goods are in, or this window's delivery is out of date: close it, the bill has re-read.
+        if (isSpentKey(err) || isAlreadyReceived(err)) {
           setUnlinkedConfirm(null);
           setPackSizeConfirm(null);
           setIsReceiveOpen(false);
-          setPendingReceiveItems(undefined);
-          const partial = updated?.status === "PARTIAL";
-          toast({
-            title: partial ? "Partial delivery received" : "Bill marked as received",
-            description: bill.purchaseOrder
-              ? // A PO-linked bill is money only — the purchase order moves the stock (guard e).
-                `Recorded on the bill only — stock is moved by purchase order ${bill.purchaseOrder.poNumber}, not by this bill.${
-                  partial ? ` The rest of bill ${bill.billNumber} stays outstanding.` : ""
-                }`
-              : partial
-                ? `Stock updated for what arrived — the rest of bill ${bill.billNumber} stays outstanding.`
-                : `Bill ${bill.billNumber} is now in Received status.`,
-            variant: "success",
-          });
-          // B562: quantity was still received for every line and costed
-          // normally (the weighted-average bump uses the real currentStock,
-          // independent of this) — this only flags that a product's
-          // HISTORICAL cost snapshots weren't recomputed because its stock
-          // ledger has a gap (usually past sales). The copy must not imply
-          // the cost wasn't updated — that reads as an invitation to hand-fix
-          // a value that is already correct.
-          // This receive-time toast says "Ask an admin" (nothing is blocked; the cost history
-          // just needs a look). The revert path's INVENTORY_LEDGER_GAP conflict is different: it
-          // refuses, so its text says to void the bill and enter it again. Neither says "No
-          // action needed" any more — it is one ledger gap, told honestly per surface.
-          const gapsToast = costHistoryGapToast(updated?.gapsDetected, "received");
-          if (gapsToast) toast(gapsToast);
-        },
-        onError: (err: any) => {
-          // B743: lines of a case-sold product with no units per case → an explicit choice.
-          const packUnknown = getPackSizeUnknownError(err);
-          if (packUnknown) {
-            setUnlinkedConfirm(null);
-            setPackSizeConfirm(packUnknown);
-            return;
-          }
-          // Unmapped lines → show the confirm dialog listing what gets skipped
-          const unlinked = getUnlinkedItemsError(err);
-          if (unlinked) {
-            setUnlinkedConfirm(unlinked);
-            return;
-          }
-          toast({
-            title: "Failed to mark received",
-            description: genericToastCopy(err),
-            variant: "error",
-          });
-        },
+        }
+        ownedErrorToast(
+          (o) => receiveErrors.current.push(toast(o)),
+          err,
+          () =>
+            outcomeUnknown(err)
+              ? {
+                  title: `We don't know if the goods on ${bill.billNumber} were received`,
+                  description:
+                    "Press the button again to find out. The same delivery is not counted twice.",
+                  variant: "error",
+                }
+              : {
+                  title: `Failed to mark ${bill.billNumber} received`,
+                  description: genericToastCopy(err),
+                  variant: "error",
+                },
+        );
       },
-    );
+    };
+    receiveBill
+      .mutateAsync({ id: bill.id, acknowledgeUnlinked, acknowledgePackSizeUnknown, items })
+      .then(done.onSuccess, done.onError);
   };
 
   const handleVoid = (reason: string) => {
@@ -1253,7 +1335,7 @@ export default function VendorBillDetailPage() {
           // Preserve the scan-captured fields — the server recreates lines on
           // every edit, so anything not resent is lost.
           // A stated 1 is "by the piece": send it, or the answer is gone on reopening.
-          ...(pack > 1 || Number(row.packSize) === 1 ? { packSize: pack } : {}),
+          ...packToSend(pack, row),
           ...(row.sku ? { sku: row.sku } : {}),
           ...(row.lineTotal != null ? { lineTotal: row.lineTotal } : {}),
         };
@@ -1291,34 +1373,38 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleRecordPayment = (data: PaymentFormState) => {
-    recordPayment.mutate(
-      {
+  // mutateAsync, not per-call callbacks: those never run once the page is left.
+  const handleRecordPayment = async (data: PaymentFormState) => {
+    const amount = parseFloat(data.amount);
+    try {
+      const saved = await recordPayment.mutateAsync({
         id: bill.id,
         method: data.method,
-        amount: parseFloat(data.amount),
+        amount,
         reference: data.reference.trim() || undefined,
         notes: data.notes.trim() || undefined,
-      },
-      {
-        onSuccess: () => {
-          setIsPaymentOpen(false);
-          savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
-          toast({
-            title: "Payment recorded",
-            description: `Payment of ${fmt(parseFloat(data.amount))} recorded.`,
-            variant: "success",
-          });
-        },
-        onError: () => {
-          toast({
-            title: "Failed to record payment",
-            description: "Please try again.",
-            variant: "error",
-          });
-        },
-      },
-    );
+      });
+      setIsPaymentOpen(false);
+      savePrefs.mutate({ [PREF.paymentLastMethod]: data.method });
+      const said = saved.replayed
+        ? alreadySaved(fmt(amount))
+        : { title: "Payment recorded", description: `Payment of ${fmt(amount)} recorded.` };
+      toast({
+        ...said,
+        title: onPage.current ? said.title : `${said.title} on ${bill.billNumber}`,
+        variant: "success",
+      });
+    } catch (err) {
+      if (isSpentKey(err)) setIsPaymentOpen(false); // the first try is saved: look first
+      ownedErrorToast(toast, err, () =>
+        paymentFailureToast(
+          err,
+          `Check the payments on bill ${bill.billNumber} before you pay again.`,
+          bill.billNumber,
+        ),
+      );
+      return outcomeUnknown(err);
+    }
   };
 
   // ── Computed edit total ───────────────────────────────────────────────────────
@@ -2020,6 +2106,7 @@ export default function VendorBillDetailPage() {
           handleReceive(false, items);
         }}
         isPending={receiveBill.isPending}
+        answerLost={!!receiveBill.error && outcomeUnknown(receiveBill.error)}
       />
 
       <UnlinkedItemsModal

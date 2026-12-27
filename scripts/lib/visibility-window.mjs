@@ -12,8 +12,8 @@ export const MARKER_PATH = "ops/visibility-window.json";
 export const STALE_MS = 6 * 3600_000;
 /** The watchdog gets this long past the deadline to flip on its own before the timer steps in. */
 export const GRACE_MS = 2 * 60_000;
-/** No legitimate window is longer than this; a longer one is a corrupt or hostile marker. */
-export const MAX_WINDOW_MS = 4 * 3600_000;
+/** No legitimate window is longer than this (the owner's are 12 h); longer is corrupt or hostile. */
+export const MAX_WINDOW_MS = 13 * 3600_000;
 
 export function buildMarker({ repo, openedAt, deadline, opener }) {
   return { v: 1, repo, openedAt, deadline, opener };

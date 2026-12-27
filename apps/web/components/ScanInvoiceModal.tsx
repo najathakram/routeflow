@@ -53,6 +53,7 @@ import {
   type DuplicateVendorBillInfo,
   type PriorScanSummary,
   type ScanArchive,
+  receiveFailureNote,
 } from "@/lib/api/vendor-bills";
 import type { SameLinesBill } from "@routeflow/types";
 import {
@@ -69,7 +70,7 @@ import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { ProductCreateModal } from "./ProductCreateModal";
 import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
-import { displayProductName } from "@/lib/product-display";
+import { scanPickPatch } from "@/lib/bill-case-prefill";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
 import { RAISED_PO_NOTE, poIntentRefusal, raisePoBlocker } from "@/lib/raise-po";
@@ -152,8 +153,8 @@ export interface ReviewItem {
    * operator explicitly switches this line to Boxes.
    */
   ppbDraft?: number | null;
-  /** `ppbDraft` came from the linked product, so another product replaces it. */
-  ppbFromCatalog?: boolean;
+  /** W-3265: the last pick filled `ppbDraft` itself, so an exact-code swap may fill it again. */
+  ppbArmed?: boolean;
   /** W-2149: set once the user taps Pieces on a boxed product's line. */
   packChoice?: PackChoice;
   /** A case size under 2 was typed or a Boxes tap had no pack to use. */
@@ -943,6 +944,7 @@ export function ScanInvoiceModal({
     const result = toBillLine(snap, unit, ppb, item.catalogUnitsPerBox ?? undefined);
     updateItem(i, {
       packChoice: unit === "pieces" ? "pieces" : undefined,
+      ppbArmed: false,
       preConvert: snap,
       qty: String(result.qty),
       unitCost: String(result.unitCost),
@@ -962,8 +964,7 @@ export function ScanInvoiceModal({
     const pack = boxesTapPack({ ...inputOf(item), productUnitsPerBox: hintOf(item) });
     if (pack === null) return updateItem(i, { ppbError: true });
     updateLineValue(i, { packSize: pack });
-    const ppbFromCatalog = item.ppbDraft == null || item.ppbFromCatalog;
-    updateItem(i, { ppbDraft: pack, ppbFromCatalog, packChoice: undefined, ppbError: undefined });
+    updateItem(i, { ppbDraft: pack, packChoice: undefined, ppbError: undefined });
   };
 
   /**
@@ -974,11 +975,11 @@ export function ScanInvoiceModal({
    */
   const setLinePpb = (i: number, ppb: number | null) => {
     const item = reviewItems[i];
+    updateItem(i, { ppbArmed: false });
     if (unitOfItem(item) !== "boxes") {
       // Just arming the draft — no conversion attempted yet, so any warning
       // from a PRIOR attempt no longer describes this (unattempted) value.
-      const ppbError = ppb !== null && ppb < 2;
-      updateItem(i, { ppbDraft: ppb, ppbFromCatalog: false, unitWarning: undefined, ppbError });
+      updateItem(i, { ppbDraft: ppb, unitWarning: undefined, ppbError: ppb !== null && ppb < 2 });
       return;
     }
     const snap =
@@ -991,7 +992,6 @@ export function ScanInvoiceModal({
     );
     updateItem(i, {
       ppbDraft: ppb,
-      ppbFromCatalog: false,
       preConvert: snap,
       qty: String(result.qty),
       unitCost: String(result.unitCost),
@@ -1016,37 +1016,18 @@ export function ScanInvoiceModal({
       /** Arms `ppbDraft` for the Boxes toggle — never silently sets packSize. */
       unitsPerBox?: number | null;
     },
+    swapped?: boolean,
   ) => {
     const item = reviewItems[i];
     const product = productId ? pickedProduct : undefined;
     if (product) {
-      const catalogUnitsPerBox =
-        product.unitsPerBox && product.unitsPerBox > 1 ? product.unitsPerBox : null;
-      // A case size typed or read from the bill stays; one the previous product gave does not.
-      const own = item.ppbFromCatalog ? null : (item.ppbDraft ?? item.packSize);
-      // Only update the product link + description.
-      // Keep the invoice-extracted price — that is what the supplier is actually charging.
-      // The product's averageCost is our historical average, not the current invoice price.
-      updateItem(i, {
-        productId,
-        // Compose "<Parent> - <Variant>" so the bill line reads
-        // meaningfully on its own (variants store just the variant
-        // name in `product.name` per PR #44).
-        description: displayProductName(product),
-        // unitCost intentionally NOT overwritten — preserve the extracted invoice price
-        // Changing the matched product invalidates any in-progress split.
-        splits: undefined,
-        // A manual pick is no longer a "remembered" match.
-        matchSource: null,
-        packChoice: undefined,
-        ppbError: undefined,
-        catalogUnitsPerBox,
-        // Arm the Boxes draft from the catalog when the line doesn't already
-        // have one of its own — but NEVER touch `packSize` here: linking a
-        // product must not silently change the bill's actual unit.
-        ppbDraft: own ?? catalogUnitsPerBox,
-        ppbFromCatalog: own == null,
-      });
+      // W-3265: the rules of a pick (price and unit stay the invoice's) are scanPickPatch's.
+      // A case size an earlier pick only offered leaves with that product too (W-3266).
+      const offered = !!item.ppbArmed && !item.packSize;
+      const patch = scanPickPatch(item, productId, product, swapped || offered);
+      updateItem(i, patch);
+      // Boxes tapped between the two picks: its new case size is canonicalized too.
+      if (patch.packSize !== undefined) updateLineValue(i, {});
     } else {
       updateItem(i, {
         productId: "",
@@ -1430,9 +1411,7 @@ export function ScanInvoiceModal({
             } else {
               // Bill was created but receive failed — surface the issue but don't lose the bill
               console.error(receiveErr);
-              notes.push(
-                "Supplier bill created in Draft (could not auto-receive, open the bill and click Receive to update stock)",
-              );
+              notes.push(receiveFailureNote(receiveErr));
             }
           }
         } else {
@@ -2366,8 +2345,13 @@ export function ScanInvoiceModal({
                                                   item.matchedProductName ||
                                                   undefined
                                                 }
-                                                onChange={(id, product) =>
-                                                  handleProductSelect(i, id, product)
+                                                onChange={(id, product, from) =>
+                                                  handleProductSelect(
+                                                    i,
+                                                    id,
+                                                    product,
+                                                    typeof from === "object",
+                                                  )
                                                 }
                                                 placeholder="Search products…"
                                                 className="flex-1"

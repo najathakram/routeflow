@@ -195,3 +195,122 @@ it("a saved line whose cost happens to equal the first product's cost keeps its 
   expect(line).toMatchObject({ productId: "p-tape", unitCost: 40 });
   expect(line.packSize).toBeUndefined();
 });
+
+/** W-3180 with W-3265: "n pieces" tapped or a cost typed around the moment the exact code takes the line. */
+describe("the pieces tap and an exact-code swap", () => {
+  // Mints: 6 to a case at 0.80 = 4.80. Tape: 24 to a case at 0.50 = 12.00.
+  const mints = { ...MINTS, averageCost: "0.80" };
+  const boxes = () =>
+    (screen.getAllByRole("spinbutton") as HTMLInputElement[]).slice(4, 6).map((b) => b.value);
+  const tap = async (name: string) => {
+    const button = await screen.findByRole("button", { name: new RegExp(`^${name}, `) });
+    fireEvent.click(button);
+  };
+  /** Mints picked by name at qty 5; `answer` lets the lookup for code 100 return `tape`. */
+  async function named(first: object = mints, tape: object = TAPE) {
+    let release!: () => void;
+    const held = new Promise<{ data: unknown }>((r) => (release = () => r({ data: tape })));
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url, opts) => {
+      if (url === "/products/barcode/100") return held;
+      if (url === "/products" && opts?.params?.ids)
+        return Promise.resolve({ data: { data: [first, tape] } });
+      return base(url, opts);
+    });
+    restore = () => mockGet.mockImplementation(base);
+    listRows = [first];
+    const input = await newLine();
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: /Mints/ }, { timeout: 2000 });
+    enter(input, "100");
+    expect(input.value).toBe("Acme Mints 100s");
+    type();
+    return async () => {
+      await act(async () => release());
+      await waitFor(() => expect(input.value).toBe("Acme Tape"));
+    };
+  }
+  let restore = () => {};
+  afterEach(() => restore());
+  const typeIn = (box: number, value: string) =>
+    fireEvent.change(screen.getAllByRole("spinbutton")[box], { target: { value } });
+  const sent = async () => {
+    const { productId, qty, packSize, unitCost } = (await save())[1];
+    expect(productId).toBe("p-tape");
+    return { qty, packSize, unitCost };
+  };
+
+  it("pieces, then the swap: still 5 pieces, at the new product's piece cost", async () => {
+    const answer = await named();
+    await tap("5 pieces");
+    expect(boxes()).toEqual(["1", "0.8000"]);
+    await answer();
+    expect(boxes()).toEqual(["1", "0.5000"]);
+    expect(screen.getByText("Booking by the piece.")).toBeInTheDocument();
+    expect(await sent()).toEqual({ qty: 5, packSize: 1, unitCost: 0.5 });
+  });
+
+  it("pieces, the swap, then back to cases: the new product's case and case cost", async () => {
+    const answer = await named();
+    await tap("5 pieces");
+    await answer();
+    await tap("5 cases");
+    expect(boxes()).toEqual(["24", "12.0000"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 24, unitCost: 12 });
+  });
+
+  it("the swap, then pieces: the new product's piece cost", async () => {
+    const answer = await named();
+    await answer();
+    await tap("5 pieces");
+    expect(boxes()).toEqual(["1", "0.5000"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 1, unitCost: 0.5 });
+  });
+
+  it("a typed cost stays through pieces, the swap and back to cases", async () => {
+    const answer = await named();
+    typeIn(5, "15");
+    await tap("5 pieces");
+    await answer();
+    expect(boxes()).toEqual(["1", "15"]);
+    await tap("5 cases");
+    expect(boxes()).toEqual(["24", "15"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 24, unitCost: 15 });
+  });
+
+  it("a typed cost stays through the swap, then pieces", async () => {
+    const answer = await named();
+    typeIn(5, "15");
+    await answer();
+    await tap("5 pieces");
+    expect(boxes()).toEqual(["1", "15"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 1, unitCost: 15 });
+  });
+
+  it("pieces, 12 typed in Pcs/case, then the swap: 12 at the new product's cost for 12", async () => {
+    const answer = await named();
+    await tap("5 pieces");
+    typeIn(4, "12");
+    expect(boxes()).toEqual(["12", "9.6000"]);
+    await answer();
+    expect(boxes()).toEqual(["12", "6.0000"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 12, unitCost: 6 });
+  });
+
+  it("pieces of a product with no cost, then the swap: a piece cost, never the case cost", async () => {
+    const answer = await named({ ...mints, averageCost: null });
+    await tap("5 pieces");
+    expect(boxes()).toEqual(["1", ""]);
+    await answer();
+    expect(boxes()).toEqual(["1", "0.5000"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: 1, unitCost: 0.5 });
+  });
+
+  it("pieces, then a swap to a product with no case size: 5 at its own cost", async () => {
+    const answer = await named(mints, { ...TAPE, unitsPerBox: null });
+    await tap("5 pieces");
+    await answer();
+    expect(boxes()).toEqual(["", "0.5000"]);
+    expect(await sent()).toEqual({ qty: 5, packSize: undefined, unitCost: 0.5 });
+  });
+});

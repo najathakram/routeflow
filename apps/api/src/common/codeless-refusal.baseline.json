@@ -69,7 +69,7 @@
   "apps/api/src/email/mailbox/mailbox.controller.ts": 7,
   "apps/api/src/estimates/estimate-convert-lines.ts": 1,
   "apps/api/src/estimates/estimates.service.ts": 9,
-  "apps/api/src/import/batch-import.service.ts": 7,
+  "apps/api/src/import/batch-import.service.ts": 6,
   "apps/api/src/import/batch.controller.ts": 1,
   "apps/api/src/import/connectors/source-connectors.ts": 2,
   "apps/api/src/import/duplicate-match.service.ts": 1,

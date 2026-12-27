@@ -18,7 +18,7 @@
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
 - `apps/web/lib/batch-ship-copy.ts`: `BATCH_SHIP_COPY`, `BATCH_SHIP_TRACKING_SAVED_DETAIL`, `batchShipDetail(r)`, `shippedOrderIds(results)`
-- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
+- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `swapPrefill(product, from, row)`, `scanPickPatch(item, productId, product, swapped?)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
 - `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`

@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { billLineUnit, costPerSellingUnit } from "@routeflow/pricing";
 import { usePurchaseOrder } from "@/lib/api/inventory";
-import { pieceCost } from "@/lib/bill-case-prefill";
+import { toPieces } from "@/lib/bill-case-prefill";
 
 /** What the case line reads and writes on a bill line. */
 export interface CaseRow {
@@ -144,20 +144,7 @@ export function CasePackHint({
       // tap on it would land on this button and undo it.
       if (!packTapped && (!row.orderCost || row.costTyped)) button = count(n, "piece");
     }
-    const keep = row.costTyped || row.orderCost || unitCost === "";
-    tap = () =>
-      onUse({
-        packSize: 1,
-        packTapped: true,
-        unitCost: keep ? unitCost : pieceCost(product),
-        suspectCost: false,
-        casesWas: {
-          packSize: pack,
-          packTapped,
-          suspectCost: row.suspectCost,
-          piece: keep ? undefined : Number(product.averageCost ?? product.standardCost ?? 0),
-        },
-      });
+    tap = () => onUse(toPieces(row, product));
   } else if (pack === 1 && packTapped && casesWas) {
     said = "Booking by the piece.";
     if (n > 0) {

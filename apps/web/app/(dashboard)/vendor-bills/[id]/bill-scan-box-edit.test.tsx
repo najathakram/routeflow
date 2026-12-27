@@ -38,16 +38,12 @@ jest.mock("@/lib/api-client", () => ({
 
 // The line's own picker: `true` is the third value it sends for a scanned exact code.
 let mockScanned: { id: string; name: string; unit: string };
-/** The callback of a lookup still running: it answers after the person has moved on. */
 /** The third value: `true` for a code pick, or the product a late code swaps away from. */
 type Pick = (id: string, product: object, from?: true | object) => void;
+/** The callback of a lookup still running: it answers after the person has moved on. */
 let mockHeld: Pick;
 jest.mock("@/components/SearchableProductPicker", () => ({
-  SearchableProductPicker: ({
-    onChange,
-  }: {
-    onChange: (id: string, product: object, byCode?: boolean) => void;
-  }) => (
+  SearchableProductPicker: ({ onChange }: { onChange: Pick }) => (
     <>
       <button type="button" onClick={() => onChange(mockScanned.id, mockScanned, true)}>
         field scan
