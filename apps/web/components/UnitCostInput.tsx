@@ -6,10 +6,8 @@ import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import {
   costReadings,
-  needsAnswer,
   pieceCostOf,
   pieceMoney,
-  sizeMoved,
   sizeOf,
   typedFor,
   type CostEntry,
@@ -47,18 +45,15 @@ export function UnitCostInput({
   const id = React.useId();
   const size = sizeOf(entry, sizes);
   const text = label(wordOf(size));
-  const { figure, now, factor } = entry;
-  const moved = !entry.ask && sizeMoved(entry, sizes);
-  const pack = sizes.find((s) => s.ref === "pack") ?? size;
-  const typed = pieceMoney(Number(figure));
-  const reading = (e: CostEntry, i: number) => {
-    const s = sizeOf(e, sizes);
-    const piece = `${pieceMoney(pieceCostOf(e, sizes))} per piece`;
-    if (moved && i === 0) return `${typed} for ${factor} pieces, as you entered it (${piece})`;
-    const each = `${pieceMoney(Number(e.figure))} per ${wordOf(s)}`;
-    if (moved) return s.factor === 1 ? each : `${each} of ${s.factor} (${piece})`;
-    const box = formatMoney(roundMoney(pieceCostOf(e, sizes) * pack.factor));
-    return `${each} (${s.factor === 1 ? `${box} per ${wordOf(pack)}` : piece})`;
+  const { figure, ask } = entry;
+  const pieces = entry.factor ?? size.factor;
+  const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
+  const reading = (e: CostEntry, pack: number) => {
+    const piece = pieceCostOf(e, sizes);
+    const typed = pieceMoney(Number(e.figure));
+    return e.factor === 1
+      ? `${typed} per piece (${formatMoney(roundMoney(piece * pack))} per ${packWord})`
+      : `${typed} per ${packWord} (${pieceMoney(piece)} per piece)`;
   };
   return (
     <div className={className}>
@@ -79,7 +74,7 @@ export function UnitCostInput({
             min={0}
             step={0.0001}
             value={figure}
-            onChange={(e) => onChange(typedFor(e.target.value, size, now))}
+            onChange={(e) => onChange(typedFor(e.target.value, size))}
             className="h-10 w-full rounded border border-surface-border pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             {...input}
           />
@@ -90,7 +85,7 @@ export function UnitCostInput({
               aria-label={`Size for ${text}`}
               value={size.ref}
               onChange={(e) =>
-                onChange(typedFor(figure, sizeOf({ figure, per: e.target.value }, sizes), now))
+                onChange(typedFor(figure, sizeOf({ figure, per: e.target.value }, sizes)))
               }
               options={sizes.map((s) => ({
                 value: s.ref,
@@ -100,27 +95,24 @@ export function UnitCostInput({
           </div>
         )}
       </div>
-      {sizes.length > 1 && (
+      {(sizes.length > 1 || pieces > 1) && (
         <p className="mt-1 text-xs text-navy/70" data-testid="cost-per-piece" aria-live="polite">
           {figure !== "" &&
-            !moved &&
-            size.factor > 1 &&
+            pieces > 1 &&
             `Saves as ${pieceMoney(pieceCostOf(entry, sizes))} a piece`}
         </p>
       )}
-      {needsAnswer(entry, sizes) && (
+      {ask && (
         <div
           role="group"
           aria-labelledby={`${id}-ask`}
           className="mt-2 rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
         >
           <p id={`${id}-ask`} role="alert" className="font-medium">
-            {moved
-              ? `This product's sizes changed while you were typing. What is ${typed} for?`
-              : `Is this cost per ${wordOf(pack)} or per piece?`}
+            Is this cost per {packWord} or per piece?
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {costReadings(entry, sizes).map((next, i) => (
+            {costReadings(entry, ask, sizes).map((next) => (
               <button
                 key={`${next.per}-${next.figure}`}
                 type="button"
@@ -131,7 +123,7 @@ export function UnitCostInput({
                   busy && "opacity-50",
                 )}
               >
-                {reading(next, i)}
+                {reading(next, ask.factor)}
               </button>
             ))}
           </div>

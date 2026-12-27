@@ -5,16 +5,11 @@ import {
   type LadderProduct,
   type LadderViewUnit,
 } from "@routeflow/pricing";
-import {
-  API_ERROR_CODES,
-  type CostUnitCheckBody,
-  type CostUnitFields,
-  type CostUnitRefusal,
-} from "@routeflow/types";
+import { API_ERROR_CODES, type CostUnitCheckBody, type CostUnitFields } from "@routeflow/types";
 
 /**
  * W-3298: a typed cost and the size it is for. The server owns the conversion (`pieceCostForWrite`); this only lists the
- * product's sizes, builds the request and reads the two answers that need the person (COST_UNIT_CHECK, COST_UNIT_STALE).
+ * product's sizes, builds the request and reads the answer that needs the person (COST_UNIT_CHECK).
  */
 export interface CostUnitProduct {
   unit?: string | null;
@@ -44,8 +39,6 @@ export interface CostEntry {
   confirmed?: boolean;
   /** The server's open question about this figure. */
   ask?: CostUnitCheckBody;
-  /** Sizes the server says changed while the dialog was open: ref to pieces now, null when the size is gone. */
-  now?: Record<string, number | null>;
 }
 
 /** The product's own sizes. One entry (the piece) means there is nothing to choose. */
@@ -53,18 +46,10 @@ export function costSizes(
   product: CostUnitProduct,
   units: readonly Pick<LadderViewUnit, "id" | "label" | "factorToBase">[],
   pieceCost?: number | null,
-  now: CostEntry["now"] = {},
 ): CostSize[] {
-  const pieces = (ref: string, was: number | null | undefined) => (ref in now ? now[ref] : was);
   const rows = unitMoneyRows(
-    {
-      pricePerUnit: 0,
-      ...product,
-      unitsPerBox: pieces("pack", product.unitsPerBox),
-    } as LadderProduct,
-    units
-      .map((u) => ({ ...u, factorToBase: pieces(u.id ?? "", u.factorToBase) }))
-      .filter((u) => u.factorToBase !== null) as readonly LadderViewUnit[],
+    { pricePerUnit: 0, ...product } as LadderProduct,
+    units as readonly LadderViewUnit[],
     pieceCost,
   ).map(({ ref, label, factor, cost }) => ({
     ref: factor === 1 ? "base" : ref, // the one piece is the piece, also when it is all the product has
@@ -81,25 +66,13 @@ export const sizeOf = (entry: CostEntry, sizes: readonly CostSize[]): CostSize =
 /** A figure the person gives for a size as they see it now. */
 export const typedFor = (
   figure: string,
-  size: CostSize,
-  now: CostEntry["now"],
+  size: Pick<CostSize, "ref" | "factor">,
   confirmed?: boolean,
-): CostEntry => ({ figure, per: size.ref, factor: size.factor, now, confirmed });
+): CostEntry => ({ figure, per: size.ref, factor: size.factor, confirmed });
 
 /** What one piece costs, as it will be stored. */
 export const pieceCostOf = (entry: CostEntry, sizes: readonly CostSize[]): number =>
   entry.stored ?? costFromLevel(entry.figure, entry.factor ?? sizeOf(entry, sizes).factor);
-
-/** The size the figure was typed for has changed or gone since. A piece is always a piece. */
-export const sizeMoved = (entry: CostEntry, sizes: readonly CostSize[]): boolean =>
-  entry.figure !== "" &&
-  entry.stored === undefined &&
-  (entry.factor ?? 1) > 1 &&
-  sizes.find((s) => s.ref === entry.per)?.factor !== entry.factor;
-
-/** The person has something to answer before this figure can be saved. */
-export const needsAnswer = (entry: CostEntry, sizes: readonly CostSize[]): boolean =>
-  !!entry.ask || sizeMoved(entry, sizes);
 
 /** The largest figure the cost doors accept (Decimal(10,4)). */
 const MAX_SENT = 999999.9999;
@@ -124,41 +97,25 @@ export function costFields(
 }
 
 /** The 409 body when a cost write needs the person, else null. */
-export function costRefusalOf(err: unknown): CostUnitRefusal | null {
-  const body = (err as { response?: { data?: CostUnitRefusal } } | null)?.response?.data;
-  return body?.code === API_ERROR_CODES.COST_UNIT_CHECK ||
-    body?.code === API_ERROR_CODES.COST_UNIT_STALE
-    ? body
-    : null;
+export function costAskOf(err: unknown): CostUnitCheckBody | null {
+  const body = (err as { response?: { data?: CostUnitCheckBody } } | null)?.response?.data;
+  return body?.code === API_ERROR_CODES.COST_UNIT_CHECK ? body : null;
 }
 
-/** The entry with the server's answer on it: nothing the person typed is lost. */
-export const refusedEntry = (entry: CostEntry, body: CostUnitRefusal): CostEntry => ({
-  ...entry,
-  confirmed: undefined,
-  ask: "asTyped" in body ? body : undefined,
-  now: { ...entry.now, ["asTyped" in body ? "pack" : entry.per]: body.factor },
-});
-
-/** The answers to a figure that needs one, each ready to send. The first is always the figure as it was entered. */
-export function costReadings(entry: CostEntry, sizes: readonly CostSize[]): CostEntry[] {
-  const { figure, now, ask } = entry;
-  const piece = sizes.find((s) => s.factor === 1)!;
-  const pack = sizes.find((s) => s.ref === "pack") ?? piece;
-  if (!ask) {
-    const size = sizes.find((s) => s.ref === entry.per) ?? (entry.per === "pack" ? piece : null);
-    return [
-      typedFor(String(pieceCostOf(entry, sizes)), piece, now, true),
-      ...(size ? [typedFor(figure, size, now, true)] : []),
-    ];
-  }
-  const size = sizeOf(entry, sizes);
-  const other = typedFor(figure, size.factor === 1 ? pack : piece, now, true);
+/** The two answers to a questioned figure, each ready to send: as it was typed, then the other unit. */
+export function costReadings(
+  entry: CostEntry,
+  ask: CostUnitCheckBody,
+  sizes: readonly CostSize[],
+): CostEntry[] {
+  const factor = entry.factor ?? sizeOf(entry, sizes).factor;
+  const pack = { ref: "pack", factor: ask.factor };
+  const other = typedFor(entry.figure, factor === 1 ? pack : { ref: "base", factor: 1 }, true);
   const box = pieceCostOf(other, sizes) * ask.factor;
   return [
-    typedFor(figure, size, now, true),
+    typedFor(entry.figure, { ref: entry.per, factor }, true),
     // A figure off by the pack twice has no reading in the other unit: offer the box cost the server worked out.
-    Math.abs(box - ask.alt) <= ask.alt * 0.01 ? other : typedFor(String(ask.alt), pack, now, true),
+    Math.abs(box - ask.alt) <= ask.alt * 0.01 ? other : typedFor(String(ask.alt), pack, true),
   ];
 }
 

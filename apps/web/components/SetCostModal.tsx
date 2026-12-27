@@ -8,10 +8,10 @@ import { costPerSellingUnit, pieceCostFromSellingUnit } from "@routeflow/pricing
 import { formatMoney } from "@/lib/format";
 import {
   costFields,
-  costRefusalOf,
+  costAskOf,
   costSizes,
   pieceCostOf,
-  refusedEntry,
+  pieceMoney,
   sizeOf,
   type CostEntry,
 } from "@/lib/cost-entry";
@@ -48,21 +48,18 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(item.id, unitsEnabled);
-  const sizesNow = (now?: CostEntry["now"]) =>
-    costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost, now);
+  const sizes = costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost);
   // The stored cost in one size: a box to the cent (10.00, not 9.9996), a piece as stored. Untouched, it saves as stored.
-  const storedIn = (per: string, now?: CostEntry["now"]): CostEntry => {
-    if (item.averageCost == null) return { figure: "", per, now };
-    const size = sizeOf({ figure: "", per }, sizesNow(now));
+  const storedIn = (per: string): CostEntry => {
+    if (item.averageCost == null) return { figure: "", per };
+    const size = sizeOf({ figure: "", per }, sizes);
     return {
       figure: size.factor > 1 ? (size.cost ?? 0).toFixed(2) : String(item.averageCost),
       per: size.ref,
       stored: Number(item.averageCost),
-      now,
     };
   };
   const [entry, setEntry] = React.useState<CostEntry>(() => storedIn("pack"));
-  const sizes = sizesNow(entry.now);
   // W-2159: an unboxed product's cost is per piece; a box cost is entered as box / pieces and never sets the pack.
   const [boxMode, setBoxMode] = React.useState(false);
   const [boxCost, setBoxCost] = React.useState("");
@@ -92,17 +89,21 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
         applyToLots: applyToLots || undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: (saved: { sizeChanged?: boolean }) => {
           toast({
             title: "Cost basis set",
-            description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.`,
+            description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.${
+              saved?.sizeChanged
+                ? ` The size changed while you were typing, so ${pieceMoney(Number(e.figure))} was saved for the ${e.factor} pieces you saw.`
+                : ""
+            }`,
             variant: "success",
           });
           onClose();
         },
         onError: (err: unknown) => {
-          const refusal = costRefusalOf(err);
-          if (refusal) return setEntry(refusedEntry(e, refusal));
+          const ask = costAskOf(err);
+          if (ask) return setEntry({ ...e, ask, confirmed: undefined });
           toast({
             title: "Failed to set cost",
             description: "Please try again.",
@@ -191,7 +192,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                 onChange={(next) =>
                   setEntry(
                     next.per !== entry.per && entry.stored !== undefined
-                      ? storedIn(next.per, next.now)
+                      ? storedIn(next.per)
                       : next,
                   )
                 }

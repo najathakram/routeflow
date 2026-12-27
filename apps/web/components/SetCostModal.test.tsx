@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { renderWithProviders, screen } from "@/test-utils/render";
 import { SetCostModal } from "./SetCostModal";
 
 const mutate = jest.fn();
@@ -194,46 +194,24 @@ describe("W-3298 Set cost names the size its figure is for", () => {
     expect(mutate.mock.calls[1][0]).not.toHaveProperty("unitConfirmed");
   });
 
-  const PACK = { per: "pack", expectedFactor: 10, unitConfirmed: true };
-  const PIECE = { per: "base", expectedFactor: 1, unitConfirmed: true };
   it.each([
-    [10, "$47.00 for 12 pieces, as you entered it ($3.9167 per piece)", 3.9167, PIECE],
-    [10, "$47.00 per case of 10 ($4.70 per piece)", 47, PACK],
-    [1, "$47.00 for 12 pieces, as you entered it ($3.9167 per piece)", 3.9167, {}],
-    [1, "$47.00 per piece", 47, {}],
+    [
+      true,
+      " The size changed while you were typing, so $47.00 was saved for the 12 pieces you saw.",
+    ],
+    [false, ""],
   ])(
-    "47 for a case of 12, a case is now %p: one tap on %p saves it",
-    async (factor, words, unitCost, sent) => {
+    "47 for a case of 12, the case changed meanwhile: %p; the saved message says so",
+    async (sizeChanged, more) => {
       open(boxed);
       await userEvent.type(cost(), "47");
-      refuse({ code: "COST_UNIT_STALE", message: "x", factor });
+      mutate.mockImplementationOnce((_v, o) => o.onSuccess({ sizeChanged }));
       await setCost();
       expect(
-        screen.getByRole("group", {
-          name: "This product's sizes changed while you were typing. What is $47.00 for?",
-        }),
-      ).toBeVisible();
-      expect(cost().value).toBe("47");
-      expect(screen.queryByText(/Saves as/)).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: words }));
-      expect(mutate.mock.calls[1][0]).toEqual({ productId: "p2", unitCost, ...sent });
+        screen.getByText(`Acme Cola now carries a unit cost of $3.9167 per piece.${more}`),
+      ).toBeInTheDocument();
     },
   );
-
-  it("a size that is gone offers the figure as it was entered", async () => {
-    mockLevels = [{ id: "u-inner", label: "Inner", factorToBase: 6 }];
-    open(boxed);
-    await userEvent.selectOptions(size(), "u-inner");
-    await userEvent.type(cost(), "24");
-    refuse({ code: "COST_UNIT_STALE", message: "x", factor: null });
-    await setCost();
-    const answers = within(screen.getByRole("group")).getAllByRole("button");
-    expect(answers.map((b) => b.textContent)).toEqual([
-      "$24.00 for 6 pieces, as you entered it ($4.00 per piece)",
-    ]);
-    await userEvent.click(answers[0]);
-    expect(mutate.mock.calls[1][0]).toMatchObject({ unitCost: 4, ...PIECE });
-  });
 
   it("3 for a piece, and someone sets 12 in a box meanwhile: it is saved as 3 a piece", async () => {
     mockLevels = [{ id: "u-pallet", label: "Pallet", factorToBase: 100 }];
@@ -247,24 +225,32 @@ describe("W-3298 Set cost names the size its figure is for", () => {
     expect(mutate.mock.calls[0][0]).toMatchObject({ unitCost: 3, per: "base", expectedFactor: 1 });
   });
 
-  it("the page learns of a new box size before the save: the figure is asked about, not converted", async () => {
-    const { rerender } = open(boxed);
-    await userEvent.type(cost(), "47");
-    rerender(<SetCostModal item={{ ...boxed, unitsPerBox: 24 }} onClose={() => {}} />);
-    await userEvent.click(screen.getByRole("button", { name: /^\$47\.00 for 12 pieces/ }));
-    expect(mutate.mock.calls[0][0]).toMatchObject({ unitCost: 3.9167, ...PIECE });
-  });
+  it.each([24, null])(
+    "the page learns of a box of %p before the save: 47 is still for 12",
+    async (now) => {
+      const { rerender } = open(boxed);
+      await userEvent.type(cost(), "47");
+      rerender(<SetCostModal item={{ ...boxed, unitsPerBox: now as number }} onClose={() => {}} />);
+      expect(screen.getByText("Saves as $3.9167 a piece")).toBeInTheDocument();
+      expect(screen.queryByRole("group")).toBeNull();
+      await setCost();
+      expect(mutate.mock.calls[0][0]).toMatchObject({
+        unitCost: 47,
+        per: "pack",
+        expectedFactor: 12,
+      });
+    },
+  );
 
   it("the stored figure typed again after the size changed is a typed figure", async () => {
-    open({ ...boxed, averageCost: 4 });
-    await userEvent.clear(cost());
-    await userEvent.type(cost(), "25");
-    refuse({ code: "COST_UNIT_STALE", message: "x", factor: 24 });
-    await setCost();
+    const { rerender } = open({ ...boxed, averageCost: 4 });
+    rerender(
+      <SetCostModal item={{ ...boxed, averageCost: 4, unitsPerBox: 24 }} onClose={() => {}} />,
+    );
     await userEvent.clear(cost());
     await userEvent.type(cost(), "48.00");
     await setCost();
-    expect(mutate.mock.calls[1][0]).toMatchObject({ unitCost: 48, expectedFactor: 24 });
+    expect(mutate.mock.calls[0][0]).toMatchObject({ unitCost: 48, expectedFactor: 24 });
   });
 
   it("any other failure is still the toast", async () => {

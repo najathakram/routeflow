@@ -5,14 +5,7 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import type { BulkSetCostResult } from "@routeflow/types";
-import {
-  costFields,
-  costSizes,
-  needsAnswer,
-  refusedEntry,
-  type CostEntry,
-  type CostUnitProduct,
-} from "@/lib/cost-entry";
+import { costFields, costSizes, type CostEntry, type CostUnitProduct } from "@/lib/cost-entry";
 import { useUnitsEnabled } from "@/lib/api/product-units";
 import { UnitCostInput } from "./UnitCostInput";
 
@@ -39,13 +32,9 @@ export function BulkSetCostModal({
 
   const entryOf = (from: typeof costs, id: string): CostEntry =>
     from[id] ?? { figure: "", per: "pack" };
-  const sizesOf = (p: (typeof products)[number], entry: CostEntry) =>
-    costSizes(p, (unitsEnabled && p.units) || [], null, entry.now);
+  const sizesOf = (p: (typeof products)[number]) => costSizes(p, (unitsEnabled && p.units) || []);
   const filledCount = Object.values(costs).filter((c) => c.figure.trim() !== "").length;
-  const asksIn = (from: typeof costs) =>
-    products.filter((p) => needsAnswer(entryOf(from, p.id), sizesOf(p, entryOf(from, p.id))))
-      .length;
-  const asked = asksIn(costs);
+  const asked = Object.values(costs).filter((c) => c.ask).length;
 
   // The list scrolls: bring the first question into view.
   React.useEffect(() => {
@@ -57,16 +46,23 @@ export function BulkSetCostModal({
     const items = products
       .map((p) => ({ p, entry: entryOf(from, p.id) }))
       .filter(({ entry }) => entry.figure.trim() !== "")
-      .map(({ p, entry }) => ({ productId: p.id, ...costFields(entry, sizesOf(p, entry)) }));
+      .map(({ p, entry }) => ({ productId: p.id, ...costFields(entry, sizesOf(p)) }));
     if (items.length === 0) return;
     bulkSet.mutate(
       { items, notes: "Bulk cost basis entry" },
       {
-        onSuccess: ({ updated, rows }: BulkSetCostResult) => {
+        onSuccess: ({ updated, rows, sizeChanged }: BulkSetCostResult) => {
+          const changed = products
+            .filter((p) => sizeChanged.includes(p.id))
+            .map((p) => fullName(p.id, p.name));
           if (updated > 0) {
             toast({
               title: "Cost bases set",
-              description: `${updated} product${updated === 1 ? "" : "s"} updated.`,
+              description: `${updated} product${updated === 1 ? "" : "s"} updated.${
+                changed.length > 0
+                  ? ` Sizes changed while you were typing, so these were saved for the pieces you saw: ${changed.join(", ")}.`
+                  : ""
+              }`,
               variant: "success",
             });
           }
@@ -74,7 +70,14 @@ export function BulkSetCostModal({
           // The rest is saved: only the rows that need an answer keep their figures.
           setCosts(
             Object.fromEntries(
-              rows.map((row) => [row.productId, refusedEntry(entryOf(from, row.productId), row)]),
+              rows.map((row) => [
+                row.productId,
+                {
+                  ...entryOf(from, row.productId),
+                  ask: "asTyped" in row ? row : undefined,
+                  confirmed: undefined,
+                },
+              ]),
             ),
           );
         },
@@ -93,7 +96,7 @@ export function BulkSetCostModal({
   const answer = (id: string, entry: CostEntry) => {
     const next = { ...costs, [id]: entry };
     setCosts(next);
-    if (asksIn(next) === 0) save(next);
+    if (!Object.values(next).some((c) => c.ask)) save(next);
   };
 
   return (
@@ -126,7 +129,7 @@ export function BulkSetCostModal({
                   label={(size) => `Cost per ${size} for ${fullName(p.id, p.name)}`}
                   hideLabel
                   placeholder="0.00"
-                  sizes={sizesOf(p, entry)}
+                  sizes={sizesOf(p)}
                   entry={entry}
                   onChange={(next) => setCosts((c) => ({ ...c, [p.id]: next }))}
                   onAnswer={(next) => answer(p.id, next)}

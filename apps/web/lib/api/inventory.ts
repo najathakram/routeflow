@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
-import { costRefusalOf } from "@/lib/cost-entry";
+import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
@@ -143,7 +143,7 @@ export function useInventoryValuation() {
 }
 
 /** W-3298: a cost question is answered in the dialog, never toasted as a failure. */
-const askedInTheDialog = (err: unknown) => costRefusalOf(err) !== null;
+const askedInTheDialog = (err: unknown) => costAskOf(err) !== null;
 
 export function useSetCostBasis() {
   const qc = useQueryClient();

@@ -3,7 +3,6 @@ import {
   costReadings,
   costSizes,
   pieceCostOf,
-  sizeMoved,
   typedFor,
   type CostEntry,
 } from "./cost-entry";
@@ -45,27 +44,27 @@ describe("cost entry (W-3298)", () => {
 
   const pallet = [{ id: "p", label: "Pallet", factorToBase: 144 }];
   it.each([
-    // [what, typed for, sizes now, sent: null = asked first]
-    ["a box, pack changed", { per: "pack", factor: 12 }, { pack: 24 }, null],
-    ["a box, pack removed", { per: "pack", factor: 12 }, { pack: 1 }, null],
-    ["a pallet, pack changed", { per: "p", factor: 144 }, { pack: 24 }, "p"],
-    ["a pallet, pack removed", { per: "p", factor: 144 }, { pack: 1 }, "p"],
-    ["a pallet, resized", { per: "p", factor: 144 }, { p: 100 }, null],
-    ["a pallet, removed", { per: "p", factor: 144 }, { p: null }, null],
-    ["a piece, pack changed", { per: "base", factor: 1 }, { pack: 24 }, "base"],
-    ["a piece, pack removed", { per: "base", factor: 1 }, { pack: 1 }, "base"],
-  ])("%s while the cost is typed: it keeps the size it was typed for", (_n, was, now, sent) => {
-    const e: CostEntry = { figure: "47", ...was, now: now as CostEntry["now"] };
-    const s = costSizes(cola, pallet, null, e.now);
-    expect(sizeMoved(e, s)).toBe(sent === null);
-    expect(pieceCostOf(e, s)).toBe(Math.round((47 / was.factor) * 1e4) / 1e4);
-    if (sent) expect(costFields(e, s)).toMatchObject({ unitCost: 47, per: sent });
-    else expect(pieceCostOf(costReadings(e, s)[0], s)).toBe(pieceCostOf(e, s));
-  });
+    ["a box, pack changed", { per: "pack", factor: 12 }, 24, pallet],
+    ["a box, pack removed", { per: "pack", factor: 12 }, null, pallet],
+    ["a pallet, pack changed", { per: "p", factor: 144 }, 24, pallet],
+    ["a pallet, pack removed", { per: "p", factor: 144 }, null, pallet],
+    ["a pallet, resized", { per: "p", factor: 144 }, 12, [{ ...pallet[0], factorToBase: 100 }]],
+    ["a pallet, removed", { per: "p", factor: 144 }, 12, []],
+    ["a piece, pack changed", { per: "base", factor: 1 }, 24, pallet],
+    ["a piece, pack removed", { per: "base", factor: 1 }, null, pallet],
+  ])(
+    "%s while the cost is typed: it is sent for the size it was typed for",
+    (_n, was, box, units) => {
+      const e: CostEntry = { figure: "47", ...was };
+      const s = costSizes({ ...cola, unitsPerBox: box }, units);
+      expect(pieceCostOf(e, s)).toBe(Math.round((47 / was.factor) * 1e4) / 1e4);
+      expect(costFields(e, s)).toEqual({ unitCost: 47, per: was.per, expectedFactor: was.factor });
+    },
+  );
 
   it("a cost typed for one piece stays one when a pack is added", () => {
     const single = { unit: "each", unitsPerBox: null };
-    const e = typedFor("3", costSizes(single, pallet)[0], undefined);
+    const e = typedFor("3", costSizes(single, pallet)[0]);
     const s = costSizes({ ...single, unitsPerBox: 12 }, pallet);
     expect(s.map((x) => x.ref)).toEqual(["pack", "p", "base"]);
     expect(costFields(e, s)).toEqual({ unitCost: 3, per: "base", expectedFactor: 1 });
@@ -82,7 +81,7 @@ describe("cost entry (W-3298)", () => {
       3,
     ],
   ])("%s: the two readings save the two figures the server asked about", (_n, e, a, was, other) => {
-    const pieces = costReadings({ ...e, ask: a }, sizes).map((r) => pieceCostOf(r, sizes));
+    const pieces = costReadings(e, a, sizes).map((r) => pieceCostOf(r, sizes));
     expect(pieces).toEqual([was, other]);
   });
 });

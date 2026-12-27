@@ -88,6 +88,7 @@ describe("W-2135 bulk Set costs", () => {
           { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
           { productId: "c", code: "COST_UNIT_CHECK", asTyped: 18, alt: 9, factor: 2 },
         ],
+        sizeChanged: [],
       }),
     );
     await userEvent.click(screen.getByRole("button", { name: /Set 3 Costs/ }));
@@ -105,12 +106,18 @@ describe("W-2135 bulk Set costs", () => {
       { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12, unitConfirmed: true },
       { productId: "c", unitCost: 9, per: "base", expectedFactor: 1, unitConfirmed: true },
     ]);
-    mutate.mock.calls[1][1].onSuccess({ updated: 2, movementIds: ["m", "n"], rows: [] });
+    mutate.mock.calls[1][1].onSuccess({
+      updated: 2,
+      movementIds: ["m", "n"],
+      rows: [],
+      sizeChanged: [],
+    });
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("W-3298: a row whose box size was removed is named with its answers; the others are saved", async () => {
+  it("W-3298: a size that changed meanwhile is saved for the pieces typed, and the message names the product", async () => {
     mutate.mockReset();
+    const onClose = jest.fn();
     renderWithProviders(
       <BulkSetCostModal
         products={[
@@ -118,25 +125,20 @@ describe("W-2135 bulk Set costs", () => {
           { id: "b", name: "Acme B", unitsPerBox: 12 },
         ]}
         fullName={(_id, n) => n}
-        onClose={() => {}}
+        onClose={onClose}
       />,
     );
     await userEvent.type(screen.getByLabelText("Cost per box for Acme A"), "47");
     await userEvent.type(screen.getByLabelText("Cost per box for Acme B"), "24");
     mutate.mockImplementationOnce((_v, o) =>
-      o.onSuccess({
-        updated: 1,
-        movementIds: ["m"],
-        rows: [{ productId: "b", code: "COST_UNIT_STALE", message: "x", factor: 1 }],
-      }),
+      o.onSuccess({ updated: 2, movementIds: ["m", "n"], rows: [], sizeChanged: ["b"] }),
     );
     await userEvent.click(screen.getByRole("button", { name: /Set 2 Costs/ }));
-    expect(screen.getByLabelText("Cost per piece for Acme B")).toHaveValue(24);
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: "$24.00 for 12 pieces, as you entered it ($2.00 per piece)",
-      }),
-    );
-    expect(mutate.mock.calls[1][0].items).toEqual([{ productId: "b", unitCost: 2 }]);
+    expect(
+      screen.getByText(
+        "2 products updated. Sizes changed while you were typing, so these were saved for the pieces you saw: Acme B.",
+      ),
+    ).toBeInTheDocument();
+    expect(onClose).toHaveBeenCalled();
   });
 });

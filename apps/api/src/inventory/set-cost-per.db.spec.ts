@@ -1,11 +1,9 @@
 /**
  * W-2207 PR 4, real Postgres, throwaway `qa-*` tenant, dummy data. A Set cost that names its unit (`per` pack,
- * `expectedFactor` 5) races a pack-size change (5 to 10). The cost write waits on the product row lock; once the pack
- * change commits it reads the pack as it is NOW, so the figure is never converted at the old size: it answers
- * 409 COST_UNIT_STALE and writes nothing. DB lane.
+ * `expectedFactor` 5) races a pack-size change (5 to 10). The cost was typed for the 5 pieces the person saw, so that is
+ * what it is stored for, and the answer says the size changed (W-3298). DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
-import { ConflictException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
 import { InventoryService } from "./inventory.service";
@@ -90,7 +88,7 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
     expect(await avg(p.id)).toBe(2.4);
   });
 
-  it("a pack change that commits first: the cost write gets 409 COST_UNIT_STALE and writes nothing", async () => {
+  it("a pack change that commits first: the cost is stored for the 5 pieces it was typed for", async () => {
     const p = await seed("race");
     const other = new Client({ connectionString: process.env.DATABASE_URL });
     await other.connect();
@@ -98,21 +96,15 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       await other.query("BEGIN");
       await other.query('SELECT "id" FROM "Product" WHERE "id" = $1 FOR UPDATE', [p.id]);
       await other.query('UPDATE "Product" SET "unitsPerBox" = 10 WHERE "id" = $1', [p.id]);
-      const racing = setCost(p.id, { unitCost: 12, per: "pack", expectedFactor: 5 }).catch(
-        (e: unknown) => e,
-      );
+      const racing = setCost(p.id, { unitCost: 12, per: "pack", expectedFactor: 5 });
       await new Promise((r) => setTimeout(r, 700)); // the cost write is queued behind the pack change's row lock
       await other.query("COMMIT");
-      const result = await racing;
-      expect(result).toBeInstanceOf(ConflictException);
-      expect((result as ConflictException).getResponse()).toMatchObject({
-        code: "COST_UNIT_STALE",
-      });
+      expect(await racing).toMatchObject({ sizeChanged: true });
     } finally {
       await other.end();
     }
-    expect(await avg(p.id)).toBe(2);
-    expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(0);
+    expect(await avg(p.id)).toBe(2.4);
+    expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(1);
   });
 
   describe("bulk Set cost (W-3298)", () => {
@@ -122,7 +114,7 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       );
     const rows = (id: string) => prisma.stockMovement.count({ where: { productId: id } });
 
-    it("one doubtful row and one stale row: both asked, the third saved; answered, every row is stored once", async () => {
+    it("a doubtful row is asked, the others are saved, one of them for the size it was typed for; answered, every row is stored once", async () => {
       const [ok, doubtful, stale] = [
         await seed("bulk-ok"),
         await seed("bulk-ask"),
@@ -139,16 +131,15 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
         { productId: stale.id, unitCost: 12, per: "pack", expectedFactor: 10 },
       ]);
       expect(asked).toMatchObject({
-        updated: 1,
+        updated: 2,
+        sizeChanged: [stale.id],
         rows: [
           { productId: doubtful.id, code: "COST_UNIT_CHECK", asTyped: 60, alt: 12, factor: 5 },
-          { productId: stale.id, code: "COST_UNIT_STALE", factor: 5 },
         ],
       });
       expect([await avg(ok.id), await rows(ok.id)]).toEqual([2.4, 1]);
-      for (const p of [doubtful, stale]) {
-        expect([await avg(p.id), await rows(p.id)]).toEqual([2, 0]);
-      }
+      expect([await avg(stale.id), await rows(stale.id)]).toEqual([1.2, 1]);
+      expect([await avg(doubtful.id), await rows(doubtful.id)]).toEqual([2, 0]);
 
       const saved = await bulk([
         {
@@ -203,19 +194,11 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
    */
   describe("a size changes while the cost is being typed", () => {
     type Change = { pack?: number | null; inner?: number | null };
-    const CASES: [
-      string,
-      number | null,
-      number,
-      string,
-      number,
-      Change,
-      number | { now: number | null },
-    ][] = [
-      // [what, pack at open, figure, size it is for, its pieces at open, the change, stored or asked]
+    const CASES: [string, number | null, number, string, number, Change, number, boolean?][] = [
+      // [what, pack at open, figure, size it is for, its pieces at open, the change, stored, its own size changed]
       ["a box, nothing changed", 12, 47, "pack", 12, {}, 3.9167],
-      ["a box, pack changed", 12, 47, "pack", 12, { pack: 24 }, { now: 24 }],
-      ["a box, pack removed", 12, 47, "pack", 12, { pack: null }, { now: 1 }],
+      ["a box, pack changed", 12, 47, "pack", 12, { pack: 24 }, 3.9167, true],
+      ["a box, pack removed", 12, 47, "pack", 12, { pack: null }, 3.9167, true],
       ["a piece, nothing changed", 12, 3.92, "base", 1, {}, 3.92],
       ["a piece, pack changed", 12, 3.92, "base", 1, { pack: 24 }, 3.92],
       ["a piece, pack removed", 12, 3.92, "base", 1, { pack: null }, 3.92],
@@ -226,8 +209,8 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       ["an inner, pack changed to the inner's size", 12, 23.5, "inner", 6, { pack: 6 }, 3.9167],
       ["an inner, pack removed", 12, 23.5, "inner", 6, { pack: null }, 3.9167],
       ["an inner, pack added", null, 23.5, "inner", 6, { pack: 12 }, 3.9167],
-      ["an inner, resized", 12, 23.5, "inner", 6, { inner: 8 }, { now: 8 }],
-      ["an inner, removed", 12, 23.5, "inner", 6, { inner: null }, { now: null }],
+      ["an inner, resized", 12, 23.5, "inner", 6, { inner: 8 }, 3.9167, true],
+      ["an inner, removed", 12, 23.5, "inner", 6, { inner: null }, 3.9167, true],
     ];
     const open = async (name: string, pack: number | null, change: Change) => {
       const p = await seed(name);
@@ -249,8 +232,8 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
       return { id: p.id, inner: inner.id };
     };
 
-    it.each(CASES)("%s", async (what, pack, figure, size, pieces, change, want) => {
-      const master = Math.round((figure / pieces) * 1e4) / 1e4;
+    it.each(CASES)("%s", async (what, pack, figure, size, pieces, change, want, moved = false) => {
+      expect(want).toBe(Math.round((figure / pieces) * 1e4) / 1e4); // master's figure
       const one = await open(`one ${what}`, pack, change);
       const listed = await open(`listed ${what}`, pack, change);
       const [before, after] = [await seed(`before ${what}`), await seed(`after ${what}`)];
@@ -265,42 +248,19 @@ describeDb("W-2207 set cost racing a pack-size change: real Postgres", () => {
         per: "pack",
         expectedFactor: 5,
       });
-      const single = await setCost(one.id, fields(one)).catch((e: unknown) => e);
-      const list = (await tenantCtx.run(tenantId, () =>
-        inventory
-          .bulkSetCostBasis(
-            {
-              items: [
-                neighbour(before.id),
-                { productId: listed.id, ...fields(listed) },
-                neighbour(after.id),
-              ],
-            } as never,
-            userId,
-          )
-          .catch((e: unknown) => e),
-      )) as { updated: number; rows: unknown[] };
+      const items = [
+        neighbour(before.id),
+        { productId: listed.id, ...fields(listed) },
+        neighbour(after.id),
+      ];
+      expect(await setCost(one.id, fields(one))).toMatchObject({ sizeChanged: moved });
+      const list = await tenantCtx.run(tenantId, () =>
+        inventory.bulkSetCostBasis({ items } as never, userId),
+      );
 
-      // no row ever holds up the others
-      expect([await avg(before.id), await avg(after.id)]).toEqual([2.4, 2.4]);
-      if (typeof want === "number") {
-        expect(want).toBe(master);
-        expect([await avg(one.id), await avg(listed.id)]).toEqual([want, want]);
-        expect(list).toMatchObject({ updated: 3, rows: [] });
-        return;
-      }
-      const stale = { code: "COST_UNIT_STALE", factor: want.now };
-      expect((single as ConflictException).getResponse()).toMatchObject(stale);
-      expect(list).toMatchObject({ updated: 2, rows: [{ productId: listed.id, ...stale }] });
-      expect([await avg(one.id), await avg(listed.id)]).toEqual([2, 2]);
-      // the first answer the dialog offers, "as you entered it", stores what master would have
-      await setCost(one.id, {
-        unitCost: master,
-        per: "base",
-        expectedFactor: 1,
-        unitConfirmed: true,
-      });
-      expect(await avg(one.id)).toBe(master);
+      expect(list).toMatchObject({ updated: 3, rows: [], sizeChanged: moved ? [listed.id] : [] });
+      for (const p of [before, after]) expect(await avg(p.id)).toBe(2.4);
+      for (const p of [one, listed]) expect(await avg(p.id)).toBe(want);
     });
   });
 });

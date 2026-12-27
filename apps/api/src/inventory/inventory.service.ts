@@ -57,7 +57,7 @@ import {
   readFamilyPriceMode,
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
-import { pieceCostForWrite, pieceCostsForBulk } from "./cost-unit";
+import { pieceCostForWrite, pieceCostsForBulk, readTypedCost } from "./cost-unit";
 import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -3450,23 +3450,19 @@ export class InventoryService {
         const locked = (await this.readLockedStockRows(tx, [productId])).get(productId);
         if (!locked) throw new NotFoundException("Product not found");
         // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
-        let unitCost = dto.unitCost;
+        let read = { cost: dto.unitCost, sizeChanged: false };
         if (dto.per !== undefined) {
           const pack = await tx.product.findUnique({ where: { id: productId } });
           if (!pack) throw new NotFoundException("Product not found");
-          unitCost = await pieceCostForWrite(tx, {
-            productId,
-            pack,
-            cost: dto.unitCost,
-            fields: dto,
-          });
+          read = await readTypedCost(tx, { productId, pack, cost: dto.unitCost, fields: dto });
         }
-        return this.setCostBasisInTx(
+        const movement = await this.setCostBasisInTx(
           tx,
           locked,
-          { ...dto, unitCost },
+          { ...dto, unitCost: read.cost },
           { userId: performedById, impersonatedBy },
         );
+        return { ...movement, sizeChanged: read.sizeChanged };
       }),
     );
   }
@@ -3497,7 +3493,7 @@ export class InventoryService {
       this.stockTx(async (tx) => {
         await this.lockProducts(tx, productIds);
         const lockedMap = await this.readLockedStockRows(tx, productIds);
-        const { costs, rows } = await pieceCostsForBulk(tx, dto.items);
+        const { costs, rows, sizeChanged } = await pieceCostsForBulk(tx, dto.items);
         const movementIds: string[] = [];
         for (const item of dto.items) {
           if (rows.some((r) => r.productId === item.productId)) continue; // W-3298: asked, not written
@@ -3512,7 +3508,7 @@ export class InventoryService {
           );
           movementIds.push(movement.id);
         }
-        return { updated: movementIds.length, movementIds, rows };
+        return { updated: movementIds.length, movementIds, rows, sizeChanged };
       }),
     );
   }

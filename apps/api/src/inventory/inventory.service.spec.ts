@@ -878,6 +878,7 @@ describe("InventoryService", () => {
         updated: 2,
         movementIds: stockHelper.written().map((w) => w.id),
         rows: [],
+        sizeChanged: [],
       });
       expect(result.movementIds).toHaveLength(2);
       expect(prisma.product.update).toHaveBeenCalledTimes(2);

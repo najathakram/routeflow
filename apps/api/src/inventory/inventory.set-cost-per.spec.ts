@@ -122,13 +122,11 @@ describe("setCostBasis names its unit (W-2207)", () => {
     expect(stored()).toBe("2.4");
   });
 
-  it("a size that moved since the form loaded is a 409 COST_UNIT_STALE, nothing written", async () => {
-    const body = await refusal(
-      set({ unitsPerBox: 10 }, { unitCost: 12, per: "pack", expectedFactor: 5 }),
-    );
-    // the size as it is now, so the screen can keep the figure and show what it would save as
-    expect(body).toMatchObject({ code: "COST_UNIT_STALE", factor: 10 });
-    expect(stockHelper.written()).toHaveLength(0);
+  it("a size that changed since the form loaded: stored for the pieces the person saw, and the answer says so", async () => {
+    const typed = { unitCost: 12, per: "pack", expectedFactor: 5 };
+    expect(await set({ unitsPerBox: 10 }, typed)).toMatchObject({ sizeChanged: true });
+    expect(stored()).toBe("2.4");
+    expect(await set({}, typed)).toMatchObject({ sizeChanged: false });
   });
 
   it.each([
@@ -223,27 +221,34 @@ describe("setCostBasis names its unit (W-2207)", () => {
         [a(), b, a({ id: "c" })],
       );
       expect(body).toMatchObject({
-        updated: 1,
-        rows: [
-          { productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 },
-          { productId: "c", code: "COST_UNIT_STALE", factor: 12 },
-        ],
+        updated: 2,
+        sizeChanged: ["c"],
+        rows: [{ productId: "a", code: "COST_UNIT_CHECK", asTyped: 564, alt: 47, factor: 12 }],
       });
-      expect(costs()).toEqual([["b", "3"]]);
+      expect(costs()).toEqual([
+        ["b", "3"],
+        ["c", "10"],
+      ]);
 
       await bulk([
         { productId: "a", unitCost: 47, per: "base", expectedFactor: 1, unitConfirmed: true },
       ]);
       expect(costs()).toEqual([
         ["b", "3"],
+        ["c", "10"],
         ["a", "47"],
       ]);
     });
 
-    it("a size the caller names without its pieces is still a 400 when the product hasn't got it, and no unit reads no sizes", async () => {
-      await expect(bulk([{ productId: "a", unitCost: 1, per: "u-nope" }])).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+    it("a size the product hasn't got, sent without its pieces, is named and the others are saved; no unit reads no sizes", async () => {
+      const out = await bulk([
+        { productId: "a", unitCost: 1, per: "u-nope" },
+        { productId: "b", unitCost: 3 },
+      ]);
+      expect(out).toMatchObject({
+        updated: 1,
+        rows: [{ productId: "a", message: "That size is not one of this product's sizes." }],
+      });
       prisma.productUnit.findMany.mockClear();
       await bulk([{ productId: "a", unitCost: 1 }]);
       expect(prisma.productUnit.findMany).not.toHaveBeenCalled();
