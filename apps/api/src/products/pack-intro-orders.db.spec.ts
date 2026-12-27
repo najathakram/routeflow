@@ -267,6 +267,7 @@ describeDb("SA-946 verdict 3: open lines after a pack is introduced", () => {
           quantity: 100,
           unitCost: 10,
           stockAfter: 100,
+          reference: `BILL-${tag}`,
           createdAt: new Date(Date.now() - 60 * 60_000),
         },
       });

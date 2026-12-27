@@ -69,6 +69,7 @@ describe("the short list for a first box size (W-2213)", () => {
     ["3: a count or correction", adding(move("ADJUSTMENT", -2))],
     ["3: a typed cost", adding(move("COST_BASIS", 0, 9))],
     ["3: a landed cost", adding(move("LANDED_COST", 0))],
+    ["3: opening stock, no bill", { moves: [move("PURCHASE", 100, 10), sale("a", 8)] }],
     ["4: more put back than came in at that cost", adding(bill(-5, 11))],
     ["5: bills in both units", adding(bill(20, 50))],
     ["5: a cost exactly 1.5 times the lowest", adding(bill(20, 15))],
@@ -138,6 +139,11 @@ describe("the short list for a first box size (W-2213)", () => {
   it("everything put back: nothing to tell apart, so today's question", () => {
     const none = { ...BASE, moves: [bill(20, 50), bill(-20, 50)], lines: [], stock: 0 };
     expect(ask({}, none)).toBeUndefined();
+  });
+
+  it("S-13: nothing came in, 28 sold: today's question, which asks about the cost", () => {
+    const sold = { ...BASE, moves: [sale("a", 28)], lines: [line("a", 28)], stock: -28 };
+    expect(ask({}, sold)).toBeUndefined();
   });
 
   it("nothing sold: one line, and its two answers stand for both", () => {

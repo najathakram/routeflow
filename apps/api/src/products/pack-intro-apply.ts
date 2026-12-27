@@ -135,7 +135,7 @@ export async function applyPackIntroduction(
   const asks = !input.reading && holdsStockOrCost(held);
   const plain =
     asks || split ? await readPlain(tx, tenantId, { id: productId, ...stored }, to) : null;
-  if (asks || (split && !plain)) {
+  if (asks || (split && !plain?.came)) {
     const boxPrice = Number(data.pricePerUnit ?? stored.pricePerUnit);
     throw packReadingRequiredError(
       plain

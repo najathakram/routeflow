@@ -75,7 +75,7 @@ export function plainOf(all: Move[], lines: Line[], stock: number): PlainStock |
     if (m.type === MovementType.SALE) {
       if (!m.reference?.startsWith(orderStockReference(""))) return null;
       take(m.reference, m.quantity);
-    } else if (m.type !== MovementType.PURCHASE) return null;
+    } else if (m.type !== MovementType.PURCHASE || !m.reference) return null;
     else {
       // A receipt that was put back comes to nothing.
       const key = `${m.reference} ${m.unitCost}`;
@@ -143,8 +143,8 @@ export function plainAsk(
     },
     { side: "sold" as const, qty: p.went, ...each(p.prices), suggested: proven ? sold : null },
   ].filter((r) => r.qty !== 0);
-  // All of it put back: nothing to tell apart, so today's question.
-  if (rows.length === 0) return undefined;
+  // Nothing came in: a cost still held was typed by hand, so today's question, which asks about it.
+  if (p.came === 0) return undefined;
   // A side with nothing is not asked: the one answer stands for both.
   const pairs = units.flatMap((r) => units.map((s) => [r, s] as const));
   const outcomes = pairs

@@ -730,6 +730,7 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
           quantity: 100,
           unitCost: 12,
           average: { receive: new Prisma.Decimal(12) },
+          reference: "BILL-pi19-1",
         },
       ]);
       await save(tenantId, id, answers("piece", "box"));
@@ -850,7 +851,13 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
         move(tenantId, [
           { productId: id, type: MovementType.ADJUSTMENT, quantity: -2, average: "keep", ...over },
         ]);
+    const opening: Shape = ({ id }) =>
+      prisma.stockMovement.updateMany({
+        where: { productId: id, type: MovementType.PURCHASE },
+        data: { reference: null },
+      });
     it.each([
+      ["an opening stock", opening, 92, 460],
       ["a return", adjust({ type: MovementType.RETURN, quantity: 1 }), 93, 465],
       ["a count", adjust({ quantity: -32, notes: "mode=REPLACE counted=60" }), 60, 300],
       ["a correction", adjust({}), 90, 450],
@@ -931,9 +938,27 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       },
     );
 
+    it("PI-39: an opening stock of 100 pieces, its cost typed for a box: 100 at 10.0000", async () => {
+      const w = await history("pi39cost", [{ qty: 100, cost: 50 }], 0);
+      await opening(w);
+      expect(await askOf(w.tenantId, w.id)).toBeUndefined();
+      await save(w.tenantId, w.id, { packReading: "piece", costAnswer: "box" });
+      expect(await figures(w.id)).toEqual([100, 10]);
+    });
+
     it.each([
       ["a count is posted", adjust({ quantity: -32, notes: "mode=REPLACE counted=60" })],
       ["an open count takes the product", ({ tenantId, id }) => openCount(tenantId, id)],
+      [
+        "the only bill is put back",
+        ({ tenantId, id }) => {
+          const unitCost = new Prisma.Decimal(10);
+          const receipt = { productId: id, type: MovementType.PURCHASE, reference: "BILL-pi40-0" };
+          return move(tenantId, [
+            { ...receipt, quantity: -100, unitCost, average: { reverse: unitCost } },
+          ]);
+        },
+      ],
     ] as [string, Shape][])(
       "PI-40: %s between the question and Save: asked again, nothing written",
       async (_, meanwhile) => {
