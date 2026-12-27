@@ -15,7 +15,11 @@ import {
   withOrderRecomputeLock,
 } from "./finalize-order-recompute";
 import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
-import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
+import {
+  aggregateInvoiceLines,
+  countInLineUnit,
+  isWholeSaleRestatement,
+} from "./order-backsync-aggregate";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import { logSkippedMatches } from "./order-item-provenance";
 
@@ -76,6 +80,7 @@ export async function recomputeOrderFromInvoices(
     order.lineItems as any[],
     invoices as any[],
   );
+  await countInLineUnit(db, byTarget, invoices as any[]); // not in the aggregate: the draft guard and the preflight share it
 
   const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.

@@ -1,6 +1,8 @@
+import { round3 } from "@routeflow/pricing";
 import { finiteStoredMoney } from "../common/money-invariants.util"; // discount-source: exempt (line aggregation for the order back-sync; reads no mode)
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { resolveProductMatches } from "./finalize-order-recompute";
+import { orderLineShape } from "./order-backsync-lines";
 
 /**
  * `recomputeOrderFromInvoices` (the invoice -> order back-sync), step 1, extracted from invoices.service.ts (a
@@ -104,6 +106,32 @@ export function aggregateInvoiceLines(
     }
   }
   return { existingById, ambiguousLineIds, byTarget, freeformSkipped };
+}
+
+/** W-3342: a plain order line counts packs, an added box row's qty is pieces: count it in packs before they are summed. */
+export async function countInLineUnit(
+  db: any,
+  byTarget: Map<string, OrderBacksyncAgg>,
+  invoices: any[],
+) {
+  const rows = new Map<string, any>(
+    invoices.flatMap((inv) => inv.items.map((it: any) => [it.id, it])),
+  );
+  for (const agg of byTarget.values()) {
+    const li = agg.line;
+    if (!li?.productId || li.boxes != null || li.pieces != null || li.unitLabel) continue;
+    const items = agg.itemIds.map((id) => rows.get(id));
+    const boxed = items.filter((it) => it.boxes != null);
+    // a linked box row keeps the raw sum: another count would newly refuse Send
+    if (agg.n < 2 || !boxed.length || boxed.some((it) => it.orderItemId)) continue;
+    const pack = { where: { id: li.productId }, select: { unitsPerBox: true } };
+    const size =
+      orderLineShape(li, agg).unitsPerBox || (await db.product.findUnique(pack))?.unitsPerBox;
+    if (size > 1)
+      agg.qty = round3(
+        items.reduce((sum, it) => sum + Number(it.qty) / (it.boxes != null ? size : 1), 0),
+      );
+  }
 }
 
 /**
