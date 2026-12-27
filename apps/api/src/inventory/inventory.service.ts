@@ -4453,7 +4453,9 @@ export class InventoryService {
             where: { id: { in: batch.map((l) => l.id) } },
             select: { id: true, countedQty: true, expectedQty: true, unitCostOverride: true },
           });
-          const freshById = new Map(fresh.map((l) => [l.id, l]));
+          const freshById = new Map<string, Partial<StockCountBatchLine>>(
+            fresh.map((l) => [l.id, l]),
+          );
 
           // Idempotent resume: a movement of this reference for the product means the line is done.
           const done = await tx.stockMovement.findMany({
