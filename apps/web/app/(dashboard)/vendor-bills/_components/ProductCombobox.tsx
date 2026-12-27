@@ -43,6 +43,9 @@ export interface ProductComboboxValue {
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
+  costTyped?: boolean;
+  /** The cost is a purchase order's. */
+  orderCost?: boolean;
 }
 
 /**

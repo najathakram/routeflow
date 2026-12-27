@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { billLinePieceView } from "@routeflow/pricing";
-import type { LastBilledUnit } from "@routeflow/types";
+import type { LastBilledPrice, LastBilledUnit } from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
 
 export const LAST_UNITS_MAX_PRODUCTS = 200;
@@ -22,6 +22,64 @@ export async function lastBilledUnits(
   supplierId: string,
   productIds: string[],
 ): Promise<LastBilledUnit[]> {
+  const received = receivedLines(prisma, supplierId, productIds);
+  const rows = await prisma.$queryRaw<
+    { productId: string; packSize: number | null; unitLabel: string | null; unitCost: unknown }[]
+  >(Prisma.sql`
+    SELECT DISTINCT ON (i."productId") i."productId", i."packSize", i."unitLabel", i."unitCost"
+    FROM "VendorBillItem" i
+    JOIN "VendorBill" b ON b."id" = i."vendorBillId"
+    WHERE ${received}
+      AND (
+        (i."unitLabel" IS NULL AND i."packSize" > 1)
+        OR (i."unitLabel" IS NOT NULL AND (i."packSize" IS NULL OR i."packSize" <= 1))
+      )
+    ORDER BY i."productId", b."receivedDate" DESC, i."createdAt" DESC, i."id" DESC
+  `);
+  return rows.map((r) => ({
+    productId: r.productId,
+    packSize: r.packSize,
+    unitLabel: r.unitLabel,
+    pieceCost: billLinePieceView({ ...r, qty: 1, unitCost: Number(r.unitCost) }).pieceCost,
+  }));
+}
+
+/**
+ * W-3053: what this supplier last charged per product and case size, exactly as billed. "Last" is by the bill's date,
+ * never later than its receipt, so an old paper entered late or a wrong year does not win; on one bill, the larger
+ * quantity. Free, discount and lot lines do not count.
+ */
+export async function lastBilledPrices(
+  prisma: PrismaService,
+  supplierId: string,
+  productIds: string[],
+): Promise<LastBilledPrice[]> {
+  const received = receivedLines(prisma, supplierId, productIds);
+  const rows = await prisma.$queryRaw<
+    { productId: string; packSize: number | null; unitCost: unknown; billedOn: Date }[]
+  >(Prisma.sql`
+    SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost",
+      LEAST(b."billDate", b."receivedDate") AS "billedOn"
+    FROM "VendorBillItem" i
+    JOIN "VendorBill" b ON b."id" = i."vendorBillId"
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN i."packSize" >= 1 THEN i."packSize" WHEN i."unitLabel" IS NOT NULL THEN 1 END AS pack
+    ) k
+    WHERE ${received}
+      AND i."unitCost" > 0
+      AND i."qty" > 0
+      AND NOT (i."unitLabel" IS NOT NULL AND COALESCE(i."packSize", 0) > 1)
+    ORDER BY i."productId", k.pack, "billedOn" DESC, b."receivedDate" DESC, i."qty" DESC, i."id" DESC
+  `);
+  return rows.map((r) => ({
+    ...r,
+    unitCost: Number(r.unitCost),
+    billedOn: r.billedOn.toISOString(),
+  }));
+}
+
+/** The lines `i` of bills `b` both reads count: this tenant's and supplier's, received, not void, no split line. */
+function receivedLines(prisma: PrismaService, supplierId: string, productIds: string[]) {
   const ids = [...new Set(productIds.filter(Boolean))];
   if (!supplierId || ids.length === 0) {
     throw new BadRequestException("supplierId and productIds are required.");
@@ -31,13 +89,8 @@ export async function lastBilledUnits(
   }
   const tenantId = prisma.getTenantId();
   if (!tenantId) throw new BadRequestException("No tenant in this request.");
-  const rows = await prisma.$queryRaw<
-    { productId: string; packSize: number | null; unitLabel: string | null; unitCost: unknown }[]
-  >(Prisma.sql`
-    SELECT DISTINCT ON (i."productId") i."productId", i."packSize", i."unitLabel", i."unitCost"
-    FROM "VendorBillItem" i
-    JOIN "VendorBill" b ON b."id" = i."vendorBillId"
-    WHERE b."tenantId" = ${tenantId}
+  return Prisma.sql`
+      b."tenantId" = ${tenantId}
       AND b."supplierId" = ${supplierId}
       AND b."status" <> 'VOID'
       AND b."receivedDate" IS NOT NULL
@@ -53,16 +106,5 @@ export async function lastBilledUnits(
           )
         )
       )
-      AND (
-        (i."unitLabel" IS NULL AND i."packSize" > 1)
-        OR (i."unitLabel" IS NOT NULL AND (i."packSize" IS NULL OR i."packSize" <= 1))
-      )
-    ORDER BY i."productId", b."receivedDate" DESC, i."createdAt" DESC, i."id" DESC
-  `);
-  return rows.map((r) => ({
-    productId: r.productId,
-    packSize: r.packSize,
-    unitLabel: r.unitLabel,
-    pieceCost: billLinePieceView({ ...r, qty: 1, unitCost: Number(r.unitCost) }).pieceCost,
-  }));
+  `;
 }

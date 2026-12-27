@@ -200,6 +200,7 @@ it("a saved line whose cost happens to equal the first product's cost keeps its 
 describe("the pieces tap and an exact-code swap", () => {
   // Mints: 6 to a case at 0.80 = 4.80. Tape: 24 to a case at 0.50 = 12.00.
   const mints = { ...MINTS, averageCost: "0.80" };
+  const MINTS_12 = { ...mints, unitsPerBox: 12 };
   const boxes = () =>
     (screen.getAllByRole("spinbutton") as HTMLInputElement[]).slice(4, 6).map((b) => b.value);
   const tap = async (name: string) => {
@@ -340,5 +341,49 @@ describe("the pieces tap and an exact-code swap", () => {
     await answer();
     expect(boxes()).toEqual(["", "0.5000"]);
     expect(await sent()).toEqual({ qty: 5, packSize: undefined, unitCost: 0.5 });
+  });
+
+  /** W-3287: the pack was typed, the cost was not. */
+  it.each([
+    ["12", { qty: 5, packSize: 12, unitCost: 6 }],
+    ["", { qty: 5, packSize: undefined, unitCost: 0.5 }],
+  ])("pack '%s' typed, then the swap: the new product's cost for it", async (pack, line) => {
+    const answer = await named();
+    typeIn(4, pack);
+    await answer();
+    expect(await sent()).toEqual(line);
+  });
+
+  it("pack 6 typed, then a product sold in single pieces: 6 of them", async () => {
+    const answer = await named(MINTS_12, { ...TAPE, unitsPerBox: null, averageCost: "2.5" });
+    typeIn(4, "6");
+    await answer();
+    expect(await sent()).toEqual({ qty: 5, packSize: 6, unitCost: 15 });
+  });
+
+  /** W-3053: the bill has no order, so an added line takes what the supplier last charged. */
+  const lastBilled = (prices: Record<string, object[]>) => {
+    const base = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url, opts) =>
+      url === "/vendor-bills/last-prices"
+        ? Promise.resolve({ data: prices[opts!.params!.productIds] ?? [] })
+        : base(url, opts),
+    );
+    return () => mockGet.mockImplementation(base);
+  };
+
+  it("a last price of 41.30, then the swap: the new product's price, never 41.30", async () => {
+    const undo = lastBilled({
+      "p-mints": [
+        { productId: "p-mints", packSize: 6, unitCost: 39.3, billedOn: "2026-12-03T00:00:00.000Z" },
+      ],
+    });
+    const answer = await named();
+    await waitFor(() => expect(boxes()).toEqual(["6", "39.3000"]));
+    expect(screen.getByText(/^Last bill, Dec 3/)).toBeInTheDocument();
+    await answer();
+    expect(screen.getByText("Product cost")).toBeInTheDocument();
+    expect(await sent()).toEqual({ qty: 5, packSize: 24, unitCost: 12 });
+    undo();
   });
 });

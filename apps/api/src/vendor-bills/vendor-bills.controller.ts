@@ -167,6 +167,17 @@ export class VendorBillsController {
     return this.vendorBillsService.lastBilledUnits(supplierId ?? "", (productIds ?? "").split(","));
   }
 
+  // W-3053: what this supplier last charged for each product, per case size. Before :id.
+  @Get("last-prices") lastPrices(
+    @Query("supplierId") supplierId?: string,
+    @Query("productIds") productIds?: string,
+  ) {
+    return this.vendorBillsService.lastBilledPrices(
+      supplierId ?? "",
+      (productIds ?? "").split(","),
+    );
+  }
+
   // Product mapping memory — must be before :id routes
   @Post("product-mappings")
   saveProductMapping(@Body() dto: SaveProductMappingDto) {

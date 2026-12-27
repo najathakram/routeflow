@@ -1,8 +1,7 @@
-import { tappedPackLeaves, type CaseRow } from "./CasePackHint";
+import { lastPriceLeaves, tappedPackLeaves, type CaseRow } from "./CasePackHint";
 
 /** One line of the New supplier bill form. */
 export interface LineItemRow extends CaseRow {
-  touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
@@ -17,6 +16,7 @@ export function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): Line
   return {
     ...row,
     ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
+    ...lastPriceLeaves(row, updates),
     ...tappedPackLeaves(row, updates, undefined),
     ...updates,
   };

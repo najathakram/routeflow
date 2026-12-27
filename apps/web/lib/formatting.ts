@@ -61,6 +61,10 @@ export function fmtCalendarDate(d?: string | null): string {
   });
 }
 
+/** `fmtCalendarDate` without the year when it is this one: "Dec 3", "Dec 3, 2025". */
+export const fmtCalendarDay = (d?: string | null) =>
+  fmtCalendarDate(d).replace(`, ${new Date().getFullYear()}`, "");
+
 /**
  * A payment's day on a buyer portal page ("30 Nov 2026"): the server's `day` (the business's, W-3064), read as a plain
  * date; without it (an older API during a deploy) the moment on this computer. "N/A" with neither.

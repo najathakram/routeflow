@@ -33,6 +33,7 @@ import {
   useMoveVendorBillPaymentToCredit,
   isMovableBillPayment,
   useUpdateVendorBill,
+  useLastPrices,
   getDuplicateVendorBillError,
   type DuplicateVendorBillInfo,
   useSaveProductMapping,
@@ -66,10 +67,17 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
+import {
+  fillLastPrices,
+  linePrefillFor,
+  packToSend,
+  savedPackBox,
+  swapPrefill,
+} from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
+  lastPriceLeaves,
   tappedPackLeaves,
   useOrderItems,
   type CaseRow,
@@ -651,8 +659,6 @@ interface EditLineItemRow extends CaseRow {
   /** Units per box/case — when set (>1), unitCost is the CASE cost and the
    *  receive converts to pieces + per-piece cost. */
   packSize: string;
-  /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
-  touched?: boolean;
   /** The 2x box-price rule left the case cost blank (CaseCostHint). */
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
@@ -693,15 +699,18 @@ function EditLineItems({
   supplierName,
   costRequired,
   orderId,
+  supplierId,
 }: {
   items: EditLineItemRow[];
-  onChange: (items: EditLineItemRow[]) => void;
+  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
   costRequired?: boolean;
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
+  /** The supplier chosen in the form: whose last prices fill the added lines (W-3053). */
+  supplierId: string;
 }) {
   const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
@@ -712,10 +721,24 @@ function EditLineItems({
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
     onChange(
       items.map((row, idx) =>
-        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
+        idx === i
+          ? {
+              ...row,
+              ...lastPriceLeaves(row, patch),
+              ...tappedPackLeaves(row, patch, ""),
+              ...patch,
+            }
+          : row,
       ),
     );
   };
+  const lastPrices = useLastPrices(
+    orderId ? "" : supplierId,
+    items.filter((r) => !r.id).map((r) => r.productId),
+  );
+  React.useEffect(() => {
+    onChange((rows) => fillLastPrices(rows, lastPrices, lineProducts));
+  }, [items, onChange, lastPrices, lineProducts]);
 
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
   const add = () => onChange([...items, emptyRow()]);
@@ -1708,6 +1731,7 @@ export default function VendorBillDetailPage() {
                 </p>
                 <EditLineItems
                   orderId={bill.purchaseOrder?.id}
+                  supplierId={editSupplierId}
                   items={editItems}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}

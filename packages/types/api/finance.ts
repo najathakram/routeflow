@@ -282,8 +282,8 @@ export interface DuplicateVendorBillInfo {
   receivedDate: string | null;
   supplierName: string | null;
   itemCount: number;
-  /** "number" = the supplier's own invoice number matched; "fuzzy" = supplier + date + total. */
-  matchedBy: "number" | "fuzzy";
+  /** "number" = the supplier's own invoice number matched; "fuzzy" = supplier + date + total; "lines" = a scanned bill's lines. */
+  matchedBy: "number" | "fuzzy" | "lines";
   totalMatches: boolean;
 }
 

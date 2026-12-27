@@ -40,6 +40,7 @@ import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import {
   useVendorBills,
   useCreateVendorBill,
+  useLastPrices,
   useCheckVendorBillDuplicate,
   useBulkDeleteVendorBills,
   getDuplicateVendorBillError,
@@ -53,7 +54,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
+import { fillLastPrices, pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -248,6 +249,7 @@ function CreateBillModal({
           productId: product.id,
           description: displayProductName(product),
           ...fresh,
+          costTyped: false,
         };
         // Replace a single empty item if present
         if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -287,6 +289,15 @@ function CreateBillModal({
     },
     startForm,
   );
+
+  // W-3053: the same rows back when nothing changed. A bill with an order asks for no last price.
+  const lastPrices = useLastPrices(
+    purchaseOrderId ? "" : supplierId,
+    lineItems.map((r) => r.productId),
+  );
+  React.useEffect(() => {
+    setLineItems((rows) => fillLastPrices(rows, lastPrices, lineProducts));
+  }, [lineItems, lastPrices, lineProducts]);
 
   /** A new form: empty, or as it was left (W-2995). */
   function startForm(was: KeptBill | null) {
@@ -423,6 +434,10 @@ function CreateBillModal({
 
   function postBill(allowDuplicate: boolean) {
     const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
+    const holders = fromPo ? keys.current : kept.keys;
+    const repriced = lineItems.some(
+      (r) => r.lastCost && Number(r.unitCost) !== Number(r.lastCost.was),
+    );
     createBill.mutate(
       {
         supplierId,
@@ -434,7 +449,9 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
-        keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
+        keys: holders[allowDuplicate ? "anyway" : "bill"],
+        // From then on the answers are Create anyway's.
+        whenSameLines: repriced ? () => ((allowDuplicate = true), holders.anyway) : undefined,
       },
       {
         onSuccess: (bill) => {
@@ -889,7 +906,6 @@ function CreateBillModal({
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
                         )}
                       />
-                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
@@ -899,6 +915,8 @@ function CreateBillModal({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                    {/* Its own grid row, or the bottom-aligned fields would shift. */}
+                    <CaseCostHint row={row} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
                     row={row}

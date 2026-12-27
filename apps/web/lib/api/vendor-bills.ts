@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { isSavedTry, targetKeys, postWithKey, type CreateKeys } from "../create-key";
 import { auditHistoryKey } from "./audit";
@@ -10,6 +10,7 @@ import type {
   CheckVendorBillDuplicateDto,
   DuplicateVendorBillError,
   DuplicateVendorBillInfo,
+  LastBilledPrice,
   PriorScanSummary,
   PurchaseOrderReconciliation,
   SameLinesBill,
@@ -217,6 +218,28 @@ export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) 
   });
 }
 
+/**
+ * W-3053: what this supplier last charged for each product, one read per product so a new line never blanks the others.
+ * A read that is out or failed has no entry: the line keeps the fill, nothing is said.
+ */
+export function useLastPrices(supplierId: string, productIds: readonly string[]) {
+  const ids = supplierId ? [...new Set(productIds.filter(Boolean))] : [];
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ["vendor-bills", "last-prices", supplierId, id],
+      queryFn: () =>
+        apiClient
+          .get("/vendor-bills/last-prices", { params: { supplierId, productIds: id } })
+          .then((r): LastBilledPrice[] => (Array.isArray(r.data) ? r.data : [])),
+      retry: false,
+    })),
+    combine: (reads) => ({
+      supplierId,
+      prices: new Map(reads.flatMap((r, i) => (r.data ? [[ids[i], r.data] as const] : []))),
+    }),
+  });
+}
+
 export function useProductMappings(supplierName: string) {
   return useQuery<ProductMapping[]>({
     queryKey: ["product-mappings", supplierName],
@@ -273,16 +296,42 @@ export interface CreateVendorBillDto {
   allowDuplicate?: boolean;
 }
 
+/** `replayed`: an earlier try had saved it. `sameLinesAs`: saved although this earlier bill has the same lines. */
+export type SavedBill = VendorBill & {
+  replayed?: boolean;
+  sameLinesAs?: DuplicateVendorBillInfo;
+};
+
 export function useCreateVendorBill() {
   const qc = useQueryClient();
-  // `keys` is the caller's W-3004 holder; it is never sent in the body. `replayed`: an earlier try had saved it.
+  // `keys` is the caller's W-3004 holder; it is never sent in the body.
   return useMutation<
-    VendorBill & { replayed?: boolean },
+    SavedBill,
     Error,
-    CreateVendorBillDto & { keys: CreateKeys }
+    CreateVendorBillDto & {
+      keys: CreateKeys;
+      /**
+       * W-3053: set when RouteFlow filled a last price. A right price also matches the next identical delivery, so
+       * "same lines" is sent again by itself, as "Create anyway" under the keys this returns. Not for the same bill
+       * date with no number typed: that is likely the same paper, and it asks.
+       */
+      whenSameLines?: () => CreateKeys;
+    }
   >({
     meta: { localErrorToast: isSavedTry },
-    mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),
+    mutationFn: async ({ keys, whenSameLines, ...dto }) => {
+      try {
+        return await postWithKey<SavedBill>("/vendor-bills", dto, keys);
+      } catch (error) {
+        const same = getDuplicateVendorBillError(error)?.duplicate;
+        const samePaper =
+          !dto.supplierInvoiceNumber && same?.billDate?.slice(0, 10) === dto.billDate;
+        if (!whenSameLines || same?.matchedBy !== "lines" || samePaper) throw error;
+        const again = { ...dto, allowDuplicate: true };
+        const bill = await postWithKey<SavedBill>("/vendor-bills", again, whenSameLines());
+        return { ...bill, sameLinesAs: same };
+      }
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["vendor-bills"] }),
   });
 }
