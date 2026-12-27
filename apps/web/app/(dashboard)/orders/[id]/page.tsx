@@ -1334,6 +1334,7 @@ export default function OrderDetailPage() {
             <>
               <ReopenDeliveredTier
                 locked={!!order.editItemsLocked}
+                isPos={isPos}
                 onReopen={() => setDemoteTarget("CONFIRMED")}
               />
               <ActionTier tier="danger">
@@ -1424,7 +1425,9 @@ export default function OrderDetailPage() {
                 className="space-y-4"
                 onKeyDown={saveChordHandler(handleSaveItems, layerBlocked || readOnlyGate.readOnly)}
               >
-                {isPos && localStatus === "DELIVERED" && <PosCutAfterHandOverNote />}
+                {isPos && localStatus === "DELIVERED" && (
+                  <PosCutAfterHandOverNote lines={order.lineItems} />
+                )}
                 <p className="text-sm text-navy/70">
                   Add new items, adjust quantities, substitute or mark as unavailable.
                   {canEdit && " Change a line's price or apply a per-item discount."} Changes are
@@ -2165,6 +2168,7 @@ export default function OrderDetailPage() {
         targetStatus={demoteTarget ?? ""}
         fulfillPath={order?.fulfillPath}
         reopen={localStatus === "DELIVERED"}
+        isPos={isPos}
       />
 
       {/* Send invoice modal — shown after marking order as delivered */}

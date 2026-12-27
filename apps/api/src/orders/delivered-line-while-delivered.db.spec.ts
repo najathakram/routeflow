@@ -844,6 +844,51 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     expect(await read(s)).toEqual(before);
   }, 90_000);
 
+  // --- T-18: a price sent without its quantity meets the same money checks as one sent with it (chair, 12-27) ---------
+  const paid = (total: number) => async (s: Seeded) => {
+    await pay(total)(s);
+    await money(s, total, "PAID");
+  };
+  it.each([
+    ["45 on a paid invoice", {}, paid(500), 45, false, "ORDER_EDIT_WOULD_OVERPAY"],
+    [
+      "60 over a credit limit of 500",
+      {},
+      (s: Seeded) =>
+        h.prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit: 500 } }),
+      60,
+      false,
+      "CREDIT_LIMIT_EXCEEDED",
+    ],
+    [
+      "45 beside more pieces, still below what was paid",
+      { two: true },
+      paid(550),
+      45,
+      true,
+      "ORDER_EDIT_WOULD_OVERPAY",
+    ],
+  ] as Array<[string, SeedOpts, (s: Seeded) => Promise<unknown>, number, boolean, string]>)(
+    "T-18 %s: refused with and without the quantity, nothing written",
+    async (_name, opts, shape, unitPrice, moreOfB, code) => {
+      const s = await seed(opts);
+      await shape(s);
+      const before = await read(s);
+      for (const qty of [undefined, 10]) {
+        const items = [
+          { id: s.lineA, action: "UPDATE", unitPrice, ...(qty ? { qty } : {}) },
+          ...(moreOfB ? [{ id: s.lineB, qty: 6 }] : []),
+        ];
+        expect({ qty, answer: await save(s, items) }).toEqual({
+          qty,
+          answer: expect.stringMatching(new RegExp(`^409 ${code}:`)),
+        });
+        expect(await read(s)).toEqual(before);
+      }
+    },
+    90_000,
+  );
+
   // --- T-17: a regulated line ----------------------------------------------------------------------------------------
   const ledgerNet = async (s: Seeded) =>
     (await h.prisma.regulatedSalesLedger.findMany({ where: { tenantId: s.tenantId } })).reduce(

@@ -16,6 +16,7 @@ import {
 import type { Order } from "@/lib/api/orders";
 import { useCreateInvoiceFromOrder } from "@/lib/api/invoices";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { isLineCorrectable } from "@/lib/order-line-lock";
 import { POS_COPY } from "@/lib/pos-copy";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { useOrderStatusLabel } from "@/components/OrderStatusBadge";
@@ -364,8 +365,9 @@ export function PosOrderActions({
   return null;
 }
 
-/** Shown while editing a handed-over POS order: a cut never restocks. */
-export function PosCutAfterHandOverNote() {
+/** Shown while editing a handed-over POS order: a cut never restocks, unless a line may be corrected (W-3175: that restocks). */
+export function PosCutAfterHandOverNote({ lines }: { lines: Order["lineItems"] }) {
+  if (lines.some(isLineCorrectable)) return null;
   return (
     <p
       role="note"

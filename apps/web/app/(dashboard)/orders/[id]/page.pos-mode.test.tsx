@@ -2,6 +2,7 @@ import * as React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
+import { POS_COPY } from "@/lib/pos-copy";
 import OrderDetailPage from "./page";
 
 /**
@@ -213,14 +214,31 @@ describe("POS order page: edit and switch", () => {
     expect(has(/^Switch to delivery$/)).toBe(false);
   });
 
-  it("editing a handed-over order shows the no-restock note", async () => {
-    await open("DELIVERED", { invoices: INV("SENT") });
+  // W-3175: an admin's cut puts the goods back, so the note would have them booked twice.
+  it.each([
+    ["LOCKED", true],
+    ["CORRECT", false],
+  ])("editing a handed-over order, line %s: no-restock note %s", async (lineEditMode, shown) => {
+    const line = { id: "li-1", productId: "p-1", qty: 5, unitPrice: 10, subtotal: 50 };
+    await open("DELIVERED", {
+      invoices: INV("SENT"),
+      lineItems: [{ ...line, status: "DELIVERED", deliveredQty: 5, lineEditMode }],
+    });
     fireEvent.click(screen.getByRole("button", { name: /^Edit order$/ }));
-    expect(
-      await screen.findByText(
-        "Cutting items after hand-over doesn't put them back on the shelf. If the goods came back, record a return.",
-      ),
-    ).toBeInTheDocument();
+    await screen.findByRole("button", { name: /^save changes$/i });
+    expect(!!screen.queryByText(POS_COPY.cutAfterHandOver)).toBe(shown);
+  });
+
+  it.each([
+    ["Edit order", {}],
+    ["Edit Items", { counterSale: true }],
+  ])("Reopen order names the button on the screen: %s", async (name, extra) => {
+    await open("DELIVERED", { invoices: INV("SENT"), ...extra });
+    expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen order" }));
+    expect(screen.getAllByText(new RegExp(`use ${name}: the order stays delivered`))).toHaveLength(
+      2,
+    );
   });
 
   it("a counter sale keeps 'Edit Items' and gets no POS actions", async () => {

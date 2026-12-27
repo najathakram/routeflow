@@ -5,15 +5,17 @@ import { RotateCcw } from "lucide-react";
 import { ActionTier } from "./ActionTier";
 
 /** W-3175: what reopening is for, said under the button and in its reason box. */
-export const REOPEN_ONLY_IF =
-  "Only if the goods were not delivered. To change items, quantities or prices, use Edit Items: the order stays delivered.";
+export const reopenOnlyIf = (isPos?: boolean): string =>
+  `Only if the goods were not delivered. To change items, quantities or prices, use ${isPos ? "Edit order" : "Edit Items"}: the order stays delivered.`;
 
 /** The DELIVERED "Reopen order" tier. A paid walk-in sale stays closed (the server refuses it too). */
 export function ReopenDeliveredTier({
   locked,
+  isPos,
   onReopen,
 }: {
   locked: boolean;
+  isPos: boolean;
   onReopen: () => void;
 }) {
   if (locked) return null;
@@ -28,7 +30,7 @@ export function ReopenDeliveredTier({
         >
           Reopen order
         </Button>
-        <p className="text-xs text-navy/70">{REOPEN_ONLY_IF}</p>
+        <p className="text-xs text-navy/70">{reopenOnlyIf(isPos)}</p>
       </div>
     </ActionTier>
   );
