@@ -12,6 +12,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { MovementType } from "@prisma/client";
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
@@ -82,7 +83,7 @@ async function buildHarness() {
         req.user = { sub: user, role: "OPERATOR", tenantId: tenant };
         return tenantCtx.run(tenant, next as any);
       });
-      await app.init();
+      await listenOnLoopback(app);
     }
     return request(app.getHttpServer())
       .post(`/returns/${id}/refund`)
