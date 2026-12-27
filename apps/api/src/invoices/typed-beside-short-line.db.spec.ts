@@ -24,7 +24,10 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
-import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
+import {
+  buildInvoiceLedHarness,
+  deleteTestTenants,
+} from "./correction/testing/invoice-led-db-harness";
 import { UpdateFromOrderService } from "./update-from-order";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -47,6 +50,7 @@ interface Sale {
   /** Which counts each draft bills: one draft of every billed count by default. */
   split?: number[][];
   pending?: boolean; // not delivered
+  by?: "driver" | "nobody"; // who recorded the delivered counts; the office by default
   sent?: number; // the nth invoice went out
   discount?: number;
   fee?: number;
@@ -67,6 +71,11 @@ const BOXED: Line[] = [
 ];
 const LEVIED: Line[] = [{ ...A, levy: 2 }, { ...B, levy: 1 }, C];
 const WHOLE: Line[] = [A, { ...B, billed: 5 }, C];
+/** Its two drafts: A, then B and C. */
+const SPLIT = [
+  [10, 0, 0],
+  [0, 5, 2],
+];
 
 type Row = Record<string, any>;
 /** What each row of the invoice becomes, by its order line's place; `null` takes it off. */
@@ -83,25 +92,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     h.orders.fromOrder = fromOrder;
   }, 120_000);
   afterAll(async () => {
-    for (const tenantId of tenants) {
-      const w = { where: { tenantId } };
-      const { prisma } = h;
-      await prisma.regulatedSalesLedger.deleteMany(w);
-      await prisma.auditLog.deleteMany(w);
-      await prisma.stockMovement.deleteMany(w);
-      await prisma.deliveryMutation.deleteMany(w);
-      await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
-      await prisma.invoiceItem.deleteMany(w);
-      await prisma.invoice.deleteMany(w);
-      await prisma.orderRevision.deleteMany(w);
-      await prisma.orderItem.deleteMany(w);
-      await prisma.order.deleteMany(w);
-      await prisma.customer.deleteMany(w);
-      await prisma.product.deleteMany(w);
-      await prisma.trackedCategory.deleteMany(w);
-      await prisma.user.deleteMany(w);
-      await prisma.tenant.delete({ where: { id: tenantId } });
-    }
+    await deleteTestTenants(h.prisma, tenants);
     await h?.prisma.$disconnect();
   }, 120_000);
 
@@ -116,7 +107,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     const tenantId = (await prisma.tenant.create({ data: { slug, name: slug } })).id;
     tenants.push(tenantId);
     if (o.on !== false) h.switchOn.add(tenantId);
-    const user = (role: "TENANT_ADMIN" | "CUSTOMER") =>
+    const user = (role: "TENANT_ADMIN" | "CUSTOMER" | "DRIVER") =>
       prisma.user.create({
         data: {
           email: `${role}-${slug}@example.invalid`,
@@ -154,6 +145,9 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         tenantId,
       },
     });
+    const driver =
+      o.by === "driver" &&
+      (await prisma.driver.create({ data: { tenantId, userId: (await user("DRIVER")).id } }));
     const rows: OrderItem[] = [];
     for (const [position, l] of lines.entries()) {
       const category = l.levy
@@ -189,12 +183,12 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           trackedCategoryId: category?.id ?? null,
           categoryTaxAmount: (l.levy ?? 0) * l.qty,
           ...(l.levy ? { categoryTaxType: "EXCISE_PER_UNIT", categoryTaxRate: l.levy } : {}),
-          deliveredQty: o.pending ? 0 : l.qty,
+          deliveredQty: o.pending || o.by === "nobody" ? 0 : l.qty,
           unitPrice: l.price,
           subtotal: money(l),
         },
       });
-      if (!o.pending)
+      if (!o.pending && o.by !== "nobody")
         await prisma.deliveryMutation.create({
           data: {
             tenantId,
@@ -203,7 +197,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
             productId: product.id,
             type: "DELIVERED",
             quantityDelivered: l.qty,
-            note: OFFICE_MARKED_NOTE,
+            ...(driver ? { driverId: driver.id } : { note: OFFICE_MARKED_NOTE }),
           },
         });
       rows.push(row);
@@ -459,6 +453,140 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     );
   });
 
+  // W-2667, amended 2026-12-27: before delivery, only open drafts and nothing billed short: they follow the order up and down
+  describe("two drafts made by hand, not delivered, the order changed", () => {
+    type Change = (s: Sold) => Promise<string>;
+    const lines =
+      (...changes: Array<[number, Row]>): Change =>
+      (s) =>
+        save(s, { items: changes.map(([i, change]) => ({ id: s.rows[i].id, ...change })) });
+    const aTo = (qty: number) => lines([0, { qty }]);
+    const off = (i: number) => lines([i, { action: "CANCEL" }]);
+    const again =
+      (i: number): Change =>
+      (s) => {
+        const { productId, qty, unitPrice } = s.rows[i];
+        return save(s, { items: [{ productId, qty: Number(qty), unitPrice: Number(unitPrice) }] });
+      };
+    const hand: Sale = { lines: WHOLE, split: SPLIT, pending: true };
+    /** Each draft's total, the order's, how many live invoices there are, and the lines not billed whole. */
+    const seen = async (s: Sold) => {
+      const live = await h.prisma.invoice.findMany({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+      });
+      const order = await h.prisma.order.findUniqueOrThrow({
+        where: { id: s.orderId },
+        include: { lineItems: { where: { status: { not: "CANCELLED" } } } },
+      });
+      return {
+        drafts: s.invoices.map((id) => Number(live.find((i) => i.id === id)?.total)),
+        order: Number(order.total),
+        live: live.length,
+        short: order.lineItems.filter((l) => Number(l.invoicedQty) !== Number(l.qty)).length,
+      };
+    };
+
+    describe.each([true, false])("switch on: %s", (on) => {
+      it.each<[string, Array<[Change, number[]]>]>([
+        [
+          "A 8, then 10",
+          [
+            [aTo(8), [40, 26]],
+            [aTo(10), [50, 26]],
+          ],
+        ],
+        [
+          "A 12, then 10",
+          [
+            [aTo(12), [60, 26]],
+            [aTo(10), [50, 26]],
+          ],
+        ],
+        [
+          "C off, then on again",
+          [
+            [off(2), [50, 20]],
+            [again(2), [56, 20]],
+          ],
+        ],
+        [
+          "A off, then on again",
+          [
+            [off(0), [0, 26]],
+            [again(0), [0, 76]],
+          ],
+        ],
+        ["B 7", [[lines([1, { qty: 7 }]), [50, 34]]]],
+        ["A 12 and B 4 in one save", [[lines([0, { qty: 12 }], [1, { qty: 4 }]), [60, 22]]]],
+      ])(
+        "%s: the drafts bill the order, and a note keeps it",
+        async (_n, steps) => {
+          const s = await sell({ ...hand, on });
+          for (const [step, drafts] of steps) {
+            const right = { drafts, order: drafts[0] + drafts[1], live: 2, short: 0 };
+            for (const save of [step, note]) {
+              expect(await save(s)).toBe("saved");
+              expect(await seen(s)).toEqual(right);
+            }
+          }
+        },
+        90_000,
+      );
+
+      it("A 12, then delivered: two invoices of 86.00, and a later note saves", async () => {
+        const s = await sell({ ...hand, on });
+        expect(await aTo(12)(s)).toBe("saved");
+        await h.prisma.order.update({
+          where: { id: s.orderId },
+          data: { status: "OUT_FOR_DELIVERY" },
+        });
+        const deliver = h.tenantCtx.run(s.tenantId, () =>
+          h.orders.changeStatus(s.orderId, { status: "DELIVERED" } as any, s.actor),
+        );
+        expect(await said(deliver)).toBe("saved");
+        const right = { drafts: [60, 26], order: 86, live: 2, short: 0 };
+        expect(await seen(s)).toEqual(right);
+        expect(await note(s)).toBe("saved");
+        expect(await seen(s)).toEqual(right);
+      }, 90_000);
+
+      it("A billed 8 of 10 on purpose, C to 4: A stays at 8", async () => {
+        const lines8 = [{ ...A, billed: 8 }, WHOLE[1], C];
+        const split = [
+          [8, 0, 0],
+          [0, 5, 2],
+        ];
+        const s = await sell({ lines: lines8, split, pending: true, on });
+        expect(await lines([2, { qty: 4 }])(s)).toBe("saved");
+        // switch on, only the line billed short is held (W-2846); switch off, nothing follows, as before
+        const right = on ? { drafts: [40, 32], short: 1 } : { drafts: [40, 26], short: 2 };
+        expect(await seen(s)).toEqual({ ...right, order: 82, live: 2 });
+      }, 90_000);
+
+      it("a sent invoice: not one row changes until the person confirms; then both are drafts and follow", async () => {
+        const s = await sell({ ...hand, on, sent: 1 });
+        const rows = async () => ({
+          order: await h.prisma.order.findUnique({
+            where: { id: s.orderId },
+            include: { lineItems: { orderBy: { id: "asc" } } },
+          }),
+          invoices: await h.prisma.invoice.findMany({
+            where: { orderId: s.orderId },
+            orderBy: { id: "asc" },
+            include: { items: { orderBy: { id: "asc" } } },
+          }),
+        });
+        const before = await rows();
+        const items = [{ id: s.rows[0].id, qty: 12 }];
+        expect(await save(s, { items, ackSentRevert: false })).toMatch(/^409 /);
+        expect(await rows()).toEqual(before);
+        expect(await save(s, { items })).toBe("saved");
+        expect((await rows()).invoices.map((i) => i.status)).toEqual(["DRAFT", "DRAFT"]);
+        expect(await seen(s)).toEqual({ drafts: [60, 26], order: 86, live: 2, short: 0 });
+      }, 90_000);
+    });
+  });
+
   /** What the invoices bill in all, the order's total, and the lines of A. */
   const figures = async (s: Sold) => {
     const now = await state(s);
@@ -503,10 +631,11 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         const typedAs = await state(s);
         expect([await note(s), await note(s)]).toEqual(["saved", "saved"]);
         const now = await state(s);
+        const left = [...now.order.matchAll(/ of ([\d.]+)@/g)].map((m) => -Number(m[1]));
         expect({ typed: typedAs.billed, after: now.billed, stock: now.stock }).toEqual({
           typed: right,
           after: right,
-          stock: typedAs.stock,
+          stock: left, // what left is what the order says
         });
       },
       90_000,
@@ -541,5 +670,113 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       },
       90_000,
     );
+  });
+
+  describe("a count raised on the invoice of a delivered order, then put back there", () => {
+    const at = (qty: number): Typed => ({ 0: { qty } });
+    it.each<[string, Sale, number]>([
+      ["switch on, all on one draft", { lines: WHOLE }, 76],
+      ["switch on, all on two drafts", { lines: WHOLE, split: SPLIT }, 76],
+      ["switch on, B billed short", {}, 68],
+      ["switch on, two drafts, B billed short", { split: TWO }, 68],
+      ["switch on, a driver, all billed", { by: "driver", lines: WHOLE }, 76],
+      ["switch on, a driver, B billed short", { by: "driver" }, 68],
+      ["switch on, nothing recorded, all billed", { by: "nobody", lines: WHOLE }, 76],
+      ["switch on, nothing recorded, B billed short", { by: "nobody" }, 68],
+    ])(
+      "%s: 12, 10, 12, 11, 10 all save, and the goods come back",
+      async (_n, sale, billed) => {
+        const s = await sell(sale);
+        const now = async () => figures(s);
+        const out = { billed, order: 76, stock: [-10, -5, -2] };
+        for (const qty of [12, 10, 12, 11, 10]) {
+          expect(await type(s, at(qty))).toBe("saved");
+          const more = (qty - 10) * 5;
+          expect(await now()).toEqual({
+            billed: billed + more,
+            order: 76 + more,
+            stock: [-qty, -5, -2],
+          });
+        }
+        expect(await note(s)).toBe("saved");
+        expect(await now()).toEqual(out);
+        if (!sale.split) {
+          expect(await updateFromOrder(s)).toBe("saved");
+          expect(await now()).toEqual({ ...out, billed: 76 });
+        }
+      },
+      90_000,
+    );
+
+    it.each<[string, Sale]>([
+      ["the office, one draft", { lines: WHOLE }],
+      ["the office, two drafts", { lines: WHOLE, split: SPLIT }],
+      ["a driver", { by: "driver", lines: WHOLE }],
+      ["nothing recorded", { by: "nobody", lines: WHOLE }],
+    ])(
+      "switch off, %s: the order and the stock of A as before",
+      async (_n, sale) => {
+        const s = await sell({ ...sale, on: false });
+        const stock: number[] = [];
+        for (const qty of [12, 10, 12, 11, 10]) {
+          expect(await type(s, at(qty))).toBe("saved");
+          const now = await figures(s);
+          const total = 76 + (qty - 10) * 5;
+          expect([now.billed, now.order]).toEqual([total, total]);
+          stock.push(now.stock[0]);
+        }
+        // the two raised goods don't come back; after a second raise the figure depends on W-3158, so it isn't pinned
+        expect(stock.slice(0, 2)).toEqual([-12, -12]);
+      },
+      90_000,
+    );
+
+    it.each<Sale["by"]>([undefined, "driver", "nobody"])(
+      "B billed short, 12, then Update from order: the bill and the stock agree, and put back too (recorded by: %s)",
+      async (by) => {
+        const s = await sell({ by });
+        expect(await type(s, at(12))).toBe("saved");
+        expect(await updateFromOrder(s)).toBe("saved");
+        expect(await figures(s)).toEqual({ billed: 86, order: 86, stock: [-12, -5, -2] });
+        expect(await type(s, at(10))).toBe("saved");
+        expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-10, -5, -2] });
+      },
+    );
+
+    it("raised on the order page with nothing recorded, B billed short: put back there, twice", async () => {
+      const s = await sell({ by: "nobody" });
+      for (const qty of [12, 10, 12, 10]) {
+        const items = [{ id: s.rows[0].id, qty, correctDelivered: true }];
+        expect(await save(s, { items })).toBe("saved");
+        const more = (qty - 10) * 5;
+        expect(await figures(s)).toEqual({
+          billed: 68 + more,
+          order: 76 + more,
+          stock: [-qty, -5, -2],
+        });
+      }
+    });
+
+    it.each([false, true])("A back to 10 on the order page (switch on: %s): saved", async (on) => {
+      const s = await sell({ on, lines: WHOLE });
+      expect(await type(s, at(12))).toBe("saved");
+      const back = { id: s.rows[0].id, qty: 10, ...(on ? { correctDelivered: true } : {}) }; // as the page sends it
+      expect(await save(s, { items: [back] })).toBe("saved");
+      expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-10, -5, -2] });
+    });
+
+    it("below what was delivered the invoice still refuses, and a return keeps its goods counted once", async () => {
+      const s = await sell({ lines: WHOLE });
+      expect(await type(s, at(12))).toBe("saved");
+      expect(await type(s, at(9))).toBe("409 LINE_ALREADY_DELIVERED");
+      const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      const { tenantId, orderId } = s;
+      const { customerId } = order;
+      await h.prisma.return.create({
+        data: { tenantId, orderId, customerId, reason: "EXCESS_ORDER", status: "RECEIVED" },
+      });
+      expect(await type(s, at(10))).toBe("saved");
+      expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-12, -5, -2] });
+    });
   });
 });

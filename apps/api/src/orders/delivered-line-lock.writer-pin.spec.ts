@@ -236,6 +236,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "excluded",
     reason: "excluded: the price and the line's money only, never its quantity (W-3234)",
   },
+  "invoices/order-backsync-lines.ts::putBackRaise": {
+    kind: "excluded",
+    reason:
+      "excluded: takes back only what the invoice raised after delivery, never below the count before it (W-3234)",
+  },
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": {
     kind: "excluded",
     reason:

@@ -6,7 +6,12 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
-import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
+import {
+  basisFromRows,
+  deliveredBasisByLine,
+  evidenceOrigin,
+  isEvidenceRow,
+} from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
 import { editCopyFor, splitAfterEdit } from "../invoices/invoice-order-match";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
@@ -40,7 +45,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
-import { stampAddedCharges } from "./delivered-stamp";
+import { markRaised, sameLines, stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
@@ -77,7 +82,7 @@ import {
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
 import { editReplacesLines } from "./order-edit-payload";
-import { bookedPieces } from "./order-stock";
+import { bookedPieces, STOCK_LINE_UNIT_SELECT, type StockLineUnits } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import {
   carryBilledCounts,
@@ -657,6 +662,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);
+      // W-3234: beside a line billed short no count is corrected here, so a raise keeps the count it can be put back to
+      if (rebuilds && lockedStatus === "DELIVERED") await markRaisedBesideShort(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)
       return new Map([
@@ -665,6 +672,27 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       ]);
     },
   };
+}
+
+/** W-3234: the lines without delivery rows that this edit raised while part of the order is not billed (SPLIT_BILL). */
+async function markRaisedBesideShort(
+  tx: any,
+  i: DeliveredLineEditInput,
+  modes: DeliveredModes,
+  held: ReadonlyArray<CorrectionHeldLine & StockLineUnits>,
+): Promise<void> {
+  const basis = await deliveredBasisByLine(tx, i.order.id);
+  const lines = held.filter((h) => {
+    const d = modes.get(h.id);
+    return d?.mode === "LOCKED" && d.reason === "SPLIT_BILL" && !basis.byLineId.has(h.id);
+  });
+  if (!lines.length) return;
+  const now = await tx.orderItem.findMany({
+    where: { id: { in: lines.map((l) => l.id) }, status: { not: "CANCELLED" } },
+    select: { id: true, productId: true, qty: true, ...STOCK_LINE_UNIT_SELECT },
+  });
+  const pairs = sameLines(lines, now as Array<StockLineUnits & { id: string }>);
+  await markRaised(tx, i.order.id, i.prisma.getTenantId(), pairs, basis.raisedFrom);
 }
 
 /** The `deliveredTo` the edit sent for one line (the DTO allows 0 only, with a take-off). */

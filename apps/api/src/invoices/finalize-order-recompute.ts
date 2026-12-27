@@ -224,7 +224,12 @@ export async function checkOrderCoverage(params: {
   const { db, orderId, order, byTarget, invoices, deliveredBasis, ambiguousLineIds } = params;
   const skippedAmbiguousLineIds: string[] = [];
   const activeLines = (order.lineItems as any[]).filter((li) => li.status !== "CANCELLED");
-  const billableQtyOf = (li: any) => billableQtyFromBasis(li, deliveredBasis);
+  // W-3234 S1: a count raised on the invoice and put back there is covered at the count before the raise
+  const billableQtyOf = (li: any) =>
+    Math.min(
+      billableQtyFromBasis(li, deliveredBasis),
+      deliveredBasis.raisedFrom?.get(li.id) ?? Infinity,
+    );
   // Reuse merge-idempotency.ts's shouldSkipInPlaceResync tolerance/zero-qty rule exactly: `qty`
   // is Decimal(10,3), and Node's float math (0.7 + 0.1 === 0.7999999999999999) means a strict
   // `>=` never counts a fully-billed line as covered. A zero-billable-qty line (never billable

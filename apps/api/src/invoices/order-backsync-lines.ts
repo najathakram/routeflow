@@ -6,9 +6,11 @@ import {
   splitMatchesQty,
 } from "@routeflow/pricing";
 import { finiteStoredMoney } from "../common/money-invariants.util";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
+import type { DeliveredBasis } from "./delivered-basis-by-line";
 
 /**
  * The denomination (qty, boxes, pieces, pack, unit label) an order line is written with by the invoice ->
@@ -175,6 +177,31 @@ export async function repriceShortLine(
   await db.orderItem.update({ where: { id: line.id }, data: { unitPrice, subtotal } });
   const exempt = await customerIsTaxExempt(db, customerId);
   await recomputeLineCategoryTaxes(db, [line], undefined, exempt);
+  return true;
+}
+
+/**
+ * W-3234 S1: a line raised on its invoice after delivery, now billed lower: the raise is taken back, down to the count before
+ * it. Below that the invoice bills short on purpose, as before. Its money stays per piece. True when it was written.
+ */
+export async function putBackRaise(
+  db: any,
+  agg: { line: any; qty: number; sample: any },
+  basis: DeliveredBasis,
+): Promise<boolean> {
+  const { line } = agg;
+  const was = Number(line.qty);
+  const qty = Math.max(agg.qty, basis.raisedFrom?.get(line.id) ?? Infinity);
+  if (!(qty < was - QTY_EPSILON)) return false;
+  const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
+  const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);
+  const data = {
+    ...{ qty, boxes, pieces, unitsPerBox },
+    subtotal: part(line.subtotal),
+    categoryTaxAmount: part(line.categoryTaxAmount),
+  };
+  Object.assign(line, data);
+  await db.orderItem.update({ where: { id: line.id }, data });
   return true;
 }
 
