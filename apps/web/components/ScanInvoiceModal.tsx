@@ -53,6 +53,7 @@ import {
   type DuplicateVendorBillInfo,
   type PriorScanSummary,
   type ScanArchive,
+  receiveFailureNote,
 } from "@/lib/api/vendor-bills";
 import type { SameLinesBill } from "@routeflow/types";
 import {
@@ -1408,9 +1409,7 @@ export function ScanInvoiceModal({
             } else {
               // Bill was created but receive failed — surface the issue but don't lose the bill
               console.error(receiveErr);
-              notes.push(
-                "Supplier bill created in Draft (could not auto-receive, open the bill and click Receive to update stock)",
-              );
+              notes.push(receiveFailureNote(receiveErr));
             }
           }
         } else {

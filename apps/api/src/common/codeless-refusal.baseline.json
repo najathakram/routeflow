@@ -268,5 +268,5 @@
   "apps/api/src/vendor-bills/last-bill-units.ts": 3,
   "apps/api/src/vendor-bills/payables.controller.ts": 1,
   "apps/api/src/vendor-bills/vendor-bills.controller.ts": 4,
-  "apps/api/src/vendor-bills/vendor-bills.service.ts": 20
+  "apps/api/src/vendor-bills/vendor-bills.service.ts": 18
 }

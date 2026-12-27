@@ -889,7 +889,7 @@ describe("SA-767 R6 - stock-writer transactions carry the 15 s budget and a boun
     (name) => {
       expect(bills).toMatch(
         new RegExp(
-          `retryStockTx\\("vendorBills\\.${name}", \\(\\) =>\\s+this\\.prisma\\.tenantTransaction\\(runBody, STOCK_TX_OPTIONS\\)`,
+          `retryStockTx\\("vendorBills\\.${name}", \\(\\) =>\\s+this\\.prisma\\.tenantTransaction\\((?:runBody|\\(tx\\) => replay\\.inTx\\(tx, \\(\\) => runBody\\(tx\\)\\)), STOCK_TX_OPTIONS\\)`,
         ),
       );
     },

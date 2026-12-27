@@ -359,7 +359,7 @@ const INVENTORY: Record<string, Row> = {
     kind: "NOT_ORDER_INVOICE_LINE",
     why: "VendorBillItem",
   },
-  "vendor-bills/vendor-bills.service.ts::VendorBillsService.receive": {
+  "vendor-bills/vendor-bills.service.ts::VendorBillsService.receiveUnlessReplayed": {
     kind: "NOT_ORDER_INVOICE_LINE",
     why: "VendorBillItem",
   },
