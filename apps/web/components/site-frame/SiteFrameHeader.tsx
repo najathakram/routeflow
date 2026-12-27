@@ -46,7 +46,10 @@ export function SiteFrameHeader({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      // Only when the menu was open: focus must not stay on a link that just disappeared.
+      document.querySelector<HTMLElement>('.menu-btn[aria-expanded="true"]')?.focus();
     };
     const onResize = () => {
       if (window.innerWidth > 1080) setOpen(false);

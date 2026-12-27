@@ -97,6 +97,10 @@ describe("SiteFrame header", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(menu.className).toContain("open");
     expect(document.body.classList.contains("menu-open")).toBe(true);
+    menu.querySelector("a")!.focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button);
   });
 });
 

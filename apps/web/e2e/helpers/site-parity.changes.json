@@ -1348,42 +1348,42 @@
     "row": "a|/does-and-doesnt|what it does and doesn’t do",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|desktop",
     "row": "a|/pricing|prices",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|desktop",
     "row": "button|Read the rest",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|desktop",
     "row": "details|Keep customer pages",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home's list went from eleven cards to nine: reminders are on /use-cases#late, credit limits on /product"
   },
   {
     "key": "/|desktop",
     "row": "details|Send a reminder",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home's list went from eleven cards to nine: reminders are on /use-cases#late, credit limits on /product"
   },
   {
     "key": "/|desktop",
     "row": "id|fd-note",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|desktop",
@@ -1404,7 +1404,7 @@
     "row": "a|/company|Read the rest",
     "kind": "added",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|desktop",
@@ -1591,34 +1591,6 @@
   {
     "key": "/product|desktop",
     "row": "a|/does-and-doesnt|See what it doesn’t do",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|desktop",
-    "row": "id|access",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|desktop",
-    "row": "id|books",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|desktop",
-    "row": "id|limits",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|desktop",
-    "row": "id|stock",
     "kind": "removed",
     "req": "W-3299",
     "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
@@ -1950,42 +1922,42 @@
     "row": "a|/does-and-doesnt|what it does and doesn’t do",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|phone",
     "row": "a|/pricing|prices",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|phone",
     "row": "button|Read the rest",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|phone",
     "row": "details|Keep customer pages",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home's list went from eleven cards to nine: reminders are on /use-cases#late, credit limits on /product"
   },
   {
     "key": "/|phone",
     "row": "details|Send a reminder",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home's list went from eleven cards to nine: reminders are on /use-cases#late, credit limits on /product"
   },
   {
     "key": "/|phone",
     "row": "id|fd-note",
     "kind": "removed",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|phone",
@@ -2006,7 +1978,7 @@
     "row": "a|/company|Read the rest",
     "kind": "added",
     "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
+    "why": "home keeps three paragraphs of the founder's note; the full note is on /company, one click away"
   },
   {
     "key": "/|phone",
@@ -2193,34 +2165,6 @@
   {
     "key": "/product|phone",
     "row": "a|/does-and-doesnt|See what it doesn’t do",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|phone",
-    "row": "id|access",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|phone",
-    "row": "id|books",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|phone",
-    "row": "id|limits",
-    "kind": "removed",
-    "req": "W-3299",
-    "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"
-  },
-  {
-    "key": "/product|phone",
-    "row": "id|stock",
     "kind": "removed",
     "req": "W-3299",
     "why": "use cases and stores have pages of their own; home and Product are shorter and link to them"

@@ -177,29 +177,32 @@ const { defaultBrowserType: _desktopBrowserType, ...desktopChrome } = devices["D
 test.describe("T2 — the phone menu on the React pages", () => {
   test.use({ ...desktopChrome, viewport: { width: 375, height: 812 } });
 
-  test("T2 — /privacy: the menu button opens the phone menu, Escape closes it", async ({
-    page,
-  }) => {
-    await page.goto("/privacy");
-    await page.waitForLoadState("networkidle");
+  for (const route of ["/privacy", "/product"])
+    test(`T2 — ${route}: the menu button opens the phone menu, Escape closes it`, async ({
+      page,
+    }) => {
+      await page.goto(route);
+      await page.waitForLoadState("networkidle");
 
-    const button = page.locator("button.menu-btn");
-    await expect(button).toBeVisible();
-    await expect(button).toHaveAttribute("aria-expanded", "false");
-    await button.click();
-    await expect(button).toHaveAttribute("aria-expanded", "true");
+      const button = page.locator("button.menu-btn");
+      await expect(button).toBeVisible();
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-expanded", "true");
 
-    const menu = page.locator("#mobile-menu");
-    await expect(menu).toHaveClass(/\bopen\b/);
-    await expect(menu.getByRole("link", { name: "Start free trial" })).toBeVisible();
-    await expect(menu.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
-      "href",
-      "/login",
-    );
+      const menu = page.locator("#mobile-menu");
+      await expect(menu).toHaveClass(/\bopen\b/);
+      await expect(menu.getByRole("link", { name: "Start free trial" })).toBeVisible();
+      await expect(menu.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
+        "href",
+        "/login",
+      );
 
-    await page.keyboard.press("Escape");
-    await expect(button).toHaveAttribute("aria-expanded", "false");
-  });
+      await menu.getByRole("link", { name: "Company" }).focus();
+      await page.keyboard.press("Escape");
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      await expect(button).toBeFocused();
+    });
 });
 
 test.describe("T2 — no public page scrolls sideways at 390px", () => {

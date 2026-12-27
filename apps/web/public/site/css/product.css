@@ -194,7 +194,8 @@
   .pd .w{width:calc(100% - 40px)}
   .pd-head{text-align:left}
   .pd-head .sub{margin:10px 0 0}
-  .pd-foot{text-align:left}
+  .pd-foot,.pd-end--links{text-align:left}
+  .pd-end--links .pd-next{justify-content:flex-start}
   .pd-all h2{text-align:left}
   .pd-cta .btn{width:100%}
   .pd-tile{padding:16px}
