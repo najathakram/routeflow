@@ -412,6 +412,15 @@ export async function finalizeOrderRecompute(params: {
       where: { id: orderId },
       data: { subtotal, tax, total, shippingFee: shippingFeeSum },
     });
+    // W-3086: the drafts share the order's tax, so an edit that moves its total closes the cents on a draft beside the edited
+    // (newest) one. That draft's `updatedAt` stays: a page of it that is open still saves.
+    const [, ...beside] = [...invoices].sort((x, y) => y.updatedAt - x.updatedAt);
+    const open = beside.find((i) => i.status === "DRAFT" && Number(i.taxAmount) > 0);
+    const billed = invoices.reduce((s, i) => s + Number(i.total), 0);
+    const cent = { increment: roundMoney(total - billed) };
+    const data = { taxAmount: cent, total: cent, pdfUrl: null, updatedAt: open?.updatedAt };
+    if (open && params.discount === undefined && [0.01, 0.02].includes(Math.abs(cent.increment)))
+      await db.invoice.update({ where: { id: open.id }, data });
   }
   return { orderId, subtotal, tax, total, shippingFee: shippingFeeSum };
 }
