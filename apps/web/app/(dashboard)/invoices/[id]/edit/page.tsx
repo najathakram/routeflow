@@ -1011,7 +1011,7 @@ export default function EditInvoicePage() {
           ? { unitLabel: it.unitLabel, unitsPerBox: it.unitFactor }
           : it.storedLine,
         pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
-        priceType: it.id ? it.priceType : undefined, // a swapped row is not the stored line
+        saved: !!it.id, // a swapped row is not the stored line
         moved: priceMoved(it),
         // a line still waiting for its default unit has no price of its own yet
         locked:

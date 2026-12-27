@@ -6,14 +6,6 @@ import { AdjustPricesPanel } from "./AdjustPricesPanel";
 
 /** W-3138: the same one question on Adjust prices; what Apply sends is exactly the changed lines. */
 
-let mockPrices: Record<string, unknown>;
-let mockAsked: (string | undefined)[] = [];
-jest.mock("@/lib/api/customers", () => ({
-  useCustomer: () => ({ data: { id: "c1" }, isLoading: false }),
-  useCustomerPrices: (id?: string) => (mockAsked.push(id), mockPrices),
-}));
-let mockTiers = { enabled: true, resolved: true, failed: false };
-jest.mock("@/lib/api/plan-flags", () => ({ usePlanFlag: () => mockTiers }));
 let mockRight = true;
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -55,10 +47,7 @@ let clock = 1_000_000;
 beforeEach(() => {
   Element.prototype.scrollIntoView = jest.fn();
   jest.mocked(apiClient.post).mockClear();
-  mockPrices = { data: [], isLoading: false };
   mockRight = true;
-  mockAsked = [];
-  mockTiers = { enabled: true, resolved: true, failed: false };
   jest.spyOn(Date, "now").mockImplementation(() => clock);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -103,7 +92,6 @@ it("one question, one tap: Apply sends exactly the six lines at the new price", 
 });
 
 it("the customer's own price and a price typed earlier stay, and are named", async () => {
-  mockPrices = { data: [{ productId: "p-Peach", pricingTier: 2 }], isLoading: false };
   const user = open([
     line("Lime"),
     line("Mango"),
@@ -177,6 +165,14 @@ it("a returned or credited line is not asked and does not ask", async () => {
   expect(values()).toEqual(["11", "12", "11.00"]);
 });
 
+it("a price set here earlier keeps no mark, so it stays and is named", async () => {
+  const user = open([line("Lime"), line("Mango"), line("Grape", 11)]);
+  await type(user, 0, "12");
+  expect(screen.getByText(/Grape stays at \$11\.00\./)).toBeInTheDocument();
+  await tap(user, "Make it $12.00 too");
+  expect(values()).toEqual(["12", "12.00", "11.00"]);
+});
+
 it("a promo price stays and is named", async () => {
   const user = open([line("Lime"), line("Mango"), line("Peach", 9, { priceType: "PROMO" })]);
   await type(user, 0, "12");
@@ -194,18 +190,18 @@ it("Undo puts the exact text back", async () => {
 });
 
 it("Apply is off again when Undo leaves nothing changed", async () => {
-  const user = open([line("Lime", 12), line("Mango")]);
+  const user = open([line("Lime"), line("Mango")]);
   await type(user, 0, "12");
   await tap(user, "Make it $12.00 too");
+  await type(user, 0, "13");
   expect(apply()).toBeEnabled();
   await tap(user, /^Undo/);
-  expect(values()).toEqual(["12", "13.00"]);
+  expect(values()).toEqual(["13", "13.00"]);
   expect(apply()).toBeDisabled();
 });
 
-it.each([["right"], ["unread"]])("no question: %s", async (why) => {
-  if (why === "right") mockRight = false;
-  else mockPrices = { data: undefined, isError: true };
+it("no question without the right to change prices", async () => {
+  mockRight = false;
   const user = open([line("Lime"), line("Mango")]);
   await type(user, 0, "12");
   expect(offer()).not.toBeInTheDocument();
@@ -241,13 +237,4 @@ it("Undo with nothing left to ask keeps the cursor on a sentence, so Escape stil
   expect(screen.getByText("The earlier prices are back.")).toHaveFocus();
   await user.keyboard("{Escape}");
   expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-it("a plan without price tiers: the customer's prices are never asked for, the question still shows", async () => {
-  mockTiers = { enabled: false, resolved: true, failed: false };
-  mockPrices = { data: undefined, isPending: true };
-  const user = open([line("Lime"), line("Mango")]);
-  await type(user, 0, "12");
-  expect(offer()).toHaveTextContent("Make it $12.00 too");
-  expect(mockAsked.filter(Boolean)).toEqual([]);
 });

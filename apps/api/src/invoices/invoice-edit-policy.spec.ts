@@ -646,7 +646,16 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
       return: { findMany: jest.fn(async () => [{ items: [{ productId: "p4", qty: 1 }] }]) },
       invoiceItem: { findMany: async () => [] },
     };
-    const items = [1, 2, 3, 4, 5].map((n) => ({ id: `l${n}`, productId: `p${n}` }));
+    const items = [1, 2, 3, 4, 5].map((n) => ({
+      id: `l${n}`,
+      productId: `p${n}`,
+      product: {
+        id: `p${n}`,
+        name: `Flavor ${n}`,
+        parentProductId: "fam",
+        parent: { name: "Cola" },
+      },
+    }));
     expect(await creditedLineIdsOf(db, { id: "inv-1", orderId: "o1", items })).toEqual([
       "l1",
       "l2",
@@ -656,6 +665,10 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
     expect(await creditedLineIdsOf(db, { id: "inv-1", items })).toEqual(["l1", "l2"]);
     db.creditNote.findMany.mockClear();
     expect(await creditedLineIdsOf(db, { id: "inv-1", items: items.slice(0, 1) })).toEqual([]);
+    const strangers = items.map((l) => ({ ...l, product: { id: l.productId, name: l.id } }));
+    expect(await creditedLineIdsOf(db, { id: "inv-1", orderId: "o1", items: strangers })).toEqual(
+      [],
+    );
     expect(db.creditNote.findMany).not.toHaveBeenCalled();
   });
 

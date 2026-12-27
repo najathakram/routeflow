@@ -8,7 +8,6 @@ import {
   type FamilyPriceLine,
   type HeldSplitLine,
 } from "@routeflow/pricing";
-import type { PriceType } from "@routeflow/types";
 import { FamilyPriceOffer } from "@/components/FamilyPriceOffer";
 import type { CustomerPrice } from "@/lib/api/customers";
 import { isUnitLine } from "@/lib/invoice-line-unit";
@@ -43,9 +42,6 @@ export function familySizeWord(
   return pack > 1 ? `${w.pack.lowerOther} of ${pack}` : w.base.lowerOther;
 }
 
-/** Stored for a price a person typed, but also for a customer's own, a remembered or a filled-in one: it stays, and asks nothing. */
-const SET_BEFORE: readonly PriceType[] = ["MANUAL", "DISCOUNTED", "PROMO"];
-
 /** A stored invoice line (Edit invoice, Adjust prices) as a family line. */
 export function storedFamilyLine<T>(l: {
   key: string;
@@ -62,12 +58,13 @@ export function storedFamilyLine<T>(l: {
   stored?: HeldSplitLine;
   /** Pieces per priced box, as the row holds it. Without one, a product that has boxes is left out. */
   pack: number | undefined;
-  priceType?: PriceType;
+  /** The invoice already holds this price. Nothing stored tells who set it, so it stays unless it is the changed line's old price. */
+  saved: boolean;
   /** Typed in this edit. */
   moved: boolean;
   locked: boolean;
-  layerOf: (productId: string | undefined) => unknown;
-  customerPrices: unknown;
+  layerOf?: (productId: string | undefined) => unknown;
+  customerPrices?: unknown;
   item: T;
 }): FamilyLine<T> {
   const unit = l.stored && isUnitLine(l.stored) ? l.stored : undefined;
@@ -87,8 +84,8 @@ export function storedFamilyLine<T>(l: {
     typed: l.moved,
     // not the stored word SPECIAL: a customer on a special tier has it on every line
     special:
-      SET_BEFORE.includes(l.priceType!) ||
-      !!l.layerOf(l.productId) ||
+      l.saved ||
+      !!l.layerOf?.(l.productId) ||
       ((l.customerPrices ?? []) as CustomerPrice[]).some(
         (c) => c.productId === l.productId && c.pricingTier != null,
       ),

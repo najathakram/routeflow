@@ -759,7 +759,14 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
       await returns.receive(r.id, s.principal.sub, { restock: true });
     });
     expect(await s.stock()).toBe(94);
-    // W-3138: the detail names the returned line, also after a save wrote its rows again
+    // W-3138: beside a flavor of its family the detail names the returned line, also after a save
+    const { id: family } = await (h.prisma as any).product.create({
+      data: { name: "Cola", unit: "ea", pricePerUnit: 1, tenantId: s.tenantId },
+    });
+    await (h.prisma as any).product.updateMany({
+      where: { tenantId: s.tenantId, NOT: { id: family } },
+      data: { parentProductId: family },
+    });
     const named = async () => {
       const read: any = await s.inTenant(() => h.invoicesService.findOne(s.first.id, s.principal));
       return read.items

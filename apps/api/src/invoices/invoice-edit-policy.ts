@@ -19,7 +19,7 @@ import { resolvePendingMirror } from "./pending-mirror";
 import { sendFieldsFor } from "./invoice-send-state";
 import { issuedRecomputeOf } from "./stored-tax-state";
 import { configReaderOf } from "./invoice-line-grouping";
-import { roundMoney } from "@routeflow/pricing";
+import { productFamily, roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
@@ -611,11 +611,19 @@ export async function creditedLineIdsOf(
   inv: {
     id: string;
     orderId?: string | null;
-    items?: ReadonlyArray<{ id: string; productId?: string | null }>;
+    items?: ReadonlyArray<{
+      id: string;
+      productId?: string | null;
+      product?: Parameters<typeof productFamily>[0];
+    }>;
   },
 ): Promise<string[]> {
-  const lines = inv.items ?? [];
-  if (lines.length < 2) return []; // one line has no other flavor to offer a price to
+  // only a line beside another of its family is ever offered a price, so only those are read
+  const families = (inv.items ?? []).map((l) => productFamily(l.product)?.key);
+  const lines = (inv.items ?? []).filter(
+    (_, i) => families[i] && families.indexOf(families[i]) !== families.lastIndexOf(families[i]),
+  );
+  if (lines.length === 0) return [];
   const { creditByLine = {} } = await creditByLineOf(
     db,
     inv.id,
