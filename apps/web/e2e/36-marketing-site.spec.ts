@@ -305,7 +305,7 @@ test.describe("T2b — the header is one line with no overlap and no sideways sc
           expect(measured.count, "header items found").toBeGreaterThan(2);
           expect(measured.overlaps, "overlapping items").toEqual([]);
           expect(measured.centreSpread, "items on one row").toBeLessThan(8);
-          expect(measured.tallest, "tallest item (a wrapped label is taller)").toBeLessThan(60);
+          expect(measured.tallest, "tallest item (a wrapped label is taller)").toBeLessThan(49);
           expect(measured.inside, "items inside the header").toBe(true);
           expect(measured.right, "rightmost item").toBeLessThanOrEqual(measured.inner);
           expect(measured.doc, "sideways scroll").toBeLessThanOrEqual(measured.inner);
