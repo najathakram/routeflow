@@ -8,6 +8,7 @@ import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
+import { cursorUntouched } from "@/lib/refocus-scanner";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
 import { useToast, cn } from "@routeflow/ui/web";
@@ -145,7 +146,7 @@ export function ProductCombobox({
 
   const handleBarcodeScanned = async (code: string) => {
     onScanned?.();
-    const left = document.activeElement;
+    const untouched = cursorUntouched();
     const { product, matches, miss } = await resolveBillScan(code);
     if (product) {
       selectRef.current(product);
@@ -157,8 +158,7 @@ export function ProductCombobox({
     setSearch(code);
     setOpen(true);
     // The choice is here: the cursor comes back, unless the next code is being typed or it moved on.
-    if (left === document.activeElement && !(left as HTMLInputElement).value)
-      barcodeInputRef.current?.focus();
+    if (untouched()) barcodeInputRef.current?.focus();
   };
 
   return (

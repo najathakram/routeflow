@@ -61,6 +61,13 @@ beforeEach(() => {
   listRows = [OTHER];
   delay = 0;
 });
+let mockLimit = 6000;
+jest.mock("@/lib/barcode-resolve", () => ({
+  ...jest.requireActual("@/lib/barcode-resolve"),
+  get SCAN_LOOKUP_TIMEOUT_MS() {
+    return mockLimit;
+  },
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string, o?: { params?: Record<string, string> }) => mockGet(url, o),
@@ -426,7 +433,28 @@ describe("a code in a line's own field", () => {
     restore();
     restore = () => {};
     bill.items = [COLA_LINE];
+    mockLimit = 6000;
   });
+  /** A is Tape, saved as 2 at 80.00. B is the crate, 012345678905. */
+  async function editingA() {
+    const saved = { ...COLA_LINE, productId: "p-tape", description: "Acme Tape", qty: 2 };
+    bill.items = [{ ...saved, packSize: 24, lineTotal: 80 } as never];
+    await editing();
+  }
+  const inA = (code: string) => {
+    act(() => screen.getByDisplayValue("Acme Tape").focus());
+    enter(document.activeElement as HTMLInputElement, code);
+  };
+  const inBox = async (code: string) => {
+    delay = 0;
+    act(() => box().focus());
+    enter(box() as HTMLInputElement, code);
+    await wait(40);
+  };
+  const B2_A1 = [
+    { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
+    { productId: "p-tape", qty: 1, unitCost: 12 },
+  ];
 
   it.each([
     ["a saved line", 0],
@@ -572,6 +600,63 @@ describe("a code in a line's own field", () => {
       { id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 },
       { productId: "p-tape", qty: 1 },
     ]);
+  });
+
+  it("an answer after the time limit: the line is left alone until then", async () => {
+    await editingA();
+    mockLimit = 50; // the wait of a Save ends at twice this
+    delay = 400;
+    inA("012345678905");
+    await wait(200);
+    await inBox("100");
+    await wait(500);
+    expect(await save()).toMatchObject(B2_A1);
+  });
+
+  it.each([
+    ["A in the box is 3 of A", false, [{ id: "i1", productId: "p-tape", qty: 3, lineTotal: 120 }]],
+    ["B in the field again, A in the box before its answer", true, B2_A1],
+  ])(
+    "Edit, Cancel, Edit: an old lookup does not touch the new rows: %s",
+    async (_name, again, items) => {
+      await editingA();
+      delay = 300;
+      inA("012345678905");
+      await wait(20);
+      fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+      if (again) {
+        delay = 800;
+        inA("012345678905");
+      }
+      await wait(400); // the old answer is in
+      await inBox("100");
+      await wait(600);
+      expect(await save()).toMatchObject(items);
+    },
+  );
+
+  const A2 = { id: "i1", productId: "p-tape", qty: 2, lineTotal: 80 };
+  const A1 = { productId: "p-tape", qty: 1 };
+  const B1 = { productId: "p-scan", qty: 1 };
+  it.each([
+    ["A scanned there first", ["100"], [A2, A1, B1]],
+    ["a click there", [], [A2, B1]],
+    ["PIN: the box untouched, B replaces the line", null, [{ ...A2, productId: "p-scan" }]],
+  ])("an unknown code that fails late, then B at the cursor: %s", async (_name, codes, items) => {
+    await editingA();
+    delay = 200;
+    inA("777000777000");
+    await wait(20);
+    if (codes) fireEvent.pointerDown(box());
+    for (const code of codes ?? []) enter(box() as HTMLInputElement, code);
+    await wait(700);
+    delay = 0;
+    enter(document.activeElement as HTMLInputElement, "012345678905");
+    await wait(200);
+    const saved = await save();
+    expect(saved).toMatchObject(items);
+    expect(saved).toHaveLength(items.length);
   });
 
   it("Save waiting for a scan says why beside the button", async () => {

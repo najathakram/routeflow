@@ -4,6 +4,7 @@ import * as React from "react";
 import { ChevronDown, Search, X, Check } from "lucide-react";
 import { cn, mergeRefs } from "@routeflow/ui/web";
 import { useListboxNav } from "@/lib/use-listbox-nav";
+import { cursorUntouched } from "@/lib/refocus-scanner";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { AnchoredList, isInsideAnchoredList } from "./AnchoredList";
@@ -322,13 +323,13 @@ export function SearchableProductPicker({
       const field = e.currentTarget;
       // Nothing found: back to the code here, unless the next one is being typed or the person moved on.
       const scan = pickByCode(search, named, async () => {
-        if (left !== document.activeElement || left?.value) return;
+        if (!untouched()) return;
         field.focus();
         await null; // the code is on screen again
         field.select();
       });
       onCode?.(scan, /^\S*\d\S*$/.test(search.trim()));
-      const left = document.activeElement as HTMLInputElement | null; // where the page put the cursor
+      const untouched = cursorUntouched(); // where the page put the cursor
       return;
     }
     if (!nav.onKeyDown(e) && e.key === "Enter") e.preventDefault(); // Enter never submits an enclosing form

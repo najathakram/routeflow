@@ -730,6 +730,31 @@ describe("W-3266 New supplier bill: the scan box", () => {
       ]);
     });
 
+    const [A1, B1] = [
+      { productId: "p5", qty: 1, unitCost: 41.25 },
+      { productId: "p1", qty: 1, unitCost: 2.5 },
+    ];
+    it.each([
+      ["A scanned there first: 85.00", ["AC-100"], [A1, A1, B1]],
+      ["a click there: 43.75", [], [A1, B1]],
+      ["PIN: the box untouched, B replaces the line: 2.50", null, [B1]],
+    ])("an unknown code that fails late, then B at the cursor: %s", async (_name, codes, items) => {
+      const d = await openDialog();
+      await inBox(d, "AC-100");
+      answerIn(200);
+      act(() => field(d).focus());
+      wedge("AC-999");
+      await wait(20); // its lookup is on its way
+      if (codes) fireEvent.pointerDown(box(d));
+      for (const code of codes ?? []) wedge(code);
+      await wait(700);
+      answerIn(0);
+      wedge("AC-200");
+      await wait(200);
+      create(d);
+      expect(bills()).toMatchObject([items]);
+    });
+
     it("PIN: an unknown camera code in the empty line, a box scan meanwhile: the bill saves", async () => {
       const d = await openDialog();
       answerIn(200);

@@ -1049,7 +1049,7 @@ export default function VendorBillDetailPage() {
     setDuplicate(null);
     setEditItems(
       (bill.items ?? []).map((item) => ({
-        key: item.id,
+        key: nextLineKey(),
         id: item.id,
         unitLabel: item.unitLabel ?? null,
         locked: billLineLocked(item),

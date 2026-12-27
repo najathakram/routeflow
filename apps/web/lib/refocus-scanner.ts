@@ -102,3 +102,12 @@ export function scheduleScannerRefocus(
   );
   return () => timers.forEach((t) => clearTimeout(t));
 }
+
+/** Marks where the cursor is now. The answer is true while it is still there, empty, and no key or click has landed there since. */
+export function cursorUntouched(): () => boolean {
+  const el = document.activeElement as HTMLInputElement | null;
+  let used = false;
+  for (const e of ["keydown", "pointerdown"])
+    el?.addEventListener(e, () => (used = true), { once: true });
+  return () => !used && el === document.activeElement && !el?.value;
+}
