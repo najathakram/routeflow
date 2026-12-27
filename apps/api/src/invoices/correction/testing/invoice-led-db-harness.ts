@@ -155,6 +155,7 @@ export async function buildInvoiceLedHarness() {
     oversellReader: { read: async () => false },
     featureConfig,
   });
+  (invoicesService as any).featureConfig = featureConfig; // both services read the one switch, as in the app
   const editor = new InvoiceSaleEditor(prisma, invoicesService, orders, featureConfig as any);
   editor.onModuleInit(); // what Nest does at boot: InvoicesService routes an invoice-led line edit to it
 

@@ -1335,7 +1335,7 @@ export class InvoicesService {
   async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, (held) =>
+      rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (held) =>
         this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, held }),
       ),
     );

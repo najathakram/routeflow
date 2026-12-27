@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type { InvoiceRestated } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
+import { isInvoiceLed, type InvoiceLedConfig } from "../invoices/invoice-led";
 import { countStanding } from "../invoices/resync-plan";
 import { HELD_LINE_SELECT, heldLinesOf } from "./order-edit-restrictions";
 import { heldCountsAfter, type LineBeforeEdit } from "./held-short-counts";
@@ -322,10 +323,13 @@ export async function rebuildOwed<R>(
   tenantId: string | null,
   orderId: string,
   opts: { owed?: true; held?: HeldCounts; actor?: string | null },
+  featureConfig: InvoiceLedConfig,
   rebuild: (held: HeldCounts | undefined) => Promise<R>,
 ): Promise<R | typeof RECONCILE_KEPT> {
   const { held } = opts;
   if (!opts.owed) return rebuild(held);
+  // switch off: the draft bills the whole order, as before W-2846
+  if (!(await isInvoiceLed(featureConfig, tenantId))) return rebuild(undefined);
   const by = { orderId, tenantId, userId: opts.actor };
   const live = await liveInvoices(tx, by.orderId);
   const owed = standing(await newestOwed(tx, by.orderId), live);

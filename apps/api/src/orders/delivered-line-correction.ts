@@ -637,13 +637,14 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       };
     },
     async applyCorrections(tx, modes, held, lineIdentity) {
-      // W-2846: not on a delivered order with the switch off: nothing there rebuilds a partly billed invoice
-      rebuilds = (await ledRead()) || !(POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) || preHolds);
+      // W-2846: only with the switch on. Off, a draft rebuilt before delivery bills the whole order; a delivered one stays.
+      rebuilds = await ledRead();
+      const delivered = POST_DELIVERY_EDIT_STATUSES.has(lockedStatus) || preHolds;
       const recreated = lineIdentity === "recreated";
       billedLines = rebuilds ? await asIfBilled(tx, i.order.id, held) : undefined;
       const list = recreated ? writtenOrder(named, held, i.user?.role) : undefined;
       const placed =
-        rebuilds || shouldSkipInPlaceResync(held)
+        rebuilds || (delivered && shouldSkipInPlaceResync(held))
           ? await heldCountsAfter(tx, i.order.id, held, {
               asked: billedLines ?? (await asIfBilled(tx, i.order.id, held)),
               recreated: list,

@@ -1394,13 +1394,13 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
 
       it.each<[Who, object, string]>([
         ["office", OFF, "11.69 (15.20)"],
-        ["office", ONE, "17.10 (15.20)"],
+        ["office", ONE, "17.10 (10.20)"],
         ["office list", OFF, "11.69 (15.20)"],
-        ["office list", ONE, "17.10 (15.20)"],
+        ["office list", ONE, "17.10 (10.20)"],
         ["driver", OFF, "11.69 (15.20)"],
-        ["driver", ONE, "17.10 (15.20)"],
+        ["driver", ONE, "17.10 (10.20)"],
         ["customer", OFF, "11.69 (15.20)"],
-        ["customer", ONE, "17.10 (15.20)"],
+        ["customer", ONE, "17.10 (10.20)"],
         ["request", {}, "11.69 (15.20)"],
         ["request", ONE, "17.10 (10.20)"],
       ])(
@@ -1507,10 +1507,10 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       expect(await s.revised(0)).toEqual([expect.any(Date), expect.any(Date), expect.any(Number)]);
     }, 60_000);
 
-    // A is worth 5.00 now, so 5.00 of its 10.00 is free. With the switch on the draft bills A too.
+    // A is worth 5.00 now, so 5.00 of its 10.00 is free. A was never billed, so no draft takes it (W-2846).
     it.each([
       [false, "17.10 (10.20)"],
-      [true, "17.10 (15.20)"],
+      [true, "17.10 (10.20)"],
     ])(
       "A's price cut to 0.50 on a delivered order (switch on: %s)",
       async (led, bill) => {
@@ -1619,8 +1619,8 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     );
 
     it.each([
-      [true, { qty: 9 }, 56.96, 60.4],
-      [true, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 60.4],
+      [true, { qty: 9 }, 56.96, null], // W-2846: a line the person kept short stays short, so nothing moves
+      [true, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 62.11],
       [false, { id: 1, qty: 5, unitPrice: 3 }, 62.1, 57.77], // the price follows, not the pieces
     ])(
       "switch on %s, %j kept: the save that moves the draft says so, the edit of a draft in step does not",
@@ -1638,16 +1638,11 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         await s.withInvoice(0, { ...item, id: s.ids[item.id ?? 0] }, "KEEP_INVOICE");
         const said: any = await s.edit({ ...plain, notes: "n" });
         const { id: invoiceId, invoiceNumber } = await s.at(0);
-        expect(said.invoicesRestated).toEqual([
-          {
-            invoiceId,
-            invoiceNumber,
-            fromStatus: "DRAFT",
-            toStatus: "DRAFT",
-            totalBefore,
-            totalAfter,
-          },
-        ]);
+        const row = { invoiceId, invoiceNumber, fromStatus: "DRAFT", toStatus: "DRAFT" };
+        expect(said.invoicesRestated).toEqual(
+          totalAfter == null ? undefined : [{ ...row, totalBefore, totalAfter }],
+        );
+        expect(Number((await s.at(0)).total)).toBe(totalAfter ?? totalBefore);
         const again: any = await s.edit({ ...plain, notes: "m" });
         expect(again.invoicesRestated).toBeUndefined();
       },
@@ -1740,6 +1735,8 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     };
     const short: Step = async (s) =>
       s.deliver(...((await s.live()).length > 1 ? [1, 2, 5] : [1, 2]));
+    const rest: Step = async (s) =>
+      s.deliver(...((await s.live()).length > 1 ? [10, 2, 5] : [10, 2]));
     /** The whole order as a list, which makes its lines anew. */
     const list =
       (qty: number): Step =>
@@ -1783,7 +1780,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       ["A off and on again", [open, (s) => s.off(0)], again],
       ["a driver's count", [open, (s) => s.by("driver", { qty: 1 })], back],
       ["a full list", [open, list(1)], list(10), "off"],
-      ["a short delivery", [open, short], (s) => s.correct(0, 10), "on"],
+      ["a short delivery, then the rest", [open, short], rest, "on"],
       ["price on its own page", [own({ unitPrice: 1.1 })], own({ unitPrice: 11 }), "two"],
       ["cut on the order, back on its page", [price(1.1)], own({ unitPrice: 11 })],
       [
@@ -1849,9 +1846,9 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       expect(await s.bills()).toEqual(bills);
     }, 60_000);
 
-    it("the order's own 40.00, a short delivery corrected with the switch on: 40.00, not 59.00", async () => {
+    it("the order's own 40.00, a short delivery and then the rest, the switch on: 40.00, not 59.00", async () => {
       const s = await start(false, 40, { led: true, disc: 40 });
-      await each(s, [open, short, (w) => w.correct(0, 10)]);
+      await each(s, [open, short, rest]);
       expect(await s.bills()).toEqual(["80.00 (40.00)"]);
     }, 60_000);
 

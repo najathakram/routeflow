@@ -430,7 +430,7 @@ const isMoneyRefusal = (e: unknown): boolean => {
 };
 
 /**
- * W-2938: an order split after an edit takes its saves. Where the invoice rule would turn one away, the order is saved,
+ * W-2938: with the switch on, an order split after an edit takes its saves. Where the invoice rule would turn one away, the order is saved,
  * the invoices stay as they are and the save says so. A save of the invoice itself can't leave it.
  */
 async function judgeOrLeaveSplit(
@@ -441,7 +441,7 @@ async function judgeOrLeaveSplit(
 ): Promise<boolean> {
   return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
     const { keepInvoices } = edit;
-    if (!keepInvoices || edit.sale || !isOutOfStepRefusal(e)) throw e;
+    if (!keepInvoices || !edit.invoiceLed || edit.sale || !isOutOfStepRefusal(e)) throw e;
     const second = await splitAfterEdit(tx, orderId);
     if (!second) throw e;
     edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
@@ -507,7 +507,7 @@ async function judgeTail(
   const { heldItems, role } = edit;
   const at =
     edit.postDeliveryEdit &&
-    !(await handSplitDrafts(tx, orderId)) &&
+    !(edit.invoiceLed && (await handSplitDrafts(tx, orderId))) && // switch off: refused as before W-2667
     (await assertEditReachesInvoices(tx, deps.tenantId, orderId, heldItems, role, led).catch(
       async (e) => {
         throw await refusalWithPlan(e, tx, edit);
