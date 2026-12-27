@@ -2,6 +2,7 @@ import * as React from "react";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import { OP_KEYS } from "@/lib/auth-keys";
 import VendorBillsPage from "./page";
+import { BILL_DRAFT } from "./_components/kept-bill";
 
 /** W-2995 review cases (R-4813): what was on screen comes back, at once and as it was. */
 
@@ -606,6 +607,19 @@ describe("round 4", () => {
     await close(d);
     d = await open();
     expect(numberBox(d)).toHaveValue("B");
+  });
+
+  it("a count the scan box held during a lookup is not kept with the line", () => {
+    const line = { productId: "p1", description: "Acme Bag", unit: "piece", unitCost: "2.5" };
+    BILL_DRAFT.write(KEY, {
+      supplierId: "s2",
+      standardSupplierId: "",
+      invoiceNumber: "",
+      notes: "",
+      submitKey: "k1",
+      lines: [{ ...line, qty: "3", scanning: 1, boxed: 2 }],
+    });
+    expect(BILL_DRAFT.read(KEY)!.snapshot.lines).toEqual([{ ...line, qty: "3" }]);
   });
 
   it("an older tab does not write over newer typing", async () => {

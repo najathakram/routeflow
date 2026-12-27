@@ -6,6 +6,7 @@ export interface LineItemRow extends CaseRow {
   touched?: boolean; // typed the cost or Pcs/case: a re-pick keeps both
   key?: string; // screen-only
   scanning?: number; // screen-only: codes its own field is looking up
+  boxed?: number; // screen-only: what the scan box counted on it meanwhile
   description: string;
   unit: string;
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
@@ -24,6 +25,8 @@ export function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): Line
     ...updates,
   };
 }
+
+export const withQty = (row: LineItemRow, qty: string) => ({ ...row, qty });
 
 export const emptyLineItem = (): LineItemRow => ({
   key: nextLineKey(),

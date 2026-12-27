@@ -626,7 +626,32 @@ describe("a code in a line's own field", () => {
       await wait(600);
       cost(1, "9");
     };
+    const count = (line: number, value: string) =>
+      fireEvent.change(within(field(line)).getAllByRole("spinbutton")[0], { target: { value } });
+    /** Saved 2 of A, an unknown code slow in its field, A in the box. */
+    const counted = (steps: () => unknown) => async () => {
+      await slow(0, MISS);
+      await boxScan(A);
+      await steps();
+    };
     it.each<[string, () => Promise<void>, string]>([
+      ["counted up, then 5 typed", counted(() => count(0, "5")), "A5 = 200"],
+      [
+        "counted up, 5 typed after the unknown code's answer",
+        counted(async () => (await wait(600), count(0, "5"))),
+        "A5 = 200",
+      ],
+      [
+        "counted up, the 1 of 12 typed at the unknown code's answer",
+        counted(async () => (count(0, "1"), await wait(600), count(0, "12"))),
+        "A12 = 480",
+      ],
+      ["counted up, then 7 as its cost", counted(() => cost(0, "7")), "A3 = 21"],
+      [
+        "its cost cleared, counted up, then 7 typed",
+        async () => (cost(0, ""), await counted(() => cost(0, "7"))()),
+        "A3 = 21",
+      ],
       ["filled with it", () => boxScan(A), "A3 = 120"],
       ["filled with another", () => boxScan(D), "A2 D1 = 92"],
       ["its cost typed", async () => (cost(0, "7"), boxScan(A)), "A3 = 21"],
@@ -699,7 +724,7 @@ describe("a code in a line's own field", () => {
       [
         "two of A at 40 and 9, the first looks up",
         async () => (await secondA(), await slow(0, MISS), boxScan(A, A)),
-        "A2 A1 A2 = 169",
+        "A4 A1 = 169",
       ],
       [
         "two of A at 40 and 9, the second looks up",
@@ -715,6 +740,20 @@ describe("a code in a line's own field", () => {
       const total = items.reduce((sum, i) => sum + i.qty * i.unitCost, 0);
       expect(`${lines} = ${total}`).toBe(expected);
     });
+  });
+
+  it("B takes the saved line, A's own line then gets another cost: it is saved at that one", async () => {
+    await editingA();
+    delay = 400;
+    inA("012345678905");
+    await inBox("100");
+    await wait(600);
+    fireEvent.change(screen.getAllByRole("spinbutton")[5], { target: { value: "7" } });
+    const [b, a] = await save();
+    expect(b).toMatchObject({ id: "i1", productId: "p-scan", qty: 2, lineTotal: 80 });
+    expect(a).toMatchObject({ productId: "p-tape", qty: 1, unitCost: 7 });
+    expect(a).not.toHaveProperty("id");
+    expect(a).not.toHaveProperty("lineTotal");
   });
 
   it.each([
@@ -777,7 +816,6 @@ describe("a code in a line's own field", () => {
   );
 
   const A2 = { id: "i1", productId: "p-tape", qty: 2, lineTotal: 80 };
-  const A1 = { productId: "p-tape", qty: 1 };
   const B1 = { productId: "p-scan", qty: 1 };
   const LIME1 = { productId: "p-lime", qty: 1 };
   it.each([
@@ -787,7 +825,7 @@ describe("a code in a line's own field", () => {
         await userEvent.click(box());
         enter(box() as HTMLInputElement, "100");
       },
-      [A2, A1, B1],
+      [{ ...A2, qty: 3, lineTotal: 120 }, B1],
     ],
     ["a click in the box", () => userEvent.click(box()), [A2, B1]],
     [

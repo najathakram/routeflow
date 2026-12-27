@@ -59,7 +59,13 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { nextLineKey, placeScan, useSaveAfterScans, whileScanning } from "./_components/bill-scan";
+import {
+  editLine,
+  nextLineKey,
+  placeScan,
+  useSaveAfterScans,
+  whileScanning,
+} from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
@@ -81,6 +87,7 @@ import {
   emptyLineItem,
   getDaysForBillTerms,
   patchLine,
+  withQty,
   type LineItemRow,
 } from "./_components/bill-line";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -240,8 +247,7 @@ function CreateBillModal({
         description: displayProductName(product),
         ...fresh,
       };
-      const countUp = (row: LineItemRow, qty: string) => ({ ...row, qty });
-      const placed = placeScan<LineItemRow>(prev, existing, line, countUp, true);
+      const placed = placeScan<LineItemRow>(prev, existing, line, withQty, true);
       scannedAt.current = placed.at;
       return placed.rows;
     });
@@ -385,7 +391,7 @@ function CreateBillModal({
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
     // By key: a lookup can answer after a line above was removed.
     const key = lineItems[i]?.key;
-    setLineItems((prev) => prev.map((row) => (row.key === key ? patchLine(row, updates) : row)));
+    setLineItems((prev) => editLine(prev, key, (row) => patchLine(row, updates), withQty));
   }
   function addLineItem() {
     setLineItems((prev) => [...prev, emptyLineItem()]);

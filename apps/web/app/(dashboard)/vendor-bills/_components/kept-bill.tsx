@@ -31,7 +31,7 @@ export interface KeptBill {
   termsPicked: boolean;
   invoiceNumber: string;
   notes: string;
-  lines: Omit<LineItemRow, "key" | "scanning">[];
+  lines: Omit<LineItemRow, "key" | "scanning" | "boxed">[];
   submitKey?: string;
   /** "Create anyway" is a second bill, under a key of its own. */
   anywayKey?: string;
@@ -132,7 +132,7 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
       // Another tab's "Create anyway" key stays until it is spent ("").
       anywayKey:
         rest.anywayKey ?? (old?.submitKey === submitKey ? old?.data?.anywayKey : undefined),
-      lines: lines.map(({ key: _key, scanning: _scanning, ...line }) => line),
+      lines: lines.map(({ key: _key, scanning: _scanning, boxed: _boxed, ...line }) => line),
     };
     const now = JSON.stringify([data, sentAt]);
     if (old && !old.saved && now === mine) return;
