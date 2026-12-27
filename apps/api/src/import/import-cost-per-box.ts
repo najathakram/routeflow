@@ -13,7 +13,9 @@ import {
   pieceCostNotUsedNote,
   pieceCostTooHighNote,
 } from "./import-notes";
+import { costAbovePiecePrice } from "../products/pack-intro-cost-check";
 import {
+  UNIT_ASK_TOLERANCE,
   costPerSellingUnit,
   costUnitAsk,
   pieceCostFromSellingUnit,
@@ -80,6 +82,8 @@ export function parseCostRows(raw: string | undefined): ImportCostRowAnswers | u
 type SeenCost = ImportCostQuestion["example"] & {
   row: number;
   per: "box" | "piece";
+  /** How the answer for the file reads it, before the row's own choice. */
+  file: "box" | "piece";
   doubtful: boolean;
 };
 
@@ -116,9 +120,9 @@ export class CostQuestion {
           })
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
-    const box = all === "box" || (all === "box-doubtful" && doubtful);
-    const per = costRows?.[row] ?? (box ? "box" : "piece");
-    this.seen.push({ row, cost, pack, price, per, doubtful });
+    const file = all === "box" || (all === "box-doubtful" && doubtful) ? "box" : "piece";
+    const per = costRows?.[row] ?? file;
+    this.seen.push({ row, cost, pack, price, per, file, doubtful });
     return { box: per === "box", asked: doubtful && !!(dryRun || all || costRows?.[row]) };
   }
 
@@ -138,15 +142,20 @@ export class CostQuestion {
         doubtful: doubtful.length,
         boxed: boxed.length,
         example: { cost: first.cost, pack: first.pack, price: first.price },
-        rows: [...doubtful, ...boxed.filter((r) => !r.doubtful)].map((r) => ({
-          row: r.row,
-          name: names.get(r.row)!,
-          per: r.per,
-          piece: r.per === "box" ? boxToPiece(String(r.cost), r.pack) : roundUnitCost(r.cost),
-          box: r.per === "box" ? r.cost : roundMoney(costPerSellingUnit(r.cost, r.pack)),
-          doubtful: r.doubtful,
-          ...(costRows?.[r.row] ? { chosen: true } : {}),
-        })),
+        // judged on the answer for the file, so choosing one product moves no row
+        rows: boxed
+          .map((r) => ({ r, ...judge(r) }))
+          .sort((a, b) => Number(b.check) - Number(a.check) || b.off - a.off || a.r.row - b.r.row)
+          .map(({ r, check }) => ({
+            row: r.row,
+            name: names.get(r.row)!,
+            per: r.per,
+            piece: savedPiece(r),
+            box: r.per === "box" ? r.cost : roundMoney(costPerSellingUnit(r.cost, r.pack)),
+            doubtful: r.doubtful,
+            different: !!answer && !costRows?.[r.row] && check,
+            ...(costRows?.[r.row] ? { chosen: true } : {}),
+          })),
       },
     };
   }
@@ -155,6 +164,21 @@ export class CostQuestion {
 /** The one division: the figure a box cost is saved as. */
 const boxToPiece = (cell: string, pack: number) =>
   roundUnitCost(pieceCostFromSellingUnit(cell, pack));
+const savedPiece = (r: SeenCost, per = r.per) =>
+  per === "box" ? boxToPiece(String(r.cost), r.pack) : roundUnitCost(r.cost);
+
+/**
+ * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: too high is
+ * the import's own warning, too low is a box reading of a figure that also fits one piece.
+ */
+function judge(r: SeenCost): { off: number; check: boolean } {
+  const price = r.price / r.pack;
+  if (!(price > 0)) return { off: 0, check: false };
+  const cost = savedPiece(r, r.file);
+  const high = costAbovePiecePrice({ pricePerUnit: r.price, averageCost: cost }, r.pack);
+  const other = r.file === "box" ? r.cost <= price * (1 + UNIT_ASK_TOLERANCE) : r.doubtful;
+  return { off: Math.max(cost / price, price / cost), check: high || other };
+}
 
 /**
  * Turns the row's `costPerBox` cell, or a Cost the person said is per box, into `standardCost` (per piece), in
