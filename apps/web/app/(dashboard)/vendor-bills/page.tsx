@@ -254,6 +254,11 @@ function CreateBillModal({
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
   // One read for every line: the case hint needs each product's pieces per box.
   const { data: lineProducts } = useLineProducts(lineItems.map((r) => r.productId));
+  const qtyWord = (r: LineItemRow) =>
+    qtyUnitWord(
+      r,
+      lineProducts.some((p) => p.id === r.productId && p.unitsPerBox > 1),
+    );
   const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.
@@ -809,7 +814,7 @@ function CreateBillModal({
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
                       <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
-                        Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
+                        Qty {qtyWord(row) ? `(${qtyWord(row)})` : ""}
                       </label>
                       <input
                         id={`vb-qty-${i}`}
