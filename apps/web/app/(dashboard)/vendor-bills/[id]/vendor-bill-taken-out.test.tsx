@@ -63,6 +63,9 @@ describe("W-3320", () => {
     const user = userEvent.setup();
     renderWithProviders(<VendorBillDetailPage />);
     await user.click(await screen.findByRole("button", { name: "Revert to draft" }));
+    expect(
+      screen.getByText(/Only the stock that receiving this bill added is taken back out\./),
+    ).toBeInTheDocument();
     const confirm = screen.getAllByRole("button", { name: "Revert to draft" });
     await user.click(confirm[confirm.length - 1]);
     expect(await screen.findByText(said)).toBeInTheDocument();
