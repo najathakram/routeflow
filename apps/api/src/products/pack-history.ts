@@ -154,6 +154,7 @@ export function ownPackAt(
 }
 
 export type DatedLine = StockLineUnits & {
+  id?: string | null;
   productId?: string | null;
   createdAt?: Date | string | null;
 };
@@ -164,6 +165,23 @@ export async function historyOfPlain<L extends DatedLine>(
   lines: readonly L[],
   counts = isPlainLine,
 ): Promise<Array<[L, PackChange[]]>> {
+  const found = await changedPacks(db, lines, counts);
+  const merged = await mergedRows(db, found);
+  return found.filter(([li]) => !merged.has(li.id));
+}
+
+/** W-3157: the products of `lines` with a row that holds two sizes (`mergedRows`). */
+export async function mergedProducts(db: any, lines: readonly DatedLine[]): Promise<Set<unknown>> {
+  const found = await changedPacks(db, lines);
+  const merged = await mergedRows(db, found);
+  return new Set(found.filter(([li]) => merged.has(li.id)).map(([li]) => li.productId));
+}
+
+async function changedPacks<L extends DatedLine>(
+  db: any,
+  lines: readonly L[],
+  counts = isPlainLine,
+) {
   const dated = lines.filter((li) => li.productId && li.createdAt && counts(li));
   const history = await packHistoryOf(
     db,
@@ -173,6 +191,37 @@ export async function historyOfPlain<L extends DatedLine>(
     const changes = history.get(li.productId as string);
     return changes ? [[li, changes]] : [];
   });
+}
+
+/**
+ * W-3157: before W-3008, packs sold after a product became a pack joined the older line of singles: one row of 6 for 4 singles
+ * and 2 packs of 24. No one size reads it, so it keeps the reading it always had. The order's stock rows (4, then 48) tell it.
+ */
+async function mergedRows(db: any, found: readonly [DatedLine, PackChange[]][]) {
+  const merged = new Set<unknown>();
+  const firsts = found.map(([li, h]) => [li.id, h[firstChangeAfter(h, li.createdAt!)]] as const);
+  const first = new Map(firsts.filter(([id, c]) => id && c?.from === 1 && c.to > 1));
+  if (first.size === 0) return merged;
+  const rows: any[] = await db.orderItem.findMany({
+    where: { id: { in: [...first.keys()] } },
+    select: { id: true, orderId: true, productId: true, qty: true },
+  });
+  const sales: any[] = await db.stockMovement.findMany({
+    where: { type: "SALE", reference: { in: rows.map((r) => `ORDER:${r.orderId}`) } },
+    select: { reference: true, productId: true, quantity: true, createdAt: true },
+  });
+  for (const r of rows) {
+    const { at, to } = first.get(r.id)!;
+    const qty = Number(r.qty);
+    const mine = sales.filter(
+      (m) => m.reference === `ORDER:${r.orderId}` && m.productId === r.productId,
+    );
+    const out = (of: any[]) => of.reduce((n, m) => n - Number(m.quantity), 0);
+    const packs = (out(mine) - qty) / (to - 1);
+    const singly = out(mine.filter((m) => m.createdAt < at));
+    if (packs > 0 && packs <= qty && Number.isInteger(packs) && singly < qty) merged.add(r.id);
+  }
+  return merged;
 }
 
 /**

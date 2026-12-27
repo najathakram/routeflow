@@ -15,7 +15,7 @@
  */
 import { ReturnStatus } from "@prisma/client";
 import { billedAtSoldSize } from "../products/billed-at-sold-size";
-import { packHistoryOf } from "../products/pack-history";
+import { mergedProducts, packHistoryOf } from "../products/pack-history";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { CREDIT_SOURCE_EXCLUDED } from "../invoices/invoice-status-sets";
 import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
@@ -343,6 +343,9 @@ export async function readNeverBilledGap(
       (gap.lent.get(o.productId) ?? 0) + frozenPiecesOf(o, gapFactorOf(gap, o.productId) ?? 1);
     if (once > 0) gap.lent.set(o.productId, Math.min(once, n));
   }
+  // a row of two sizes bills its packs too: what its count doesn't say is no unbilled piece to take first
+  for (const id of await mergedProducts(tx, lines as any[]))
+    gap.twice.set(id as string, gap.offLine.get(id as string) ?? 0);
   for (const o of gap.earlier) {
     if (!o.sourceOrderItemId) continue;
     const f = o.return?.kind === "INLINE" ? 1 : (gapFactorOf(gap, o.productId) ?? 1);
