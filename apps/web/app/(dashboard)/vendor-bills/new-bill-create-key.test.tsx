@@ -115,21 +115,19 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     renderWithProviders(<VendorBillsPage />);
     let dialog = await fill();
     await press(dialog, 1);
-    await press(dialog, 2);
-    await press(dialog, 3);
+    await press(dialog, 3); // the 410 is sent once more by itself
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     dialog = await fill();
     await press(dialog, 4);
     expect(new Set(keys()).size).toBe(4);
   });
 
-  it("after 'deleted since', one press sends the same values under a new key", async () => {
+  it("deleted since: one press saves it", async () => {
     answer(() => fail(410, { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" }));
     renderWithProviders(<VendorBillsPage />);
     const dialog = await fill();
-    await press(dialog, 1);
-    expect(await within(dialog).findByText(/Save again/)).toBeInTheDocument();
     await press(dialog, 2);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(keys()[1]).not.toBe(keys()[0]);
     expect(saves()[1][1]).toEqual(saves()[0][1]);
   });
@@ -223,7 +221,6 @@ describe("New supplier bill: Create anyway after a lost answer (W-3004)", () => 
     const dialog = await fill();
     await press(dialog, 1);
     await press(dialog, 2);
-    await press(dialog, 3);
     await press(dialog, 4);
     expect(keys()[3]).not.toBe(keys()[2]);
     await waitFor(() => expect(dialog).not.toBeInTheDocument());

@@ -169,7 +169,7 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     });
   });
 
-  it("lost answer then a changed amount: same key; the 409 says the first was saved, re-reads and closes", async () => {
+  it("lost, then a changed amount: same key; the 409 says already saved, re-reads and closes", async () => {
     mockPost
       .mockImplementationOnce(lost)
       .mockImplementationOnce(refused(409, "SUPPLIER_PAYMENT_KEY_CONFLICT"));
@@ -183,9 +183,9 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     await f.sent(2);
     expect(keys()[1]).toBe(keys()[0]);
     expect(mockToast).toHaveBeenLastCalledWith({
-      title: "Failed to record payment on BILL-000001",
-      description: expect.stringContaining("Your first try was saved as a supplier payment"),
-      variant: "error",
+      title: "Payment already saved on BILL-000001",
+      description: expect.stringContaining("Your first try was saved, so nothing was recorded"),
+      variant: "warning",
     });
     await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(screen.queryByPlaceholderText("0.00")).not.toBeInTheDocument());
@@ -197,7 +197,7 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     expect(keys()[2]).not.toBe(keys()[0]);
   });
 
-  it("410 removed payment: the next press gets a new key", async () => {
+  it("a payment since moved to credit is never sent again by itself", async () => {
     mockPost
       .mockImplementationOnce(lost)
       .mockImplementationOnce(refused(410, "SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED"));
@@ -206,6 +206,13 @@ describe("VendorBillDetailPage: a payment sent again is recorded once (W-3005)",
     await f.sent(1);
     await f.press();
     await f.sent(2);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(payments()).toHaveLength(2); // the money guard: it is still supplier credit
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Payment already saved on BILL-000001",
+      description: expect.stringContaining("moved to supplier credit"),
+      variant: "warning",
+    });
     await f.open();
     await f.press();
     await f.sent(3);
