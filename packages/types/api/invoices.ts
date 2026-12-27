@@ -149,8 +149,27 @@ export interface InvoiceEditFields {
   deliverLater?: boolean;
   /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
   voidCancelsSale?: boolean;
+  /** W-3319: on a void invoice, the delivered goods of its sale that are still out of stock (staff only); null = none. */
+  goodsStillOut?: GoodsStillOut | null;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
   orderRevisionNumber?: number;
+}
+
+/** W-3319: what Void sale would put back. Every shipped line is listed, because the route wants an answer for each. */
+export interface GoodsStillOut {
+  orderId: string;
+  orderNumber: string | null;
+  /** A driver recorded the delivery, so the goods can't be put back from the invoice. */
+  driver: boolean;
+  /** `qty` 0: nothing of the line goes back. `boxes` and `pieces` split it on a boxed line, else null. */
+  lines: Array<{
+    orderItemId: string;
+    name: string;
+    qty: number;
+    unitLabel: string | null;
+    boxes: number | null;
+    pieces: number | null;
+  }>;
 }
 
 /** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */

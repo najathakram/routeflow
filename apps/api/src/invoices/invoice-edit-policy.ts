@@ -762,6 +762,7 @@ export async function invoiceStaffDetailFields(
     deliverLater,
     voidCancelsSale:
       deliverLater && (await voids.voidCancelsSale({ prisma, featureConfig } as any, inv)),
+    goodsStillOut: tenantId ? await voids.goodsStillOut(prisma.forTenant(), inv) : null,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

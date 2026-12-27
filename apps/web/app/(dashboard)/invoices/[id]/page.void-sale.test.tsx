@@ -15,6 +15,7 @@ let mockInvoiceFirst = false;
 let mockOrderStatus = "CONFIRMED";
 let mockPaid = "0.00";
 let mockCounterSale = false;
+let mockGoods: unknown = null;
 const mockVoid = jest.fn();
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceFirstBusiness: () => mockInvoiceFirst,
@@ -77,6 +78,7 @@ jest.mock("@/lib/api/invoices", () => {
         orderId: "o1",
         order: { status: mockOrderStatus, counterSale: mockCounterSale },
         voidSaleOffered: mockOffered,
+        goodsStillOut: mockGoods,
       },
       isLoading: false,
       isError: false,
@@ -114,6 +116,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockOrderStatus = "CONFIRMED";
     mockPaid = "0.00";
     mockCounterSale = false;
+    mockGoods = null;
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -241,6 +244,29 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     expect((await screen.findByText("Void sale")).closest("[role=menuitem]")).toHaveAttribute(
       "aria-disabled",
       "true",
+    );
+  });
+
+  it.each([
+    ["with the finance right", [], 1],
+    ["without it", ["FINANCE"], 0],
+  ])("W-3319 a void invoice's sign for goods still out, %s", (_name, denied, buttons) => {
+    mockStatus = "VOID";
+    mockOffered = false;
+    mockOrderStatus = "DELIVERED";
+    mockDenied = denied;
+    mockGoods = {
+      orderId: "o1",
+      orderNumber: "ORD-00001",
+      driver: false,
+      lines: [{ orderItemId: "oi-1", name: "Acme Widget", qty: 10, unitLabel: null }],
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(
+      screen.getByText("These goods are still out of stock: 10 Acme Widget."),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Put goods back in stock" })).toHaveLength(
+      buttons,
     );
   });
 });

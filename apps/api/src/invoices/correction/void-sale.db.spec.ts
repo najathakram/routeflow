@@ -1931,4 +1931,314 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect((await rows(c))[0].meta).toEqual({ fromStatus: "CONFIRMED" });
     });
   });
+
+  describe("W-3319 the goods a voided delivered sale leaves out of stock", () => {
+    const as = <T>(s: Seeded, fn: () => Promise<T>): Promise<T> => h.tenantCtx.run(s.tenantId, fn);
+    const plainVoid = (s: Seeded, id = s.invoice.id) =>
+      as(s, () => h.invoicesService.voidInvoice(id, s.principal as any, { reason: "typed wrong" }));
+    /** What the invoice page reads. */
+    const field = async (s: Seeded, id = s.invoice.id) =>
+      ((await as(s, () => h.invoicesService.findOne(id, s.principal))) as any).goodsStillOut ??
+      null;
+    const back = (...lines: Array<{ id: string }>) => ({
+      reason: "Goods put back in stock after the invoice was voided",
+      shippedLines: lines.map((l) => ({ orderItemId: l.id, answer: "CAME_BACK" })),
+    });
+    const putBack = (s: Seeded, key = randomUUID()) => run(s, back(s.lineA), key);
+    const NOT_A_SALE = { status: 409, code: "INVOICE_VOID_SALE_NOT_A_SALE" };
+    /** No sign, the route refuses, and the shelf stays where it was. */
+    const nothingOffered = async (s: Seeded, shelf: number) => {
+      const offered = await field(s);
+      const refused = await refusal(putBack(s));
+      expect({ offered, refused, shelf: await onHand(s.pA.id) }).toEqual({
+        offered: null,
+        refused: NOT_A_SALE,
+        shelf,
+      });
+    };
+    /** The sale typed again: a new delivered order of `qty` x A, its stock taken. */
+    const typeAgain = (s: Seeded, qty: number) =>
+      as(s, () =>
+        h.orders.createSale(
+          {
+            customerId: s.customerId,
+            items: [{ productId: s.pA.id, qty }],
+            deliveredNow: true,
+          },
+          s.principal,
+        ),
+      );
+    const voided = async (opts: Parameters<typeof seed>[0] = {}) => {
+      const s = await seed({ on: false, ...opts });
+      await plainVoid(s);
+      return s;
+    };
+    const byDriver = async (s: Seeded) => {
+      const driver = await h.prisma.driver.create({
+        data: { tenantId: s.tenantId, userId: s.principal.sub },
+      });
+      await h.prisma.deliveryMutation.updateMany({
+        where: { orderId: s.order.id },
+        data: { driverId: driver.id },
+      });
+    };
+
+    it("G-1 the void moves nothing and the page names 10 of A", async () => {
+      const s = await voided();
+      expect(await onHand(s.pA.id)).toBe(90);
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "DELIVERED" });
+      expect(await field(s)).toMatchObject({
+        orderId: s.order.id,
+        driver: false,
+        lines: [{ orderItemId: s.lineA.id, name: s.pA.name, qty: 10, boxes: null, pieces: null }],
+      });
+    }, 90_000);
+
+    it("G-2 put back: shelf 100, order CANCELLED, one row of +10, no sign left", async () => {
+      const s = await voided();
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(100);
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+      expect(await newRows(s)).toEqual([{ p: s.pA.id, type: "SALE", q: 10 }]);
+      expect(await field(s)).toBeNull();
+      expect(await voidedRows(s)).toHaveLength(1);
+    }, 90_000);
+
+    it("G-3 put back, then the sale typed again as 9: 91", async () => {
+      const s = await voided();
+      const refused = await refusal(putBack(s));
+      await typeAgain(s, 9);
+      expect(await onHand(s.pA.id)).toBe(91); // wrong value on master: 81
+      expect(refused).toBe("NO_REFUSAL");
+    }, 90_000);
+
+    it("G-4 typed again as 9 first (81), then put back: 91", async () => {
+      const s = await voided();
+      await typeAgain(s, 9);
+      expect(await onHand(s.pA.id)).toBe(81);
+      const refused = await refusal(putBack(s));
+      expect(await onHand(s.pA.id)).toBe(91); // wrong value on master: 81
+      expect(refused).toBe("NO_REFUSAL");
+    }, 90_000);
+
+    it("G-5 the old order billed again: no sign, 409, 90; billed after a put back: no new invoice, 100", async () => {
+      const bill = (s: Seeded) =>
+        as(s, () => h.invoicesService.createInvoiceFromOrder(s.order.id)).catch(() => undefined);
+      const live = (s: Seeded) =>
+        h.prisma.invoice.count({ where: { orderId: s.order.id, status: { not: "VOID" } } });
+      const s = await voided();
+      await bill(s);
+      expect(await live(s)).toBe(1);
+      await nothingOffered(s, 90);
+      const t = await voided();
+      await putBack(t);
+      await bill(t);
+      expect([await live(t), await onHand(t.pA.id)]).toEqual([0, 100]);
+    }, 120_000);
+
+    it("G-6 the same key twice, two keys in turn, two at once: one +10 row, 100", async () => {
+      const once = async (s: Seeded) => {
+        expect(await newRows(s)).toEqual([{ p: s.pA.id, type: "SALE", q: 10 }]);
+        expect(await onHand(s.pA.id)).toBe(100);
+      };
+      const same = await voided();
+      const key = randomUUID();
+      await putBack(same, key);
+      await putBack(same, key);
+      await once(same);
+      const turn = await voided();
+      await putBack(turn);
+      expect(await refusal(putBack(turn))).toEqual(NOT_A_SALE);
+      await once(turn);
+      const race = await voided();
+      const settled = await Promise.allSettled([putBack(race), putBack(race)]);
+      expect(settled.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      await once(race);
+    }, 180_000);
+
+    it("G-7 two invoices: the sign comes after the last void, names both goods, and both go back", async () => {
+      const s = await voided({ siblings: true });
+      await nothingOffered(s, 90);
+      const other = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      await plainVoid(s, other.id);
+      const goods = await field(s);
+      expect(goods.lines.map((l: any) => l.qty).sort()).toEqual([10, 5]);
+      expect(await field(s, other.id)).toEqual(goods);
+      await run(s, back(s.lineA, s.lineB), randomUUID());
+      expect([await onHand(s.pA.id), await onHand(s.pB.id)]).toEqual([100, 100]);
+    }, 120_000);
+
+    it("G-8 goods already received on a return: nothing offered, shelf 92", async () => {
+      const s = await seed({ on: false });
+      await realReturn(s, false);
+      await plainVoid(s);
+      await nothingOffered(s, 92);
+    }, 120_000);
+
+    it("G-9 a driver's delivery: the sign says so, put back is LINE_ALREADY_DELIVERED, 90", async () => {
+      const s = await seed({ on: false });
+      await byDriver(s);
+      await plainVoid(s);
+      expect(await field(s)).toMatchObject({ driver: true, lines: [{ qty: 10 }] });
+      expect(await refusal(putBack(s))).toEqual({ status: 409, code: "LINE_ALREADY_DELIVERED" });
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "DELIVERED" });
+      expect(await onHand(s.pA.id)).toBe(90);
+    }, 90_000);
+
+    it("G-10 the count corrected by hand since the void: nothing offered, 100 and never 110", async () => {
+      const s = await voided();
+      await h.prisma.stockMovement.create({
+        data: { tenantId: s.tenantId, productId: s.pA.id, type: "ADJUSTMENT", quantity: 10 } as any,
+      });
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { currentStock: 100 } });
+      await nothingOffered(s, 100);
+    }, 90_000);
+
+    it("G-10b a correction made before the void still leaves the sale's goods out: offered", async () => {
+      const s = await seed({ on: false });
+      await h.prisma.stockMovement.create({
+        data: { tenantId: s.tenantId, productId: s.pA.id, type: "ADJUSTMENT", quantity: 1 } as any,
+      });
+      await plainVoid(s);
+      expect((await field(s)).lines[0].qty).toBe(10);
+    }, 90_000);
+
+    it("G-11 a sale that never took stock: nothing offered", async () => {
+      const s = await voided();
+      await h.prisma.stockMovement.deleteMany({ where: { tenantId: s.tenantId } });
+      await nothingOffered(s, 90);
+    }, 90_000);
+
+    it("G-12 put back, Reopen order: 90 and PENDING; cancelled again: 100", async () => {
+      const s = await voided();
+      await putBack(s);
+      await reopen(s);
+      expect([await onHand(s.pA.id), (await stateOf(s)).order]).toEqual([90, "PENDING"]);
+      expect(await field(s)).toBeNull();
+      expect(await cancelOutcome(s)).toBe("CANCELLED");
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
+
+    it("G-13 voided before the switch was turned on: put back works, 100", async () => {
+      const s = await voided();
+      h.switchOn.add(s.tenantId);
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
+
+    it("G-14 a regulated line: its ledger rows are the same before and after the put back", async () => {
+      const s = await seed({ on: false });
+      const cat = await h.prisma.trackedCategory.create({
+        data: { tenantId: s.tenantId, name: "Acme regulated" } as any,
+      });
+      const item = await h.prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: s.invoice.id },
+      });
+      await h.prisma.regulatedSalesLedger.create({
+        data: {
+          tenantId: s.tenantId,
+          trackedCategoryId: cat.id,
+          entryType: "SALE",
+          qty: 10,
+          netSales: 50,
+          soldAt: new Date(),
+          periodBucket: new Date().toISOString().slice(0, 7),
+          invoiceId: s.invoice.id,
+          invoiceItemId: item.id,
+          orderId: s.order.id,
+          orderItemId: s.lineA.id,
+        } as any,
+      });
+      await plainVoid(s);
+      const ledger = () =>
+        h.prisma.regulatedSalesLedger.findMany({
+          where: { tenantId: s.tenantId },
+          orderBy: { id: "asc" },
+        });
+      const before = await ledger();
+      expect(before.map((r) => Number(r.qty)).sort((a, b) => a - b)).toEqual([-10, 10]);
+      await putBack(s);
+      expect(await ledger()).toEqual(before);
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
+
+    it("G-15 the plain void of a paid or part-paid sale is refused as before, nothing moves", async () => {
+      for (const paid of [50, 20]) {
+        const s = await seed({ on: false, paid });
+        expect(await refusal(plainVoid(s))).toMatchObject({ status: 400 });
+        expect(await stateOf(s)).toEqual({ invoice: "PARTIAL", order: "DELIVERED" });
+        expect(await onHand(s.pA.id)).toBe(90);
+      }
+    }, 90_000);
+
+    it("G-16 no answers for a void invoice: 409 INVOICE_VOID_SALE_ANSWER_MISSING, 90", async () => {
+      const s = await voided();
+      expect(await refusal(run(s, { reason: "again" }, randomUUID()))).toEqual({
+        status: 409,
+        code: "INVOICE_VOID_SALE_ANSWER_MISSING",
+      });
+      expect(await onHand(s.pA.id)).toBe(90);
+    }, 90_000);
+
+    it("G-17 a line cut to 8 after 10 were delivered: the sign says 8, put back gives 98", async () => {
+      const s = await voided({ cutTo: 8 });
+      expect((await field(s)).lines).toMatchObject([{ qty: 8 }]);
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(98);
+    }, 90_000);
+
+    it("G-18 a partly delivered order and a customer's own read: no field", async () => {
+      const s = await voided();
+      const { userId } = await h.prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+      const own: any = await as(s, () =>
+        h.invoicesService.findOne(s.invoice.id, {
+          ...s.principal,
+          sub: userId,
+          role: "CUSTOMER",
+        } as JwtPayload),
+      );
+      expect(own.id).toBe(s.invoice.id);
+      expect(own).not.toHaveProperty("goodsStillOut");
+      await h.prisma.order.update({
+        where: { id: s.order.id },
+        data: { status: "PARTIALLY_DELIVERED" },
+      });
+      expect(await field(s)).toBeNull();
+    }, 90_000);
+
+    it("a boxed line is split in its own unit: 10 pieces are 2 of 5", async () => {
+      const s = await seed({ on: false });
+      await h.prisma.orderItem.update({
+        where: { id: s.lineA.id },
+        data: { unitLabel: "Case", unitsPerBox: 5, boxes: 2, pieces: 0 },
+      });
+      await plainVoid(s);
+      expect((await field(s)).lines).toMatchObject([
+        { qty: 10, unitLabel: "Case", boxes: 2, pieces: 0 },
+      ]);
+      await putBack(s);
+      expect(await onHand(s.pA.id)).toBe(100);
+    }, 90_000);
+
+    it("unvoided by someone else between the read and the lock: refused, the draft is not voided", async () => {
+      const s = await voided();
+      const read: any = await as(s, () => h.invoicesService.findOne(s.invoice.id, s.principal));
+      await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "DRAFT" } });
+      jest.spyOn(h.invoicesService, "findOne").mockResolvedValueOnce(read);
+      const out = await refusal(putBack(s));
+      jest.restoreAllMocks();
+      expect(out).toEqual(NOT_A_SALE);
+      expect(await stateOf(s)).toEqual({ invoice: "DRAFT", order: "DELIVERED" });
+      expect(await onHand(s.pA.id)).toBe(90);
+    }, 90_000);
+
+    it("the take-back is not for a void invoice: 409, nothing written", async () => {
+      const s = await voided();
+      const dto = { ...back(s.lineA), takeBack: true, expectedUpdatedAt: new Date().toISOString() };
+      expect(await refusal(run(s, dto, randomUUID()))).toEqual(NOT_A_SALE);
+      expect(await onHand(s.pA.id)).toBe(90);
+    }, 90_000);
+  });
 });
