@@ -432,6 +432,19 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
     expect(line).toMatchObject({ id: "i1", productId: "p1", qty: 2, unitCost: 40, packSize: 5 });
   });
 
+  it("a quantity and a cost typed in the same render as a plain pick stay", async () => {
+    await edit(CASE);
+    fireEvent.click(screen.getByRole("button", { name: /add item/i }));
+    hold(1);
+    act(() => {
+      fireEvent.change(screen.getAllByRole("spinbutton").at(-3)!, { target: { value: "7" } });
+      fireEvent.change(costBox(), { target: { value: "39" } });
+      mockHeld("p1", BAG);
+    });
+    await settle();
+    expect((await sent())[1]).toMatchObject({ productId: "p1", qty: 7, unitCost: 39 });
+  });
+
   it("a product picked by hand in the same render as the swap stays", async () => {
     await edit(CASE);
     hold(0);

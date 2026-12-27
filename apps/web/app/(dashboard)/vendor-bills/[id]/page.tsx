@@ -832,8 +832,6 @@ function EditLineItems({
                   );
                 }
                 update(i, (r) => ({ ...linePrefillFor(product, r), filled: !r.touched }));
-                if (from) return update(i, swapPrefill(product, from, row));
-                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (
