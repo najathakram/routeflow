@@ -43,6 +43,13 @@
   font-size: 1rem;
   margin: 0 0 24px;
 }
+/* Small print under the form: the rule above is for the line over it. */
+.rf-auth-card > form ~ p {
+  margin-top: 16px;
+}
+.rf-auth-card > p:last-child {
+  margin-bottom: 0;
+}
 .rf-auth form {
   display: grid;
   gap: 20px;
