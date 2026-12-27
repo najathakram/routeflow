@@ -361,6 +361,24 @@ describe("the pieces tap and an exact-code swap", () => {
     expect(await sent()).toEqual({ qty: 5, packSize: 6, unitCost: 15 });
   });
 
+  it.each([
+    ["sold singly at 2.50", { averageCost: "2.5", unitsPerBox: 1 }, 2.5],
+    ["0.50 a piece, cases of 24", { averageCost: "0.5", unitsPerBox: 24 }, 0.5],
+  ])("a tapped case size, then a product %s by hand: its piece cost", async (_n, bag, unitCost) => {
+    const answer = await named();
+    await answer();
+    typeIn(4, "");
+    fireEvent.click(await screen.findByRole("button", { name: /Use cases of 24/ }));
+    expect(boxes()).toEqual(["24", "12.0000"]);
+    listRows = [{ ...OTHER, id: "p-bag", name: "Acme Bag", pricePerUnit: "20", ...bag }];
+    const input = screen.getByDisplayValue("Acme Tape");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "Acme Bag" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Bag/ }, { timeout: 2000 }));
+    const line = (await save())[1];
+    expect([line.productId, line.packSize, line.unitCost]).toEqual(["p-bag", undefined, unitCost]);
+  });
+
   /** W-3053: the bill has no order, so an added line takes what the supplier last charged. */
   const lastBilled = (prices: Record<string, object[]>) => {
     const base = mockGet.getMockImplementation()!;

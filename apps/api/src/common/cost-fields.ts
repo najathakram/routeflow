@@ -141,6 +141,9 @@ export const redactOrderSuggestions = (body: Row): unknown =>
       }
     : body;
 
+/** W-3053: `GET /vendor-bills/last-prices`: every row is a cost, so none is given and the page fills as without one. */
+export const redactLastPrices = (): unknown => [];
+
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
     statusCode: 403,

@@ -428,8 +428,7 @@ function CreateBillModal({
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
         keys: holders[allowDuplicate ? "anyway" : "bill"],
-        // From then on the answers are Create anyway's.
-        whenSameLines: repriced ? () => ((allowDuplicate = true), holders.anyway) : undefined,
+        whenSameLines: repriced ? () => holders.anyway : undefined,
       },
       {
         onSuccess: (bill) => {

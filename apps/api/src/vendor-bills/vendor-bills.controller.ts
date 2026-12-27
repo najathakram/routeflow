@@ -36,6 +36,7 @@ import { VoidVendorBillDto } from "./dto/void-vendor-bill.dto";
 import { assertReasonGiven } from "../audit/audit-event";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
+import { CostRead, redactLastPrices } from "../common/cost-fields";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 // OPERATOR-only end to end. AddonGuard passes handlers without @RequireAddon
@@ -168,7 +169,9 @@ export class VendorBillsController {
   }
 
   // W-3053: what this supplier last charged for each product, per case size. Before :id.
-  @Get("last-prices") lastBilledPrices(
+  @Get("last-prices")
+  @CostRead(redactLastPrices)
+  lastBilledPrices(
     @Query("supplierId") supplierId?: string,
     @Query("productIds") productIds?: string,
   ) {

@@ -15,6 +15,7 @@ export function useFillLastPrices<T extends CaseRow & { id?: string }>(
     rows.filter((r) => !r.id).map((r) => r.productId),
   );
   React.useEffect(() => {
-    setRows((now) => fillLastPrices(now, billedPrices, products));
+    // Rows set since this render (a kept bill put back) wait for their own supplier.
+    setRows((now) => (now === rows ? fillLastPrices(now, billedPrices, products) : now));
   }, [rows, setRows, billedPrices, products]);
 }

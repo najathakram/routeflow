@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
 
@@ -10,6 +10,11 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("tab=inventory"),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+const mockUser = { id: "u1", tenantSlug: "acme" };
+jest.mock("@/lib/auth", () => ({
+  ...jest.requireActual("@/lib/auth"),
+  getStoredUser: () => mockUser,
+}));
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
@@ -92,10 +97,13 @@ const pickSupplier = async (dialog: HTMLElement, id: string) => {
   set(within(dialog).getByLabelText("Supplier"), id);
   await settled();
 };
-async function scanned(supplier = "s1") {
+async function opened() {
   renderWithProviders(<VendorBillsPage />);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
-  const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
+  return screen.findByRole("dialog", { name: /New supplier bill/ });
+}
+async function scanned(supplier = "s1") {
+  const dialog = await opened();
   if (supplier) await pickSupplier(dialog, supplier);
   const [date, due] = Array.from(dialog.querySelectorAll('input[type="date"]')) as HTMLElement[];
   set(date, "2026-12-27");
@@ -162,6 +170,38 @@ describe("the price a scanned line fills in", () => {
     expect(saves()[0][1].items[0]).toMatchObject({ productId: "p1", packSize: 6, unitCost: 15 });
   });
 
+  it.each([
+    ["sold singly at 2.50", { averageCost: "2.5", unitsPerBox: 1 }, 2.5],
+    ["0.50 a piece, cases of 24", { averageCost: "0.5", unitsPerBox: 24 }, 0.5],
+  ])("cases of 12 tapped back, then a product %s: its piece cost", async (_name, bag, unitCost) => {
+    const dialog = await scanned();
+    set(field(dialog, "Pcs/case"), "");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Use cases of 12/ }));
+    expect(field(dialog, "Pcs/case")).toHaveValue(12);
+    product = { id: "p1", name: "Acme Bag", unit: "piece", pricePerUnit: "20", ...bag };
+    set(within(dialog).getByPlaceholderText(/Search product/), "Acme Bag");
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
+    set(within(dialog).getAllByRole("spinbutton")[0], "5");
+    await create(dialog);
+    const line = saves()[0][1].items[0];
+    expect([line.productId, line.qty, line.packSize, line.unitCost]).toEqual([
+      "p1",
+      5,
+      undefined,
+      unitCost,
+    ]);
+  });
+
+  it("no product cost and no last price in the answers: the cost stays blank", async () => {
+    product = { ...COLA, averageCost: null, standardCost: null };
+    prices.s1 = giving();
+    const dialog = await scanned();
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(null);
+    set(field(dialog, "Pcs/case"), "6");
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(null);
+    expect(within(dialog).queryByText(/Last bill|Product cost/)).toBeNull();
+  });
+
   it("supplier changed: the first supplier's price is gone, the second's comes in", async () => {
     const dialog = await scanned("");
     expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
@@ -200,6 +240,29 @@ describe("the price a scanned line fills in", () => {
     expect(within(dialog).queryByText(/Last bill|Product cost/)).toBeNull();
     await create(dialog);
     expect(cost()).toBe(12.5);
+  });
+});
+
+/** W-2995 keeps a closed bill; its price is the one it was closed with. */
+describe("a kept bill opened again", () => {
+  it.each([
+    ["the supplier's last price moved", "12", giving(last(11)), 12],
+    ["Pcs/case was typed", "24", giving(last(10)), 9.9996],
+    ["the read fails", "12", () => Promise.reject(new Error("offline")), 12],
+  ])("%s: still 10.00, until the supplier changes", async (_name, pack, read, other) => {
+    let dialog = await scanned();
+    if (pack !== "12") set(field(dialog, "Pcs/case"), pack);
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await settled();
+    cleanup();
+    prices = { s1: read, s2: giving(last(12)) };
+    dialog = await opened();
+    await settled();
+    expect(within(dialog).getByLabelText("Supplier")).toHaveValue("s1");
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
+    await pickSupplier(dialog, "s2");
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(other);
   });
 });
 
@@ -277,7 +340,7 @@ describe("same lines answer", () => {
     expect(asked(dialog)).toBeInTheDocument();
   });
 
-  it("a lost answer on the second send keeps its key, and its own 409 frees it, as Create anyway", async () => {
+  it("a lost answer on the second send keeps its key, also after its own 409: one bill", async () => {
     const lost = () => Promise.reject(new Error("timeout"));
     const taken = () =>
       Promise.reject(
@@ -293,6 +356,7 @@ describe("same lines answer", () => {
       () => refuse("lines"),
       taken,
       () => refuse("lines"),
+      taken,
     ];
     mockPost.mockImplementation(
       () => answers.shift()?.() ?? Promise.resolve({ data: { id: "b1" } }),
@@ -302,6 +366,7 @@ describe("same lines answer", () => {
     const [first, second, , again, , conflicted, , fresh] = keys();
     expect(second).not.toBe(first);
     expect([again, conflicted]).toEqual([second, second]);
-    expect(fresh).not.toBe(second);
+    expect(fresh).toBe(second);
+    expect(dialog).toBeInTheDocument();
   });
 });

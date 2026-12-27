@@ -33,7 +33,8 @@ const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
  * operator touched (typed a cost or Pcs/case, or loaded from a saved bill) keeps its own cost and pack
  * and changes only the product, so a cost is never re-read in another unit. An untouched row takes the
  * product's fill in full: pack and cost together, a blank pack for a 1-per-box product (W-2135 S3).
- * With only the pack typed the cost is RouteFlow's: it follows another product, for that pack (W-3287).
+ * With only the pack typed the cost is RouteFlow's: it follows another product, for that pack (W-3287);
+ * a tapped pack leaves with its product (`tappedPackLeaves`), so that price is for one piece.
  */
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
@@ -51,7 +52,7 @@ export function linePrefillFor(
     const ours =
       row.costTyped === false && !row.orderCost && !!row.unitCost && row.productId !== p.id;
     return ours && onePiece(p) > 0 && !suspectBlank(p)
-      ? { ...patch, unitCost: costForPack(p, row.packSize) }
+      ? { ...patch, unitCost: costForPack(p, row.packTapped ? undefined : row.packSize) }
       : patch;
   }
   const boxed = caseCostPrefill(p);
@@ -68,6 +69,7 @@ export function linePrefillFor(
 type FilledRow = {
   unitCost?: string;
   packSize?: number | string;
+  packTapped?: boolean;
   costTyped?: boolean;
   orderCost?: boolean;
 };
@@ -84,7 +86,7 @@ const costForPack = (p: Parameters<typeof caseCostPrefill>[0], packSize?: number
 
 /** The "n pieces" tap on a case line (W-3180). A typed cost, an order's or a blank one never changes. */
 export function toPieces(
-  row: FilledRow & { packTapped?: boolean; suspectCost?: boolean } & Pick<CaseRow, "lastCost">,
+  row: FilledRow & { suspectCost?: boolean } & Pick<CaseRow, "lastCost">,
   product: Parameters<typeof caseCostPrefill>[0],
 ) {
   const unitCost = row.lastCost?.was ?? row.unitCost ?? "";
@@ -118,7 +120,6 @@ export function swapPrefill(
     productId?: string;
     unitCost: string;
     packSize: string;
-    packTapped?: boolean;
     casesWas?: { piece?: number };
   } & Pick<CaseRow, "lastCost">,
 ) {
@@ -162,6 +163,8 @@ export function fillLastPrices<T extends CaseRow>(
     // An order was linked or the supplier changed: that price goes at once, whatever else is on the line.
     const gone = row.lastCost && row.lastCost.by !== last.supplierId;
     const line = gone ? { ...row, unitCost: row.lastCost!.was, lastCost: undefined } : row;
+    // Laid once: what was shown, or kept with a closed bill, does not move by itself.
+    if (line.lastCost) return line;
     const prices = last.prices.get(row.productId);
     const product = products.find((p) => p.id === row.productId);
     if (!prices || !product) return line;
@@ -171,12 +174,9 @@ export function fillLastPrices<T extends CaseRow>(
     const price = prices
       .filter((p) => (p.packSize ?? unsaid) === packOf(row.packSize))
       .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
-    const was = line.lastCost?.was ?? line.unitCost;
-    if (!price || isCaseCostSuspect(price.unitCost, Number(product.pricePerUnit ?? 0)))
-      return line.lastCost ? { ...line, unitCost: was, lastCost: undefined } : line;
-    const unitCost = price.unitCost.toFixed(4);
-    if (line.lastCost?.on === price.billedOn && line.unitCost === unitCost) return line;
-    return { ...line, unitCost, lastCost: { was, on: price.billedOn, by: last.supplierId } };
+    if (!price || isCaseCostSuspect(price.unitCost, Number(product.pricePerUnit ?? 0))) return line;
+    const lastCost = { was: line.unitCost, on: price.billedOn, by: last.supplierId };
+    return { ...line, unitCost: price.unitCost.toFixed(4), lastCost };
   });
   return next.some((row, i) => row !== rows[i]) ? next : rows;
 }
