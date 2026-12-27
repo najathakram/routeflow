@@ -692,6 +692,18 @@ describeDb(
         const audit = await h.prisma.auditLog.findFirstOrThrow({ where });
         expect(audit.meta).toMatchObject({ amount: left, notPaid: 6 - left });
       });
+
+      it("65.82 by card in five parts, a memo of 2.00 after the first: the last 5.20 gives the 3.20 left", async () => {
+        const s = await h.seed([fivePaid]);
+        const answers: Array<[number, number, number | undefined]> = [];
+        for (const step of five) {
+          const old = { method: "EXTERNAL_REFUND", tender: "CARD" };
+          const { status, body } = await h.post(s, await h.received(s, step), old);
+          answers.push([status, Number(body.refundAmount), body.notPaid]);
+          if (answers.length === 1) await h.memo(s, 0, 2);
+        }
+        expect(answers).toEqual([...upToLast.map((n) => [201, n, undefined]), [201, 3.2, 2]]);
+      });
     });
 
     describe("a credit memo on the order", () => {
