@@ -63,7 +63,7 @@ function raw(key: string): Stored | null {
 }
 
 /** What is left of a copy that is no longer offered. */
-const marker = (submitKey?: string, done?: string[]): Stored | null =>
+const marker = (submitKey?: string, done?: Stored["done"]): Stored | null =>
   done?.length ? { savedAt: Date.now(), submitKey, saved: true, done } : null;
 
 function put(key: string, value: Stored | null) {
