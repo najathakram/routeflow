@@ -93,7 +93,7 @@ export const tappedPackLeaves = <Blank,>(
  * A last price leaves with any new cost, and with a tapped pack: it was for the other one. A typed pack keeps it.
  * Spread before `tappedPackLeaves`, which prices from the fill.
  */
-export const lastPriceLeaves = (row: Pick<CaseRow, "lastCost" | "casesWas">, patch: object) =>
+export const billedPriceLeaves = (row: Pick<CaseRow, "lastCost" | "casesWas">, patch: object) =>
   row.lastCost &&
   ("unitCost" in patch || ("packSize" in patch && (!("touched" in patch) || !!row.casesWas?.piece)))
     ? { unitCost: row.lastCost.was, lastCost: undefined }

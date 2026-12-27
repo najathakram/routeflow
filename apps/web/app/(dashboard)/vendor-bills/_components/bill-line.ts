@@ -1,4 +1,4 @@
-import { lastPriceLeaves, tappedPackLeaves, type CaseRow } from "./CasePackHint";
+import { billedPriceLeaves, tappedPackLeaves, type CaseRow } from "./CasePackHint";
 
 /** One line of the New supplier bill form. */
 export interface LineItemRow extends CaseRow {
@@ -16,7 +16,7 @@ export function patchLine(row: LineItemRow, updates: Partial<LineItemRow>): Line
   return {
     ...row,
     ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
-    ...lastPriceLeaves(row, updates),
+    ...billedPriceLeaves(row, updates),
     ...tappedPackLeaves(row, updates, undefined),
     ...updates,
   };

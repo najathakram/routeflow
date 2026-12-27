@@ -77,7 +77,7 @@ import {
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
-  lastPriceLeaves,
+  billedPriceLeaves,
   tappedPackLeaves,
   useOrderItems,
   type CaseRow,
@@ -724,7 +724,7 @@ function EditLineItems({
         idx === i
           ? {
               ...row,
-              ...lastPriceLeaves(row, patch),
+              ...billedPriceLeaves(row, patch),
               ...tappedPackLeaves(row, patch, ""),
               ...patch,
             }
@@ -732,13 +732,13 @@ function EditLineItems({
       ),
     );
   };
-  const lastPrices = useLastPrices(
+  const billedPrices = useLastPrices(
     orderId ? "" : supplierId,
     items.filter((r) => !r.id).map((r) => r.productId),
   );
   React.useEffect(() => {
-    onChange((rows) => fillLastPrices(rows, lastPrices, lineProducts));
-  }, [items, onChange, lastPrices, lineProducts]);
+    onChange((rows) => fillLastPrices(rows, billedPrices, lineProducts));
+  }, [items, onChange, billedPrices, lineProducts]);
 
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
   const add = () => onChange([...items, emptyRow()]);

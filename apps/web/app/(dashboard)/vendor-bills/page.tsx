@@ -291,13 +291,13 @@ function CreateBillModal({
   );
 
   // W-3053: the same rows back when nothing changed. A bill with an order asks for no last price.
-  const lastPrices = useLastPrices(
+  const billedPrices = useLastPrices(
     purchaseOrderId ? "" : supplierId,
     lineItems.map((r) => r.productId),
   );
   React.useEffect(() => {
-    setLineItems((rows) => fillLastPrices(rows, lastPrices, lineProducts));
-  }, [lineItems, lastPrices, lineProducts]);
+    setLineItems((rows) => fillLastPrices(rows, billedPrices, lineProducts));
+  }, [lineItems, billedPrices, lineProducts]);
 
   /** A new form: empty, or as it was left (W-2995). */
   function startForm(was: KeptBill | null) {
