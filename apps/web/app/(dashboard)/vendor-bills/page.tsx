@@ -66,6 +66,7 @@ import {
   nextLineKey,
   placeScan,
   scannedUnit,
+  useSaveAfterScans,
 } from "./_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "./_components/BillScanBox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
@@ -520,8 +521,13 @@ function CreateBillModal({
     );
   }
 
+  const saving = useSaveAfterScans(isOpen, (anyway) => (anyway ? createAnyway() : create()));
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    saving.press();
+  }
+
+  function create() {
     const errs = validate();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
@@ -550,7 +556,11 @@ function CreateBillModal({
             <Button variant="secondary" onClick={onClose} disabled={createBill.isPending}>
               Cancel
             </Button>
-            <Button type="button" onClick={handleSubmit} loading={createBill.isPending}>
+            <Button
+              type="button"
+              onClick={handleSubmit}
+              loading={createBill.isPending || saving.waiting}
+            >
               Create bill
             </Button>
           </>
@@ -592,7 +602,7 @@ function CreateBillModal({
             duplicate={duplicate}
             disabled={createBill.isPending}
             invoiceNumber={supplierInvoiceNumber}
-            onCreateAnyway={createAnyway}
+            onCreateAnyway={() => saving.press(true)}
           />
           {poRefusal && (
             <div
@@ -751,7 +761,11 @@ function CreateBillModal({
               </button>
             </div>
             <div className="mb-3">
-              <BillScanBox inputRef={scanInputRef} onProduct={addScanned} />
+              <BillScanBox
+                inputRef={scanInputRef}
+                onProduct={addScanned}
+                onLookup={saving.onLookup}
+              />
             </div>
             {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
             <div className="space-y-3">

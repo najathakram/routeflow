@@ -1,3 +1,4 @@
+import * as React from "react";
 import { round3 } from "@routeflow/pricing";
 import {
   archivedMessage,
@@ -19,7 +20,11 @@ export async function resolveBillScan(
   const miss = `Item not found: ${code.trim()}`;
   try {
     const opts = { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS };
-    const result = await resolveProductByCode<ProductOption>(code, opts);
+    // Its two calls end by themselves; a sign-in renewal between them has no limit, and Save waits for this.
+    const result = await Promise.race([
+      resolveProductByCode<ProductOption>(code, opts),
+      new Promise<never>((_, fail) => setTimeout(fail, 2 * SCAN_LOOKUP_TIMEOUT_MS)),
+    ]);
     if (result.archived) return { miss: archivedMessage(result.product) };
     if (result.notFound) return { matches: [], miss };
     const matches = sellableOnly(result.matches ?? [result.product]);
@@ -75,6 +80,25 @@ export const idleField = (field: HTMLInputElement | null) => ({
 /** A typed quantity or a hand pick is the person's own: what scans counted before it is forgotten. */
 export const countLeaves = (patch: object) =>
   "qty" in patch || "productId" in patch ? { beforeScans: undefined } : {};
+
+/** Save pressed while a scanned code is looked up runs once its answer is on the bill; closing the bill drops it. */
+export function useSaveAfterScans(open: boolean, save: (anyway: boolean) => void) {
+  const [running, setRunning] = React.useState(0);
+  const [held, setHeld] = React.useState<{ anyway: boolean } | null>(null);
+  React.useEffect(() => {
+    if (!held || (open && running)) return;
+    setHeld(null);
+    if (open) save(held.anyway);
+  });
+  return {
+    waiting: !!held,
+    press: (anyway = false) => (running ? setHeld({ anyway }) : save(anyway)),
+    onLookup: (scan: Promise<void>) => {
+      setRunning((n) => n + 1);
+      void scan.finally(() => setRunning((n) => n - 1));
+    },
+  };
+}
 
 let lineKey = 0;
 /** Which row this is, whatever its position: a lookup can answer after rows moved. Screen-only. */

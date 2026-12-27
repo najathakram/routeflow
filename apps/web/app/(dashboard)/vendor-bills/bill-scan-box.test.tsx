@@ -485,4 +485,72 @@ describe("W-3266 New supplier bill: the scan box", () => {
       expect(sent(d)).toMatchObject([{ productId: "p5", qty: 4 }]);
     });
   });
+
+  describe("Create pressed while a scanned code is looked up", () => {
+    const click = (d: HTMLElement, name: string) =>
+      fireEvent.click(within(d).getByRole("button", { name }));
+    /** 1 of A on the bill, a second scan of it still running. */
+    async function scanning() {
+      const d = await openDialog();
+      await scan(d);
+      const lookups = hold();
+      press(d);
+      return { d, lookups };
+    }
+    const bills = () => mockCreateBill.mock.calls.map(([bill]) => bill);
+
+    it("waits, then sends the scan on one bill", async () => {
+      const { d, lookups } = await scanning();
+      click(d, "Create bill");
+      await settle();
+      expect(bills()).toHaveLength(0);
+      await lookups.release();
+      await settle();
+      expect(bills()).toMatchObject([{ items: [{ productId: "p5", qty: 2 }] }]);
+    });
+
+    it("Cancel meanwhile sends nothing later", async () => {
+      const { d, lookups } = await scanning();
+      click(d, "Create bill");
+      click(d, "Cancel");
+      await lookups.release();
+      await settle();
+      expect(bills()).toHaveLength(0);
+    });
+
+    it("Create anyway waits too, and still says so", async () => {
+      const d = await openDialog();
+      await scan(d);
+      click(d, "Create bill");
+      const duplicate = { billId: "b9", billNumber: "BILL-9", totalOwed: 1, resumable: false };
+      const refused = { response: { data: { code: "DUPLICATE_VENDOR_BILL", duplicate } } };
+      act(() => mockCreateBill.mock.calls[0][1].onError(refused));
+      const lookups = hold();
+      press(d);
+      click(d, "Create anyway");
+      await lookups.release();
+      await settle();
+      expect(bills()).toHaveLength(2);
+      expect(bills()[1]).toMatchObject({ allowDuplicate: true, items: [{ qty: 2 }] });
+    });
+
+    it.each([
+      ["fails", () => Promise.reject({ response: { status: 500 } })],
+      ["never answers", () => new Promise(() => {})],
+    ])("a lookup that %s: the bill still saves and the code is named", async (_name, lookup) => {
+      const d = await openDialog();
+      await scan(d);
+      mockGet.mockImplementation(lookup);
+      jest.useFakeTimers();
+      try {
+        press(d, "LOST-9");
+        click(d, "Create bill");
+        await act(() => jest.advanceTimersByTimeAsync(12_000));
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(bills()).toMatchObject([{ items: [{ productId: "p5", qty: 1 }] }]);
+      expect(within(d).getByText("Not added: LOST-9")).toBeInTheDocument();
+    });
+  });
 });

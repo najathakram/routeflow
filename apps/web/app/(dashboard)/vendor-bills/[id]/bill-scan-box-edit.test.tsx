@@ -571,4 +571,56 @@ describe("W-3266 saved draft bill in Edit: the scan box", () => {
       expect(await sent()).toMatchObject([{ id: "i1", productId: "p1", qty: 7 }]);
     });
   });
+
+  describe("Save pressed while a scanned code is looked up", () => {
+    let release: () => void;
+    const click = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+    const answerNow = async () => {
+      await act(async () => release());
+      await settle();
+    };
+    beforeEach(() => {
+      barcode = () => new Promise((r) => (release = () => r(hit())));
+    });
+
+    it("waits, then sends the scan in one save", async () => {
+      await edit(CASE);
+      press();
+      click(/save changes/i);
+      await settle();
+      expect(mockPatch).not.toHaveBeenCalled();
+      await answerNow();
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+      expect(mockPatch.mock.calls[0][1].items).toMatchObject([
+        { id: "i1", qty: 3, lineTotal: 120 },
+      ]);
+    });
+
+    it("Cancel meanwhile sends nothing later", async () => {
+      await edit(CASE);
+      press();
+      click(/save changes/i);
+      click(/^cancel$/i);
+      await answerNow();
+      expect(mockPatch).not.toHaveBeenCalled();
+    });
+
+    it("Save anyway waits too, and still says so", async () => {
+      await edit(CASE);
+      const duplicate = { billId: "b9", billNumber: "BILL-9", totalOwed: 1, resumable: false };
+      mockPatch.mockRejectedValueOnce({
+        response: { status: 409, data: { code: "DUPLICATE_VENDOR_BILL", duplicate } },
+      });
+      click(/save changes/i);
+      await screen.findByRole("button", { name: "Save anyway" });
+      press();
+      click(/save anyway/i);
+      await answerNow();
+      expect(mockPatch).toHaveBeenCalledTimes(2);
+      expect(mockPatch.mock.calls[1][1]).toMatchObject({
+        allowDuplicate: true,
+        items: [{ id: "i1", qty: 3, lineTotal: 120 }],
+      });
+    });
+  });
 });

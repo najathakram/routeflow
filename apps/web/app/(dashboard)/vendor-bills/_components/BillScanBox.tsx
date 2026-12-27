@@ -12,9 +12,12 @@ import type { ProductOption } from "./ProductCombobox";
 export function BillScanBox({
   inputRef: scanInputRef,
   onProduct,
+  onLookup,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   onProduct: (product: ProductOption) => void;
+  /** Each scan, until its answer is on the bill: Save waits for it. */
+  onLookup: (scan: Promise<void>) => void;
 }) {
   const { toast } = useToast();
   const [text, setText] = React.useState("");
@@ -66,7 +69,7 @@ export function BillScanBox({
             if (e.key === "Enter") {
               e.preventDefault();
               e.stopPropagation();
-              scan(text);
+              onLookup(scan(text));
             }
           }}
           className="min-w-0 flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"

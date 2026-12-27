@@ -76,6 +76,7 @@ import {
   placeScan,
   rowsForScan,
   scannedUnit,
+  useSaveAfterScans,
 } from "../_components/bill-scan";
 import { BillScanBox, useScrollToScanned } from "../_components/BillScanBox";
 import type { ProductOption } from "../_components/ProductCombobox";
@@ -715,8 +716,10 @@ function EditLineItems({
   supplierName,
   costRequired,
   orderId,
+  onLookup,
 }: {
   items: EditLineItemRow[];
+  onLookup: React.ComponentProps<typeof BillScanBox>["onLookup"];
   onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
@@ -802,7 +805,7 @@ function EditLineItems({
 
   return (
     <div className="space-y-2">
-      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} />
+      <BillScanBox inputRef={scanInputRef} onProduct={addScanned} onLookup={onLookup} />
       {items.map((row, i) => (
         <div
           key={row.key}
@@ -1038,6 +1041,8 @@ export default function VendorBillDetailPage() {
   // Edit mode state
   const [isEditing, setIsEditing] = React.useState(false);
   const [costRequired, setCostRequired] = React.useState(false);
+  const saveEdit = React.useRef<(anyway: boolean) => void>(() => {});
+  const saving = useSaveAfterScans(isEditing, (anyway) => saveEdit.current(anyway));
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
@@ -1386,6 +1391,8 @@ export default function VendorBillDetailPage() {
     );
   };
 
+  saveEdit.current = handleSaveEdit;
+
   // mutateAsync, not per-call callbacks: those never run once the page is left.
   const handleRecordPayment = async (data: PaymentFormState) => {
     const amount = parseFloat(data.amount);
@@ -1498,8 +1505,8 @@ export default function VendorBillDetailPage() {
               <Button
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
-                onClick={() => handleSaveEdit()}
-                loading={updateBill.isPending}
+                onClick={() => saving.press()}
+                loading={updateBill.isPending || saving.waiting}
               >
                 Save changes
               </Button>
@@ -1593,7 +1600,7 @@ export default function VendorBillDetailPage() {
                   disabled={updateBill.isPending}
                   invoiceNumber={editInvoiceNo}
                   actionLabel="Save anyway"
-                  onCreateAnyway={() => (isEditing ? handleSaveEdit(true) : handleSaveNumber(true))}
+                  onCreateAnyway={() => (isEditing ? saving.press(true) : handleSaveNumber(true))}
                 />
               </div>
             )}
@@ -1798,6 +1805,7 @@ export default function VendorBillDetailPage() {
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
                   costRequired={costRequired}
+                  onLookup={saving.onLookup}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>
