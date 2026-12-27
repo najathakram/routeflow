@@ -245,16 +245,13 @@ describeDb("W-3157: a row that holds singles and packs reads as it always did", 
     };
     const memo = (qty: number) =>
       as(() =>
-        credits.create(
-          {
-            customerId,
-            invoiceId: invoice.id,
-            reason: "x",
-            amount: qty * 5,
-            items: [{ invoiceItemId: invoice.items[0].id, qty, amount: qty * 5 }],
-          } as any,
-          sub,
-        ),
+        credits.create({
+          customerId,
+          invoiceId: invoice.id,
+          reason: "x",
+          amount: qty * 5,
+          items: [{ invoiceItemId: invoice.items[0].id, qty, amount: qty * 5 }],
+        } as any),
       );
     return { record, driver, memo, credited, shelf };
   }
