@@ -479,3 +479,47 @@ describe("qa- New supplier bill: read again after the swap work", () => {
     }
   });
 });
+
+describe("qa- New supplier bill: a line booked in pieces says piece over the Qty", () => {
+  const units = [COLA.unit, BAG.unit];
+  beforeEach(() => void ([COLA.unit, BAG.unit] = ["box", "box"]));
+  afterEach(() => void ([COLA.unit, BAG.unit] = units));
+  const label = (d: HTMLElement) => within(d).getByText(/^Qty/).textContent;
+
+  it("a piece code scanned, 15 typed", async () => {
+    const d = await open();
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === "/products" ? { data: PRODUCTS } : { ...COLA, scanMatch: { levels: ["UNIT"] } },
+      }),
+    );
+    const input = within(d).getByPlaceholderText(/Scan barcode/);
+    fireEvent.change(input, { target: { value: "UNIT" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(row(d)[1]).toBe("1.0000"));
+    qty(d, "15");
+    expect(sent(d)[0]).toMatchObject({ qty: 15, unitCost: 1 });
+    expect(sent(d)[0].packSize).toBeUndefined();
+    await waitFor(() => expect(label(d)).toBe("Qty (piece)"));
+  });
+
+  it.each([
+    ["1 typed in Pcs/case", "1", 1],
+    ["Pcs/case emptied", "", undefined],
+  ])("%s", async (_name, typed, packSize) => {
+    const d = await fifteen();
+    expect(label(d)).toBe("Qty (Box)");
+    pack(d, typed);
+    expect(sent(d)[0]).toMatchObject({ qty: 15, unitCost: 30 });
+    expect(sent(d)[0].packSize).toBe(packSize);
+    await waitFor(() => expect(label(d)).toBe("Qty (piece)"));
+  });
+
+  it("a product with no case size keeps its own unit", async () => {
+    const d = await open();
+    await pick(d, "Acme Bag");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(label(d)).toBe("Qty (box)");
+  });
+});

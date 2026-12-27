@@ -85,16 +85,18 @@ export const tappedPackLeaves = <Blank,>(
   };
 };
 
-/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
-export const qtyUnitWord = (row: {
-  unit: string;
-  unitLabel?: string;
-  packSize?: number;
-  packTapped?: boolean;
-}) => {
-  if (row.packTapped && row.packSize === 1) return "piece"; // the product's own unit may be a box
+/**
+ * The unit over the Qty: what the line counts, not what the product sells by. A case line counts boxes (a bare
+ * "piece" invites 50 cases for 10 boxes); a case-sold product's other lines count pieces.
+ */
+export const qtyUnitWord = (
+  row: { unit: string; unitLabel?: string; packSize?: number },
+  caseSold: boolean,
+) => {
   const u = billLineUnit(row);
-  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
+  if (u.stated) return row.unit;
+  if (u.boxed) return DEFAULT_PACK_LABEL;
+  return caseSold ? "piece" : row.unit;
 };
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
