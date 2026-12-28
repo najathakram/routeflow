@@ -44,7 +44,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
-- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
+- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `useReturnsAllowed()`, `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
@@ -178,10 +178,13 @@
 - `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`, `UngroupedInvoiceNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/DraftPaymentBadge.tsx`: `DraftPaymentBadge()`
 - `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
+- `apps/web/app/(dashboard)/invoices/[id]/FailedReloadNotice.tsx`: `FailedReloadNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/InvoiceMoreMenu.tsx`: `{InvoiceReturns} from ./InvoiceReturns`, `InvoiceMoreMenu({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx`: `useSaleReturns(orderId?)`, `alreadyReturned(returns, fresh)`, `InvoiceReturns({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`
@@ -207,6 +210,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/sell-again.ts`: `copyMenuItems(o)`
+- `apps/web/app/(dashboard)/invoices/[id]/credit-note-of.ts`: `creditNoteOf(pmt)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/LockedPackInput.tsx`: `LockedPackInput({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/ChargeNameField.tsx`: `ChargeNameField({…})`
@@ -575,7 +579,7 @@
 - `apps/web/app/(dashboard)/returns/_components/UndoReturnSheet.tsx`: `type UndoAccess`, `useUndoReturnAccess(kind)`, `UNDO_ACCESS_COPY`, `REFUSED_COPY`, `UndoReturnSheet({…})`
 - `apps/web/app/(dashboard)/returns/_components/quote-failure.ts`: `QUOTE_FAILED_COPY`, `isQuoteFailure(err)`
 - `apps/web/app/(dashboard)/returns/_components/quote-guards.ts`: `walkInStoreCreditRefused(quote)`, `confirmRefusal(state)`
-- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `creditResultLine(amount, memo?)`, `handOverLine(tender)`, `TENDER_OPTIONS`
+- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `NO_CREDIT_MEMO_SAVED`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `returnCreditLine(amount, line?)`, `handOverLine(tender)`, `TENDER_OPTIONS`
 - `apps/web/app/(dashboard)/returns/_components/return-picker.ts`: `returnPickerOptions(orders, invoices, invoiceFirst)`
 - `apps/web/app/(dashboard)/returns/_components/useLiveReturnQuote.ts`: `RETURN_QUOTE_DEBOUNCE_MS`, `type LiveQuoteStatus`, `interface LiveReturnQuote`, `useLiveReturnQuote({…})`
 - `apps/web/app/(dashboard)/returns/page.tsx`: `ReturnsPage()`
@@ -658,9 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/use-desktop-rail.ts`: `useDesktopRail()`
 - `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
 - `apps/web/app/(dashboard)/settings/_components/use-settings-nav.ts`: `useSettingsNav({…})`, `type SettingsNav`
-- `apps/web/app/(dashboard)/settings/_components/useEmailSender.ts`: `type EmailSender`, `resolveEmailSender(input)`, `useEmailSender(enabled)`
-- `apps/web/app/(dashboard)/settings/activity/page.tsx`: `ActivityPage()`
-- `apps/web/app/(dashboard)/settings/batch-import/page.tsx`: `BatchImportPage()`
-- `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
-- `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
-- `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
