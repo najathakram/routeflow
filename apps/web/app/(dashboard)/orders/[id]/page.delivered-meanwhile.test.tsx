@@ -319,4 +319,86 @@ describe("T-21: the line was delivered after the editor opened", () => {
     expect(await screen.findByTestId("delivered-line-refusal")).toBeInTheDocument();
     expect(screen.queryByTestId("order-stale-notice")).toBeNull();
   });
+
+  // R-4845: the count is the same, but the lock lifts while the editor is open
+  const withReturn = (status: string) => ({
+    ...delivered({ lineEditMode: "LOCKED", lockedReason: "RETURN" }),
+    status,
+  });
+  const stale = () =>
+    Object.assign(new Error("409"), {
+      response: { status: 409, data: { code: "ORDER_REVISION_STALE" } },
+    });
+  it.each([
+    ["DELIVERED", "Remove"],
+    ["DELIVERED", "Not available"],
+    ["CONFIRMED", "Remove"],
+    ["CONFIRMED", "Not available"],
+  ])(
+    "%s, a return cancelled meanwhile, %s pressed: after Reload nothing goes back unasked, then Remove asks",
+    async (status, button) => {
+      await start(withReturn(status));
+      if (button === "Remove") removed();
+      else fireEvent.click(screen.getAllByRole("button", { name: "Not available" })[0]);
+      live = { ...delivered(), status };
+      patch.mockRejectedValueOnce(stale());
+      await save(1);
+      await reload();
+      patch.mockResolvedValue({ data: live });
+      removed(); // the line is back, not struck
+      expect(
+        await screen.findByRole("alertdialog", { name: "Take Widget off this order?" }),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /^save changes$/i })); // the question is not answered
+      await editorClosed();
+      expect(patch.mock.calls.slice(1).flatMap((c) => c[1].items ?? [])).toEqual([]);
+    },
+  );
+  it("a return cancelled, the page read the order by itself: the refusal gives Reload, not 'can't be changed'", async () => {
+    await start(withReturn("DELIVERED"));
+    removed();
+    await reread(delivered());
+    patch.mockRejectedValueOnce(refusal());
+    await save(1);
+    expect(sent(0)).toEqual([{ id: "li-1", action: "DELETE" }]);
+    await reload();
+    expect(screen.queryByText(/can't be changed/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove Widget" })).toBeInTheDocument();
+  });
+  it("a return cancelled meanwhile, a lower quantity typed: the number and the delivered note show before it is saved", async () => {
+    await start(withReturn("DELIVERED"));
+    fireEvent.change(screen.getAllByRole("spinbutton", { name: /qty/i })[0], {
+      target: { value: "3" },
+    });
+    live = delivered();
+    patch.mockRejectedValueOnce(stale());
+    await save(1);
+    await reload();
+    expect((screen.getAllByRole("spinbutton", { name: /qty/i })[0] as HTMLInputElement).value).toBe(
+      "3",
+    );
+    expect(screen.getAllByTestId("correctable-note")[0]).toHaveTextContent(/^Delivered: 5/);
+    patch.mockResolvedValueOnce({ data: delivered() });
+    await save(2);
+    expect(sent(1)).toEqual([
+      expect.objectContaining({ id: "li-1", qty: 3, correctDelivered: true }),
+    ]);
+  });
+
+  it("not read again, another line delivered before opening: Reload, and never that line's reason", async () => {
+    const [a, b] = open.lineItems;
+    await start({
+      ...open,
+      status: "PARTIALLY_DELIVERED",
+      lineItems: [{ ...a, deliveredQty: 5, lineEditMode: "CORRECT" }, b],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Gadget" }));
+    live = delivered();
+    patch.mockRejectedValueOnce(refusal());
+    await save(1);
+    await screen.findByTestId("order-stale-notice");
+    expect(toast.mock.calls.filter(([t]) => t.variant === "error")).toEqual([]);
+    await reload();
+    expect(screen.getByRole("button", { name: "Remove Gadget" })).toBeInTheDocument();
+  });
 });

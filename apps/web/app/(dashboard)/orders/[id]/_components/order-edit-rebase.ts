@@ -28,6 +28,10 @@ const isLive = (l: Line) => l.status !== "CANCELLED";
 /** W-3175: more of the line was delivered since `base`. A take-off typed before that is asked again, never sent as "back on the shelf". */
 export const deliveredSince = (base: Line | undefined, line: Line): boolean =>
   Number(line.deliveredQty ?? 0) > Number(base?.deliveredQty ?? 0);
+/** The same when the line may be corrected now and could not at opening (a return cancelled, say): nobody was asked then. */
+export const askAgain = (base: Line | undefined, line: Line): boolean =>
+  deliveredSince(base, line) ||
+  (line.lineEditMode === "CORRECT" && base?.lineEditMode !== "CORRECT");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** The keys that give `qty` / `unitPrice` their meaning: never merged field by field across two writers. */
@@ -115,13 +119,14 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
       out.push(deps.seed(freshLine));
       continue;
     }
-    const again =
-      deliveredSince(baseLine, freshLine) &&
-      (!!field(e, "cancelled") || freshLine.lineEditMode === "LOCKED");
-    const seeded = deps.seed(freshLine);
-    const merged = again
-      ? { row: seeded, conflict: true }
-      : mergeRow(e, deps.seed(baseLine), seeded);
+    const again = field(e, "cancelled")
+      ? askAgain(baseLine, freshLine)
+      : deliveredSince(baseLine, freshLine) && freshLine.lineEditMode === "LOCKED";
+    const opened = deps.seed(baseLine);
+    // asked again, or as delivered: of what was typed only the note stays
+    const typed = again ? { ...opened, notes: field(e, "notes") } : e;
+    const merged = mergeRow(typed, opened, deps.seed(freshLine));
+    merged.conflict ||= again;
     if (merged.conflict) conflicts += 1;
     out.push(merged.row);
   }
@@ -129,7 +134,7 @@ export function rebaseEditItems<E extends Edit, L extends Line>(
   for (const [id, line] of live) {
     const b = baseById.get(id);
     if (seen.has(id)) continue;
-    const again = !!b && isLive(b) && deliveredSince(b, line); // the user's own removal, typed before the delivery
+    const again = !!b && isLive(b) && askAgain(b, line); // the user's own removal
     if (again) conflicts += 1;
     if (again || !b || !isLive(b)) out.push(deps.seed(line));
   }
@@ -143,7 +148,7 @@ export function rebasePendingDeletes<L extends Line>(
   base: L[] = [],
 ): string[] {
   const opened = new Map(base.map((l) => [l.id, l]));
-  const keep = fresh.filter((l) => isLive(l) && !deliveredSince(opened.get(l.id), l));
+  const keep = fresh.filter((l) => isLive(l) && !askAgain(opened.get(l.id), l));
   return ids.filter((id) => keep.some((l) => l.id === id));
 }
 

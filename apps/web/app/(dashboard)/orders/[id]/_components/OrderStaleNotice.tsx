@@ -4,7 +4,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { deliveredSince } from "./order-edit-rebase";
+import { askAgain, deliveredSince } from "./order-edit-rebase";
 import {
   serverHoldsWhatWasSent,
   type Baseline,
@@ -93,25 +93,30 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
 
   /**
    * W-3175: a line was delivered after this editor opened, so "can't be changed" would be untrue: Reload shows it as it is now.
+   * With `sent`, only the lines of the refused save count: another line delivered earlier is not the reason.
    * An order that was Delivered at opening keeps its own reason: an old one may hold no delivered count, and Reload would not help.
    */
-  const deliveredMeanwhile = (err: unknown): boolean =>
+  const deliveredMeanwhile = (err: unknown, sent?: ReadonlyArray<{ id?: string }>): boolean =>
     isStale(err, API_ERROR_CODES.LINE_ALREADY_DELIVERED) &&
-    ((base?.status !== "DELIVERED" && !base?.lines?.some((l) => deliveredSince(undefined, l))) ||
+    ((base?.status !== "DELIVERED" &&
+      !base?.lines?.some(
+        (l) => deliveredSince(undefined, l) && (!sent || sent.some((u) => u.id === l.id)),
+      )) ||
       !!order?.lineItems?.some((l) =>
-        deliveredSince(
+        askAgain(
           base?.lines?.find((b) => b.id === l.id),
           l,
         ),
       ));
-  const moved = (err: unknown): boolean => editing && (isStale(err) || deliveredMeanwhile(err));
-  const capture = (err: unknown): boolean => {
-    if (!moved(err)) return false;
+  const moved = (err: unknown, sent?: ReadonlyArray<{ id?: string }>): boolean =>
+    editing && (isStale(err) || deliveredMeanwhile(err, sent));
+  const capture = (err: unknown, sent?: ReadonlyArray<{ id?: string }>): boolean => {
+    if (!moved(err, sent)) return false;
     setStale(true);
     return true;
   };
   /** `meta.localErrorToast` predicate: skip the global toast when the notice shows. */
-  const ownsToast = moved;
+  const ownsToast = (err: unknown): boolean => moved(err);
 
   /**
    * Row 698: a stale 409 on a Save may be the user's OWN earlier save (its reply was lost, it was applied).

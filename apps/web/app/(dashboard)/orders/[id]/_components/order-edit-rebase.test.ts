@@ -6,6 +6,7 @@
 import { buildEditItemFromLine, buildItemUpdates, type EditItemState } from "./order-line-edit";
 import { rebaseEditItems, rebaseOnReload, rebasePendingDeletes } from "./order-edit-rebase";
 import type { OrderItem } from "@/lib/api/orders";
+import { deleteUpdates } from "@/lib/order-line-lock";
 
 const line = (id: string, qty: number, extra: Partial<OrderItem> = {}): OrderItem =>
   ({
@@ -99,6 +100,58 @@ describe("order edit rebase (row 372 MF3)", () => {
       conflicts: 1,
     });
     expect(after(gone())).toMatchObject({ items: [{ qty: 3 }, { qty: 3 }], conflicts: 0 });
+  });
+
+  it("a note typed on a line delivered since and now locked stays; the number and price are as delivered", () => {
+    const edits = seedAll(base);
+    edits[0] = { ...edits[0], qty: 3, unitPrice: 8, notes: "back door" };
+    const fresh = [gone({ lineEditMode: "LOCKED" }), line("b", 3)];
+    const r = rebaseEditItems(edits, base, fresh, deps);
+    expect(r.items[0]).toMatchObject({ qty: 5, unitPrice: 10, notes: "back door" });
+    expect(r.conflicts).toBe(1);
+  });
+
+  // Every way a line's edit mode can change between opening and Reload. `now` is what the removal and the strike then send;
+  // null = the line is back and Remove asks. "Stock goes back on the shelf" (deliveredTo 0) is only ever sent when it was asked.
+  const at = (lineEditMode: string, deliveredQty: number) => ({ lineEditMode, deliveredQty });
+  const OPEN = at("EDIT", 0);
+  const LOCKED = at("LOCKED", 5); // a return, a part bill, a write-off, a run, staff without the right, a unit
+  const CORRECT = at("CORRECT", 5);
+  it.each([
+    ["marked Delivered", OPEN, CORRECT, null],
+    [
+      "a return cancelled, the rest billed, the right given, or the switch on",
+      LOCKED,
+      CORRECT,
+      null,
+    ],
+    ["restocking opened to staff", at("BILL_ONLY", 5), CORRECT, null],
+    ["an old line gets its count from the invoice, switch on", at("EDIT", 5), CORRECT, null],
+    ["more delivered on a line already asked about", at("CORRECT", 3), CORRECT, null],
+    ["a driver delivered it", OPEN, LOCKED, null],
+    ["a return recorded, or the right taken away: the server refuses", CORRECT, LOCKED, {}],
+    ["still locked: the server refuses", LOCKED, LOCKED, {}],
+    ["delivery undone: no goods to put back", CORRECT, OPEN, {}],
+    ["delivery undone on a locked line: no goods to put back", LOCKED, OPEN, {}],
+    [
+      "invoice sent, voided or paid: asked at opening, still so",
+      CORRECT,
+      CORRECT,
+      { deliveredTo: 0 },
+    ],
+  ])("a removal and a strike after Reload: %s", (_name, was, is, now) => {
+    const opened = [line("a", 5, was as Partial<OrderItem>)];
+    const fresh = [line("a", 5, is as Partial<OrderItem>)];
+    const back = rebaseEditItems([], opened, fresh, deps);
+    expect(deleteUpdates(fresh, rebasePendingDeletes(["a"], fresh, opened))).toEqual(
+      now ? [{ id: "a", action: "DELETE", ...now }] : [],
+    );
+    expect([back.items.length, back.conflicts]).toEqual(now ? [0, 0] : [1, 1]);
+    const struck = seedAll(opened).map((e) => ({ ...e, cancelled: true }));
+    const r = rebaseEditItems(struck, opened, fresh, deps);
+    expect(buildItemUpdates(r.items, fresh)).toEqual(
+      now ? [{ id: "a", action: "CANCEL", ...now }] : [],
+    );
   });
 
   it("M1: another writer switched the line's UNIT: the user's qty is never mixed with the new unit", () => {

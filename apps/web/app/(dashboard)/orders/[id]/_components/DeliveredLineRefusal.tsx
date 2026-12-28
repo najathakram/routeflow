@@ -63,17 +63,18 @@ export const deliveredRefusalToast = ({ message }: DeliveredRefusal) => ({
   variant: "error" as const,
 });
 
-/** Save and Publish say the same: Reload when the line was delivered after the editor opened (`moved`), else its own reason. */
+/** Save and Publish say the same: Reload when the line was delivered after the editor opened (`capture` shows it), else its own reason. */
 export function useDeliveredRefusal(
   order: Parameters<typeof deliveredRefusalOf>[1] | undefined,
-  moved: (err: unknown) => boolean,
+  capture: (err: unknown, sent: ReadonlyArray<{ id?: string }>) => boolean,
 ) {
   const { toast } = useToast();
   const [refusal, setRefusal] = React.useState<DeliveredRefusal | null>(null);
   const refuse = (err: unknown, sent: ReadonlyArray<{ id?: string }>, withReturn: boolean) => {
-    const r = !order || moved(err) ? null : deliveredRefusalOf(err, order, sent, withReturn);
-    setRefusal(r);
-    if (r) toast(deliveredRefusalToast(r));
+    const r = order ? deliveredRefusalOf(err, order, sent, withReturn) : null;
+    const own = r && !capture(err, sent) ? r : null;
+    setRefusal(own);
+    if (own) toast(deliveredRefusalToast(own));
   };
   return { refusal, refuse, clear: () => setRefusal(null) };
 }

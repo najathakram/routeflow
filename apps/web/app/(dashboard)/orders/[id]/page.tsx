@@ -411,7 +411,7 @@ export default function OrderDetailPage() {
 
   // Demotion modal
   const [demoteTarget, setDemoteTarget] = React.useState<ApiOrderStatus | null>(null);
-  const deliveredLine = useDeliveredRefusal(order, stale.ownsToast); // W-1762: stays until the edit ends or the order reopens
+  const deliveredLine = useDeliveredRefusal(order, stale.capture); // W-1762: stays until the edit ends or the order reopens
 
   // Cancel confirmation
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false);
