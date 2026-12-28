@@ -130,7 +130,9 @@ export function FamilyVariantsEditor({
   // Judged on the variant as last read, not on the baseline: a lost answer may have saved the size.
   const first = (r: GridRow) => {
     const read = variants.find((v) => v.id === r.id);
-    return read && !r.sizeNote ? firstSize(read, r.name.trim(), Number(r.unitsPerBox)) : null;
+    if (!read || r.sizeNote) return null;
+    const priced = r.pricePerUnit !== baseline.find((b) => b.id === r.id)?.pricePerUnit;
+    return firstSize(read, r.name.trim(), Number(r.unitsPerBox), priced);
   };
   // Cells and baseline both, or the next Save writes the old price back. A cell typed into keeps what was typed.
   const takeSaved = (p: FamilyVariantSource) => {

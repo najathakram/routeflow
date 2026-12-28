@@ -82,6 +82,7 @@ import {
 } from "./pack-precondition";
 import { isPackIntroduction } from "./pack-intro";
 import { applyPackIntroduction } from "./pack-intro-apply";
+import { priceAtFirstSize } from "./first-size-price";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
 import {
@@ -1377,6 +1378,7 @@ export class ProductsService {
     for (const k of EXPECTED_PACK_FIELDS) delete data[k];
     delete data.packReading; // SA-946: the answer to the pack-reading question, never a column.
     delete data.costAnswer; // W-2159: the cost half of that answer, never a column either.
+    delete data.pricesPerPiece; // W-3422: the prices the person saw, compared inside the tx, never written.
     // Force the (possibly auto-cleared) subcategory into the write when the section
     // was cleared but the client didn't also clear the subcategory.
     if (effectiveCategoryId == null && existing.trackedSubcategoryId != null) {
@@ -1466,7 +1468,7 @@ export class ProductsService {
     if (!tenantId) throw new BadRequestException("No tenant context");
     // #2717 M2 (SA-574 Q2): only a price write or an adoption into a family consults the mode.
     const familyMode =
-      hasPriceColumns(dto) || dto.parentProductId
+      hasPriceColumns(dto) || dto.parentProductId || dto.pricesPerPiece
         ? await readFamilyPriceMode(this.featureConfig, tenantId)
         : "off";
     // Set when an old client's pack echo was stripped from the write; a PATCH left with nothing else to write
@@ -1476,6 +1478,7 @@ export class ProductsService {
     let wroteRow = true;
     let propagatedRows = 0;
     let movedVariants: number | null = null;
+    let priceNote = "";
     // SA-1082 A-1: the two writes that store a blank tier read this BEFORE the transaction.
     const moveVariantIds = dto.moveVariantIds ?? [];
     const ownRetailWrite = dto.pricePerUnit !== undefined && !!existing.parentProductId;
@@ -1774,6 +1777,10 @@ export class ProductsService {
           actorId: options?.actorId,
           impersonatedBy: options?.impersonatedBy,
         });
+        // A price typed or a family joined in the same save wins.
+        const size = { tenantId, productId: id, to: data.unitsPerBox };
+        const said = { ...size, seen: dto.pricesPerPiece, familyOn: familyMode === "on" };
+        if (!hasPriceColumns(data)) priceNote = await priceAtFirstSize(tx, said, data);
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
@@ -1968,6 +1975,7 @@ export class ProductsService {
       ...updated,
       ...(keptLabels ? { keptLabels } : {}),
       ...(movedVariants == null ? {} : { movedVariants }),
+      ...(priceNote ? { priceNote } : {}),
     };
   }
 

@@ -9,6 +9,7 @@ import ProductDetailPage from "./page";
  * page and the REAL PackSizePrompt run; the network is the same tiny in-memory server as page.k11-20c.test.tsx.
  */
 let flagOn = true;
+let others: object[] = [];
 const patch = jest.fn();
 const getProduct = jest.fn();
 const GRID = {
@@ -100,7 +101,7 @@ jest.mock("@/lib/api/products", () => {
   const idle = () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false });
   return {
     ...jest.requireActual("@/lib/api/products"),
-    useProducts: () => ({ data: { data: [] } }),
+    useProducts: () => ({ data: { data: others } }),
     useUploadProductImages: idle,
     useDeleteProductImage: idle,
     useCreateProduct: idle,
@@ -167,6 +168,7 @@ const save = async (user: ReturnType<typeof userEvent.setup>) => {
 beforeEach(() => {
   jest.clearAllMocks();
   flagOn = true;
+  others = [];
   getProduct.mockImplementation(() => Promise.resolve({ data: { ...PRODUCT } }));
   patch.mockResolvedValue({ data: { id: "p1" } });
 });
@@ -237,5 +239,54 @@ describe("SA-961 R1: a first pack on a product holding stock", () => {
     await waitFor(() => expect(screen.queryByText(/Your stock shows/)).not.toBeInTheDocument());
     expect(patch).toHaveBeenCalledTimes(1);
     expect(screen.getByDisplayValue("Acme Widget 2")).toBeInTheDocument();
+  });
+});
+
+describe("W-3422: what the price is for, asked with the first pack", () => {
+  const CHOICE = /the price of one piece or of a box of 24/;
+
+  /** Types a pack on a product sold by the piece; the server answers with the question's 409. */
+  async function savePieceProduct(user: ReturnType<typeof userEvent.setup>, family?: string) {
+    others = [{ id: "fam-1", name: "Acme Family", parentProductId: null }];
+    getProduct.mockResolvedValue({ data: { ...PRODUCT, unit: "each" } });
+    patch.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "PACK_READING_REQUIRED", message: "x" } },
+    });
+    await renderPage();
+    await edit(user);
+    await user.type(await screen.findByLabelText(/per box$/i), "24");
+    if (family)
+      await user.selectOptions(
+        screen.getByRole("option", { name: family }).closest("select")!,
+        family,
+      );
+    await user.click(screen.getAllByRole("button", { name: /save/i })[0]);
+    await screen.findByText("Your stock shows 5. Is that 5 boxes or 5 pieces?");
+  }
+
+  it("'One piece' sends the prices this page showed with the same save", async () => {
+    const user = userEvent.setup();
+    await savePieceProduct(user);
+    expect(screen.getByText(CHOICE)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "One piece: a box is $240.00" }));
+    await user.click(screen.getByRole("button", { name: "Boxes" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    const [first, second] = patch.mock.calls.map((c) => c[1]);
+    const pricesPerPiece = Object.fromEntries(
+      PRICE_KEYS.map((k) => [k, PRODUCT[k as keyof typeof PRODUCT]]),
+    );
+    expect(second).toEqual({ ...first, packReading: "box", pricesPerPiece });
+  });
+
+  it("a family joined in the same save: no choice, the family's price stays", async () => {
+    const user = userEvent.setup();
+    await savePieceProduct(user, "Acme Family");
+    expect(screen.queryByText(CHOICE)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Boxes" }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch.mock.calls[1][1]).toMatchObject({ parentProductId: "fam-1", packReading: "box" });
+    expect(patch.mock.calls[1][1]).not.toHaveProperty("pricesPerPiece");
   });
 });

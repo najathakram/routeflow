@@ -707,7 +707,8 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
   const busy = useIsMutating() > 0;
   // The list reads one cost, whatever the method; the button's fresh read has both.
   const read = { ...product, averageCost: product.standardCost };
-  const first = saved ? null : firstSize(read, product.name, parseInt(unitsPerBox, 10));
+  const size = parseInt(unitsPerBox, 10);
+  const first = saved ? null : firstSize(read, product.name, size, typedPrice !== undefined);
   const description = unansweredCopy(first ? [first] : []);
   const note = saved && `Box size ${saved.unitsPerBox} is saved.`;
   const { button, dialog } = useFirstSizeSave(setSaved);

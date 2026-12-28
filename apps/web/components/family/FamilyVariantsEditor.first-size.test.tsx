@@ -331,3 +331,82 @@ it("Boxes refused: the message is shown and 'Save variants' still saves", async 
   expect(await saveGrid()).toEqual([{ update: [{ id: "v1", unitsPerBox: 12 }] }]);
   expect(toast.mock.calls.at(-1)[0].description).toBe(UNANSWERED);
 });
+
+describe("W-3422: what the price is for, on the question's last step", () => {
+  const CHOICE = "Is $15.00 the price of one piece or of a box of 5?";
+  const ONE = "One piece: a box is $75.00";
+
+  it("neither side is marked; 'One piece' sends the prices seen, then Save variants leaves 75.00", async () => {
+    await mount(variant("v1", "Cherry", { priceTier2: "13.33" }), variant("v2", "Lime"));
+    productSave = async (id, body) => {
+      await asked(id, body);
+      if (body.pricesPerPiece) db[id] = { ...db[id], pricePerUnit: "75.00" };
+      return { data: { ...db[id], priceNote: "A box of 5 now costs $75.00." } };
+    };
+    size(1, "5");
+    press();
+    expect(await screen.findByText(CHOICE)).toBeInTheDocument();
+    for (const side of [ONE, "A box: it stays $15.00"])
+      expect(button(side)).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button(ONE));
+    await answer("piece");
+    await screen.findByText("Box size 5 is saved. Cancel keeps it.");
+    const pricesPerPiece = { pricePerUnit: "15.00", priceTier2: "13.33" };
+    expect(productSaves().at(-1)[1]).toMatchObject({ packReading: "piece", pricesPerPiece });
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "A box of 5 now costs $75.00." }),
+      ),
+    );
+    expect(cell("Variant 1 price")).toBe("75.00");
+    type("Variant 2 price", "16.00");
+    expect(await saveGrid()).toEqual([{ update: [{ id: "v2", pricePerUnit: "16.00" }] }]);
+    expect(db.v1.pricePerUnit).toBe("75.00");
+  });
+
+  it.each([
+    ["not answered", undefined],
+    ["'A box'", "A box: it stays $15.00"],
+  ])("%s: the save carries no prices", async (_what, side) => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "5");
+    press();
+    await screen.findByText(CHOICE);
+    if (side) fireEvent.click(button(side));
+    await answer("box");
+    await screen.findByText("Box size 5 is saved. Cancel keeps it.");
+    expect(productSaves().at(-1)[1]).not.toHaveProperty("pricesPerPiece");
+  });
+
+  it("stock and cost held: the choice waits for the second step", async () => {
+    await mount(variant("v1", "Cherry", { averageCost: "4" }));
+    size(1, "5");
+    press();
+    await answer("box");
+    expect(await screen.findByText(/^2 of 2/)).toBeInTheDocument();
+    expect(screen.getByText(CHOICE)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a dozen", { unit: "dozen" }],
+    ["a price of 0", { pricePerUnit: "0" }],
+  ])("%s: no choice", async (_what, over) => {
+    await mount(variant("v1", "Cherry", over));
+    size(1, "5");
+    press();
+    await screen.findByTestId("pack-reading-box");
+    expect(screen.queryByText(/the price of one piece/)).toBeNull();
+  });
+
+  it("a price typed in the row, not saved: no choice, and Save variants saves the typed one", async () => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "5");
+    type("Variant 1 price", "80.00");
+    press();
+    await screen.findByTestId("pack-reading-box");
+    expect(screen.queryByText(/the price of one piece/)).toBeNull();
+    await answer("box");
+    await screen.findByText("Box size 5 is saved. Cancel keeps it.");
+    expect(await saveGrid()).toEqual([{ update: [{ id: "v1", pricePerUnit: "80.00" }] }]);
+  });
+});

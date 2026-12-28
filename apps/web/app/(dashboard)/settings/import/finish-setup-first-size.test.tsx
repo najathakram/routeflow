@@ -112,3 +112,19 @@ it("Boxes refused: Confirm still saves", async () => {
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
   expect(await confirm()).toEqual({ pricePerUnit: 15, unitsPerBox: 12 });
 });
+
+it("W-3422: 'One piece' at the button, then Confirm: 180.00 a box stays", async () => {
+  await mount();
+  patch.mockImplementation(async (url: string, body: any) => {
+    if (url !== "/products/p1") return { data: {} };
+    if (!body.packReading) throw refusal("PACK_READING_REQUIRED");
+    const pricePerUnit = body.pricesPerPiece ? "180.00" : product.pricePerUnit;
+    product = { ...product, unitsPerBox: 12, pricePerUnit };
+    return { data: product };
+  });
+  fireEvent.click(button("Save box size"));
+  fireEvent.click(await screen.findByRole("button", { name: "One piece: a box is $180.00" }));
+  fireEvent.click(await screen.findByTestId("pack-reading-box"));
+  await screen.findByText("Box size 12 is saved.");
+  expect(await confirm()).toEqual({ pricePerUnit: 180, unitsPerBox: 12 });
+});

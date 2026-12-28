@@ -590,7 +590,10 @@ export default function ProductDetailPage() {
             variant: "error",
           }),
       },
-      packHeld(product),
+      // W-3422: a family joined in this save may set the price.
+      (draft.parentProductId || null) === (product.parentProductId ?? null)
+        ? packHeld(product)
+        : { ...packHeld(product), prices: undefined },
     );
   };
 

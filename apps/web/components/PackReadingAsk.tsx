@@ -2,13 +2,14 @@
 
 import * as React from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { unitWords } from "@routeflow/pricing";
+import { GENERIC_PIECE, roundMoney, unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { useUpdateProduct } from "@/lib/api/products";
 import { expectedPackFor } from "@/lib/product-edit-unit";
+import { Segmented } from "@/components/insights/Segmented";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 export type PackReading = "box" | "piece";
@@ -20,7 +21,10 @@ const pieces = (n: number) => `${count(n)} ${n === 1 ? "piece" : "pieces"}`;
 const dollars = (v: number) => `$${v.toFixed(2)}`;
 
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
-export type PackHeld = { stock: number; cost: number | null };
+export type PackHeld = { stock: number; cost: number | null; prices?: Prices };
+
+const PRICES = ["pricePerUnit", "priceTier2", "priceTier3", "priceTier4", "priceTier5"] as const;
+type Prices = { [k in (typeof PRICES)[number]]?: unknown };
 
 /** W-3356: what the bills say, when the server could tell: they already counted each case as pieces. */
 type PackBills = { cameIn: number; wentOut: number };
@@ -39,14 +43,20 @@ function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
 }
 
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
-export const packHeld = (p: {
-  currentStock?: unknown;
-  averageCost?: unknown;
-  standardCost?: unknown;
-  costingMethod?: string | null;
-}): PackHeld => {
+export const packHeld = (
+  p: {
+    currentStock?: unknown;
+    averageCost?: unknown;
+    standardCost?: unknown;
+    costingMethod?: string | null;
+    unit?: string | null;
+  } & Prices,
+): PackHeld => {
   const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
+  // W-3422: a price can only be a piece's where the unit is no word for a pack.
+  const perPiece = Number(p.pricePerUnit) > 0 && (!p.unit || GENERIC_PIECE.test(p.unit.trim()));
+  const prices = perPiece ? Object.fromEntries(PRICES.map((k) => [k, p[k]])) : undefined;
+  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, prices };
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
@@ -112,7 +122,11 @@ const billsIn = (e: unknown): PackBills | undefined => {
 };
 
 /** What the person answered: the stock reading, and (both held) what the cost was entered for. */
-export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
+export type PackAnswer = {
+  packReading: PackReading;
+  costAnswer?: PackReading;
+  pricesPerPiece?: Prices;
+};
 type Asked = PackHeld & { bills?: PackBills; n: number; answer: (a: PackAnswer | null) => void };
 
 /** The question's own state lives here: a re-render of the products list remounts its table, and an open cell with it. */
@@ -124,6 +138,7 @@ function PackReadingQuestion({
   const [asked, setAsked] = React.useState<Asked | null>(null);
   const [step, setStep] = React.useState<1 | 2>(1);
   const [stock, setStock] = React.useState<PackReading | null>(null);
+  const [priceOf, setPriceOf] = React.useState<PackReading | "">("");
   const [ready, setReady] = React.useState(true);
   React.useEffect(() => {
     if (ready) return;
@@ -141,7 +156,8 @@ function PackReadingQuestion({
   const copy = step === 2 && "cost" in full ? full.cost : full;
   const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {
-    asked.answer(a);
+    asked.answer(a && priceOf === "piece" ? { ...a, pricesPerPiece: asked.prices } : a);
+    setPriceOf("");
     setAsked(null);
     setStep(1);
     setStock(null);
@@ -158,6 +174,10 @@ function PackReadingQuestion({
     } else finish(step === 2 && stock ? { packReading: stock, costAnswer: a } : { packReading: a });
   };
   const hold = step === 2 && !ready;
+  // W-3422: on the last step, and optional: neither side is marked, and "A box" is as no answer.
+  const price = step === 2 || !("cost" in full) ? Number(asked.prices?.pricePerUnit) : 0;
+  const priceAsk = `Is ${dollars(price)} the price of one piece or of a box of ${asked.n}?`;
+  const priceSide = (value: PackReading, label: string) => ({ value, label, aria: label });
   return (
     <Modal
       key={step}
@@ -214,12 +234,27 @@ function PackReadingQuestion({
           <dd className="tabular-nums">{copy.piece.preview}</dd>
         </div>
       </dl>
+      {price > 0 && (
+        <div className="mt-3 space-y-1 text-sm text-navy">
+          <p>{priceAsk}</p>
+          <Segmented
+            label={priceAsk}
+            value={priceOf}
+            onChange={setPriceOf}
+            options={[
+              priceSide("piece", `One piece: a box is ${dollars(roundMoney(price * asked.n))}`),
+              priceSide("box", `A box: it stays ${dollars(price)}`),
+            ]}
+          />
+        </div>
+      )}
     </Modal>
   );
 }
 
 type Vars = { id: string; unitsPerBox?: unknown; [k: string]: unknown };
 type Mutation = {
+  data?: unknown;
   mutate: (vars: Vars, options?: any) => void;
   mutateAsync: (vars: Vars) => Promise<unknown>;
 };
@@ -232,6 +267,12 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
+  // W-3422: what the server says about the price: what it is for now, why it stayed, what to check.
+  const { toast } = useToast();
+  const saved = mutation.data as { priceNote?: string } | undefined;
+  React.useEffect(() => {
+    if (saved?.priceNote) toast({ title: saved.priceNote, variant: "info" });
+  }, [saved, toast]);
   const ask = (held: PackHeld, vars: Vars, refusal: unknown) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
@@ -239,6 +280,8 @@ export function usePackReadingSave(mutation: Mutation) {
         open({
           ...held,
           cost: mayCost ? held.cost : null,
+          // Not beside a price this save changes.
+          prices: mayCost && PRICES.every((k) => vars[k] === undefined) ? held.prices : undefined,
           bills: billsIn(refusal),
           n: Number(vars.unitsPerBox),
           answer,
@@ -283,8 +326,9 @@ export function usePackReadingSave(mutation: Mutation) {
 type FirstSize = { id: string; name: string; n: number; held: PackHeld };
 
 /** W-3356 G2: `n` typed on a product that had no box size when last read, and has stock or a cost to ask about. */
-export function firstSize(p: any, name: string, n: number): FirstSize | null {
+export function firstSize(p: any, name: string, n: number, priced: boolean): FirstSize | null {
   const held = packHeld(p);
+  if (priced) held.prices = undefined; // a price typed in the row is that row's own save
   const first = Number.isInteger(n) && n > 1 && !(p.unitsPerBox > 1);
   return first && (held.stock !== 0 || held.cost) ? { id: p.id, name, n, held } : null;
 }
@@ -301,10 +345,11 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
   const press = useMutation({
     mutationFn: ({ id }: FirstSize) => apiClient.get(`/products/${id}`),
     onError: reread,
-    onSuccess: ({ data: p }, { id, name, n }) => {
+    onSuccess: ({ data: p }, { id, name, n, held }) => {
       const size = { unitsPerBox: n, ...expectedPackFor({ unitsPerBox: n }, p) };
+      const now = held.prices ? packHeld(p) : { ...packHeld(p), prices: undefined };
       if (!(p.unitsPerBox > 1))
-        return mutate({ id, ...size }, { onSuccess: onSaved, onSettled: reread }, packHeld(p));
+        return mutate({ id, ...size }, { onSuccess: onSaved, onSettled: reread }, now);
       reread();
       if (p.unitsPerBox === n) onSaved(p);
       else toast({ title: `${name} already has a box size: ${p.unitsPerBox}.`, variant: "info" });
