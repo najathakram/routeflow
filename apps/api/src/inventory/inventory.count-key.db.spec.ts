@@ -207,6 +207,27 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 112 });
   }, 60_000);
 
+  // the rows as buildCountRequest sends them: the pack is `unit: null`, loose pieces go by their label
+  const PACK = { unit: null, quantity: 2 };
+  it.each([
+    ["Add 2 boxes of 24 and 3 pieces", "+", [PACK, { unit: "Piece", quantity: 3 }], 151],
+    ["Remove 2 boxes of 24 and 3 pieces", "-", [PACK, { unit: "Piece", quantity: 3 }], 49],
+    ["Add 2 boxes of 24", "+", [PACK], 148],
+    ["Remove 2 boxes of 24", "-", [PACK], 52],
+  ])(
+    "A-11: %s, twice with one key: counted once, in pieces",
+    async (_name, sign, parts, stock) => {
+      const w = await seedWorld("a11", { unitsPerBox: 24 });
+      const key = randomUUID();
+      const first = await count(w, { sign, parts }, key);
+      const second = await count(w, { sign, parts }, key);
+      expect(await booked(w)).toMatchObject({ movements: 1, stock });
+      expect(first).toMatchObject({ stockAfter: stock });
+      expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: stock });
+    },
+    60_000,
+  );
+
   it("A-4: a failed write saves nothing and no key; the same key then saves, once", async () => {
     const w = await seedWorld("a4");
     const key = randomUUID();
