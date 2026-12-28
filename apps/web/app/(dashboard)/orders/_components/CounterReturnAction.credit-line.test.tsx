@@ -24,6 +24,12 @@ jest.mock("@/app/(dashboard)/returns/_components/RecordInlineReturnDialog", () =
   },
 }));
 
+it("a return worth 0.00 says there is no credit memo", async () => {
+  renderWithProviders(<CounterReturnAction orderId="o1" />);
+  act(() => recorded({ creditNoteId: null }, { resolution: "STORE_CREDIT", amount: 0 }));
+  expect(await screen.findByText("Return saved. No credit memo.")).toBeInTheDocument();
+});
+
 it.each([
   [{ used: 20, left: 5, on: [] }, "$20.00 came off invoices. $5.00 given as store credit for Jo."],
   [{ used: 25, left: 0, on: ["INV-1"] }, "$25.00 came off INV-1 for Jo."],

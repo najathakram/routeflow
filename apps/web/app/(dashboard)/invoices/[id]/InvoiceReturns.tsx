@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { refundAmountOf } from "@routeflow/returns";
+import type { InlineReturnRecord } from "@routeflow/types";
 import { Card } from "@routeflow/ui/web";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
@@ -18,12 +19,13 @@ import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerRetu
 /** W-3140: the returns of this invoice's sale, so a paid invoice shows that goods already came back. Reads only. */
 export function useSaleReturns(orderId?: string | null) {
   const allowed = useReturnsAllowed();
-  const { data, isError } = useReturns(
+  const { data, isError, isFetching, isPaused } = useReturns(
     { orderId: orderId ?? "", kind: "ALL", limit: 50 },
     { enabled: allowed && !!orderId },
   );
   const on = allowed && !!orderId;
-  return { list: on ? data?.data : undefined, failed: on && isError };
+  const fresh = !isError && !isFetching && !isPaused;
+  return { list: on ? data?.data : undefined, failed: on && isError, fresh };
 }
 
 const dead = (r: Return) => r.status === "CANCELLED" || r.status === "REJECTED";
@@ -48,28 +50,36 @@ const qtyOf = (r: Return) => {
 const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
 
 /** What happened with a return's money, without the memo (the dialog's sentence, and a row with no memo). */
-function moneyOf(r: Return, withTender = true): string {
+function moneyOf(r: Return, withTender = true, fresh = true): string {
   if (r.holdReason && !r.creditNoteId) return "waiting for approval";
-  const amount = refundAmountOf(r.refundAmount);
+  // no amount before a refund or without a memo: then the split stored at the save, which is what the server pays
+  const s = r as unknown as InlineReturnRecord;
+  const split = Number(s.creditSubtotal) + Number(s.creditTax) + Number(s.creditCategoryTax);
+  const amount = refundAmountOf(r.refundAmount ?? (s.creditSubtotal == null ? null : split));
   const sum = amount === null ? "" : `${formatMoney(amount)} `;
   if (r.creditNoteId) return `${sum}credited`;
+  if (r.kind === "INLINE" && r.status === "RECEIVED" && !r.refundMethod && amount === 0)
+    return "no credit";
   if (r.refundMethod !== "EXTERNAL_REFUND") return r.status.toLowerCase().replace("_", " ");
-  if (!r.refundedAt) return `${sum}refund not recorded yet`;
+  if (!r.refundedAt) return `${sum}refund${fresh ? " not recorded yet" : ""}`; // a late list may be from before it
   return `${sum}refunded${withTender && r.refundTender ? ` ${TENDER[r.refundTender]}` : ""}`;
 }
 
-export function alreadyReturned(returns: Return[]): string {
+export function alreadyReturned(returns: Return[], fresh = true): string {
   const past = returns.filter((r) => !dead(r));
-  const each = past.map((r) => `${qtyOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r, false)}`);
+  const each = past.map(
+    (r) => `${qtyOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r, false, fresh)}`,
+  );
   return each.length ? ` Already returned: ${each.join("; ")}.` : "";
 }
 
 /** Where the memo's money went: each invoice by name, so two invoices of one sale can't read it twice. */
-function Money({ ret, invoiceId, memos }: { ret: Return; invoiceId: string; memos: boolean }) {
+type Row = { ret: Return; invoiceId: string; memos: boolean; fresh: boolean };
+function Money({ ret, invoiceId, memos, fresh }: Row) {
   const { data: memo } = useCreditNote(memos && !dead(ret) ? (ret.creditNoteId ?? "") : "");
   if (dead(ret)) return <>{ret.status === "CANCELLED" ? "Cancelled" : "Rejected"}</>;
   const uses = (memo?.uses ?? []).filter((u) => u.status === "LIVE");
-  if (!memo || !("uses" in memo)) return <>{moneyOf(ret)}</>;
+  if (!memo || !("uses" in memo)) return <>{moneyOf(ret, true, fresh)}</>;
   const left = openCreditBalance(memo);
   const parts = uses.map(
     (u) =>
@@ -82,7 +92,7 @@ function Money({ ret, invoiceId, memos }: { ret: Return; invoiceId: string; memo
 }
 
 export function InvoiceReturns({ invoice }: { invoice: Invoice }) {
-  const returns = useSaleReturns(invoice.orderId).list ?? [];
+  const { list: returns = [], fresh } = useSaleReturns(invoice.orderId);
   const { denied } = useDeniedGroupsState();
   // read here, not in a row: a reader that mounts after a failed flag read refetches it, which hides the card, for ever
   const memos = planFlagVisible(usePlanFlag("flag.credit_notes")); // a plan without memos is not asked
@@ -103,7 +113,7 @@ export function InvoiceReturns({ invoice }: { invoice: Invoice }) {
             >
               #{ret.returnNumber}
             </Link>{" "}
-            · {qtyOf(ret)} · <Money ret={ret} invoiceId={invoice.id} memos={memos} />
+            · {qtyOf(ret)} · <Money ret={ret} invoiceId={invoice.id} memos={memos} fresh={fresh} />
           </li>
         ))}
       </ul>

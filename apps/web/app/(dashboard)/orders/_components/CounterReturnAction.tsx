@@ -18,6 +18,7 @@ import {
 } from "@/app/(dashboard)/returns/_components/RecordInlineReturnDialog";
 import {
   handOverLine,
+  NO_CREDIT_MEMO_SAVED,
   REFUND_COPY,
   refundedLine,
   returnCreditLine,
@@ -51,6 +52,7 @@ function recordedLine(recorded: RecordedInfo, customer: string | null | undefine
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";
     return `Return recorded. ${refundedLine(recorded.tender, money(recorded.amount))}${hand}`;
   }
+  if (recorded.amount === 0) return NO_CREDIT_MEMO_SAVED;
   return storeCreditLine(recorded.amount, customer);
 }
 

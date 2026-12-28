@@ -21,6 +21,7 @@ import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import { useInvoices } from "@/lib/api/invoices";
@@ -58,6 +59,7 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
+  NO_CREDIT_MEMO_SAVED,
   returnCreditLine,
   storeCreditAddedLine,
   handBackLine,
@@ -210,6 +212,9 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
+  const qc = useQueryClient();
+  // a refund or store credit is its own call, after the save's refresh; also on an error, its answer may be lost
+  const rereadReturns = () => void qc.invalidateQueries({ queryKey: ["returns"] });
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -327,6 +332,7 @@ export function RecordInlineReturnDialog({
     setRefundError(null);
     storeCreditInstead(ret.id).then(
       (rec) => {
+        rereadReturns();
         busyRef.current = false;
         setCrediting(false);
         pendingReportedRef.current = true;
@@ -337,6 +343,7 @@ export function RecordInlineReturnDialog({
         onRecorded?.(rec, info);
       },
       (err: unknown) => {
+        rereadReturns();
         busyRef.current = false;
         setCrediting(false);
         setRefundError(classify(err));
@@ -368,6 +375,7 @@ export function RecordInlineReturnDialog({
     const used = effTender;
     refundReturn(ret.id, { tender: used, expectedAmount: amount }).then(
       (answer) => {
+        rereadReturns();
         busyRef.current = false;
         setRefunding(false);
         pendingReportedRef.current = true;
@@ -387,6 +395,7 @@ export function RecordInlineReturnDialog({
         onRecorded?.(ret, info);
       },
       (err: unknown) => {
+        rereadReturns();
         busyRef.current = false;
         setRefunding(false);
         const kind = classify(err);
@@ -722,7 +731,9 @@ export function RecordInlineReturnDialog({
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
                 : result.creditNoteId
                   ? returnCreditLine(money(outcome.amount ?? 0), result.creditLine)
-                  : storeCreditAddedLine(money(outcome.amount ?? 0))}
+                  : outcome.amount === 0
+                    ? NO_CREDIT_MEMO_SAVED
+                    : storeCreditAddedLine(money(outcome.amount ?? 0))}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

@@ -10,13 +10,17 @@ let mockReturns: unknown[] | undefined = [];
 let mockMemo: unknown;
 let mockDenied: string[] = [];
 let mockOff: string[] = [];
+let mockRead: Record<string, boolean> = {}; // the list read's own state: loading again, failed, offline
 const mockMemoRead = jest.fn();
 const mockReturnsRead = jest.fn();
 const mockFlagRead = jest.fn();
 jest.mock("@/lib/api/returns", () => ({
   useReturns: (params: unknown, options: { enabled: boolean }) => {
     mockReturnsRead(params, options);
-    return { data: options.enabled && mockReturns ? { data: mockReturns } : undefined };
+    return {
+      data: options.enabled && mockReturns ? { data: mockReturns } : undefined,
+      ...mockRead,
+    };
   },
 }));
 jest.mock("@/lib/api/credit-notes", () => ({
@@ -70,6 +74,7 @@ beforeEach(() => {
   mockMemo = undefined;
   mockDenied = [];
   mockOff = [];
+  mockRead = {};
 });
 
 it("paid, refunded in cash: the line, with the return as a link", () => {
@@ -151,6 +156,58 @@ it("a refund not paid out yet says so", () => {
   mockReturns = [ret({ status: "RECEIVED", refundedAt: null })];
   card();
   expect(rows()).toEqual([line("$20.00 refund not recorded yet")]);
+});
+
+// the server sends no amount for a refund that waits, only the split it stored at the save
+const waiting = () =>
+  ret({
+    kind: "INLINE",
+    status: "RECEIVED",
+    refundedAt: null,
+    refundTender: null,
+    refundAmount: null,
+    creditSubtotal: "18.5",
+    creditTax: "1.5",
+    creditCategoryTax: "0",
+  });
+it.each([
+  ["is loading again", { isFetching: true }],
+  ["failed to load again", { isError: true }],
+  ["waits for the connection", { isPaused: true }],
+])("a refund is never 'not recorded yet' while the list %s", (_name, read) => {
+  mockReturns = [waiting()];
+  const { unmount } = card();
+  expect(rows()).toEqual([line("$20.00 refund not recorded yet")]);
+  unmount();
+  mockRead = read;
+  card();
+  expect(rows()).toEqual([line("$20.00 refund")]);
+  expect(alreadyReturned(mockReturns as Return[], false)).toMatch(/, \$20\.00 refund\.$/);
+});
+
+const noMemo = (creditSubtotal: string) =>
+  ret({
+    kind: "INLINE",
+    status: "RECEIVED",
+    refundMethod: null,
+    refundTender: null,
+    refundedAt: null,
+    refundAmount: null,
+    creditSubtotal,
+    creditTax: "0",
+    creditCategoryTax: "0",
+  });
+it("a return worth 0.00 reads 'no credit', on the card and in the sentence", () => {
+  mockReturns = [noMemo("0")];
+  card();
+  expect(rows()).toEqual([line("no credit")]);
+  expect(alreadyReturned(mockReturns as Return[])).toMatch(/, no credit\.$/);
+});
+
+it("a return worth money whose credit was never made is not called 'no credit'", () => {
+  mockReturns = [noMemo("20")];
+  card();
+  expect(rows()).toEqual([line("received")]);
 });
 
 const sold = (unitLabel: string, qty: number, name?: string) => ({

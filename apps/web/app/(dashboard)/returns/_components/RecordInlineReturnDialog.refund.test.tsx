@@ -1,5 +1,6 @@
 import * as React from "react";
 import { act } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { RecordInlineReturnDialog } from "./RecordInlineReturnDialog";
 import type { InlineReturnQuoteResponse, InlineReturnRefundEligibility } from "@routeflow/types";
@@ -1158,6 +1159,34 @@ describe("SA-929: the words after submit come from the server's answer", () => {
       expect.anything(),
       expect.objectContaining({ resolution: "REFUND", tender: "CHECK", amount: 11.5 }),
     );
+  });
+
+  it("a return worth 0.00 says there is no credit memo (W-3140)", async () => {
+    await toQuote(quote({ total: 0, canRefund: false }));
+    fireEvent.click(confirmBtn(/^take back items/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk({ ...RECORD, status: "RECEIVED", creditNoteId: null, refundAmount: null });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Return saved\. No credit memo\.$/,
+    );
+  });
+
+  // the order page and the invoice share one cached returns list: a refund is its own call, after the save's refresh
+  it.each([
+    ["paid", () => refundReturn.mockResolvedValue({ ...RECORD, refundAmount: "12.4000" })],
+    [
+      "already done (the first answer was lost)",
+      () => refundReturn.mockRejectedValue(apiErr(409, "RETURN_ALREADY_RESOLVED")),
+    ],
+  ])("the returns lists are read again after a refund that was %s", async (_what, arrange) => {
+    arrange();
+    const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+    await refundFlow();
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalled());
+    captureOk();
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["returns"] }));
+    spy.mockRestore();
   });
 
   it("a store-credit answer reads 'given as store credit' with the server's figure", async () => {

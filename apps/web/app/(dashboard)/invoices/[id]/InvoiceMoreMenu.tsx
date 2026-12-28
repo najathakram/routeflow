@@ -31,7 +31,7 @@ export function InvoiceMoreMenu({
   const allowed = useReturnsAllowed();
   const hasReturns = useHasAddon(ORDERS_INLINE_RETURNS_ADDON);
   const [open, setOpen] = React.useState(false);
-  const { list, failed } = useSaleReturns(invoice.orderId);
+  const { list, failed, fresh } = useSaleReturns(invoice.orderId);
   // what this page saved, from the save's own answer: counted until the list has it, not on its own saved screen
   const [saved, setSaved] = React.useState<Return[]>([]);
   const [now, setNow] = React.useState<string[]>([]); // saved since the form was opened
@@ -53,7 +53,7 @@ export function InvoiceMoreMenu({
     if (!credit && (l.refundedAt || !mine?.refundedAt)) known.set(l.id, l);
   }
   const earlier = [...known.values()].filter((r) => !now.includes(r.id));
-  const past = alreadyReturned(earlier) + (failed ? " Couldn't check earlier returns." : "");
+  const past = alreadyReturned(earlier, fresh) + (failed ? " Couldn't check earlier returns." : "");
   const box = React.useRef<HTMLSpanElement>(null);
   const qc = useQueryClient();
   const { orderId, customer } = invoice;
@@ -99,7 +99,6 @@ export function InvoiceMoreMenu({
           onRecorded={(ret, info) => {
             keep(ret, info);
             invalidateInvoiceMoney(qc);
-            qc.invalidateQueries({ queryKey: ["returns"] }); // the card: a refund is its own call
           }}
         />
       )}

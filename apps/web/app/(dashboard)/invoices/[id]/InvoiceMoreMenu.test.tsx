@@ -91,7 +91,6 @@ describe("InvoiceMoreMenu: Record return (W-3140)", () => {
     const props = mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0];
     props.onRecorded({ id: "r1" });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
-    expect(spy).toHaveBeenCalledWith({ queryKey: ["returns"] });
   });
 
   // measured on master: 2 sold, 2 back for $20.00 cash, and the form opens again with nothing refused
