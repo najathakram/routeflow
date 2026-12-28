@@ -125,6 +125,41 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
+  it.each<[string, () => unknown]>([
+    ["Escape", () => fireEvent.keyDown(document.activeElement as Element, { key: "Escape" })],
+    ["the X", () => fireEvent.click(screen.getByLabelText("Close"))],
+    ["Close", () => fireEvent.click(screen.getByText("Close"))],
+  ])(
+    "W-7: a second click outside while Save runs, or under the message, doesn't close it; %s does",
+    async (_name, close) => {
+      mockPost.mockRejectedValueOnce(lost);
+      let answer: (v: unknown) => void = () => undefined;
+      mockPost.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      const { onClose } = openWindow();
+      await press(1);
+      await new Promise((r) => setTimeout(r, 20)); // the window listens outside a moment after it opens
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^save$/i })));
+      await waitFor(() => expect(screen.queryByText(UNSAVED)).toBeNull());
+      fireEvent.pointerDown(document.body);
+      expect(onClose).not.toHaveBeenCalled();
+      await act(async () =>
+        answer({ data: { mode: "ADJUST", stockAfter: 90, stockNow: 90, replayed: true } }),
+      );
+      expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+      fireEvent.pointerDown(document.body);
+      expect(onClose).not.toHaveBeenCalled();
+      close();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("W-7: before anything is sent a press outside closes it, as before", async () => {
+    const { onClose } = openWindow();
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.pointerDown(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("W-3: the new stock shows, what was typed and the sentence stay while typing, and 12 is sent", async () => {
     mockPost.mockRejectedValueOnce(lost);
     const general = jest.fn();
