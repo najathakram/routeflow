@@ -47,6 +47,7 @@ type Row = Record<string, any>;
 function matches(row: Row, where: Row | undefined): boolean {
   if (!where) return true;
   return Object.entries(where).every(([key, cond]) => {
+    if (key === "AND") return (cond as Row[]).every((w) => matches(row, w));
     if (key === "OR") return (cond as Row[]).some((w) => matches(row, w));
     if (key === "NOT") return !matches(row, cond as Row);
     const v = row[key];

@@ -406,6 +406,10 @@ const INVENTORY_WRITERS: Record<string, WriterClass> = {
     kind: "caller-locked",
     callers: ["setCostBasis", "bulkSetCostBasis", "commitStockCountBatch"],
   },
+  "InventoryService.replayAfterBackdated": {
+    kind: "caller-locked",
+    callers: ["recordPurchase", "recordAdjustment", "countProduct"],
+  },
   "InventoryService.postPoReceipt": {
     kind: "caller-locked",
     callers: ["receivePurchaseOrder", "updatePurchaseOrder"],
