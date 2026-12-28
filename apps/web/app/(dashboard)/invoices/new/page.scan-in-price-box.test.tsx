@@ -127,7 +127,8 @@ const names = () =>
     .filter(Boolean);
 
 const FEE = /^fee or correction \(no products\)$/i;
-async function form(basis = FEE, customer = "Acme Co") {
+const SALE = /^new invoice/i;
+async function form(basis = SALE, customer = "Acme Co") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(await screen.findByRole("button", { name: basis }));
@@ -135,7 +136,7 @@ async function form(basis = FEE, customer = "Acme Co") {
   await user.click(await screen.findByText(customer));
   return user;
 }
-async function open(code = A, name = "Alpha", basis = FEE, customer = "Acme Co") {
+async function open(code = A, name = "Alpha", basis = SALE, customer = "Acme Co") {
   const user = await form(basis, customer);
   await user.type(bar(), `${code}{Enter}`);
   await screen.findByDisplayValue(name);
@@ -146,15 +147,17 @@ async function into(user: User, el: HTMLElement, keys: string) {
   await user.click(el);
   if (keys) await user.keyboard(keys);
 }
-async function sent(user: User) {
-  await user.click(screen.getByRole("button", { name: /save as draft/i }));
-  await waitFor(() => expect(mockCreate).toHaveBeenCalled());
-  const dto = mockCreate.mock.calls[0][0] as { items: Array<Record<string, unknown>> };
+async function sent(user: User, basis = SALE) {
+  const [button, save] =
+    basis === FEE ? [/save as draft/i, mockCreate] : [/issue invoice/i, mockSale];
+  await user.click(screen.getByRole("button", { name: button }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const dto = save.mock.calls[0][0] as { items: Array<Record<string, unknown>> };
   return dto.items.map(({ productId, unitPrice, qty }) => [productId, unitPrice, qty]);
 }
 /** A barcode lookup the test releases itself. */
 function held() {
-  let done!: (product?: unknown) => void;
+  let done = (_product?: unknown) => {};
   mockAnswer = () =>
     new Promise((ok, no) => {
       done = (p) => (p ? ok({ data: p }) : no({ response: { status: 404 } }));
@@ -238,12 +241,6 @@ describe("W-3205 a scan in a price or count box", () => {
       expect(screen.getByTitle("Extra pieces")).toHaveValue(code === SODA_UNIT ? 1 : 0);
     });
     expect(await sent(user)).toEqual([["p-s", 60, qty]]);
-  });
-
-  it("takes the longest barcode the digits end in, after typed digits too", async () => {
-    const user = await open();
-    await into(user, price(), `5${B}{Enter}`); // ends in B and in the 8 digits inside it
-    await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
   });
 
   it.each([
@@ -405,10 +402,13 @@ describe("W-3205 the server's loose matching", () => {
     expect(await sent(user)).toEqual([["p-a", Number(keys), 1]]);
   }
 
-  // INSIDE_B has no leading zero, B has one
-  it.each(["10", "20", "100"].flatMap((typed) => [INSIDE_B, B].map((code) => [typed, code])))(
-    "never shortens a typed %s before %s",
-    async (typed, code) => staysTyped(typed + code),
+  // INSIDE_B has no leading zero, B has one; 77771 and the code have a bad check digit
+  it.each(
+    ["0", "00", "1", "5", "10", "100", "77771"].flatMap((typed) =>
+      [INSIDE_B, B].map((code) => [typed, code]),
+    ),
+  )("reads no code after a typed %s without a point, before %s", async (typed, code) =>
+    staysTyped(typed + code),
   );
 
   it("never shortens a count of 10", async () => {
@@ -446,11 +446,9 @@ describe("W-3205 the server's loose matching", () => {
   });
 
   it.each([
-    ["13 digits with a bad check digit", "77771", INSIDE_B, 77771],
     ["a bare scan of a code with a leading zero", "", B, 4],
-    ["a typed 5, then a code with a leading zero", "5", B, 5],
-    ["a typed 1, then the 12 stored digits", "1", B, 1],
-    ["a typed 5, then a code without one", "5", INSIDE_B, 5],
+    ["a typed 5., then a code with a leading zero", "5.", B, 5],
+    ["a typed 5.2, then the same code", "5.2", B, 5.2],
   ])("still adds: %s", async (_, typed, code, value) => {
     const user = await open();
     await into(user, price(), `${typed}${code}{Enter}`);
@@ -462,12 +460,12 @@ describe("W-3205 the server's loose matching", () => {
   it.each([
     ["in order", [0, 1]],
     ["second first", [1, 0]],
-  ])("ends on the typed 5 when two scans answer %s", async (_, order) => {
+  ])("ends on the typed 5.00 when two scans answer %s", async (_, order) => {
     const user = await open();
     const waiting: Array<() => void> = [];
     mockAnswer = (code) =>
       new Promise((ok, no) => waiting.push(() => void mockLookup(code).then(ok, no)));
-    await into(user, price(), `5${B}{Enter}`);
+    await into(user, price(), `5.00${B}{Enter}`);
     const first = waiting.splice(0);
     await user.keyboard(`${B}{Enter}`);
     const scans = [first, waiting.splice(0)];
@@ -575,7 +573,7 @@ describe("W-3205 while the lookup runs", () => {
   ] as const)(
     "another customer picked: never the first one's price, %s box",
     async (_, box, typed, value) => {
-      const user = await open(A, "Alpha", FEE, "Acme Two");
+      const user = await open(A, "Alpha", SALE, "Acme Two");
       expect(price().value).toBe("3.00");
       if (typed) {
         await into(user, box(), typed);
@@ -593,16 +591,6 @@ describe("W-3205 while the lookup runs", () => {
       ]);
     },
   );
-
-  it.each(["0", "00", "0.00"])("keeps a typed %s: the item is free", async (typed) => {
-    const user = await open();
-    await into(user, price(), `${typed}${INSIDE_B}{Enter}`);
-    await waitFor(() => expect(names()).toEqual(["Alpha", "Gamma"]));
-    expect(await sent(user)).toEqual([
-      ["p-a", 0, 1],
-      ["p-g", 2, 1],
-    ]);
-  });
 
   it.each(["10.00", "5.0", "0.00"])(
     "still adds a code with a front 0 after a typed %s",
@@ -642,7 +630,7 @@ describe("W-3205 while the lookup runs", () => {
 
   it("leaves a fee alone where fees take no products", async () => {
     mockRole = "SUPER_ADMIN";
-    const user = await form();
+    const user = await form(FEE);
     await user.type(await screen.findByPlaceholderText("Description…"), "Late fee");
     await into(user, price(), "25");
     await user.tab();
@@ -653,7 +641,7 @@ describe("W-3205 while the lookup runs", () => {
   });
 
   it("changes nothing on a sale locked behind an unknown outcome", async () => {
-    const user = await open(A, "Alpha", /^new invoice/i);
+    const user = await open();
     const release = held();
     await into(user, price(), `${B}{Enter}`);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
@@ -684,7 +672,7 @@ describe("W-3205 the customer's prices land or start loading in the middle of a 
     const all: unknown[] = [];
     for (const n of digits) {
       all.push(await sent(await scan(n)));
-      mockCreate.mockClear();
+      mockSale.mockClear();
       cleanup();
       localStorage.clear();
     }
@@ -743,8 +731,8 @@ describe("W-3205 the customer's prices land or start loading in the middle of a 
 
 describe.each([
   ["fee", FEE],
-  ["sale", /^new invoice/i],
-] as const)("W-3205 a scan-field scan is never lost to loading prices, %s", (kind, basis) => {
+  ["sale", SALE],
+] as const)("W-3205 a scan-field scan is never lost to loading prices, %s", (_, basis) => {
   const beta = { ...BETA, priceTier2: "6.00" };
   const pick = async (user: User, name: string) => {
     const remove = screen.queryByRole("button", { name: /remove customer/i });
@@ -753,13 +741,7 @@ describe.each([
     await user.click(await screen.findByText(name));
   };
   const scan = (user: User, code: string) => user.type(bar(), `${code}{Enter}`);
-  async function lines(user: User) {
-    if (kind === "fee") return sent(user);
-    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
-    await waitFor(() => expect(mockSale).toHaveBeenCalled());
-    const { items } = mockSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> };
-    return items.map(({ productId, unitPrice, qty }) => [productId, unitPrice, qty]);
-  }
+  const lines = (user: User) => sent(user, basis);
   /** Alpha on Acme Co's invoice, Beta scanned and not answered yet. */
   async function scanned() {
     const user = await open(A, "Alpha", basis);
@@ -886,7 +868,7 @@ describe("W-3205 after the answer", () => {
       await user.pointer({ target: box(), offset: at, keys: "[MouseLeft]" });
       await user.keyboard("12");
       expect((await sent(user))[0]).toEqual(["p-a", unitPrice, qty]);
-      mockCreate.mockClear();
+      mockSale.mockClear();
       cleanup();
       localStorage.clear();
     }
@@ -904,7 +886,6 @@ describe("W-3205 the scan field answers for the line whose box is scanned into",
   }
   const boxes = [
     ["price", () => price()],
-    ["discount", () => screen.getByLabelText("Line discount")],
     ["count", () => screen.getByLabelText("Qty")],
   ] as const;
 
@@ -956,62 +937,92 @@ describe("W-3205 the scan field answers for the line whose box is scanned into",
   });
 });
 
-describe("W-3205 a front 0: the codes already sent on the page tell the scanner's from a typed one", () => {
-  const C = "850000000018";
-  /** Gamma stored as `stored`; after `before` in the scan field, `keys` in the first line's price box. */
-  async function scan(stored: string, before: string[], keys: string) {
-    catalog[stored] = GAMMA;
+describe("W-3205 never worse than before", () => {
+  const nap = (ms: number) =>
+    act(async () => void (await new Promise((done) => setTimeout(done, ms))));
+
+  it("a fee or correction reads no scan in a box: two barcodes left in two boxes are refused", async () => {
+    const user = await open(A, "Alpha", FEE);
+    await user.type(bar(), `${B}{Enter}`);
+    await screen.findByDisplayValue("Beta");
+    await into(user, screen.getAllByLabelText("Line discount")[0], `${B}{Enter}`);
+    await nap(50);
+    await into(user, price(1), INSIDE_B.slice(0, 4));
+    await loading(true);
+    await user.keyboard(`${INSIDE_B.slice(4)}{Enter}`);
+    await loading(false);
+    await user.click(screen.getByRole("button", { name: /save as draft/i }));
+    expect(await screen.findByText(/line discount cannot exceed/i)).toBeInTheDocument();
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(names()).toEqual(["Alpha", "Beta"]);
+  });
+
+  it.each([
+    ["never scanned", []],
+    ["12 digits scanned", [B]],
+    ["13 digits, typed by hand", [`0${B}`]],
+  ])("a front 0 and 12 digits stay the price, never 0.00: %s", async (_, before) => {
+    const C = "850000000018";
+    catalog[C] = GAMMA;
     const user = await open();
     for (const code of before) {
       await user.type(bar(), `${code}{Enter}`);
-      await waitFor(() => expect(bar()).toHaveValue(""));
       await screen.findByDisplayValue("Beta");
     }
-    await into(user, price(), `${keys}{Enter}`);
-    await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
-    delete catalog[stored];
-    const lines = await sent(user);
-    return [lines[0][1], ...names()];
-  }
-
-  it("a typed 0 before 12 digits is free once a 12-digit code was scanned", async () => {
-    expect(await scan(C, [B], `0${C}`)).toEqual([0, "Alpha", "Beta", "Gamma"]);
-  });
-
-  it("a typed 0 before 13 digits is free once a 13-digit code was scanned", async () => {
-    expect(await scan("4000000000013", [], "04000000000013")).toEqual([0, "Alpha", "Gamma"]);
-  });
-
-  it("never bills a free item when the code is stored with its front 0", async () => {
-    expect(await scan(`0${C}`, [B], `0${C}`)).toEqual([0, "Alpha", "Beta", "Gamma"]);
-  });
-
-  it("stays typed when the page has not seen the scanner", async () => {
-    expect(await scan(`0${C}`, [], `0${C}`)).toEqual([Number(C), "Alpha"]);
-  });
-
-  it("a scanner that adds a front 0", async () => {
-    expect(await scan(C, [`0${B}`], `0${C}`)).toEqual([4, "Alpha", "Beta", "Gamma"]);
-  });
-
-  it("both shapes seen: the digits stay", async () => {
-    expect(await scan(C, [B, `0${B}`], `0${C}`)).toEqual([Number(C), "Alpha", "Beta"]);
-  });
-
-  it("a code sent with its list on screen was typed by hand: it tells nothing", async () => {
-    mockRows = [{ id: "p-b", name: "Beta", isActive: true }];
-    catalog[C] = GAMMA;
-    const user = await open();
-    await user.type(bar(), B);
-    // the list has settled on the whole code (150 ms)
-    await act(async () => void (await new Promise((done) => setTimeout(done, 250))));
-    await user.keyboard("{Enter}");
-    await screen.findByDisplayValue("Beta");
-    mockRows = [];
     await into(user, price(), `0${C}{Enter}`);
-    await waitFor(() => expect(price()).not.toHaveFocus());
+    await nap(50);
     delete catalog[C];
     expect((await sent(user))[0]).toEqual(["p-a", Number(C), 1]);
+    expect(names()).not.toContain("Gamma");
+  });
+
+  it.each([
+    ["", 9912345678],
+    ["5.", 5.99],
+    ["12.5", 12.59],
+    ["3.45", 3.45],
+  ])("typed %s, then an unknown code that ends in Beta's", async (typed, value) => {
+    catalog["12345678"] = { ...BETA, barcode: "12345678" };
+    const user = await open();
+    await into(user, price(), `${typed}9912345678{Enter}`);
+    await nap(50);
+    delete catalog["12345678"];
+    expect(await sent(user)).toEqual([["p-a", value, 1]]);
+  });
+
+  it.each([
+    ["after the answer", true],
+    ["before it", false],
+  ])("99999999, Enter, 12 and Enter %s adds nothing", async (_, answered) => {
+    mockRows = [{ ...BETA, isActive: true }];
+    const user = await open();
+    const release = held();
+    await into(user, price(), "99999999{Enter}");
+    if (answered) await release();
+    await user.keyboard("12");
+    await nap(250); // the list has settled on 12
+    await user.keyboard("{Enter}");
+    if (!answered) await release();
+    await user.keyboard("12{Enter}");
+    await nap(250);
+    expect(names()).toEqual(["Alpha"]);
+    expect(bar()).toHaveValue("");
+    expect(bar()).not.toHaveFocus();
+    expect(await sent(user)).toEqual([["p-a", 99999999, 1]]);
+  });
+
+  it("a name typed after a click into the scan field during the lookup is still picked", async () => {
+    mockRows = [{ ...BETA, isActive: true }];
+    const user = await open();
+    const release = held();
+    await into(user, price(), "99999999{Enter}");
+    await user.click(bar());
+    await user.keyboard("bet");
+    await nap(250);
+    await release();
+    expect(bar()).toHaveValue("bet");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(names()).toEqual(["Alpha", "Beta"]));
   });
 });
 
@@ -1084,7 +1095,7 @@ describe("W-3205 nothing waits for a box scan", () => {
   });
 
   it("a sale locked behind an unknown outcome has it already", async () => {
-    const user = await open(A, "Alpha", /^new invoice/i);
+    const user = await open();
     const own = await boxThenField(user, price(), B);
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockSale).toHaveBeenCalled());
