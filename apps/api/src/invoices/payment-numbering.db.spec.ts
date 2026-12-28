@@ -4,8 +4,8 @@
  * `payment-requests.service.ts:853`). Design of record:
  * `.claude/pipeline/2026-09-08-numbering-siblings/cause-ruling.md` §2 (D3). Binding facts:
  * `cause-refutation.md` §2.3 (the live cross-tenant collision + the aggravating settlement-stall
- * path), §4 (InvoicePayment.paymentNumber is GLOBALLY unique — the only non-PK unique on the
- * model), §5 (all three PAY sites run inside `tenantTransaction`, never standalone).
+ * path), §4 (InvoicePayment.paymentNumber was GLOBALLY unique then; W-3329 made it unique per
+ * business), §5 (all three PAY sites run inside `tenantTransaction`, never standalone).
  *
  * WHY THE DB LANE (L-061): the cross-tenant collision on a GLOBAL unique (`P2002`) and a real
  * transaction rollback leaving the counter untouched are only provable against a REAL Postgres —
@@ -36,7 +36,8 @@
  *
  * RED-GATE FILE: every test here must FAIL on today's code on its own predicted wrong value. The
  * plan's GREEN pin for this area (T2d PIN-B269-D, sites 1/2's unchanged format) therefore lives in
- * the sibling `payment-numbering-pins.db.spec.ts`, not in this file.
+ * the sibling `payment-numbering-pins.db.spec.ts`, not in this file. The W-3329 block at the end has
+ * its own guards (G1, G2), green before and after.
  */
 
 // Prevent Jest from traversing ESM-only dependencies (same guard as invoices.service.spec.ts /
@@ -70,6 +71,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { NumberingService } from "../import/numbering.service";
+import { AfterCommit } from "../common/after-commit";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 
@@ -208,6 +210,7 @@ describeDb(
       await prisma.advancePayment.deleteMany({ where: { tenantId } });
       await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
       await prisma.invoice.deleteMany({ where: { tenantId } });
+      await prisma.order.deleteMany({ where: { tenantId } });
       // Sites 1/3 key their counter row by the ambient tenantId (never "singleton" once a
       // context exists) — id equals the tenant id we created.
       await prisma.paymentCounter.deleteMany({ where: { id: tenantId } });
@@ -216,9 +219,9 @@ describeDb(
       await prisma.tenant.delete({ where: { id: tenantId } });
     }
 
-    async function seedTenant(label: string): Promise<{ id: string; slug: string }> {
+    async function seedTenant(label: string, id?: string): Promise<{ id: string; slug: string }> {
       const slug = freshTenantSlug(label);
-      const tenant = await prisma.tenant.create({ data: { slug, name: `B269 ${slug}` } });
+      const tenant = await prisma.tenant.create({ data: { id, slug, name: `B269 ${slug}` } });
       createdTenantIds.push(tenant.id);
       return { id: tenant.id, slug };
     }
@@ -415,5 +418,146 @@ describeDb(
       });
       expect(singletonAfter?.next ?? null).toBe(singletonBefore?.next ?? null);
     }, 30_000);
+
+    describe("W-3329: a payment number is unique per business", () => {
+      type Biz = { id: string; customerId: string };
+      type Door = (biz: Biz, invoiceId: string) => Promise<unknown>;
+
+      async function seedBiz(label: string, id?: string): Promise<Biz> {
+        const tenant = await seedTenant(label, id);
+        return { id: tenant.id, customerId: (await seedCustomer(tenant.id, label)).id };
+      }
+      /** Two businesses whose ids share their first six characters, so both mint `PAY-<six>-`. */
+      async function seedPair(): Promise<{ prefix: string; a: Biz; b: Biz }> {
+        const six = randomUUID().slice(0, 6);
+        const a = await seedBiz("a", six + randomUUID().slice(6));
+        const b = await seedBiz("b", six + randomUUID().slice(6));
+        return { prefix: `PAY-${six.toUpperCase()}`, a, b };
+      }
+      const newInvoice = async (biz: Biz) => (await seedInvoice(biz.id, biz.customerId, 100)).id;
+
+      const invoicePage: Door = (biz, invoiceId) =>
+        tenantCtx.run(biz.id, () =>
+          invoicesService.recordPayment(invoiceId, { amount: 100, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
+        );
+      const paymentsPage: Door = (biz, invoiceId) =>
+        tenantCtx.run(biz.id, () =>
+          invoicesService.recordStandalonePayment(
+            {
+              customerId: biz.customerId,
+              totalAmount: 100,
+              method: "CASH",
+              allocations: [{ invoiceId, amount: 100 }],
+            } as any,
+            { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+          ),
+        );
+      const driverStop: Door = async (biz, invoiceId) => {
+        const order = await prisma.order.create({
+          data: {
+            tenantId: biz.id,
+            customerId: biz.customerId,
+            orderNumber: `ORD-${randomUUID().slice(0, 8)}`,
+          },
+        });
+        await prisma.invoice.update({ where: { id: invoiceId }, data: { orderId: order.id } });
+        return tenantCtx.run(biz.id, () =>
+          prisma.tenantTransaction((tx: any) =>
+            invoicesService.recordDeliveryPaymentInTx(
+              tx,
+              new AfterCommit(),
+              [order.id],
+              100,
+              "CASH",
+              null,
+              null,
+              TEST_RECORDER,
+            ),
+          ),
+        );
+      };
+
+      /** "saved", or the database's own words for the refusal. */
+      const attempt = (door: Door, biz: Biz, invoiceId: string): Promise<string> =>
+        door(biz, invoiceId).then(
+          () => "saved",
+          (e: any) => `${e?.code} ${JSON.stringify(e?.meta)}`,
+        );
+      const stateOf = async (id: string) => {
+        const inv = await prisma.invoice.findUniqueOrThrow({
+          where: { id },
+          include: { payments: true },
+        });
+        return [inv.status, ...inv.payments.map((p) => p.paymentNumber)];
+      };
+
+      it.each([
+        ["T1 invoice page", invoicePage],
+        ["T2 Payments page", paymentsPage],
+        ["T3 driver stop", driverStop],
+      ])(
+        "%s: a second business with the same six characters saves its first payment",
+        async (_name, door) => {
+          const { prefix, a, b } = await seedPair();
+          const invA = await newInvoice(a);
+          const invB = await newInvoice(b);
+          expect(await attempt(door, a, invA)).toBe("saved");
+          const second = await attempt(door, b, invB);
+          expect({ second, a: await stateOf(invA), b: await stateOf(invB) }).toEqual({
+            second: "saved",
+            a: ["PAID", `${prefix}-0001`],
+            b: ["PAID", `${prefix}-0001`],
+          });
+        },
+        30_000,
+      );
+
+      it("T4 the first business is not blocked by the second", async () => {
+        const { prefix, a, b } = await seedPair();
+        for (let i = 0; i < 3; i++) await invoicePage(a, await newInvoice(a));
+        const invB = await newInvoice(b);
+        for (let i = 0; i < 5 && (await attempt(paymentsPage, b, invB)) !== "saved"; i++);
+        const fourth = await newInvoice(a);
+        const result = await attempt(invoicePage, a, fourth);
+        expect([result, ...(await stateOf(fourth))]).toEqual(["saved", "PAID", `${prefix}-0004`]);
+      }, 30_000);
+
+      it("T5 no document number is unique across businesses", async () => {
+        const rows = await prisma.$queryRaw<{ name: string }[]>`
+          SELECT i.relname::text AS name FROM pg_index x
+          JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid
+          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = x.indkey[0]
+          WHERE x.indisunique AND x.indnatts = 1 AND a.attname LIKE '%Number'
+            AND EXISTS (SELECT 1 FROM pg_attribute b WHERE b.attrelid = t.oid AND b.attname = 'tenantId')`;
+        expect(rows.map((r) => r.name)).toEqual([]);
+      });
+
+      it("G1 ten payments at the same moment in one business take 1 to 10", async () => {
+        const biz = await seedBiz("g1");
+        const ids: string[] = [];
+        for (let i = 0; i < 10; i++) ids.push(await newInvoice(biz));
+        await Promise.all(ids.map((id, i) => (i % 2 ? paymentsPage : invoicePage)(biz, id)));
+        const rows = await prisma.invoicePayment.findMany({ where: { tenantId: biz.id } });
+        const numbers = rows.map((r) => Number(r.paymentNumber!.slice(-4))).sort((x, y) => x - y);
+        expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      }, 30_000);
+
+      it("G2 the same number twice inside one business is refused", async () => {
+        const biz = await seedBiz("g2");
+        const row = {
+          tenantId: biz.id,
+          invoiceId: await newInvoice(biz),
+          amount: 1,
+          method: "CASH" as const,
+          paymentNumber: `PAY-${tenantShort(biz.id)}-0001`,
+        };
+        await prisma.invoicePayment.create({ data: row });
+        await expect(prisma.invoicePayment.create({ data: row })).rejects.toMatchObject({
+          code: "P2002",
+        });
+      });
+    });
   },
 );

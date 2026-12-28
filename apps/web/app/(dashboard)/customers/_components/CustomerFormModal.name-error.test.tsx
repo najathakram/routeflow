@@ -85,7 +85,7 @@ describe("CustomerFormModal — refused name (B956)", () => {
     const { rerender } = renderWithProviders(ui); // open first, then SUBMIT fails (as in real use)
     await openSettled();
     createError = axiosRefusal("businessName");
-    rerender(ui);
+    rerender(React.cloneElement(ui));
 
     const banner = screen.getByRole("alert");
     expect(banner).toHaveTextContent(
@@ -103,7 +103,7 @@ describe("CustomerFormModal — refused name (B956)", () => {
     const { rerender } = renderWithProviders(ui);
     await openSettled();
     createError = axiosRefusal("contactName");
-    rerender(ui);
+    rerender(React.cloneElement(ui));
     expect(screen.getByLabelText(/^Contact Name/)).toHaveFocus();
   });
 
@@ -114,7 +114,7 @@ describe("CustomerFormModal — refused name (B956)", () => {
     const { rerender } = renderWithProviders(ui);
     await openSettled();
     createError = new Error("Email or username already taken");
-    rerender(ui);
+    rerender(React.cloneElement(ui));
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(scrollIntoView).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/^Business Name/)).not.toHaveFocus();

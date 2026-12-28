@@ -106,8 +106,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     return id;
   }, []);
 
+  // The same object while messages open and close, so a message never redraws the screens that use them (W-3404).
+  const api = React.useMemo(
+    () => ({ toast: addToast, dismiss: removeToast }),
+    [addToast, removeToast],
+  );
   return (
-    <ToastContext.Provider value={{ toast: addToast, dismiss: removeToast }}>
+    <ToastContext.Provider value={api}>
       <RadixToast.Provider swipeDirection="right">
         {children}
         {toasts.map((t) => {

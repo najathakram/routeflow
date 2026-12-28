@@ -89,10 +89,11 @@ export interface CostUnitAsk {
 }
 
 /**
- * Does a new piece cost look like it was meant in the other unit? Fires when (a) the cost of one `factor` unit is
- * more than BOX_COST_SUSPECT_RATIO x that unit's price, or (b) it is within UNIT_ASK_TOLERANCE of the last bill's
- * piece cost times or divided by `factor`. A last bill that is itself suspect against the price is ignored. Never
- * compares with the current average cost: that is the figure being repaired.
+ * Does a new piece cost look like it was meant in the other unit? The one question rule, for typing and for the import
+ * (W-3297). Fires when (a) it is above the price of one piece (`levelPrice` / `factor`, at 4 dp), or (b) it is within
+ * UNIT_ASK_TOLERANCE of the last bill's piece cost times or divided by `factor`. A last bill that is itself suspect
+ * against the price is ignored. A typed cost is never compared with the current average cost (that is the figure being
+ * repaired); the import passes the stored average as its anchor and only listens when `alt` is the smaller figure.
  */
 export function costUnitAsk(p: {
   pieceCost: number;
@@ -103,7 +104,8 @@ export function costUnitAsk(p: {
   const { pieceCost, factor } = p;
   if (!(factor > 1) || !(pieceCost > 0)) return null;
   const asTyped = round4(pieceCost);
-  if (isCaseCostSuspect(costPerSellingUnit(pieceCost, factor), p.levelPrice)) {
+  const price = Number(p.levelPrice ?? 0);
+  if (price > 0 && asTyped > round4(price / factor)) {
     return { asTyped, alt: pieceCostFromSellingUnit(String(pieceCost), factor) };
   }
   const last = Number(p.lastReceivePieceCost ?? 0);

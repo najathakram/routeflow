@@ -15,6 +15,7 @@ let mockInvoiceFirst = false;
 let mockOrderStatus = "CONFIRMED";
 let mockPaid = "0.00";
 let mockCounterSale = false;
+let mockGoods: unknown = null;
 const mockVoid = jest.fn();
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceFirstBusiness: () => mockInvoiceFirst,
@@ -77,6 +78,7 @@ jest.mock("@/lib/api/invoices", () => {
         orderId: "o1",
         order: { status: mockOrderStatus, counterSale: mockCounterSale },
         voidSaleOffered: mockOffered,
+        goodsStillOut: mockGoods,
       },
       isLoading: false,
       isError: false,
@@ -114,6 +116,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockOrderStatus = "CONFIRMED";
     mockPaid = "0.00";
     mockCounterSale = false;
+    mockGoods = null;
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -242,5 +245,20 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
       "aria-disabled",
       "true",
     );
+  });
+
+  it("W-3319 a void invoice names the goods still out, also without the finance right", () => {
+    mockStatus = "VOID";
+    mockOffered = false;
+    mockOrderStatus = "DELIVERED";
+    mockDenied = ["FINANCE"];
+    const product = { id: "p1", name: "Acme Widget", unit: "ea", unitsPerBox: null, pieces: 10 };
+    mockGoods = {
+      orderId: "o1",
+      orderNumber: "ORD-00001",
+      products: [product],
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Acme Widget: 10 ea");
   });
 });
