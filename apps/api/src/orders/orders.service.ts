@@ -1736,7 +1736,10 @@ export class OrdersService implements OnApplicationBootstrap {
               select: STOCK_SETTLE_SELECT,
             });
             const demoted = { id, status: OrderStatus.PENDING };
-            await this.settleStockForEdit(tx, demoted, activeItems, [], user, { notes: "DEMOTE" });
+            const event = { notes: "DEMOTE" };
+            await this.settleStockForEdit(tx, demoted, activeItems, [], user, event, {
+              lessCounted: true,
+            });
             return tx.order.findUniqueOrThrow({ where: { id } });
           },
           { isolationLevel: "Serializable", timeout: 15_000 },
@@ -4497,8 +4500,9 @@ export class OrdersService implements OnApplicationBootstrap {
         locked.map((inv) => inv.id),
       );
       // B284: the cancel's stock unwind (SALE row, notes DELETE) — Order, then Products, then the releases.
+      const event = { notes: "DELETE" };
       if (held)
-        await this.settleStockForEdit(tx, held.order, held.lines, [], user, { notes: "DELETE" });
+        await this.settleStockForEdit(tx, held.order, held.lines, [], user, event, held.opts);
       await this.creditNotes.releaseOrderCreditsInTx(tx, id);
       await teardownOrderInvoicesInTx(tx, locked, {
         invoicesService: this.invoicesService,

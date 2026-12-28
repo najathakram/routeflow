@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type { GoodsStillOut } from "@routeflow/types";
+import { NOT_MARKED } from "../../inventory/stock-mark";
 import { bookedPieces } from "../../orders/order-stock";
 import { productDisplayName } from "../../products/product-display-name";
 import { DEAD_RETURN_STATUSES } from "../../returns/return-statuses";
@@ -25,7 +26,9 @@ export async function goodsStillOut(
     where: {
       id: { in: [...booked.keys()].filter((id) => booked.get(id)) },
       // A count or correction since the void wrote what is there: that product is settled.
-      stockMovements: { none: { type: "ADJUSTMENT", createdAt: { gt: firstVoid.createdAt } } },
+      stockMovements: {
+        none: { type: "ADJUSTMENT", createdAt: { gt: firstVoid.createdAt }, ...NOT_MARKED },
+      },
       // On a return of this sale, also one not received yet: receiving it puts the goods back.
       returnItems: {
         none: {

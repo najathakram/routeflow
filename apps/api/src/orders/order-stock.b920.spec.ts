@@ -255,3 +255,52 @@ describe("B920 — decrementStockForSale tests the per-product total, not each l
     expect(pending.get(lineB)).toBe(1);
   });
 });
+
+describe("W-3410: a draft placed again takes what is not delivered yet", () => {
+  const place = async (
+    products: P[],
+    line: object,
+    allowOversell = false,
+    customerFacing = false,
+  ) => {
+    const t = fakeTx(products);
+    const marks = await decrementStockForSale(
+      deps,
+      t.tx,
+      [{ productId: products[0].id, ...line } as never],
+      allowOversell,
+      { ...event, customerFacing },
+    );
+    return { rows: t.rows(), marks: [...marks.values()] };
+  };
+
+  it("4 of 10 delivered: 6 leave; 6 on the shelf are enough", async () => {
+    const products = [mango(6)];
+    expect((await place(products, { qty: 10, deliveredQty: 4 })).rows).toEqual([
+      { productId: "mango", quantity: -6, stockAfter: 0 },
+    ]);
+  });
+
+  it("5 on the shelf: refused as today, with the 6 it needs; a buyer gets the fixed sentence", async () => {
+    const line = { qty: 10, deliveredQty: 4 };
+    const staff = await refusal(() => place([mango(5)], line));
+    expect((staff.getResponse() as any).message).toBe(
+      "Insufficient stock: Mango (available: 5, requested: 6)",
+    );
+    const buyer = await refusal(() => place([mango(5)], line, false, true));
+    expect((buyer.getResponse() as any).message).toBe(CUSTOMER_INSUFFICIENT_STOCK_MESSAGE);
+  });
+
+  it("all of it delivered: nothing leaves and nothing is short, also below zero", async () => {
+    for (const deliveredQty of [10, 12])
+      expect((await place([mango(-3)], { qty: 10, deliveredQty })).rows).toEqual([]);
+  });
+
+  it("2 boxes and 6 pieces of a 12-pack, 18 delivered: 12 leave, and with 5 there 7 are on backorder", async () => {
+    const products = [water(5)];
+    const line = { qty: 30, boxes: 2, pieces: 6, unitsPerBox: 12, deliveredQty: 18 };
+    const { rows, marks } = await place(products, line, true);
+    expect(rows).toEqual([{ productId: "water", quantity: -12, stockAfter: -7 }]);
+    expect(marks).toEqual([7]);
+  });
+});

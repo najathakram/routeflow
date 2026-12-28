@@ -1,12 +1,14 @@
 import { ConflictException } from "@nestjs/common";
-import { Prisma, UserRole } from "@prisma/client";
+import { MovementType, Prisma, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { saleMovementRow } from "../inventory/sale-movement";
+import { STOCK_MARK } from "../inventory/stock-mark";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
+import { foundSinceGoodsLeft } from "./typed-count";
 import {
   applyCarriedMarkers,
   applyEditMarkers,
@@ -60,6 +62,7 @@ export type StockArgs<F> = F extends (deps: OrderStockDeps, ...rest: infer R) =>
  * code; they are re-exported here for the callers that import them from this file.
  */
 export { toPieces, type StockLineUnits };
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
 /**
  * `id` (a row that already exists: promotion, template cron, reopen) and `position` feed the SA-714
  * backorder marker only; they never touch the stock arithmetic.
@@ -67,6 +70,8 @@ export { toPieces, type StockLineUnits };
 export type StockLine = StockLineUnits & {
   productId: string;
   qty: any;
+  /** A draft placed again: these pieces are with the customer and left once already (W-3410). */
+  deliveredQty?: any;
   id?: string;
   position?: number | null;
 };
@@ -134,14 +139,15 @@ export async function decrementStockForSale(
   });
   // B703 (SA-136b): each line in PIECES, once — the oversell check, the decrement and the SALE row
   // all read this one number (a 2-box line of a 12-pack is 24, never 2).
-  const pieceLines = stockLines.map((li) => ({
-    productId: li.productId,
-    pieces: toPieces(
-      li,
-      li.qty,
-      lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox,
-    ),
-  }));
+  const pieceLines = stockLines.map((li) => {
+    const pack = lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox;
+    const pieces = toPieces(li, li.qty, pack);
+    const delivered = toPieces(li, li.deliveredQty ?? 0, pack);
+    return {
+      productId: li.productId,
+      pieces: delivered > 0 ? Math.max(0, round3(pieces - delivered)) : pieces,
+    };
+  });
 
   // B920: ONE per-product total, summed before anything is judged — the oversell check below, the
   // decrement and the SALE row all read it, so two lines of one product can never each pass alone.
@@ -166,7 +172,8 @@ export async function decrementStockForSale(
       const oosItems: string[] = [];
       for (const [productId, requested] of qtyByProduct) {
         const p = lockedProducts.find((lp: any) => lp.id === productId);
-        if (p && available(productId) < requested) {
+        // Nothing leaves (all of it is delivered): nothing can be short.
+        if (p && requested !== 0 && available(productId) < requested) {
           oosItems.push(
             `${p.name ?? productId} (available: ${available(productId)}, requested: ${requested})`,
           );
@@ -191,7 +198,12 @@ export async function decrementStockForSale(
       pending = await writeSaleMarkers(
         tx,
         saleMarkers({
-          lines: stockLines,
+          // Only what leaves now can be short, so a part-delivered line counts as its rest, in pieces.
+          lines: stockLines.map((li, i) =>
+            Number(li.deliveredQty) > 0
+              ? { ...li, qty: pieceLines[i].pieces, boxes: 0, pieces: pieceLines[i].pieces }
+              : li,
+          ),
           packByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, lp.unitsPerBox])),
           availableByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, available(lp.id)])),
           allowOversell,
@@ -245,7 +257,6 @@ function unlistedLineDeltas(
   heldItems: Array<{ id?: string; productId: string | null; qty: any; status?: string }>,
   finalActiveItems: Array<{ id?: string; productId: string | null; qty: any }>,
 ): number[] {
-  const round3 = (n: number) => Math.round(n * 1000) / 1000;
   const held = new Map<string, number>();
   for (const li of heldItems ?? []) {
     if (!li.productId && li.id && li.status !== "CANCELLED") held.set(li.id, Number(li.qty) || 0);
@@ -506,6 +517,10 @@ export async function settleStockForEdit(
     markerCarry?: ReadonlyMap<string, number>;
     /** SA-1506 PR-1a (B2): delivered quantities an admin correction restated, by line id; only the edit passes it. */
     correctedDelivered?: ReadonlyMap<string, number>;
+    /** W-3410: goods a typed count has found on the shelf since they left are in the stock already: not given back again. */
+    lessCounted?: boolean;
+    /** W-3410: pieces per product a return on another sale already took back from this order. */
+    lessReturned?: ReadonlyMap<string, number>;
   },
 ): Promise<void> {
   // SA-1506 A6 M-1: the "recreated" branch never reads the corrected map, so the goods a correction says never left
@@ -573,7 +588,6 @@ export async function settleStockForEdit(
   // a real delta and would write a phantom 1e-15 stock adjustment. Round to
   // the column's 3 decimals BEFORE the zero check, and write the ROUNDED
   // value.
-  const round3 = (n: number) => Math.round(n * 1000) / 1000;
   const zero: Parts = { fixed: 0, perPack: 0 };
   const productIds = [...new Set([...heldParts.keys(), ...requestedParts.keys()])];
   // RAW touched: requested − held changed (what the carrier refusal reads). EFFECTIVE touched
@@ -752,17 +766,44 @@ export async function settleStockForEdit(
     deps.tenantId as string,
     async () => {
       const rows: StockMovementRow[] = [];
+      const reference = orderStockReference(order.id);
+      const back = new Map<string, number>();
+      for (const [id, delta] of deltas)
+        if (delta < 0)
+          back.set(id, Math.max(0, round3(-delta - (opts?.lessReturned?.get(id) ?? 0))));
+      const found = opts?.lessCounted
+        ? await foundSinceGoodsLeft(db, order.id, reference, back)
+        : undefined;
       for (const [productId, delta] of deltas) {
         // A rise books −delta; B1050: the delta already nets the delivered floor per line (max(q, d)),
         // so a decrease credits exactly what it frees — no pooled per-product cap.
-        const row = await saleMovementRow(db, {
-          productId,
-          quantity: -delta,
-          reference: orderStockReference(order.id),
-          notes: event.notes,
-          performedById: user?.sub ?? event.performedById ?? null,
-        });
-        if (row) rows.push(row);
+        const counted = Math.min(back.get(productId) ?? 0, found?.get(productId) ?? 0);
+        const performedById = user?.sub ?? event.performedById ?? null;
+        const book = async (quantity: number, notes: string) => {
+          const row = await saleMovementRow(db, {
+            productId,
+            quantity,
+            reference,
+            notes,
+            performedById,
+          });
+          if (row) rows.push(row);
+        };
+        await book(round3((back.get(productId) ?? -delta) - counted), event.notes);
+        if (counted > 0) {
+          // The order has them no more, the count had them already: two rows that cancel out (no cost, no reason).
+          const notes = `${STOCK_MARK}${counted} already counted on the shelf, not added again`;
+          await book(counted, notes);
+          rows.push({
+            productId,
+            type: MovementType.ADJUSTMENT,
+            quantity: -counted,
+            average: "keep",
+            reference,
+            notes,
+            performedById,
+          });
+        }
       }
       return rows;
     },

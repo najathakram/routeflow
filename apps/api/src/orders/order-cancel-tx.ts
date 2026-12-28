@@ -23,6 +23,7 @@ import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 import type { VoidSaleRecord } from "../invoices/correction/void-sale-record";
+import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 
 /** The collaborators the cancel unwind needs, bound by the caller (OrdersService passes its own). */
 export interface CancelOrderTxDeps {
@@ -296,7 +297,8 @@ export async function orderHasDeliveredUnits(tx: any, orderId: string): Promise<
  * right after the read-only credit pre-check and BEFORE the credit/wallet releases (house order in
  * common/product-locks.ts: Order, then Products, then everything else; the cancel settles before its
  * releases too). Returns null when nothing is booked: a DRAFT never took a decrement, a CANCELLED order
- * was already credited by its cancel, and a DELIVERED order's goods are gone.
+ * was already credited by its cancel, and a DELIVERED order's goods are gone. A REFUSED order still holds its goods
+ * (W-3410); they were on their way back, so a count may have found them (`lessCounted`).
  */
 export async function lockDeleteLines(tx: any, id: string) {
   // $queryRaw, not $executeRaw: deleteOrder's lock-order pins count its $executeRaw row locks (none now: the Invoice lock lists rows too).
@@ -315,10 +317,21 @@ export async function lockDeleteLines(tx: any, id: string) {
     { id, status },
     { refuseDeliveredUnits: false, action: "delete" },
   );
-  if (status === OrderStatus.DRAFT || !CANCELLABLE_FROM.includes(status)) return null;
+  const refused = status === OrderStatus.REFUSED;
+  if (status === OrderStatus.DRAFT || !(refused || CANCELLABLE_FROM.includes(status))) return null;
   const lines = await tx.orderItem.findMany({
     where: { orderId: id, status: { not: "CANCELLED" } },
     select: STOCK_SETTLE_SELECT,
   });
-  return { order: { id, status }, lines };
+  // An invoice of a refused order can be returned on another sale: those goods are back already.
+  const returned = refused
+    ? await tx.returnItem.findMany({
+        where: { sourceOrderId: id, return: { status: { notIn: DEAD_RETURN_STATUSES } } },
+        select: { productId: true, qty: true },
+      })
+    : [];
+  const lessReturned = new Map<string, number>();
+  for (const { productId, qty } of returned)
+    lessReturned.set(productId, (lessReturned.get(productId) ?? 0) + Number(qty));
+  return { order: { id, status }, lines, opts: { lessCounted: refused, lessReturned } };
 }

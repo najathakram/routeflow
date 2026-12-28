@@ -37,6 +37,7 @@ function makeTx(opts: { status: string; lines: Line[]; mutations?: unknown[] }) 
     deliveryMutation: { findMany: jest.fn().mockResolvedValue(opts.mutations ?? []) },
     invoice: { findMany: jest.fn().mockResolvedValue([{ id: "inv-1" }]) },
     invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
+    returnItem: { findMany: jest.fn().mockResolvedValue([{ productId: "p1", qty: 4 }]) },
   };
 }
 const deps = () => ({
@@ -169,6 +170,17 @@ describe("(g) a hard delete refuses a legacy delivered row under the lock", () =
     const confirmed = makeTx({ status: "CONFIRMED", lines: [{ qty: 10, deliveredQty: 0 }] });
     expect(await lockDeleteLines(confirmed, "o1")).not.toBeNull();
     expect(confirmed.deliveryMutation.findMany).toHaveBeenCalledTimes(1); // SA-1089: the rows are read too
+  });
+
+  it("W-3410: a REFUSED order's goods are given back on delete, less what a count found; a draft has none", async () => {
+    const at = (status: string) =>
+      lockDeleteLines(makeTx({ status, lines: [{ qty: 10, deliveredQty: 0 }] }), "o1");
+    expect((await at("REFUSED"))?.opts).toEqual({
+      lessCounted: true,
+      lessReturned: new Map([["p1", 4]]), // on another sale's return: back already
+    });
+    expect(await at("CONFIRMED")).toMatchObject({ opts: { lessCounted: false } });
+    for (const status of ["DRAFT", "CANCELLED"]) expect(await at(status)).toBeNull();
   });
 
   // RD-1 (SA-1089): completeStop once left the column at 0 beside real rows. The guard reads the rows too.

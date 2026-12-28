@@ -68,9 +68,7 @@ describe("every caller of the stock helpers is classified for the backorder mark
   });
   it("cancel and demote pass an empty final line set (so they can never write a marker)", () => {
     const src = read("orders/orders.service.ts");
-    expect(src).toMatch(
-      /settleStockForEdit\(tx, demoted, activeItems, \[\], user, \{ notes: "DEMOTE" \}\)/,
-    );
+    expect(src).toMatch(/settleStockForEdit\(tx, demoted, activeItems, \[\], user, event, \{/);
     // SA-762r F1: the cancel's credit moved verbatim to cancelOrderInTx (order-cancel-tx.ts), bound dep-style.
     expect(read("orders/order-cancel-tx.ts")).toMatch(
       /deps\.settleStockForEdit\(tx, lockedOrder, activeItems, \[\], user,/,
