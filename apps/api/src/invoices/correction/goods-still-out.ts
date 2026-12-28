@@ -37,11 +37,13 @@ export async function goodsStillOut(
     include: { parent: true },
     orderBy: { name: "asc" },
   });
-  // A merge leaves the other order's stock rows under its deleted id: lines above the rows = figure unknown, not named.
+  // Lines and stock rows differ after a merge or a second take, and a line without its own pack can't be sized once
+  // the product has one: the figure is unknown then, so the product isn't named.
   const products = found.filter((p) => {
     const lines = order.lineItems.filter((l) => l.productId === p.id);
-    const over = (pack: unknown) => bookedPieces(lines, [], pack).before - booked.get(p.id)!;
-    return over(p.unitsPerBox) < 0.0005 || (lines.length === 1 && Math.abs(over(null)) < 0.0005);
+    return [p.unitsPerBox, null].every(
+      (pack) => Math.abs(bookedPieces(lines, [], pack).before - booked.get(p.id)!) < 0.0005,
+    );
   });
   if (products.length === 0) return null;
   return {

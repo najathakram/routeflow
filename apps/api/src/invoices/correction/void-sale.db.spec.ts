@@ -2045,14 +2045,14 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, ["A 10"]]);
     }, 90_000);
 
-    it("C-8 a pack size changed from 12 to 6 after the sale: still the 10 pieces of the ledger", async () => {
+    it("C-8 a box size given after the sale: the line has none of its own, so nothing is said, as on master", async () => {
       const s = await seed({ on: false });
       const size = (unitsPerBox: number) =>
         h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox } });
-      await size(12);
       await plainVoid(s);
+      expect(await sign(s)).toEqual(["A 10"]);
       await size(6);
-      expect((await field(s)).products).toMatchObject([{ pieces: 10, unitsPerBox: 6 }]);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, null]);
     }, 90_000);
 
     it.each(["asked for", "approved", "received", "cancelled"])(
@@ -2173,17 +2173,29 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       90_000,
     );
 
-    it("C-14 lines in boxes with no pack of their own are read by the product's: 1 box of 10 named, 2 against 1 not", async () => {
+    it("C-14 a line with no pack of its own on a product in boxes: 1 for 10 pieces, then 10 (a merge) for 10, never named", async () => {
       const s = await seed({ on: false });
       const one = { qty: 1, deliveredQty: 1 };
       await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 10 } });
-      const line = await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: one });
+      const line = { id: s.lineA.id };
+      await h.prisma.orderItem.update({ where: line, data: one });
       await plainVoid(s);
-      expect(await sign(s)).toEqual(["A 10"]);
-      const { tenantId, orderId, productId, status, unitPrice, subtotal } = line;
-      await h.prisma.orderItem.create({
-        data: { tenantId, orderId, productId, status, unitPrice, subtotal, ...one },
+      expect(await sign(s)).toBeNull();
+      await h.prisma.orderItem.update({ where: line, data: { qty: 10, deliveredQty: 10 } });
+      expect(await sign(s)).toBeNull(); // 100 pieces are out, the rows say 10
+    }, 90_000);
+
+    it("C-15 set back to Draft, sent out and voided again (W-3410): taken twice (80), so 20 for a sale of 10 isn't named", async () => {
+      const s = await voided();
+      await move(s, s.order.id, "CONFIRMED", "PENDING", "DRAFT", "PENDING", "CONFIRMED");
+      await move(s, s.order.id, "DELIVERED");
+      const fresh = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
       });
+      await plainVoid(s, fresh.id);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([80, null]);
+      // a box of 2 given later makes the line read 20 as well: still not a figure to name
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 2 } });
       expect(await sign(s)).toBeNull();
     }, 90_000);
 
