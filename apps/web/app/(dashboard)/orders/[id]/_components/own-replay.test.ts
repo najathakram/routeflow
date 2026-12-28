@@ -171,7 +171,7 @@ describe("W-2854: a lost answer after a reason-only save", () => {
 
 describe("W-3175: a lost answer after a change of a delivered line", () => {
   const D = (id: string, qty: number, unitPrice = 2, extra: object = {}) =>
-    L(id, qty, unitPrice, { status: "DELIVERED", ...extra });
+    L(id, qty, unitPrice, { status: "DELIVERED", deliveredQty: qty, ...extra });
   const opened = base([D("a", 10), D("b", 3)]);
   const holds = (sent: object, ...lines: object[]) =>
     serverHoldsWhatWasSent([{ id: "a", ...sent }], server(lines), opened);
@@ -206,6 +206,30 @@ describe("W-3175: a lost answer after a change of a delivered line", () => {
       expect(holds(sent, off, D("b", 3))).toBe(true);
       expect(holds(sent, D("a", 10), D("b", 3))).toBe(false);
       expect(holds(sent, off, D("b", 9))).toBe(false);
+    },
+  );
+
+  // opened [quantity, delivered], what A sent, what A's own save leaves, what a colleague's other answer leaves
+  it.each([
+    ["10 to 7, they kept the goods", [10, 10], { qty: 7 }, [7, 7], [7, 10]],
+    ["7 with 10 handed over to 5, they said it never left", [7, 10], { qty: 5 }, [5, 8], [5, 5]],
+    ["7 with 10 handed over to 9, they said it never left", [7, 10], { qty: 9 }, [9, 10], [9, 9]],
+    ["a raise to 12, they left the delivered count", [10, 10], { qty: 12 }, [12, 12], [12, 10]],
+    ["a price, they said it never left", [7, 10], { unitPrice: 3 }, [7, 10], [7, 7]],
+    ["a note, they said it never left", [7, 10], { notes: "n" }, [7, 10], [7, 7]],
+  ])(
+    "the delivered count must be the one A's own save leaves: %s",
+    (_name, was, patch, own, other) => {
+      const line = ([qty, deliveredQty]: number[], extra: object = {}) =>
+        D("a", qty!, 2, { ...extra, deliveredQty });
+      const { qty, ...rest } = patch as { qty?: number };
+      const sent = [
+        { id: "a", action: "UPDATE", ...patch, ...(qty != null ? { correctDelivered: true } : {}) },
+      ];
+      const holdsAt = (left: number[]) =>
+        serverHoldsWhatWasSent(sent, server([line(left, rest)]), base([line(was)]));
+      expect(holdsAt(own)).toBe(true);
+      expect(holdsAt(other)).toBe(false);
     },
   );
 

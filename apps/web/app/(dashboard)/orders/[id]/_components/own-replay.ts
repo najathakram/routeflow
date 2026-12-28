@@ -51,6 +51,18 @@ const eq = (kind: Kind, a: unknown, b: unknown) =>
       ? qty4(a) === qty4(b)
       : text(a) === text(b);
 
+/**
+ * W-3175: the delivered count this save leaves on the line, so a colleague's other answer about the goods ("not back on the
+ * shelf", "never left") is never called yours. A corrected quantity takes it along, pieces above the quantity stay
+ * (`correctedDeliveredFor` on the server); anything it leaves differently there is a conflict, which only costs a Reload.
+ */
+function deliveredAfter(base: Record<string, unknown>, sentQty: number | undefined): number {
+  const was = Number(base.deliveredQty ?? 0);
+  if (sentQty == null) return was;
+  const extra = Math.max(0, was - Number(base.qty));
+  return sentQty < Number(base.qty) ? sentQty + extra : Math.max(sentQty, was);
+}
+
 /** Fields of `live` that differ from `base`, minus `skip` (the ones the edit sent or the server derives from them). */
 function drift(
   live: Record<string, unknown>,
@@ -93,6 +105,7 @@ export function serverHoldsWhatWasSent(
     overrideReason?: string;
     notes?: string;
     deliveredTo?: number;
+    correctDelivered?: true;
   }>;
   if (!server?.lineItems || !base?.lines || opts.unverifiable || sent.length === 0) return false;
 
@@ -131,6 +144,8 @@ export function serverHoldsWhatWasSent(
       // W-2854, W-3175: a reason, price or note alone names no quantity; drift below then holds the line to its opened count.
       if ((u.qty ?? u.unitPrice ?? u.overrideReason ?? u.notes) == null) return false;
       if (u.qty != null && qty4(live.qty) !== qty4(u.qty)) return false;
+      if (u.qty == null || u.correctDelivered)
+        if (qty4(live.deliveredQty) !== qty4(deliveredAfter(b, u.qty))) return false;
       if (u.overrideReason != null && text(live.overrideReason) !== text(u.overrideReason))
         return false;
       if (u.unitPrice != null && !eq("money", live.unitPrice, u.unitPrice)) return false;
