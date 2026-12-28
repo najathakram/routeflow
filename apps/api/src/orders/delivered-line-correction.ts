@@ -273,7 +273,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let projectedNow: DeliveredModeInput["held"] | null = null;
   const modesOn = async (db: any, held: DeliveredModeInput["held"], status: string) => {
     projectedNow = await projectedHeldForCut(db, i.order.id, held, i.dto, i.isDiffPayload);
-    const modes = await deliveredLineModes({
+    return deliveredLineModes({
       deps: i.deps,
       db,
       order: i.order,
@@ -285,21 +285,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       mayEditIssued,
       readLed: ledRead,
     });
-    // W-3234: beside a line billed short, a change not marked as a correction gets the answer it always got
-    const facts = factsOfModes(modes);
-    if (!facts?.invoiceLed || !facts.partlyInvoiced || deliveredLockApplies(status)) return modes;
-    for (const e of i.dto.items ?? []) {
-      const l = held.find((x) => x.id === (e.id ?? e.orderItemId));
-      if (!l || modes.get(l.id)?.mode !== "CORRECT") continue;
-      const marked = e.correctDelivered || e.billOnly || (e.deliveredTo ?? e.customerHas) != null;
-      if (
-        i.dto.inlineReturn != null ||
-        (renamesUnit(e, l) && !i.sale) ||
-        (!marked && entryTouchesLine({ ...e, unitPrice: undefined }, l))
-      )
-        (modes as Map<string, object>).set(l.id, { mode: "LOCKED", reason: "SPLIT_BILL" });
-    }
-    return modes;
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;
@@ -323,6 +308,24 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       tenantId,
     ).then((on) => (ledOn = on)));
   const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
+  const judgedModes = async (db: any, held: DeliveredModeInput["held"], status: string) => {
+    const modes = await modesOn(db, held, status);
+    // W-3234: beside a line billed short, a change not marked as a correction gets the answer it always got
+    const facts = factsOfModes(modes);
+    if (!facts?.invoiceLed || !facts.partlyInvoiced || deliveredLockApplies(status)) return modes;
+    for (const e of i.dto.items ?? []) {
+      const l = held.find((x) => x.id === (e.id ?? e.orderItemId));
+      if (!l || modes.get(l.id)?.mode !== "CORRECT") continue;
+      const marked = e.correctDelivered || e.billOnly || (e.deliveredTo ?? e.customerHas) != null;
+      if (
+        i.dto.inlineReturn != null ||
+        (renamesUnit(e, l) && !i.sale) ||
+        (!marked && entryTouchesLine({ ...e, unitPrice: undefined }, l))
+      )
+        (modes as Map<string, object>).set(l.id, { mode: "LOCKED", reason: "SPLIT_BILL" });
+    }
+    return modes;
+  };
   /** IF-1S PR 2 (R-680 N3): a DELIVERED line with no delivered figure is refused on an invoice-led sale. */
   const assertFigures = async (
     held: DeliveredModeInput["held"],
@@ -379,7 +382,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       assertDeliveredToShape(i.dto.items);
       assertBillOnlyShape(i.dto.items);
       const held = await countsOf(i.prisma.forTenant(), i.order.lineItems ?? [], i.order.status);
-      const modes = await modesOn(i.prisma.forTenant(), held, i.order.status);
+      const modes = await judgedModes(i.prisma.forTenant(), held, i.order.status);
       inLockClass = inCorrectionLockClass(classInput, modes);
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
@@ -616,7 +619,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
               entryTouchesLine({ ...e, unitPrice: undefined }, l),
           ),
       );
-      const modes = await modesOn(tx, held, lockedStatus);
+      const modes = await judgedModes(tx, held, lockedStatus);
       projectedPass =
         projectedNow != null &&
         !ledByFacts(modes) &&

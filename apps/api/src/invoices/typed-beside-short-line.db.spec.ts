@@ -1565,4 +1565,157 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await send(s)).toBe(REVIEW);
     });
   });
+
+  describe("W-2783: a price cut and Update from order in one save, the other invoice sent and paid", () => {
+    const TEN_EIGHT: Sale = {
+      lines: [A, { qty: 10, billed: 8, price: 10 }],
+      split: [
+        [10, 0],
+        [0, 8],
+      ],
+      sent: 0,
+    };
+    /** A at 3.00 and the draft updated: what the dry run says, then the save on those figures. */
+    const cutAndUpdate = async (s: Sold, choice: "USE_ORDER" | "KEEP_INVOICE") => {
+      const ask = (more: Row) =>
+        h.tenantCtx.run(s.tenantId, () =>
+          h.orders.updateOrderItems(
+            s.orderId,
+            {
+              replaceAll: false,
+              ackSentRevert: true,
+              items: [{ id: s.rows[0].id, unitPrice: 3, overrideReason: "deal" }],
+              invoiceUpdate: {
+                invoiceId: s.invoices[1],
+                choices: { [`order:${s.rows[1].id}`]: choice },
+                ...more,
+              },
+            },
+            s.actor,
+          ),
+        );
+      const { invoicePreview: p, wouldRefuse } = await ask({ dryRun: true }).catch((e: any) =>
+        e.result ? e.result : Promise.reject(e),
+      );
+      const saved = await said(
+        ask({
+          expectedUpdatedAt: p.updatedAt,
+          expectedNewTotal: p.newInvoiceTotal,
+          expectedOrderTotal: p.orderTotalAfter,
+        }),
+      );
+      return [p.newInvoiceTotal, p.orderTotalAfter, wouldRefuse, saved];
+    };
+    /** The sent invoice's total, what is paid on it and its status; the customer's credit; the draft; the order. */
+    const books = async (s: Sold) => {
+      const [first, draft] = await Promise.all(
+        s.invoices.map((id) =>
+          h.prisma.invoice.findUniqueOrThrow({ where: { id }, include: { payments: true } }),
+        ),
+      );
+      const credits = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+      const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      const sum = (rows: { amount: unknown }[]) => rows.reduce((n, r) => n + Number(r.amount), 0);
+      return [
+        `${Number(first.total)}, ${sum(first.payments)} paid, ${first.status}`,
+        `credit ${sum(credits)}`,
+        `draft ${Number(draft.total)}`,
+        `order ${Number(order.total)}`,
+      ];
+    };
+
+    const BOTH = ["KEEP_INVOICE", "USE_ORDER"] as const;
+    const draftOf = { KEEP_INVOICE: 80, USE_ORDER: 100 };
+
+    it.each(BOTH)(
+      "50.00 paid, %s: 30.00 stays paid and 20.00 is credit; again and a note add none",
+      async (choice) => {
+        const s = await sell({ ...TEN_EIGHT, paid: 50 });
+        const draft = draftOf[choice];
+        const right = ["30, 30 paid, PAID", "credit 20", `draft ${draft}`, "order 130"];
+        const steps = [cutAndUpdate, note, cutAndUpdate];
+        const answers: unknown[] = [];
+        for (const step of steps) answers.push(await step(s, choice), await books(s));
+        const agreed = [draft, 130, null, "saved"];
+        expect(answers).toEqual([agreed, right, "saved", right, agreed, right]);
+      },
+      120_000,
+    );
+
+    it.each(BOTH)("20.00 of the 50.00 paid, %s: no credit", async (choice) => {
+      const s = await sell({ ...TEN_EIGHT, paid: 20 });
+      const draft = draftOf[choice];
+      expect(await cutAndUpdate(s, choice)).toEqual([draft, 130, null, "saved"]);
+      const right = ["30, 20 paid, PARTIAL", "credit 0", `draft ${draft}`, "order 130"];
+      expect(await books(s)).toEqual(right);
+    });
+
+    /** Money that can't become credit: the answer the same price cut gets without Update from order. */
+    const HOLDS: Record<string, (s: Sold) => Promise<unknown>> = {
+      "a check not cleared": (s) =>
+        h.prisma.invoicePayment.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { method: "CHECK", status: "PENDING" },
+        }),
+      "cash on a driver's run": async ({ tenantId, slug, orderId }) => {
+        const login = { email: `d-${slug}@example.invalid`, username: `d-${slug}` };
+        const user = await h.prisma.user.create({ data: { ...login, role: "DRIVER", tenantId } });
+        const driver = await h.prisma.driver.create({ data: { userId: user.id, tenantId } });
+        const route = await h.prisma.route.create({ data: { name: slug, tenantId } });
+        const run = await h.prisma.routeRun.create({
+          data: {
+            tenantId,
+            routeId: route.id,
+            driverId: driver.id,
+            scheduledDate: new Date("2026-12-04"),
+            status: "COMPLETED",
+          },
+        });
+        await h.prisma.order.update({ where: { id: orderId }, data: { routeRunId: run.id } });
+      },
+      "a credit memo on the order": async ({ tenantId, slug, invoices: [id] }) => {
+        const inv = await h.prisma.invoice.findUniqueOrThrow({
+          where: { id },
+          include: { items: true },
+        });
+        await h.prisma.creditNote.create({
+          data: {
+            tenantId,
+            customerId: inv.customerId,
+            invoiceId: id,
+            creditNoteNumber: `CN-${slug}`,
+            amount: 5,
+            status: "ISSUED",
+            items: { create: [{ tenantId, invoiceItemId: inv.items[0].id, qty: 1, amount: 5 }] },
+          },
+        });
+      },
+    };
+    it.each(Object.keys(HOLDS).flatMap((hold) => BOTH.map((choice) => [hold, choice] as const)))(
+      "paid by %s, %s: refused like the same cut alone, nothing written",
+      async (hold, choice) => {
+        const s = await sell({ ...TEN_EIGHT, paid: 50 });
+        await HOLDS[hold](s);
+        const before = await books(s);
+        const alone = save(s, {
+          items: [{ id: s.rows[0].id, unitPrice: 3, overrideReason: "deal" }],
+        });
+        expect(await alone).toBe("409 ORDER_EDIT_WOULD_OVERPAY");
+        const code = "ORDER_EDIT_WOULD_OVERPAY";
+        expect(await cutAndUpdate(s, choice)).toEqual([draftOf[choice], 130, code, `409 ${code}`]);
+        expect(await books(s)).toEqual(before);
+      },
+      120_000,
+    );
+
+    it.each([
+      ["KEEP_INVOICE", 80, 130],
+      ["USE_ORDER", 100, 150], // the typed price is lost, as on master
+    ] as const)("switch off, %s: as before", async (choice, draft, order) => {
+      const s = await sell({ ...TEN_EIGHT, on: false, paid: 50 });
+      expect(await cutAndUpdate(s, choice)).toEqual([draft, order, null, "saved"]);
+      const same = ["50, 50 paid, SENT", "credit 0", `draft ${draft}`, `order ${order}`];
+      expect(await books(s)).toEqual(same);
+    });
+  });
 });

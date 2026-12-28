@@ -305,8 +305,8 @@ export async function judgeEditTail(
       : undefined, // W-2846: what the update billed is kept
     preEdit: edit.heldItems,
     feesBefore,
-    excessToCredit: undefined,
-  }; // W-1900: "Update from order" keeps the refusal
+    excessToCredit: edit.invoiceLed ? edit.excessToCredit : undefined,
+  }; // W-1900, W-2783: with the switch off "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeOrLeaveSplit(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
@@ -523,7 +523,7 @@ async function judgeTail(
   if (!edit.postDeliveryEdit && isFullyBilled(edit.asIfBilled ?? edit.heldItems))
     edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
-  const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
+  const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync =
     !left && ((edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true);
