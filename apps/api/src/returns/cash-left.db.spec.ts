@@ -943,6 +943,15 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         Number(await owes(s)) - (await advances(s)).reduce((n, a) => n + Number(a.balance), 0)
       ).toFixed(2);
 
+    /** The sentence that ties the two invoices together. */
+    const moved = async (s: Seed, id: string, to: string) => {
+      const ret = await prisma.return.findUniqueOrThrow({ where: { id } });
+      const { invoiceNumber } = await prisma.invoice.findUniqueOrThrow({ where: { id: to } });
+      return `$12.00 paid on ${s.invoice.invoiceNumber} was moved to ${invoiceNumber}: credit paid out for ${ret.returnNumber}, and the goods are not back.`;
+    };
+    const notesOf = async (id: string) =>
+      (await prisma.invoice.findUniqueOrThrow({ where: { id } })).notes;
+
     it("24.00 paid: INV-10 opens again and owes 12.00, the cash is on a paid invoice", async () => {
       const { s, id } = await paidOut();
       await prisma.invoice.update({
@@ -966,7 +975,9 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         paidFrom: { invoiceNumber: s.invoice.invoiceNumber, owes: 12 },
       });
       const now = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
-      expect(now).toEqual({ ...at, status: "PARTIAL", paidAt: null, updatedAt: expect.any(Date) });
+      const words = await moved(s, id, said.cashInvoice.id);
+      const changed = { status: "PARTIAL", paidAt: null, notes: words };
+      expect(now).toEqual({ ...at, ...changed, updatedAt: expect.any(Date) });
       expect(await lines(s)).toEqual(items);
       expect(await inv10(s)).toMatchObject({ due: 12, paid: 12 });
       expect(await statusOf(said.cashInvoice.id)).toMatchObject({ status: "PAID", due: 0 });
@@ -981,7 +992,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       const text = JSON.stringify(made);
       for (const ref of [credit.sourcePaymentId!, s.invoice.id, said.cashInvoice.id])
         expect(text).toContain(ref);
-      expect(text).toContain("paid out for RET-");
+      expect(text).toContain(words);
       expect(text).not.toContain(s.order.id); // else a raise of the order would spend it
       const told = emitInvoiceUpdated.mock.calls.map(([, e]) => [e.invoiceId, e.status]);
       expect(told).toEqual(
@@ -992,9 +1003,30 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       );
     });
 
+    it.each<{ name: string; pays: Pay[] }>([
+      { name: "one payment gave", pays: [{ amount: 24 }] },
+      { name: "two payments gave", pays: [{ amount: 8 }, { amount: 16 }] },
+    ])("the new invoice's notes name INV-10, once ($name)", async ({ pays }) => {
+      const { s, id } = await paidOut(pays);
+      const { cashInvoice } = await undoOlder(s, id);
+      expect(await notesOf(cashInvoice.id)).toBe(await moved(s, id, cashInvoice.id));
+    });
+
+    it.each([
+      ["a typed line", "Leave at the back door."],
+      ["5,000 letters", "n".repeat(5000)],
+    ])("notes on INV-10 (%s) stay, the sentence goes under them", async (_, typed) => {
+      const { s, id } = await paidOut();
+      await prisma.invoice.update({ where: { id: s.invoice.id }, data: { notes: typed } });
+      const { cashInvoice } = await undoOlder(s, id);
+      const words = await moved(s, id, cashInvoice.id);
+      expect(await notesOf(s.invoice.id)).toBe(`${typed}\n${words}`);
+    });
+
     it("no choice sent: 1a, INV-10 stays paid", async () => {
       const { s, id } = await paidOut();
       const { cashInvoice } = await undo(s, kind, id);
+      expect([await notesOf(s.invoice.id), await notesOf(cashInvoice.id)]).toEqual([null, null]);
       expect(cashInvoice).not.toHaveProperty("paidFrom");
       expect(await inv10(s)).toMatchObject({ status: "PAID", paid: 24 });
       expect(await statusOf(cashInvoice.id)).toMatchObject({ status: "SENT", due: 12 });

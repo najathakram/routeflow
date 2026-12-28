@@ -297,7 +297,7 @@ export function UndoReturnSheet({
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : previewRefusal || blocked ? null : writtenOff ? (
+        ) : previewRefusal || blocked || shown === "gone" ? null : writtenOff ? (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
             support to undo this return.
@@ -336,7 +336,7 @@ export function UndoReturnSheet({
                         {o ? `On ${pick.invoiceNumber}.` : "On a new invoice."}
                       </span>{" "}
                       {o
-                        ? `It ${pick.opensAgain ? "opens again and " : ""}owes ${fmt(pick.owes)}${dueWords(pick.dueDate)}. The ${theCash} gets its own invoice, already paid.`
+                        ? `It will ${pick.opensAgain ? "open again and " : ""}owe ${fmt(pick.owes)}${dueWords(pick.dueDate)}. The ${theCash} gets its own invoice, already paid.`
                         : `It says what the ${fmt(cash.amount)} is for. Voiding it waives the amount, and the return stays undone.`}
                     </span>
                   </label>
@@ -355,7 +355,7 @@ export function UndoReturnSheet({
             ))}
           </>
         )}
-        {previewFailed && (
+        {previewFailed && shown !== "gone" && (
           <div role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             <p>Couldn&apos;t load what this changes.</p>
             <Button

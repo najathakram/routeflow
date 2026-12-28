@@ -252,7 +252,7 @@ export async function billCashLeftInTx(
     after,
     { ...ret, tenantId },
     shown.older,
-    { invoiceId: invoice.id, amount, reason, timeZone: zone },
+    { invoiceId: invoice.id, invoiceNumber, returnNumber, amount, timeZone: zone },
   );
   return { ...invoice, amount, paidFrom };
 }

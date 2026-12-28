@@ -88,7 +88,13 @@ export async function payFromOlderInvoiceInTx(
   after: AfterCommit,
   ret: { creditNoteId: string; tenantId: string; user: RecorderUser },
   asked: { id: string; owes?: number },
-  cash: { invoiceId: string; amount: number; reason: string; timeZone: string | null },
+  cash: {
+    invoiceId: string;
+    invoiceNumber: string;
+    returnNumber: string;
+    amount: number;
+    timeZone: string | null;
+  },
 ): Promise<OlderInvoiceNow> {
   const { choice, inv, shares } =
     (await lookAtOlderInvoice(tx, ret.creditNoteId, cash.amount)) ?? {};
@@ -97,7 +103,8 @@ export async function payFromOlderInvoiceInTx(
       code: API_ERROR_CODES.RETURN_CANCEL_RETRY,
       message: "The older invoice changed. Check it and try again.",
     });
-  const { reason } = cash;
+  // On both invoices and in History: else the older one is owed again and nothing says why.
+  const reason = `$${cash.amount.toFixed(2)} paid on ${inv.invoiceNumber} was moved to ${cash.invoiceNumber}: credit paid out for ${cash.returnNumber}, and the goods are not back.`;
   const by = recorderOf(ret.user, "STAFF");
   const actor = paymentAuditActor(ret.user);
   const run = inv.order?.routeRun;
@@ -141,6 +148,8 @@ export async function payFromOlderInvoiceInTx(
     await debitAdvanceBalanceInTx(tx, credit.id, amount, { refs, reason });
   }
   const settle = async (one: any) => {
+    const notes = one.notes ? `${one.notes}\n${reason}` : reason;
+    await tx.invoice.update({ where: { id: one.id }, data: { notes } });
     const status = await restatusInTx(tx, one, cash.timeZone);
     await commissionEngine.syncInvoiceCommissionSafe(one.id, tx);
     after.defer(gateway).emitInvoiceUpdated(ret.tenantId, {

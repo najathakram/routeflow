@@ -547,7 +547,7 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         ).toBeChecked();
         expect(
           sheet.getByRole("radio", {
-            name: "On INV-10. It opens again and owes $708.00, late since Jan 12, 2026. The cash gets its own invoice, already paid.",
+            name: "On INV-10. It will open again and owe $708.00, late since Jan 12, 2026. The cash gets its own invoice, already paid.",
           }),
         ).not.toBeChecked();
         await user.click(sheet.getByRole("button", { name: "Undo return" }));
@@ -593,9 +593,43 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         const sheet = within(await screen.findByRole("dialog"));
         await user.click(sheet.getByRole("radio", { name: /^On INV-10\./ }));
         await user.click(sheet.getByRole("button", { name: "Undo return" }));
-        expect(await sheet.findByRole("radio", { name: /owes \$711\.00/ })).not.toBeChecked();
+        expect(await sheet.findByRole("radio", { name: /owe \$711\.00/ })).not.toBeChecked();
         expect(sheet.getByRole("radio", { name: /^On a new invoice\./ })).toBeChecked();
         mockRefetchPreview.mockReset();
+      });
+
+      it("paid in part: it will owe, and does not open again", async () => {
+        const part = { ...older, owes: 21, opensAgain: false, dueDate: "2099-01-27T00:00:00.000Z" };
+        mockPreview = { ...mockPreview, cash: { ...cash, older: part } };
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(
+          sheet.getByRole("radio", {
+            name: "On INV-10. It will owe $21.00, due Jan 27, 2099. The cash gets its own invoice, already paid.",
+          }),
+        ).toBeInTheDocument();
+      });
+
+      it("already undone by somebody else: the answer alone, without the old question", async () => {
+        const user = userEvent.setup();
+        mockPreview = { ...mockPreview, cash: { ...cash, older } };
+        post.mockRejectedValueOnce({
+          response: {
+            status: 400,
+            data: { cashInvoice: { id: "inv-90", invoiceNumber: "INV-90", amount: 708 } },
+          },
+        });
+        mockRefetchReturn.mockResolvedValueOnce({ data: { status: "CANCELLED" } });
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        await user.click(sheet.getByRole("radio", { name: /^On INV-10\./ }));
+        await user.click(sheet.getByRole("button", { name: "Undo return" }));
+        expect(await sheet.findByRole("alert")).toHaveTextContent(
+          "This return was already undone. The $708.00 paid out is on invoice INV-90.",
+        );
+        expect(sheet.queryByRole("radio")).not.toBeInTheDocument();
+        expect(sheet.queryByText(/Undo puts|out of stock/)).not.toBeInTheDocument();
+        expect(sheet.getByTestId("undo-exit-close")).toBeInTheDocument();
       });
 
       it.each([
