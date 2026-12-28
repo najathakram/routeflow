@@ -1239,6 +1239,23 @@ describeDb(
       },
     );
 
+    it.each([0, 7])(
+      "0.03 off 24.00, fee %i.00: 12.00, and the rest by Record return is 11.97",
+      async (fee) => {
+        const s = await h.seed([
+          { lines: [A, B, C].map((l) => ({ ...l, qty: 2 })), discount: 0.03, fee, card: 999 },
+        ]);
+        const each: Step = [
+          ["A", 1],
+          ["B", 1],
+          ["C", 1],
+        ];
+        expect((await h.back(s, each)).amount).toBe(12);
+        expect((await h.quoteInline(s, each)).total).toBe(11.97);
+        await h.creditInline(s, (await h.capture(s, each)).id);
+      },
+    );
+
     it("a refund stored without its split is counted at list price, as it was made", async () => {
       const s = await h.seed([{ ...one, card: 999 }]);
       const { id } = await h.back(s, five[0], "CARD");
