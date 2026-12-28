@@ -241,6 +241,8 @@ export interface InlineReturnRefundEligibility {
   paidWithStoreCredit: boolean;
   /** The customer is the tenant's system walk-in customer (a counter sale to an anonymous buyer). */
   customerIsWalkIn: boolean;
+  /** W-3198: the most cash can give of this return; sent only with `canRefund` and when that is less than the total. */
+  cashLeft?: number;
 }
 
 /** The exact shape `POST /returns/inline/quote` resolves to: `quote()`'s `QuoteBreakdown & { productBreakdown, ...the five

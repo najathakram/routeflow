@@ -58,6 +58,7 @@ import {
   REFUND_COPY,
   WALK_IN_REFUND_LINE,
   mixedRefundLine,
+  noCashLine,
   TENDER_OPTIONS,
   creditOutcomeLine,
   creditResultLine,
@@ -153,6 +154,7 @@ type DialogPhase = "capture" | "success" | "refused";
 function serverAmountOf(err: unknown, field: "amount" | "cashLeft" = "amount"): number | null {
   const amount = (err as { response?: { data?: Record<string, unknown> } } | undefined)?.response
     ?.data?.[field];
+  if (amount === 0 && field === "cashLeft") return 0; // no cash left is an answer
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
@@ -231,8 +233,8 @@ export function RecordInlineReturnDialog({
   // The amount the 409 REFUND_AMOUNT_CHANGED body carried: the server's real figure, which the
   // clerk's fresh confirm sends as expectedAmount (no re-quote, so it cannot loop on a re-priced quote).
   const [serverAmount, setServerAmount] = React.useState<number | null>(null);
-  // W-3198: the cash left when a cash refund is refused for more: the next cash press gives that, the rest as store credit
-  const [cashLeft, setCashLeft] = React.useState<number | null>(null);
+  // W-3198: the cash left as a refusal said it (somebody else refunded since the quote)
+  const [cashLeftNow, setCashLeftNow] = React.useState<number | null>(null);
   const busyRef = React.useRef(false);
   // a refund POST already failed once: a later RETURN_ALREADY_RESOLVED means "check before handing over"
   const retriedRef = React.useRef(false);
@@ -262,7 +264,7 @@ export function RecordInlineReturnDialog({
     setOutcome(null);
     setRequoteOverride(null);
     setServerAmount(null);
-    setCashLeft(null);
+    setCashLeftNow(null);
     setCrediting(false);
     setRequoting(false);
     retriedRef.current = false;
@@ -285,11 +287,19 @@ export function RecordInlineReturnDialog({
   const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn;
   // Which order the credit lands on decides how far the note can go: only the settled counter sale is "the next order".
   const creditContext: CreditContext = sourceOrderId ? "nextOrder" : "account";
-  const effTender: InlineRefundTender = tender ?? tenderFromPaidMethods(quoted?.paidMethods);
+  // W-3198: less cash is left than the refund (else null): Cash gives that and the rest is store credit, which a walk-in can't have
+  const cashLeft = cashLeftNow ?? quoted?.cashLeft ?? null;
   const quotedAmount = quoted?.total ?? 0;
   const shownAmount = serverAmount ?? quotedAmount;
+  const noCash =
+    cashLeft !== null && (cashLeft <= 0 || walkIn)
+      ? noCashLine(cashLeft, money(shownAmount), walkIn ? undefined : "store credit")
+      : undefined;
+  const effTender: InlineRefundTender =
+    (noCash && tender === "CASH" ? null : tender) ??
+    tenderFromPaidMethods(quoted?.paidMethods, !!noCash);
   const split =
-    cashLeft && !walkIn && effTender === "CASH" ? cashAndCredit(cashLeft, shownAmount) : undefined;
+    cashLeft !== null && effTender === "CASH" ? cashAndCredit(cashLeft, shownAmount) : undefined;
   // A 409 that carried the server's figure: the quote's Total follows it, so the screen never shows two amounts. Keyed on the
   // figure alone (the latest quote rides in a ref) so handing it down cannot feed back into its own quote state.
   const quotedRef = React.useRef(quoted);
@@ -335,7 +345,9 @@ export function RecordInlineReturnDialog({
         setCrediting(false);
         pendingReportedRef.current = true;
         const info = recordedFromServer(rec, savedAmountOf(ret));
-        if (cash) Object.assign(info, { resolution: "REFUND", cashPaid: rec.cashPaid ?? 0 });
+        // a repeat after a lost answer says what was saved then, cash included
+        if (cash || rec.cashPaid)
+          Object.assign(info, { resolution: "REFUND", cashPaid: rec.cashPaid ?? 0 });
         setResult(rec);
         setOutcome(info);
         setPhase("success");
@@ -344,7 +356,7 @@ export function RecordInlineReturnDialog({
       (err: unknown) => {
         busyRef.current = false;
         setCrediting(false);
-        setCashLeft(serverAmountOf(err, "cashLeft"));
+        setCashLeftNow((was) => serverAmountOf(err, "cashLeft") ?? was);
         setRefundError(classify(err));
       },
     );
@@ -368,6 +380,8 @@ export function RecordInlineReturnDialog({
   }
 
   function doRefund(ret: InlineReturnRecord) {
+    busyRef.current = !split; // a split is one press of doStoreCredit, which takes it itself
+    if (split) return doStoreCredit(ret, cashLeft!);
     setRefunding(true);
     setRefundError(null);
     const amount = savedAmountOf(ret);
@@ -397,7 +411,7 @@ export function RecordInlineReturnDialog({
         setRefunding(false);
         const kind = classify(err);
         setRefundError(kind);
-        setCashLeft(serverAmountOf(err, "cashLeft"));
+        setCashLeftNow((was) => serverAmountOf(err, "cashLeft") ?? was);
         const changedAmount = kind === "changed" ? serverAmountOf(err) : null;
         if (changedAmount !== null) {
           // The server's own figure came back: show it; the clerk's confirm re-POSTs with it.
@@ -588,6 +602,7 @@ export function RecordInlineReturnDialog({
               // SA-749r2 #9: after "more cash than was taken" the tender is the way out, so it stays editable
               tenderEditable={refundError === "exceedsCash"}
               split={split}
+              noCash={noCash}
               error={refundError}
               errorHost={errorHost}
             />
@@ -627,9 +642,7 @@ export function RecordInlineReturnDialog({
                     className="max-lg:min-h-11"
                     loading={refunding}
                     disabled={crediting}
-                    onClick={() =>
-                      saved && (split ? doStoreCredit(saved, cashLeft!) : doRetry(saved))
-                    }
+                    onClick={() => saved && doRetry(saved)}
                   >
                     Retry refund
                   </Button>
@@ -806,6 +819,7 @@ function RefundChoice({
   locked,
   tenderEditable = false,
   split,
+  noCash,
   error,
   errorHost,
 }: {
@@ -825,6 +839,8 @@ function RefundChoice({
   tenderEditable?: boolean;
   /** W-3198: what the next cash press gives when less cash is left than the refund. */
   split?: string;
+  /** W-3198: why Cash isn't offered (set = it isn't). */
+  noCash?: string;
   error: RefundErrorKind | null;
   /** B1465: the dialog's fixed footer, where the error is drawn (null = not mounted yet; undefined = in place). */
   errorHost?: HTMLElement | null;
@@ -839,6 +855,7 @@ function RefundChoice({
       {startsSaved && <span className="text-navy">{SAVED} </span>}
       <span className="text-danger">
         {startsSaved ? errorText.slice(SAVED.length).trim() : errorText}
+        {error === "exceedsCash" && split && ` ${split}.`}
       </span>
       {(error === "dayClosed" || error === "saleVoided") && returnHref && (
         <>
@@ -853,13 +870,16 @@ function RefundChoice({
   const errorSlot =
     errorHost === undefined ? errorLine : errorHost ? createPortal(errorLine, errorHost) : null;
   const tenderSelect = (
-    <Select
-      label="Refund by"
-      value={tender}
-      disabled={locked && !tenderEditable}
-      onChange={(e) => onTender(e.target.value as InlineRefundTender)}
-      options={TENDER_OPTIONS}
-    />
+    <>
+      <Select
+        label="Refund by"
+        value={tender}
+        disabled={locked && !tenderEditable}
+        onChange={(e) => onTender(e.target.value as InlineRefundTender)}
+        options={TENDER_OPTIONS.filter((o) => !(noCash && o.value === "CASH"))}
+      />
+      {noCash && <p className="text-sm text-navy">{noCash}</p>}
+    </>
   );
   // A walk-in has one way out, so there is no choice to make: the quote note already says why (one sentence), and
   // this is only how to pay it back. No one-option radio, no hand-back line saying it a third time.
@@ -904,7 +924,9 @@ function RefundChoice({
         {refund && (
           <>
             {tenderSelect}
-            <p className="text-sm text-navy">{split ?? handBackLine(tender, amount)}</p>
+            <p role="status" className="text-sm text-navy">
+              {split ?? handBackLine(tender, amount)}
+            </p>
           </>
         )}
         {errorSlot}

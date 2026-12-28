@@ -22,7 +22,7 @@ import { seesStaffControls } from "@/lib/default-unit-line";
 import type { InlineRefundTender } from "@routeflow/types";
 import { undoAmendedPeriodNote } from "@routeflow/types";
 import { cashAndCredit, refundSuccessToast } from "@/lib/refund-toast";
-import { TENDER_OPTIONS } from "../_components/refund-copy";
+import { noCashLine, TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
 import { HeldReturnActions } from "../_components/HeldReturnActions";
 import {
@@ -193,7 +193,7 @@ function ResolveReturnModal({
         {estimateReasonLabel && <p className="text-xs text-navy/70">{estimateReasonLabel}</p>}
         {noCash && method === "EXTERNAL_REFUND" && (
           <p className="text-sm text-navy" role="status">
-            {`${fmtMoney(cashLeft)} is the cash left from this sale. Choose ${walkIn ? "card or check" : "card, check or a credit memo"} for the ${amountLabel}.`}
+            {noCashLine(cashLeft, amountLabel, walkIn ? undefined : "a credit memo")}
           </p>
         )}
         {!walkIn && (
@@ -461,7 +461,8 @@ export default function ReturnDetailPage() {
     : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =
-    ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED";
+    !!ret.cashPaid ||
+    (ret.refundMethod === "EXTERNAL_REFUND" && !!ret.refundedAt && status === "REFUNDED");
   const canCancel =
     !isInline &&
     (["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"] as ReturnStatus[]).includes(status);
@@ -702,7 +703,7 @@ export default function ReturnDetailPage() {
             </Button>
           )}
 
-          {canUndoInline && seesStaffControls(user?.role) ? (
+          {canUndoInline && !ret.cashPaid && seesStaffControls(user?.role) ? (
             undoAccess === "allowed" ? (
               <Button size="sm" variant="danger-outline" onClick={() => setIsUndoOpen(true)}>
                 Undo this return

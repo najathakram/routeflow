@@ -1051,6 +1051,22 @@ describeDb(
         expect(sum(paid.map((p) => Number(p.amount)))).toBe(18);
       });
 
+      it("the quote says the cash left before the press: 18.20, then 11.60, then none", async () => {
+        const s = await h.seed([plain(18.2)]);
+        const left = async (n: number) => (await h.quoteInline(s, [["A", n]])).cashLeft;
+        expect([await left(3), await left(4)]).toEqual([undefined, 18.2]);
+        await h.back(s, [["A", 1]], "CASH");
+        const ret = await h.capture(s, [["A", 4]]);
+        await h.creditInline(s, ret.id, 13.2); // refused unless it is the figure the save checks
+        expect([await left(1), await h.cashOut(s)]).toEqual([0, 18.2]);
+      });
+
+      it("the quote over two sales: 12.00 and 5.00 of cash, 17.00", async () => {
+        const s = await h.seed([plain(12)]);
+        await h.seed([plain(5)], s);
+        expect(await h.quoteInline(s, [["A", 16]])).toMatchObject({ total: 80, cashLeft: 17 });
+      });
+
       it("another refund took cash meanwhile: nothing is saved, and the new figure works", async () => {
         const { s, id } = await pending(12);
         await h.back(s, [["A", 1]], "CASH"); // 5.00

@@ -127,14 +127,21 @@ export function refundErrorKind(err: unknown): RefundErrorKind {
 
 /** SA-727: the quote's `paidMethods` are PaymentMethod values (sorted); the first one a refund can use preselects the
  *  "Refund by" tender (CREDIT_CARD -> CARD). Anything else (ACH, OTHER, none) falls back to Cash. */
-export function tenderFromPaidMethods(methods: readonly string[] | undefined): InlineRefundTender {
+export function tenderFromPaidMethods(
+  methods: readonly string[] | undefined,
+  noCash = false,
+): InlineRefundTender {
   for (const m of methods ?? []) {
-    if (m === "CASH") return "CASH";
+    if (m === "CASH" && !noCash) return "CASH";
     if (m === "CREDIT_CARD" || m === "CARD") return "CARD";
     if (m === "CHECK") return "CHECK";
   }
-  return "CASH";
+  return noCash ? "CARD" : "CASH";
 }
+
+/** W-3198: why Cash isn't offered; `credit` names the other way out (a walk-in has none). */
+export const noCashLine = (cashLeft: number, amount: string, credit?: string): string =>
+  `${fmt(cashLeft)} is the cash left from this sale. Choose ${credit ? `card, check or ${credit}` : "card or check"} for the ${amount}.`;
 
 /** W-3198: what one press gave in cash and as store credit; `cash` 0 means none could be recorded. */
 export const mixedRefundLine = (cash: number, total: number): string =>

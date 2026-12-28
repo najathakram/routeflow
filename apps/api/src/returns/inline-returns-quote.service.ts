@@ -66,6 +66,7 @@ import {
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
+import { cashPartsOf, refundAmountsBySale } from "./cash-refund-cap";
 import { withLastCents } from "./standard-refund-pricing";
 import {
   allocateReturnedPieces,
@@ -198,6 +199,7 @@ export class InlineReturnsQuoteService {
       paidMethods: string[];
       paidWithStoreCredit: boolean;
       customerIsWalkIn: boolean;
+      cashLeft?: number;
       carryingOrderId?: string | null;
       noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
       invoiceLines?: InlineReturnInvoiceLine[];
@@ -221,11 +223,17 @@ export class InlineReturnsQuoteService {
         priced.chunks.map((c) => c.sourceInvoiceItemId),
       ),
     ]);
+    // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
+    const canRefund =
+      canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001;
+    // W-3198: the figure the refund checks, so the window says it before the press
+    const sales = refundAmountsBySale(priced.chunks, priced.total);
+    const cash = canRefund && (await cashPartsOf(db, this.prisma.getTenantId()!, "", sales));
     return {
       ...priced,
       ...(opts.memoFields ? await this.memoFields(db, dto, priced) : {}),
-      // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
-      canRefund: canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001,
+      canRefund,
+      ...(cash && cash.total < priced.total && { cashLeft: cash.total }),
       paidInFull: source.paidInFull,
       paidMethods: source.paidMethods,
       paidWithStoreCredit: source.paidWithStoreCredit,
