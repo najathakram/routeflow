@@ -4,8 +4,21 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useSetCostBasis } from "@/lib/api/inventory";
 import { unitsLabel } from "@/lib/stock-label";
-import { costPerSellingUnit, pieceCostFromSellingUnit, roundMoney } from "@routeflow/pricing";
+import { costPerSellingUnit, pieceCostFromSellingUnit } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
+import {
+  costFields,
+  costAskOf,
+  costSizes,
+  pieceCostOf,
+  pieceMoney,
+  sizeOf,
+  type CostEntry,
+} from "@/lib/cost-entry";
+import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
+import { UnitCostInput } from "./UnitCostInput";
 
 /**
  * Minimal shape `SetCostModal` needs to render and submit. Satisfied
@@ -19,6 +32,8 @@ export interface CostBasisTarget {
   /** PIECES (system-wide stock unit) — render via `unitsLabel`, never next to `unit`. */
   currentStock: number;
   unitsPerBox?: number | null;
+  packLabel?: string | null;
+  baseUnitLabel?: string | null;
   averageCost: number | null;
 }
 
@@ -33,30 +48,39 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
-  // Stored cost is per piece; a boxed product is asked in boxes and converted on save.
-  // The box figure is shown to the cent (10.00, not 9.9996); an untouched field saves the stored cost as it was.
-  const initial =
-    item.averageCost == null
-      ? ""
-      : String(
-          boxed
-            ? roundMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox)).toFixed(2)
-            : item.averageCost,
-        );
-  const [unitCost, setUnitCost] = React.useState(initial);
+  const unitsEnabled = useUnitsEnabled();
+  const ladder = useProductUnits(item.id, unitsEnabled);
+  const sizes = costSizes(item, (unitsEnabled && ladder.data) || [], item.averageCost);
+  // The stored cost in one size: a box to the cent (10.00, not 9.9996), a piece as stored. Untouched, it saves as stored.
+  const storedIn = (per: string): CostEntry => {
+    if (item.averageCost == null) return { figure: "", per };
+    const size = sizeOf({ figure: "", per }, sizes);
+    return {
+      figure: size.factor > 1 ? (size.cost ?? 0).toFixed(2) : String(item.averageCost),
+      per: size.ref,
+      stored: Number(item.averageCost),
+    };
+  };
+  const [entry, setEntry] = React.useState<CostEntry>(() => storedIn("pack"));
   // W-2159: an unboxed product's cost is per piece; a box cost is entered as box / pieces and never sets the pack.
   const [boxMode, setBoxMode] = React.useState(false);
   const [boxCost, setBoxCost] = React.useState("");
   const [boxCount, setBoxCount] = React.useState("");
   const [tried, setTried] = React.useState(false);
   const countOk = /^\d+$/.test(boxCount) && Number(boxCount) >= 2 && Number(boxCount) <= 1000;
-  const perPiece = boxMode
-    ? pieceCostFromSellingUnit(boxCost, countOk ? Number(boxCount) : null)
-    : unitCost === initial && item.averageCost != null
-      ? Number(item.averageCost)
-      : pieceCostFromSellingUnit(unitCost, item.unitsPerBox);
+  const boxPerPiece = pieceCostFromSellingUnit(boxCost, countOk ? Number(boxCount) : null);
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
+
+  const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
+  const notSaved = {
+    title: "Cost not saved",
+    description: `The new cost of ${item.name} was not saved. Open Set cost again and choose per ${packWord} or per piece.`,
+  };
+  const state = useCostSave(entry.ask ? notSaved : null);
+  React.useLayoutEffect(() => {
+    if (entry.ask) state.askedAt = performance.now();
+  }, [entry.ask, state]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,30 +88,53 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
       setTried(true);
       return;
     }
-    setCostBasis.mutate(
-      {
+    save(entry);
+  };
+
+  const save = (typed: CostEntry) => {
+    if (state.sending) return;
+    state.sending = true;
+    const e = typed.answer ?? typed;
+    const perPiece = boxMode ? boxPerPiece : pieceCostOf(e, sizes);
+    // The promise also answers once the window is closed; the callbacks of `mutate` don't.
+    setCostBasis
+      .mutateAsync({
         productId: item.id,
-        unitCost: perPiece,
+        ...(boxMode ? { unitCost: perPiece } : costFields(e, sizes)),
         notes: notes || undefined,
         applyToLots: applyToLots || undefined,
-      },
-      {
-        onSuccess: () => {
+      })
+      .then(
+        (saved: { sizeChanged?: boolean }) => {
           toast({
             title: "Cost basis set",
-            description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.`,
+            description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.${
+              saved?.sizeChanged
+                ? ` The size changed while you were typing, so ${pieceMoney(Number(e.figure))} was saved for the ${e.factor} pieces you saw.`
+                : ""
+            }`,
             variant: "success",
           });
-          onClose();
+          if (!state.closed) onClose(); // still `sending`: nothing is left to say
         },
-        onError: () =>
+        (err: unknown) => {
+          state.sending = false;
+          state.unsure ||= outcomeUnknown(err);
+          if (outcomeUnknown(err)) {
+            const description = `We couldn't confirm that the cost of ${item.name} was saved. Check it before you set it again.`;
+            return void toast(costWarning({ title: "Cost not confirmed", description }));
+          }
+          const ask = costAskOf(err);
+          if (ask) state.unsure = false;
+          if (state.closed) return void (ask && toast(costWarning(notSaved))); // any other error is toasted app-wide
+          if (ask) return setEntry({ ...e, ask, confirmed: undefined });
           toast({
             title: "Failed to set cost",
             description: "Please try again.",
             variant: "error",
-          }),
-      },
-    );
+          });
+        },
+      );
   };
 
   return (
@@ -97,7 +144,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
       title={`Set cost basis — ${item.name}`}
       description="Manually sets the average cost. This is recorded as an audited cost-basis adjustment; future purchases keep updating the average from here."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} onClickCapture={dropEarlyClick(state)} className="space-y-4">
         <div>
           {boxMode ? (
             <>
@@ -137,7 +184,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
               >
                 {countOk &&
                   boxCost !== "" &&
-                  `$${perPiece.toFixed(2)} per piece ($${Number(boxCost).toFixed(2)} ÷ ${boxCount}). Pack size stays as it is.`}
+                  `$${boxPerPiece.toFixed(2)} per piece ($${Number(boxCost).toFixed(2)} ÷ ${boxCount}). Pack size stays as it is.`}
               </p>
               {tried && !countOk && (
                 <p role="alert" className="mt-1 text-xs text-red-600">
@@ -157,20 +204,26 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             </>
           ) : (
             <>
-              <label className="mb-1 block text-xs text-navy" htmlFor="set-cost-unit">
-                {boxed ? "Cost per box ($) *" : "Cost per piece ($) *"}
-              </label>
-              <input
-                id="set-cost-unit"
+              <UnitCostInput
+                label={(size) => `Cost per ${size} ($) *`}
                 required
                 autoFocus
-                type="number"
-                min={0}
-                step={0.0001}
-                value={unitCost}
-                onChange={(e) => setUnitCost(e.target.value)}
-                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 placeholder="0.0000"
+                sizes={sizes}
+                entry={entry}
+                // Changing only the size of an untouched field shows the stored cost in that size.
+                onChange={(next) =>
+                  setEntry(
+                    next.per !== entry.per && entry.stored !== undefined
+                      ? storedIn(next.per)
+                      : next,
+                  )
+                }
+                onAnswer={(answer) => {
+                  setEntry({ ...entry, answer });
+                  save({ ...entry, answer });
+                }}
+                busy={setCostBasis.isPending}
               />
               {!boxed && (
                 <button
@@ -182,16 +235,6 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                 </button>
               )}
             </>
-          )}
-          {boxed && !boxMode && (
-            <p
-              className="mt-1 text-xs text-navy/70"
-              data-testid="cost-per-piece"
-              aria-live="polite"
-            >
-              {unitCost !== "" &&
-                `$${perPiece.toFixed(4)} per piece (${item.unitsPerBox} pieces per box)`}
-            </p>
           )}
           <p className="mt-1 text-xs text-navy/70">
             Current:{" "}

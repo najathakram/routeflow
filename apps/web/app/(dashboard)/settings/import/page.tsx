@@ -79,7 +79,8 @@ const IMPORT_SECTIONS: ImportSection[] = [
   {
     id: "products",
     label: "Products (Items)",
-    description: "Add or update products and pricing from a CSV file",
+    description:
+      "Add or update products and pricing from a CSV file. Cost is for one piece; if your supplier prices by the box, use Cost per box and RouteFlow divides it by Units Per Box.",
     endpoint: "/import/products",
     icon: Package,
     color: "text-purple-500 bg-purple-50",

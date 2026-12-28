@@ -153,6 +153,15 @@ const boxCostParser: CellParser = withBlankGuard((raw) => {
   return checked.ok ? { ok: true, value: raw.replace(/[$,\s]/g, "") } : checked;
 });
 
+/**
+ * W-3297: a fallback column (import-cost-per-box.ts), so a cell it can't read is null and never skips the row, and a 0
+ * is empty: a sheet that divides an empty box cost gives 0, which must not replace a stored cost.
+ */
+const pieceCostParser: CellParser = (raw) => {
+  const read = costParser(raw);
+  return { ok: true, value: read.ok ? read.value || undefined : null };
+};
+
 function intParser(min: number, max: number): CellParser {
   return withBlankGuard((raw) => {
     const trimmed = raw.trim();
@@ -283,6 +292,7 @@ export const PRODUCT_COLUMNS: ColumnDef[] = [
   "description",
   "standardCost",
   "costPerBox",
+  "pieceCost",
   "msrp",
   "isTobacco",
   "reorderPoint",
@@ -318,6 +328,8 @@ export const PRODUCT_COLUMNS: ColumnDef[] = [
       return { field, canonical, aliases, parse: costParser };
     case "costPerBox":
       return { field, canonical, aliases, parse: boxCostParser };
+    case "pieceCost":
+      return { field, canonical, aliases, parse: pieceCostParser };
     case "msrp":
       return { field, canonical, aliases, parse: moneyParser, gate: "msrp" };
     case "isTobacco":

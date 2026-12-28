@@ -128,8 +128,8 @@ export async function writeInvoicePayment(
     );
 
     // Auto-generate payment number — use tenantId as the counter row key so
-    // each tenant has its own independent sequence. Include a short tenant hash
-    // in the payment number to avoid global @unique collisions across tenants.
+    // each tenant has its own independent sequence. The number is unique per
+    // business (W-3329); its short tenant segment is only part of its look.
     const counter = await tx.paymentCounter.upsert({
       where: { id: tenantId },
       update: { next: { increment: 1 } },

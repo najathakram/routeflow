@@ -824,6 +824,9 @@ export async function invoiceStaffDetailFields(
   const tenantId = prisma.getTenantId();
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: a top-level import is a load cycle
   const voids = require("./correction/void-sale") as typeof import("./correction/void-sale");
+  const out =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy, for the same cycle
+    require("./correction/goods-still-out") as typeof import("./correction/goods-still-out");
   const voidSaleOffered =
     !!tenantId && voids.voidSaleAccepts(featureConfig, tenantId, prisma.forTenant(), inv);
   const deliverLater =
@@ -839,6 +842,7 @@ export async function invoiceStaffDetailFields(
     deliverLater,
     voidCancelsSale:
       deliverLater && (await voids.voidCancelsSale({ prisma, featureConfig } as any, inv)),
+    goodsStillOut: tenantId ? await out.goodsStillOut(prisma.forTenant(), inv) : null,
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

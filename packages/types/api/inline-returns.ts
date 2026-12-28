@@ -360,6 +360,11 @@ export interface InlineReturnRecord {
    *  credit note), so a saved-but-unrefunded return shows a marker; false on the refund response. ABSENT on every other
    *  response (a STORE_CREDIT capture is unchanged). The order-detail/list reads do not carry it yet. */
   refundPending?: boolean;
+  /** W-3184: on a capture or store-credit answer, where the credit went: `used` came off the invoices `on` names (an
+   *  invoice number; without finance access "this order's invoice", "an invoice of this order" or "invoices of this
+   *  order", and none when another order's invoice took a part), `left` stays as credit. ABSENT for a driver, a voided
+   *  memo, a failed read, money paid out of the memo, or that last case when the memo itself is refused. */
+  creditLine?: { used: number; left: number; on: string[] };
   /** B1660 PR-3d (R-1652): on POST /credit-memos only, what the save-time "Automatically apply credits" pass did. */
   autoApplyResult?: MemoAutoApplyResult;
   creditSubtotal?: number | null;
