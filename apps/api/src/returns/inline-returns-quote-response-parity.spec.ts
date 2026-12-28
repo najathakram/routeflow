@@ -121,6 +121,7 @@ describe("packages/types/api/inline-returns.ts stays pinned to the pricing engin
       "noProductsReason",
       "invoiceLines",
       "headroomRefusal",
+      "putBack",
     ]);
 
     const eligibility = interfaceFieldNames(sharedTypesSource, "InlineReturnRefundEligibility");

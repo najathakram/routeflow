@@ -12,6 +12,7 @@
 // shipped).
 
 import type { ReturnReason } from "./enums";
+import type { PutBackLine } from "./returns";
 
 export type { ReturnPriceSource } from "./enums";
 import type { ReturnPriceSource } from "./enums";
@@ -261,6 +262,8 @@ export interface InlineReturnQuoteResponse
   /** B1660: the capture's own line-headroom refusal, read ahead of Save (Credit memo quote only; null when the take fits). Same
    *  body as the 409 RETURN_REFUND_OVER_LINE_HEADROOM. Build copy from `remaining`, never `message`. Absent from an older API. */
   headroomRefusal?: InlineReturnHeadroomRefusal | null;
+  /** W-3365: pieces of these products already taken off a matched sale and put back in stock. Staff only; absent = none. */
+  putBack?: PutBackLine[];
 }
 
 /** B1660 PR-3c A2: one line of the invoice the Credit memo names, with what it may still take (pieces; 0 = fully credited). */

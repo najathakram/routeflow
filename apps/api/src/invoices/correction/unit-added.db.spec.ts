@@ -23,6 +23,7 @@ import { IdempotencyService } from "../../common/idempotency.service";
 import { describeDb } from "../../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
+import { putBackLines } from "../../orders/put-back";
 
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
 
@@ -984,6 +985,60 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await s.save(await sold(s, "", 12, 19.2, { boxes: 1, pieces: 0 }));
     const line = { unitLabel: "Case", boxes: 5, unitPrice: 19.2, subtotal: 96 };
     await saves(s, await sold(s, "Case", 5, 19.2), { total: 196, stock: 40, line });
+  }, 120_000);
+
+  // W-3365: what the return forms say went back on the shelf, after one save that moves goods between lines or units.
+  const wentBack = async (s: Sale) =>
+    (
+      await s.inTenant(async () =>
+        putBackLines((h.prisma as any).forTenant(), [(await s.order()).id], s.principal),
+      )
+    ).map((l) => [l.productId, l.pieces]);
+
+  it("W-3365: 10 split into 7 and 3 at another price in one save: nothing went back", async () => {
+    const s = await sell();
+    const plainId = (await s.invoice()).items[0].productId;
+    const shelf = async () =>
+      Number(
+        (await (h.prisma as any).product.findUniqueOrThrow({ where: { id: plainId } }))
+          .currentStock,
+      );
+    const dto = await s.bodyOf([{ productId: plainId, qty: 3, unitPrice: 8 }], {
+      change: (r: any) => ({ ...r, qty: 7 }),
+    });
+    await s.save(await answered(s, dto, "CAME_BACK"));
+    expect((await s.invoice()).items.map((r: any) => Number(r.qty)).sort()).toEqual([3, 7]);
+    expect(await shelf()).toBe(90);
+    expect(await wentBack(s)).toEqual([]);
+  }, 120_000);
+
+  it("W-3365: 2 Cases billed as 1: nothing while the customer kept the other, 12 pieces when it came back", async () => {
+    for (const [answer, shelf, back] of [
+      ["KEPT", 76, []],
+      ["CAME_BACK", 88, [12]],
+    ] as const) {
+      const s = await caseSale();
+      await s.save(await sold(s, "Case", 2, 24));
+      await s.save(await answered(s, await sold(s, "Case", 1, 24), answer));
+      expect(await s.stock()).toBe(shelf);
+      expect((await wentBack(s)).map(([, pieces]) => pieces)).toEqual(back);
+    }
+  }, 120_000);
+
+  it("W-3365: an old line of 10 boxes without a unit becomes 9 Cases in one save: 12 pieces went back", async () => {
+    const prisma: any = h.prisma;
+    const s = await caseSale({ boxed: true });
+    await prisma.product.update({ where: { id: s.cased.id }, data: { currentStock: 1088 } });
+    await s.save(await sold(s, "Case", 10, 24));
+    // as an old order stored it: the count of boxes, no split and no unit
+    const old = { qty: 10, boxes: null, pieces: null, unitLabel: null, unitsPerBox: null };
+    const where = { where: { tenantId: s.tenantId, productId: s.cased.id } };
+    await prisma.orderItem.updateMany({ ...where, data: { ...old, deliveredQty: 10 } });
+    await prisma.invoiceItem.updateMany({ ...where, data: old });
+    expect(await s.stock()).toBe(980);
+    await s.save(await answered(s, await sold(s, "Case", 9, 24), "CAME_BACK"));
+    expect(await s.stock()).toBe(992);
+    expect(await wentBack(s)).toEqual([[s.cased.id, 12]]);
   }, 120_000);
 
   // R-4757 2: pieces the customer kept are never taken off the shelf again.

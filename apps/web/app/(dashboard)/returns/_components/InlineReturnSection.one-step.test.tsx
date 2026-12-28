@@ -1391,3 +1391,52 @@ describe("BR-16 (Mac mini proof on #4064): the box being typed in stays in view 
     expect(fields.className).toContain("grid-cols-2");
   });
 });
+
+describe("W-3365: pieces a correction already put back", () => {
+  const putBack = (over = {}) => ({
+    orderId: "order-1",
+    productId: "prod-1",
+    pieces: 3,
+    cutAt: "2026-12-28T18:00:00.000Z",
+    ...over,
+  });
+  const entry = (lines: unknown[] | undefined) => ({
+    id: "order-1",
+    lineItems: [{ productId: "prod-1", qty: 7, product: { name: "Widget", unit: "each" } }],
+    ...(lines ? { putBack: lines } : {}),
+  });
+
+  it("the entry order's line says it before a quantity is typed, and never with the answer still out", () => {
+    mockEntryOrder = entry([putBack()]);
+    renderSection({ entryOrderId: "order-1" });
+    expect(row("prod-1")).toHaveTextContent(/3 pieces were already taken off this order/);
+    expect(quoteMutate).not.toHaveBeenCalled();
+  });
+
+  it("the quote's lines join the entry order's, each line once; the return can still be saved", () => {
+    mockEntryOrder = entry([putBack()]);
+    const { last } = renderSection({ entryOrderId: "order-1" });
+    setQty("3");
+    wait(DEBOUNCE);
+    answer({
+      ...quoteResponse([chunk({ pieces: 3 })]),
+      putBack: [
+        putBack({ orderId: "order-0", pieces: 2, cutAt: "2026-12-20T18:00:00.000Z" }),
+        putBack(),
+        putBack({ productId: "prod-2" }),
+      ],
+    });
+    // wrong value: the entry order's line said twice
+    expect(screen.getAllByText(/already taken off/).map((n) => n.textContent)).toEqual([
+      "3 pieces were already taken off this order and went back on the shelf. Don't count them again.",
+      "2 pieces were already taken off an earlier order and went back on the shelf. Don't count them again.",
+    ]);
+    expect(last()).toMatchObject({ quoteStatus: "current", problem: null });
+  });
+
+  it("no correction, or a server that doesn't send it: the row reads as before", () => {
+    mockEntryOrder = entry(undefined);
+    renderSection({ entryOrderId: "order-1" });
+    expect(row("prod-1")).not.toHaveTextContent(/taken off/);
+  });
+});

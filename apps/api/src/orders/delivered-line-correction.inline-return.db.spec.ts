@@ -396,5 +396,63 @@ describeDb(
       expect(shape(q8)).toEqual([[false, 8]]);
       expect(billed).toBe(8);
     }, 120_000);
+
+    // W-3365: a cut puts the goods back on the shelf, so the return form must say so before they are counted again.
+    describe("W-3365: what a correction already put back", () => {
+      const shelf = async (f: F) =>
+        Number((await raw.product.findUniqueOrThrow({ where: { id: f.x } })).currentStock);
+      const readOrder = (f: F, who = admin()): Promise<any> =>
+        tenantCtx.run(tenantId, () => orders.findOne(f.orderId, who));
+      /** The figures the quote and the order read send for X, and nothing else. */
+      const said = async (f: F) => ({
+        quote: ((await quote(f, 3)) as any).putBack?.map((l: any) => [l.productId, l.pieces]),
+        order: (await readOrder(f)).putBack?.map((l: any) => [l.productId, l.pieces]),
+      });
+      /** The fixture's sale with its 10 pieces really off the shelf: 1000 before it, 990 after. */
+      const sold = async (tag: string) => {
+        const f = await fixture(tag);
+        await raw.product.update({ where: { id: f.x }, data: { currentStock: "990" } });
+        return f;
+      };
+      const cutTo = (f: F, qty: number) => correct(f, { id: f.lineX, qty, correctDelivered: true });
+
+      it("cut 10 to 7: the shelf is right at 993 and both reads say 3 with the day; a return of 3 still saves (996: the double count the line warns of)", async () => {
+        const f = await sold("w3365-cut");
+        expect(await said(f)).toEqual({ quote: undefined, order: undefined }); // never corrected: nothing
+        await cutTo(f, 7);
+        const row = await raw.stockMovement.findFirstOrThrow({
+          where: { productId: f.x, type: "SALE", quantity: 3 },
+        });
+        const walk = {
+          cut: await shelf(f),
+          said: await said(f),
+          day: (await readOrder(f)).putBack?.[0].cutAt,
+          returned: (await capture(f, 3, `w3365-cut-${run}`), await shelf(f)),
+        };
+        expect(walk).toEqual({
+          cut: 993,
+          said: { quote: [[f.x, 3]], order: [[f.x, 3]] }, // master: undefined in both
+          day: row.createdAt.toISOString(),
+          returned: 996, // no figure and no limit moved: the line only warns
+        });
+      }, 120_000);
+
+      it("cut to 7 and set to 8: 2; set back to 10: nothing", async () => {
+        const f = await sold("w3365-back");
+        await cutTo(f, 7);
+        await cutTo(f, 8);
+        expect(await said(f)).toEqual({ quote: [[f.x, 2]], order: [[f.x, 2]] });
+        await cutTo(f, 10);
+        expect(await shelf(f)).toBe(990);
+        expect(await said(f)).toEqual({ quote: undefined, order: undefined });
+      }, 120_000);
+
+      it("the whole line taken off: 10 (T-25)", async () => {
+        const f = await sold("w3365-off");
+        await correct(f, { id: f.lineX, action: "CANCEL", deliveredTo: 0 });
+        expect(await shelf(f)).toBe(1000);
+        expect((await said(f)).order).toEqual([[f.x, 10]]);
+      }, 120_000);
+    });
   },
 );

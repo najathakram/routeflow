@@ -55,6 +55,7 @@ import {
 } from "@routeflow/returns";
 import { unitWords } from "@routeflow/pricing";
 import { countNoun } from "@/lib/plural";
+import { PutBackNote } from "./PutBackNote";
 import { creditOutcomeLine, type CreditContext } from "./refund-copy";
 import { useLiveReturnQuote, type LiveQuoteStatus } from "./useLiveReturnQuote";
 import type { useInlineReturnQuote } from "@/lib/api/inline-returns";
@@ -425,6 +426,11 @@ export function InlineReturnSection({
   const flaggedIds = new Set<string>(
     detailQuote ? detailQuote.chunks.filter((c) => c.alreadyReturned).map((c) => c.productId) : [],
   );
+  // W-3365: the entry order's lines and the quote's (every matched sale), each sale's product once
+  const quoted = detailQuote?.putBack ?? [];
+  const putBack = (entryOrder?.putBack ?? [])
+    .filter((l) => !quoted.some((q) => q.orderId === l.orderId && q.productId === l.productId))
+    .concat(quoted);
   const pending = quoteStatus === "pending";
   const current = quoteStatus === "current" && !!quote;
 
@@ -509,6 +515,14 @@ export function InlineReturnSection({
                   }
                   isRuling={isRuling}
                   rowCount={rowCount}
+                  note={
+                    lines.findIndex((l) => l.productId === line.productId) === lineIndex && (
+                      <PutBackNote
+                        lines={putBack.filter((l) => l.productId === line.productId)}
+                        orderId={entryOrderId}
+                      />
+                    )
+                  }
                   canOverrideCredit={canOverrideCredit}
                   hostOwnsRaise={!!isRaise?.(line.productId)}
                   needsAlreadyReturnedReason={
@@ -739,6 +753,7 @@ function ReturnLine({
   stocks,
   isRuling,
   rowCount,
+  note,
   canOverrideCredit,
   hostOwnsRaise,
   needsAlreadyReturnedReason,
@@ -768,6 +783,8 @@ function ReturnLine({
   isRuling: boolean;
   /** Rows of this product on the screen: with 2 or more, the product-wide boxes say so in their labels. */
   rowCount: number;
+  /** W-3365: said under the quantity boxes. */
+  note?: React.ReactNode;
   canOverrideCredit: boolean;
   /** R-1594 item 4: the host refuses this line's raised price itself, so no "Why the lower price?" box. */
   hostOwnsRaise: boolean;
@@ -901,6 +918,7 @@ function ReturnLine({
           />
         </div>
       </div>
+      {note}
 
       {flagWords.length > 0 && (
         <p

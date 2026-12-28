@@ -42,6 +42,7 @@ import {
 } from "@routeflow/pricing";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
+import { putBackLines } from "../orders/put-back";
 import { takesNeverBilledFirst } from "./never-billed-split";
 import {
   boxIntrosIn,
@@ -84,7 +85,7 @@ import {
 } from "./inline-returns-pricing";
 import type { QuoteInlineReturnDto, QuoteInlineReturnItemDto } from "./dto/quote-inline-return.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import type { InlineReturnInvoiceLine } from "@routeflow/types";
+import type { InlineReturnInvoiceLine, PutBackLine } from "@routeflow/types";
 import {
   canRefundRole,
   loadSourceInvoicesState,
@@ -197,17 +198,20 @@ export class InlineReturnsQuoteService {
       carryingOrderId?: string | null;
       noProductsReason?: "NO_SALES" | "ORDERLESS_INVOICES" | null;
       invoiceLines?: InlineReturnInvoiceLine[];
+      putBack?: PutBackLine[];
     }
   > {
     const db = this.prisma.forTenant();
     // SA-1060 A-4 (M1): on an order edit the screen prices the same post-revert matching set the edit's dry run and capture do.
     // `priceInlineReturn` resolves `editingOrderId` itself, after its buyer and driver checks (check order: those run first).
+    const saleOrderIds: string[] = [];
     const priced = await this.priceInlineReturn(dto, user, db, {
       editingOrderId: dto.editingOrderId,
+      saleOrderIds,
     });
     // SA-727 (additive): what the counter dialog needs to offer a cash/card/check refund. Read-only and unlocked: a hint
     // only; POST /returns/inline/:id/refund re-checks everything under its locks.
-    const [customer, source] = await Promise.all([
+    const [customer, source, putBack] = await Promise.all([
       db.customer.findFirst({
         where: { id: dto.customerId, deletedAt: null },
         select: { isWalkIn: true },
@@ -216,9 +220,16 @@ export class InlineReturnsQuoteService {
         db,
         priced.chunks.map((c) => c.sourceInvoiceItemId),
       ),
+      putBackLines(
+        db,
+        saleOrderIds,
+        user,
+        dto.items.map((i) => i.productId),
+      ),
     ]);
     return {
       ...priced,
+      ...(putBack.length > 0 ? { putBack } : {}), // W-3365
       ...(opts.memoFields ? await this.memoFields(db, dto, priced) : {}),
       // F4/F5: paid in full AND none of it paid with store credit (store credit is never turned into cash) AND worth money
       canRefund: canRefundRole(user.role) && sourcesAreRefundable(source) && priced.total > 0.001,
@@ -380,6 +391,8 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      /** W-3365: filled with the matched sales' orders, for the quote's `putBack`. */
+      saleOrderIds?: string[];
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -512,6 +525,7 @@ export class InlineReturnsQuoteService {
       seenOrderIds,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
+    opts.saleOrderIds?.push(...gapOrderIds);
 
     // S19: flag.units_prices_v2 only: the customer layer (null otherwise: master's tier below, byte for byte).
     const pc = await customerPricing(

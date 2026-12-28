@@ -28,7 +28,7 @@ import {
   type CreateReturnLineItemDto,
 } from "@/lib/api/returns";
 import { useCustomers } from "@/lib/api/customers";
-import { useOrders, type Order } from "@/lib/api/orders";
+import { useOrder, useOrders, type Order } from "@/lib/api/orders";
 import {
   lineCountFields,
   lineCountProblem,
@@ -36,6 +36,7 @@ import {
   type ReturnLineSnapshot,
 } from "@/lib/return-line-qty";
 import { createReturnErrorText } from "@/lib/return-error-text";
+import { PutBackNote } from "./_components/PutBackNote";
 import { ReturnLineCountCell } from "./_components/ReturnLineCountCell";
 import { INLINE_HOLD_REASONS } from "@routeflow/types";
 import { REASON_LABELS } from "@/lib/return-labels";
@@ -140,6 +141,7 @@ function CreateReturnModal({
     customerId ? { customerId, status: "REFUSED" } : undefined,
   );
   const ordersLoading = deliveredLoading || refusedLoading;
+  const putBack = useOrder(orderId).data?.putBack ?? []; // W-3365: words only, the form never waits for it
   const listedOrders: Order[] = [
     ...((ordersData as any)?.data ?? []),
     ...((refusedData as any)?.data ?? []),
@@ -429,6 +431,12 @@ function CreateReturnModal({
                     >
                       <td className="col-start-1 row-start-1 text-navy font-medium sm:px-3 sm:py-2">
                         {row.productName}
+                        {returnItems.findIndex((r) => r.productId === row.productId) === i && (
+                          <PutBackNote
+                            lines={putBack.filter((l) => l.productId === row.productId)}
+                            orderId={orderId}
+                          />
+                        )}
                       </td>
                       <td className="col-start-1 row-start-2 whitespace-nowrap text-navy/70 sm:px-3 sm:py-2 sm:text-center">
                         <span className="block text-xs sm:hidden">Ordered</span>

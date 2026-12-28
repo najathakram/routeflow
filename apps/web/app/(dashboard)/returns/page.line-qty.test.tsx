@@ -62,12 +62,13 @@ const ORDER = {
     }),
   ],
 };
+let mockOrderRead: unknown;
 jest.mock("@/lib/api/orders", () => ({
   useOrders: (filters?: { status?: string }) => ({
     data: { data: filters?.status === "DELIVERED" ? [ORDER] : [] },
     isLoading: false,
   }),
-  useOrder: () => ({ data: undefined }),
+  useOrder: (id: string) => ({ data: id ? mockOrderRead : undefined }),
 }));
 jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => ({ data: { data: [] } }) }));
 jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => false }));
@@ -95,7 +96,31 @@ async function openOrder() {
 }
 
 describe("New Return form: what a line counts and how it is returned (SA-1042 B9a, B9c)", () => {
-  beforeEach(() => mockCreate.mockReset());
+  beforeEach(() => {
+    mockCreate.mockReset();
+    mockOrderRead = undefined;
+  });
+
+  it("W-3365: pieces already put back are said once, on the product's first row, and the return still saves", async () => {
+    const back = { orderId: "o-1", cutAt: "2026-12-28T18:00:00.000Z" };
+    mockOrderRead = {
+      id: "o-1",
+      putBack: [
+        { ...back, productId: "p-2", pieces: 3 },
+        { ...back, productId: "p-1", pieces: 10 },
+      ],
+    };
+    await openOrder();
+    await screen.findAllByRole("row");
+    const said = screen.getAllByText(/already taken off this order/).map((n) => n.textContent);
+    expect(said).toEqual([
+      "10 pieces were already taken off this order and went back on the shelf. Don't count them again.",
+      "3 pieces were already taken off this order and went back on the shelf. Don't count them again.",
+    ]);
+    fireEvent.change(rowInput(colaRow(0), /^Cases to return/), { target: { value: "1" } });
+    submit();
+    expect(sent()).toEqual([{ productId: "p-1", orderItemId: "li-a", boxes: 1, pieces: 0 }]);
+  });
 
   it("R-w1: the Ordered cell reads pieces with the line's own unit", async () => {
     await openOrder();
