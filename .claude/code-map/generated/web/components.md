@@ -129,6 +129,7 @@
 - `apps/web/components/ToCollectChip.tsx`: `ToCollectChip({…})`
 - `apps/web/components/UmamiScript.tsx`: `{UMAMI_SCRIPT_SRC, umamiAllowedPath, umamiScriptProps}`, `UmamiScript()`
 - `apps/web/components/UnitCombobox.tsx`: `UnitCombobox({…})`
+- `apps/web/components/UnitCostInput.tsx`: `UnitCostInput({…})`
 - `apps/web/components/UnitPicker.tsx`: `interface UnitPickerProps`, `UnitPicker({…})`
 - `apps/web/components/VariantSplitModal.tsx`: `VariantSplitModal({…})`
 - `apps/web/components/dialog-mobile-fit.ts`: `DIALOG_FIT`, `DIALOG_FOOTER_BUTTON`

@@ -11,6 +11,7 @@ import { InventoryService } from "../inventory/inventory.service";
 import { ProductAliasService } from "../import/product-alias.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { BILL_REVERTED_NOTE, billReceiptNote, pairedReceiptIds } from "../inventory/bill-revert";
+import { STOCK_MARK } from "../inventory/stock-mark";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
@@ -880,6 +881,23 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
     expect(h.lots).toHaveLength(0);
     expect(h.prisma.stockMovement.deleteMany).not.toHaveBeenCalled();
     expect(h.prisma.vendorBill.update.mock.calls.at(-1)?.[0].data.status).toBe("VOID");
+  });
+
+  it("W-3429: the voided bill's lot note counts the 4 sold, not a marked row's 3", async () => {
+    const h = await harness();
+    await receive(h, 10);
+    const at = new Date("2026-09-20T00:00:00.000Z");
+    const row = { productId: "prod-1", reference: "ORD-1", effectiveAt: at, createdAt: at };
+    const notes = `${STOCK_MARK}3 pieces were already back`;
+    h.rows.push(
+      { ...row, id: "mv-sale", type: "SALE", quantity: D(-4), notes: null },
+      { ...row, id: "mv-out", type: "SALE", quantity: D(-3), notes },
+      { ...row, id: "mv-in", type: "ADJUSTMENT", quantity: D(3), notes },
+    );
+
+    await voidIt(h, 10);
+
+    expect(h.lots[0].notes).toMatch(/\(bill reversed; up to 4 already consumed\)/); // wrong: 7
   });
 
   it("V2: September already filed — the reversal is dated now with the filed-through note, live September equals the filing, October shows -10", async () => {
