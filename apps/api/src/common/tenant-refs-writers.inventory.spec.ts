@@ -121,6 +121,10 @@ const TABLE: Record<string, Row> = {
   [f("invoices/excess-to-credit.ts", "moveInvoiceExcessToCreditInTx")]: X(
     "the customer and the source payment come off the invoice and the PAID row it re-read under the billing lock, never from a request body",
   ),
+  // W-3361: a part of the older invoice's payment becomes the credit that pays the new invoice.
+  [f("returns/cash-on-older-invoice.ts", "payFromOlderInvoiceInTx")]: X(
+    "the customer and the source payment come off the invoice found through the return's own memo and lines; the invoice id in the request is only compared with it",
+  ),
   [f("inventory/inventory.service.ts", "InventoryService.createVariantRowInTx")]: X(
     "copies the loaded parent product's own trackedCategoryId",
   ),

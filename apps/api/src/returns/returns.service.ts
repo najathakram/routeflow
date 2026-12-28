@@ -60,6 +60,9 @@ import {
 } from "../credit-notes/line-credit-headroom";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isLockUnavailableError } from "../common/db-locks";
+import { tenantTodayDay } from "../common/calendar-date";
+import { fmtPdfDate } from "../common/pdf-date";
+import { resolveZone } from "../common/tenant-time-zone";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import {
   INLINE_REFUND_AUDIT_ACTION,
@@ -2275,6 +2278,19 @@ export class ReturnsService {
           code: API_ERROR_CODES.RETURN_HAS_CREDIT_USE_UNDO,
           message: "This return has a credit memo, so it can't be cancelled. Nothing was changed.",
         });
+      }
+
+      // W-3447: once the office has received the goods they are on its shelf, so a customer's press moves nothing and
+      // cancels nothing: it is kept once in the return's notes, and the office credits or cancels the return.
+      if (user.role === "CUSTOMER" && ["RECEIVED", "PROCESSED"].includes(fresh.status)) {
+        const asked = "The customer asked to cancel this return on ";
+        if (!fresh.notes?.includes(asked)) {
+          const { zone } = await resolveZone(tx, { tenantId: this.prisma.getTenantId() ?? "" });
+          const line = `${asked}${fmtPdfDate(tenantTodayDay(zone))}.`;
+          const notes = fresh.notes ? `${fresh.notes}\n${line}` : line;
+          await tx.return.update({ where: { id }, data: { notes } });
+        }
+        return { ...(await tx.return.findUnique({ where: { id } })), amendedPeriod: null };
       }
 
       // Concurrency guard: claim the →CANCELLED transition atomically so two
