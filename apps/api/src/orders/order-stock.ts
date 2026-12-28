@@ -75,6 +75,7 @@ export const STOCK_LINE_UNIT_SELECT = {
   boxes: true,
   pieces: true,
   unitsPerBox: true,
+  packAtSale: true,
   unitLabel: true,
 } as const;
 /** A sale line that already has a row (promotion, reopen): its units plus `id`/`position` for the marker. */
@@ -102,6 +103,31 @@ export const needsLivePack = (li: StockLineUnits) =>
   li.boxes == null &&
   li.pieces == null &&
   !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+
+type SoldLine = StockLineUnits & {
+  productId?: string | null;
+  packAtSale?: number | null;
+  status?: string;
+};
+/**
+ * W-3345: the lines, each plain one carrying the pack it was sold in (above 1), for sizing only. All or nothing per
+ * product: with one plain line in `all` whose pack isn't known, every line of that product reads as before.
+ */
+export function sizedAtSale<T extends SoldLine>(
+  lines: readonly T[],
+  all: readonly SoldLine[] = lines,
+): T[] {
+  const unknown = new Set(
+    all
+      .filter((li) => li.status !== "CANCELLED" && needsLivePack(li) && li.packAtSale == null)
+      .map((li) => li.productId),
+  );
+  return lines.map((li) =>
+    needsLivePack(li) && Number(li.packAtSale ?? 0) > 1 && !unknown.has(li.productId)
+      ? { ...li, unitsPerBox: li.packAtSale }
+      : li,
+  );
+}
 
 /**
  * B283: the ONE stock-decrement code path for turning a set of order lines
@@ -134,14 +160,18 @@ export async function decrementStockForSale(
   });
   // B703 (SA-136b): each line in PIECES, once — the oversell check, the decrement and the SALE row
   // all read this one number (a 2-box line of a 12-pack is 24, never 2).
-  const pieceLines = stockLines.map((li) => ({
-    productId: li.productId,
-    pieces: toPieces(
-      li,
-      li.qty,
-      lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox,
-    ),
-  }));
+  const piecesOf = (lines: StockLine[]) =>
+    lines.map((li) => ({
+      productId: li.productId,
+      pieces: toPieces(
+        li,
+        li.qty,
+        lockedProducts.find((lp: any) => lp.id === li.productId)?.unitsPerBox,
+      ),
+    }));
+  const sized = sizedAtSale(stockLines);
+  const pieceLines = piecesOf(sized);
+  const atTodaysPack = sumPiecesByProduct(piecesOf(stockLines));
 
   // B920: ONE per-product total, summed before anything is judged — the oversell check below, the
   // decrement and the SALE row all read it, so two lines of one product can never each pass alone.
@@ -166,7 +196,9 @@ export async function decrementStockForSale(
       const oosItems: string[] = [];
       for (const [productId, requested] of qtyByProduct) {
         const p = lockedProducts.find((lp: any) => lp.id === productId);
-        if (p && available(productId) < requested) {
+        const short = (pieces: number) => available(productId) < pieces;
+        // W-3345: a buyer or driver is refused only where today's pack would refuse too
+        if (p && short(requested) && (allowOversell || short(atTodaysPack.get(productId) ?? 0))) {
           oosItems.push(
             `${p.name ?? productId} (available: ${available(productId)}, requested: ${requested})`,
           );
@@ -191,7 +223,7 @@ export async function decrementStockForSale(
       pending = await writeSaleMarkers(
         tx,
         saleMarkers({
-          lines: stockLines,
+          lines: sized,
           packByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, lp.unitsPerBox])),
           availableByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, available(lp.id)])),
           allowOversell,
@@ -214,7 +246,10 @@ export async function decrementStockForSale(
     },
     { productIds: [...qtyByProduct.keys()] },
   );
-  return pending;
+  // keyed by the caller's own lines again
+  return new Map(
+    stockLines.flatMap((li, i) => (pending.has(sized[i]) ? [[li, pending.get(sized[i])!]] : [])),
+  );
 }
 
 /** SA-696: the coded 409 for ANY non-zero delta of an order with the carrier (a reduction wins a mix). */
@@ -513,6 +548,10 @@ export async function settleStockForEdit(
   if (opts?.correctedDelivered && opts.lineIdentity === "recreated")
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
+  const [heldAsStored, finalAsStored] = [heldItems, finalActiveItems];
+  const all = [...(heldItems ?? []), ...finalActiveItems];
+  heldItems = sizedAtSale(heldItems ?? [], all);
+  finalActiveItems = sizedAtSale(finalActiveItems, all);
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no
   // product, so the stock deltas below cannot see them). Folded into the SAME refusal as the product
@@ -555,6 +594,8 @@ export async function settleStockForEdit(
       group(heldLines, li);
     }
   }
+  const storedFinalLines = new Map<string, BookedLine[]>(); // the carried markers find their row by its stored pack
+  for (const li of finalAsStored) if (li.productId) group(storedFinalLines, li);
   // Qty the edit requests per product (post-edit active line set).
   const requestedParts = new Map<string, Parts>();
   for (const li of finalActiveItems) {
@@ -609,7 +650,7 @@ export async function settleStockForEdit(
           allowOversell: false,
           products: [],
           deltas: new Map(),
-          finalLines,
+          finalLines: storedFinalLines,
           piecesOf: toPieces,
         })
       : undefined;
@@ -664,6 +705,19 @@ export async function settleStockForEdit(
       delta,
     }));
 
+  // W-3345: a buyer or driver is refused only where today's pack would refuse too
+  const shortAtTodaysPack = (p: any) => {
+    const mine = <T extends { productId: string | null; status?: string }>(lines: T[]) =>
+      lines.filter((li) => li.productId === p.id && li.status !== "CANCELLED");
+    const asStored = bookedPieces(
+      mine(heldAsStored),
+      mine(finalAsStored),
+      p.unitsPerBox,
+      opts?.lineIdentity,
+      opts?.correctedDelivered,
+    );
+    return Number(p.currentStock) < round3(asStored.after - asStored.before);
+  };
   if (increases.length > 0) {
     const violations: Array<{
       productId: string;
@@ -674,7 +728,7 @@ export async function settleStockForEdit(
     }> = [];
     for (const inc of increases) {
       const p = products.find((lp: any) => lp.id === inc.productId);
-      if (p && Number(p.currentStock) < inc.delta) {
+      if (p && Number(p.currentStock) < inc.delta && (mayOversell || shortAtTodaysPack(p))) {
         violations.push({
           productId: inc.productId,
           name: p.name,
@@ -727,7 +781,7 @@ export async function settleStockForEdit(
         allowOversell: mayOversell,
         products,
         deltas,
-        finalLines,
+        finalLines: storedFinalLines,
         piecesOf: toPieces,
       });
   } else

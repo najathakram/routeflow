@@ -880,6 +880,10 @@ model OrderItem {
   // live product — a later packaging change must not re-interpret past lines.
   // Null for lines created before the snapshot shipped (fall back to live upb).
   unitsPerBox                Int?
+  // W-3345: the product's pack on the day this line was sold, also on a line counted in packs (no boxes/pieces), where
+  // unitsPerBox stays null. 1 = the product had no pack. Null = not known (an old, unlisted or named-unit line, or packs
+  // of two sizes in one line): sized as before. Written by `packColumns` only.
+  packAtSale                 Int?
   // BUY_N_GET_M sale-time snapshot: whole free selling units this line received,
   // floor(qtyUnits / (N+M)) * M (N=Promotion.minQty, M=Promotion.value). 0/null for
   // every non-BOGO line (PERCENT/FIXED/QTY_BREAK/no promo — unaffected). Recomputed
