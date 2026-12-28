@@ -142,7 +142,7 @@ const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
 const ALREADY = /already saved/;
 const said = (after: number, now: number) =>
-  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock now: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, press Record restock again to add them. Otherwise, close this window.`;
+  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock when you pressed again: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, press Record restock again to add them. Otherwise, close this window.`;
 const repeat = (stockAfter: number, stockNow: number) => ({
   data: { id: "m-1", productId: "p-1", replayed: true, stockAfter: String(stockAfter), stockNow },
 });
@@ -183,7 +183,7 @@ describe("W-3289 Quick restock: what the person reads", () => {
       await press(2);
       expect((await screen.findByRole("alert")).textContent).toBe(said(after, now));
       expect(screen.queryByText(/counted once/i)).toBeNull();
-      expect(screen.getByText(/current stock/i)).toHaveTextContent(`Current stock: ${now} each`);
+      expect(screen.queryByText(/current stock/i)).toBeNull();
       expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
@@ -226,5 +226,26 @@ describe("W-3289 Quick restock: what the person reads", () => {
     await waitFor(() => expect(screen.queryByText(ALREADY)).toBeNull());
     expect(screen.getByText(/current stock/i)).toHaveTextContent("Current stock: 40 each");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
+  it("W-9: another product, then the first one again: the text is back and says when its figure was read", async () => {
+    mockPost.mockResolvedValueOnce(repeat(10, 10));
+    const { rerender, onClose } = await openWindow();
+    await press(1);
+    const tea = { ...mockProduct, id: "p-2", name: "Acme Tea", currentStock: 40 };
+    rerender(<QuickRestockModal suppliers={[]} products={[mockProduct, tea]} onClose={onClose} />);
+    const scan = async (product: typeof mockProduct) => {
+      mockScanned = product;
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: /scan/i })));
+    };
+    await scan(tea);
+    await waitFor(() => expect(screen.queryByText(ALREADY)).toBeNull());
+    await scan(mockProduct);
+    expect((await screen.findByRole("alert")).textContent).toBe(said(10, 10));
+    expect(document.body.textContent).not.toMatch(/stock now|current stock/i);
+    await press(2);
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
