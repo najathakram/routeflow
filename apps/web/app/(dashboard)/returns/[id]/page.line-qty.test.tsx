@@ -59,12 +59,14 @@ describe("W-3365: a change that already put the goods back", () => {
       ...over,
     } as unknown as Return;
     const { unmount } = renderWithProviders(<ReturnDetailPage />);
-    const said = screen.queryAllByText(/changed after delivery/).map((n) => n.textContent);
+    const said = screen
+      .queryAllByText(/changed after delivery/)
+      .map((n) => `${n.textContent} ${n.nextSibling?.textContent}`);
     unmount();
     return said;
   };
   const note = (sale: string) =>
-    `${sale} was changed after delivery. Pieces that came back with that change already went back on the shelf. If they are in this return, reject or cancel it and record only the others.`;
+    `${sale} was changed after delivery. Pieces that came back with that change already went back on the shelf. If they are in this return, reject or cancel it and record only the others. Any that came back later belong in it.`;
 
   it.each(["PENDING", "APPROVED", "IN_TRANSIT", "RECEIVED"])(
     "%s: said once per product, with what to do here",

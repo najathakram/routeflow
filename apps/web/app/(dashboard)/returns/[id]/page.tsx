@@ -801,7 +801,7 @@ export default function ReturnDetailPage() {
                                 (l) => l.productId === item.productId,
                               )}
                               orderId={ret.orderId}
-                              last="If they are in this return, reject or cancel it and record only the others."
+                              last="If they are in this return, reject or cancel it and record only the others. Any that came back later belong in it."
                             />
                           )}
                       </td>

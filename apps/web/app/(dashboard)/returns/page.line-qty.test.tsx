@@ -113,8 +113,10 @@ describe("New Return form: what a line counts and how it is returned (SA-1042 B9
     await openOrder();
     await screen.findAllByRole("row");
     const said = screen.getAllByText(
-      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf. Don't count them again.",
+      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
     );
+    const end = "Don't count them again, but do count any that came back later.";
+    expect(said.map((n) => n.nextSibling?.textContent)).toEqual([end, end]);
     expect(said.map((n) => n.closest("tr")?.textContent?.slice(0, 5))).toEqual(
       ["Cola", "Chips"].map((n) => expect.stringContaining(n.slice(0, 4))),
     );
