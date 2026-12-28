@@ -27,7 +27,6 @@ import { ChargeLineRow } from "./_components/ChargeLineRow";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import {
-  focusAddLineNextFrame,
   focusPageHeadingNextFrame,
   focusRowInputNextFrame,
   focusSkipTargetNextFrame,
@@ -154,6 +153,7 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useRemovedLines } from "./use-removed-lines";
 import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
@@ -953,14 +953,13 @@ export default function NewInvoicePage() {
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
   }
 
-  function removeItem(key: string) {
-    // PR-10: focus goes to the next line's product, else Add line item (never the body).
-    const next = items[items.findIndex((it) => it.key === key) + 1];
-    if (next) focusNewLine(next.key);
-    else focusAddLineNextFrame();
-    // only a charge row can remove the last line: the blank row takes its place
-    setItems((prev) => (prev.length > 1 ? prev.filter((i) => i.key !== key) : [createEmptyItem()]));
-  }
+  const removeItem = useRemovedLines(items, setItems, focusNewLine, {
+    pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
+    paused:
+      [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
+      createSale.isSuccess || // saved: this page is on its way out
+      [saleLocked, sending, previewLoading, previewUrl].some(Boolean),
+  });
 
   function pickCustomer(c: Customer | null) {
     setCustomer(c);

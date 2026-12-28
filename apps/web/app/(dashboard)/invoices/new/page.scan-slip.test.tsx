@@ -34,6 +34,7 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: mockRole ? { id: "u1", role: mockRole, tenantSlug: "acme" } : null }),
 }));
 const mockSale = jest.fn();
+let mockSaving = false;
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useCreateInvoice: () => ({ mutate: jest.fn(), isPending: false }),
@@ -43,7 +44,7 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
-  useCreateSale: () => ({ mutate: mockSale, isPending: false }),
+  useCreateSale: () => ({ mutate: mockSale, isPending: mockSaving }),
   useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
 }));
 jest.mock("@/lib/api/margin", () => ({
@@ -145,6 +146,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   mockUnits = false;
+  mockSaving = false;
   mockRole = undefined;
   Element.prototype.scrollIntoView = jest.fn();
 });
@@ -438,5 +440,87 @@ describe("W-3205 9: nothing is said for", () => {
     await scan(user, `${B}{Enter}`);
     expect(price().value).toBe("12345678905.00");
     expect(slip()).toBeNull();
+  });
+});
+
+describe("W-3425 a removed line comes back", () => {
+  const total = () => screen.getByText("Total amount").nextElementSibling?.textContent;
+  const remove = (user: User, row: number) => user.click(screen.getAllByTitle("Remove item")[row]);
+  const undo = () => screen.queryByRole("button", { name: "Undo" });
+  /** The whole lines Issue invoice sends, after a fresh press. */
+  async function lines(user: User) {
+    mockSale.mockClear();
+    await sent(user);
+    return mockSale.mock.calls[0][0].items as Array<Record<string, unknown>>;
+  }
+
+  it("the same line in its place, with its price, reason, packs and pieces; the total follows", async () => {
+    const user = await open(CASE, B);
+    await scan(user, "3{Enter}", pieces());
+    await scan(user, "48{Enter}", price(1));
+    await user.click(screen.getByRole("button", { name: "Add a reason, Case" }));
+    await user.keyboard("dented{Enter}");
+    const before = await lines(user);
+    expect(before[1]).toMatchObject({
+      unitPrice: 48,
+      boxes: 1,
+      pieces: 3,
+      overrideReason: "dented",
+    });
+    expect(total()).toBe("$65.00"); // 4 + 48 + 3/24 of 48 + 7
+    await remove(user, 1);
+    expect(total()).toBe("$11.00");
+    expect(screen.getByText("Removed Case")).toBeInTheDocument();
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$65.00");
+    expect(await lines(user)).toEqual(before);
+    expect(undo()).toBeNull();
+  });
+
+  it("two removed: the last comes back first, then the other", async () => {
+    const user = await open(UPC, B);
+    await remove(user, 0);
+    await remove(user, 0);
+    expect(total()).toBe("$7.00");
+    fireEvent.click(undo()!);
+    expect(await sent(user)).toEqual(["Upc 6.5 x 1", "Beta 7 x 1"]);
+    expect(screen.getByText("Removed Alpha")).toBeInTheDocument();
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$17.50");
+    expect((await lines(user)).map((l) => l.productId)).toEqual(["p-a", "p-u", "p-b"]);
+  });
+
+  it("not offered while a save is on its way; offered again when it was refused", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    mockSaving = true;
+    await scan(user, "2{Enter}", qty());
+    expect(undo()).toBeNull();
+    mockSaving = false;
+    await scan(user, "3{Enter}", qty());
+    mockSale.mockImplementationOnce((_, on) => on.onError({ response: { status: 400 } }));
+    expect(await sent(user)).toEqual(["Upc 6.5 x 3"]);
+    fireEvent.click(undo()!);
+    expect(total()).toBe("$23.50");
+    expect(await lines(user)).toHaveLength(2);
+  });
+
+  it("the product scanned again meanwhile: both lines stay as they are", async () => {
+    const user = await open(UPC);
+    await scan(user, "3.5{Enter}");
+    await remove(user, 0);
+    await add(user, A);
+    await screen.findByDisplayValue("Alpha");
+    fireEvent.click(undo()!);
+    expect(await sent(user)).toEqual(["Alpha 3.5 x 1", "Upc 6.5 x 1", "Alpha 4 x 1"]);
+    expect(total()).toBe("$14.00");
+  });
+
+  it("another customer: an old price does not come back", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    expect(undo()).not.toBeNull();
+    await user.click(screen.getByTitle("Remove customer"));
+    expect(undo()).toBeNull();
   });
 });

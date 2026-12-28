@@ -621,6 +621,24 @@ describe("P: parity and the draft preview", () => {
     expect(screen.getByTitle("Extra pieces")).toBeInTheDocument();
   });
 
+  it("W-3425: a removed Case line comes back as it was; not over the preview, which is without it", async () => {
+    const { user } = await open("other");
+    await scan(user, THREE_PACK);
+    await scan(user, BOXED);
+    await pick(user, "Soda", "Case");
+    await typeInto(user, screen.getByLabelText(/^case count$/i), "5");
+    await user.click(screen.getAllByTitle("Remove item")[1]);
+    await user.click(screen.getByRole("button", { name: "Preview" }));
+    const preview = await screen.findByTestId("invoice-preview-modal");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await user.click(within(preview).getByRole("button", { name: "Close" }));
+    act(() => screen.getByRole("button", { name: "Undo" }).click());
+    rowTotal(120);
+    await saveDraft(user);
+    const { items } = updateInvoiceMutate.mock.calls[0][0];
+    expect(items[1]).toMatchObject({ qty: 5, unitPrice: 24, unitLabel: "Case" });
+  });
+
   it("P3: Other charge: Preview, add a Case line, Preview again, Download, Save: create once then PATCH with the unit line; never a second POST", async () => {
     const { user } = await open("other");
     await scan(user, BOXED);
