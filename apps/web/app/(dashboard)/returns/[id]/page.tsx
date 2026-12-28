@@ -236,6 +236,7 @@ function ConfirmActionModal({
   title,
   description,
   confirmLabel,
+  closeLabel = "Cancel",
   variant,
   isPending,
 }: {
@@ -245,6 +246,7 @@ function ConfirmActionModal({
   title: string;
   description: string;
   confirmLabel: string;
+  closeLabel?: string;
   variant?: "danger" | "primary";
   isPending: boolean;
 }) {
@@ -257,7 +259,7 @@ function ConfirmActionModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
+            {closeLabel}
           </Button>
           <Button variant={variant ?? "primary"} onClick={onConfirm} loading={isPending}>
             {confirmLabel}
@@ -541,7 +543,9 @@ export default function ReturnDetailPage() {
         setIsCancelOpen(false);
         if (res?.status !== "CANCELLED") {
           toast({
-            title: "The office can see that you asked. Your return stays open until then.",
+            title:
+              "Your return wasn't cancelled, because the office has already received the goods.",
+            description: "The office can see that you asked.",
             variant: "info",
           });
           return;
@@ -943,7 +947,8 @@ export default function ReturnDetailPage() {
               }`
         }
         confirmLabel={asksOffice ? "Ask the office" : "Cancel Return"}
-        variant="danger"
+        closeLabel={asksOffice ? "Not now" : undefined}
+        variant={asksOffice ? "primary" : "danger"}
         isPending={cancelReturn.isPending}
       />
       {isUndoOpen && (

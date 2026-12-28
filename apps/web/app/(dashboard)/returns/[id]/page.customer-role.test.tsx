@@ -87,7 +87,7 @@ describe("REG-B1 return detail by role", () => {
     "The office has already received these goods, so only they can cancel this return. Ask them?";
   const STOCK_GOES_OUT =
     " What this return put into stock goes out again. If the goods stay with you, use Resolve Return.";
-  const ASKED = "The office can see that you asked. Your return stays open until then.";
+  const ASKED = "Your return wasn't cancelled, because the office has already received the goods.";
   it.each([
     ["CUSTOMER", "PENDING", "CANCELLED", WILL_CANCEL, "Cancel Return", "Return cancelled"],
     ["CUSTOMER", "IN_TRANSIT", "CANCELLED", WILL_CANCEL, "Cancel Return", "Return cancelled"],
@@ -114,9 +114,16 @@ describe("REG-B1 return detail by role", () => {
       await user.click(await screen.findByRole("button", { name: "Cancel Return" }));
       const dialog = within(await screen.findByRole("dialog"));
       expect(dialog.getAllByText(words).length).toBeGreaterThan(0);
-      await user.click(dialog.getByRole("button", { name: button }));
+      const press = dialog.getByRole("button", { name: button });
+      const asks = button === "Ask the office";
+      expect(dialog.getByRole("button", { name: asks ? "Not now" : "Cancel" })).toBeVisible();
+      expect(press.className.includes("bg-danger")).toBe(!asks);
+      await user.click(press);
       expect((await screen.findAllByText(said)).length).toBeGreaterThan(0);
-      if (said === ASKED) expect(screen.queryByText("Return cancelled")).toBeNull();
+      if (said === ASKED) {
+        expect(screen.getAllByText("The office can see that you asked.").length).toBeGreaterThan(0);
+        expect(screen.queryByText("Return cancelled")).toBeNull();
+      }
       expect(screen.queryByRole("dialog")).toBeNull();
     },
   );
