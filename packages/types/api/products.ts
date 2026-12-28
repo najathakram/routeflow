@@ -43,7 +43,16 @@ export interface InventoryValuation {
   totalValue: number;
   productCount: number;
   missingCostCount: number;
-  missingCostProducts: { id: string; name: string; unitsPerBox: number | null }[];
+  /** With the words and sizes a cost can be entered in (W-3298). */
+  missingCostProducts: {
+    id: string;
+    name: string;
+    unitsPerBox: number | null;
+    unit: string;
+    packLabel: string | null;
+    baseUnitLabel: string | null;
+    units: { id: string; label: string; factorToBase: number }[];
+  }[];
 }
 
 export interface RecomputeCostsResult {

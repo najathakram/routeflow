@@ -78,6 +78,11 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
       "Cost (per box)",
     ],
   },
+  {
+    field: "pieceCost", // read only when the row has no other cost
+    canonical: "Cost (per piece)",
+    aliases: ["Cost (per piece)", "Cost per piece", "Piece Cost"],
+  },
   { field: "msrp", canonical: "MSRP", aliases: ["MSRP", "Retail Price"] },
   { field: "isTobacco", canonical: "Tobacco", aliases: ["Tobacco", "Is Tobacco"] },
   {
@@ -164,9 +169,9 @@ export const CUSTOMER_IMPORT_LITERAL_HEADERS: string[] = [
 ];
 
 /** What a download template carries: the columns the importer accepts, and nothing typed by hand. */
-export const PRODUCT_IMPORT_TEMPLATE_HEADERS: string[] = PRODUCT_IMPORT_COLUMNS.map(
-  (c) => c.canonical,
-);
+export const PRODUCT_IMPORT_TEMPLATE_HEADERS: string[] = PRODUCT_IMPORT_COLUMNS.filter(
+  (c) => c.field !== "standardCost", // still read; the template asks with the clearer "Cost (per piece)"
+).map((c) => c.canonical);
 export const CUSTOMER_IMPORT_TEMPLATE_HEADERS: string[] = [
   ...CUSTOMER_IMPORT_COLUMNS.map((c) => c.canonical),
   ...CUSTOMER_IMPORT_LITERAL_HEADERS,
@@ -331,4 +336,16 @@ export interface ImportSkippedColumn {
 export interface ImportNote {
   text: string;
   next: string;
+}
+
+/** W-3297: a product whose Cost looks like the cost of a whole box, and what this result saves for it. */
+export interface ImportCostRow {
+  /** Its row in the file. */
+  row: number;
+  name: string;
+  /** How its Cost was read: `piece`, as written, unless the person chose `box`. */
+  per: "box" | "piece";
+  /** The saved cost of one piece, and the same cost for a box. */
+  piece: number;
+  box: number;
 }

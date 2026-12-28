@@ -63,6 +63,8 @@ const CENSUS: Record<string, string> = {
     "operator-only autoApplyCredit (the sweep amount), not the wallet",
   "customers/customers.service.ts": "does the customer own any open note (delete guard)",
   "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
+  "returns/inline-returns.service.ts":
+    "W-3184: where one saved return's own credit went, not what the customer has",
 };
 
 describe("SA-1208 D7 sites pin: available credit has one home", () => {

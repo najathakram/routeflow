@@ -1,5 +1,5 @@
 import * as React from "react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
@@ -34,6 +34,7 @@ jest.mock("@/lib/api/customers", () => ({
 
 let mockMoveRefused = false;
 let mockMoveOff = false;
+let mockMoveHeld: Promise<void> | undefined;
 let mockMoveWarning = false;
 const warning409 = {
   response: {
@@ -73,7 +74,7 @@ const mockPost = jest.fn((url: string, _body?: unknown) => {
             data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "NOT_DRAFT" },
           },
         })
-      : Promise.resolve({ data: { updatedAt: "T-MOVED" } });
+      : Promise.resolve(mockMoveHeld).then(() => ({ data: { updatedAt: "T-MOVED" } }));
   }
   return Promise.resolve({ data: {} });
 });
@@ -150,7 +151,7 @@ async function pick(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByText(name));
 }
 
-async function previewForAThenSaveForB() {
+async function previewForAThenSaveForB(before?: (user: UserEvent) => Promise<void>) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
@@ -163,6 +164,7 @@ async function previewForAThenSaveForB() {
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/draft-a/pdf"));
   await user.click(screen.getByTitle("Remove customer"));
   await pick(user, "Acme Beta");
+  await before?.(user);
   await user.click(screen.getByRole("button", { name: /save as draft|save draft/i }));
 }
 
@@ -172,6 +174,7 @@ describe("W-1850 F5: the composer bills the customer picked last", () => {
     capturedOnScan = undefined;
     mockMoveRefused = false;
     mockMoveOff = false;
+    mockMoveHeld = undefined;
     mockMoveWarning = false;
     mockCreate.mockReset();
     mockCreate
@@ -195,6 +198,21 @@ describe("W-1850 F5: the composer bills the customer picked last", () => {
     const toasts = JSON.stringify(mockToast.mock.calls);
     expect(toasts).toContain("Acme Beta");
     expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("W-3425: Undo for a removed line waits while the draft moves", async () => {
+    let release!: () => void;
+    mockMoveHeld = new Promise<void>((done) => (release = done));
+    await previewForAThenSaveForB(async (user) => {
+      await user.click(screen.getByRole("button", { name: /add line item/i }));
+      await user.click(screen.getAllByTitle("Remove item")[1]);
+      expect(screen.getByText("Removed item")).toBeInTheDocument();
+    });
+    expect(updateInvoiceMutate).not.toHaveBeenCalled();
+    expect(screen.queryByText("Removed item")).toBeNull();
+    release();
+    mockMoveHeld = undefined;
+    await waitFor(() => expect(updateInvoiceMutate).toHaveBeenCalled());
   });
 
   it("T7: a refused move falls back to a fresh draft for B; the A draft id is dropped", async () => {
