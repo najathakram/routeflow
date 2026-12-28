@@ -1,5 +1,6 @@
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
-import { scanTarget } from "@/lib/bill-case-prefill";
+import type { LastPrices } from "@/lib/api/vendor-bills";
+import { pickedLastCost, scanTarget } from "@/lib/bill-case-prefill";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
 import type { LineItemRow } from "./bill-line";
@@ -26,7 +27,7 @@ export async function resolveBillScan(
 }
 
 /** The rows with one more of a scanned product: on its own line when it has one, else on a new line. */
-export function withScanned(rows: LineItemRow[], product: ProductOption): LineItemRow[] {
+export function withScanned(rows: LineItemRow[], product: ProductOption, billedPrices: LastPrices) {
   const { existing, fresh } = scanTarget(product, rows);
   if (existing >= 0)
     return rows.map((li, i) =>
@@ -36,7 +37,7 @@ export function withScanned(rows: LineItemRow[], product: ProductOption): LineIt
     productId: product.id,
     description: displayProductName(product),
     ...fresh,
-    costTyped: false,
+    ...pickedLastCost(product, fresh, billedPrices),
   };
   // Replace a single empty item if present
   if (rows.length === 1 && !rows[0].productId && !rows[0].description) return [newItem];

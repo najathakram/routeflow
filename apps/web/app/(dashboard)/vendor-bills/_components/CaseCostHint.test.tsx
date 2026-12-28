@@ -38,13 +38,11 @@ describe("CaseCostHint (W-2135 PR-A2)", () => {
       screen.getByText(HINT).id,
     );
   });
-  it("shows no hint when the case cost was prefilled, only where it is from", () => {
+  it("shows no hint when the case cost was prefilled", () => {
     render(<Line product={sane} />);
     expect(screen.queryByText(HINT)).toBeNull();
     expect((screen.getByLabelText("Case cost") as HTMLInputElement).value).toBe("37.5000");
-    expect(screen.getByLabelText("Case cost").getAttribute("aria-describedby")).toBe(
-      screen.getByText("Product cost").id,
-    );
+    expect(screen.getByLabelText("Case cost").getAttribute("aria-describedby")).toBeNull();
   });
   it("clears once the operator types a cost", () => {
     render(<Line product={suspect} />);

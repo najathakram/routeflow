@@ -12,12 +12,10 @@ export interface CaseRow {
   unitLabel?: string | null;
   locked?: boolean;
   suspectCost?: boolean;
-  /** Typed the cost or Pcs/case, or a saved line. */
-  touched?: boolean;
-  /** `unitCost` is what supplier `by` last charged, on a bill of `on`; `was`: the fill it replaced (W-3053). */
-  lastCost?: { was: string; on: string; by: string };
-  /** Supplier and product this line went out with on Create: a last price that comes later is not laid on it. */
-  sentFor?: string;
+  /** The supplier's last price, for this product and pack (W-3053). `unitCost` stays the product's cost: `withLastCost`. */
+  lastCost?: { unitCost: string; on: string; supplierId: string; productId: string; pack: number };
+  /** Only on a line from `withLastCost`: the cost its last price took the place of. */
+  fillCost?: string;
   /** Pcs/case came from a tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
   /** Typed in the cost box, or saved on the bill: a tap never changes it (W-3180). */
@@ -90,16 +88,6 @@ export const tappedPackLeaves = <Blank,>(
     ...(swapped && row.packTapped ? { packSize: blank, packTapped: false } : {}),
   };
 };
-
-/**
- * A last price leaves with any new cost, and with a tapped pack: it was for the other one. A typed pack keeps it.
- * Spread before `tappedPackLeaves`, which prices from the fill.
- */
-export const billedPriceLeaves = (row: Pick<CaseRow, "lastCost" | "casesWas">, patch: object) =>
-  row.lastCost &&
-  ("unitCost" in patch || ("packSize" in patch && (!("touched" in patch) || !!row.casesWas?.piece)))
-    ? { unitCost: row.lastCost.was, lastCost: undefined }
-    : {};
 
 /**
  * The unit over the Qty: what the line counts, not what the product sells by. A case line counts boxes (a bare

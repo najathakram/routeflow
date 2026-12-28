@@ -11,7 +11,7 @@ export interface LastBilledUnit {
 }
 
 /**
- * W-3053: GET /vendor-bills/last-prices?supplierId=&productIds=a,b: what a supplier last charged for a product, one
+ * W-3053: GET /vendor-bills/last-prices?supplierId=: what a supplier last charged for each product, one
  * row per case size. `unitCost` is the bill's own price for that pack (1: by the piece, null: the line didn't say).
  */
 export interface LastBilledPrice {

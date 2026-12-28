@@ -29,8 +29,8 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
   });
   afterAll(() => rig.cleanup());
 
-  const lastPrices = (w: BillUnitWorld, supplierId = w.supplierId, ids = [w.productId]) =>
-    rig.inTenant(w, () => rig.bills.lastBilledPrices(supplierId, ids));
+  const lastPrices = (w: BillUnitWorld, supplierId = w.supplierId) =>
+    rig.inTenant(w, () => rig.bills.lastBilledPrices(supplierId));
   const short = async (w: BillUnitWorld) =>
     (await lastPrices(w)).map((p) => [p.packSize, p.unitCost, p.billedOn.slice(0, 10)]);
   const bill = async (w: BillUnitWorld, lines: object[], billDate: string, received?: string) => {
@@ -144,10 +144,31 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
     expect(await at("2025-12-27T20:00:00.000Z", "Asia/Tokyo")).toBe("2025-12-28T00:00:00.000Z");
   });
 
-  it("no supplier, or more than 200 products, is refused", async () => {
-    const w = await rig.seedWorld("cap");
+  it("one read gives every product of the supplier, and none of another supplier or tenant", async () => {
+    const w = await rig.seedWorld("every");
+    const elsewhere = await rig.seedWorld("elsewhere");
+    const second = await WIDGET(rig.prisma, `Widget 2 ${w.tenantId}`, w.tenantId);
+    const other = await rig.prisma.supplier.create({
+      data: { name: `Other ${w.tenantId}`, tenantId: w.tenantId },
+    });
+    const made = await bill(w, [{ unitCost: 10, packSize: 12 }], "2026-01-10");
+    const custom = { description: "No product", qty: 1, qtyReceived: 1, unitCost: 3 };
+    await rig.prisma.vendorBillItem.create({
+      data: { ...custom, vendorBillId: made.id, tenantId: w.tenantId },
+    });
+    await bill(w, [{ productId: second.id, unitCost: 7, packSize: 6 }], "2026-01-11");
+    await bill({ ...w, supplierId: other.id }, [{ unitCost: 99, packSize: 12 }], "2026-01-12");
+    await bill(elsewhere, [{ unitCost: 88, packSize: 12 }], "2026-01-12");
+    const of = (rows: { productId: string; unitCost: number }[]) =>
+      rows.map((p) => [p.productId, p.unitCost]).sort();
+    expect(of(await lastPrices(w))).toEqual(
+      [
+        [w.productId, 10],
+        [second.id, 7],
+      ].sort(),
+    );
+    expect(of(await lastPrices(w, other.id))).toEqual([[w.productId, 99]]);
+    expect(of(await lastPrices(elsewhere))).toEqual([[elsewhere.productId, 88]]);
     await expect(lastPrices(w, "")).rejects.toMatchObject({ status: 400 });
-    const ids = Array.from({ length: 201 }, (_, n) => `p-${n}`);
-    await expect(lastPrices(w, w.supplierId, ids)).rejects.toMatchObject({ status: 400 });
   });
 });

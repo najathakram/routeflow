@@ -9,7 +9,9 @@ import { sellableFlat } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useListboxNav } from "@/lib/use-listbox-nav";
-import { pickLineUpdate } from "@/lib/bill-case-prefill";
+import { pickLineUpdate, pickedLastCost } from "@/lib/bill-case-prefill";
+import type { LastPrices } from "@/lib/api/vendor-bills";
+import type { CaseRow } from "./CasePackHint";
 import { useToast, cn } from "@routeflow/ui/web";
 import { resolveBillScan } from "./bill-scan";
 
@@ -43,10 +45,7 @@ export interface ProductComboboxValue {
   suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
-  packTapped?: boolean;
-  costTyped?: boolean;
-  /** The cost is a purchase order's. */
-  orderCost?: boolean;
+  lastCost?: CaseRow["lastCost"];
 }
 
 /**
@@ -61,12 +60,15 @@ export function ProductCombobox({
   value,
   onChange,
   onCreateNew,
+  billedPrices,
   escapeCloseRef,
   errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
+  /** The bill's supplier's last prices (W-3053). */
+  billedPrices?: LastPrices;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   /** Id of the message under the field while it is wrong. */
   errorId?: string;
@@ -91,7 +93,12 @@ export function ProductCombobox({
   const products: ProductOption[] = sellableFlat<ProductOption>((data as any)?.data ?? []);
 
   const handleSelect = (p: ProductOption) => {
-    onChange({ ...pickLineUpdate(p, value), description: displayProductName(p) });
+    const fill = pickLineUpdate(p, value);
+    onChange({
+      ...fill,
+      ...pickedLastCost(p, fill, billedPrices),
+      description: displayProductName(p),
+    });
     setSearch(displayProductName(p));
     setOpen(false);
   };

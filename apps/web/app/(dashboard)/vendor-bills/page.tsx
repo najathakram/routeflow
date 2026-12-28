@@ -47,13 +47,14 @@ import {
   type VendorBillStatus,
   type CreateVendorBillItem,
   type DuplicateVendorBillInfo,
+  useLastPrices,
 } from "@/lib/api/vendor-bills";
 import {
   useSuppliers as useInventorySuppliers,
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { markSent, pickLineUpdate } from "@/lib/bill-case-prefill";
+import { pickLineUpdate, withLastCost } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -61,7 +62,6 @@ import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan, withScanned } from "./_components/bill-scan";
-import { useFillLastPrices } from "./_components/use-fill-last-prices";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
@@ -219,6 +219,10 @@ function CreateBillModal({
     lineItemsRef.current = lineItems;
   }, [lineItems]);
 
+  const billedPrices = useLastPrices(isOpen ? supplierId : "");
+  const billedPricesRef = React.useRef(billedPrices);
+  billedPricesRef.current = billedPrices;
+
   // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
   const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
 
@@ -239,7 +243,7 @@ function CreateBillModal({
         return;
       }
       // Matched against the rows of the same update, so two answers together both count.
-      setLineItems((prev) => withScanned(prev, product));
+      setLineItems((prev) => withScanned(prev, product, billedPricesRef.current));
       scheduleScannerRefocus(scanInputRef, 50);
     },
     [toast],
@@ -274,8 +278,6 @@ function CreateBillModal({
     },
     startForm,
   );
-
-  useFillLastPrices(purchaseOrderId ? "" : supplierId, lineItems, setLineItems, lineProducts);
 
   /** A new form: empty, or as it was left (W-2995). */
   function startForm(was: KeptBill | null) {
@@ -392,14 +394,16 @@ function CreateBillModal({
     setErrors((prev) => dropLine(prev, i));
   }
 
+  // As shown and sent. The rows themselves keep the product's cost, so every edit works as without a last price.
+  const lines = lineItems.map((row) => withLastCost(row, purchaseOrderId ? "" : supplierId));
   const lineTotal = roundMoney(
-    lineItems.reduce(
+    lines.reduce(
       (sum, row) => sum + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
   );
 
-  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const validate = () => billProblems(supplierId, billDate, dueDate, lines);
   const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
@@ -411,12 +415,7 @@ function CreateBillModal({
   }
 
   function postBill(allowDuplicate: boolean) {
-    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
-    setLineItems((rows) => markSent(rows, supplierId));
-    const holders = fromPo ? keys.current : kept.keys;
-    const repriced = lineItems.some(
-      (r) => r.lastCost && Number(r.unitCost) !== Number(r.lastCost.was),
-    );
+    const items: CreateVendorBillItem[] = lines.map(billItemFromRow);
     createBill.mutate(
       {
         supplierId,
@@ -428,8 +427,7 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
-        keys: holders[allowDuplicate ? "anyway" : "bill"],
-        whenSameLines: repriced ? () => holders.anyway : undefined,
+        keys: (fromPo ? keys.current : kept.keys)[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: (bill) => {
@@ -796,6 +794,7 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
+                      billedPrices={billedPrices}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);
@@ -870,8 +869,12 @@ function CreateBillModal({
                         // line (mirrors mobile scan-to-bill since #791); the server-side
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
-                        value={row.unitCost}
-                        {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
+                        value={lines[i].unitCost}
+                        {...caseCostHintProps(
+                          lines[i],
+                          i,
+                          errors[`cost_${i}`] && `vb-cost-err-${i}`,
+                        )}
                         onChange={(e) =>
                           updateLineItem(i, {
                             unitCost: e.target.value,
@@ -894,7 +897,7 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                     {/* Its own grid row, or the bottom-aligned fields would shift. */}
-                    <CaseCostHint row={row} i={i} className="col-span-2 col-start-3 !mt-0" />
+                    <CaseCostHint row={lines[i]} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
                     row={row}
@@ -906,12 +909,14 @@ function CreateBillModal({
                   />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
-                    row.unitCost !== "" &&
-                    !Number.isNaN(parseFloat(row.unitCost)) && (
+                    lines[i].unitCost !== "" &&
+                    !Number.isNaN(parseFloat(lines[i].unitCost)) && (
                       <div className="text-right text-xs text-navy/70">
                         Subtotal:{" "}
                         {fmt(
-                          roundMoney((parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0)),
+                          roundMoney(
+                            (parseFloat(row.qty) || 0) * (parseFloat(lines[i].unitCost) || 0),
+                          ),
                         )}
                       </div>
                     )}

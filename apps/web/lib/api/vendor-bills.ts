@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { isSavedTry, targetKeys, postWithKey, type CreateKeys } from "../create-key";
 import { auditHistoryKey } from "./audit";
@@ -218,27 +218,21 @@ export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) 
   });
 }
 
-/**
- * W-3053: what this supplier last charged for each product, one read per product so a new line never blanks the others.
- * A read that is out or failed has no entry: the line keeps the fill, nothing is said.
- */
-export function useLastPrices(supplierId: string, productIds: readonly string[]) {
-  const ids = supplierId ? [...new Set(productIds.filter(Boolean))] : [];
-  return useQueries({
-    queries: ids.map((id) => ({
-      queryKey: ["vendor-bills", "last-prices", supplierId, id],
-      queryFn: () =>
-        apiClient
-          .get("/vendor-bills/last-prices", { params: { supplierId, productIds: id } })
-          .then((r): LastBilledPrice[] => (Array.isArray(r.data) ? r.data : [])),
-      retry: false,
-    })),
-    combine: (reads) => ({
-      supplierId,
-      prices: new Map(reads.flatMap((r, i) => (r.data ? [[ids[i], r.data] as const] : []))),
-    }),
+/** W-3053: what this supplier last charged, every product. None while the read is out or failed: never an old answer. */
+export function useLastPrices(supplierId: string) {
+  const { data, isSuccess, fetchStatus } = useQuery<LastBilledPrice[]>({
+    queryKey: ["last-bill-prices", supplierId],
+    queryFn: () =>
+      apiClient
+        .get("/vendor-bills/last-prices", { params: { supplierId } })
+        .then((r) => (Array.isArray(r.data) ? r.data : [])),
+    enabled: !!supplierId,
+    staleTime: 0,
+    retry: false,
   });
+  return { supplierId, prices: isSuccess && fetchStatus === "idle" ? data : [] };
 }
+export type LastPrices = ReturnType<typeof useLastPrices>;
 
 export function useProductMappings(supplierName: string) {
   return useQuery<ProductMapping[]>({
@@ -265,6 +259,8 @@ export interface CreateVendorBillItem {
   sku?: string;
   /** Units per box/case, only when the line explicitly printed one. */
   packSize?: number;
+  /** Create only: the cost a last price took the place of; the same-lines check reads it (W-3053). */
+  fillCost?: number;
   /** Create only: the line states its own unit (a lot, "5 Boxes + 2 Pieces"). */
   unitLabel?: string;
   /** Line amount as printed. Evidence from the document, not derived from
@@ -296,42 +292,16 @@ export interface CreateVendorBillDto {
   allowDuplicate?: boolean;
 }
 
-/** `replayed`: an earlier try had saved it. `sameLinesAs`: saved although this earlier bill has the same lines. */
-export type SavedBill = VendorBill & {
-  replayed?: boolean;
-  sameLinesAs?: DuplicateVendorBillInfo;
-};
-
 export function useCreateVendorBill() {
   const qc = useQueryClient();
-  // `keys` is the caller's W-3004 holder; it is never sent in the body.
+  // `keys` is the caller's W-3004 holder; it is never sent in the body. `replayed`: an earlier try had saved it.
   return useMutation<
-    SavedBill,
+    VendorBill & { replayed?: boolean },
     Error,
-    CreateVendorBillDto & {
-      keys: CreateKeys;
-      /**
-       * W-3053: set when RouteFlow filled a last price. A right price also matches the next identical delivery, so
-       * "same lines" is sent again by itself, as "Create anyway" under the keys this returns. Not for the same bill
-       * date with no number typed: that is likely the same paper, and it asks.
-       */
-      whenSameLines?: () => CreateKeys;
-    }
+    CreateVendorBillDto & { keys: CreateKeys }
   >({
     meta: { localErrorToast: isSavedTry },
-    mutationFn: async ({ keys, whenSameLines, ...dto }) => {
-      try {
-        return await postWithKey<SavedBill>("/vendor-bills", dto, keys);
-      } catch (error) {
-        const same = getDuplicateVendorBillError(error)?.duplicate;
-        const samePaper =
-          !dto.supplierInvoiceNumber && same?.billDate?.slice(0, 10) === dto.billDate;
-        if (!whenSameLines || same?.matchedBy !== "lines" || samePaper) throw error;
-        const again = { ...dto, allowDuplicate: true };
-        const bill = await postWithKey<SavedBill>("/vendor-bills", again, whenSameLines());
-        return { ...bill, sameLinesAs: same };
-      }
-    },
+    mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["vendor-bills"] }),
   });
 }

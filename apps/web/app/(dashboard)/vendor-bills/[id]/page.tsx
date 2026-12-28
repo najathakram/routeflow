@@ -50,6 +50,7 @@ import {
   type VendorBillPayment,
   type CreateVendorBillItem,
   type ReceiveVendorBillLine,
+  useLastPrices,
 } from "@/lib/api/vendor-bills";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -66,12 +67,17 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
+import {
+  linePrefillFor,
+  packToSend,
+  pickedLastCost,
+  savedPackBox,
+  swapPrefill,
+  withLastCost,
+} from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
-import { useFillLastPrices } from "../_components/use-fill-last-prices";
 import {
   CasePackHint,
-  billedPriceLeaves,
   tappedPackLeaves,
   useOrderItems,
   type CaseRow,
@@ -653,6 +659,8 @@ interface EditLineItemRow extends CaseRow {
   /** Units per box/case — when set (>1), unitCost is the CASE cost and the
    *  receive converts to pieces + per-piece cost. */
   packSize: string;
+  /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
+  touched?: boolean;
   /** The 2x box-price rule left the case cost blank (CaseCostHint). */
   suspectCost?: boolean;
   /** Pcs/case came from the case hint's tap, not from typing: it leaves with its product (W-2347). */
@@ -696,16 +704,18 @@ function EditLineItems({
   supplierId,
 }: {
   items: EditLineItemRow[];
-  onChange: React.Dispatch<React.SetStateAction<EditLineItemRow[]>>;
+  onChange: (items: EditLineItemRow[]) => void;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
   costRequired?: boolean;
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
-  /** The supplier chosen in the form: whose last prices fill the added lines (W-3053). */
+  /** The supplier chosen in the form: whose last prices fill an added line (W-3053). */
   supplierId: string;
 }) {
+  const billedPrices = useLastPrices(supplierId);
+  const lines = items.map((row) => withLastCost(row, orderId ? "" : supplierId));
   const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -715,18 +725,10 @@ function EditLineItems({
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
     onChange(
       items.map((row, idx) =>
-        idx === i
-          ? {
-              ...row,
-              ...billedPriceLeaves(row, patch),
-              ...tappedPackLeaves(row, patch, ""),
-              ...patch,
-            }
-          : row,
+        idx === i ? { ...row, ...tappedPackLeaves(row, patch, ""), ...patch } : row,
       ),
     );
   };
-  useFillLastPrices(orderId ? "" : supplierId, items, onChange, lineProducts);
 
   const remove = (i: number) => onChange(items.filter((_, idx) => idx !== i));
   const add = () => onChange([...items, emptyRow()]);
@@ -746,8 +748,12 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                if (from) return update(i, swapPrefill(product, from, row));
-                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
+                const fill = from ? swapPrefill(product, from, row) : linePrefillFor(product, row);
+                update(i, {
+                  ...fill,
+                  ...pickedLastCost(product, fill, billedPrices),
+                  ...(from ? {} : { filled: !row.touched }),
+                });
               }}
             />
             {!row.productId && (
@@ -813,15 +819,15 @@ function EditLineItems({
               // line (mirrors mobile scan-to-bill since #791); the server-side
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
-              value={row.unitCost}
-              {...caseCostHintProps(row, i)}
+              value={lines[i].unitCost}
+              {...caseCostHintProps(lines[i], i)}
               onChange={(e) =>
                 update(i, { unitCost: e.target.value, touched: true, costTyped: true })
               }
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
-            <CaseCostHint row={row} i={i} />
-            {costRequired && costMissing(row) && (
+            <CaseCostHint row={lines[i]} i={i} />
+            {costRequired && costMissing(lines[i]) && (
               <p role="alert" className="mt-1 text-xs text-danger">
                 Cost is required.
               </p>
@@ -960,6 +966,9 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
+  const editLines = editItems.map((r) =>
+    withLastCost(r, bill?.purchaseOrder ? "" : editSupplierId),
+  );
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1255,11 +1264,11 @@ export default function VendorBillDetailPage() {
 
   const handleSaveEdit = (allowDuplicate = false) => {
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
-    if (editItems.some(costMissing)) {
+    if (editLines.some(costMissing)) {
       setCostRequired(true);
       return;
     }
-    const items: CreateVendorBillItem[] = editItems
+    const items: CreateVendorBillItem[] = editLines
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
         const pack = rowUnit(row).factor;
@@ -1347,7 +1356,7 @@ export default function VendorBillDetailPage() {
 
   // ── Computed edit total ───────────────────────────────────────────────────────
   const editTotal = roundMoney(
-    editItems.reduce(
+    editLines.reduce(
       (s, row) => s + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),

@@ -584,8 +584,8 @@ export class VendorBillsService {
   }
 
   /** W-3053: what this supplier last charged for each product, per case size. */
-  lastBilledPrices(supplierId: string, productIds: string[]) {
-    return lastBilledPrices(this.prisma, supplierId, productIds);
+  lastBilledPrices(supplierId: string) {
+    return lastBilledPrices(this.prisma, supplierId);
   }
 
   // `notDuplicateOf` is for batch import only: bills a person said this one is not. Passing it (even
@@ -765,7 +765,11 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null, notDuplicateOf);
+      // W-3053: a last price is compared as the cost it replaced, so this asks exactly as without one.
+      const items = dto.items?.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
+      const owed = items?.length ? roundMoney(billLinesTotal(items) + billTaxAmount) : totalOwed;
+      const compared = { ...dto, items };
+      await this.assertNoPostedLineMatch(compared, owed, supplierId ?? null, notDuplicateOf);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to

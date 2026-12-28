@@ -23,7 +23,14 @@ export async function lastBilledUnits(
   supplierId: string,
   productIds: string[],
 ): Promise<LastBilledUnit[]> {
-  const received = receivedLines(prisma, supplierId, productIds);
+  const ids = [...new Set(productIds.filter(Boolean))];
+  if (!supplierId || ids.length === 0) {
+    throw new BadRequestException("supplierId and productIds are required.");
+  }
+  if (ids.length > LAST_UNITS_MAX_PRODUCTS) {
+    throw new BadRequestException(`Ask for at most ${LAST_UNITS_MAX_PRODUCTS} products at a time.`);
+  }
+  const received = receivedLines(prisma, supplierId);
   const rows = await prisma.$queryRaw<
     { productId: string; packSize: number | null; unitLabel: string | null; unitCost: unknown }[]
   >(Prisma.sql`
@@ -31,6 +38,7 @@ export async function lastBilledUnits(
     FROM "VendorBillItem" i
     JOIN "VendorBill" b ON b."id" = i."vendorBillId"
     WHERE ${received}
+      AND i."productId" IN (${Prisma.join(ids)})
       AND (
         (i."unitLabel" IS NULL AND i."packSize" > 1)
         OR (i."unitLabel" IS NOT NULL AND (i."packSize" IS NULL OR i."packSize" <= 1))
@@ -53,9 +61,9 @@ export async function lastBilledUnits(
 export async function lastBilledPrices(
   prisma: PrismaService,
   supplierId: string,
-  productIds: string[],
 ): Promise<LastBilledPrice[]> {
-  const received = receivedLines(prisma, supplierId, productIds);
+  if (!supplierId) throw new BadRequestException("supplierId is required.");
+  const received = receivedLines(prisma, supplierId);
   const zone = (await tenantTimeZone(prisma)) ?? "UTC";
   const rows = await prisma.$queryRaw<
     { productId: string; packSize: number | null; unitCost: unknown; billedOn: Date }[]
@@ -68,6 +76,7 @@ export async function lastBilledPrices(
       SELECT CASE WHEN i."packSize" >= 1 THEN i."packSize" WHEN i."unitLabel" IS NOT NULL THEN 1 END AS pack
     ) k
     WHERE ${received}
+      AND i."productId" IS NOT NULL
       AND i."unitCost" > 0
       AND i."qty" > 0
       AND NOT (i."unitLabel" IS NOT NULL AND COALESCE(i."packSize", 0) > 1)
@@ -81,14 +90,7 @@ export async function lastBilledPrices(
 }
 
 /** The lines `i` of bills `b` both reads count: this tenant's and supplier's, received, not void, no split line. */
-function receivedLines(prisma: PrismaService, supplierId: string, productIds: string[]) {
-  const ids = [...new Set(productIds.filter(Boolean))];
-  if (!supplierId || ids.length === 0) {
-    throw new BadRequestException("supplierId and productIds are required.");
-  }
-  if (ids.length > LAST_UNITS_MAX_PRODUCTS) {
-    throw new BadRequestException(`Ask for at most ${LAST_UNITS_MAX_PRODUCTS} products at a time.`);
-  }
+function receivedLines(prisma: PrismaService, supplierId: string) {
   const tenantId = prisma.getTenantId();
   if (!tenantId) throw new BadRequestException("No tenant in this request.");
   return Prisma.sql`
@@ -96,7 +98,6 @@ function receivedLines(prisma: PrismaService, supplierId: string, productIds: st
       AND b."supplierId" = ${supplierId}
       AND b."status" <> 'VOID'
       AND b."receivedDate" IS NOT NULL
-      AND i."productId" IN (${Prisma.join(ids)})
       AND i."familyGroupId" IS NULL
       AND (
         i."qtyReceived" > 0

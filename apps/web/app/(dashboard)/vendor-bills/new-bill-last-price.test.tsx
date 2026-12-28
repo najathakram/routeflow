@@ -1,9 +1,13 @@
 import * as React from "react";
-import { act, cleanup, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, within, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
 
-/** W-3053, W-3069: a New supplier bill line fills in what this supplier last charged for that case size. */
+/**
+ * W-3053: a New bill line shows and sends what this supplier last charged, beside the product's own cost. Every road runs
+ * twice, without a last price (as the page always was) and with one: the bills made and the ending must be the same.
+ */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/vendor-bills",
@@ -55,373 +59,310 @@ const COLA = {
   unitsPerBox: 12,
   pricePerUnit: "15",
 };
-type Price = { productId: string; packSize: number | null; unitCost: number; billedOn: string };
-const last = (unitCost: number, packSize: number | null = 12): Price => ({
+const BAG = { ...COLA, id: "pB", name: "Acme Bag", averageCost: "0.5", unitsPerBox: 24 };
+const NIL = { ...COLA, id: "pN", name: "Acme Nil", averageCost: null, unitsPerBox: 1 };
+const last = (unitCost: number) => ({
   productId: "p12",
-  packSize,
+  packSize: 12,
   unitCost,
   billedOn: `${YEAR}-12-03T00:00:00.000Z`,
 });
+type Read = () => Promise<{ data: ReturnType<typeof last>[] }>;
+const giving =
+  (...rows: ReturnType<typeof last>[]): Read =>
+  () =>
+    Promise.resolve({ data: rows });
 
 let product: Record<string, unknown>;
-let prices: Record<string, () => Promise<{ data: Price[] }>>;
-const giving =
-  (...p: Price[]) =>
-  () =>
-    Promise.resolve({ data: p });
-const saves = () => mockPost.mock.calls.filter((c) => c[0] === "/vendor-bills");
-const keys = () => saves().map((c) => c[2]?.headers?.["Idempotency-Key"]);
-const cost = () => saves()[0][1].items[0].unitCost;
-/** Lookup, product and price are read one after the other, and each act draws once. */
+let s1: Read;
 const settled = async () => {
-  for (let n = 0; n < 6; n++) await act(() => new Promise<void>((done) => setTimeout(done, 5)));
+  for (let n = 0; n < 4; n++) await act(() => new Promise<void>((done) => setTimeout(done, 2)));
 };
+
+/** Keys of saved bills, and the same-lines check against scanned bills, as in the API's create-replay DB spec. */
+function server() {
+  const st = {
+    saved: [] as { key: string; body: string; items: Record<string, number>[] }[],
+    lose: 0,
+    refuse: 0,
+  };
+  mockPost.mockImplementation((url: string, body: any, cfg: any) => {
+    if (url !== "/vendor-bills") return Promise.resolve({ data: {} });
+    const key = cfg.headers["Idempotency-Key"];
+    const sending = JSON.stringify(body);
+    const refuse = (data: object, status = 409) =>
+      Promise.reject(Object.assign(new Error("x"), { response: { status, data } }));
+    const was = st.saved.findIndex((s) => s.key === key);
+    if (was >= 0)
+      return st.saved[was].body === sending
+        ? Promise.resolve({ data: { id: `b${was}`, status: "DRAFT", replayed: true } })
+        : refuse({ code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: `b${was}` });
+    if (st.refuse-- > 0) return refuse({ message: "no" }, 400);
+    const lines = body.items.map((l: any) => `${l.qty}@${Number(l.fillCost ?? l.unitCost)}`).join();
+    if (!body.allowDuplicate && lines === "1@10")
+      return refuse({
+        code: "DUPLICATE_VENDOR_BILL",
+        message: "m",
+        duplicate: {
+          billId: "b9",
+          billNumber: "BILL-0012",
+          billDate: "2026-11-27T00:00:00.000Z",
+          receivedDate: null,
+          totalOwed: 10,
+          resumable: false,
+          matchedBy: "lines",
+        },
+      });
+    st.saved.push({ key, body: sending, items: body.items });
+    if (st.lose-- > 0) return Promise.reject(new Error("timeout"));
+    return Promise.resolve({ data: { id: `b${st.saved.length - 1}`, status: "DRAFT" } });
+  });
+  return st;
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   product = COLA;
-  prices = { s1: giving(last(10)) };
+  s1 = giving();
   mockGet.mockImplementation((url: string, o?: { params?: Record<string, string> }) => {
     if (url.startsWith("/products/barcode/")) return Promise.resolve({ data: product });
     if (url === "/products") return Promise.resolve({ data: { data: [product] } });
-    if (url === "/vendor-bills/last-prices") return (prices[o!.params!.supplierId] ?? giving())();
+    if (url === "/vendor-bills/last-prices")
+      return o!.params!.supplierId === "s1" ? s1() : giving()();
     return Promise.resolve({ data: {} });
   });
-  mockPost.mockResolvedValue({ data: { id: "b1", status: "DRAFT" } });
 });
 
-const field = (dialog: HTMLElement, label: string) => within(dialog).getByLabelText(label);
-const set = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const pickSupplier = async (dialog: HTMLElement, id: string) => {
-  set(within(dialog).getByLabelText("Supplier"), id);
-  await settled();
+const set = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
+const box = (d: HTMLElement, field: string, i = 0) =>
+  d.querySelector(`#vb-${field}-${i}`) as HTMLInputElement;
+const press = (name: string | RegExp) => (d: HTMLElement) =>
+  void fireEvent.click(within(d).getByRole("button", { name }));
+const pick = (p: typeof COLA | typeof NIL) => async (d: HTMLElement) => {
+  product = p;
+  const search = within(d).getAllByPlaceholderText(/Search product/)[0];
+  set(search, "Acme");
+  set(search, p.name);
+  fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(p.name) }));
 };
 async function opened() {
-  renderWithProviders(<VendorBillsPage />);
-  fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
-  return screen.findByRole("dialog", { name: /New supplier bill/ });
-}
-async function scanned(supplier = "s1") {
-  const dialog = await opened();
-  if (supplier) await pickSupplier(dialog, supplier);
-  const [date, due] = Array.from(dialog.querySelectorAll('input[type="date"]')) as HTMLElement[];
-  set(date, "2026-12-27");
-  set(due, "2026-12-30");
-  const box = within(dialog).getByPlaceholderText(/Scan barcode/);
-  set(box, "C-1");
-  fireEvent.keyDown(box, { key: "Enter" });
+  const buttons = await screen.findAllByRole("button", { name: "New bill", hidden: true });
+  fireEvent.click(buttons[buttons.length - 1]);
+  const dialogs = await screen.findAllByRole("dialog", { name: /New supplier bill/ });
   await settled();
-  return dialog;
+  return dialogs[dialogs.length - 1];
 }
-async function create(dialog: HTMLElement) {
-  fireEvent.click(within(dialog).getByRole("button", { name: "Create bill" }));
-  await settled();
-}
-
-describe("the price a scanned line fills in", () => {
-  it("13 cases, last bill 10.00: sends 10, says which bill, and the note reads with the field", async () => {
-    const dialog = await scanned();
-    set(within(dialog).getAllByRole("spinbutton")[0], "13");
-    const note = within(dialog).getByText("Last bill, Dec 3");
-    expect(field(dialog, "Case Cost ($)")).toHaveAttribute("aria-describedby", note.id);
-    expect(within(dialog).getByText("Total: $130.00")).toBeInTheDocument();
-    await create(dialog);
-    expect(saves()[0][1].items[0]).toEqual({
-      description: "Acme Cola",
-      productId: "p12",
-      qty: 13,
-      unitCost: 10,
-      packSize: 12,
-    });
-    expect(saves()[0][1]).not.toHaveProperty("whenSameLines");
-  });
-
-  it("last bill in 12s, product now 24: product cost x 24", async () => {
-    product = { ...COLA, unitsPerBox: 24, pricePerUnit: "30" };
-    const dialog = await scanned();
-    expect(within(dialog).getByText("Product cost")).toBeInTheDocument();
-    await create(dialog);
-    expect(cost()).toBe(19.9992);
-  });
-
-  it("order picked after the scan, last bill 10.50: sends 9.9996, also when the pack was typed", async () => {
-    prices.s1 = giving(last(10.5));
-    const dialog = await scanned();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10.5);
-    set(field(dialog, "Pcs/case"), "24");
-    expect(within(dialog).queryByText(/Last bill/)).toBeNull();
-    set(within(dialog).getByDisplayValue("No linked PO"), "po1");
-    await settled();
-    await create(dialog);
-    expect(cost()).toBe(9.9996);
-  });
-
-  it("pack 6 typed on a scanned line, then another product by hand: its cost for 6", async () => {
-    const BAG = { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 };
-    const dialog = await scanned();
-    set(field(dialog, "Pcs/case"), "6");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
+const scan = (d: HTMLElement) => {
+  const input = within(d).getByPlaceholderText(/Scan barcode/);
+  set(input, "C-1");
+  fireEvent.keyDown(input, { key: "Enter" });
+};
+const DO: Record<string, (d: HTMLElement) => unknown> = {
+  s1: (d) => set(within(d).getByLabelText("Supplier"), "s1"),
+  s2: (d) => set(within(d).getByLabelText("Supplier"), "s2"),
+  dates: (d) => d.querySelectorAll('input[type="date"]').forEach((el) => set(el, "2026-12-27")),
+  scan,
+  scanBag: (d) => {
     product = BAG;
-    const box = within(dialog).getByPlaceholderText(/Search product/);
-    set(box, "Acme Bag");
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
-    await create(dialog);
-    expect(saves()[0][1].items[0]).toMatchObject({ productId: "p1", packSize: 6, unitCost: 15 });
-  });
+    scan(d);
+  },
+  cola: pick(COLA),
+  bag: pick(BAG),
+  nil: pick(NIL),
+  pack12: (d) => set(box(d, "pack"), "12"),
+  pack24: (d) => set(box(d, "pack"), "24"),
+  cost10: (d) => set(box(d, "cost"), "10"),
+  cost11: (d) => set(box(d, "cost"), "11"),
+  bagCost11: (d) => set(box(d, "cost", 1), "11"),
+  qty2: (d) => set(box(d, "qty"), "2"),
+  note: (d) => set(within(d).getByPlaceholderText(/Internal notes/), "two pallets"),
+  number: (d) => set(within(d).getByLabelText(/Supplier's invoice no/), "INV-7"),
+  order: (d) => set(within(d).getByDisplayValue("No linked PO"), "po1"),
+  unorder: (d) => set(within(d).getByDisplayValue("PO-1"), ""),
+  pieces: press(/^\d+ pieces?,/),
+  cases: press(/^\d+ cases?,/),
+  create: press("Create bill"),
+  anyway: press(/Create anyway/),
+};
+const ending = (d: HTMLElement) => {
+  if (!d.isConnected) return "closed";
+  if (/first try was saved/.test(d.textContent!)) return "says saved";
+  return /Create anyway/.test(d.textContent!) ? "asks" : "open";
+};
 
-  it.each([
-    ["sold singly at 2.50", { averageCost: "2.5", unitsPerBox: 1 }, 2.5],
-    ["0.50 a piece, cases of 24", { averageCost: "0.5", unitsPerBox: 24 }, 0.5],
-  ])("cases of 12 tapped back, then a product %s: its piece cost", async (_name, bag, unitCost) => {
-    const dialog = await scanned();
-    set(field(dialog, "Pcs/case"), "");
-    fireEvent.click(within(dialog).getByRole("button", { name: /Use cases of 12/ }));
-    expect(field(dialog, "Pcs/case")).toHaveValue(12);
-    product = { id: "p1", name: "Acme Bag", unit: "piece", pricePerUnit: "20", ...bag };
-    set(within(dialog).getByPlaceholderText(/Search product/), "Acme Bag");
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Bag/ }));
-    set(within(dialog).getAllByRole("spinbutton")[0], "5");
-    await create(dialog);
-    const line = saves()[0][1].items[0];
-    expect([line.productId, line.qty, line.packSize, line.unitCost]).toEqual([
-      "p1",
-      5,
-      undefined,
-      unitCost,
-    ]);
-  });
+/** Walks the steps, then presses Create bill until the form closes or says something. */
+async function walk(steps: string[], price: number | undefined) {
+  const st = server();
+  let arrive = () => {};
+  s1 = price ? giving(last(price)) : giving();
+  let ui = renderWithProviders(<VendorBillsPage />);
+  let d = await opened();
+  for (const step of steps) {
+    if (step === "lose") st.lose = 1;
+    else if (step === "refuse") st.refuse = 1;
+    else if (step === "slow")
+      s1 = () => new Promise((done) => (arrive = () => done({ data: price ? [last(price)] : [] })));
+    else if (step === "arrive") arrive();
+    else if (step === "dearer") s1 = price ? giving(last(12)) : giving();
+    else if (step === "reload" || step === "second tab") {
+      if (step === "reload") ui.unmount();
+      product = COLA;
+      ui = renderWithProviders(<VendorBillsPage />);
+      d = await opened();
+    } else await DO[step](d);
+    await settled();
+  }
+  const shown = d.isConnected ? box(d, "cost").value : "";
+  for (let n = 0; n < 3 && ending(d) === "open"; n++) {
+    DO.create(d);
+    await settled();
+  }
+  return { shown, bills: st.saved.length, ends: ending(d), items: st.saved[0]?.items };
+}
 
-  it("no product cost and no last price in the answers: the cost stays blank", async () => {
-    product = { ...COLA, averageCost: null, standardCost: null };
-    prices.s1 = giving();
-    const dialog = await scanned();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(null);
-    set(field(dialog, "Pcs/case"), "6");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(null);
-    expect(within(dialog).queryByText(/Last bill|Product cost/)).toBeNull();
-  });
+const START = ["s1", "dates", "scan"];
+const LOST = [...START, "lose", "create"];
+const TYPED = [...START, "cost10", "create"];
+const F = "9.9996";
+const L = "10.0000";
+/** Name, steps, the cost without a last price, the cost with 10.00, bills made, how it ends. */
+const ROADS: [string, string[], string, string, number, string][] = [
+  ["scan", START, F, L, 1, "closed"],
+  ["scan twice", [...START, "scan"], F, L, 1, "closed"],
+  ["picked by hand", ["s1", "dates", "cola"], F, L, 1, "closed"],
+  ["line before the supplier", ["dates", "scan", "s1"], F, F, 1, "closed"],
+  ["other supplier", [...START, "s2"], F, F, 1, "closed"],
+  ["other supplier and back", [...START, "s2", "s1"], F, L, 1, "closed"],
+  ["order", [...START, "order"], F, F, 1, "closed"],
+  ["order and off again", [...START, "order", "unorder"], F, L, 1, "closed"],
+  ["cost typed", [...START, "cost11"], "11", "11", 1, "closed"],
+  ["cost typed, other supplier", [...START, "cost11", "s2"], "11", "11", 1, "closed"],
+  ["cost typed, other product", [...START, "cost11", "bag"], "11", "11", 1, "closed"],
+  ["a line beside a typed one", [...START, "scanBag", "bagCost11"], F, L, 1, "closed"],
+  ["pack 24", [...START, "pack24"], F, F, 1, "closed"],
+  ["pack 24, then 12", [...START, "pack24", "pack12"], F, L, 1, "closed"],
+  ["pieces", [...START, "pieces"], "0.8333", "0.8333", 1, "closed"],
+  ["pieces and back", [...START, "pieces", "cases"], F, L, 1, "closed"],
+  ["pieces, order", [...START, "pieces", "order"], "0.8333", "0.8333", 1, "closed"],
+  ["other product", [...START, "bag"], "12.0000", "12.0000", 1, "closed"],
+  ["other product and back", [...START, "bag", "cola"], F, L, 1, "closed"],
+  ["pack 24, other product", [...START, "pack24", "bag"], F, F, 1, "closed"],
+  [
+    "pack typed, other, no-cost and first product",
+    [...START, "pack24", "pack12", "bag", "nil", "cola"],
+    F,
+    F,
+    1,
+    "closed",
+  ],
+  ["no-cost product and back", [...START, "nil", "cola"], F, L, 1, "closed"],
+  ["price read out, sent", ["slow", "s1", "dates", "scan"], F, F, 1, "closed"],
+  ["price read late", ["slow", "s1", "dates", "scan", "arrive"], F, F, 1, "closed"],
+  [
+    "lost, then the price arrives",
+    ["slow", "s1", "dates", "scan", "lose", "create", "arrive"],
+    F,
+    F,
+    1,
+    "closed",
+  ],
+  ["lost, nothing", LOST, F, L, 1, "closed"],
+  ["lost, note", [...LOST, "note"], F, L, 1, "says saved"],
+  ["lost, number", [...LOST, "number"], F, L, 1, "says saved"],
+  ["lost, qty", [...LOST, "qty2"], F, L, 1, "says saved"],
+  ["lost, cost", [...LOST, "cost11"], "11", "11", 1, "says saved"],
+  ["lost, pack", [...LOST, "pack24"], F, F, 1, "says saved"],
+  ["lost, other supplier", [...LOST, "s2"], F, F, 1, "says saved"],
+  ["lost, order", [...LOST, "order"], F, F, 1, "says saved"],
+  ["lost, scan again", [...LOST, "scan"], F, L, 1, "says saved"],
+  ["lost, other product", [...LOST, "bag"], "12.0000", "12.0000", 1, "says saved"],
+  ["lost, reload", [...LOST, "reload"], F, L, 1, "closed"],
+  ["lost, reload, note", [...LOST, "reload", "note"], F, L, 1, "says saved"],
+  ["lost, reload, qty", [...LOST, "reload", "qty2"], F, L, 1, "says saved"],
+  ["lost, reload, other supplier", [...LOST, "reload", "s2"], F, F, 1, "says saved"],
+  ["lost, a dearer bill since, reload", [...LOST, "dearer", "reload"], F, L, 1, "closed"],
+  ["lost, second tab", [...LOST, "second tab"], F, L, 1, "closed"],
+  ["lost, second tab, qty", [...LOST, "second tab", "qty2"], F, L, 1, "says saved"],
+  ["kept, a dearer bill since", [...START, "dearer", "reload"], F, L, 1, "closed"],
+  ["refused, same product", [...START, "refuse", "create", "cola"], F, L, 1, "closed"],
+  ["refused, supplier and back", [...START, "refuse", "create", "s2", "s1"], F, L, 1, "closed"],
+  ["refused, qty", [...START, "refuse", "create", "qty2"], F, L, 1, "closed"],
+  ["10 typed", TYPED, "10", "10", 0, "asks"],
+  ["10 typed, anyway", [...TYPED, "anyway"], "", "", 1, "closed"],
+  ["10 typed, anyway lost", [...TYPED, "lose", "anyway"], "10", "10", 1, "asks"],
+  ["10 typed, anyway lost, qty", [...TYPED, "lose", "anyway", "qty2"], "10", "10", 1, "asks"],
+  ["10 typed, anyway lost, reload", [...TYPED, "lose", "anyway", "reload"], "10", "10", 1, "asks"],
+];
 
-  it("supplier changed: the first supplier's price is gone, the second's comes in", async () => {
-    const dialog = await scanned("");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
-    await pickSupplier(dialog, "s1");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
-    await pickSupplier(dialog, "s2");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
-    prices.s1 = giving(last(11));
-    await pickSupplier(dialog, "s1");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(11);
-  });
-
-  it.each([
-    ["fails", () => Promise.reject(new Error("offline"))],
-    ["is slow", () => new Promise<never>(() => {})],
-  ])("a read that %s: sends 9.9996 and says nothing", async (_name, read) => {
-    prices.s1 = read;
-    const dialog = await scanned();
-    await create(dialog);
-    expect(cost()).toBe(9.9996);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("last price above 2x the box price: blank where master is blank", async () => {
-    product = { ...COLA, averageCost: "10" };
-    prices.s1 = giving(last(40));
-    const dialog = await scanned();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(null);
-    expect(within(dialog).getByText("Type the cost per case from the bill.")).toBeInTheDocument();
-  });
-
-  it("a typed price is never touched, and its note goes", async () => {
-    const dialog = await scanned();
-    set(field(dialog, "Case Cost ($)"), "12.5");
-    await pickSupplier(dialog, "s2");
-    expect(within(dialog).queryByText(/Last bill|Product cost/)).toBeNull();
-    await create(dialog);
-    expect(cost()).toBe(12.5);
+describe.each([
+  ["no last price", undefined],
+  ["a last price of 10.00", 10],
+])("%s", (_name, price) => {
+  it.each(ROADS)("%s", async (_road, steps, without, withPrice, bills, ends) => {
+    expect(await walk(steps, price)).toMatchObject({
+      shown: price ? withPrice : without,
+      bills,
+      ends,
+    });
   });
 });
 
-describe("a last price that arrives after Create was pressed", () => {
-  const answer = (status: number) =>
-    Object.assign(new Error("x"), { response: { status, data: { message: "m" } } });
-  it.each([
-    ["was lost", new Error("timeout")],
-    ["was a refusal", answer(400)],
-    ["was a failure", answer(500)],
-  ])("the answer %s: the line stays as it was sent", async (_name, error) => {
-    let arrive = () => {};
-    prices.s1 = () => new Promise((done) => (arrive = () => done({ data: [last(10)] })));
-    const dialog = await scanned();
-    mockPost.mockImplementationOnce(() => Promise.reject(error));
-    await create(dialog);
-    arrive();
-    await settled();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
-    prices.s2 = giving(last(12));
-    await pickSupplier(dialog, "s2");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(12);
-    await pickSupplier(dialog, "s1");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
-    await create(dialog);
-    expect(saves()).toHaveLength(2);
-    expect(saves()[1]).toEqual(saves()[0]);
-  });
-
-  it("a purchase order refusal on the first press stays on screen", async () => {
-    prices.s1 = giving(last(10));
-    const dialog = await scanned();
-    const data = { code: "BILL_EXCEEDS_PO", poNumber: "PO-1", violations: [] };
-    mockPost.mockImplementationOnce(() =>
-      Promise.reject(Object.assign(new Error("x"), { response: { status: 400, data } })),
-    );
-    await create(dialog);
-    expect(within(dialog).getByText(/more than PO-1 authorised/)).toBeInTheDocument();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
-  });
-
-  it("another product picked on that line takes its own last price", async () => {
-    let arrive = () => {};
-    prices.s1 = () => new Promise((done) => (arrive = () => done({ data: [last(10)] })));
-    const dialog = await scanned();
-    mockPost.mockImplementationOnce(() => Promise.reject(answer(400)));
-    await create(dialog);
-    arrive();
-    prices.s1 = giving({ ...last(7), productId: "p13" });
-    product = { ...COLA, id: "p13", name: "Acme Lime" };
-    set(within(dialog).getByPlaceholderText(/Search product/), "Acme Lime");
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Lime/ }));
-    await settled();
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(7);
-  });
+it("the filled line sends what it replaced; a typed line beside it does not", async () => {
+  const { items } = await walk([...START, "scanBag", "bagCost11"], 10);
+  expect(items).toMatchObject([{ unitCost: 10, fillCost: 9.9996 }, { unitCost: 11 }]);
+  expect(items[1]).not.toHaveProperty("fillCost");
 });
 
-/** W-2995 keeps a closed bill; its price is the one it was closed with. */
-describe("a kept bill opened again", () => {
-  it.each([
-    ["the supplier's last price moved", "12", giving(last(11)), 12],
-    ["Pcs/case was typed", "24", giving(last(10)), 9.9996],
-    ["the read fails", "12", () => Promise.reject(new Error("offline")), 12],
-  ])("%s: still 10.00, until the supplier changes", async (_name, pack, read, other) => {
-    let dialog = await scanned();
-    if (pack !== "12") set(field(dialog, "Pcs/case"), pack);
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+it("the note, the subtotal and the total follow the price shown", async () => {
+  server();
+  s1 = giving(last(10));
+  renderWithProviders(<VendorBillsPage />);
+  const d = await opened();
+  for (const step of [...START, "qty2"]) {
+    await DO[step](d);
     await settled();
-    cleanup();
-    prices = { s1: read, s2: giving(last(12)) };
-    dialog = await opened();
-    await settled();
-    expect(within(dialog).getByLabelText("Supplier")).toHaveValue("s1");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
-    await pickSupplier(dialog, "s2");
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(other);
-  });
+  }
+  expect(box(d, "cost")).toHaveAccessibleDescription("Last bill, Dec 3");
+  expect(d).toHaveTextContent("Subtotal: $20.00");
+  DO.cost11(d);
+  expect(box(d, "cost")).not.toHaveAccessibleDescription();
+  expect(d).toHaveTextContent("Subtotal: $22.00");
 });
 
-/** The server's "same lines" answer (section 3 of the decision). */
-describe("same lines answer", () => {
-  const refuse = (matchedBy: string, billDate = "2026-11-27T00:00:00.000Z") =>
-    Promise.reject(
-      Object.assign(new Error("x"), {
-        response: {
-          status: 409,
-          data: {
-            code: "DUPLICATE_VENDOR_BILL",
-            message: "m",
-            duplicate: {
-              billId: "b9",
-              billNumber: "BILL-0012",
-              billDate,
-              receivedDate: null,
-              totalOwed: 10,
-              resumable: false,
-              matchedBy,
-            },
-          },
-        },
-      }),
-    );
-  const NOTE = new RegExp(
-    `BILL-0012 of Nov 27.* has the same lines. If it is the same paper, delete this one.`,
+it("an old answer is never the last price: not while it is read again, nor when that fails", async () => {
+  server();
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: 30000, retry: false } },
+  });
+  let end = (_ok: boolean) => {};
+  s1 = giving(last(10));
+  renderWithProviders(
+    <QueryClientProvider client={client}>
+      <VendorBillsPage />
+    </QueryClientProvider>,
   );
-  const asked = (dialog: HTMLElement) => within(dialog).queryByTestId("duplicate-banner");
-
-  it("other date: sent again with allowDuplicate under its own key, and said after", async () => {
-    mockPost.mockImplementationOnce(() => refuse("lines"));
-    const dialog = await scanned();
-    await create(dialog);
-    expect(saves()).toHaveLength(2);
-    expect(saves()[0][1]).not.toHaveProperty("allowDuplicate");
-    expect(saves()[1][1]).toEqual({ ...saves()[0][1], allowDuplicate: true });
-    expect(new Set(keys()).size).toBe(2);
-    expect(dialog).not.toBeInTheDocument();
-    expect(screen.getAllByText(NOTE)[0]).toBeInTheDocument();
-  });
-
-  it("same date, no number: asks once, Create anyway saves it", async () => {
-    mockPost.mockImplementationOnce(() => refuse("lines", "2026-12-27T00:00:00.000Z"));
-    const dialog = await scanned();
-    await create(dialog);
-    expect(saves()).toHaveLength(1);
-    expect(asked(dialog)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create anyway" }));
-    await settled();
-    expect(saves()[1][1]).toMatchObject({ allowDuplicate: true });
-    expect(dialog).not.toBeInTheDocument();
-  });
-
-  it("same date with a number: sent again", async () => {
-    const dialog = await scanned();
-    set(within(dialog).getByLabelText(/Supplier's invoice no\./), "INV-7");
-    mockPost.mockImplementationOnce(() => refuse("lines", "2026-12-27T00:00:00.000Z"));
-    await create(dialog);
-    expect(saves()).toHaveLength(2);
-  });
-
-  it.each([
-    ["price typed", (d: HTMLElement) => set(field(d, "Case Cost ($)"), "10"), 10, "lines"],
-    ["fill equal to master's", () => {}, 9.9996, "lines"],
-    ["a number match", () => {}, 10, "number"],
-  ])("%s: asks", async (_name, act1, price, matchedBy) => {
-    prices.s1 = giving(last(price));
-    mockPost.mockImplementationOnce(() => refuse(matchedBy));
-    const dialog = await scanned();
-    act1(dialog);
-    await create(dialog);
-    expect(saves()).toHaveLength(1);
-    expect(asked(dialog)).toBeInTheDocument();
-  });
-
-  it("a lost answer on the second send keeps its key, also after its own 409: one bill", async () => {
-    const lost = () => Promise.reject(new Error("timeout"));
-    const taken = () =>
-      Promise.reject(
-        Object.assign(new Error("x"), {
-          response: { status: 409, data: { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: "b7" } },
-        }),
-      );
-    const answers = [
-      () => refuse("lines"),
-      lost,
-      () => refuse("lines"),
-      lost,
-      () => refuse("lines"),
-      taken,
-      () => refuse("lines"),
-      taken,
-    ];
-    mockPost.mockImplementation(
-      () => answers.shift()?.() ?? Promise.resolve({ data: { id: "b1" } }),
-    );
-    const dialog = await scanned();
-    for (let n = 0; n < 4; n++) await create(dialog);
-    const [first, second, , again, , conflicted, , fresh] = keys();
-    expect(second).not.toBe(first);
-    expect([again, conflicted]).toEqual([second, second]);
-    expect(fresh).toBe(second);
-    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
-    expect(dialog).toBeInTheDocument();
-  });
+  const next = async () => {
+    const d = await opened();
+    for (const step of START) {
+      await DO[step](d);
+      await settled();
+    }
+    return d;
+  };
+  let d = await next();
+  expect(box(d, "cost").value).toBe(L);
+  s1 = () =>
+    new Promise((done, fail) => (end = (ok) => (ok ? done({ data: [last(11)] }) : fail("no"))));
+  DO.create(d);
+  await settled();
+  d = await next();
+  expect(box(d, "cost").value).toBe(F);
+  end(false);
+  await settled();
+  DO.scanBag(d);
+  await settled();
+  await DO.cola(d);
+  await settled();
+  expect(box(d, "cost").value).toBe(F);
 });

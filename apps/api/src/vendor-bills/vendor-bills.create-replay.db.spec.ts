@@ -7,6 +7,7 @@ import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { IdempotencyService } from "../common/idempotency.service";
 import { describeDb } from "../common/testing/db-spec";
 import { DuplicateMatchService } from "../import/duplicate-match.service";
+import { lineFingerprint } from "./invoice-scan.fingerprint";
 import { VendorBillsController } from "./vendor-bills.controller";
 import {
   setupBillUnitRig,
@@ -236,6 +237,84 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect((await counts(w)).bills).toBe(2);
     const kept = await rig.prisma.invoiceScan.findUniqueOrThrow({ where: { id: scan.id } });
     expect(kept.vendorBillId).toBe(first.id);
+  });
+
+  describe("W-3053 a last price is compared as the cost it replaced", () => {
+    /** A bill made from a scan of one line at `unitCost`, with the scan's own fingerprint. */
+    const scanned = async (w: BillUnitWorld, unitCost: number, number?: string) => {
+      const scan = await rig.prisma.invoiceScan.create({
+        data: {
+          tenantId: w.tenantId,
+          supplierId: w.supplierId,
+          fileHash: `h-${w.tenantId}`,
+          extractedPayload: {},
+          lineFingerprint: lineFingerprint([{ qty: 1, unitCost }], unitCost),
+        },
+      });
+      const items = [rig.line(w, { qty: 1, unitCost })];
+      await post(w, billBody(w, { items, scanId: scan.id, supplierInvoiceNumber: number }));
+    };
+    const sent = (w: BillUnitWorld, line: object, extra = {}) =>
+      billBody(w, { billDate: "2026-02-15", items: [rig.line(w, { qty: 1, ...line })], ...extra });
+    const refusal = (p: Promise<unknown>) => p.then(String, (e: any) => e.getResponse());
+
+    it.each([
+      ["filled 10.00 over 9.9996", 10, { unitCost: 10, fillCost: 9.9996 }, "saves"],
+      ["10.00 typed", 10, { unitCost: 10 }, "lines"],
+      ["12.00 filled over 12.00", 12, { unitCost: 12, fillCost: 12 }, "lines"],
+      ["12.00 filled over 10.00", 10, { unitCost: 12, fillCost: 10 }, "lines"],
+    ])("%s, beside a scan", async (label, scan, line, answer) => {
+      const w = await world(`fill-${label.slice(0, 6)}`);
+      await scanned(w, scan);
+      if (answer === "saves") {
+        const bill = await post(w, sent(w, line), "f");
+        expect([Number(bill.totalOwed), Number(bill.items[0].unitCost)]).toEqual([10, 10]);
+        expect(JSON.stringify(bill)).not.toMatch(/fillCost|9\.9996/);
+        return;
+      }
+      const said = await refusal(post(w, sent(w, line), "f"));
+      expect(said).toMatchObject({
+        code: "DUPLICATE_VENDOR_BILL",
+        duplicate: { matchedBy: "lines" },
+      });
+      expect(JSON.stringify(said)).not.toContain("fillCost");
+      expect((await counts(w)).bills).toBe(1);
+    });
+
+    it("tax is in the compared total, and a recorded number is refused whatever was filled", async () => {
+      const w = await world("fill-tax");
+      const fill = { unitCost: 10, fillCost: 9.9996 };
+      const scan = { tenantId: w.tenantId, supplierId: w.supplierId, extractedPayload: {} };
+      const first = await post(w, sent(w, { unitCost: 9.9996 }, { supplierInvoiceNumber: "F-1" }));
+      const lines = [{ qty: 1, unitCost: 9.9996 }];
+      await rig.prisma.invoiceScan.create({
+        data: {
+          ...scan,
+          fileHash: `t-${w.tenantId}`,
+          lineFingerprint: lineFingerprint(lines, 11),
+          status: "POSTED",
+          vendorBillId: first.id,
+        },
+      });
+      expect(await refusal(post(w, sent(w, fill, { taxAmount: 1 })))).toMatchObject({
+        duplicate: { matchedBy: "lines" },
+      });
+      const again = sent(w, fill, { supplierInvoiceNumber: "F-1" });
+      expect(await refusal(post(w, again))).toMatchObject({ duplicate: { matchedBy: "number" } });
+      expect((await counts(w)).bills).toBe(1);
+    });
+
+    it("a lost answer: the same body gives the same bill, a changed one is a key conflict", async () => {
+      const w = await world("fill-lost");
+      const body = sent(w, { unitCost: 10, fillCost: 9.9996 });
+      const first = await post(w, body, "l");
+      expect(await post(w, body, "l")).toMatchObject({ id: first.id, replayed: true });
+      const changed = sent(w, { unitCost: 10, fillCost: 9.9996, qty: 2 });
+      expect(await code(post(w, changed, "l"))).toBe("VENDOR_BILL_KEY_CONFLICT");
+      expect(await counts(w)).toEqual(ONE_BILL);
+      const audit = await rig.prisma.auditLog.findMany({ where: { tenantId: w.tenantId } });
+      expect(JSON.stringify(audit)).not.toMatch(/fillCost|9\.9996/);
+    });
   });
 
   it("the key belongs to one business", async () => {
