@@ -390,6 +390,24 @@ describeDb(
       expect(sum(got)).toBe(65.82);
     });
 
+    // which invoice an earlier refund came from shows only in the order they were made, whatever paid them
+    it.each([
+      ["CARD", undefined],
+      [undefined, "CARD"],
+      [undefined, undefined],
+    ] as Array<[Tender | undefined, Tender | undefined]>)(
+      "one line on two invoices, 20%% off the second: six (%s), then one by one (%s)",
+      async (first, then) => {
+        const s = await h.seed([
+          { lines: [{ p: "A", qty: 4, price: 5 }], card: 999 },
+          { lines: [{ p: "A", qty: 5, price: 4 }], discount: 4, card: 999 },
+        ]);
+        const got = [(await h.back(s, [["A", 6]], first)).amount];
+        got.push(...(await inParts(s, [[["A", 1]], [["A", 1]], [["A", 1]]], then)));
+        expect(got).toEqual([26.4, 3.2, 3.2, 3.2]); // 36.00 billed
+      },
+    );
+
     it("cash, store credit, then cash: the last return takes the cent of rounding", async () => {
       const a = { p: "A", qty: 7, price: 0.99, taxRate: 0.02 };
       const s = await h.seed([{ lines: [a], discount: 0.69, paid: 999 }]);
