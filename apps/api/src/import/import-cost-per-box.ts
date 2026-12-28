@@ -91,10 +91,6 @@ type SeenCost = ImportCostQuestion["example"] & {
   /** How the answer for the file reads it, before the row's own choice. */
   file: "box" | "piece";
   doubtful: boolean;
-  /** Answered "for a box", but `turns` is false: only its own row's answer turns it. */
-  kept: boolean;
-  /** A stored cost says the figure is for one piece. */
-  clash: boolean;
 };
 
 /**
@@ -130,19 +126,12 @@ export class CostQuestion {
           })
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
-    // stored costs the figure agrees with as written; one that fits the stored price proves it is for a piece
-    const agree = [stored?.standardCost, stored?.averageCost]
-      .map(Number)
-      .filter((c) => c > 0 && !nearerBox(cost, pack, c * pack));
-    const proof = agree.some((c) => !nearerBox(c, pack, Number(stored?.pricePerUnit) || price));
-    const turns = !proof && nearerBox(cost, pack, price);
-    const kept = all === "box" && !turns;
-    const file = all === "box" && !kept ? "box" : "piece";
+    const turns = fitsAsBox(cost, pack, price, stored);
+    const file = all === "box" && turns ? "box" : "piece";
     const own = costRows?.[row];
     const per = own ?? file;
-    const clash = agree.length > 0;
-    this.seen.push({ row, cost, pack, price, per, file, doubtful, kept, turns, clash });
-    return { box: per === "box", asked: doubtful && !!(dryRun || own || (all && !kept)) };
+    this.seen.push({ row, cost, pack, price, per, file, doubtful, turns });
+    return { box: per === "box", asked: doubtful && !!(dryRun || own || all === file) };
   }
 
   /** The result's `costQuestion`, or nothing. A row the import leaves out isn't counted. */
@@ -181,11 +170,17 @@ export class CostQuestion {
 }
 
 /**
- * Its box reading is nearer the price of one piece than the figure as written. No price: nothing says so. A box of 2 or
- * 3: a box cost and the cost of a piece sold at a loss can be the same figure, so only the row's own answer divides it.
+ * May the answer for the file read this Cost as a box cost? Only when every stored cost says so (the figure is within
+ * UNIT_ASK_TOLERANCE of it times the pack) and it is too high for the price of one piece, now and in the file. The price
+ * alone can't tell a box cost from a piece sold at a loss, so a product with no stored cost waits for its own answer; so
+ * does a box of 2 or 3, where the two are too close.
  */
-const nearerBox = (cost: number, pack: number, price: number) =>
-  pack > 3 && price > 0 && cost > (price / pack) * Math.sqrt(pack);
+function fitsAsBox(cost: number, pack: number, price: number, stored?: Row): boolean {
+  const costs = [stored?.standardCost, stored?.averageCost].map(Number).filter((c) => c > 0);
+  const top = Math.max(price, Number(stored?.pricePerUnit) || 0);
+  if (!costs.length || pack <= 3 || !(top > 0) || cost <= top / Math.sqrt(pack)) return false;
+  return costs.every((c) => Math.abs(cost - c * pack) <= UNIT_ASK_TOLERANCE * c * pack);
+}
 
 /** The one division: the figure a box cost is saved as. */
 const boxToPiece = (cell: string, pack: number) =>
@@ -194,18 +189,15 @@ const savedPiece = (r: SeenCost, per = r.per) =>
   per === "box" ? boxToPiece(String(r.cost), r.pack) : roundUnitCost(r.cost);
 
 /**
- * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: too high is
- * the import's own warning, `kept` is a figure the answer didn't turn.
+ * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: a figure the
+ * answer turned that is still too high, the import's own warning.
  */
 function judge(r: SeenCost): { off: number; check: boolean } {
   const price = r.price / r.pack;
-  if (!(price > 0)) return { off: 0, check: r.kept };
+  if (!(price > 0)) return { off: 0, check: false };
   const cost = savedPiece(r, r.file);
   const high = costAbovePiecePrice({ pricePerUnit: r.price, averageCost: cost }, r.pack);
-  // turned, but a stored cost says one piece, or the box cost is under 40% of the price
-  const unsure = r.file === "box" && (r.clash || cost < price * 0.4);
-  const other = r.kept || unsure || (r.file === "piece" && r.doubtful);
-  return { off: Math.max(cost / price, price / cost), check: high || other };
+  return { off: Math.max(cost / price, price / cost), check: high && r.file === "box" };
 }
 
 /**

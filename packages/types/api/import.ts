@@ -361,7 +361,7 @@ export interface ImportCostRow {
   doubtful: boolean;
   /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
   chosen?: boolean;
-  /** To check: the answer for the file saves a cost above the price, didn't turn it, or may have divided a piece cost. */
+  /** To check: the answer for the file turned it, and its cost is still above the product's price; nobody chose it. */
   different: boolean;
 }
 

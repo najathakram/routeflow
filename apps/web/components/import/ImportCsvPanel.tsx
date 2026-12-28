@@ -601,8 +601,15 @@ function CostQuestion({
   const { answer, example, rows } = question;
   const [tapped, setTapped] = React.useState<number | null>(null);
   const chosen = answersOf(question);
-  const toCheck = rows.filter((r) => r.different).length;
-  const kept = answer === "box" ? rows.filter((r) => r.different && r.per === "piece").length : 0;
+  const different = rows.filter((r) => r.different);
+  const kept = rows.filter((r) => answer === "box" && r.per === "piece" && !r.chosen);
+  const toCheck = different.length;
+  const one = kept.length === 1;
+  // a line about one product has it in sight, and a tapped product stays there
+  const inSight = [different, kept].flatMap((list) => (list.length === 1 ? list[0].row : []));
+  const shown = rows.filter(
+    (r, i) => showAll || i < COST_ROWS_SHOWN || [...inSight, tapped].includes(r.row),
+  );
   const { cost, pack, price, turns } = example;
   const perPiece = pieceCostText(costFromLevel(String(cost), pack));
   const choices: [ImportCostIsPer, string][] = [
@@ -620,8 +627,8 @@ function CostQuestion({
       </p>
       <p className="mt-0.5">
         This file says {formatMoney(cost)}. The product has {pack} in a box, and a box sells for{" "}
-        {formatMoney(price)}. Your answer applies to the Cost column for the boxed products in this
-        file. Below it, you can change one product at a time.
+        {formatMoney(price)}. “For a box” changes only products whose stored cost fits it. Below,
+        you can choose for each product.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {choices.map(([value, words]) => (
@@ -641,13 +648,11 @@ function CostQuestion({
       <p role="status">
         {toCheck > 0 &&
           `${plural(toCheck, "product looks", "products look")} different. Check ${toCheck === 1 ? "it" : "them"} first.`}
-        {kept > 0 &&
-          ` ${kept} ${kept === 1 ? "stays for one piece, because its cost" : "stay for one piece, because their cost"} may not be for a box. If it is, choose Box.`}
-        {kept > 1 &&
-          " For many products, put it in a column named Cost per box and import the file again."}
+        {kept.length > 0 &&
+          ` ${plural(kept.length, "product stays", "products stay")} as written, because ${one ? "its cost" : "their costs"} may not be for a box. If ${one ? "it is, choose Box on the product, or put the cost" : "they are, choose Box on each product, or put the costs"} in the file's Cost per box column and import again.`}
       </p>
       <ul className="divide-y divide-surface-border">
-        {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (
+        {shown.map((r) => (
           <CostRow
             key={r.row}
             row={r}
