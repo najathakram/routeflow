@@ -106,13 +106,21 @@ describe("W-2159: stock and cost both held", () => {
     expect(screen.getByText("Acme Cola")).toBeInTheDocument();
   });
 
+  it("PI-W27: names a variant with its product, and lets a long name wrap", async () => {
+    const parent = { parentProductId: "f1", parent: { name: "Acme Cola" } };
+    await open(packHeld({ name: "Strawberry", currentStock: 40, ...parent }));
+    expect(await screen.findByText("Acme Cola - Strawberry")).toHaveClass("break-words");
+  });
+
   const neither =
-    "Bought in pieces and sold in boxes, or the other way round? Then neither number is right. Choose what you bought it in, then set the count with Count / Adjust on the product's page.";
+    "If neither number is right (for example, bought in pieces and sold in boxes), set the count afterwards with Count / Adjust on the product's page.";
   it("PI-W28: says when neither number is right, under both results, and not on the cost step", async () => {
     const { user } = await open(held);
-    const after = await screen.findByText("Stock will be 960 pieces (40 × 24).");
-    const note = screen.getByText(neither);
-    expect(after.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const note = await screen.findByText(neither);
+    for (const result of ["Stock will be 960 pieces (40 × 24).", "Stock stays 40 pieces."])
+      expect(screen.getByText(result).compareDocumentPosition(note)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
     await user.click(screen.getByRole("button", { name: "Pieces" }));
     await screen.findByText(/2 of 2/);
     expect(screen.queryByText(neither)).not.toBeInTheDocument();

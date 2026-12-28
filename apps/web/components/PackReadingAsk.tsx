@@ -4,6 +4,7 @@ import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
+import { displayProductName, type DisplayProductLike } from "@/lib/product-display";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 export type PackReading = "box" | "piece";
@@ -18,15 +19,20 @@ const dollars = (v: number) => `$${v.toFixed(2)}`;
 export type PackHeld = { stock: number; cost: number | null; name?: string };
 
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
-export const packHeld = (p: {
-  name?: string;
-  currentStock?: unknown;
-  averageCost?: unknown;
-  standardCost?: unknown;
-  costingMethod?: string | null;
-}): PackHeld => {
+export const packHeld = (
+  p: Partial<DisplayProductLike> & {
+    currentStock?: unknown;
+    averageCost?: unknown;
+    standardCost?: unknown;
+    costingMethod?: string | null;
+  },
+): PackHeld => {
   const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null, name: p.name };
+  return {
+    stock: Number(p.currentStock ?? 0),
+    cost: c > 0 ? c : null,
+    name: p.name && displayProductName({ ...p, name: p.name }),
+  };
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
@@ -170,7 +176,7 @@ function PackReadingQuestion({
         </>
       }
     >
-      {asked.name && <p className="mb-2 text-sm font-medium text-navy">{asked.name}</p>}
+      {asked.name && <p className="mb-2 break-words text-sm font-medium text-navy">{asked.name}</p>}
       <dl className="space-y-2 text-sm text-navy/70">
         <div>
           <dt className="font-medium text-navy">{copy.box.label}</dt>
@@ -183,9 +189,8 @@ function PackReadingQuestion({
       </dl>
       {asked.stock !== 0 && step === 1 && (
         <p className="mt-3 text-sm text-navy/70">
-          Bought in pieces and sold in boxes, or the other way round? Then neither number is right.
-          Choose what you bought it in, then set the count with Count / Adjust on the product&apos;s
-          page.
+          If neither number is right (for example, bought in pieces and sold in boxes), set the
+          count afterwards with Count / Adjust on the product&apos;s page.
         </p>
       )}
     </Modal>
