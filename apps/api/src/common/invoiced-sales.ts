@@ -1,12 +1,6 @@
 import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
 import { badDebtPreTax, roundMoney, toPieces } from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
-import {
-  introCostNotes,
-  packIntrosByProduct,
-  soldPieces,
-  type IntroTx,
-} from "../products/pack-intro-undo";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { attributeCreditNote, attributeExternalRefund } from "../sales-facts/sales-facts.rules";
 import { startOfLocalDay, tenantPeriod, tenantTodayDay } from "./calendar-date";
@@ -118,7 +112,7 @@ export function roundQty(n: number): number {
  * Narrow structural surface of `prisma.forTenant()` — callers pass the real
  * tenant-scoped client; tests pass a stub with just these models.
  */
-export interface InvoicedSalesDb extends IntroTx {
+export interface InvoicedSalesDb {
   invoice: { findMany(args: any): Promise<any[]> };
   stockMovement: { findMany(args: any): Promise<any[]> };
   product: { findMany(args: any): Promise<any[]> };
@@ -161,8 +155,6 @@ export interface InvoicedSaleLine {
    * (forecasting) reads this, never `qty`.
    */
   pieces: number;
-  /** W-3321: the count its cost is worked out on, in today's pieces (`soldPieces`). */
-  costPieces: number;
   /** `Number(item.subtotal)` — authoritative, never qty × unitPrice. */
   subtotal: number;
   productName: string | null;
@@ -204,17 +196,12 @@ export async function fetchInvoicedSaleLines(
           pieces: true,
           unitsPerBox: true,
           unitLabel: true,
-          createdAt: true,
           product: { select: { name: true, isTobacco: true, unitsPerBox: true } },
         },
       },
     },
   });
 
-  const answers = await packIntrosByProduct(
-    db,
-    soldProductIds(invoices.flatMap((inv) => inv.items ?? [])),
-  );
   const lines: InvoicedSaleLine[] = [];
   for (const inv of invoices) {
     for (const item of inv.items ?? []) {
@@ -222,7 +209,6 @@ export async function fetchInvoicedSaleLines(
         productId: item.productId ?? null,
         qty: Number(item.qty),
         pieces: toPieces(item, item.qty, item.product?.unitsPerBox),
-        costPieces: soldPieces(item, answers.get(item.productId), item.product?.unitsPerBox),
         subtotal: Number(item.subtotal),
         productName: item.product?.name ?? null,
         isTobacco: item.product?.isTobacco ?? false,
@@ -883,11 +869,11 @@ export function resolveUnitCost(
 }
 
 /**
- * Pure: Σ pieces × piece cost over lines, each costed at its own issueDate.
+ * Pure: Σ qty × unit cost over lines, each costed at its own issueDate.
  * Ad-hoc lines (productId = null) contribute $0. Caller wraps in roundMoney.
  */
 export function estimateCogs(
-  lines: Pick<InvoicedSaleLine, "productId" | "costPieces" | "issueDate" | "isTobacco">[],
+  lines: Pick<InvoicedSaleLine, "productId" | "qty" | "issueDate" | "isTobacco">[],
   index: CostIndex,
   facts: Map<string, ProductCostFacts>,
   opts?: { excludeTobacco?: boolean },
@@ -897,35 +883,9 @@ export function estimateCogs(
     if (!line.productId) continue;
     if (opts?.excludeTobacco && line.isTobacco) continue;
     total +=
-      line.costPieces *
-      resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
+      line.qty * resolveUnitCost(index, line.productId, line.issueDate, facts.get(line.productId));
   }
   return total;
-}
-
-const COST_ROW = {
-  productId: true,
-  effectiveAt: true,
-  createdAt: true,
-  avgCostAfter: true,
-  notes: true,
-} as const;
-
-/**
- * W-3321: stored averages per piece of TODAY. One written before a pack answer that cut the cost is per the old unit,
- * whatever day it counts for; the answer's own cost rows are in the new unit already.
- */
-async function inTodaysCost(db: IntroTx, rows: any[]): Promise<any[]> {
-  const answers = await packIntrosByProduct(
-    db,
-    rows.map((r) => r.productId),
-  );
-  return rows.map((r) => {
-    const since = (answers.get(r.productId) ?? []).filter((a) => a.at >= r.createdAt);
-    if (since[0] && introCostNotes(Number(since[0].to)).includes(r.notes)) since.shift();
-    const factor = since.reduce((f, a) => f * a.costFactor, 1);
-    return factor === 1 ? r : { ...r, avgCostAfter: Number(r.avgCostAfter) / factor };
-  });
 }
 
 /**
@@ -946,11 +906,11 @@ export async function fetchCostIndex(
       avgCostAfter: { not: null },
       effectiveAt: { lte: until },
     },
-    select: COST_ROW,
+    select: { productId: true, effectiveAt: true, avgCostAfter: true },
     // Ties on effectiveAt keep insertion order (buildCostIndex's sort is stable).
     orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
-  return buildCostIndex(await inTodaysCost(db, rows));
+  return buildCostIndex(rows);
 }
 
 /**
@@ -961,14 +921,14 @@ export async function fetchCostIndex(
  * which grows by one row per sale.
  */
 export async function fetchCostIndexBetween(
-  db: IntroTx & {
+  db: {
     stockMovement: { findMany(args: any): Promise<any[]>; findFirst(args: any): Promise<any> };
   },
   productId: string,
   from: Date,
   until: Date,
 ): Promise<CostIndex> {
-  const select = COST_ROW;
+  const select = { productId: true, effectiveAt: true, avgCostAfter: true } as const;
   const [opening, span] = await Promise.all([
     db.stockMovement.findFirst({
       where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: from } },
@@ -981,7 +941,7 @@ export async function fetchCostIndexBetween(
       orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     }),
   ]);
-  return buildCostIndex(await inTodaysCost(db, [...(opening ? [opening] : []), ...span]));
+  return buildCostIndex([...(opening ? [opening] : []), ...span]);
 }
 
 /** Cost-fallback facts for the sold products, keyed by product id. */

@@ -3,13 +3,8 @@ import type { ProductInsightsMargin } from "@routeflow/types";
 import { salePiecesOf } from "./sales-facts.rules";
 import type { ProductSaleFact } from "./sales-facts.types";
 
-/** Cost of one piece as the line counted it, on its sale day; null when unknown (see `knownPieceCostAt`). */
-export type PieceCostLookup = (
-  line: Pick<
-    ProductSaleFact,
-    "issueDate" | "lineCreatedAt" | "boxes" | "pieces" | "unitsPerBox" | "unitLabel"
-  >,
-) => number | null;
+/** Piece cost on a sale day; null when unknown (see `knownPieceCostAt`). */
+export type PieceCostLookup = (issueDate: Date) => number | null;
 
 /**
  * W-1498: margin of one sold line. Pieces come from the line's own evidence (`salePiecesOf`),
@@ -23,7 +18,7 @@ export function lineMarginOf(
   return lineMarginAtCost({
     lineTotal: f.subtotal,
     pieces: salePiecesOf(f, productPackNow),
-    pieceCost: pieceCostAt(f),
+    pieceCost: pieceCostAt(f.issueDate),
   });
 }
 

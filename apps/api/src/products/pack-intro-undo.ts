@@ -1,6 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
-import { toPieces, type StockLineUnits } from "@routeflow/pricing";
+import type { StockLineUnits } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { chunks } from "../common/id-chunks";
@@ -29,7 +29,7 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
-  /** W-3321: how many times smaller the answer made the cost (1 = it stayed). */
+  /** W-3360: how many times smaller the answer made the cost (1 = it stayed). */
   costFactor: number;
 }
 
@@ -139,36 +139,6 @@ export function sizeBeforeFirstPack(
   return packFactor(boxIntrosIn(answers ?? []));
 }
 
-/** The notes of the cost rows an answer writes itself, a moment before its own record: already in the new unit. */
-export const introCostNotes = (to: number) => [
-  `Units per box set to ${to}`,
-  `Cost per box entered at pack of ${to}`,
-];
-
-export type SoldLine = StockLineUnits & { createdAt: Date; unitsPerBox?: number | null };
-
-/**
- * W-3321: what one piece of a sold line cost on its own day, in pieces of today's cost. A line with its own split or unit
- * label is in pieces already, so only the cost cuts after it count. Any other line's units grew with the Boxes answers.
- */
-export function lineCostFactor(
-  answers: readonly PackIntroRow[] | undefined,
-  line: SoldLine,
-  todaysPack: number | null | undefined,
-): number {
-  const boxes = boxIntrosIn(answers ?? []);
-  if (!isPlainLine(line) && (line.unitsPerBox ?? 1) > 1)
-    return costFactor((answers ?? []).filter((a) => a.at > line.createdAt));
-  return packFactor(introsAfterLine(boxes, line, todaysPack));
-}
-
-/** W-3321: a sold line's count in today's pieces, for its cost. No stored size: as stored, never by today's. */
-export const soldPieces = (
-  line: SoldLine & { qty: unknown },
-  answers: readonly PackIntroRow[] | undefined,
-  todaysPack: number | null | undefined,
-): number => toPieces(line, line.qty, 1) * lineCostFactor(answers, line, todaysPack);
-
 export const packFactor = (intros: readonly BoxIntro[]): number =>
   intros.reduce((f, i) => f * i.to, 1);
 
@@ -272,7 +242,7 @@ export interface TodaysPart {
 }
 
 /** W-3360: how many times smaller these answers made the cost: not at all when it was typed for a piece. */
-export const costFactor = (intros: readonly { costFactor: number }[]): number =>
+export const costFactor = (intros: readonly BoxIntro[]): number =>
   intros.reduce((f, i) => f * i.costFactor, 1);
 
 /** A row's quantity and cost in today's terms, the cost unrounded, so its whole value comes out. */

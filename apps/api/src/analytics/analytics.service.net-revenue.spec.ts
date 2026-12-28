@@ -65,7 +65,6 @@ function makeDb(fx: { invoices?: Row[]; creditNotes?: Row[]; returns?: Row[]; pr
     },
     product: { findMany: jest.fn(async () => fx.products ?? []) },
     stockMovement: { findMany: jest.fn(async () => []) },
-    auditLog: { findMany: jest.fn(async () => []) },
     purchaseOrderChargePosting: { findMany: jest.fn(async () => []) },
     customer: {
       findMany: jest.fn(async () => [

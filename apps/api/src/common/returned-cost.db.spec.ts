@@ -7,6 +7,7 @@
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
 import { AnalyticsService } from "../analytics/analytics.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
@@ -14,14 +15,11 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { ReturnsService } from "../returns/returns.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
-import { windowMarginOf } from "../sales-facts/product-margin";
-import { SalesFactsService } from "../sales-facts/sales-facts.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { EncryptionService } from "./encryption.service";
@@ -141,7 +139,6 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     boxes?: number;
     pieces?: number;
     unitsPerBox?: number;
-    unitLabel?: string;
   };
 
   /** One business, one named customer, and an OLDER sale of the product in February (the "second sale"). */
@@ -364,38 +361,19 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
           effectiveAt: new Date(`${from}T00:00:00Z`),
         },
       });
-    /** Sets "N per box" as the product save does. */
-    const answerPack = (reading: "box" | "piece", to: number, costAnswer?: "box" | "piece") =>
-      run(() =>
-        prisma.tenantTransaction(async (tx) => {
-          const data: Record<string, unknown> = { unitsPerBox: to };
-          await applyPackIntroduction(tx as any, {
-            tenantId,
-            productId,
-            from: null,
-            to,
-            reading,
-            costAnswer,
-            mayPinCost: true,
-            data,
-            actorId: null,
-          });
-          await tx.product.update({ where: { id: productId }, data });
-        }),
-      );
-    const clearPack = () =>
-      db.product.update({ where: { id: productId }, data: { unitsPerBox: null } });
-    /** The product page's cost of sale for March. */
-    const productCost = () =>
-      run(async () => {
-        const facts = new SalesFactsService(prisma);
-        const { unitsPerBox } = await db.product.findUniqueOrThrow({ where: { id: productId } });
-        const win = { gte: new Date("2026-03-01"), lt: new Date("2026-04-01") };
-        const lines = await facts.productSaleFacts(tenantId, productId, { issueWindow: win });
-        const cost = await facts.pieceCostLookup(tenantId, productId, win.gte, win.lt, unitsPerBox);
-        const m = windowMarginOf(lines, unitsPerBox, cost, 0);
-        return m.uncostedLines > 0 ? null : m.costOfSale;
+    /** What setting "12 per box" writes: the pack on the product and the answer in the audit trail. */
+    const answerPack = async (reading: "box" | "piece", to: number) => {
+      await db.product.update({ where: { id: productId }, data: { unitsPerBox: to } });
+      await db.auditLog.create({
+        data: {
+          tenantId,
+          action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+          entityType: "Product",
+          entityId: productId,
+          meta: { reading, to },
+        },
       });
+    };
     return {
       db,
       tenantId,
@@ -413,8 +391,6 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       margin,
       costFrom,
       answerPack,
-      clearPack,
-      productCost,
     };
   }
 
@@ -552,211 +528,6 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     },
     60_000,
   );
-
-  describe("W-3321: the cost of a sale around the product's first box size", () => {
-    const FOUR_BOXES = { qty: 20, boxes: 4, pieces: 0, unitsPerBox: 5 };
-    type B = Awaited<ReturnType<typeof business>>;
-    const sell = (b: B, line: Line) => b.sale("2026-03-05", line);
-    // The product page leaves a line out (null) when it cannot tell boxes from pieces, as before.
-    const cases: [string, number, number | null, (b: B) => Promise<unknown>, number?][] = [
-      [
-        "Boxes, then 4 boxes typed",
-        200,
-        200,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await b.answerPack("box", 5);
-          await sell(b, FOUR_BOXES);
-        },
-      ],
-      [
-        "Boxes, then a plain line of 4",
-        200,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await b.answerPack("box", 5);
-          await sell(b, { qty: 4, unitsPerBox: 5 });
-        },
-      ],
-      [
-        "4 sold, then Boxes",
-        200,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 4 });
-          await b.answerPack("box", 5);
-        },
-      ],
-      [
-        "two prices around the sale, then Boxes",
-        200,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 4 });
-          await b.costFrom("2026-03-10", 100);
-          await b.answerPack("box", 5);
-        },
-      ],
-      [
-        "4 sold, then Boxes with the cost for a piece",
-        200,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 10);
-          await sell(b, { qty: 4 });
-          await b.answerPack("box", 5, "piece");
-        },
-      ],
-      [
-        "4 singles, then Pieces with the cost for a box",
-        40,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 4 });
-          await b.answerPack("piece", 5, "box");
-        },
-        50,
-      ],
-      [
-        "Pieces with the cost for a box, then 4 boxes",
-        200,
-        200,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await b.answerPack("piece", 5, "box");
-          await sell(b, FOUR_BOXES);
-        },
-        50,
-      ],
-      [
-        "4 singles, then Pieces",
-        40,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 10);
-          await sell(b, { qty: 4 });
-          await b.answerPack("piece", 5);
-        },
-      ],
-      [
-        "never a size",
-        40,
-        40,
-        async (b) => {
-          await b.costFrom("2026-01-01", 10);
-          await sell(b, { qty: 4 });
-        },
-      ],
-      [
-        "4 sold, Boxes, size removed",
-        200,
-        200,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 4 });
-          await b.answerPack("box", 5);
-          await b.clearPack();
-        },
-      ],
-      [
-        "Boxes, size removed, then 4 singles",
-        40,
-        40,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await b.answerPack("box", 5);
-          await b.clearPack();
-          await sell(b, { qty: 4 });
-        },
-      ],
-      [
-        "4 sold, Boxes, size removed, Pieces at 10",
-        200,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 4 });
-          await b.answerPack("box", 5);
-          await b.clearPack();
-          await b.answerPack("piece", 10);
-        },
-      ],
-    ];
-    cases.push(
-      [
-        "Boxes, 4 boxes, size removed, Boxes at 5 again",
-        200,
-        200,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await b.answerPack("box", 5);
-          await sell(b, FOUR_BOXES);
-          await b.clearPack();
-          await b.answerPack("box", 5);
-        },
-      ],
-      [
-        "a size from the start, 4 boxes, size removed, then Boxes at 5",
-        200,
-        200,
-        async (b) => {
-          await b.costFrom("2026-01-01", 10);
-          await sell(b, FOUR_BOXES);
-          await b.answerPack("box", 5);
-        },
-        10,
-      ],
-      [
-        "a dozen by its label at 50 each, then Boxes at 12",
-        600,
-        null,
-        async (b) => {
-          await b.costFrom("2026-01-01", 50);
-          await sell(b, { qty: 12, unitsPerBox: 12, unitLabel: "Dozen" });
-          await b.answerPack("box", 12);
-        },
-      ],
-    );
-    it.each(cases)(
-      "%s: %d on the profit report and the margin card, %s on the product page",
-      async (_name, right, page, story, cost) => {
-        const b = await business({ cost: cost ?? 50 });
-        await story(b);
-        expect([(await b.profit()).cogs, (await b.margin()).cogs, await b.productCost()]).toEqual([
-          right,
-          right,
-          page,
-        ]);
-      },
-      60_000,
-    );
-
-    it("a size from the start: 200, and still 200 after 5 becomes 10; a line with no stored size stays 40", async () => {
-      const b = await business({ cost: 10, unitsPerBox: 5 });
-      await b.costFrom("2026-01-01", 10);
-      await sell(b, { qty: 4, unitsPerBox: 5 });
-      expect((await b.profit()).cogs).toBe(200);
-      await b.db.product.update({ where: { id: b.productId }, data: { unitsPerBox: 10 } });
-      expect((await b.profit()).cogs).toBe(200);
-      const bare = await business({ cost: 10, unitsPerBox: 5 });
-      await bare.costFrom("2026-01-01", 10);
-      await sell(bare, { qty: 4 });
-      expect((await bare.profit()).cogs).toBe(40);
-    }, 60_000);
-
-    it("one box back of the four gives back 50, what the sale was charged for it", async () => {
-      const b = await business({ cost: 50 });
-      await b.costFrom("2026-01-01", 50);
-      await b.answerPack("box", 5);
-      const s = await sell(b, FOUR_BOXES);
-      await b.standard(s.orderId, 5);
-      expect((await b.profit()).returned).toBe(50);
-    }, 60_000);
-  });
 
   it("goods sold over 90 days ago cost what their sale cost, not the newest order's: 6.00", async () => {
     const b = await business();

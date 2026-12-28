@@ -15,7 +15,6 @@ import { CANCEL_CREDITS_FROM } from "../orders/order-status-transitions";
 import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { writeCostChanged } from "./cost-audit";
-import { introCostNotes } from "./pack-intro-undo";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
@@ -140,7 +139,7 @@ export async function applyPackIntroduction(
   const costAfter = changes?.product.averageCost ?? costBefore;
 
   if (changes) {
-    const [note] = introCostNotes(to);
+    const note = `Units per box set to ${to}`;
     const rows: StockMovementRow[] = [
       {
         productId,
@@ -189,7 +188,7 @@ export async function applyPackIntroduction(
         quantity: 0,
         unitCost: cost,
         average: { set: cost, standard: true },
-        notes: introCostNotes(to)[1],
+        notes: `Cost per box entered at pack of ${to}`,
         performedById: input.actorId ?? null,
       },
     ]);

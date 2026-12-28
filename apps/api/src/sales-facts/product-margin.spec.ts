@@ -44,8 +44,8 @@ describe("lineMarginOf (W-1498 T3)", () => {
     const seen: Date[] = [];
     const f = fact();
     expect(
-      lineMarginOf(f, null, (line) => {
-        seen.push(line.issueDate);
+      lineMarginOf(f, null, (d) => {
+        seen.push(d);
         return null;
       }),
     ).toBeNull();
@@ -61,8 +61,7 @@ describe("windowMarginOf (W-1498 T5)", () => {
       subtotal: 10,
       issueDate: new Date("2026-06-11T00:00:00Z"),
     });
-    const lookup = (f: { issueDate: Date }) =>
-      f.issueDate.getTime() === costed.issueDate.getTime() ? 1.2 : null;
+    const lookup = (d: Date) => (d.getTime() === costed.issueDate.getTime() ? 1.2 : null);
     expect(windowMarginOf([costed, uncosted], null, lookup, 0)).toEqual({
       costedGross: 25,
       costOfSale: 12,

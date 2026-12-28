@@ -1,7 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
-import { lineCostFactor, packIntrosOf } from "../products/pack-intro-undo";
 import { resolveZone } from "../common/tenant-time-zone";
 import {
   calendarDateFromIso,
@@ -223,20 +222,14 @@ export class SalesFactsService {
     productId: string,
     from: Date,
     until: Date,
-    todaysPack: number | null,
   ): Promise<PieceCostLookup> {
     const db = this.db();
-    const [index, facts, answers] = await Promise.all([
+    const [index, facts] = await Promise.all([
       fetchCostIndexBetween(db, productId, from, until),
       fetchProductCostFacts(db, [productId]),
-      packIntrosOf(db, productId),
     ]);
     const productFacts = facts.get(productId);
-    return (f) => {
-      const cost = knownPieceCostAt(index, productId, f.issueDate, productFacts);
-      const line = { ...f, createdAt: f.lineCreatedAt };
-      return cost && cost * lineCostFactor(answers, line, todaysPack);
-    };
+    return (at) => knownPieceCostAt(index, productId, at, productFacts);
   }
 
   /** The request's tenant; refuses a tenant-less (SUPER_ADMIN) context instead of reading unscoped. */

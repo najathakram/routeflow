@@ -253,7 +253,7 @@ export class ProductInsightsService {
     const inside = this.facts.issueWindow(range.fromDay, range.toDay);
     const windowLines = lines.filter((f) => f.issueDate >= inside.gte && f.issueDate < inside.lt);
     const [lookup, trueUp] = await Promise.all([
-      this.facts.pieceCostLookup(tenantId, product.id, inside.gte, inside.lt, productPackNow),
+      this.facts.pieceCostLookup(tenantId, product.id, inside.gte, inside.lt),
       // W-2036: the true-up takes an inclusive end; the issueDate window's is exclusive.
       landedCostTrueUp(this.prisma.forTenant(), {
         from: inside.gte,
@@ -305,7 +305,6 @@ export class ProductInsightsService {
             productId,
             new Date(Math.min(...page.map((f) => f.issueDate.getTime()))),
             new Date(Math.max(...page.map((f) => f.issueDate.getTime())) + DAY_MS),
-            product.unitsPerBox ?? null,
           )
         : undefined;
     return {

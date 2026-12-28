@@ -6,7 +6,6 @@ import {
   introsAfterLine,
   packFactor,
   packIntrosOf,
-  soldPieces,
 } from "../products/pack-intro-undo";
 import { CASH_REFUNDED_RETURN_WHERE } from "../returns/inline-return-refund";
 import { DEFAULT_SOLD_WINDOW_DAYS } from "../returns/inline-returns-quote.service";
@@ -283,9 +282,7 @@ export async function returnedCost(
         line.issueDate,
         costFacts.get(claim.productId),
       );
-      // the same count the profit report costs the sale at
-      const sold = soldPieces(line, intros.get(claim.productId), line.product?.unitsPerBox);
-      total += sold * unit * (take / pieces);
+      total += Number(line.qty) * unit * (take / pieces);
     }
   }
   return roundMoney(total);
