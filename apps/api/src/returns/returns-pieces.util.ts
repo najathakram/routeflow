@@ -286,8 +286,13 @@ export function shelfGapByProduct(
     // IF-1S PR 2: what left on each line (`shippedQtyOf`), the figure the caps and `lineNeverBilled` add this gap to, so
     // a line that keeps its delivered qty leaves no gap and nothing is counted twice.
     const onLines = live.reduce((n, l) => n + shippedQtyOf(l) * pack.factor, 0);
+    // W-3158: goods taken off and added again are booked once; beside a live line, what the struck one sent still bills nothing.
+    const struck = mine.reduce(
+      (n, l) => n + (l.status === "CANCELLED" ? Number(l.deliveredQty ?? 0) * pack.factor : 0),
+      0,
+    );
     out.set(productId, {
-      pieces: Math.round(Math.max(0, booked - onLines) * 1000) / 1000,
+      pieces: Math.round(Math.max(0, booked - onLines, live.length ? struck : 0) * 1000) / 1000,
       factor: pack.factor,
     });
   }

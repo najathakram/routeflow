@@ -7,6 +7,7 @@ import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pr
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
 import { saleMarkers } from "./backorder-marker";
+import { lessGoodsAlreadyOut } from "./goods-already-out";
 import {
   applyCarriedMarkers,
   applyEditMarkers,
@@ -652,6 +653,8 @@ export async function settleStockForEdit(
   // from the RAW deltas + the unlisted lines', BEFORE the effective delta can short-circuit (SA-703 M5).
   if (opts?.blockCredits && rawDeltas.length + unlistedDeltas.length > 0)
     carrierLineSetRefusal([...rawDeltas, ...unlistedDeltas]);
+  // W-3158: goods the customer already has are not booked again
+  await lessGoodsAlreadyOut(db, order, deltas, requested, products, opts?.correctedDelivered);
   if (deltas.size === 0) return carryOnly();
 
   const mayOversell =
