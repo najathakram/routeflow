@@ -219,7 +219,13 @@ export function buildManualInvoiceLines(
       // exists (estimate conversion's no-split/case-1 lines) — toSaleLedgerLines/
       // applyPriceAdjustment read THIS stored field, never packSnapshot directly, so without it
       // they'd fall back to the live product for a line whose pack was actually known.
-      unitsPerBox: boxes != null && unitsPerBox ? unitsPerBox : (item.packSnapshot ?? null),
+      // W-3345: a plain line with no snapshot field stores today's pack; a null one (an old quote) stays null.
+      unitsPerBox:
+        boxes != null && unitsPerBox
+          ? unitsPerBox
+          : boxes == null && item.packSnapshot === undefined && Number(livePack) > 1
+            ? livePack
+            : (item.packSnapshot ?? null),
       // BUY_N_GET_M snapshot — stored so the next edit re-prices off it.
       promoFreeUnits: freeUnits > 0 ? freeUnits : null,
       // Snapshot the regulated category/subcategory AT SALE TIME (never re-read the

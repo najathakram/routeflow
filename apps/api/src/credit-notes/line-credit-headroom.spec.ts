@@ -8,6 +8,7 @@ import {
   pooledTakeRefusal,
   type HeadroomLine,
 } from "./line-credit-headroom";
+import { buildManualInvoiceLines } from "../invoices/manual-invoice-lines";
 
 const A: HeadroomLine = { id: "a", productId: "pa", subtotal: 100, qty: 1 };
 const B: HeadroomLine = { id: "b", productId: "pb", subtotal: 100, qty: 1 };
@@ -281,6 +282,22 @@ describe("piecesPerQtyOf resolves the pack like the inline pricing", () => {
     expect(piecesPerQtyOf({ qty: 24, boxes: null, product: { unitsPerBox: 6 } })).toBe(6);
     expect(piecesPerQtyOf({ qty: 2, product: { unitsPerBox: 12 } })).toBe(12);
     expect(piecesPerQtyOf({ qty: 2 })).toBe(1);
+  });
+});
+
+describe("W-3345: a hand-typed invoice line is credited at the pack it was sold in", () => {
+  it("24 pieces credited after the pack went from 24 to 12", () => {
+    const { itemsData } = buildManualInvoiceLines(
+      [{ description: "Packs", productId: "p", qty: 10, unitPrice: 60 }] as never,
+      {
+        productMap: new Map([["p", { id: "p", unitsPerBox: 24 }]]),
+        categoryMap: new Map(),
+        tenantId: "t-1",
+        clampFreeUnits: () => 0,
+      },
+    );
+    const perPack = piecesPerQtyOf({ ...itemsData[0], product: { unitsPerBox: 12 } });
+    expect((24 / perPack) * itemsData[0].unitPrice).toBe(60); // one pack of 24, not two of 12
   });
 });
 

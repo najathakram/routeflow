@@ -175,7 +175,7 @@ describe("RecurringInvoicesService generation — boxed template lines (B646)", 
     const { itemsData } = build([
       { description: "Case", productId: "p-12", qty: 6, unitPrice: 40, discount: 0, taxRate: 0 },
     ]);
-    expect(itemsData[0]).toMatchObject({ qty: 6, boxes: null, unitsPerBox: null });
+    expect(itemsData[0]).toMatchObject({ qty: 6, boxes: null, unitsPerBox: 12 });
     // ...while the money on the invoice was already right: the fix changes what is STORED, not the bill.
     expect(itemsData[0].subtotal).toBe(240);
     expect(itemsData[0].categoryTaxAmount).toBe(36);

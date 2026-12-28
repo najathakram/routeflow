@@ -228,6 +228,29 @@ describe("buildManualInvoiceLines", () => {
   });
 });
 
+describe("W-3345: a plain line (no split) stores the pack it was sold in", () => {
+  const plain = { description: "Plain", productId: "repacked-pu", qty: 10, unitPrice: 60 };
+  const storedPack = (line: object) => build([line]).itemsData[0].unitsPerBox;
+
+  it("a plain line stores the pack it was sold in", () => {
+    const { itemsData } = build([plain]);
+    // only the pack is new: the count, the split and the money are as before
+    expect(itemsData[0]).toMatchObject({ qty: 10, boxes: null, pieces: null, subtotal: 600 });
+    expect(itemsData[0].unitsPerBox).toBe(24);
+  });
+
+  it("a null packSnapshot stays null (an old quote with no known pack), a quoted pack wins over today's", () => {
+    expect(storedPack({ ...plain, packSnapshot: null })).toBeNull();
+    expect(storedPack({ ...plain, packSnapshot: 12 })).toBe(12);
+  });
+
+  it("a product with no pack, a pack of 1 and an unlisted line store none", () => {
+    expect(storedPack({ ...plain, productId: "loose" })).toBeNull();
+    expect(storedPack({ ...plain, productId: "upb1" })).toBeNull();
+    expect(storedPack({ description: "Fee", qty: 1, unitPrice: 5 })).toBeNull();
+  });
+});
+
 // ─── SA-077(2) ───────────────────────────────────────────────────────────────
 describe("SA-077(2): a split no pack can price is refused, never silently dropped", () => {
   it("refuses a split on a product with no pack, naming the line", () => {
