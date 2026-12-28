@@ -4,7 +4,7 @@ import { cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
-import { packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
+import { packHeld, packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
 
 /** SA-961 R1: the save goes first; the server's 409 opens the question, and the answer re-sends the same save. */
 let denied: string[] = [];
@@ -54,6 +54,22 @@ function Harness({
     </>
   );
 }
+
+describe("packHeld: the cost the question is about", () => {
+  it.each([
+    ["no stock, only the standard cost", { currentStock: "0", standardCost: "12" }, 12],
+    [
+      "no stock, STANDARD, only the average",
+      { currentStock: "0", costingMethod: "STANDARD", averageCost: "12" },
+      12,
+    ],
+    ["no stock, both: the method's own", { averageCost: "10", standardCost: "12" }, 10],
+    // The server takes a second answer for the method's own cost only, so there is nothing to ask twice.
+    ["stock, only the other cost", { currentStock: "5", standardCost: "12" }, null],
+  ])("%s", (_what, p, cost) => {
+    expect(packHeld(p).cost).toBe(cost);
+  });
+});
 
 describe("packReadingCopy", () => {
   it("PI-W1: asks about the stock number, and says what each answer does", () => {
@@ -514,6 +530,7 @@ describe("W-3356 G2: what the price buys after a first box size", () => {
     ["a price of 0", { pricePerUnit: "0.00" }, {}],
     ["no price in the answer", { pricePerUnit: undefined }, {}],
     ["a dozen", { unit: "Dozen" }, {}],
+    ["a family", { kind: "FAMILY" }, {}],
     ["a box", { unit: "box" }, {}],
     ["a price in the same save", {}, { pricePerUnit: "20.00" }],
     ["a size there before", {}, { expectedUnitsPerBox: 12 }],

@@ -92,7 +92,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const press = () => fireEvent.click(button("Save box size"));
 const answer = async (which: "box" | "piece") =>
   fireEvent.click(await screen.findByTestId(`pack-reading-${which}`));
-const SAVED = "Box size 12 is saved. Cancel keeps it.";
+const SAVED = "Box size 12 is saved, stock is 60. Cancel keeps it.";
 const UNANSWERED =
   "Cherry: stock stays 5 and now counts as pieces. If those were boxes, open Cherry, clear Pieces per box, save, enter 12 again and choose Boxes.";
 const PRICE =
@@ -144,6 +144,33 @@ describe("the line in the row", () => {
     await mount(variant("v1", "Cherry", { currentStock: "0", averageCost: "12" }));
     size(1, "12");
     expect(screen.getByText("Cost $12.00: for a box or for one piece?")).toBeInTheDocument();
+  });
+});
+
+describe("a flavor made in New family: no stock, and only the standard cost is filled", () => {
+  const made = variant("v1", "Cherry", { currentStock: "0", standardCost: "12.00" });
+
+  it("the row asks about the 12.00, and one answer goes with the size", async () => {
+    await mount(made);
+    size(1, "12");
+    expect(screen.getByText("Cost $12.00: for a box or for one piece?")).toBeInTheDocument();
+    press();
+    expect(
+      await screen.findByText("Your cost is $12.00. For a box of 12, or for one piece?"),
+    ).toBeInTheDocument();
+    await answer("box");
+    await waitFor(() => expect(productSaves()).toHaveLength(2));
+    expect(productSaves()[1][1]).toMatchObject({ unitsPerBox: 12, packReading: "box" });
+    expect(productSaves()[1][1]).not.toHaveProperty("costAnswer");
+  });
+
+  it("not pressed: the message says so", async () => {
+    await mount(made);
+    size(1, "12");
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toContain(
+      "Cherry: stock and cost stay and now count as pieces.",
+    );
   });
 });
 

@@ -188,6 +188,23 @@ describe("VM-W1: saving a family's price", () => {
   });
 });
 
+describe("W-3356 G2: a family's first box size", () => {
+  it("says Saved and nothing about the price: its flavors don't take the size", async () => {
+    const user = userEvent.setup();
+    const { kind, name } = PRODUCT;
+    const saved = { id: "p1", kind, name, unit: "EACH", unitsPerBox: 5, pricePerUnit: "24" };
+    patch.mockResolvedValue({ data: saved });
+    const { container } = renderWithProviders(<ProductDetailPage />);
+    await user.click(await screen.findByTitle("Edit product"));
+    await user.type(container.querySelector("#product-pack-count")!, "5");
+    await user.click(screen.getAllByRole("button", { name: /save/i })[0]);
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1]).toMatchObject({ unitsPerBox: 5, expectedUnitsPerBox: null });
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls).toEqual([[{ title: "Saved", variant: "success" }]]);
+  });
+});
+
 describe("VM-W2: no question", () => {
   it("nobody at the family's price: it saves straight away", async () => {
     const user = userEvent.setup();

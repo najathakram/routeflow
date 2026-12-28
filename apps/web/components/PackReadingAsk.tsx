@@ -38,15 +38,22 @@ function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
   };
 }
 
-/** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
+/**
+ * The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave
+ * hook nulls for a user without PRICING. With no stock one answer converts both costs, so an empty one gives way to the other
+ * (New family fills only the standard cost). With stock the second answer is for the method's own cost only.
+ */
 export const packHeld = (p: {
   currentStock?: unknown;
   averageCost?: unknown;
   standardCost?: unknown;
   costingMethod?: string | null;
 }): PackHeld => {
-  const c = Number(p.costingMethod === "STANDARD" ? p.standardCost : p.averageCost);
-  return { stock: Number(p.currentStock ?? 0), cost: c > 0 ? c : null };
+  const stock = Number(p.currentStock ?? 0);
+  const costs = [Number(p.averageCost), Number(p.standardCost)];
+  const [own, other] = p.costingMethod === "STANDARD" ? costs.reverse() : costs;
+  const c = own || (stock === 0 ? other : 0);
+  return { stock, cost: c > 0 ? c : null };
 };
 
 /** W-2159: the cost question names the figures (a box of n, one piece), and neither answer is pre-selected. */
@@ -218,10 +225,12 @@ function PackReadingQuestion({
   );
 }
 
-/** What the price buys after a first box size, in the save's own figures. RouteFlow never changes it. */
+/** What the price buys after a first box size, in the save's own figures. RouteFlow never changes it. A family is never sold. */
 function priceCopy(saved: any[], mayPrice: boolean) {
   const isPack = (unit: string) => isPackUnitWord(unit) || /^(dozen|tray)s?$/i.test(unit);
-  const priced = saved.filter((p) => Number(p.pricePerUnit) > 0 && !isPack(p.unit ?? ""));
+  const priced = saved.filter(
+    (p) => p.kind !== "FAMILY" && Number(p.pricePerUnit) > 0 && !isPack(p.unit ?? ""),
+  );
   if (priced.length === 0) return [];
   const [{ name, pricePerUnit, unitsPerBox }] = priced;
   const [now, them] =
@@ -323,7 +332,8 @@ export function firstSize(p: any, name: string, n: number): FirstSize | null {
 export function useFirstSizeSave(onSaved: (product: any) => void) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { mutate, dialog } = usePackReadingSave(useUpdateProduct());
+  const update = useUpdateProduct();
+  const { mutate, dialog } = usePackReadingSave(update);
   const reread = () => void qc.invalidateQueries(); // after an error too: the size may be saved
   const press = useMutation({
     mutationFn: ({ id }: FirstSize) => apiClient.get(`/products/${id}`),
@@ -361,7 +371,7 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
     const price = priceCopy(saved, mayPrice).join(" ");
     return [unansweredCopy(open), price].filter(Boolean).join("\n") || undefined;
   };
-  return { button, dialog, savedCopy };
+  return { button, dialog, savedCopy, sizing: press.isPending || update.isPending };
 }
 
 /** After a save that left the question open: the numbers stay, and now count pieces. */

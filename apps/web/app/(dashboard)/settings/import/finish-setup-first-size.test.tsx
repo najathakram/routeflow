@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import SettingsImportPage from "./page";
 
 /** W-3356 G2: a first box size typed in Finish setup. Confirm works without the button; it always sends size and price. */
@@ -20,13 +20,14 @@ jest.mock("@/lib/page-title-context", () => ({
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: async (url: string) => {
-      if (url === "/import/resolution/incomplete") return { data: [product] };
+      if (url === "/import/resolution/incomplete") return { data: [product, ...others] };
       return { data: url === "/products/p1" ? product : [] };
     },
     patch: (...a: unknown[]) => patch(...a),
   },
 }));
 
+let others: object[] = [];
 const mount = async (over: object = {}) => {
   product = {
     ...{ id: "p1", name: "Acme Cherry", sku: "C-1", unit: "each", pricePerUnit: "15.00" },
@@ -47,7 +48,7 @@ const confirm = async () => {
 const saveSize = async () => {
   fireEvent.click(button("Save box size"));
   fireEvent.click(await screen.findByTestId("pack-reading-box"));
-  await screen.findByText("Box size 12 is saved.");
+  await screen.findByText("Box size 12 is saved, stock is 60.");
 };
 /** The server says whether this save set the first size, and the stock the product holds. */
 const complete = ({ unitsPerBox, pricePerUnit: typed }: any) => {
@@ -60,6 +61,7 @@ const refusal = (code: string) =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+  others = [];
   patch.mockImplementation(async (url: string, body: any) => {
     if (url !== "/products/p1") return complete(body);
     if (!body.packReading) throw refusal("PACK_READING_REQUIRED");
@@ -77,6 +79,35 @@ it("asks at a first size of a product with stock", async () => {
 it("no stock, only a cost: it asks about the cost", async () => {
   await mount({ currentStock: "0", standardCost: "12" });
   expect(screen.getByText("Cost $12.00: for a box or for one piece?")).toBeInTheDocument();
+});
+
+it("no stock, only a cost, Confirm without the button: the message says so", async () => {
+  await mount({ currentStock: "0", standardCost: "12" });
+  await confirm();
+  expect(toast.mock.calls.at(-1)[0].description).toMatch(
+    /cost stay and now count .* choose A box\.$/,
+  );
+});
+
+it("while a row's size is being saved only that row's Confirm is off", async () => {
+  await mount();
+  others = [{ ...product, id: "p2", name: "Acme Lime" }];
+  cleanup();
+  renderWithProviders(<SettingsImportPage />);
+  const [box] = await screen.findAllByLabelText("Units/box");
+  fireEvent.change(box, { target: { value: "12" } });
+  let finish = () => {};
+  patch.mockImplementation(
+    () => new Promise((done) => (finish = () => done({ data: { ...product, unitsPerBox: 12 } }))),
+  );
+  const confirms = () => screen.getAllByRole<HTMLButtonElement>("button", { name: "Confirm" });
+  const off = () => confirms().map((b) => b.disabled);
+  expect(off()).toEqual([false, false]);
+  fireEvent.click(button("Save box size"));
+  await waitFor(() => expect(patch).toHaveBeenCalled());
+  await waitFor(() => expect(off()).toEqual([true, false]));
+  await act(async () => finish());
+  await waitFor(() => expect(off()).toEqual([false, false]));
 });
 
 it("no button when there is a size already", async () => {

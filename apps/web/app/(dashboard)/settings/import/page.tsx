@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { useIsMutating } from "@tanstack/react-query";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { isAccountAdmin } from "@/lib/auth";
@@ -700,17 +699,16 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
   const { toast } = useToast();
   const completeSetup = useCompleteSetup();
   const [typedPrice, setPrice] = React.useState<string>();
-  const [saved, setSaved] = React.useState<{ unitsPerBox: number; pricePerUnit: string }>();
+  const [saved, setSaved] = React.useState<IncompleteProduct>();
   // Confirm sends the price touched or not, so an untouched field shows the one last saved or read.
   const price = typedPrice ?? saved?.pricePerUnit ?? product.pricePerUnit ?? "";
   const [unitsPerBox, setUnitsPerBox] = React.useState(product.unitsPerBox?.toString() ?? "");
   const [saving, setSaving] = React.useState(false);
-  const busy = useIsMutating() > 0;
-  // The list reads one cost, whatever the method; the button's fresh read has both.
-  const read = { ...product, averageCost: product.standardCost };
-  const first = saved ? null : firstSize(read, product.name, parseInt(unitsPerBox, 10));
-  const note = saved && `Box size ${saved.unitsPerBox} is saved.`;
-  const { button, dialog, savedCopy } = useFirstSizeSave(setSaved);
+  const first = saved ? null : firstSize(product, product.name, parseInt(unitsPerBox, 10));
+  const note =
+    saved &&
+    `Box size ${saved.unitsPerBox} is saved, stock is ${Number(saved.currentStock).toLocaleString("en-US")}.`;
+  const { button, dialog, savedCopy, sizing } = useFirstSizeSave(setSaved);
 
   const confirm = () => {
     const data: { pricePerUnit?: number; unitsPerBox?: number } = {};
@@ -767,7 +765,7 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
       </label>
       <button
         onClick={confirm}
-        disabled={saving || busy}
+        disabled={saving || sizing}
         className="self-end rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-40 transition-colors"
       >
         {saving ? "Saving…" : "Confirm"}

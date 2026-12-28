@@ -28,6 +28,7 @@ export interface FamilyVariantSource {
   unitsPerBox?: number | null;
   pricePerUnit: string | number;
   standardCost?: string | number | null;
+  currentStock?: string | number;
   isActive?: boolean;
 }
 
@@ -135,9 +136,10 @@ export function FamilyVariantsEditor({
   // Cells and baseline both, or the next Save writes the old price back. A cell typed into keeps what was typed.
   const takeSaved = (p: FamilyVariantSource) => {
     const was = baseline.find((b) => b.id === p.id);
+    const sizeNote = `Box size ${p.unitsPerBox} is saved, stock is ${Number(p.currentStock).toLocaleString("en-US")}. Cancel keeps it.`;
     const take = (r: GridRow) => {
       if (r.id !== p.id) return r;
-      const next = { ...r, sizeNote: `Box size ${p.unitsPerBox} is saved. Cancel keeps it.` };
+      const next = { ...r, sizeNote };
       for (const f of ["unitsPerBox", "pricePerUnit", "standardCost"] as const)
         if (r[f] === was?.[f]) next[f] = str(p[f]);
       return next;

@@ -161,6 +161,20 @@ describe("VM-W1: a family's price on the products list", () => {
     await waitFor(() => expect(screen.getByDisplayValue("23")).toBeEnabled());
   });
 
+  it("W-3356 G2: a family's first box size says nothing about the price", async () => {
+    const user = userEvent.setup();
+    const saved = { ...PRODUCTS[0], unit: "Each", unitsPerBox: 5 };
+    mockSave.mockResolvedValue(saved);
+    renderWithProviders(<ProductsPage />);
+    await user.click(screen.getByRole("button", { name: /quick edit/i }));
+    const row = screen.getByRole("row", { name: /Acme Family/ });
+    await user.click(within(row).getByTitle("Add unitsPerBox"));
+    await user.type(within(row).getByRole("spinbutton"), "5{Enter}");
+    expect(await screen.findByText("unitsPerBox updated")).toBeInTheDocument();
+    expect(mockSave.mock.calls[0][0]).toMatchObject({ unitsPerBox: 5, expectedUnitsPerBox: null });
+    expect(screen.queryByText(/is now the price of a box/)).toBeNull();
+  });
+
   it("a product that isn't a family never asks", async () => {
     const user = userEvent.setup();
     renderWithProviders(<ProductsPage />);
