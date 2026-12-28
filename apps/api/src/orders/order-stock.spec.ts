@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
-import { decrementStockForSale, settleStockForEdit } from "./order-stock";
+import { keptPackColumns } from "./buyer-replace-keep";
+import { doorLinesOf, heldLinesOf } from "./order-edit-restrictions";
+import { decrementStockForSale, settleStockForEdit, STOCK_SETTLE_SELECT } from "./order-stock";
 
 /** W-3345: the shelf moves by the pack each line was sold in. An empty `packAtSale` on any line of a product = as before. */
 const deps = { logger: { warn: jest.fn() }, tenantId: "t-1" };
@@ -43,6 +45,10 @@ async function edit(
   return p.currentStock - stock;
 }
 
+/** The row as the database hands it over: only the columns the caller's own select asks for. */
+const readBy = (select: object, row: Line) =>
+  Object.fromEntries(Object.entries(row).filter(([k]) => k in select)) as unknown as Line;
+
 describe("W-3345: an edit moves the shelf by the pack the line was sold in", () => {
   it.each([
     ["10 to 7, sold at 24, pack now 12", [line("a", 10, 24)], [line("a", 7, 24)], 12, 72],
@@ -79,5 +85,22 @@ describe("W-3345: an edit moves the shelf by the pack the line was sold in", () 
     const sale = decrementStockForSale(deps, tx, [line("a", 1, 24)], false, event);
     if (stock === 10) await expect(sale).rejects.toMatchObject({ status: 409 });
     else expect((await sale, p.currentStock)).toBe(-4);
+  });
+
+  it.each([
+    ["the order page", heldLinesOf("o").select],
+    ["the stop", doorLinesOf("o").select],
+    ["a cancel", STOCK_SETTLE_SELECT],
+  ])("10 packs of 24, pack now 12, the held line as %s reads it", async (_by, select) => {
+    const held = [readBy(select, line("a", 10, 24))];
+    expect(await edit(held, [line("a", 7, 24)], 12)).toBe(72);
+    expect(await edit(held, [], 12)).toBe(240);
+  });
+
+  it("a full list keeps the pack of the held line as the order page reads it", () => {
+    const row = line("a", 10, 24, { unitPrice: 60 });
+    const held = new Map([["a", readBy(heldLinesOf("o").select, row)]]);
+    const item = { productId: "p1", sourceLineId: "a" };
+    expect(keptPackColumns(item, held, 12, null, 60).packAtSale).toBe(24);
   });
 });

@@ -61,6 +61,7 @@ export const EXISTING_LINE_SELECT = {
   boxes: true,
   pieces: true,
   unitsPerBox: true,
+  packAtSale: true, // W-3345: the settle, the correction and a full list size the held line by it
   status: true,
   // units_v1 (A1): the post-lock unit-resolution recompute needs the line's own snapshot.
   unitLabel: true,
