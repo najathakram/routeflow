@@ -29,7 +29,7 @@ export function useSaleReturns(orderId?: string | null) {
 }
 
 const dead = (r: Return) => r.status === "CANCELLED" || r.status === "REJECTED";
-/** Only asked for: the goods are still with the customer. */
+/** Only asked for: not received yet. */
 const asked = (r: Return) => ["PENDING", "APPROVED", "IN_TRANSIT"].includes(r.status);
 /** As sold ("2 Cases", "25 pcs (…)"): a standard return counts in the order line's own unit, not in pieces. */
 const qtyOf = (r: Return) => {
@@ -73,7 +73,11 @@ export function alreadyReturned(returns: Return[], fresh = true): string {
   const each = past.map(
     (r) => `${qtyOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r, false, fresh)}`,
   );
-  return each.length ? ` Already returned: ${each.join("; ")}.` : "";
+  const open = returns.filter(asked).map(qtyOf);
+  return (
+    (each.length ? ` Already returned: ${each.join("; ")}.` : "") +
+    (open.length ? ` Asked for, not back yet: ${open.join("; ")}.` : "")
+  );
 }
 
 /** Where the memo's money went: each invoice by name, so two invoices of one sale can't read it twice. */

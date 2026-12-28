@@ -323,12 +323,17 @@ it.each([
 });
 
 it.each(["PENDING", "APPROVED", "IN_TRANSIT"])(
-  "a return only asked for (%s) has not come back: on the card, not in the sentence",
+  "a return only asked for (%s) has not come back: the sentence says so",
   (status) => {
-    mockReturns = [ret({ kind: "STANDARD", status, refundMethod: null, refundedAt: null })];
+    const open = { status, refundMethod: null, refundedAt: null };
+    mockReturns = [ret(open)];
     card();
     expect(rows()).toHaveLength(1);
-    expect(alreadyReturned(mockReturns as Return[])).toBe("");
+    const said = (list: unknown[]) => alreadyReturned(list as Return[]);
+    expect(said(mockReturns)).toBe(" Asked for, not back yet: 2 pcs.");
+    expect(said([ret(open), ret(), ret({ ...open, items: [{ qty: 3 }] })])).toBe(
+      ` Already returned: 2 pcs on ${fmtDate(day)}, $20.00 refunded. Asked for, not back yet: 2 pcs; 3 pcs.`,
+    );
   },
 );
 

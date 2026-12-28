@@ -116,6 +116,7 @@ import { EditPaymentModal } from "./_components/EditPaymentModal";
 import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { type PaymentFormState } from "./_components/payment-form";
+import { FailedReloadNotice } from "./FailedReloadNotice";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
 import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
 import { type PaymentStart } from "@/components/CustomerRecordPaymentModal";
@@ -565,7 +566,10 @@ export default function InvoiceDetailPage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading } = useInvoice(id);
+  const query = useInvoice(id);
+  const { data: invoice, isLoading } = query;
+  const failed = (query.error as { response?: { status?: number } } | null)?.response?.status;
+  const gone = !invoice || failed === 404 || failed === 403; // any other failed reload keeps the loaded invoice
   // Sourced from the invoice payload, NOT useInvoiceSettings(): /settings/invoice
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
@@ -688,9 +692,9 @@ export default function InvoiceDetailPage() {
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
     setTitle(invoice?.invoiceNumber ?? "Invoice", {
-      pageHasH1: !isLoading && !!invoice,
+      pageHasH1: !isLoading && !gone,
     });
-  }, [invoice, isLoading, setTitle]);
+  }, [invoice, isLoading, gone, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -744,8 +748,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  // a failed reload keeps the loaded invoice, and the form open on it
-  if (!invoice) {
+  if (gone) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Invoice not found.</p>
@@ -1361,8 +1364,11 @@ export default function InvoiceDetailPage() {
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
 
+  const reloadNotice = <FailedReloadNotice query={query} />;
+
   return (
     <div className="space-y-4 p-6">
+      {reloadNotice}
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-sm:w-full">
@@ -2376,6 +2382,7 @@ export default function InvoiceDetailPage() {
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
         prefill={paymentPrefill}
+        notice={reloadNotice}
         onKeepAsCredit={
           // W-2858: the shared walk-in row keeps no credit
           invoice.customer?.isWalkIn ? undefined : (f, file) => setCreditStart({ ...f, file })
