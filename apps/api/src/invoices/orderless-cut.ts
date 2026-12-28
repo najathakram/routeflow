@@ -15,10 +15,10 @@ import {
 import { sumConfirmed } from "./payment-predicates";
 
 /**
- * W-2600: an issued invoice with no order (imported, or from the plain form) may be lowered below what was paid. Its paid
- * rows come down and each part becomes that payment's own sourced credit, by the order cut's own move
- * (`excess-to-credit.ts`), in the edit's transaction. One planner for the save and the preview. This module takes no lock
- * and opens no transaction.
+ * W-2600: an issued invoice with no order (imported, or from the plain form) may be lowered below what was paid.
+ * W-2716: so may an order's DRAFT; an issued invoice of an order keeps the order's own cut. The paid rows come down and
+ * each part becomes that payment's own sourced credit, by the order cut's own move (`excess-to-credit.ts`), in the edit's
+ * transaction. One planner for the save and the preview. This module takes no lock and opens no transaction.
  */
 
 // discount-source: exempt (moves payments after the edit wrote its total; reads no discount mode)
@@ -36,7 +36,7 @@ const PAID_UP: readonly string[] = [...EDITABLE_ISSUED_STATUSES, "PARTIAL", "PAI
 
 /** The excess of a cut this can move, judged from the invoice and its payment rows alone; 0 when it can't. */
 function excessOf(invoice: Invoice, payments: readonly Payment[], newTotal: number): number {
-  if (invoice.orderId || !PAID_UP.includes(invoice.status)) return 0;
+  if (invoice.orderId ? invoice.status !== "DRAFT" : !PAID_UP.includes(invoice.status)) return 0;
   if (!(roundMoney(newTotal) < roundMoney(Number(invoice.total)))) return 0;
   // Only confirmed outside money: a payment still to clear, applied credit or an advance keeps today's refusal.
   const { live, confirmed } = paymentCountsOf(payments);
@@ -79,7 +79,7 @@ export async function judgeCutAgainstPaid(
 ): Promise<void> {
   const { invoice, payments } = locked;
   if (
-    mode === "ISSUED" &&
+    (mode === "ISSUED" || invoice.orderId) &&
     (await planOrderlessCut(tx, invoice, payments, newTotal, invoice.tenantId))
   )
     return;

@@ -437,6 +437,66 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         return [one.revisedAt, row.revisedAt, one.revisionCount];
       },
       order: () => p.order.findUnique({ where: { id: order.id } }),
+      /** The sale as its creation books it: the goods leave stock. */
+      book: async () => {
+        const rows = await p.orderItem.findMany({ where: { orderId: order.id } });
+        const sold = rows.map((r: any) => ({ productId: r.productId, qty: Number(r.qty) }));
+        await h.bookSale(tenantId, order.id, sold);
+      },
+      /** The first invoice's own page: line A changed, and rows typed below it. */
+      typeA: async (change: object, ...more: object[]) => {
+        const rows = (await at(0)).items.map((it: any) => ({
+          id: it.id,
+          orderItemId: it.orderItemId,
+          productId: it.productId,
+          description: it.description,
+          qty: Number(it.qty),
+          unitPrice: Number(it.unitPrice),
+          taxRate: Number(it.taxRate),
+          ...(it.orderItemId === ids[0] ? change : {}),
+        }));
+        return s.save(0, { items: [...rows, ...more] });
+      },
+      note: (orderNotes: string) =>
+        run(() =>
+          h.orders.updateOrderItems(order.id, { items: [], orderNotes, ackSentRevert: true }, user),
+        ),
+      /** Money on an invoice that is still a draft: a deposit, or cash at the door. */
+      paidOn: async (i: number, amount: number, more: object = {}) => {
+        const data = {
+          tenantId,
+          invoiceId: (await at(i)).id,
+          amount,
+          method: "CASH",
+          status: "PAID",
+        };
+        await p.invoicePayment.create({ data: { ...data, ...more } });
+      },
+      /** Each bill "total paid", the order, the customer's credit, and the pieces that left stock. */
+      money: async () => {
+        const moved = await p.stockMovement.aggregate({
+          where: { tenantId },
+          _sum: { quantity: true },
+        });
+        const kept = await p.advancePayment.aggregate({
+          where: { tenantId },
+          _sum: { balance: true },
+        });
+        const bills: string[] = [];
+        for (const { id, status, total } of await live()) {
+          const paid = await p.invoicePayment.aggregate({
+            where: { invoiceId: id },
+            _sum: { amount: true },
+          });
+          bills.push(`${status} ${money(total)} paid ${money(paid._sum.amount ?? 0)}`);
+        }
+        return {
+          bills,
+          order: Number((await s.order()).total),
+          credit: Number(kept._sum.balance ?? 0),
+          stock: Number(moved._sum.quantity ?? 0),
+        };
+      },
       /** Staff say how much of this line was really delivered, on an order still open. */
       correct: async (i: number, qty: number, status = "PARTIALLY_DELIVERED") => {
         await p.order.update({ where: { id: order.id }, data: { status } });
@@ -1998,4 +2058,105 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       expect((await s.bills())[1]).toBe("50.00 (0.00)");
     }, 60_000);
   });
+
+  describe.each([true, false])(
+    "W-2716: a delivered draft goes below what was paid on it (invoice-first: %s)",
+    (led) => {
+      type World = Awaited<ReturnType<typeof world>>;
+      const BELOW = { response: { code: "INVOICE_TOTAL_BELOW_PAID" } };
+      /** 76.00 on one draft, no tax and no discount. */
+      const start = async (paid: number, more: Opt = {}) => {
+        const s = await world({ exempt: true, delivered: true, disc: 0, led, ...more });
+        await s.rest();
+        await s.book();
+        if (paid) await s.paidOn(0, paid);
+        return s;
+      };
+      it.each<[string, object]>([
+        ["A to 2", { qty: 2 }],
+        ["A at 1.00", { unitPrice: 1 }],
+      ])(
+        "%s: 19.00 of the 55.00 becomes credit, once",
+        async (_n, change) => {
+          const free = await start(0);
+          await free.typeA(change);
+          const { stock } = await free.money();
+          const s = await start(55);
+          await s.typeA(change);
+          const right = { bills: ["DRAFT 36.00 paid 36.00"], order: 36, credit: 19, stock };
+          expect(await s.money()).toEqual(right);
+          await s.typeA(change);
+          await s.note("call first");
+          expect(await s.money()).toEqual(right);
+        },
+        60_000,
+      );
+
+      it("only the discount, or only the shipping, changes", async () => {
+        const s = await start(55);
+        await s.save(0, { discount: 40 });
+        const right = { bills: ["DRAFT 36.00 paid 36.00"], order: 36, credit: 19 };
+        expect(await s.money()).toMatchObject(right);
+        const fee = await start(90, { fee: 20 });
+        await fee.save(0, { shippingFee: 0 });
+        const less = { bills: ["DRAFT 76.00 paid 76.00"], order: 76, credit: 14 };
+        expect(await fee.money()).toMatchObject(less);
+      }, 60_000);
+
+      it.each<[string, (s: World) => Promise<unknown>]>([
+        ["a check not cleared", (s) => s.paidOn(0, 5, { method: "CHECK", status: "PENDING" })],
+        ["credit already applied", (s) => s.paidOn(0, 5, { method: "ADVANCE" })],
+        ["money on a driver's run", (s) => s.onRoute()],
+        ["a credit memo on the invoice", (s) => s.memo(0, 5)],
+        [
+          "a walk-in",
+          async (s) =>
+            h.prisma.customer.update({
+              where: { id: (await s.at(0)).customerId },
+              data: { isWalkIn: true },
+            }),
+        ],
+        [
+          "invoices.correctIssued off",
+          async (s) => {
+            const { tenantId } = await s.at(0);
+            const data = { tenantId, key: "invoices.correctIssued", value: "false" };
+            await h.prisma.systemConfig.create({ data });
+          },
+        ],
+      ])(
+        "still refused: %s",
+        async (_n, first) => {
+          const s = await start(55);
+          await first(s);
+          const before = await s.money();
+          await expect(s.typeA({ qty: 2 })).rejects.toMatchObject(BELOW);
+          await expect(s.save(0, { discount: 40 })).rejects.toMatchObject(BELOW);
+          expect(await s.money()).toEqual(before);
+        },
+        60_000,
+      );
+
+      it("not delivered yet, or gone out: not saved, as before", async () => {
+        const open = await start(55, { delivered: false });
+        await expect(open.typeA({ qty: 2 })).rejects.toMatchObject({
+          response: { code: "INVOICE_SENDS_AFTER_DELIVERY" },
+        });
+        await expect(open.save(0, { discount: 40 })).rejects.toThrow();
+        expect(await open.money()).toMatchObject({ bills: ["DRAFT 76.00 paid 55.00"], credit: 0 });
+      }, 60_000);
+
+      it("another draft's discount is not put on one that is paid", async () => {
+        const s = await world({ exempt: true, delivered: true, disc: 40, led });
+        await s.part(A);
+        await s.rest();
+        const [, second] = await s.bills();
+        const total = Number((await s.at(1)).total);
+        await s.paidOn(1, total);
+        await s.typeA({ qty: 1 });
+        expect((await s.bills())[1]).toBe(second);
+        expect((await s.money()).credit).toBe(0);
+      }, 60_000);
+    },
+  );
 });

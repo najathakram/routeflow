@@ -7,6 +7,7 @@ import { currentRequestUserId } from "../tenant/impersonation-context";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import {
   assertEditableUnderLock,
+  assertNotOverpaidByEdit,
   loadLockedInvoiceForEdit,
   planHeaderOnlyTotals,
   type IssuedEditCtx,
@@ -16,7 +17,6 @@ import { editedItemsTotals } from "./invoice-edit-figures";
 import { revisionSides } from "./invoice-revisions";
 import { allocateOrderRegularTax } from "./manual-invoice-context";
 import { isNsfLine } from "./nsf-line";
-import { judgeCutAgainstPaid } from "./orderless-cut";
 import { taxStateOf, type StoredTaxLine } from "./stored-tax-state";
 
 /**
@@ -347,7 +347,7 @@ async function withMore(tx: any, draft: any, more: number) {
     const discount = roundMoney(num(draft.discount) + more);
     const { subtotal: _same, ...figures } = planHeaderOnlyTotals(locked, { discount });
     const change = { money: true, newTotal: figures.total };
-    await judgeCutAgainstPaid(tx, locked, figures.total, "DRAFT");
+    assertNotOverpaidByEdit(locked.payments, figures.total, locked.invoice.total);
     await assertEditableUnderLock(tx, locked, { mode: "DRAFT" } as IssuedEditCtx, change);
     return figures;
   } catch (err) {

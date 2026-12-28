@@ -79,8 +79,9 @@ export interface IssuedEditDeps {
  * The epilogue of ONE real issued edit, in the caller's transaction, after its writes: the status is re-judged from the
  * confirmed payments and the NEW total and due date (VIEWED becomes SENT; a due date moved into or out of the past flips
  * OVERDUE; written only when it differs, and `after` carries the new status and token); a MONEY edit re-syncs the
- * commission (a figure-free edit never touches it); and exactly one `invoice.revised` row is written. A DRAFT is
- * untouched. Returns `after` (updated in place) so a call site returns it as its result.
+ * commission (a figure-free edit never touches it); and exactly one `invoice.revised` row is written. On a DRAFT
+ * only the money paid above its new total moves, to credit (W-2716). Returns `after` (updated in place) so a call site
+ * returns it as its result.
  */
 export async function afterIssuedEditInTx(
   deps: IssuedEditDeps,
@@ -90,7 +91,10 @@ export async function afterIssuedEditInTx(
   edit: IssuedEditCtx,
   opts: { money?: boolean } = {},
 ): Promise<any> {
-  if (edit.mode !== "ISSUED") return after;
+  if (edit.mode !== "ISSUED") {
+    if (opts.money) await moveOrderlessCutInTx(tx, locked, after, edit);
+    return after;
+  }
   const { invoice: before } = locked;
   const zone = await tenantTimeZone(
     { tenantConfig: tx.tenantConfig, getTenantId: () => edit.tenantId ?? null },
