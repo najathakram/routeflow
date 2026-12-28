@@ -129,13 +129,21 @@ export function useRecordAdjustment() {
  */
 export function useProductCount(productId: string) {
   const qc = useQueryClient();
+  // W-3332: a key lasts only while the same contents are re-sent: after another send, an old entry counts anew.
+  const sent = React.useRef<{ body: string; key: string } | null>(null);
   return useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (body: ProductCountRequest) =>
-      apiClient
-        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body)
-        .then((r) => r.data),
-    onSuccess: () => {
+    mutationFn: (body: ProductCountRequest) => {
+      const text = JSON.stringify(body);
+      if (sent.current?.body !== text) sent.current = { body: text, key: mintSaleKey() };
+      return apiClient
+        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
+          headers: { "Idempotency-Key": sent.current.key },
+        })
+        .then((r) => r.data);
+    },
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

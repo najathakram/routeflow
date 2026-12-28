@@ -735,6 +735,7 @@ export class InventoryService {
     productId: string,
     dto: ProductCountDto,
     performedById: string,
+    idempotencyKey?: string,
   ): Promise<ProductCountResult> {
     const db = this.prisma.forTenant();
     const product = await db.product.findUnique({ where: { id: productId } });
@@ -752,20 +753,37 @@ export class InventoryService {
     }
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("Tenant context is required");
+    // W-3332: ADJUST only (a key can't tell a repeated SET from a real recount). The contents are part of the key.
+    const header = dto.mode === "ADJUST" ? idempotencyKey?.trim() : undefined;
+    const key = header ? `${header}:${poCreateFingerprint({ productId, ...dto })}` : undefined;
     // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped.
-    const effectiveDate = await stockWriteDate(this.prisma.forTenant(), {
-      tenantId,
-      productIds: [productId],
-      raw: dto.effectiveDate,
-    });
+    const dated = (reader: Parameters<typeof stockWriteDate>[0]) =>
+      stockWriteDate(reader, { tenantId, productIds: [productId], raw: dto.effectiveDate });
+    // With a key it runs after the lookup, so a repeat whose month was filed since still gets its first answer.
+    const earlyDate = key ? undefined : await dated(this.prisma.forTenant());
     const verb = dto.mode === "SET" ? "set to" : dto.sign === "-" ? "removed" : "added";
     const restockedProductIds: string[] = [];
 
     // SA-767 L-2: lock the product, then read the stock INSIDE the tx (a SET is `counted - the
     // locked stock`). The whole tx re-runs on a 40P01 / 40001 / P2034; alerts fire once, after commit.
     const result = await retryStockTx("inventory.countProduct", () =>
-      this.stockTx(async (tx) => {
+      this.stockTx(async (tx): Promise<ProductCountResult> => {
         restockedProductIds.length = 0;
+        if (key && this.idempotency) {
+          await setStockLockTimeout(tx);
+          await this.idempotency.acquireLock(
+            this.idempotency.hashFor(key, tenantId, "stock.count"),
+            tx,
+          );
+          const hit = await this.idempotency.check<ProductCountResult>(
+            key,
+            tenantId,
+            "stock.count",
+            tx,
+          );
+          if (hit) return { ...hit, replayed: true };
+        }
+        const effectiveDate = earlyDate ?? (await dated(tx));
         // SA-828a (the SA-826 order): the tenant-units SHARED lock FIRST, then the ladder on the tx,
         // then the stock lock. The factors are resolved here, never before the tx.
         const ladder = await lockedLadderOf(tx, tenantId, productId);
@@ -821,7 +839,7 @@ export class InventoryService {
           }
         }
 
-        return {
+        const saved = {
           productId,
           mode: dto.mode,
           deltaPieces: line ? Number(line.delta) : 0,
@@ -829,6 +847,10 @@ export class InventoryService {
           stockAfter: Number(line ? line.stockAfter : stockBefore),
           movementId: line?.movementId ?? null,
         };
+        if (key && this.idempotency) {
+          await this.idempotency.save(key, tenantId, "stock.count", saved, tx);
+        }
+        return saved;
       }),
     );
 

@@ -156,8 +156,9 @@ export class InventoryController {
     @Param("id") id: string,
     @Body() dto: ProductCountDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.inventoryService.countProduct(id, dto, user.id);
+    return this.inventoryService.countProduct(id, dto, user.id, idempotencyKey);
   }
 
   @Post("stock-count/commit")
