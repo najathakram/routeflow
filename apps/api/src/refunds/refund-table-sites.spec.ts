@@ -30,6 +30,7 @@ const TOUCH_ALLOWED = [
   "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
+  "invoices/nightly-checks.ts", // W-3300: sums the paid refund rows of a credit memo or an advance (a read)
 ];
 /** The reader's importers: the frozen figure (W-2034), the kept-credit set (W-1899) and, from R1, the four money-out readers. */
 const READER_IMPORTERS = [

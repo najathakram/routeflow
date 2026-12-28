@@ -10,7 +10,7 @@ import { RECORD_KEEPING_EXCLUDED_STATUSES } from "../tenant/tenant-automation";
 import { nightlyFindings, type NightlyCode } from "./nightly-checks";
 import type { OutOfStepOrder } from "./out-of-step-finder";
 
-/** At most this many records are listed in the mail; the counts always cover all of them. */
+/** The mail lists every new record, and known ones up to this many in all; the counts always cover all of them. */
 const MAIL_LIST_CAP = 200;
 
 /** Every question the check asks: plain words for the mail and the summary line, and which record its ids name. */
@@ -23,6 +23,10 @@ const CODES = {
   TOTALS_DIFF: ["order total not the sum of its invoices", "order"],
   PIECES_OUT: ["pieces out of stock not what the order says", "order"],
   STOCK_DRIFT: ["stock count not the sum of its movements", "product"],
+  PAID_WITH_BALANCE: ["marked paid with money still owed", "invoice"],
+  UNPAID_WITH_PAYMENTS: ["money paid on it but marked unpaid", "invoice"],
+  CREDIT_USE: ["used amount not the sum of its uses and refunds", "credit memo"],
+  ADVANCE_BALANCE: ["balance left not the amount received less its uses and refunds", "advance"],
   DELIVERED_NOT_BILLED: ["delivered more than ordered, the rest not billed", "order"],
   PIECES_OVER: ["delivered or refused with more pieces out than the lines say", "order"],
   TAX_DIFF: ["sales tax not the same on order and invoice", "order"],
@@ -369,11 +373,11 @@ export class OutOfStepReportJob {
     for (const [, f] of alarm)
       for (const inv of f.order?.invoices ?? [])
         byStatus.set(inv.status, (byStatus.get(inv.status) ?? 0) + 1);
-    const statusText = [...byStatus].map(([s, c]) => `${s}=${c}`).join(", ") || "none";
-    const listed = [
-      ...alarm.filter(([k]) => ctx.freshOrders.has(k)),
-      ...alarm.filter(([k]) => !ctx.freshOrders.has(k)),
-    ];
+    const statusText = [...byStatus].map(([s, c]) => `${s}=${c}`).join(", ");
+    const fresh = alarm.filter(([k]) => ctx.freshOrders.has(k));
+    const known = alarm.filter(([k]) => !ctx.freshOrders.has(k));
+    const listed = [...fresh, ...known.slice(0, Math.max(0, MAIL_LIST_CAP - fresh.length))];
+    const cut = alarm.length - listed.length;
     const describe = (k: string, f: FoundRecord) =>
       `${ctx.freshOrders.has(k) ? "New" : "Known"}: Tenant ${f.tenantId}, ${CODES[f.codes[0]][1]} ${f.id}${f.order ? ` (${f.order.orderStatus})` : ""}: ${f.codes
         .map((c) => `${CODES[c][0]} (${c})`)
@@ -384,12 +388,12 @@ export class OutOfStepReportJob {
       `${r.fresh} new, ${r.open} known, ${r.fixed} fixed since the last check.`,
       ...(r.fresh + r.open > 0 ? [`By kind: ${wordsOf(r.current)}.`] : []),
       `${business(r.tenants - failed)} read.`,
-      `Invoices by status: ${statusText}.`,
+      ...(statusText ? [`Invoices of the orders found, by status: ${statusText}.`] : []),
       ...(failed > 0 ? [`${failed} business(es) could not be read; see the log.`] : []),
       ...countOnly(r.current).map((words) => `${words} (not part of the alarm).`),
       ...(r.testOrders > 0 ? [`${r.testOrders} in test businesses (not counted above).`] : []),
-      ...listed.slice(0, MAIL_LIST_CAP).map(([k, f]) => describe(k, f)),
-      ...(listed.length > MAIL_LIST_CAP ? [`And ${listed.length - MAIL_LIST_CAP} more.`] : []),
+      ...listed.map(([k, f]) => describe(k, f)),
+      ...(cut > 0 ? [`And ${cut} more known ones; the numbers by kind count them.`] : []),
     ];
     const subject =
       r.fresh > 0
