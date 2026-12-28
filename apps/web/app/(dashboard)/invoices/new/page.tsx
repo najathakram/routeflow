@@ -965,6 +965,7 @@ export default function NewInvoicePage() {
       [rw.open, licenseGuard.dialog, waiting, moving, saleLocked, sending].some(Boolean) ||
       [previewLoading, downloadLoading, previewUrl].some(Boolean),
     toScan,
+    scanField: () => scanInputRef.current,
   });
 
   function pickCustomer(c: Customer | null) {

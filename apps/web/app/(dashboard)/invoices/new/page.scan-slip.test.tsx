@@ -607,56 +607,72 @@ describe("W-3425 a removed line comes back", () => {
       .getAllByPlaceholderText("Description / product…")
       .map((box, row) => `${(box as HTMLInputElement).value} ${price(row).value}`);
 
+  /** The cursor is in the scan field, and a phone opens no keyboard for it. */
+  const quiet = async () => {
+    await nap(60);
+    expect(bar()).toHaveFocus();
+    expect(bar()).toHaveAttribute("inputmode", "none");
+  };
+
   it.each([
     ["a phone", "coarse", 0],
     ["a Samsung phone, which says it hovers", "max-width", 5],
   ])(
-    "on %s no field takes the cursor: a keyboard would cover the message",
+    "on %s no keyboard covers the message; a tap on the scan field opens it",
     async (_, q, points) => {
       const user = await open(UPC, B);
       phone(q, points);
       act(() => price(1).focus());
       await remove(user, 0);
-      await nap(60);
-      expect(document.body).toHaveFocus();
+      await quiet();
+      await user.click(bar());
+      expect(bar()).toHaveFocus();
+      expect(bar()).not.toHaveAttribute("inputmode");
       act(() => undo()!.focus()); // as a tap does
       fireEvent.click(undo()!);
-      await nap(60);
-      expect(document.body).toHaveFocus();
+      await quiet();
+      act(() => price(0).focus());
+      expect(bar()).not.toHaveAttribute("inputmode");
     },
   );
 
   it.each([
-    ["at once", 0],
-    ["slowly", 40],
-  ])("then a scan on a phone is a new line, the others stay as they were: %s", async (_, wait) => {
+    ["keys at once", (user: User, code: string) => user.keyboard(code)],
+    [
+      "keys, slowly",
+      async (user: User, code: string) => {
+        for (const key of code) {
+          await user.keyboard(key);
+          await nap(40);
+        }
+      },
+    ],
+    ["text without a key", (user: User, code: string) => user.paste(code)],
+  ])("then a scan on a phone is a new line, the others stay as they were: %s", async (_, type) => {
     const user = await open(UPC, B);
     phone();
-    const type = async (code: string) => {
-      for (const key of wait ? code : [code]) {
-        await user.keyboard(key);
-        if (wait) await nap(wait);
-      }
+    const add = async (code: string, name: string) => {
+      await type(user, code);
+      expect(bar()).toHaveValue(code); // every digit, also from a scanner that sends no Enter
+      await user.keyboard("{Enter}");
+      await screen.findByDisplayValue(name);
     };
     await remove(user, 0);
-    await type(CASE);
-    expect(bar()).toHaveValue(CASE); // every digit, also from a scanner that sends no Enter
-    await user.keyboard("{Enter}");
-    await screen.findByDisplayValue("Case");
+    await add(CASE, "Case");
     expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00"]);
     await remove(user, 1);
     fireEvent.click(undo()!);
-    await nap(60);
-    await type(A);
-    await user.keyboard("{Enter}");
-    await screen.findByDisplayValue("Alpha");
+    await add(A, "Alpha");
     expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00", "Alpha 4.00"]);
-    await remove(user, 3); // the last line: Add line item has the cursor, and the scan does not press it
+    await remove(user, 3); // the last line: Add line item does not take the cursor
     await nap(60);
-    await type(A);
-    await user.keyboard("{Enter}");
-    await screen.findByDisplayValue("Alpha");
-    expect(products()).toHaveLength(4);
+    await add(A, "Alpha");
+    await remove(user, 3);
+    act(() => screen.getByRole("button", { name: "Dismiss" }).focus()); // the X of the message
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await quiet();
+    await add(A, "Alpha");
+    expect(products()).toEqual(["Upc 6.50", "Beta 7.00", "Case 60.00", "Alpha 4.00"]);
   });
 
   it("a scan over an open window stays out of the invoice behind it", async () => {
