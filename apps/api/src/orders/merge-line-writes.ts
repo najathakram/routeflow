@@ -52,6 +52,8 @@ export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
   backorderedPieces?: unknown;
   /** SA ruling (#3418): the line's author marker; a loser's is RESOLVED first (`loserLinesOf`). Unset = BUYER. */
   authorChannel?: string | null;
+  /** W-3345: the pack a plain line was sold in. */
+  packAtSale?: number | null;
   /** W-1187: a LOSER line's rank in the sequence the merge appends in (`loserLineRanks`); unset on a winner line. */
   appendRank?: number;
 }
@@ -74,6 +76,8 @@ export interface MergeLineWriteData extends OverrideStamp {
   pieces: number | null;
   /** SA-101(1)(c): the pack this line was actually priced at — never the live product row. */
   unitsPerBox: number | null;
+  /** W-3345: carried where every folded line has the same one, else unknown. */
+  packAtSale: number | null;
   unitPrice: number;
   subtotal: number;
   promoFreeUnits: number | null;
@@ -100,7 +104,7 @@ export interface MergeLineWriteData extends OverrideStamp {
 
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
-  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal"
+  "qty" | "boxes" | "pieces" | "unitsPerBox" | "packAtSale" | "subtotal"
 > & {
   promoFreeUnits?: number | null;
   backorderedPieces?: number;
@@ -144,6 +148,10 @@ const authorOfFold = (lines: readonly MergeLine[]): OrderItemAuthorChannel =>
  * "boxed only when boxes != null" contract: a group whose resolved pack is <= 1 never boxes. */
 const packForWrite = (pack: number, boxes: number | null) =>
   boxes != null && pack > 1 ? pack : null;
+
+/** W-3345: the pack every one of `lines` was sold in, or null. */
+const commonPackAtSale = (lines: readonly MergeLine[]): number | null =>
+  lines.every((li) => li.packAtSale === lines[0].packAtSale) ? (lines[0].packAtSale ?? null) : null;
 
 export function buildMergeLineWrites(
   winnerLines: readonly MergeLine[],
@@ -263,6 +271,7 @@ export function buildMergeLineWrites(
             boxes: c.boxes,
             pieces: c.pieces,
             unitsPerBox: packForWrite(group.pack, c.boxes),
+            packAtSale: c.packAtSale ?? null,
             unitPrice: Number(c.unitPrice),
             subtotal: Number(c.subtotal),
             promoFreeUnits: c.promoFreeUnits != null ? Number(c.promoFreeUnits) : null,
@@ -323,6 +332,7 @@ export function buildMergeLineWrites(
             boxes: merged.boxes,
             pieces: merged.pieces,
             unitsPerBox,
+            packAtSale: commonPackAtSale([primary, ...others]),
             subtotal: merged.subtotal,
             // Untouched (key omitted, not re-written) when no contribution ever carried a
             // free-unit snapshot — mirrors the pre-fix conditional spread exactly.
@@ -349,6 +359,7 @@ export function buildMergeLineWrites(
             boxes: merged.boxes,
             pieces: merged.pieces,
             unitsPerBox,
+            packAtSale: commonPackAtSale([primary, ...others]),
             unitPrice: Number(primary.unitPrice),
             subtotal: merged.subtotal,
             promoFreeUnits: merged.freeUnits > 0 ? merged.freeUnits : null,

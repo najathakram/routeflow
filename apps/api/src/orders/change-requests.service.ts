@@ -535,6 +535,7 @@ export class ChangeRequestsService {
       originalPrice: unknown;
       overrideReason: string | null;
       overriddenBy: string | null;
+      packAtSale: number | null;
     } | null = null;
     let sourceUpb: number | null = null;
     // B673: an ADD_ITEM filed WITH a box split (a driver's door add: qty = total pieces, plus
@@ -711,6 +712,7 @@ export class ChangeRequestsService {
               sourceLines: {
                 [productId]: {
                   unitsPerBox: sourceUpb,
+                  packAtSale: sourceUpb ?? sourceItem.packAtSale,
                   unitPrice: Number(sourceItem.unitPrice),
                   priceType: sourceItem.priceType,
                   originalPrice:

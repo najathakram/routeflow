@@ -33,6 +33,8 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 export interface SourceLine {
   /** The source line's pack, or null when it is not box-aware (create() then uses the live pack). */
   unitsPerBox: number | null;
+  /** W-3345: the pack a plain source line was sold in (null = unknown); left out, the line takes today's. */
+  packAtSale?: number | null;
   unitPrice: number;
   priceType: PriceType;
   originalPrice: number | null;

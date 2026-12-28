@@ -79,3 +79,11 @@ describe("buildMergeLineWrites carries backorderedPieces", () => {
     expect(data(created[0]).backorderedPieces).toBe(7);
   });
 });
+
+it("W-3345: a merge keeps the pack sold in where both lines have it, else unknown", () => {
+  const packOf = (a: object, b: object) =>
+    data(buildMergeLineWrites([line("w1", 0, a)], [line("l1", 0, b)], opts).writes[0]).packAtSale;
+  expect(packOf({ packAtSale: 24 }, { packAtSale: 24 })).toBe(24);
+  expect(packOf({ packAtSale: 24 }, { packAtSale: 12 })).toBeNull();
+  expect(packOf({ packAtSale: 24 }, {})).toBeNull();
+});

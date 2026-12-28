@@ -303,7 +303,7 @@ describe("BuyerController.createOrder merge branch (TP3 / REG-B47 / REG-B78)", (
     // bug — it flips the line into box-split denomination server-side.
     // SA-124f: sourceLineId rides along (kept for R2's R-PRICE; unconsumed under R1).
     expect(updateDto.items).toEqual([
-      { productId: "prod-boxed", qty: 4, sourceLineId: "li-boxed-unaware" },
+      { productId: "prod-boxed", qty: 4, sourceLineId: "li-boxed-unaware", packJoined: true },
     ]);
   });
 
@@ -389,6 +389,7 @@ describe("BuyerController.createOrder merge branch (TP3 / REG-B47 / REG-B78)", (
         pieces: 0,
         unitsPerBox: 12,
         sourceLineId: "li-boxed-split",
+        packJoined: true,
       },
     ]);
   });

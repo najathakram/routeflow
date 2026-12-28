@@ -521,6 +521,7 @@ export function foldMergeItems(
         // SA-124f: the specific existing line this bucket came from (none for a brand-new
         // line) — the rebuild compares/preserves price by THIS id, never by productId alone.
         ...(acc.sourceLineId ? { sourceLineId: acc.sourceLineId } : {}),
+        ...(acc.viaHelper ? { packJoined: true } : {}), // W-3345: quantity of today's pack joined the line
         ...(acc.unitPrice != null && priceSurvives ? { unitPrice: acc.unitPrice } : {}),
         // B465: the reason travels with the price it justifies — never survives
         // when the price itself doesn't (a re-derived line has nothing to

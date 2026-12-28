@@ -147,6 +147,7 @@ export async function recomputeOrderFromInvoices(
           boxes: shape.boxes,
           pieces: shape.pieces,
           unitsPerBox: shape.unitsPerBox,
+          packAtSale: shape.unitLabel ? null : shape.unitsPerBox, // W-3345: the pack the invoice line holds
           ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
           unitPrice: agg.unitPrice,
           subtotal: lineSubtotal,

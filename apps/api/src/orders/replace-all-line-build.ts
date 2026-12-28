@@ -25,6 +25,7 @@ import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-prici
 import { assertPriceEditAllowed, decideTierOverride, reasonOnHeldPrice } from "./staff-override";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { decideReplaceAllLinePrice } from "./staff-line-price";
+import { rebuiltPackColumns } from "../products/line-units";
 import { carriedCategory, type CarriedCategorySource } from "./carry-line-category";
 
 interface ExistingLineForReplaceAll {
@@ -35,6 +36,8 @@ interface ExistingLineForReplaceAll {
   overriddenBy: string | null;
   /** B297 row 340: the line's own category and rate trio, carried onto a folded re-creation of it. */
   category: CarriedCategorySource;
+  packAtSale?: number | null;
+  unitLabel?: string | null;
   /** B297 row 355: its createdAt, carried too (the free-unit allocation is oldest first by createdAt). */
   createdAt?: Date | string | null;
   /** W-3100: its free-unit snapshot, for a line rebuilt in the pack it was sold in. */
@@ -80,6 +83,8 @@ export function buildExistingLineMaps(
       originalPrice: unknown;
       overrideReason?: string | null;
       overriddenBy?: string | null;
+      packAtSale?: number | null;
+      unitLabel?: string | null;
     } & CarriedCategorySource
   >,
   preEditLinesByProduct: Map<string, number>,
@@ -100,6 +105,8 @@ export function buildExistingLineMaps(
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       overrideReason: li.overrideReason ?? null,
       overriddenBy: li.overriddenBy ?? null,
+      packAtSale: li.packAtSale,
+      unitLabel: li.unitLabel,
       category: {
         productId: li.productId,
         trackedCategoryId: li.trackedCategoryId,
@@ -360,9 +367,14 @@ export function buildReplaceAllLineData(
     qty,
     boxes,
     pieces,
-    // Snapshot the sale-time box size on box-split lines (see create()).
-    unitsPerBox:
-      boxes != null && Number(product.unitsPerBox ?? 0) > 1 ? Number(product.unitsPerBox) : null,
+    // W-3345: a price typed on the held line is still for the packs it was sold in; one worked out today is for today's.
+    ...rebuiltPackColumns(
+      upb,
+      boxes,
+      replaceAllExisting?.category.productId === productId ? replaceAllExisting : null,
+      unitPrice === replaceAllExisting?.unitPrice || !!replaceAllDecision?.repriced,
+      !!(item as { packJoined?: boolean }).packJoined,
+    ),
     unitPrice,
     subtotal,
     status: "PENDING",

@@ -7,6 +7,7 @@ import {
   type CustomerLayerPrice,
 } from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
+import { rebuiltPackColumns } from "../products/line-units";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
@@ -35,6 +36,7 @@ export interface HeldPriceLine {
   unitLabel?: string | null;
   /** The sale-time box size snapshot on a box-split line; null on a box-unaware (selling-unit) line. */
   unitsPerBox?: unknown;
+  packAtSale?: number | null;
   /** Set on a box-split line. With no `unitsPerBox` snapshot it is a legacy row whose box size is unknown. */
   boxes?: unknown;
   pieces?: unknown;
@@ -149,6 +151,24 @@ export function linePackOf(
 ): number {
   const own = ownLineOf(item, held);
   return (own && soldPackOf(own)) ?? Number(liveUnitsPerBox ?? 0);
+}
+
+/** W-3345: the pack columns of a line a customer's or driver's full list writes again (`rebuiltPackColumns`). */
+export function keptPackColumns(
+  item: PairedItem & { packJoined?: boolean },
+  held: ReadonlyMap<string, HeldPriceLine>,
+  upb: number,
+  boxes: number | null,
+  unitPrice: number,
+) {
+  const own = item.sourceLineId ? ownLineOf(item, held) : null;
+  return rebuiltPackColumns(
+    upb,
+    boxes,
+    own,
+    Number(own?.unitPrice) === unitPrice,
+    !!item.packJoined,
+  );
 }
 
 /**

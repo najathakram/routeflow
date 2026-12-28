@@ -107,7 +107,7 @@ const MERGE = {
   target: "OrderItem" as const,
   anchor: { via: "delegate", model: "orderItem" } as Anchor,
   carried:
-    "productId qty unitPrice subtotal priceType originalPrice promoFreeUnits boxes pieces unitsPerBox notes overrideReason overriddenBy status trackedCategoryId " +
+    "productId qty unitPrice subtotal priceType originalPrice promoFreeUnits boxes pieces unitsPerBox packAtSale notes overrideReason overriddenBy status trackedCategoryId " +
     // B297: the loser line's trio, via `...copyCategoryTaxSnapshot(meta)` (SPREAD_HELPER_KEYS).
     "categoryTaxType categoryTaxRate categoryPriceIncludesTax " +
     // SA-716 MUST 2: the backorder marker is a fact of the sale; the fold CARRIES it (winner += losers').
@@ -257,10 +257,11 @@ export const COPIERS: Copier[] = [
     target: "OrderItem",
     anchor: { via: "prop", name: "lineItems" },
     carried: "productId qty notes position", // W-1187: the standing order's own line order (its template index)
+    // W-3345: packAtSale is today's pack (`...packColumns`): a standing order's run is a new sale.
     // B658: categoryTaxAmount is now priced from the live category (it was a hard 0), and B297 stamps
     // the trio beside it (`...categorySnapshot`, an opaque spread: presence is not checked).
     rederived:
-      "unitPrice subtotal priceType originalPrice promoFreeUnits trackedCategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion " +
+      "unitPrice subtotal priceType originalPrice promoFreeUnits trackedCategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion packAtSale " +
       // SA-714/SA-716: a standing order is a fresh sale — decrementStockForSale SETs the marker after the create.
       "backorderedPieces " +
       // SA ruling (#3418): the run's judged channel, stamped by `withAuthor` at the nested create.
@@ -291,7 +292,8 @@ export const COPIERS: Copier[] = [
     // create()'s INTERNAL `options.sourceLines` (orders/source-line.ts), never the live pack or today's price;
     // the contract checks each key is in approveNextDelivery's `sourceLines` literal. The subtotal is re-derived
     // by computeLineSubtotal at that carried pack and price; promoFreeUnits is 0 for a rollover line.
-    viaOptions: "unitsPerBox unitPrice priceType originalPrice overrideReason overriddenBy",
+    viaOptions:
+      "unitsPerBox packAtSale unitPrice priceType originalPrice overrideReason overriddenBy",
     rederived:
       "name subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount position categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion " +
       // SA-716: the rollover line is a fresh sale of the remainder — create()'s decrement SETs the marker.
@@ -322,7 +324,7 @@ export const COPIERS: Copier[] = [
     viaOptions: "unitsPerBox unitPrice priceType originalPrice overrideReason overriddenBy",
     rederived:
       // boxes pieces: recurringLineSplit's split rides a spread (`...recurringLineSplit(...)`), which this checker cannot see
-      "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel",
+      "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel packAtSale",
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
     na: "deliveredQty invoicedQty status notes",
     reset: R510_STAMP, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
@@ -343,7 +345,7 @@ export const COPIERS: Copier[] = [
     rederived: "subtotal categoryTaxAmount compositionMode recipeId recipeVersion", // computeLineSubtotal; the tax pass after the merge
     reset: "productId status", // an unlisted line has no product; it lands PENDING on the winner
     components: "na", // an unlisted line is never composed
-    na: "deliveredQty invoicedQty promoFreeUnits boxes pieces unitsPerBox trackedCategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax backorderedPieces",
+    na: "deliveredQty invoicedQty promoFreeUnits boxes pieces unitsPerBox packAtSale trackedCategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax backorderedPieces",
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
@@ -433,7 +435,7 @@ export const COPIERS: Copier[] = [
     target: "OrderItem",
     anchor: { via: "delegate", model: "orderItem" },
     carried:
-      "productId qty unitPrice subtotal boxes pieces unitsPerBox unitLabel categoryTaxAmount promoFreeUnits " +
+      "productId qty unitPrice subtotal boxes pieces unitsPerBox packAtSale unitLabel categoryTaxAmount promoFreeUnits " +
       "trackedCategoryId trackedSubcategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax " + // row 373
       "position " + // W-1187: a line the invoice edit adds goes last (linePositionAllocator)
       R510_STAMP, // row 510: a line rebuilt from an invoice line keeps its staff-override stamp

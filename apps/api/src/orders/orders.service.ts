@@ -264,7 +264,7 @@ import { resolveDriverRunLink } from "./driver-run-link";
 import { resolveOwnCustomerForCreate } from "./own-customer-for-create";
 import { offlineCreate } from "./offline/offline-create";
 import * as flags from "./offline/review-flags";
-import { resolveLineUnits } from "../products/line-units";
+import { packColumns, resolveLineUnits } from "../products/line-units";
 import * as unitLines from "./unit-line-build";
 import * as unitEdit from "./unit-line-edit";
 import { buyerRememberedPrices, customerPricing, stickyFor } from "./units-prices-v2";
@@ -1106,7 +1106,8 @@ export class OrdersService implements OnApplicationBootstrap {
         // Snapshot the sale-time box size on box-split lines so invoicing and later
         // recompute use it instead of the (mutable) live product size. Selling-unit
         // lines (boxes==null) leave it null — their qty already carries the unit.
-        unitsPerBox: boxes != null && upb > 1 ? upb : null,
+        ...packColumns(upb, boxes),
+        ...(source?.packAtSale !== undefined ? { packAtSale: source.packAtSale } : {}), // W-3345
         unitPrice,
         priceType,
         originalPrice,
@@ -2466,8 +2467,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 }),
                 boxes,
                 pieces,
-                // Snapshot the sale-time box size on box-split lines (see create()).
-                unitsPerBox: boxes != null && upb > 1 ? upb : null,
+                ...keep.keptPackColumns(item, held, upb, boxes, priced.unitPrice), // W-3345
                 originalPrice: priced.originalPrice,
                 priceType: priced.priceType,
                 ...stamp,
@@ -2899,11 +2899,7 @@ export class OrdersService implements OnApplicationBootstrap {
                     boxes: boxesForLine,
                     pieces: piecesForLine,
                     // Snapshot the sale-time box size on box-split lines (see create()).
-                    unitsPerBox:
-                      (boxesForLine != null || piecesForLine != null) &&
-                      Number(product.unitsPerBox ?? 0) > 1
-                        ? Number(product.unitsPerBox)
-                        : null,
+                    ...packColumns(Number(product.unitsPerBox ?? 0), boxesForLine ?? piecesForLine),
                     unitPrice,
                     subtotal,
                     status: "PENDING",
@@ -3039,7 +3035,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   boxes: split?.boxes ?? null,
                   pieces: split?.pieces ?? null,
                   // Re-snapshot the substitute's box size on box-split lines.
-                  unitsPerBox: split ? upb : null,
+                  ...packColumns(upb, split?.boxes ?? null),
                   // The product changed — a BOGO discount computed for the REPLACED
                   // product doesn't carry to a different one (this branch never
                   // re-runs applyBestPromotion; B13 non-staff-price posture above).
@@ -3232,7 +3228,8 @@ export class OrdersService implements OnApplicationBootstrap {
                     // stale boxes/pieces behind (the reverse-divergence class).
                     boxes,
                     pieces,
-                    unitsPerBox: boxes != null && upb > 1 ? upb : null,
+                    // W-3345: a plain line keeps the pack it was sold in
+                    ...(boxes != null ? packColumns(upb, boxes) : { unitsPerBox: null }),
                     // Allow renaming an unlisted line; catalog lines keep name null.
                     ...(isUnlisted && item.name !== undefined ? { name: item.name } : {}),
                     unitPrice,
@@ -4155,6 +4152,10 @@ export class OrdersService implements OnApplicationBootstrap {
                 boxes: split.boxes,
                 pieces: split.pieces,
                 unitsPerBox: merged.unitsPerBox,
+                // W-3345: packs of another size joined it: what it was sold in is unknown again
+                ...(existing.packAtSale && existing.packAtSale !== (upb > 1 ? upb : 1)
+                  ? { packAtSale: null }
+                  : {}),
                 subtotal: computeLineSubtotal({
                   unitPrice,
                   qty: split.qty,
@@ -4233,7 +4234,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 qty: split.qty,
                 boxes: split.boxes,
                 pieces: split.pieces,
-                unitsPerBox: split.boxes != null && upb > 1 ? upb : null,
+                ...packColumns(upb, split.boxes),
                 unitPrice: priced.unitPrice,
                 originalPrice: priced.originalPrice,
                 priceType: priced.priceType,

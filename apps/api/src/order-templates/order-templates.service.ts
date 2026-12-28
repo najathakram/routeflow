@@ -1,3 +1,4 @@
+import { packColumns } from "../products/line-units";
 import {
   Optional,
   BadRequestException,
@@ -1233,6 +1234,7 @@ export class OrderTemplatesService {
       return {
         productId: item.productId,
         qty: item.qty,
+        ...packColumns(upb, null), // W-3345
         unitPrice: resolved.unitPrice,
         priceType: resolved.priceType,
         originalPrice: resolved.originalPrice,

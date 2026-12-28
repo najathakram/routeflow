@@ -150,7 +150,7 @@ describe("merge-items — box-aware fold (T1, move-pin — green after the byte-
     expect(folded).toHaveLength(1);
     // toEqual, not toMatchObject: a fold that INVENTS a box split on a loose
     // line (or re-stamps the existing derived unitPrice) must go red here.
-    expect(folded[0]).toEqual({ productId: "prod-loose", qty: 8 });
+    expect(folded[0]).toEqual({ productId: "prod-loose", qty: 8, packJoined: true });
   });
 });
 
@@ -420,6 +420,7 @@ describe("merge-items — bare incoming selling-unit expansion (T-B47 / REG-B47)
     ).toEqual({
       productId: "prod-4",
       qty: 4,
+      packJoined: true,
     });
   });
 

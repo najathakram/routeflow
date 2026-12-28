@@ -230,3 +230,26 @@ export function normalizeDerivedBaseLine<
   else delete (out as { unitPrice?: number | null }).unitPrice;
   return out;
 }
+
+/** W-3345: an order line's two pack columns: the pack its split is written in, and the pack it was sold in (1 = none). */
+export const packColumns = (upb: number, boxes: number | null) => ({
+  unitsPerBox: boxes != null && upb > 1 ? upb : null,
+  packAtSale: upb > 1 ? upb : 1,
+});
+
+/**
+ * W-3345: the same for a line a full list writes again. A plain line at the price it had keeps the pack it was sold in;
+ * priced again today, it takes today's. Quantity `joined` at another pack leaves the pack unknown, read as before.
+ */
+export function rebuiltPackColumns(
+  upb: number,
+  boxes: number | null,
+  own: { packAtSale?: number | null; unitLabel?: string | null } | null | undefined,
+  keepsPrice: boolean,
+  joined: boolean,
+) {
+  const made = packColumns(upb, boxes);
+  if (boxes != null || !own || own.unitLabel || !keepsPrice) return made;
+  const kept = own.packAtSale ?? null;
+  return { ...made, packAtSale: joined && kept !== made.packAtSale ? null : kept };
+}

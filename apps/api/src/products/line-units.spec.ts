@@ -1,6 +1,12 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { normalizeBoxesPieces, computeLineSubtotal, type LadderUnit } from "@routeflow/pricing";
-import { lineUnitsPerBoxSnapshot, normalizeDerivedBaseLine, resolveLineUnits } from "./line-units";
+import {
+  lineUnitsPerBoxSnapshot,
+  normalizeDerivedBaseLine,
+  packColumns,
+  rebuiltPackColumns,
+  resolveLineUnits,
+} from "./line-units";
 
 const none = {
   price: null,
@@ -387,5 +393,25 @@ describe("normalizeDerivedBaseLine — a derived base unit bills as the pack lin
     expect(
       normalizeDerivedBaseLine(item as never, { unit: "Each", pricePerUnit: "3.00" }, [], 1),
     ).toBe(item);
+  });
+});
+
+describe("W-3345: the pack an order line was sold in", () => {
+  it("a new line stores today's pack, 1 when there is none", () => {
+    expect(packColumns(24, null)).toEqual({ unitsPerBox: null, packAtSale: 24 });
+    expect(packColumns(24, 2)).toEqual({ unitsPerBox: 24, packAtSale: 24 });
+    expect(packColumns(0, null)).toEqual({ unitsPerBox: null, packAtSale: 1 });
+  });
+
+  it.each([
+    ["same price: its own", { packAtSale: 24 }, true, false, 24],
+    ["same price, unknown: unknown", {}, true, false, null],
+    ["priced again: today's", { packAtSale: 24 }, false, false, 12],
+    ["more of today's pack joined: unknown", { packAtSale: 24 }, true, true, null],
+    ["more of the same pack joined: its own", { packAtSale: 12 }, true, true, 12],
+    ["a named unit turned back into packs: today's", { unitLabel: "Case" }, true, false, 12],
+    ["no line before: today's", null, true, false, 12],
+  ])("a rebuilt line, pack 12 today, %s", (_n, own, keepsPrice, joined, pack) => {
+    expect(rebuiltPackColumns(12, null, own, keepsPrice, joined).packAtSale).toBe(pack);
   });
 });

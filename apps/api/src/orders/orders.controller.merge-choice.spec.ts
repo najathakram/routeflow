@@ -129,7 +129,9 @@ describe("OrdersController — merge choice vs orderDate", () => {
     // opts argument naming isCreateMerge — the ONLY place this ever gets set.
     expect(ordersService.updateOrderItems).toHaveBeenCalledWith(
       "ord-open",
-      expect.objectContaining({ items: [{ productId: "prod-1", qty: 3, unitPrice: 5 }] }),
+      expect.objectContaining({
+        items: [{ productId: "prod-1", qty: 3, unitPrice: 5, packJoined: true }],
+      }),
       operatorPayload,
       expect.objectContaining({ isCreateMerge: true }),
     );
