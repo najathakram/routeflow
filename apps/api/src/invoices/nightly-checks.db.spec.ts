@@ -107,15 +107,23 @@ describeDb("W-3300: the nightly questions", () => {
         include: { items: { orderBy: { id: "asc" } } },
       });
     /** Save the invoice with some fields of the product A line changed (its lines otherwise as stored), plus `extra` lines. */
-    const save = async (orderId: string, change: object, answer?: string, extra: object[] = []) => {
+    const save = async (
+      orderId: string,
+      change: object,
+      answer?: string,
+      extra: object[] = [],
+      drop?: string,
+    ) => {
       const i = await inv(orderId);
       const a = i.items.find((x: any) => x.productId === A);
-      const items = i.items.map((x: any) => ({
+      const kept = i.items.filter((x: any) => !drop || x.productId !== drop);
+      const items = kept.map((x: any) => ({
         id: x.id,
         ...(x.productId ? { productId: x.productId } : {}),
         description: x.description,
         qty: Number(x.qty),
         unitPrice: Number(x.unitPrice),
+        taxRate: Number(x.taxRate ?? 0),
         ...(x.boxes != null ? { boxes: x.boxes, pieces: x.pieces } : {}),
         ...(x === a ? change : {}),
       }));
@@ -131,11 +139,16 @@ describeDb("W-3300: the nightly questions", () => {
         ),
       );
     };
-    const found = async () =>
-      (await inT(() => nightlyFindings(h.prisma.forTenant(), tenantId))).filter(
-        (f) => f.code !== "PARTIAL_OPEN" && f.code !== "DELIVERED_NOT_BILLED",
-      );
-    const codes = async () => (await found()).map((f) => `${f.code} ${f.id}`).sort();
+    /** Counted by the job, never an alarm. */
+    const quiet = ["DELIVERED_NOT_BILLED", "PIECES_OVER", "TAX_DIFF"];
+    const all = () => inT(() => nightlyFindings(h.prisma.forTenant(), tenantId));
+    const ask = async (counted: boolean) =>
+      (await all())
+        .filter((f) => f.code !== "PARTIAL_OPEN" && quiet.includes(f.code) === counted) // the job doesn't read that one
+        .map((f) => `${f.code} ${f.id}`)
+        .sort();
+    const codes = () => ask(false);
+    const counts = () => ask(true);
     /** What the job asked before W-3300. */
     const before = () => findAllOutOfStepOrders(h.prisma as any, tenantId);
     return {
@@ -151,8 +164,8 @@ describeDb("W-3300: the nightly questions", () => {
       sell,
       inv,
       save,
-      found,
       codes,
+      counts,
       before,
     };
   }
@@ -167,7 +180,10 @@ describeDb("W-3300: the nightly questions", () => {
       where: { id: i.items[0].id },
       data: { unitPrice: 9, subtotal: 36 },
     });
-    await s.p.invoice.update({ where: { id: i.id }, data: { subtotal: 36, total: 38.88 } });
+    await s.p.invoice.update({
+      where: { id: i.id },
+      data: { subtotal: 36, taxAmount: 2.88, total: 38.88 },
+    });
     expect(await s.before()).toEqual([]);
     expect(await s.codes()).toEqual([`LINE_MONEY_DIFF ${o}`, `TOTALS_DIFF ${o}`]);
   });
@@ -242,6 +258,90 @@ describeDb("W-3300: the nightly questions", () => {
     voidKept: voidWith("KEPT"),
     cancelOrder: (s, o) =>
       s.inT(() => h.orders.changeStatus(o, { status: "CANCELLED" }, s.principal)),
+    // the draft that a delivery leaves open for review
+    deliver: async (s, o) => {
+      await s.inT(() => h.orders.changeStatus(o, { status: "CONFIRMED" }, s.principal));
+      await s.inT(() => h.orders.changeStatus(o, { status: "DELIVERED" }, s.principal));
+    },
+    reopen: (s, o) =>
+      s.inT(() => h.orders.changeStatus(o, { status: "CONFIRMED", reason: "again" }, s.principal)),
+    asIs: (s, o) => s.save(o, {}),
+    fee: (s, o) =>
+      s.save(o, {}, undefined, [
+        { description: "Delivery fee", qty: 1, unitPrice: 10, taxRate: 0.08 },
+      ]),
+    feeNoTax: (s, o) =>
+      s.save(o, {}, undefined, [
+        { description: "Delivery fee", qty: 1, unitPrice: 10, taxRate: 0 },
+      ]),
+    discount: (s, o) => header(s, o, { discount: 5 }),
+    shipping: (s, o) => header(s, o, { shippingFee: 7 }),
+    lineTaxOff: (s, o) => s.save(o, { taxRate: 0 }),
+    lineOff: (s, o) => s.save(o, {}, undefined, [], s.B),
+    addProduct: async (s, o) => {
+      const productId = await s.product("C");
+      await s.save(o, {}, undefined, [{ productId, description: "C", qty: 3, unitPrice: 4 }]);
+    },
+    send: async (s, o) => {
+      const { id } = await s.inv(o);
+      await s.inT(() => h.invoicesService.send(id));
+    },
+    // a route stop closed with 4 of the 6 A handed over, as backsync-stock-parity.db.spec.ts pins the state it leaves
+    short: (s, o) => closeStop(s, o, "DELIVERED", 4, 24),
+    lineRefused: (s, o) => closeStop(s, o, "DELIVERED", 6, 0),
+    refused: (s, o) => closeStop(s, o, "REFUSED", 0, 0),
+  };
+  const header = async (s: Shop, o: string, more: object) => {
+    const i = await s.inv(o);
+    const dto = { ...more, expectedUpdatedAt: i.updatedAt.toISOString() };
+    await s.inT(() => h.invoicesService.update(i.id, dto as any, s.principal));
+  };
+  const closeStop = async (s: Shop, o: string, status: string, a: number, b: number) => {
+    const { p, tenantId, customerId } = s;
+    const route = await p.route.create({ data: { name: s.slug, tenantId } });
+    const run = await p.routeRun.create({
+      data: { routeId: route.id, status: "COMPLETED", scheduledDate: new Date(), tenantId },
+    });
+    const at = { customerId, stopNumber: 1, tenantId };
+    const stop = await p.routeStop.create({ data: { routeId: route.id, ...at } });
+    const runStop = await p.routeRunStop.create({
+      data: { routeRunId: run.id, routeStopId: stop.id, status: "COMPLETED", ...at },
+    });
+    await p.order.update({ where: { id: o }, data: { status, routeRunStopId: runStop.id } });
+    const i = await s.inv(o);
+    let subtotal = 0;
+    for (const x of i.items) {
+      const out = x.productId === s.A ? a : b;
+      const full = Number(x.qty);
+      const share = (out / full) * Number(x.subtotal);
+      subtotal += share;
+      await p.orderItem.update({
+        where: { id: x.orderItemId },
+        data: {
+          deliveredQty: out,
+          invoicedQty: out,
+          status: out === full ? "DELIVERED" : "PARTIAL",
+        },
+      });
+      await p.deliveryMutation.create({
+        data: {
+          tenantId,
+          orderId: o,
+          orderItemId: x.orderItemId,
+          productId: x.productId,
+          type: out === 0 ? "REFUSED" : out === full ? "DELIVERED" : "PARTIAL",
+          quantityDelivered: out,
+        },
+      });
+      if (out === 0 && status === "DELIVERED") await p.invoiceItem.delete({ where: { id: x.id } });
+      else if (out !== full)
+        await p.invoiceItem.update({ where: { id: x.id }, data: { qty: out, subtotal: share } });
+    }
+    const taxAmount = Math.round(subtotal * 8) / 100;
+    await p.invoice.update({
+      where: { id: i.id },
+      data: { subtotal, taxAmount, total: subtotal + taxAmount },
+    });
   };
   const walk = async (road: string, switchOn: boolean, more?: object) => {
     const s = await shop(switchOn);
@@ -254,7 +354,7 @@ describeDb("W-3300: the nightly questions", () => {
     );
     expect(await s.codes()).toEqual([]);
     for (const step of road.split(",")) await steps[step](s, o);
-    return s.codes();
+    return { s, o, codes: await s.codes() };
   };
 
   it.each([
@@ -273,19 +373,105 @@ describeDb("W-3300: the nightly questions", () => {
   ])(
     "switch on, silent: %s",
     async (road) => {
-      expect(await walk(road, true)).toEqual([]);
+      expect((await walk(road, true)).codes).toEqual([]);
     },
     120_000,
   );
 
-  // with the switch off an invoice that comes from an order refuses an edit of its lines, so these are the roads there are
+  // a sent invoice that comes from an order refuses an edit of its lines while the switch is off; its draft doesn't (below)
   it.each(["return2", "orderPageQty", "orderPagePrice", "packChange"])(
     "switch off, silent: %s",
     async (road) => {
-      expect(await walk(road, false)).toEqual([]);
+      expect((await walk(road, false)).codes).toEqual([]);
     },
     120_000,
   );
+
+  const draftRoads = [
+    "asIs",
+    "invoicePrice",
+    "invoiceRaise",
+    "addProduct",
+    "lineOff",
+    "fee",
+    "feeNoTax",
+    "discount",
+    "shipping",
+    "lineTaxOff",
+    "fee,discount,shipping",
+    "fee,invoicePrice,return2",
+    "fee,orderPagePrice",
+    "discount,orderPagePrice",
+    "invoicePrice,send",
+    "fee,send,orderPagePrice",
+    "invoiceRaise,reopen",
+  ];
+  it.each(draftRoads.flatMap((road) => [true, false].map((on) => [on, road] as const)))(
+    "the draft after delivery, switch %s, silent: %s",
+    async (switchOn, road) => {
+      expect((await walk(`deliver,${road}`, switchOn, { deliveredNow: false })).codes).toEqual([]);
+    },
+    120_000,
+  );
+
+  const shortRoads = [
+    ["short,asIs", true],
+    ["short,return2,asIs", true],
+    ["short,asIs,return2", true],
+    ["short,invoicePrice,return2", true],
+    ["short,fee,return2", true],
+    ["short,discount,return2", true],
+    ["short,asIs,return2,reopen", true],
+    ["lineRefused,asIs", true],
+    ["refused,asIs", true],
+    ["short", false],
+    ["refused", false],
+  ] as const;
+  it.each(
+    shortRoads.flatMap(([road, more]) => [true, false].map((on) => [on, road, more] as const)),
+  )(
+    "a stop closed short or refused, switch %s: %s is no alarm; more pieces out than the lines say is counted: %s",
+    async (switchOn, road, more) => {
+      const { s, o, codes } = await walk(road, switchOn, { deliveredNow: false });
+      expect(codes).toEqual([]);
+      expect(await s.counts()).toEqual(more ? [`PIECES_OVER ${o}`] : []);
+      // goods the lines say left, and that no row took out of stock, still ring
+      await s.p.stockMovement.deleteMany({ where: { type: "SALE", reference: `ORDER:${o}` } });
+      const rings = (await s.codes()).includes(`PIECES_OUT ${o}`);
+      expect(rings).toBe(road !== "refused,asIs"); // its lines say nothing left
+    },
+    120_000,
+  );
+
+  it("before any delivery more pieces out than the lines say is an alarm; so is a kept cut whose sale is voided", async () => {
+    const s = await shop();
+    const o = await s.sell([{ productId: s.A, qty: 4 }], { deliveredNow: false });
+    const row = await s.p.stockMovement.findFirst({ where: { reference: `ORDER:${o}` } });
+    await s.p.stockMovement.update({ where: { id: row.id }, data: { quantity: -5 } });
+    await s.p.product.update({ where: { id: s.A }, data: { currentStock: 9995 } });
+    expect(await s.codes()).toEqual([`PIECES_OUT ${o}`]);
+    const { codes, o: voided } = await walk("cutKept,voidCameBack", true);
+    expect(codes).toEqual([`PIECES_OUT ${voided}`]); // the decision's last row
+  }, 120_000);
+
+  it.each(["fee", "feeNoTax"])(
+    "a real difference beside a typed line still rings: %s",
+    async (fee) => {
+      const { s, o, codes } = await walk(`deliver,${fee}`, false, { deliveredNow: false });
+      expect(codes).toEqual([]);
+      await s.p.order.update({
+        where: { id: o },
+        data: { subtotal: { increment: 4 }, total: { increment: 4 } },
+      });
+      expect(await s.codes()).toEqual([`TOTALS_DIFF ${o}`]);
+    },
+    120_000,
+  );
+
+  it("a tax rate changed on the draft alone is counted: the order keeps its own rate", async () => {
+    const { s, o } = await walk("deliver,lineTaxOff", false, { deliveredNow: false });
+    expect(await s.counts()).toEqual([`TAX_DIFF ${o}`]);
+  }, 120_000);
 
   it.each([true, false])(
     "a discount, a fee, two lines of one product, not delivered yet, then cancelled: silent (switch %s)",
@@ -321,7 +507,10 @@ describeDb("W-3300: the nightly questions", () => {
     const i = await s.inv(o);
     const { orderItemId } = i.items[0];
     await s.p.invoiceItem.update({ where: { id: i.items[0].id }, data: { qty: 2, subtotal: 20 } });
-    await s.p.invoice.update({ where: { id: i.id }, data: { subtotal: 20, total: 21.6 } });
+    await s.p.invoice.update({
+      where: { id: i.id },
+      data: { subtotal: 20, taxAmount: 1.6, total: 21.6 },
+    });
     const totals = async () => (await s.codes()).filter((c) => c.startsWith("TOTALS_DIFF"));
     expect(await totals()).toEqual([]); // 2 of 4 billed
     const { tenantId } = s;
@@ -332,6 +521,7 @@ describeDb("W-3300: the nightly questions", () => {
         orderId: o,
         invoiceNumber: `INV-${RUN}-${++seq}`,
         subtotal: 50,
+        taxAmount: 1.6,
         total: 51.61, // a cent of rounding on top of 21.60 and the 30.00 fee
         items: {
           create: [

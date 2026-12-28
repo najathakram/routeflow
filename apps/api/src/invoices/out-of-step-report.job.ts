@@ -24,12 +24,14 @@ const CODES = {
   PIECES_OUT: ["pieces out of stock not what the order says", "order"],
   STOCK_DRIFT: ["stock count not the sum of its movements", "product"],
   DELIVERED_NOT_BILLED: ["delivered more than ordered, the rest not billed", "order"],
+  PIECES_OVER: ["delivered or refused with more pieces out than the lines say", "order"],
+  TAX_DIFF: ["sales tax not the same on order and invoice", "order"],
 } as const satisfies Partial<Record<NightlyCode, readonly [words: string, record: string]>>;
 type CountedCode = keyof typeof CODES;
 const COUNTED_CODES = Object.keys(CODES) as CountedCode[];
-/** A person's answer ("the customer has them"), so it is counted apart and never raises the alarm. */
-const COUNT_ONLY = "DELIVERED_NOT_BILLED" satisfies CountedCode;
-const ALARM_CODES = COUNTED_CODES.filter((c) => c !== COUNT_ONLY);
+/** Where ordinary work can end ("the customer has them", a short delivery), so counted apart and never the alarm. */
+const COUNT_ONLY: readonly CountedCode[] = ["DELIVERED_NOT_BILLED", "PIECES_OVER", "TAX_DIFF"];
+const ALARM_CODES = COUNTED_CODES.filter((c) => !COUNT_ONLY.includes(c));
 /** What a run row without its own list asked (version 1). */
 const ASKED_V1: readonly string[] = [
   "BROKEN_LINK",
@@ -89,6 +91,8 @@ const withWords = (n: number, byCode: CountsByCode) => {
   const w = wordsOf(byCode);
   return w ? `${n} (${w})` : `${n}`;
 };
+const countOnly = (byCode: CountsByCode) =>
+  COUNT_ONLY.filter((c) => byCode[c] > 0).map((c) => `${byCode[c]} ${CODES[c][0]}`);
 const business = (n: number) => `${n} ${n === 1 ? "business" : "businesses"}`;
 
 /**
@@ -102,7 +106,7 @@ export function outOfStepReportMode(): "email" | "log" {
 }
 
 export interface OutOfStepRunResult {
-  /** Every record found, test businesses and the count-only code included. */
+  /** Every record found, test businesses and the count-only codes included. */
   orders: number;
   tenants: number;
   failed: number;
@@ -110,7 +114,7 @@ export interface OutOfStepRunResult {
   fresh: number;
   open: number;
   fixed: number;
-  /** Records now, per code, real businesses only; DELIVERED_NOT_BILLED is counted apart from the alarm. */
+  /** Records now, per code, real businesses only; the COUNT_ONLY codes are apart from the alarm. */
   current: CountsByCode;
   /** Records found in test businesses (a footnote; never in the alarm, the memory or the mail list). */
   testOrders: number;
@@ -279,7 +283,7 @@ export class OutOfStepReportJob {
     const day = `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
     const read = `${r.tenants - r.failed} read, ${r.failed} unreadable`;
     const tail = [
-      ...(r.current[COUNT_ONLY] > 0 ? [`${r.current[COUNT_ONLY]} ${CODES[COUNT_ONLY][0]}`] : []),
+      ...countOnly(r.current),
       ...(r.testOrders > 0 ? [`${r.testOrders} in test businesses`] : []),
     ];
     const head =
@@ -360,7 +364,7 @@ export class OutOfStepReportJob {
       return;
     }
     const { result: r, failed } = ctx;
-    const alarm = [...ctx.records].filter(([, f]) => f.codes.some((c) => c !== COUNT_ONLY));
+    const alarm = [...ctx.records].filter(([, f]) => f.codes.some((c) => ALARM_CODES.includes(c)));
     const byStatus = new Map<string, number>();
     for (const [, f] of alarm)
       for (const inv of f.order?.invoices ?? [])
@@ -377,26 +381,22 @@ export class OutOfStepReportJob {
           ", ",
         )}${f.order ? `; invoices ${f.order.invoices.map((i) => `${i.id} ${i.status}`).join(", ")}` : ""}`;
     const lines = [
-      `${r.fresh} new, ${r.open} still open, ${r.fixed} fixed since the last check.`,
+      `${r.fresh} new, ${r.open} known, ${r.fixed} fixed since the last check.`,
+      ...(r.fresh + r.open > 0 ? [`By kind: ${wordsOf(r.current)}.`] : []),
       `${business(r.tenants - failed)} read.`,
       `Invoices by status: ${statusText}.`,
       ...(failed > 0 ? [`${failed} business(es) could not be read; see the log.`] : []),
-      ...(r.current[COUNT_ONLY] > 0
-        ? [`${r.current[COUNT_ONLY]} ${CODES[COUNT_ONLY][0]} (not part of the alarm).`]
-        : []),
+      ...countOnly(r.current).map((words) => `${words} (not part of the alarm).`),
       ...(r.testOrders > 0 ? [`${r.testOrders} in test businesses (not counted above).`] : []),
       ...listed.slice(0, MAIL_LIST_CAP).map(([k, f]) => describe(k, f)),
       ...(listed.length > MAIL_LIST_CAP ? [`And ${listed.length - MAIL_LIST_CAP} more.`] : []),
     ];
-    const onlyOrders = [...ctx.freshOrders].every((k) =>
-      ctx.records.get(k)?.codes.every((c) => CODES[c][1] === "order"),
-    );
     const subject =
       r.fresh > 0
-        ? `RouteFlow: ${r.fresh} ${onlyOrders ? "order(s) went out of step with their invoices" : "record(s) went out of step"} since yesterday`
+        ? `RouteFlow: ${r.fresh} record(s) went out of step since yesterday`
         : failed > 0
           ? `RouteFlow: the daily order check could not read ${failed} business(es)`
-          : `RouteFlow nightly check: ${r.open > 0 ? `0 new, ${r.open} still open` : "all in step"}`;
+          : `RouteFlow nightly check: ${r.open > 0 ? `0 new, ${r.open} known` : "all in step"}`;
     const mail = routeflowNotice({
       subject,
       heading: subject,

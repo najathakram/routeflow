@@ -84,6 +84,8 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
   let auditRows: Array<{ meta: unknown }>;
   let tenantRows: Array<{ id: string; slug: string }>;
   let ordersByTenant: Record<string, unknown[]>;
+  /** What the totals and pieces read answers, per business. Every such order has 10 pieces of p1 out of stock. */
+  let soldByTenant: Record<string, Array<{ id: string }>>;
   /** The ids the stock question answers, per business. */
   let driftByTenant: Record<string, string[]>;
   let warn: jest.SpyInstance;
@@ -100,10 +102,15 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     ];
     ordersByTenant = {};
     driftByTenant = {};
+    soldByTenant = {};
     auditRows = [];
     orderFindMany = jest.fn(
-      async (args: { where: { tenantId: string }; include?: object }) =>
-        args.include ? [] : (ordersByTenant[args.where.tenantId] ?? []), // `include` = the totals and pieces read
+      async (args: { where: { tenantId: string; id?: { gt: string } }; include?: object }) =>
+        !args.include
+          ? (ordersByTenant[args.where.tenantId] ?? [])
+          : args.where.id?.gt // the totals and pieces read: one page
+            ? []
+            : (soldByTenant[args.where.tenantId] ?? []),
     );
     auditCreate = jest.fn(async (args: { data: { meta: unknown } }) => {
       auditRows.push({ meta: JSON.parse(JSON.stringify(args.data.meta)) });
@@ -117,6 +124,14 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
       },
       forTenant: () => ({
         order: { findMany: orderFindMany },
+        stockMovement: {
+          groupBy: async (q: { where: { reference: { in: string[] } } }) =>
+            q.where.reference.in.map((reference) => ({
+              reference,
+              productId: "p1",
+              _sum: { quantity: -10 },
+            })),
+        },
         $queryRaw: async (q: { sql: string; values: string[] }) =>
           q.sql.includes('"StockMovement"')
             ? (driftByTenant[q.values[0]] ?? []).map((id) => ({ id }))
@@ -180,18 +195,16 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     sendPlatform.mockClear();
     await job.reportOutOfStep(); // the same findings again
     expect(sendPlatform).toHaveBeenCalledTimes(1);
-    expect(sendPlatform.mock.calls[0][0].subject).toBe(
-      "RouteFlow nightly check: 0 new, 1 still open",
-    );
+    expect(sendPlatform.mock.calls[0][0].subject).toBe("RouteFlow nightly check: 0 new, 1 known");
     sendPlatform.mockClear();
     expect(summaryLines()).toHaveLength(2);
     ordersByTenant[T_A] = [brokenLink("o-a"), counterDrift("o-d")];
     await job.reportOutOfStep();
     expect(sendPlatform).toHaveBeenCalledTimes(1);
     const mail = sendPlatform.mock.calls[0][0];
-    expect(mail.subject).toBe(
-      "RouteFlow: 1 order(s) went out of step with their invoices since yesterday",
-    );
+    expect(mail.subject).toBe("RouteFlow: 1 record(s) went out of step since yesterday");
+    expect(mail.text).toContain("1 new, 1 known, 0 fixed since the last check.");
+    expect(mail.text).toContain("By kind: 1 missing links, 1 billed count off."); // a number per kind
     expect(mail).toMatchObject({ tenantId: null, to: "alerts@example.invalid" });
     expect(mail.text).toContain("billed count off (COUNTER_DRIFT)");
     const lines = String(mail.text).split("\n");
@@ -318,6 +331,7 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     expect(sendPlatform).toHaveBeenCalledTimes(1);
     expect(sendPlatform.mock.calls[0][0].subject).toBe("RouteFlow nightly check: all in step");
     expect(mailText()).toContain("2 businesses read.");
+    expect(mailText()).not.toContain("By kind");
   });
 
   it("W-3300: after an old row, a new question's findings are known; one the old row asked is new; next night both are remembered", async () => {
@@ -326,6 +340,7 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     ordersByTenant[T_A] = [brokenLink("o-a")];
     driftByTenant[T_A] = ["p-1"];
     expect(await job.reportOutOfStep()).toMatchObject({ fresh: 0, open: 2, fixed: 0 });
+    expect(sendPlatform.mock.calls[0][0].subject).toBe("RouteFlow nightly check: 0 new, 2 known");
     expect(mailText()).toContain(
       `Known: Tenant ${T_A}, product p-1: stock count not the sum of its movements (STOCK_DRIFT)`,
     );
@@ -351,6 +366,32 @@ describe("OutOfStepReportJob (B1659 P1)", () => {
     expect(await job.reportOutOfStep()).toMatchObject({ failed: 0, fresh: 0, open: 1 });
     driftByTenant[T_A] = ["p-1", "p-2"];
     expect(await job.reportOutOfStep()).toMatchObject({ fresh: 1, open: 1 });
+  });
+
+  it("W-3300: goods still out after a short delivery are counted in plain words, never an alarm; fewer out than sold is one", async () => {
+    process.env.PLATFORM_ALERT_EMAILS = "alerts@example.invalid";
+    /** 10 pieces left stock; the order's line says 6 now, or 12. */
+    const order = (id: string, qty: number) => ({
+      id,
+      status: "DELIVERED",
+      total: qty,
+      tax: 0,
+      lineItems: [{ id: `l-${id}`, productId: "p1", qty, deliveredQty: qty, status: "PARTIAL" }],
+      invoices: [],
+      revisions: [],
+      deliveryMutations: [],
+    });
+    soldByTenant[T_A] = [order("o-short", 6)];
+    expect(await job.reportOutOfStep()).toMatchObject({ fresh: 0, open: 0 });
+    expect(sendPlatform.mock.calls[0][0].subject).toBe("RouteFlow nightly check: all in step");
+    expect(mailText()).toContain(
+      "1 delivered or refused with more pieces out than the lines say (not part of the alarm).",
+    );
+    sendPlatform.mockClear();
+    soldByTenant[T_A] = [order("o-short", 6), order("o-missing", 12)];
+    expect(await job.reportOutOfStep()).toMatchObject({ fresh: 1, open: 0 });
+    expect(mailText()).toContain("By kind: 1 pieces out of stock not what the order says.");
+    expect(mailText()).not.toContain("o-short");
   });
 
   it("W-3300: what the second read doesn't find again is no finding", async () => {
