@@ -416,7 +416,23 @@ describe("W-3288: the words of a line", () => {
       expect(merge(was, typed, now)).toMatchObject({
         kind: "changed",
         clash,
+        unkept: _n.endsWith("takes no new name") ? NAMED : [],
         state: { lines: [{ ...merged, id: "a2" }] },
+      });
+    });
+
+    it("name and count typed on a line someone took off: billed again by its old name, and said", () => {
+      const out = rebaseInvoiceEdit(
+        server({ lines: [plain] }),
+        { header: { ...base.header }, lines: [row("Acme Cola", "", 5, 2)] },
+        server({ updatedAt: "t2", lines: [] }),
+      );
+      expect(out).toMatchObject({
+        clash: NAMED,
+        unkept: NAMED,
+        state: {
+          lines: [{ ...row("Acme Coal", "", 5, 2), id: undefined, orderItemId: undefined }],
+        },
       });
     });
 

@@ -96,7 +96,7 @@ import {
 import { undoOffer } from "./_components/undo-save";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
-import { displayProductName } from "@/lib/product-display";
+import { displayProductName, type DisplayProductLike } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
@@ -178,6 +178,7 @@ function ProductSearchInput({
   fixedText = false,
   charge = false,
   onWords,
+  product,
 }: {
   value: string;
   onChange: (
@@ -209,6 +210,8 @@ function ProductSearchInput({
   charge?: boolean;
   /** W-3288: a stored line of a sent sale: its words can change, the product, price and count stay. */
   onWords?: false | ((words: string) => void);
+  /** The stored line's product: a variant's bare name reads as the family's, so the save refuses it as a new name. */
+  product?: DisplayProductLike;
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -254,6 +257,8 @@ function ProductSearchInput({
   if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
   if (charge) return <ChargeNameField value={value} onChange={(name) => onChange(name)} />;
   const words = query.trim();
+  const bare = product?.parentProductId ? [product.name, product.variantName] : [];
+  const isBare = bare.some((n) => n?.trim().toLowerCase() === words.toLowerCase());
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -333,7 +338,7 @@ function ProductSearchInput({
             className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
-              {onWords && words && words !== value.trim() && (
+              {onWords && words && words !== value.trim() && !isBare && (
                 <li className="border-b border-surface-border">
                   <button
                     type="button"
@@ -563,7 +568,7 @@ const appSaid = (err: unknown) => {
 };
 /** W-2583: what to say after a merge, never who did it: after an unanswered save it may have been this person. */
 function changedNotice(
-  o: { clash: string[]; same: SameChange[] },
+  o: { clash: string[]; same: SameChange[]; unkept: string[] },
   asked: Set<string>, // the lines whose shelf question the refused save asked
   count: (same: SameChange) => string | number, // W-2602: the way the line is sold
 ): string {
@@ -576,6 +581,8 @@ function changedNotice(
   const said = [
     o.clash.length &&
       `${capital(listed(o.clash))} changed while you were editing. Yours is kept. Check the new total, then save again.`,
+    o.unkept.length &&
+      `The new name of ${listed(o.unkept)} wasn't kept. Type it again after you save.`,
     ...cuts.map(
       (s) =>
         `${s.name} is already ${s.qty ? `lowered to ${count(s)}` : "taken off"}, and what went back on the shelf is already chosen.`,
@@ -1823,6 +1830,7 @@ export default function EditInvoicePage() {
                         onWords={
                           ownWords(item) && ((description) => updateItem(item.key, { description }))
                         }
+                        product={invoice?.items?.find((r) => r.id === item.id)?.product}
                         value={item.description}
                         tierPriceFor={tierPriceFor}
                         pricingPending={tierPricingPending}

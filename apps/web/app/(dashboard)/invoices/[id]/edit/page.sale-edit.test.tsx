@@ -1186,6 +1186,45 @@ describe("W-3288 the words of a product line on a sent sale", () => {
     expect(use()).toBeNull();
   });
 
+  it("is not offered for a variant's bare name, which the save refuses", async () => {
+    const product = { id: "p-2", name: "Classic", variantName: "Mint", parentProductId: "p-fam" };
+    mockInvoice = invoice({ items: [{ ...gum, description: "Gum - Classic", product }] });
+    renderWithProviders(<EditInvoicePage />);
+    for (const [text, offered] of [
+      ["classic ", false],
+      ["MINT", false],
+      ["Classic mint", true],
+    ] as const) {
+      await typed(text);
+      await screen.findByRole("button", { name: /^Mint/ });
+      expect(!!use()).toBe(offered);
+    }
+  });
+
+  it("a name and a count typed while the line went to a unit: the notice says the name wasn't kept", async () => {
+    mockInvoice = invoice({ items: [gum] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    const { user } = await typed("Mint gum");
+    await user.click(await screen.findByRole("button", { name: /^Use / }));
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "5");
+    await review();
+    mockFresh = invoice({
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      items: [{ ...gum, qty: 24, unitsPerBox: 24, unitLabel: "Case", unitPrice: 20 }],
+    });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Gum changed while you were editing. Yours is kept. Check the new total, then save again. The new name of Gum wasn't kept. Type it again after you save.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it.each([
     ["a draft", { status: "DRAFT", orderId: null, items: [gum] }],
     ["two rows of one order line", { items: [gum, { ...gum, id: "li-3" }] }],

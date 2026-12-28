@@ -107,6 +107,7 @@ export function rebaseInvoiceEdit<L extends Line>(
   // Three-way merge, field by field: start from the stored value, lay on only what this person changed.
   const clash: string[] = []; // both changed it, to different values
   const same: SameChange[] = []; // both changed it, to the same value
+  const unkept: string[] = []; // W-3288: my new name is lost: the save makes a new line, with the product's name
   const header = Object.fromEntries(
     Object.entries(mine.header).map(([k, v]) => {
       const was = base.header[k].trim();
@@ -156,12 +157,12 @@ export function rebaseInvoiceEdit<L extends Line>(
     const renamed = mineChanged.includes("description");
     const touched = mineChanged.some((k) => k !== "description");
     if (!theirs) {
-      if (!touched) {
-        if (renamed) same.push({ name, qty: 0, lowered: true }); // new words alone never bill a line again
-        return [];
-      }
+      if (!touched && renamed) same.push({ name, qty: 0, lowered: true });
+      if (!touched) return []; // new words alone never bill a line again
       clash.push(name);
-      return [{ ...m, id: undefined, orderItemId: undefined }];
+      if (renamed && b.productId) unkept.push(name);
+      const { description } = b.productId ? b : m;
+      return [{ ...m, id: undefined, orderItemId: undefined, description }];
     }
     // W-3151: a count and a price belong to their unit, so a line whose unit moved is taken whole, never by field.
     // W-3288: only its words go apart, but a line back on the plain pack can't take new ones
@@ -174,6 +175,7 @@ export function rebaseInvoiceEdit<L extends Line>(
         (renamed && differs(theirs, b, "description") && differs(m, theirs, "description"))
       )
         clash.push(name);
+      if (renamed && !own) unkept.push(name);
       const { id, orderItemId } = theirs;
       return [{ ...whole, id, orderItemId, description: (own ? m : theirs).description }];
     }
@@ -195,5 +197,5 @@ export function rebaseInvoiceEdit<L extends Line>(
     else if (figures(theirs) !== figures(b)) clash.push(name);
   }
   lines.push(...added); // added by the other person
-  return { kind: "changed" as const, state: { header, lines }, clash, same };
+  return { kind: "changed" as const, state: { header, lines }, clash, same, unkept };
 }
