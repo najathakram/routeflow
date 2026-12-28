@@ -151,8 +151,25 @@ export interface InvoiceEditFields {
   deliverLater?: boolean;
   /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
   voidCancelsSale?: boolean;
+  /** W-3319: on a void invoice, the goods of its sale that are still booked out of stock (staff only); null = none. */
+  goodsStillOut?: GoodsStillOut | null;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
   orderRevisionNumber?: number;
+}
+
+/** W-3319: per product, the `pieces` a voided sale still has booked out of stock. */
+export interface GoodsStillOut {
+  orderId: string;
+  orderNumber: string | null;
+  products: Array<{
+    id: string;
+    name: string;
+    unit: string;
+    unitsPerBox: number | null;
+    pieces: number;
+  }>;
+  /** More of this order's goods are out, but how many isn't known, so they aren't in `products`. */
+  othersUnknown?: boolean;
 }
 
 /** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */

@@ -275,6 +275,7 @@
 - `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
 - `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineStaffPriced(li)`
 - `apps/web/lib/sale-lines.ts`: `interface CartLine`, `interface CartCategory`, `saleLinesOf(lines, categories?)`
+- `apps/web/lib/saved-return-amount.ts`: `savedReturnAmount(r)`
 - `apps/web/lib/scan-aim.ts`: `AIM_BOX_FRACTION`, `interface VideoGeometry`, `aimBoxInVideoPixels(g)`, `interface ResultPointLike`, `boundsFromResultPoints(points)`
 - `apps/web/lib/scan-bill-payload.ts`: `interface ScanBillPayloadInput`, `buildVendorBillPayload(inv, items)`
 - `apps/web/lib/scan-camera.ts`: `IDEAL_VIDEO`, `CAMERA_ATTEMPTS`, `openCamera()`, `hasTorch(track)`, `setTorch(track, on)`, `nudgeFocus(track)`, `classifyScannerError(err)`

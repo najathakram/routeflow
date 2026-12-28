@@ -75,11 +75,25 @@ describe("costUnitAsk", () => {
       asTyped: 0.6,
       alt: 3,
     });
-    expect(costUnitAsk({ ...base, pieceCost: 3.2, lastReceivePieceCost: 3 })).toBeNull();
+    expect(costUnitAsk({ ...base, pieceCost: 2.9, lastReceivePieceCost: 3 })).toBeNull();
   });
-  it("without a last bill, asks only above 2x the unit price", () => {
-    expect(costUnitAsk({ ...base, pieceCost: 6 })).toBeNull(); // 30 = exactly 2x
+  it("without a last bill, asks above the price of one piece", () => {
+    expect(costUnitAsk({ ...base, pieceCost: 3 })).toBeNull(); // 15 / 5, exactly the price of one
+    expect(costUnitAsk({ ...base, pieceCost: 6 })).toEqual({ asTyped: 6, alt: 1.2 });
     expect(costUnitAsk({ ...base, pieceCost: 12 })).toEqual({ asTyped: 12, alt: 2.4 });
+  });
+  it("W-3297: asks on a small pack too, where 2x the box price stayed silent", () => {
+    expect(costUnitAsk({ factor: 2, levelPrice: 48, pieceCost: 47 })).toEqual({
+      asTyped: 47,
+      alt: 23.5,
+    });
+    expect(costUnitAsk({ factor: 2, levelPrice: 10, pieceCost: 9 })).toEqual({
+      asTyped: 9,
+      alt: 4.5,
+    });
+  });
+  it("compares at 4 dp: a third of 10 is not above itself", () => {
+    expect(costUnitAsk({ factor: 3, levelPrice: 10, pieceCost: 3.3333 })).toBeNull();
   });
   it("fires the last-bill sides with no level price (a per-pack write passes none)", () => {
     const noPrice = { factor: 5, lastReceivePieceCost: 3 };

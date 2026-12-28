@@ -40,12 +40,28 @@ export function productImportJobReasonCode(reason: string | undefined): string {
     : API_ERROR_CODES.IMPORT_JOB_FAILED;
 }
 
+/** How a products import runs (`ImportService.importProducts`). */
+export interface ProductImportOptions {
+  dryRun?: boolean;
+  fileName?: string;
+  /** W-3297: the rows whose Cost the person chose to read as a box cost. */
+  costRows?: number[];
+  /** The HTTP apply sets this: a regrouping apply over IMPORT_FAMILY_SYNC_MAX_ROWS is queued instead of run inline. */
+  allowBackground?: boolean;
+  /** W-1504 R9: the platform admin running the import under impersonation; carried onto its audit rows. */
+  impersonatedBy?: string | null;
+  /** Rows walked so far / total (the background job reports it as progress). */
+  onProgress?: (done: number, total: number, counts: ProductImportJobCounts) => void;
+}
+
 export interface ProductImportJobData {
   tenantId: string;
   userId: string;
   /** W-1504 R9: the platform admin who started the apply under impersonation; the job's audit rows name it. */
   impersonatedBy?: string | null;
   fileName?: string;
+  /** W-3297: the rows chosen as a box cost, so the job reads the file as its preview did. */
+  costRows?: number[];
   /** The uploaded CSV (<= 10 MB), base64. The job re-plans live from it, exactly like a synchronous apply. */
   fileBase64: string;
 }

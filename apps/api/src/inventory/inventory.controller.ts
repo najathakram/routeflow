@@ -132,8 +132,9 @@ export class InventoryController {
   async recordPurchase(
     @Body() dto: RecordPurchaseDto,
     @CurrentUser() user: JwtPayload & { id: string },
+    @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    const movement = await this.inventoryService.recordPurchase(dto, user.id);
+    const movement = await this.inventoryService.recordPurchase(dto, user.id, idempotencyKey);
     return redactMovement(movement, await this.inventoryService.costVisibleFor(user));
   }
 
@@ -155,8 +156,9 @@ export class InventoryController {
     @Param("id") id: string,
     @Body() dto: ProductCountDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.inventoryService.countProduct(id, dto, user.id);
+    return this.inventoryService.countProduct(id, dto, user.id, idempotencyKey);
   }
 
   @Post("stock-count/commit")

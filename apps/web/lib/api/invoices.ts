@@ -239,7 +239,7 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale"
+  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale" | "goodsStillOut"
 > {
   id: string;
   invoiceNumber: string;
@@ -536,7 +536,7 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
   const [own] = useState(() => createSubmitKey());
   const keys = submitKey ?? own;
   return useMutation<
-    Invoice & { replayed?: boolean; replacedRemoved?: boolean },
+    Invoice & { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean },
     Error,
     CreateInvoiceDto
   >({
