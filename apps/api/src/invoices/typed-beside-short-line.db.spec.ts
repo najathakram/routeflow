@@ -274,6 +274,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           unitPrice: Number(r.unitPrice),
           ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
           ...(r.unitsPerBox ? { unitsPerBox: r.unitsPerBox } : {}),
+          ...(Number(r.taxRate) ? { taxRate: Number(r.taxRate) } : {}),
           ...change,
         },
       ];
@@ -765,7 +766,8 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     return { ...s.actor, sub, role: "DRIVER" as const };
   };
 
-  // W-3086, amendment 3: the drafts share the order's tax, and an edit on one of them leaves the others as they are
+  // W-3086, amendments 3 and 5: the drafts share the order's tax, an edit on one leaves the others as they are, and the
+  // order's tax is what its invoices charge
   describe.each([true, false])(
     "two invoices, nothing short, taxed at 8.25 % (switch on: %s)",
     (on) => {
@@ -776,7 +778,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           include: { payments: true },
         });
 
-      it("R-4815: eight prices typed in turn all save, and B's draft keeps its own tax", async () => {
+      it("R-4815: eight prices typed in turn all save, B's draft keeps its own tax, the order is what is billed", async () => {
         const lines: Line[] = [
           { qty: 7, billed: 7, price: 8.3 },
           { qty: 4, billed: 4, price: 1.57 },
@@ -799,19 +801,108 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         const seen: unknown[] = [];
         for (const [line, unitPrice] of steps) {
           const answer = await type(s, { [line]: { unitPrice, taxRate: 0.0825 } });
+          const now = await figures(s);
           seen.push([line, unitPrice, Number((await other(s)).total), answer]);
+          expect(now.order).toBe(now.billed);
         }
         expect(seen).toEqual(steps.map((step) => [...step, "saved"]));
       }, 90_000);
 
-      it("the known cent: A off on its own draft leaves the other at 28.14 for 28.15, until the order's next save", async () => {
+      it("A off on its own draft: the other draft isn't touched, and the order is what it charges", async () => {
         const s = await sell(taxed);
         const { updatedAt } = await other(s);
         expect(await type(s, { 0: null })).toBe("saved");
-        expect(await figures(s)).toMatchObject({ order: 28.15, billed: 28.14 });
+        expect(await figures(s)).toMatchObject({ order: 28.14, billed: 28.14 });
         expect((await other(s)).updatedAt).toEqual(updatedAt);
         expect(await note(s)).toBe("saved");
         expect(await figures(s)).toMatchObject({ order: 28.15, billed: 28.15 });
+      }, 90_000);
+
+      it.each([
+        [false, 93.1], // an open draft may move by a cent at the note, and the order with it
+        [true, 93.09],
+      ])(
+        "A at 6.00: 93.09 billed and ordered; both sent (%s), then a note: %s",
+        async (sent, after) => {
+          const s = await sell(taxed);
+          expect(await type(s, { 0: { unitPrice: 6, taxRate: 0.0825 } })).toBe("saved");
+          if (sent)
+            await h.prisma.invoice.updateMany({
+              where: { orderId: s.orderId },
+              data: { status: "SENT", sentAt: new Date() },
+            });
+          expect(await figures(s)).toMatchObject({ order: 93.09, billed: 93.09 });
+          expect(await note(s)).toBe("saved");
+          expect(await figures(s)).toMatchObject({ order: after, billed: after });
+        },
+        90_000,
+      );
+
+      const LEVIED_TWO = [{ ...A, levy: 2 }, { ...WHOLE[1], levy: 1 }, C];
+      it.each<[string, Sale]>([
+        ["a levy a piece", { lines: LEVIED_TWO }],
+        ["a shipping fee", { fee: 7.35 }],
+        ["a levy and a fee", { lines: LEVIED_TWO, fee: 7.35 }],
+      ])(
+        "%s: A off, A at 6.00 or C to 4, then a note: the order is what is billed",
+        async (_n, more) => {
+          for (const typed of [
+            { 0: null },
+            { 0: { unitPrice: 6 } },
+            { 2: { qty: 4 } },
+          ] as Typed[]) {
+            const s = await sell({ ...taxed, ...more });
+            for (const step of [() => type(s, typed), () => note(s)]) {
+              expect(await step()).toBe("saved");
+              const now = await figures(s);
+              expect(now.order).toBe(now.billed);
+            }
+          }
+        },
+        90_000,
+      );
+
+      it("7.60 off the order, taken off before its tax: the order is what is billed", async () => {
+        const s = await sell({ ...taxed, discount: 7.6 });
+        const at6 = () => type(s, { 0: { unitPrice: 6 } });
+        const steps = [() => note(s), at6, () => note(s), () => type(s, { 1: { unitPrice: 4.5 } })];
+        for (const step of steps) {
+          expect(await step()).toBe("saved");
+          const now = await figures(s);
+          expect(now.order).toBe(now.billed);
+        }
+        const { tax } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+        expect(Number(tax)).toBeCloseTo((88.5 - 7.6) * 0.0825, 1);
+      }, 90_000);
+
+      it("a tax-exempt customer: no tax before or after, not a cent", async () => {
+        const s = await sell({ ...taxed, tax: 0 });
+        const config = { get: async () => "8.25", getAll: async () => ({}) };
+        h.orders.systemConfig = config;
+        await h.prisma.customer.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { isTaxExempt: true },
+        });
+        const steps = [() => type(s, { 0: { unitPrice: 6 } }), () => note(s)];
+        for (const step of [...steps, () => type(s, { 0: null }), () => note(s)])
+          expect(await step()).toBe("saved");
+        expect(await figures(s)).toMatchObject({ order: 26, billed: 26 });
+        expect(Number((await other(s)).taxAmount)).toBe(0);
+      }, 90_000);
+
+      it("two saves at once, one on each draft: the order is what is billed", async () => {
+        const s = await sell(taxed);
+        const both = [type(s, { 0: { unitPrice: 6 } }), type(s, { 1: { unitPrice: 4.15 } })];
+        const answers = await Promise.all(both);
+        expect(answers).toEqual(["saved", "saved"]);
+        const now = await figures(s);
+        expect(now.order).toBe(now.billed);
+      }, 90_000);
+
+      it("a real difference is never taken for rounding: 1.00 more tax typed on A stays apart", async () => {
+        const s = await sell(taxed);
+        expect(await type(s, { 0: { taxRate: 0.1025 } })).toBe("saved");
+        expect(await figures(s)).toMatchObject({ order: 82.27, billed: 83.27 });
       }, 90_000);
 
       it.each(["SENT", "PAID"] as const)(
@@ -839,7 +930,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
               2.14,
               status === "PAID" ? 28.14 : 0,
             ]);
-            expect((await figures(s)).order).toBe(28.15);
+            expect((await figures(s)).order).toBe(28.14);
           }
         },
         90_000,

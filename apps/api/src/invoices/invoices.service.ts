@@ -220,6 +220,7 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
+import { settleOrderCents } from "./finalize-order-recompute";
 import {
   editedDraftTotals,
   orderDiscountShare,
@@ -1335,9 +1336,11 @@ export class InvoicesService {
   async reconcileOrderDraftInvoice(orderId: string, opts: drafts.DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      owed.rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
-        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
-      ),
+      owed
+        .rebuildOwed(tx, this.prisma.getTenantId(), orderId, opts, this.featureConfig, (o) =>
+          this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, ...o }),
+        )
+        .then((out) => settleOrderCents(tx, orderId, out)),
     );
   }
 
@@ -2111,7 +2114,7 @@ export class InvoicesService {
           await db.orderItem.update({ where: { id: ol.id }, data: { invoicedQty: 0 } });
         }
       }
-      return updated;
+      return settleOrderCents(db, orderId, updated);
     };
 
     const updated = await inOrderBillingTx(this.prisma, tx, orderId, run); // SA-760 R-1

@@ -2,7 +2,7 @@ import { appendInvoiceSyncRevisionInTx } from "../orders/order-revisions";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { holdsValues } from "./order-backsync-lines";
 import { Prisma } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { billedTaxRounding, roundMoney, sumSignedMoney, taxRateBaseOf } from "@routeflow/pricing";
 import { orderTotalsOfSums } from "../orders/order-totals";
 import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
@@ -396,10 +396,18 @@ export async function finalizeOrderRecompute(params: {
   const discountSum =
     params.discount ??
     roundMoney(invoices.reduce((s: number, inv: any) => s + Number(inv.discount ?? 0), 0));
-  const { regularTax: tax, total } = orderTotalsOfSums(
+  const own = orderTotalsOfSums(
     { subtotal, levy: categoryTaxSum },
     { taxRate: effectiveTaxRate, shipping: shippingFeeSum, discount: discountSum, discountBase },
   );
+  // W-3086: billed whole, the order's tax is what its invoices charge; the read-back rate is cents off
+  const follows = own.regularTax > 0 && params.discount === undefined;
+  const bills = follows ? invoices.map((inv: any) => Number(inv.taxAmount ?? 0)) : [];
+  const base = taxRateBaseOf(subtotal, discountSum, discountBase);
+  const prevBase = taxRateBaseOf(prevSubtotal, Number(order.discountAmount ?? 0), discountBase);
+  const cents = billedTaxRounding(own.regularTax + own.categoryTax, bills, base, prevBase);
+  const tax = roundMoney(own.regularTax + cents);
+  const total = roundMoney(own.total + cents);
   // SA-235: the Order row is written only when a column it would write differs (an identical save moves no updatedAt).
   const orderWrites: Array<[string, unknown]> = [
     ["subtotal", subtotal],
@@ -414,6 +422,25 @@ export async function finalizeOrderRecompute(params: {
     });
   }
   return { orderId, subtotal, tax, total, shippingFee: shippingFeeSum };
+}
+
+/** W-3086: the end of an order edit. Its goods all billed, the order's tax is what its invoices charge. Writes the order only. */
+export async function settleOrderCents<T>(db: any, orderId: string, out: T): Promise<T> {
+  const order = await db.order.findUnique({
+    where: { id: orderId },
+    include: {
+      lineItems: { where: { status: { not: "CANCELLED" } } },
+      invoices: { where: { status: { not: "VOID" } }, select: { taxAmount: true } },
+    },
+  });
+  const lines: any[] = order?.lineItems ?? [];
+  const whole = lines.every((li) => Number(li.invoicedQty) >= Number(li.qty) - QTY_EPSILON);
+  if (!whole || !(Number(order?.tax) > 0)) return out;
+  const orderTax = sumSignedMoney([order.tax, ...lines.map((li) => li.categoryTaxAmount)]);
+  const bills = order.invoices.map((inv: any) => Number(inv.taxAmount));
+  const by = { increment: billedTaxRounding(orderTax, bills, Number(order.subtotal)) };
+  if (by.increment) await db.order.update({ where: { id: orderId }, data: { tax: by, total: by } });
+  return out;
 }
 
 /**
