@@ -1044,6 +1044,13 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     await s.save(await answered(s, await sold(s, "Case", 9, 24), "CAME_BACK"));
     expect(await s.stock()).toBe(992);
     expect(await wentBack(s)).toEqual([s.cased.id]);
+    // lowered again and raised by one: still short of the first 10; then 10 Cases, all out again
+    await s.save(await answered(s, await sold(s, "Case", 8, 24), "CAME_BACK"));
+    await s.save(await sold(s, "Case", 9, 24));
+    expect(await wentBack(s)).toEqual([s.cased.id]); // wrong value: none, 108 pieces read against 10 boxes
+    await s.save(await sold(s, "Case", 10, 24));
+    expect(await s.stock()).toBe(980);
+    expect(await wentBack(s)).toEqual([]);
   }, 120_000);
 
   it("W-3365: a cut, the sale voided and its order reopened: the cut's own time, and once", async () => {

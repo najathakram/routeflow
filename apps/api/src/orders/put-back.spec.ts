@@ -9,12 +9,16 @@ const c = (day: number, back: number, before: number, after: number, more = {}, 
   meta: {
     lineId: "line-P",
     stockDeltaPieces: back,
+    qty: { before, after },
     deliveredQty: { before, after },
+    boxes: { before: null, after: null },
     ...more,
   },
   createdAt: at(day),
 });
-const db = (rows: Row[]) => ({
+type Now = Record<string, unknown>;
+/** Every line reads 0 today unless `now` says otherwise, so only the correction rows speak. */
+const db = (rows: Row[], now: Record<string, Now> = {}) => ({
   auditLog: {
     findMany: jest.fn(async ({ where }: any) =>
       rows
@@ -26,7 +30,14 @@ const db = (rows: Row[]) => ({
     findMany: jest.fn(async ({ where }: any) =>
       [...new Set<string>(where.id.in)]
         .filter((id) => id.startsWith("line-"))
-        .map((id) => ({ id, productId: id.slice(5) })),
+        .map((id) => ({
+          id,
+          productId: id.slice(5),
+          qty: 0,
+          deliveredQty: 0,
+          boxes: null,
+          ...now[id],
+        })),
     ),
   },
 });
@@ -37,7 +48,13 @@ const cut = c(20, 3, 10, 7);
 describe("putBackLines (W-3365)", () => {
   it.each<[string, Row[], string]>([
     ["10 to 7", [cut], "A P 20"],
-    ["7, then raised", [cut, c(22, -1, 7, 8)], "A P 20"],
+    ["7, then 8", [cut, c(22, -1, 7, 8)], "A P 20"],
+    ["7, then back to 10", [cut, c(22, -3, 7, 10)], ""],
+    ["7, then 12", [cut, c(22, -5, 7, 12)], ""],
+    ["7, back to 10, then 6", [cut, c(22, -3, 7, 10), c(24, 4, 10, 6)], "A P 24"],
+    ["7, a raise that left no row, then 6", [cut, c(24, 4, 10, 6)], "A P 24"],
+    ["two lines, one raised back", [cut, c(21, 2, 5, 3, Q), c(22, -3, 7, 10)], "A Q 21"],
+    ["raised in the same instant: the order isn't known", [cut, c(20, -3, 7, 10)], "A P 20"],
     ["cut on two days", [cut, c(28, 2, 7, 5)], "A P 28, A P 20"],
     ["100 typed by mistake and put right", [c(20, -90, 10, 100), c(21, 90, 100, 10)], "A P 21"],
     ["the whole line taken off", [c(20, 10, 10, 0, { taken_off: true })], "A P 20"],
@@ -60,6 +77,25 @@ describe("putBackLines (W-3365)", () => {
     expect(
       got.map((l) => `${l.orderId} ${l.productId} ${new Date(l.cutAt).getUTCDate()}`).join(", "),
     ).toBe(said);
+  });
+
+  it.each<[string, Now, number]>([
+    ["back at 10 on a line with no correction row for it", { qty: 10, deliveredQty: 7 }, 0],
+    ["at 8", { qty: 8, deliveredQty: 8 }, 1],
+    ["back at 10 and then taken off", { qty: 10, deliveredQty: 0, status: "CANCELLED" }, 1],
+  ])("reads the line as it is now: %s", async (_name, now, said) =>
+    expect(await putBackLines(db([cut], { "line-P": now }), ["A"], staff)).toHaveLength(said),
+  );
+
+  // an old line counts boxes of 12 (10, not 120); the correction stores it in pieces
+  it.each([
+    ["back to 10 boxes", 120, 10, 0],
+    ["to 9 boxes", 108, 9, 1], // wrong value: 0, 108 pieces read against 10
+  ])("an old line without a split, 10 boxes to 8, then %s", async (_name, qty, boxes, said) => {
+    const split = { boxes: { before: null, after: 8 } };
+    const now = { qty, deliveredQty: qty, boxes, product: { unitsPerBox: 12 } };
+    const rows = [c(20, 24, 10, 96, split)];
+    expect(await putBackLines(db(rows, { "line-P": now }), ["A"], staff)).toHaveLength(said);
   });
 
   it("sends the order, the product and the time, never a figure", async () => {

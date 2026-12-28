@@ -538,6 +538,45 @@ describeDb(
         ]);
       }, 120_000);
 
+      it("raised back to 10 or more: nothing is said, and 3 that come back now are a return; then cut to 6: that cut only", async () => {
+        const f = await sold("w3365-raised");
+        await cutTo(f, 7);
+        await backdate(f, "2026-12-20");
+        await cutTo(f, 8);
+        expect(await said(f)).toEqual(both([[f.x, "2026-12-20"]]));
+        await cutTo(f, 10);
+        expect(await shelf(f)).toBe(990);
+        expect(await said(f)).toEqual(both([])); // wrong value: the cut of Dec 20, whose pieces are out again
+        await cutTo(f, 12);
+        expect(await said(f)).toEqual(both([]));
+        await cutTo(f, 10);
+        await cutTo(f, 6);
+        const days = (await said(f)).order.map(([, day]: string[]) => day);
+        expect(new Set(days)).toEqual(new Set([await today(f)])); // never Dec 20 again
+      }, 120_000);
+
+      it("raised back on the Delivered order, which leaves no correction row: nothing", async () => {
+        const f = await sold("w3365-plain");
+        await cutTo(f, 7);
+        await raw.order.update({ where: { id: f.orderId }, data: { status: "DELIVERED" } });
+        await correct(f, { id: f.lineX, qty: 10 });
+        expect(await corrections(f)).toHaveLength(1);
+        expect(await shelf(f)).toBe(990);
+        expect(await said(f)).toEqual(both([]));
+      }, 120_000);
+
+      it("X and Y both cut, X raised back: Y only", async () => {
+        const f = await sold("w3365-two");
+        const y = await raw.orderItem.findFirstOrThrow({
+          where: { orderId: f.orderId, productId: f.y },
+        });
+        await cutTo(f, 7);
+        await cutTo(f, 3, y.id);
+        const day = await today(f);
+        await cutTo(f, 10);
+        expect(await said(f)).toEqual(both([[f.y, day]]));
+      }, 120_000);
+
       it("the whole line taken off is named too", async () => {
         const f = await sold("w3365-off");
         await correct(f, { id: f.lineX, action: "CANCEL", deliveredTo: 0 });
