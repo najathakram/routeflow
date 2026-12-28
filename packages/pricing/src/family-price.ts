@@ -17,6 +17,10 @@ export interface FamilyPriceLine {
   special: boolean;
   /** A fee, locked, cancelled, returned, billed, or still waiting for its unit. */
   locked?: boolean;
+  /** The list price it came in with: a saved line's stored one, else the catalog's. */
+  list?: number | null;
+  /** Saved without a size of its own: `size` is only the product's size of today. */
+  unsized?: boolean;
 }
 
 /** The selling unit and size of a line. A price never crosses keys. */
@@ -64,23 +68,32 @@ function mostTyped(group: FamilyPriceLine[]): number | undefined {
 
 /**
  * The one offer for the line last typed (`before` = its price before that change) or added (`before`
- * null). Null = nothing to ask.
+ * null). `open` = the typed line whose question the added one takes over: its price stays the price
+ * offered, and lines at its old price still move. Null = nothing to ask.
  */
 export function familyPriceOffer<T extends FamilyPriceLine>(
   lines: readonly T[],
-  anchor: { key: string; before: number | null },
+  anchor: { key: string; before: number | null; open?: { key: string; before: number | null } },
 ): FamilyPriceOffer<T> | null {
   const from = lines.find((l) => l.key === anchor.key);
   if (!from?.family || !from.size || from.locked) return null;
   const family = lines.filter((l) => l.family === from.family && l.size && !l.locked);
   const group = family.filter((l) => l.size === from.size);
-  const target = anchor.before === null ? mostTyped(group) : from.price;
+  const asked = group.find((l) => l.key === anchor.open?.key);
+  const old = anchor.before ?? (asked ? anchor.open!.before : null);
+  const target = anchor.before === null ? (asked?.price ?? mostTyped(group)) : from.price;
   if (!target || !(target > 0)) return null;
   const off = group.filter((l) => cents(l.price) !== cents(target) && l.price > 0);
+  // A price typed on a line that holds no size goes to another list price only by hand: the boxes may differ.
+  const givers =
+    anchor.before !== null
+      ? [from]
+      : asked
+        ? [asked]
+        : group.filter((l) => l.typed && cents(l.price) === cents(target));
+  const fits = (l: T) => givers.every((g) => !g.unsized || (!!g.list && g.list === l.list));
   const moving = off.filter(
-    (l) =>
-      (anchor.before !== null && cents(l.price) === cents(anchor.before)) ||
-      (!l.typed && !l.special),
+    (l) => (old !== null && cents(l.price) === cents(old)) || (!l.typed && !l.special && fits(l)),
   );
   if (!moving.length) return null;
   const ids = moving.map((l) => l.productId ?? l.key);

@@ -50,7 +50,8 @@ it("W-2762: a changed body after a refusal keeps the key (the server stored none
   post.mockRejectedValueOnce({ response: { status: 400, data: { message: "bad" } } });
   post.mockResolvedValue({ data: { id: "inv-2" } });
   await act(() => result.current.mutateAsync(dto(10) as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto(11) as any));
+  const saved = await act(() => result.current.mutateAsync(dto(11) as any));
+  expect(saved).toEqual({ id: "inv-2" }); // an ordinary save never says an earlier invoice was voided
   expect(keyOf(1)).toBe(keyOf(0));
 });
 
@@ -72,10 +73,30 @@ it("W-2762: a 410 (the key's invoice was voided or deleted) posts once more by i
   post.mockResolvedValue({ data: { id: "inv-3" } });
   await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
   const saved = await act(() => result.current.mutateAsync(dto() as any));
-  expect(saved).toEqual({ id: "inv-3" });
+  expect(saved).toEqual({ id: "inv-3", replacedRemoved: true });
   expect(post).toHaveBeenCalledTimes(3);
   expect(keyOf(1)).toBe(keyOf(0));
   expect(keyOf(2)).not.toBe(keyOf(1));
+});
+
+it("W-3296: a second post answered by a replay is not marked replacedRemoved", async () => {
+  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
+  post.mockRejectedValueOnce(removed());
+  post.mockResolvedValue({ data: { id: "inv-2", replayed: true } });
+  const saved = await act(() => result.current.mutateAsync(dto() as any));
+  expect(saved).toEqual({ id: "inv-2", replayed: true });
+});
+
+it("W-3296: the same contents typed again on a new form make a second invoice: it never sends the old key", async () => {
+  post.mockResolvedValue({ data: { id: "inv-1" } });
+  const first = renderHook(() => useCreateInvoice(), { wrapper });
+  await act(() => first.result.current.mutateAsync(dto() as any));
+  first.unmount();
+  const weeksLater = renderHook(() => useCreateInvoice(), { wrapper });
+  await act(() => weeksLater.result.current.mutateAsync(dto() as any));
+  expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1]);
+  expect(keyOf(1)).toEqual(expect.any(String));
+  expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
 it("W-2762: a second 410 is told, never a loop", async () => {

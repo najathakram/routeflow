@@ -47,6 +47,49 @@ function renderModal(over: Partial<React.ComponentProps<typeof EditPaymentModal>
 }
 
 describe("EditPaymentModal", () => {
+  describe("the payment changes under the open form (W-3140)", () => {
+    const props = { isOpen: true, onClose: jest.fn(), maxAmount: 100, isPending: false };
+    const type = (from: string, to: string) =>
+      fireEvent.change(screen.getByDisplayValue(from), { target: { value: to } });
+    const open = () => {
+      const onSave = jest.fn();
+      const form = (over = {}) => (
+        <EditPaymentModal {...props} onSave={onSave} payment={{ ...payment, ...over }} />
+      );
+      const { rerender } = renderWithProviders(form());
+      const save = () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+        return onSave.mock.calls[0][0];
+      };
+      return { changes: (over: object) => rerender(form(over)), save };
+    };
+
+    it("a typed amount stays, whatever the reload brings", () => {
+      const { changes, save } = open();
+      type("40.00", "45.00");
+      changes({ amount: "30.00", notes: "From the office" });
+      expect(screen.getByDisplayValue("45.00")).toBeInTheDocument();
+      expect(save()).toMatchObject({ amount: "45.00", notes: "From the office" });
+    });
+
+    it("a colleague saves only a note: the typed $55.50 stays and the note is the new one", () => {
+      const { changes } = open();
+      type("40.00", "55.50");
+      changes({ notes: "From the office" });
+      expect(screen.getByDisplayValue("55.50")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("From the office")).toBeInTheDocument();
+    });
+
+    it("only a note was typed: the amount follows and is what gets saved", () => {
+      const { changes, save } = open();
+      type("Dropped at the counter", "Paid at the door");
+      changes({ amount: "30.00" });
+      changes({ amount: "30.00", imageKey: "k" }); // and once more for a new image
+      expect(screen.getByDisplayValue("30.00")).toBeInTheDocument();
+      expect(save()).toMatchObject({ amount: "30.00", notes: "Paid at the door" });
+    });
+  });
+
   it("shows the stored amount, method and check details and saves an edit", () => {
     const { onSave } = renderModal();
     expect(screen.getByText("Edit payment")).toBeInTheDocument();

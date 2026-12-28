@@ -1,4 +1,5 @@
 import { assertReplaySameCart } from "./replay-same-cart";
+import { saleVoidedConflict } from "./sale-replay-guard";
 
 // The replay surface of create(): the cart compare and the idempotency-key violation test, from one place.
 export { isIdempotencyKeyViolation } from "./replay-same-cart";
@@ -76,8 +77,9 @@ export async function assertReplayOfCart(
   customerId: string,
   existing: Parameters<typeof assertReplaySameCart>[0],
   dto: Parameters<typeof assertReplaySameCart>[1] & { items?: ReadonlyArray<any> | null },
-  options?: Pick<CreateOrderOptions, "onReplay" | "offline">,
+  options?: Pick<CreateOrderOptions, "onReplay" | "offline" | "saleReplay">,
 ): Promise<void> {
+  if (options?.saleReplay && existing.status === "CANCELLED") throw saleVoidedConflict();
   const cart = await replayCartOf(db, customerId, dto);
   // SA-1124: an offline request the server saved as a DRAFT (a conflict became flags) is replayed by its resend, not refused.
   assertReplaySameCart(

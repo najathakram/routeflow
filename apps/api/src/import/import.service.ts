@@ -61,7 +61,7 @@ import {
   importPaymentStatus,
 } from "./import-payment-status";
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
-import { parse, type Options } from "csv-parse/sync";
+import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
@@ -82,7 +82,6 @@ import {
   resolveColumns,
   parseRow,
   withoutCustomerLiteralHeaders,
-  SAME_HEADER_TWICE,
 } from "./import-columns";
 import type { CustomerComplianceInput } from "../customers/customer-compliance-input";
 
@@ -247,7 +246,7 @@ export class ImportService {
     @Optional() private readonly requirementLabels?: ImportRequirementLabelService,
   ) {}
 
-  private parseCsv(buffer: Buffer, options: Options<any> = {}): any[] {
+  private parseCsv(buffer: Buffer): any[] {
     let records: any[];
     try {
       records = parse(buffer.toString("utf8"), {
@@ -257,7 +256,6 @@ export class ImportService {
         relax_quotes: true,
         trim: true,
         bom: true,
-        ...options,
       });
     } catch (e) {
       this.logger.error("CSV parse error", e);
@@ -2588,7 +2586,7 @@ export class ImportService {
     const dryRun = !!opts?.dryRun;
     const boxCosts = new BoxCostRows(opts?.costRows);
     const impersonatedBy = opts?.impersonatedBy ?? null;
-    const rawRows = this.parseCsv(buffer, SAME_HEADER_TWICE);
+    const rawRows = this.parseCsv(buffer);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
     // ── SA-1193 K1: file-level entitlement gates — BEFORE any write-capable query, identical in dryRun and real. Every
     // gate whose column is present is asked (no short-circuit); a denied column is dropped and named, an outage refuses.

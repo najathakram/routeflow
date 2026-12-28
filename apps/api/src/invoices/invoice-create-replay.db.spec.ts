@@ -96,6 +96,8 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
       ],
     }).compile();
     invoices = module.get(InvoicesService);
+    (invoices as any).ledger.settleRegulatedLedger = async () => ({});
+    (invoices as any).commissionEngine.syncInvoiceCommissionSafe = async () => undefined;
     idem = module.get(IdempotencyService);
 
     tenantId = (await prisma.tenant.create({ data: { slug, name: `IF1a ${slug}` } })).id;
@@ -182,6 +184,144 @@ describeDb("IF-1a POST /invoices Idempotency-Key, real Postgres", () => {
     expect(await invoiceRows()).toHaveLength(1);
     const next: any = await create(`if1a-void-next-${run}`);
     expect(seq(next.invoiceNumber)).toBe(seq(first.invoiceNumber) + 1);
+  });
+
+  it("4f. W-3296: the same save 13 days later is still the same invoice (the web keeps the draft and its key 14 days)", async () => {
+    const key = `if1a-late-${run}`;
+    const first: any = await create(key);
+    const at = new Date(Date.now() - 13 * 24 * 60 * 60 * 1000);
+    await prisma.$executeRaw`UPDATE "IdempotencyKey" SET "createdAt" = ${at} WHERE "keyHash" = ${idem.hashFor(key, tenantId, "invoiceCreate")}`;
+    const late: any = await create(key);
+    expect(await invoiceRows()).toHaveLength(1);
+    expect(late.id).toBe(first.id);
+    expect(late.replayed).toBe(true); // the client then says "already saved"
+    await age(key, 40 * 24); // no upper limit: a draft restored late is still that invoice
+    expect(((await create(key)) as any).id).toBe(first.id);
+    expect(await invoiceRows()).toHaveLength(1);
+  });
+
+  /** Re-dates the key's row, as if it had been written `hours` ago. */
+  const age = (key: string, hours: number) =>
+    prisma.$executeRaw`UPDATE "IdempotencyKey" SET "createdAt" = ${new Date(Date.now() - hours * 60 * 60 * 1000)} WHERE "keyHash" = ${idem.hashFor(key, tenantId, "invoiceCreate")}`;
+  const voidInvoice = (id: string) =>
+    prisma.invoice.updateMany({ where: { id }, data: { status: "VOID" } });
+
+  it("4g. after 25 h a changed body saves, and a voided invoice saves", async () => {
+    const changed = `if1a-old-changed-${run}`;
+    await create(changed);
+    await age(changed, 25);
+    await create(changed, 11);
+    expect(await invoiceRows()).toHaveLength(2);
+    await prisma.invoiceItem.deleteMany({ where: { tenantId } });
+    await prisma.invoice.deleteMany({ where: { tenantId } });
+    const voided = `if1a-old-void-${run}`;
+    const first: any = await create(voided);
+    await voidInvoice(first.id);
+    await age(voided, 25);
+    const next: any = await create(voided);
+    const rows = await invoiceRows();
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((r: any) => r.status !== "VOID").map((r: any) => r.id)).toEqual([next.id]);
+  });
+
+  it("4h. after 25 h and a void, two at once make one new invoice", async () => {
+    const key = `if1a-old-race-${run}`;
+    const first: any = await create(key);
+    await voidInvoice(first.id);
+    await age(key, 25);
+    const [a, b]: any[] = await Promise.all([create(key), create(key)]);
+    expect(await invoiceRows()).toHaveLength(2);
+    expect(a.id).toBe(b.id);
+    expect(a.id).not.toBe(first.id);
+  });
+
+  const save = (key: string, send = false): Promise<any> => {
+    keys.push(key);
+    const body = { ...dto(50), ...(send ? { send: true } : {}) };
+    return inTenant(() => invoices.create(body, undefined, keyed(key)));
+  };
+  /** A key saved before the change keeps no time. */
+  const withoutTime = (key: string) =>
+    prisma.$executeRaw`UPDATE "IdempotencyKey" SET "response" = ("response"::jsonb - 'updatedAt')::text WHERE "keyHash" = ${idem.hashFor(key, tenantId, "invoiceCreate")}`;
+  /** What the open form does next: it saves 20.00 onto the invoice it was handed. */
+  const saveOver = (inv: any) =>
+    inTenant(() =>
+      invoices.update(
+        inv.id,
+        {
+          items: [{ description: "Widget", qty: 1, unitPrice: 20 }],
+          expectedUpdatedAt: new Date(inv.updatedAt).toISOString(),
+        } as any,
+        { sub: userId, role: "TENANT_ADMIN", tenantId } as any,
+      ),
+    );
+  const totals = async (firstId: string) => {
+    const rows = await invoiceRows();
+    return { first: Number(rows.find((r: any) => r.id === firstId)?.total), count: rows.length };
+  };
+
+  it.each([
+    ["edited", { subject: "changed by the office" }],
+    ["sent", { status: "SENT" }],
+  ])("4k. after two days an invoice the office %s keeps its 50.00", async (name, data) => {
+    const key = `if1a-office-${name}-${run}`;
+    const first = await save(key);
+    await prisma.invoice.update({ where: { id: first.id }, data: data as any });
+    await age(key, 48);
+    await saveOver(await save(key));
+    expect(await totals(first.id)).toEqual({ first: 50, count: 2 });
+  });
+
+  it("4l. after two days an untouched draft still comes back; a key saved before this change makes a new one", async () => {
+    const key = `if1a-untouched-${run}`;
+    const first = await save(key);
+    await age(key, 48);
+    expect((await save(key)).id).toBe(first.id);
+    expect(await invoiceRows()).toHaveLength(1);
+    await withoutTime(key);
+    expect((await save(key)).id).not.toBe(first.id);
+    expect(await invoiceRows()).toHaveLength(2);
+  });
+
+  it("4m. after two days Save and send still gets its sent invoice back; within a day an edited draft does too", async () => {
+    const sent = `if1a-sent-${run}`;
+    const send = jest.spyOn(invoices, "send").mockImplementation(async (id: string) => {
+      return (await prisma.invoice.update({ where: { id }, data: { status: "SENT" } })) as any;
+    });
+    const first = await save(sent, true);
+    await age(sent, 48);
+    expect(await save(sent, true)).toMatchObject({ id: first.id, status: "SENT", replayed: true });
+    await withoutTime(sent);
+    expect((await save(sent, true)).id).toBe(first.id); // sent stays sent: never two for one Save and send
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockRestore();
+    const day = `if1a-same-day-${run}`;
+    const draft = await save(day);
+    await prisma.invoice.update({ where: { id: draft.id }, data: { subject: "edited" } });
+    expect((await save(day)).id).toBe(draft.id);
+    expect(await invoiceRows()).toHaveLength(2);
+  });
+
+  it("4i. W-3296: the same body typed again weeks later on a new form (a new key) makes a second invoice", async () => {
+    const old = `if1a-again-old-${run}`;
+    const first: any = await create(old);
+    await age(old, 21 * 24);
+    const second: any = await create(`if1a-again-new-${run}`);
+    expect(await invoiceRows()).toHaveLength(2);
+    expect(second.id).not.toBe(first.id);
+    expect(second).not.toHaveProperty("replayed");
+  });
+
+  it("4j. W-3296: the same basket for the same customer every week is never caught", async () => {
+    const made: any[] = [];
+    for (const daysAgo of [21, 14, 7, 0]) {
+      const key = `if1a-weekly-${daysAgo}-${run}`;
+      made.push(await create(key));
+      await age(key, daysAgo * 24);
+    }
+    expect(await invoiceRows()).toHaveLength(4);
+    expect(new Set(made.map((m) => m.id)).size).toBe(4);
+    for (const m of made) expect(m).not.toHaveProperty("replayed");
   });
 
   it("4b. a sequential replay reserves no number: the next new invoice takes the very next one", async () => {

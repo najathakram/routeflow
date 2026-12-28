@@ -18,7 +18,7 @@
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
 - `apps/web/lib/batch-ship-copy.ts`: `BATCH_SHIP_COPY`, `BATCH_SHIP_TRACKING_SAVED_DETAIL`, `batchShipDetail(r)`, `shippedOrderIds(results)`
-- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `swapPrefill(product, from, row)`, `scanPickPatch(item, productId, product, swapped?)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
+- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `toPieces(row, product)`, `swapPrefill(product, from, row)`, `scanPickPatch(item, productId, product, swapped?)`, `savedPackBox(item)`, `packToSend(pack, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
 - `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
@@ -77,7 +77,7 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
-- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `targetKeys(target)`, `isSpentKey(err)`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
+- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `targetKeys(target)`, `isSpentKey(err)`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys, again)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
 - `apps/web/lib/credit-back.ts`: `interface CreditBackMemo`, `rememberSavedCredit(invoiceId, customerId, before, saved)`, `readCreditBack(invoiceId)`, `creditBackSources(advances, paymentIds, memo)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
@@ -141,7 +141,7 @@
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
 - `apps/web/lib/invoice-customer-move-failure-copy.ts`: `moveFailureCopy(err, targetName?)`
-- `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `interface SubmitKey`, `createSubmitKey(onChange?)`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
+- `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `interface SubmitKey`, `createSubmitKey(onChange?)`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `impersonating()`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
 - `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
 - `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason, body?)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
@@ -275,6 +275,7 @@
 - `apps/web/lib/sale-dto.ts`: `interface SaleDtoInput`, `type SaleBody`, `adjustmentWire(adjustment)`, `buildSaleDto(i)`
 - `apps/web/lib/sale-line-pricing.ts`: `interface SaleLinePricing`, `saleLinePricing(product, tier, linePrice?)`, `saleLineStaffPriced(li)`
 - `apps/web/lib/sale-lines.ts`: `interface CartLine`, `interface CartCategory`, `saleLinesOf(lines, categories?)`
+- `apps/web/lib/saved-return-amount.ts`: `savedReturnAmount(r)`
 - `apps/web/lib/scan-aim.ts`: `AIM_BOX_FRACTION`, `interface VideoGeometry`, `aimBoxInVideoPixels(g)`, `interface ResultPointLike`, `boundsFromResultPoints(points)`
 - `apps/web/lib/scan-bill-payload.ts`: `interface ScanBillPayloadInput`, `buildVendorBillPayload(inv, items)`
 - `apps/web/lib/scan-camera.ts`: `IDEAL_VIDEO`, `CAMERA_ATTEMPTS`, `openCamera()`, `hasTorch(track)`, `setTorch(track, on)`, `nudgeFocus(track)`, `classifyScannerError(err)`

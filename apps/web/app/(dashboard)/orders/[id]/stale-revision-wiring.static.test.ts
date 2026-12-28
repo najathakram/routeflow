@@ -30,9 +30,11 @@ describe("order edit sends expectedRevisionNumber (row 372)", () => {
     for (const body of sites) expect(body).toContain("expectedRevisionNumber: stale.expected()");
   });
   it("every save diffs against the lines captured at edit-open, never the live refetch (MF3)", () => {
-    const calls = page.match(/buildItemUpdates\(editItems,[^)]*\)/g) ?? [];
-    expect(calls.length).toBeGreaterThanOrEqual(2);
+    const calls = page.match(/buildItemUpdates\(\s*editItems,[^)]*\)/g) ?? [];
+    expect(calls.length).toBeGreaterThanOrEqual(1);
     for (const c of calls) expect(c).toContain("stale.baseLines()");
+    // Save and Publish both build with the one call
+    expect(page.match(/const updates = lineUpdates\(/g)).toHaveLength(2);
   });
   it("Reload re-bases the edit through the shared rebase helpers (MF3)", () => {
     expect(page).toContain("rebaseOnReload(");

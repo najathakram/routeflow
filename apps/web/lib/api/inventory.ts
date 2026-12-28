@@ -4,7 +4,8 @@ import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
@@ -70,10 +71,16 @@ export interface RecordPurchaseInput {
 
 export function useRecordPurchase() {
   const qc = useQueryClient();
+  // W-3289: one key per open window, sent with every press. The server adds the contents, so a changed entry still saves.
+  const [key] = React.useState(mintSaleKey);
   return useMutation({
+    meta: { localErrorToast: outcomeUnknown }, // the window says this one itself
     mutationFn: (data: RecordPurchaseInput) =>
-      apiClient.post("/inventory/movements/purchase", data).then((r) => r.data),
-    onSuccess: () => {
+      apiClient
+        .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
+        .then((r) => r.data),
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -120,13 +127,21 @@ export function useRecordAdjustment() {
  */
 export function useProductCount(productId: string) {
   const qc = useQueryClient();
+  // W-3332: a key lasts only while the same contents are re-sent: after another send, an old entry counts anew.
+  const sent = React.useRef<{ body: string; key: string } | null>(null);
   return useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (body: ProductCountRequest) =>
-      apiClient
-        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body)
-        .then((r) => r.data),
-    onSuccess: () => {
+    mutationFn: (body: ProductCountRequest) => {
+      const text = JSON.stringify(body);
+      if (sent.current?.body !== text) sent.current = { body: text, key: mintSaleKey() };
+      return apiClient
+        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
+          headers: { "Idempotency-Key": sent.current.key },
+        })
+        .then((r) => r.data);
+    },
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

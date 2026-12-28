@@ -31,6 +31,7 @@ import {
   type BillPaymentLike,
 } from "./bill-cash-guard";
 import { billLinesTotal } from "./bill-lines-total";
+import { markTakenOut, takenOutOfStock } from "./bill-taken-out";
 import {
   auditBillEvent,
   auditSupplierCreditEvent,
@@ -1573,6 +1574,11 @@ export class VendorBillsService {
     idempotencyKey?: string,
   ) {
     type Kept = { receivedAt?: string; gapsDetected: any[]; landedCostUnplaceable: any[] };
+    const conflict = {
+      code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
+      message:
+        "Your first try was saved, so nothing was added this time. Check what is received, then enter only what is missing.",
+    };
     const replay = createReplay({
       prisma: this.prisma,
       idempotency: this.idempotency,
@@ -1580,27 +1586,24 @@ export class VendorBillsService {
       scope: "vendorBillReceive",
       // Bill and lines only: the two "anyway" flags answer a question, they don't change which goods.
       body: { billId: id, items: dto?.items },
-      conflict: {
-        code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_KEY_CONFLICT,
-        idField: "savedBillId",
-        message:
-          "Your first try was saved, so those goods are already in and these changes were not saved. Check what is received before you receive more.",
-      },
+      conflict: { ...conflict, idField: "savedBillId" },
       gone: {
         code: API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED,
         message:
           "The delivery saved from your first try has since been undone. Check the bill before you receive it again.",
       },
-      // A bill reverted (and perhaps received anew) or voided since no longer holds this receipt: 410.
+      // A bill reverted or voided since no longer holds this receipt: 410.
       load: async (billId, more) => {
         const { receivedAt, ...gaps } = more as Kept;
         const bill = await this.prisma.forTenant().vendorBill.findUnique({
           where: { id: billId },
           include: RECEIVED_BILL_VIEW,
         });
-        return bill && bill.status !== "VOID" && bill.receivedDate?.toISOString() === receivedAt
-          ? { ...bill, ...gaps }
-          : null;
+        if (!bill || bill.status === "VOID" || !bill.receivedDate) return null;
+        // Received anew since: a 410 would have the page book these goods on top of that receipt.
+        if (bill.receivedDate.toISOString() !== receivedAt)
+          throw new ConflictException({ ...conflict, savedBillId: billId });
+        return { ...bill, ...gaps };
       },
     });
     const saved = await replay.before();
@@ -2863,8 +2866,9 @@ export class VendorBillsService {
       this.prisma.forTenant().vendorBill.count({ where }),
       this.prisma.forTenant().vendorBill.count({ where: { status: "DRAFT", OR: needsMappingOr } }),
     ]);
+    const out = await takenOutOfStock(this.prisma, data);
     return {
-      data: data.map(withSupplierNumber),
+      data: data.map((b) => markTakenOut(withSupplierNumber(b), out)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit), needsMappingCount },
     };
   }
@@ -2902,7 +2906,7 @@ export class VendorBillsService {
       },
     });
     if (!bill) throw new NotFoundException("Vendor bill not found");
-    return withSupplierNumber(bill);
+    return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────
@@ -3701,12 +3705,12 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
         idField: "savedPaymentId",
         message:
-          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment before you record another.",
+          "Your first try was saved, so nothing was recorded this time. Check the saved payment, then record only what is missing.",
       },
       gone: {
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
         message:
-          "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
+          "The payment from your first try was moved to supplier credit, so nothing was recorded this time. Check the supplier's credit before you pay again.",
       },
     };
   }

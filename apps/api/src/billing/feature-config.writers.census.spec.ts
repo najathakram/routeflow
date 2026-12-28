@@ -13,8 +13,9 @@ const NESTED = /\bfeatureConfigs\s*:\s*\{\s*(?:create|createMany|upsert|update|u
 /** file -> the methods that write -> the call each must make before writing. */
 const WRITERS: Record<string, Record<string, string>> = {
   "billing/feature-config.service.ts": {
-    // writeIfStillAs is reached only through setUnlocked
+    // writeIfStillAs is reached only through setUnlocked and writeInvoicePair
     writeIfStillAs: "",
+    writeInvoicePair: "this.checkInvoiceSwitch(",
     setUnlocked: "this.checkInvoiceSwitch(",
     setAuditedInTx: "this.checkInvoiceSwitch(",
     clearUnlocked: "this.checkInvoiceSwitch(",

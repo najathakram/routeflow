@@ -44,7 +44,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
-- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
+- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `useReturnsAllowed()`, `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
@@ -178,10 +178,13 @@
 - `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`, `UngroupedInvoiceNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/DraftPaymentBadge.tsx`: `DraftPaymentBadge()`
 - `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
+- `apps/web/app/(dashboard)/invoices/[id]/FailedReloadNotice.tsx`: `FailedReloadNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/InvoiceMoreMenu.tsx`: `{InvoiceReturns} from ./InvoiceReturns`, `InvoiceMoreMenu({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx`: `useSaleReturns(orderId?)`, `alreadyReturned(returns, fresh)`, `InvoiceReturns({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`
@@ -207,6 +210,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/sell-again.ts`: `copyMenuItems(o)`
+- `apps/web/app/(dashboard)/invoices/[id]/credit-note-of.ts`: `creditNoteOf(pmt)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/LockedPackInput.tsx`: `LockedPackInput({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/SoldUnitQty.tsx`: `SoldUnitQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/ChargeNameField.tsx`: `ChargeNameField({…})`
@@ -216,8 +220,9 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx`: `pickedUnitFields(product, scanQty?, count)`, `withChosenUnit(item, option, refresh, tier)`, `NewLineUnit({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/NewLineUnit.tsx`: `pickedUnitFields(product, scanQty?, count)`, `withChosenUnit(item, option, refresh, tier)`, `useUnitList(item)`, `NewLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/StoredLineUnit.tsx`: `StoredLineUnit({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`
@@ -271,12 +276,11 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
-- `apps/web/app/(dashboard)/invoices/new/use-after-press.ts`: `useAfterPress()`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
-- `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
+- `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `interface DraftKind`, `useInvoiceDraft(key, form, kind)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
@@ -334,11 +338,12 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `interface CountedEditLine`, `deliveredQtyText(item)`, `QtyWords({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-invoice-draft-notice.ts`: `useInvoiceDraftNotice(invoices)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/use-order-family-price.tsx`: `useOrderFamilyPrice({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-ready-for-pickup.ts`: `useReadyForPickupAction(p)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-scroll-after-save.ts`: `useScrollAfterSave(isEditing)`
@@ -574,7 +579,7 @@
 - `apps/web/app/(dashboard)/returns/_components/UndoReturnSheet.tsx`: `type UndoAccess`, `useUndoReturnAccess(kind)`, `UNDO_ACCESS_COPY`, `REFUSED_COPY`, `UndoReturnSheet({…})`
 - `apps/web/app/(dashboard)/returns/_components/quote-failure.ts`: `QUOTE_FAILED_COPY`, `isQuoteFailure(err)`
 - `apps/web/app/(dashboard)/returns/_components/quote-guards.ts`: `walkInStoreCreditRefused(quote)`, `confirmRefusal(state)`
-- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `creditResultLine(amount, memo?)`, `handOverLine(tender)`, `TENDER_OPTIONS`
+- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `NO_CREDIT_MEMO_SAVED`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `returnCreditLine(amount, line?)`, `handOverLine(tender)`, `TENDER_OPTIONS`
 - `apps/web/app/(dashboard)/returns/_components/return-picker.ts`: `returnPickerOptions(orders, invoices, invoiceFirst)`
 - `apps/web/app/(dashboard)/returns/_components/useLiveReturnQuote.ts`: `RETURN_QUOTE_DEBOUNCE_MS`, `type LiveQuoteStatus`, `interface LiveReturnQuote`, `useLiveReturnQuote({…})`
 - `apps/web/app/(dashboard)/returns/page.tsx`: `ReturnsPage()`
@@ -657,10 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/use-desktop-rail.ts`: `useDesktopRail()`
 - `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
 - `apps/web/app/(dashboard)/settings/_components/use-settings-nav.ts`: `useSettingsNav({…})`, `type SettingsNav`
-- `apps/web/app/(dashboard)/settings/_components/useEmailSender.ts`: `type EmailSender`, `resolveEmailSender(input)`, `useEmailSender(enabled)`
-- `apps/web/app/(dashboard)/settings/activity/page.tsx`: `ActivityPage()`
-- `apps/web/app/(dashboard)/settings/batch-import/page.tsx`: `BatchImportPage()`
-- `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
-- `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
-- `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
-- `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`, `useConfirmWindow()`

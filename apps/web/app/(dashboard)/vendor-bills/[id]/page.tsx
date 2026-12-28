@@ -1,6 +1,6 @@
 "use client";
 
-import { PREF } from "@routeflow/types";
+import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -52,6 +52,7 @@ import {
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
+import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
@@ -64,11 +65,16 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
-import { useProduct, useProductsByIds } from "@/lib/api/products";
+import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import { linePrefillFor, swapPrefill } from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
-import { CasePackHint, tappedPackLeaves } from "../_components/CasePackHint";
+import {
+  CasePackHint,
+  tappedPackLeaves,
+  useOrderItems,
+  type CaseRow,
+} from "../_components/CasePackHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -628,8 +634,7 @@ function RevertToDraftModal({
           can then edit the bill and mark it as received again.
         </p>
         <p className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-yellow-700">
-          <strong>Note:</strong> Stock quantities are decremented and product average costs are
-          reversed to their pre-receipt values, exactly undoing the original receive.
+          <strong>Note:</strong> Only the stock that receiving this bill added is taken back out.
         </p>
       </div>
     </Modal>
@@ -638,7 +643,7 @@ function RevertToDraftModal({
 
 // ─── Edit Line Item Row ───────────────────────────────────────────────────────
 
-interface EditLineItemRow {
+interface EditLineItemRow extends CaseRow {
   productId: string;
   description: string;
   qty: string;
@@ -687,6 +692,7 @@ function EditLineItems({
   onChange,
   supplierName,
   costRequired,
+  orderId,
 }: {
   items: EditLineItemRow[];
   onChange: (items: EditLineItemRow[]) => void;
@@ -694,11 +700,14 @@ function EditLineItems({
   supplierName?: string;
   /** Save was refused for a blank cost: show it under each such line. */
   costRequired?: boolean;
+  /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
+  orderId?: string;
 }) {
+  const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
   // One read for every line: the case hint needs each product's pieces per box.
-  const { data: lineProducts } = useProductsByIds(items.map((r) => r.productId));
+  const { data: lineProducts } = useLineProducts(items.map((r) => r.productId));
 
   const update = (i: number, patch: Partial<EditLineItemRow>) => {
     onChange(
@@ -795,7 +804,9 @@ function EditLineItems({
               step="0.0001"
               value={row.unitCost}
               {...caseCostHintProps(row, i)}
-              onChange={(e) => update(i, { unitCost: e.target.value, touched: true })}
+              onChange={(e) =>
+                update(i, { unitCost: e.target.value, touched: true, costTyped: true })
+              }
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
             <CaseCostHint row={row} i={i} />
@@ -819,9 +830,11 @@ function EditLineItems({
           </button>
           <CasePackHint
             row={row}
+            rows={items}
+            orderItems={orderItems}
             products={lineProducts}
             inputId={`vb-edit-pack-${i}`}
-            onUse={(n) => update(i, { packSize: String(n), packTapped: true })}
+            onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
             className="sm:col-span-5"
           />
         </div>
@@ -958,9 +971,12 @@ export default function VendorBillDetailPage() {
         productId: item.productId ?? "",
         description: item.description,
         touched: true,
+        // On an order's bill the saved cost is the order's price: no "pieces" button until the person types one.
+        ...(bill.purchaseOrder ? { orderCost: true } : { costTyped: true }),
         qty: String(item.qty),
         unitCost: String(item.unitCost),
-        packSize: billLineUnit(item).boxed ? String(billLineUnit(item).factor) : "",
+        // A saved 1 is the "by the piece" answer: keep it, or the reopened line asks again and saves none.
+        packSize: savedPackBox(item),
         sku: item.sku ?? null,
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),
@@ -1076,7 +1092,11 @@ export default function VendorBillDetailPage() {
           return;
         }
         // The goods are in, or this window's delivery is out of date: close it, the bill has re-read.
-        if (isSpentKey(err) || isAlreadyReceived(err)) {
+        const saved = isSpentKey(err) || isAlreadyReceived(err);
+        // This 410 reaches the page when another send of the same try may have booked it: never "failed".
+        const undone =
+          err?.response?.data?.code === API_ERROR_CODES.VENDOR_BILL_RECEIVE_REPLAY_TARGET_REMOVED;
+        if (saved || undone) {
           setUnlinkedConfirm(null);
           setPackSizeConfirm(null);
           setIsReceiveOpen(false);
@@ -1085,18 +1105,27 @@ export default function VendorBillDetailPage() {
           (o) => receiveErrors.current.push(toast(o)),
           err,
           () =>
-            outcomeUnknown(err)
+            undone
               ? {
-                  title: `We don't know if the goods on ${bill.billNumber} were received`,
+                  title: `Check what's received on ${bill.billNumber}`,
                   description:
-                    "Press the button again to find out. The same delivery is not counted twice.",
-                  variant: "error",
+                    "Your first try was undone. Check the bill, then enter only what's missing.",
+                  variant: "warning",
                 }
-              : {
-                  title: `Failed to mark ${bill.billNumber} received`,
-                  description: genericToastCopy(err),
-                  variant: "error",
-                },
+              : outcomeUnknown(err)
+                ? {
+                    title: `We don't know if the goods on ${bill.billNumber} were received`,
+                    description:
+                      "Press the button again to find out. The same delivery is not counted twice.",
+                    variant: "error",
+                  }
+                : {
+                    title: saved
+                      ? `Already received on ${bill.billNumber}`
+                      : `Failed to mark ${bill.billNumber} received`,
+                    description: genericToastCopy(err),
+                    variant: saved ? "warning" : "error",
+                  },
         );
       },
     };
@@ -1131,7 +1160,7 @@ export default function VendorBillDetailPage() {
         setIsRevertOpen(false);
         toast({
           title: "Bill reverted to draft",
-          description: `Bill ${bill.billNumber} is now in Draft status. Inventory has been reversed.`,
+          description: revertedText(bill),
           variant: "success",
         });
       },
@@ -1232,7 +1261,8 @@ export default function VendorBillDetailPage() {
           unitCost: parseFloat(row.unitCost) || 0,
           // Preserve the scan-captured fields — the server recreates lines on
           // every edit, so anything not resent is lost.
-          ...(pack > 1 ? { packSize: pack } : {}),
+          // A stated 1 is "by the piece": send it, or the answer is gone on reopening.
+          ...packToSend(pack, row),
           ...(row.sku ? { sku: row.sku } : {}),
           ...(row.lineTotal != null ? { lineTotal: row.lineTotal } : {}),
         };
@@ -1450,6 +1480,8 @@ export default function VendorBillDetailPage() {
           )}
         </div>
       </div>
+
+      {bill.takenOutOfStock && <TakenOutOfStockNote />}
 
       {/* Unmapped-items warning: costs only sync for product-linked lines */}
       {status === "DRAFT" &&
@@ -1677,6 +1709,7 @@ export default function VendorBillDetailPage() {
                   Line items
                 </p>
                 <EditLineItems
+                  orderId={bill.purchaseOrder?.id}
                   items={editItems}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}

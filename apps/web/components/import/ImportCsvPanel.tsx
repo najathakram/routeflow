@@ -589,8 +589,8 @@ function CostRows({
   return (
     <div className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy">
       <p id={lineId}>
-        If the costs in this file are for a box, rename the Cost column to Cost per box and import
-        it again.
+        If the costs in this file are for a box, put them in a column named Cost per box, leave the
+        column they are in now empty, and import the file again. Or choose Box for one product.
       </p>
       <ul aria-labelledby={lineId} className="divide-y divide-surface-border">
         {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (

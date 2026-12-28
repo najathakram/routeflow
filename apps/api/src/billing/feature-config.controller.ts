@@ -80,8 +80,9 @@ export class FeatureConfigController {
       : dto.expectedValue === undefined
         ? []
         : [dto.expectedValue];
-    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...extra);
-    return this.featureConfig.getState(id, key);
+    const saved = await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...extra);
+    const state = await this.featureConfig.getState(id, key);
+    return saved === false ? { ...state, historyNotSaved: true as const } : state;
   }
 
   @Delete("tenants/:id/feature-config/:key")

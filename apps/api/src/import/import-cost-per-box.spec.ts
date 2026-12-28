@@ -435,9 +435,10 @@ describe("products import: Cost per box column (W-2407)", () => {
       },
     );
 
-    describe("Cost renamed to Cost per box, as the line above the list says", () => {
-      const HEADERS = "Name,Rate,Units Per Box,Cost per box";
-      const LINES = "acme-new,48,12,47\nacme-had,48,12,47\nacme-box,48,12,47\nacme-off,48,12,47\n";
+    describe("the costs moved to Cost per box and the old column left empty, as the line above the list says", () => {
+      const HEADERS = "Name,Rate,Units Per Box,Purchase Rate,Cost per box";
+      const LINES =
+        "acme-new,48,12,,47\nacme-had,48,12,,47\nacme-box,48,12,,47\nacme-off,48,12,,47\n";
       const ids = (costs: Record<string, string>) =>
         stubProductCatalog(
           prisma,
@@ -460,27 +461,30 @@ describe("products import: Cost per box column (W-2407)", () => {
         expect(await apply(`${HEADERS}\n${LINES}`)).toMatchObject({ unchanged: 4, skipped: 0 });
       });
 
-      it.each([
-        [`${HEADERS},Cost per box`, "47,"],
-        [`${HEADERS},Cost per box`, ",47"],
-        [`${HEADERS},Case Cost`, "47,"],
-      ])("beside the template's own empty column, %s = %s: 3.9167", async (headers, cells) => {
-        stubProductCatalog(prisma, []);
-        await apply(`${headers}\nacme-new,48,12,${cells}\n`);
-        expect(saved()).toEqual([3.9167]);
-      });
-
-      it("any other header that is there twice: the last cell counts, as before", async () => {
-        stubProductCatalog(prisma, []);
-        await apply("Name,Rate,Cost,Cost\nacme-a,48,3,\nacme-b,48,3,4\n");
-        expect(saved()).toEqual([undefined, 4]);
-      });
-
       it("no Units Per Box: the row is left out and says why", async () => {
         stubProductCatalog(prisma, []);
-        const out = await preview(`${HEADERS}\nacme-new,48,,47\n`);
+        const out = await preview(`${HEADERS}\nacme-new,48,,,47\n`);
         expect(out.skippedRows).toMatchObject([{ row: 1, reason: NO_PACK }]);
       });
+    });
+
+    // the costs of master 5ad6949e10: of two columns with one name the last cell counts, and an empty one saves nothing
+    it.each([
+      ["no pack", "5,,3.10,,", undefined],
+      ["not a number", "5,12,abc,,", undefined],
+      ["it doesn't match Cost", "50,12,50,,3.92", 3.92],
+      ["both filled", "50,12,40,47,", 3.9167],
+    ])("Cost per box twice, %s: every row is saved as on master", async (_w, cells, cost) => {
+      const csv = `Name,Rate,Units Per Box,Cost per box,Cost per box,Cost\nacme-cola,${cells}\n`;
+      const unitsPerBox = Number(cells.split(",")[1]) || null;
+      for (const products of [[], stored({ unitsPerBox, standardCost: "4.0000" })]) {
+        stubProductCatalog(prisma, products as never);
+        productsService.create.mockClear();
+        productsService.update.mockClear();
+        expect(costOf((await preview(csv)).rows[0])).toBe(cost);
+        expect(await apply(csv)).toMatchObject({ skipped: 0, warnings: [] });
+        expect(saved()).toEqual([cost]);
+      }
     });
 
     it("a hand-corrected 7.25 is not undone: file 36.25 on a pack of 5, no Rate", async () => {

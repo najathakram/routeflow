@@ -139,6 +139,8 @@ export interface InvoiceEditFields {
   restampRate: number | null;
   /** IF-2.13: the tenant's issued-edit switch (staff only; absent for a customer). The issued editor opens only when true. */
   issuedEditOn?: boolean;
+  /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
+  creditedLineIds?: string[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
   /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */
@@ -319,6 +321,10 @@ export interface SaleEditAnswerPreview {
   heldBy?: ExcessHold;
   /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
   reason?: string;
+  /** W-3151, `UNIT_TO_PIECES`: the pieces held, the pieces billed, the sale line. */
+  delivered?: number;
+  billed?: number;
+  lineId?: string;
   /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields; `creditNoteId` is null when only a return took from the line. */
   by?: string;
   productName?: string;

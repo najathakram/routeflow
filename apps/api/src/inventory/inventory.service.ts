@@ -8,7 +8,7 @@ import {
 } from "../common/product-locks";
 import { productNameViolation } from "../common/text-cell-guards";
 import { IdempotencyService } from "../common/idempotency.service";
-import { createPurchaseOrderGuarded } from "./po-create-guard";
+import { createPurchaseOrderGuarded, poCreateFingerprint } from "./po-create-guard";
 import {
   ADJUSTMENT_KEY_SCOPE,
   adjustmentBodyHash,
@@ -195,6 +195,8 @@ export { REPLAY_CORRECTION_PREFIX, isReplayCorrection } from "./fold-ledger";
 export { effectiveDateOf } from "./stock-write-date";
 /** Averages closer than this are the same cost (costDecimal keeps 4dp). */
 const AVG_CORRECTION_EPSILON = new Prisma.Decimal("0.0001");
+
+type SavedPurchase = StockMovement & { sizeChanged: boolean };
 
 /** The slice of a StockCountLine a batch commit reads. */
 interface StockCountBatchLine {
@@ -436,7 +438,7 @@ export class InventoryService {
     };
   }
 
-  async recordPurchase(dto: RecordPurchaseDto, performedById: string) {
+  async recordPurchase(dto: RecordPurchaseDto, performedById: string, idempotencyKey?: string) {
     assertStockReferenceFree(dto.reference); // B640
     const product = await this.prisma
       .forTenant()
@@ -478,12 +480,10 @@ export class InventoryService {
       explicitBoxed && unitsPerBox > 1 ? costDecimal(rawUnitCost.div(unitsPerBox)) : rawUnitCost;
 
     const qty = new Prisma.Decimal(qtyPieces);
-    // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped.
-    const effectiveDate = await stockWriteDate(this.prisma.forTenant(), {
-      tenantId: this.prisma.getTenantId(),
-      productIds: [dto.productId],
-      raw: dto.effectiveDate,
-    });
+    const tenantId = this.prisma.getTenantId();
+    // W-3289: the body is part of the key, so a corrected entry saves and no reuse of a header is ever refused.
+    const header = idempotencyKey?.trim();
+    const key = header ? `${header}:${poCreateFingerprint({ ...dto })}` : undefined;
 
     // SA-767 L-2 (B286 / #2840): lock the product, THEN read the stock and average the blend comes
     // from, inside the tx. The read above only validates (existence, sellable, pack size): a purchase
@@ -491,7 +491,36 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx) => {
+      this.stockTx(async (tx): Promise<SavedPurchase & { replayed?: true; stockNow?: number }> => {
+        if (key && this.idempotency) {
+          // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
+          await setStockLockTimeout(tx);
+          await this.idempotency.acquireLock(
+            this.idempotency.hashFor(key, tenantId, "stock.purchase"),
+            tx,
+          );
+          const hit = await this.idempotency.check<SavedPurchase>(
+            key,
+            tenantId,
+            "stock.purchase",
+            tx,
+          );
+          if (hit) {
+            // Read after the key lock: a first press that was still running is in this figure.
+            const { currentStock } = await tx.product.findUniqueOrThrow({
+              where: { id: dto.productId },
+              select: { currentStock: true },
+            });
+            return { ...hit, replayed: true, stockNow: Number(currentStock) };
+          }
+        }
+        // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped. After the key
+        // read, so a repeat whose month was filed since still gets its first answer.
+        const effectiveDate = await stockWriteDate(tx, {
+          tenantId,
+          productIds: [dto.productId],
+          raw: dto.effectiveDate,
+        });
         // W-2207: a cost that names its unit (`per`) is read as the pack stands under the lock; it replaces the
         // boxes/pieces reading above. Without `per`, the figure is read exactly as before.
         let unitCost = baseUnitCost;
@@ -554,11 +583,15 @@ export class InventoryService {
           });
         }
 
-        return { ...movement, sizeChanged };
+        const saved = { ...movement, sizeChanged };
+        if (key && this.idempotency) {
+          await this.idempotency.save(key, tenantId, "stock.purchase", saved, tx);
+        }
+        return saved;
       }),
     );
 
-    this.fireStockAlerts([dto.productId]);
+    if (!result.replayed) this.fireStockAlerts([dto.productId]);
     return result;
   }
 
@@ -710,6 +743,7 @@ export class InventoryService {
     productId: string,
     dto: ProductCountDto,
     performedById: string,
+    idempotencyKey?: string,
   ): Promise<ProductCountResult> {
     const db = this.prisma.forTenant();
     const product = await db.product.findUnique({ where: { id: productId } });
@@ -727,20 +761,44 @@ export class InventoryService {
     }
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("Tenant context is required");
+    // W-3332: ADJUST only (a key can't tell a repeated SET from a real recount). The contents are part of the key.
+    const header = dto.mode === "ADJUST" ? idempotencyKey?.trim() : undefined;
+    const key = header ? `${header}:${poCreateFingerprint({ productId, ...dto })}` : undefined;
     // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped.
-    const effectiveDate = await stockWriteDate(this.prisma.forTenant(), {
-      tenantId,
-      productIds: [productId],
-      raw: dto.effectiveDate,
-    });
+    const dated = (reader: Parameters<typeof stockWriteDate>[0]) =>
+      stockWriteDate(reader, { tenantId, productIds: [productId], raw: dto.effectiveDate });
+    // With a key it runs after the lookup, so a repeat whose month was filed since still gets its first answer.
+    const earlyDate = key ? undefined : await dated(this.prisma.forTenant());
     const verb = dto.mode === "SET" ? "set to" : dto.sign === "-" ? "removed" : "added";
     const restockedProductIds: string[] = [];
 
     // SA-767 L-2: lock the product, then read the stock INSIDE the tx (a SET is `counted - the
     // locked stock`). The whole tx re-runs on a 40P01 / 40001 / P2034; alerts fire once, after commit.
     const result = await retryStockTx("inventory.countProduct", () =>
-      this.stockTx(async (tx) => {
+      this.stockTx(async (tx): Promise<ProductCountResult> => {
         restockedProductIds.length = 0;
+        if (key && this.idempotency) {
+          await setStockLockTimeout(tx);
+          await this.idempotency.acquireLock(
+            this.idempotency.hashFor(key, tenantId, "stock.count"),
+            tx,
+          );
+          const hit = await this.idempotency.check<ProductCountResult>(
+            key,
+            tenantId,
+            "stock.count",
+            tx,
+          );
+          if (hit) {
+            // Read after the key lock: a first press that was still running is in this figure.
+            const { currentStock } = await tx.product.findUniqueOrThrow({
+              where: { id: productId },
+              select: { currentStock: true },
+            });
+            return { ...hit, replayed: true, stockNow: Number(currentStock) };
+          }
+        }
+        const effectiveDate = earlyDate ?? (await dated(tx));
         // SA-828a (the SA-826 order): the tenant-units SHARED lock FIRST, then the ladder on the tx,
         // then the stock lock. The factors are resolved here, never before the tx.
         const ladder = await lockedLadderOf(tx, tenantId, productId);
@@ -796,7 +854,7 @@ export class InventoryService {
           }
         }
 
-        return {
+        const saved = {
           productId,
           mode: dto.mode,
           deltaPieces: line ? Number(line.delta) : 0,
@@ -804,6 +862,10 @@ export class InventoryService {
           stockAfter: Number(line ? line.stockAfter : stockBefore),
           movementId: line?.movementId ?? null,
         };
+        if (key && this.idempotency) {
+          await this.idempotency.save(key, tenantId, "stock.count", saved, tx);
+        }
+        return saved;
       }),
     );
 

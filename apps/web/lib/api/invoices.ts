@@ -262,6 +262,8 @@ export interface Invoice extends Pick<
   editAction?: InvoiceEditAction | null;
   editBlocked?: InvoiceEditBlocked | null;
   issuedEditOn?: boolean;
+  /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
+  creditedLineIds?: string[];
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
   /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
@@ -533,7 +535,11 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
   // key only with the invoice it saved, so a refused or changed request under the same key can never write a second one.
   const [own] = useState(() => createSubmitKey());
   const keys = submitKey ?? own;
-  return useMutation<Invoice & { replayed?: boolean }, Error, CreateInvoiceDto>({
+  return useMutation<
+    Invoice & { replayed?: boolean; replacedRemoved?: boolean },
+    Error,
+    CreateInvoiceDto
+  >({
     // No answer / 5xx / already saved: the form says what it knows; the app-wide toast would contradict it.
     meta: {
       localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
@@ -545,7 +551,8 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
           headers: { "Idempotency-Key": key },
         });
         keys.renew(key);
-        return res.data;
+        // W-3296: set here, never by the server: the post after a 410 made a new invoice in place of the removed one.
+        return again && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
       } catch (err) {
         if (!invoiceCreateKeyCopy(err)) throw err;
         keys.renew(key); // 409: the person is told, and the next press saves
