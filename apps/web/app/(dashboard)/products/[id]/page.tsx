@@ -1247,6 +1247,8 @@ export default function ProductDetailPage() {
             unit: product.unit,
             currentStock,
             unitsPerBox: product.unitsPerBox,
+            packLabel: product.packLabel,
+            baseUnitLabel: product.baseUnitLabel,
             averageCost: product.averageCost != null ? Number(product.averageCost) : null,
           }}
           onClose={() => setShowCostModal(false)}

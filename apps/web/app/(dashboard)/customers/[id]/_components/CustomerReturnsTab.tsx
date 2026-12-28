@@ -21,7 +21,7 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
  */
 const PAGE = 50;
 
-function useReturnsAllowed() {
+export function useReturnsAllowed() {
   const { user } = useAuth();
   const staff = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const flag = usePlanFlag("flag.returns", { enabled: staff });

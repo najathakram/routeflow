@@ -82,6 +82,7 @@ export function invoiceCreateReplay(
         message: "That Idempotency-Key was already used for a different invoice.",
       });
     }
+    madeAt = hit.updatedAt;
     return hit.invoiceId;
   };
   const live = async (id: string) => {
@@ -108,6 +109,7 @@ export function invoiceCreateReplay(
 
   let replayed = false;
   let committedReplay = false;
+  let madeAt: string | undefined;
   return {
     /** The stored invoice for a committed replay, else null. Runs before any number is reserved. */
     async before() {
@@ -128,18 +130,33 @@ export function invoiceCreateReplay(
     },
 
     /** Row 466 and R-635 M2: the send step of create-and-send, after the commit. Returns what POST /invoices answers. */
-    deliver<T extends { id: string; status?: string }, R>(
+    deliver<T extends { id: string; status?: string; updatedAt?: Date }, R>(
       invoice: T,
       send: boolean | undefined,
-      sendInvoice: (id: string) => Promise<R>,
+      sendInvoice: (id: string, seen?: { expectedUpdatedAt?: string }) => Promise<R>,
     ): Promise<R> | T {
-      const go = send && (!replayed || (committedReplay && invoice.status === "DRAFT"));
+      const unsent = committedReplay && invoice.status === "DRAFT";
+      const moved = !!madeAt && +new Date(madeAt) !== +invoice.updatedAt!;
+      const go = send && (!replayed || (unsent && !moved));
+      const seen = { expectedUpdatedAt: madeAt };
+      // W-3358: the first press, still running, sent it meanwhile: answer as for an invoice already sent.
+      const won = async (e: any): Promise<R> => {
+        const now = e.response?.code === API_ERROR_CODES.INVOICE_STALE && (await live(invoice.id));
+        if (now && now.status !== "DRAFT") return now as R;
+        throw e;
+      };
       const out = go
-        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id))
+        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id, seen).catch(won))
         : invoice;
       // W-2754: the client says "already saved" instead of claiming a new invoice.
       if (!replayed) return out;
-      return Promise.resolve(out as R).then((answer) => ({ ...answer, replayed: true }));
+      // W-3358: saved again since its create, so the page opens it instead of saving its older form over it.
+      const changedSince = moved && (!send || unsent); // a sent one was moved by its own send
+      return Promise.resolve(out as R).then((answer) => ({
+        ...answer,
+        replayed: true,
+        ...(changedSince && { changedSince }),
+      }));
     },
 
     /** The create transaction: lock, re-check, `write`, save. Returns the new invoice or the twin's. */

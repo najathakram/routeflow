@@ -31,6 +31,7 @@ import {
   type BillPaymentLike,
 } from "./bill-cash-guard";
 import { billLinesTotal } from "./bill-lines-total";
+import { markTakenOut, takenOutOfStock } from "./bill-taken-out";
 import {
   auditBillEvent,
   auditSupplierCreditEvent,
@@ -2865,8 +2866,9 @@ export class VendorBillsService {
       this.prisma.forTenant().vendorBill.count({ where }),
       this.prisma.forTenant().vendorBill.count({ where: { status: "DRAFT", OR: needsMappingOr } }),
     ]);
+    const out = await takenOutOfStock(this.prisma, data);
     return {
-      data: data.map(withSupplierNumber),
+      data: data.map((b) => markTakenOut(withSupplierNumber(b), out)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit), needsMappingCount },
     };
   }
@@ -2904,7 +2906,7 @@ export class VendorBillsService {
       },
     });
     if (!bill) throw new NotFoundException("Vendor bill not found");
-    return withSupplierNumber(bill);
+    return markTakenOut(withSupplierNumber(bill), await takenOutOfStock(this.prisma, [bill]));
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────

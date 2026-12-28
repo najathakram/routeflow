@@ -130,6 +130,29 @@ describe.each([
   });
 });
 
+describe("W-3289 C-1: a repeated restock follows the cost rule", () => {
+  it("passes the key on and nulls the cost columns for a caller who may not see cost", async () => {
+    const { c, svc } = build(false);
+    svc.recordPurchase.mockResolvedValue({
+      id: "m9",
+      quantity: "10",
+      unitCost: "5",
+      avgCostAfter: "2.2727",
+      costValue: "50",
+      replayed: true,
+    });
+    const r: any = await c.recordPurchase({} as never, operator, "key-1");
+    expect(svc.recordPurchase).toHaveBeenCalledWith({}, "u2", "key-1");
+    expect(r).toMatchObject({
+      replayed: true,
+      quantity: "10",
+      unitCost: null,
+      avgCostAfter: null,
+      costValue: null,
+    });
+  });
+});
+
 describe("a caller who may not see cost: documents and writes", () => {
   it("the PDF is a 403 and nothing is generated", async () => {
     const { c, poPdf } = build(false);

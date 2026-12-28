@@ -66,7 +66,7 @@ function openAddVariantBeforeCatalog() {
   products = undefined;
   const utils = renderWithProviders(el);
   products = { data: [PARENT] };
-  utils.rerender(el); // the catalog query lands after the modal is already on screen
+  utils.rerender(React.cloneElement(el)); // the catalog query lands after the modal is already on screen
   return utils;
 }
 
@@ -115,7 +115,7 @@ describe("K11-27: Add variant creates and says so", () => {
     const utils = renderWithProviders(el);
     await userEvent.type(screen.getByLabelText(/^Price per/), "9.5");
     products = { data: [PARENT] };
-    utils.rerender(el);
+    utils.rerender(React.cloneElement(el));
     await waitFor(() => expect(screen.getByLabelText(/^Unit \*/)).toHaveValue("box"));
     expect(screen.getByLabelText(/^Price per box/)).toHaveValue(9.5);
   });
@@ -127,7 +127,7 @@ describe("K11-27: a late catalog never overwrites what the operator already type
     const utils = renderWithProviders(el);
     await userEvent.type(screen.getByLabelText(/^Unit \*/), "pack");
     products = { data: [PARENT] };
-    utils.rerender(el);
+    utils.rerender(React.cloneElement(el));
     // the untouched Price is filled from the parent, so we know the pre-fill ran
     await waitFor(() => expect(screen.getByLabelText(/^Price per/)).toHaveValue(12));
     expect(screen.getByLabelText(/^Unit \*/)).toHaveValue("pack");

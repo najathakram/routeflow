@@ -9,6 +9,7 @@
 - `apps/api/src/vendor-bills/bill-line-pack.ts`: `interface PackLadderProduct`, `type BillLinePackClass`, `productHasPackLadder(product)`, `knownPackHint(product)`, `classifyBillLinePack(packSize, product, unitLabel?)`
 - `apps/api/src/vendor-bills/bill-lines-total.ts`: `{BillLineAmounts}`, `billLinesTotal(items)`
 - `apps/api/src/vendor-bills/bill-locks.ts`: `lockBillRows(tx, tenantId, ids)`, `lockSupplierCredits(tx, tenantId, scope)`
+- `apps/api/src/vendor-bills/bill-taken-out.ts`: `takenOutOfStock(prisma, bills)`, `markTakenOut(bill, out)`
 - `apps/api/src/vendor-bills/dto/bulk-mark-paid.dto.ts`: `BulkMarkPaidDto`
 - `apps/api/src/vendor-bills/dto/check-vendor-bill-duplicate.dto.ts`: `CheckVendorBillDuplicateDto`
 - `apps/api/src/vendor-bills/dto/create-vendor-bill.dto.ts`: `VendorBillItemDto`, `CreateVendorBillDto`

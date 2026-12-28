@@ -52,6 +52,7 @@ import {
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
+import { revertedText, TakenOutOfStockNote } from "../_components/TakenOutOfStock";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { alreadySaved, paymentFailureToast } from "@/lib/api/supplier-payments";
@@ -633,8 +634,7 @@ function RevertToDraftModal({
           can then edit the bill and mark it as received again.
         </p>
         <p className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-yellow-700">
-          <strong>Note:</strong> Stock quantities are decremented and product average costs are
-          reversed to their pre-receipt values, exactly undoing the original receive.
+          <strong>Note:</strong> Only the stock that receiving this bill added is taken back out.
         </p>
       </div>
     </Modal>
@@ -1160,7 +1160,7 @@ export default function VendorBillDetailPage() {
         setIsRevertOpen(false);
         toast({
           title: "Bill reverted to draft",
-          description: `Bill ${bill.billNumber} is now in Draft status. Inventory has been reversed.`,
+          description: revertedText(bill),
           variant: "success",
         });
       },
@@ -1480,6 +1480,8 @@ export default function VendorBillDetailPage() {
           )}
         </div>
       </div>
+
+      {bill.takenOutOfStock && <TakenOutOfStockNote />}
 
       {/* Unmapped-items warning: costs only sync for product-linked lines */}
       {status === "DRAFT" &&

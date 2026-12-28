@@ -144,10 +144,14 @@ export function packCostPin(
 }
 
 /** 409: the save introduces a pack on a product that holds stock or cost and does not say what the stock number meant. */
-export function packReadingRequiredError(): ConflictException {
+export function packReadingRequiredError(
+  bills?: { cameIn: number; wentOut: number } | null,
+): ConflictException {
   return new ConflictException({
     code: API_ERROR_CODES.PACK_READING_REQUIRED,
     message: "This product holds stock or cost. Say whether its stock number is boxes or pieces.",
+    // W-3356: what the bills say, for the question's words.
+    ...bills,
   });
 }
 

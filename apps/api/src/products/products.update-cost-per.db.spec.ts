@@ -1,10 +1,9 @@
 /**
  * W-2207 PR 4, real Postgres, throwaway `qa-*` tenant, dummy data. A product edit's `standardCost` that names its unit
  * (`per`) converts at the pack the SAME save leaves: a box cost typed with a pack change (5 to 10 pieces) is read at
- * 10, and a stale `expectedFactor` is a 409 COST_UNIT_STALE with nothing written. DB lane.
+ * 10, and one typed for another size than the product has now is stored for the pieces the person saw. DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
-import { ConflictException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { ProductsService } from "./products.service";
 import { ProductFamiliesService } from "./product-families.service";
@@ -155,15 +154,11 @@ describeDb("W-2207 product edit standardCost names its unit: real Postgres", () 
     ).toBeNull();
   });
 
-  it("a box cost on its own converts at the stored pack; a stale expectedFactor is a 409", async () => {
+  it("a box cost on its own converts at the stored pack; one typed for 6 pieces is stored for 6", async () => {
     const p = await seed("alone");
     await edit(p.id, { standardCost: "12", per: "pack", expectedFactor: 5 });
     expect(await costOf(p.id)).toBe(2.4);
-    const err = await edit(p.id, { standardCost: "30", per: "pack", expectedFactor: 6 }).catch(
-      (e: unknown) => e,
-    );
-    expect(err).toBeInstanceOf(ConflictException);
-    expect((err as ConflictException).getResponse()).toMatchObject({ code: "COST_UNIT_STALE" });
-    expect(await costOf(p.id)).toBe(2.4);
+    await edit(p.id, { standardCost: "30", per: "pack", expectedFactor: 6 });
+    expect(await costOf(p.id)).toBe(5);
   });
 });

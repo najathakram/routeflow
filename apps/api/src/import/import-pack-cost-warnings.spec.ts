@@ -146,6 +146,47 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
     });
   });
 
+  describe("W-3404: a first box size keeps the Rate, which now counts for the box", () => {
+    const widget = {
+      name: "Widget",
+      sku: "W-1",
+      barcode: null,
+      kind: "STANDARD",
+      parentProductId: null,
+      unit: "each",
+      unitsPerBox: null,
+      currentStock: 0,
+      pricePerUnit: 15,
+      priceTier2: 13,
+      standardCost: null,
+      averageCost: null,
+      trackedSubcategoryId: null,
+    };
+    const warned = async (product: object, csv: string) => {
+      stubProductCatalog(prisma, { ...widget, ...product });
+      return (await preview(csv)).rows[0].warnings;
+    };
+
+    it.each([
+      ["Rate left out", "SKU,Units Per Box\nW-1,5\n"],
+      ["Rate blank", "SKU,Rate,Units Per Box\nW-1,,5\n"],
+      ["the same Rate", "SKU,Rate,Units Per Box\nW-1,15.00,5\n"],
+    ])("A1: %s: the row says what the Rate counts for now", async (_name, csv) => {
+      expect(await warned({}, csv)).toEqual([
+        "Rate 15.00 is kept and now counts for a box of 5 (3.00 each). If it was the price of one piece, put 75.00 in Rate, and T2 to T5 the same way, then import again.",
+      ]);
+    });
+
+    it.each([
+      ["the row changes Rate", {}, "SKU,Rate,Units Per Box\nW-1,75.00,5\n"],
+      ["the row sets no size", {}, "SKU,Item Name\nW-1,Widget B\n"],
+      ["a size was there already", { unitsPerBox: 5 }, "SKU,Units Per Box\nW-1,6\n"],
+      ["the price was per case all along", { unit: "case" }, "SKU,Units Per Box\nW-1,5\n"],
+    ])("A1 guard: %s: no such note", async (_name, product, csv) => {
+      expect(((await warned(product, csv)) ?? []).join(" ")).not.toContain("now counts for");
+    });
+  });
+
   describe("W-2407 B-a/B-b: a plain Cost that looks like a whole box says so, on every path", () => {
     const boxed = {
       name: "acme-cola",
@@ -170,7 +211,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         action: "update",
         changes: { standardCost: { from: 4.95, to: 24.75 } },
         warnings: [
-          "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box. If so, put it in the Cost per box column, or correct it in the product editor.",
+          "Cost is above the price of one piece (Rate divided by Units Per Box). The cost may be for a whole box, or the Rate for one piece. Put a whole-box cost in the Cost per box column, and the price of a whole box in Rate, then import again.",
         ],
       });
       expect(out.warnings).toEqual(
@@ -230,7 +271,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       const out = await preview("Name,Rate,Units Per Box,Cost per box\nacme-cola,20,5,24.75\n");
 
       expect(out.rows[0].warnings).toEqual([
-        "Cost per box 24.75 is above the Rate 20.00. Check both figures in the file, then import again.",
+        "A box cost of 24.75 is above the Rate 20.00. Check both figures in the file, then import again.",
       ]);
     });
   });

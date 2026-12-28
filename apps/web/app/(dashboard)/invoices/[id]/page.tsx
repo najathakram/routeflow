@@ -90,7 +90,9 @@ import {
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
 import { copyMenuItems } from "./_components/sell-again";
+import { InvoiceMoreMenu, InvoiceReturns } from "./InvoiceMoreMenu";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
+import { creditNoteOf } from "./credit-note-of";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
@@ -114,6 +116,7 @@ import { EditPaymentModal } from "./_components/EditPaymentModal";
 import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { type PaymentFormState } from "./_components/payment-form";
+import { FailedReloadNotice } from "./FailedReloadNotice";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
 import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
 import { type PaymentStart } from "@/components/CustomerRecordPaymentModal";
@@ -200,22 +203,6 @@ import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
-
-// ─── Credit-note relation on a payment row ─────────────────────────────────────
-// WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
-// reason, ...}` on CREDIT_NOTE payments. The shared `InvoicePayment` type
-// (lib/api/invoices.ts) isn't part of this package's file set, so read it via a
-// local, narrowly-typed cast rather than widening that shared interface here.
-interface PaymentCreditNoteInfo {
-  id: string;
-  creditNoteNumber: string;
-  reason?: string | null;
-}
-
-function creditNoteOf(pmt: InvoicePayment): PaymentCreditNoteInfo | null {
-  const withCn = pmt as unknown as { creditNote?: PaymentCreditNoteInfo | null };
-  return withCn.creditNote ?? null;
-}
 
 function methodBadgeClass(method: string) {
   return PAYMENT_METHOD_COLORS[method as AnyPaymentMethod] ?? "bg-gray-100 text-gray-600";
@@ -376,6 +363,7 @@ function WriteOffModal({
   invoiceNumber,
   amount,
   isPending,
+  notice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -384,6 +372,7 @@ function WriteOffModal({
   /** The balance still owed, already formatted: it is what the write-off takes off the books. */
   amount: string;
   isPending: boolean;
+  notice: React.ReactNode;
 }) {
   const [reason, setReason] = React.useState("");
   const [error, setError] = React.useState("");
@@ -424,6 +413,7 @@ function WriteOffModal({
       }
     >
       <form id="write-off-form" onSubmit={handleSubmit} className="space-y-3">
+        {notice}
         <div className="flex items-start gap-2 rounded-lg bg-yellow-50 p-3">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600" />
           <p className="text-sm text-yellow-800">
@@ -579,7 +569,10 @@ export default function InvoiceDetailPage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError } = useInvoice(id);
+  const query = useInvoice(id);
+  const { data: invoice, isLoading } = query;
+  const failed = (query.error as { response?: { status?: number } } | null)?.response?.status;
+  const gone = !invoice || failed === 404 || failed === 403; // any other failed reload keeps the loaded invoice
   // Sourced from the invoice payload, NOT useInvoiceSettings(): /settings/invoice
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
@@ -702,9 +695,9 @@ export default function InvoiceDetailPage() {
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
     setTitle(invoice?.invoiceNumber ?? "Invoice", {
-      pageHasH1: !isLoading && !isError && !!invoice,
+      pageHasH1: !isLoading && !gone,
     });
-  }, [invoice, isLoading, isError, setTitle]);
+  }, [invoice, isLoading, gone, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -758,7 +751,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (isError || !invoice) {
+  if (gone) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Invoice not found.</p>
@@ -1373,9 +1366,11 @@ export default function InvoiceDetailPage() {
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
+  const reloadNotice = <FailedReloadNotice query={query} />;
 
   return (
     <div className="space-y-4 p-6">
+      {reloadNotice}
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-sm:w-full">
@@ -1594,7 +1589,9 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* More actions (...) */}
-            <OrdersMoreMenu
+            <InvoiceMoreMenu
+              key={invoice.id}
+              invoice={invoice}
               onCloseAutoFocus={adjustMenu.onCloseAutoFocus}
               items={[
                 ...(folded
@@ -2105,6 +2102,7 @@ export default function InvoiceDetailPage() {
             />
           )}
 
+          <InvoiceReturns invoice={invoice} />
           <span id="payment-history" className="block scroll-mt-24" />
           <Card title="Payment History">
             {payments.length === 0 ? (
@@ -2386,6 +2384,7 @@ export default function InvoiceDetailPage() {
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
         prefill={paymentPrefill}
+        notice={reloadNotice}
         onKeepAsCredit={
           // W-2858: the shared walk-in row keeps no credit
           invoice.customer?.isWalkIn ? undefined : (f, file) => setCreditStart({ ...f, file })
@@ -2415,7 +2414,8 @@ export default function InvoiceDetailPage() {
         isOpen={!!editingPayment}
         onClose={() => setEditingPayment(null)}
         onSave={handleSavePayment}
-        payment={editingPayment}
+        payment={payments.find((p) => p.id === editingPayment?.id) ?? editingPayment}
+        notice={reloadNotice}
         maxAmount={editPaymentMax}
         isPending={updatePayment.isPending}
       />
@@ -2458,7 +2458,7 @@ export default function InvoiceDetailPage() {
         onConfirm={handleVoid}
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
-        cancelsSale={invoice.voidCancelsSale}
+        sale={invoice}
       />
 
       <Modal
@@ -2495,6 +2495,7 @@ export default function InvoiceDetailPage() {
         invoiceNumber={invoice.invoiceNumber}
         amount={fmt(balanceDue)}
         isPending={writeOffInvoice.isPending}
+        notice={reloadNotice}
       />
 
       <EditTermsModal
@@ -2619,8 +2620,8 @@ export default function InvoiceDetailPage() {
           orderId={(invoice as any).orderId}
         />
       )}
-      {duplicateDialog}
-      {rw.dialog}
+      <React.Fragment key="duplicate-warning">{duplicateDialog}</React.Fragment>
+      <React.Fragment key="unvoid-warning">{rw.dialog}</React.Fragment>
     </div>
   );
 }

@@ -152,7 +152,7 @@ export function useSaleSubmit({
   router,
   unitRefusal,
 }: SaleSubmitDeps) {
-  const answer = useInvoiceCreateAnswer(useToast()); // W-3296: its message closes on the next press
+  const answer = useInvoiceCreateAnswer(useToast(), router); // W-3296: its message closes on the next press
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
