@@ -880,6 +880,11 @@ model OrderItem {
   // live product — a later packaging change must not re-interpret past lines.
   // Null for lines created before the snapshot shipped (fall back to live upb).
   unitsPerBox                Int?
+  // W-3345: the product's pack on the day this line was sold, also on a line counted in packs (no boxes/pieces), where
+  // unitsPerBox stays null. 1 = the product had no pack. To be written by the order stock code when the line's first pieces
+  // leave, then changed only by the order's own edit, never by a bill. Null = not known (an old line): sized as before.
+  // No writer or reader yet.
+  packAtSale                 Int?
   // BUY_N_GET_M sale-time snapshot: whole free selling units this line received,
   // floor(qtyUnits / (N+M)) * M (N=Promotion.minQty, M=Promotion.value). 0/null for
   // every non-BOGO line (PERCENT/FIXED/QTY_BREAK/no promo — unaffected). Recomputed
@@ -930,6 +935,17 @@ model OrderItem {
   // backorderPieces* helpers, never read by money, invoice, stock or status code. 0 = not
   // backordered OR unknown (history is not backfilled; a recreate-mode edit resets it).
   backorderedPieces          Decimal                 @default(0) @db.Decimal(10, 3)
+  // W-3345, the stock design: where this line's PIECES are (`currentStock`'s unit). To be written only by the order stock
+  // code, in the transaction of its stock row. All nullable, no default, no backfill; no writer or reader yet.
+  // Off the shelf for this sale, before returns; an order's lines add up to its SALE rows with the sign turned. Null = not
+  // recorded (an old line): max(qty, deliveredQty), on a draft deliveredQty, as read today; a cancelled line has none out.
+  outPieces                  Decimal?                @db.Decimal(10, 3)
+  // Put back by a cut nobody explained, not yet named by a return. Null = none.
+  backPieces                 Decimal?                @db.Decimal(10, 3)
+  // Put back by an answer ("Back on the shelf", "Never left"), not yet named by a return. Null = none.
+  saidBackPieces             Decimal?                @db.Decimal(10, 3)
+  // Off the bill, but the customer has them. A return never changes it. Null = none.
+  keptPieces                 Decimal?                @db.Decimal(10, 3)
   /// F1(i) SA ruling (#3418): who AUTHORED this line, 'STAFF' | 'BUYER' (line-author-channel.ts
   /// ORDER_ITEM_AUTHOR_CHANNELS), written by every new-code line write from the ACTING principal; a merge
   /// carries the folded line's own author. NULL = written before the marker: read through the order-level
@@ -1349,6 +1365,9 @@ model ReturnItem {
   // unit like `qty`. Frozen once at receive; every money reader prices `qty - neverBilledQty`. Null = all billed (every row
   // before this column, and every INLINE row, SA-1544 L-3).
   neverBilledQty Decimal? @db.Decimal(10, 3)
+  // W-3345: for which other order line some of this item's pieces count, and how many. To be written by the order stock code,
+  // at a return and at a cut, never at create. Null = all its pieces count for its own line. No writer or reader yet.
+  alreadyBack    Json?
 }
 
 // ─── Customer Special Prices ──────────────────────────────────────────────────
