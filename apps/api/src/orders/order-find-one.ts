@@ -7,7 +7,7 @@
 
 import { ForbiddenException, Logger, NotFoundException } from "@nestjs/common";
 import { attachPaymentCreditNotes, ORDER_INVOICES_SELECT } from "./order-payment-credit-notes";
-import { attachInvoicesNeedReview } from "./order-invoices-review";
+import { attachInvoicesNeedReview, attachPickupDue } from "./order-invoices-review";
 import { attachOrderInvoiceOverdue } from "./order-invoice-overdue";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { attachOrderToCollect } from "./order-to-collect";
@@ -33,6 +33,7 @@ import * as carrierGuard from "./order-carrier-guard";
 import { creditedOrderLineIdsOf } from "../invoices/invoice-edit-policy";
 import { editRevertedInvoicesFor, seesSentRevertConfirm } from "../invoices/order-edit-revert-set";
 import { attachLineEditModes } from "./delivered-line-facts";
+import { attachToBill } from "../invoices/remaining-to-bill";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { OrdersService } from "./orders.service";
 
@@ -175,12 +176,14 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
 
   await attachPaymentCreditNotes(self.prisma.forTenant(), order); // #2404
   await attachInvoicesNeedReview(self.prisma.forTenant(), order, user); // B1116 (staff only)
+  await attachPickupDue(order, user, self.invoicesService); // W-2667 (staff only)
   await attachOrderToCollect(self.prisma.forTenant(), order, user); // SA-1026 (staff only)
   await attachOrderInvoiceOverdue(self.prisma, order, user, () =>
     tenantTimeZone(self.prisma, { tenantId: order.tenantId }),
   ); // W-1995 (staff only): each invoice's dueDate, balanceDue, isOverdue
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
+  await attachToBill(self.prisma.forTenant(), [order], user.role, self.featureConfig); // W-2938 (staff only)
   if (seesSentRevertConfirm(user.role)) {
     const creditedLineIds = await creditedOrderLineIdsOf(self.prisma.forTenant(), order);
     Object.assign(order, { creditedLineIds }); // W-3138 (staff only)

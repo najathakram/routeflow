@@ -116,7 +116,7 @@ export async function carrierEditGuard(
  * B215: the statuses whose linked invoice(s) are re-synced IN PLACE after an item edit
  * (`postDeliveryEdit`) instead of reconciled as an open pending-mirror draft.
  */
-const POST_DELIVERY_EDIT_STATUSES: ReadonlySet<string> = new Set([
+export const POST_DELIVERY_EDIT_STATUSES: ReadonlySet<string> = new Set([
   OrderStatus.OUT_FOR_DELIVERY,
   OrderStatus.PARTIALLY_DELIVERED,
   OrderStatus.DELIVERED,

@@ -28,6 +28,11 @@ jest.mock("../invoices/correction/sibling-group", () => ({
   ...jest.requireActual("../invoices/correction/sibling-group"),
   assertEachSiblingKeepsALine: jest.fn(),
 }));
+// W-3086: which invoices were behind the order before the edit is not asked here.
+jest.mock("../invoices/resync-plan", () => ({
+  ...jest.requireActual("../invoices/resync-plan"),
+  loadResyncInputs: jest.fn().mockResolvedValue(null),
+}));
 jest.mock("../returns/return-customer-lock", () => ({ lockReturnCustomersOf: jest.fn() }));
 
 const TX = { marker: "tx" };
@@ -63,7 +68,7 @@ describe("SA-1536 (ab) / SA-1544 (aq) (ar) restateInvoices", () => {
     await dl.restateInvoices(tx, MAP);
     expect(dl.restatedInTx()).toBe(true); // wrong value: false (the tail would resync and follow prices again)
     expect(resync).toHaveBeenCalledTimes(1);
-    const [orderId, passedTx, after, actor] = resync.mock.calls[0];
+    const [orderId, , passedTx, after, actor] = resync.mock.calls[0];
     expect(orderId).toBe("order-1");
     expect(passedTx).toBe(tx);
     expect(after).toBeDefined();

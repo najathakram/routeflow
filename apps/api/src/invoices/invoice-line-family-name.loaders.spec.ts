@@ -57,7 +57,7 @@ describe("the order reads behind an order-edit rebuild ask for the family (F1)",
       invoice: { findMany: jest.fn().mockResolvedValue([draft("d1"), draft("d2")]) },
       order: { findUnique: c.findUnique },
     };
-    await reconcileSplitOrderDrafts({} as any, "o1", "order", db);
+    await reconcileSplitOrderDrafts({} as any, "o1", { basis: "order" }, db);
     expect(c.select()).toEqual(ORDER_LINE_PRODUCT_SELECT);
   });
 

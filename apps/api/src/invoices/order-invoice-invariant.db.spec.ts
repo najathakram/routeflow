@@ -506,6 +506,7 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
     await raw.trackedCategory
       .deleteMany({ where: { id: { in: regulatedCats } } })
       .catch(() => undefined);
+    await raw.creditNote.deleteMany({ where: { tenantId } });
     await raw.customer.deleteMany({ where: { tenantId } });
     await raw.user.deleteMany({ where: { id: { in: userIds } } });
     await raw.tenant.deleteMany({ where: { id: tenantId } });
@@ -581,6 +582,39 @@ describeDb("B1659 A-19: INV-1 holds or the write is refused, for each path", () 
           { isCreateMerge: true },
         ),
       );
+    },
+    "switch-on credited edit": async () => {
+      const s = await healthy("PENDING");
+      const invoice = await raw.invoice.findFirstOrThrow({ where: { orderId: s.o.id } });
+      await raw.creditNote.create({
+        data: {
+          tenantId,
+          customerId,
+          invoiceId: invoice.id,
+          creditNoteNumber: `CN-B1659I-${randomUUID().slice(0, 8)}`,
+          amount: 10,
+          status: "ISSUED",
+        },
+      });
+      const was = orders.featureConfig;
+      orders.featureConfig = { getEffectiveMode: async () => "on" };
+      try {
+        return await rowF(s.o.id, () =>
+          orders.updateOrderItems(
+            s.o.id,
+            {
+              replaceAll: true,
+              items: [
+                { productId: s.p1, qty: 6 },
+                { productId: s.p2, qty: 4 },
+              ],
+            },
+            who("OPERATOR", operatorUserId),
+          ),
+        );
+      } finally {
+        orders.featureConfig = was;
+      }
     },
     replay: async () => {
       const s = await poisoned("DELIVERED", { partial: true });

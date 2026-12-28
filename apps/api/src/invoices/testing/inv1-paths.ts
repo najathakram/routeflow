@@ -28,6 +28,8 @@ export const PATHS = [
   "W17 unvoid",
   "W22 strike-off",
   "W25 merge leaves a draft partial",
+  // W-2667: a staff edit of a credited sale with the invoice-first switch on
+  "switch-on credited edit",
 ] as const;
 
 export type Path = (typeof PATHS)[number];

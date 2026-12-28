@@ -12,6 +12,8 @@ export interface SplitInvoiceLine {
   productName: string;
   qty: number;
   invoicedQty: number;
+  /** What can be billed now: less than `qty - invoicedQty` when not all of it arrived (W-3435). */
+  open: number;
   unitPrice: number;
   /** Stored order-line subtotal — the agreed money the server prorates. */
   subtotal: number | null;
@@ -30,6 +32,7 @@ export interface SplitSourceLine {
   id: string;
   qty: Numeric;
   invoicedQty?: Numeric;
+  toBill?: Numeric;
   unitPrice: Numeric;
   subtotal?: Numeric;
   boxes?: Numeric;
@@ -48,6 +51,7 @@ export function toSplitInvoiceLine(li: SplitSourceLine, productName: string): Sp
     productName,
     qty: Number(li.qty),
     invoicedQty: Number(li.invoicedQty ?? 0),
+    open: Number(li.toBill ?? Number(li.qty) - Number(li.invoicedQty ?? 0)),
     unitPrice: Number(li.unitPrice),
     subtotal: optNum(li.subtotal),
     boxes: optNum(li.boxes),
