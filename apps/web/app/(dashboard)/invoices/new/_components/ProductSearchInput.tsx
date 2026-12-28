@@ -17,6 +17,7 @@ import {
 } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { scanLevelForHit } from "../../invoice-scan-level";
+import { scanCodeIsShared } from "../../../orders/_components/scan/useScanCodeHandler";
 import { fmt } from "@/lib/formatting";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import type { SellLevel } from "@routeflow/pricing";
@@ -61,12 +62,15 @@ export function ProductSearchInput({
     product?: Record<string, unknown>,
     /** #2717 M4a-1: the level a SCAN resolved (undefined for a picker tap). */
     scanLevel?: SellLevel,
+    /** W-3272: the scanned code belongs to more than one level. */
+    shared?: boolean,
     /** W-745: false = the pick was refused (the customer's prices are not confirmed); the box keeps what was typed. */
   ) => boolean | void;
   onCreateProduct?: (searchTerm: string) => void;
   onBarcodeNotFound?: (barcode: string) => void;
 }) {
   const [query, setQuery] = React.useState(value);
+  React.useEffect(() => setQuery(value), [value]); // the page can put the line back
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const [expandedParentId, setExpandedParentId] = React.useState<string | null>(null);
@@ -134,7 +138,7 @@ export function ProductSearchInput({
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
-  function selectProduct(p: any, scanLevel?: SellLevel) {
+  function selectProduct(p: any, scanLevel?: SellLevel, shared?: boolean) {
     if (isFamilyProduct(p)) return; // a FAMILY is a container, never a line (B1215 C7)
     const label = displayProductName(p);
     const accepted = onChange(
@@ -145,6 +149,7 @@ export function ProductSearchInput({
       p.unitsPerBox ? Number(p.unitsPerBox) : undefined,
       p,
       scanLevel,
+      shared,
     );
     if (accepted !== false) setQuery(label);
     setOpen(false);
@@ -190,13 +195,18 @@ export function ProductSearchInput({
               .get(`/products/barcode/${encodeURIComponent(code)}`)
               .then((r) => r.data);
             if (product) {
-              selectProduct(product, scanLevelForHit(code, product));
+              selectProduct(
+                product,
+                scanLevelForHit(code, product),
+                scanCodeIsShared(code, product),
+              );
               return;
             }
           } catch {
             // product not found by barcode
           }
           // Not found — open create-product modal with scanned code as SKU
+          setOpen(false);
           if (onBarcodeNotFound) {
             onBarcodeNotFound(code);
           }

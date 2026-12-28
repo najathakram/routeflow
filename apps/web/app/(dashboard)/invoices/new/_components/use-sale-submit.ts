@@ -26,6 +26,7 @@ export interface LineItemState extends InvoiceUnitFields {
   /** W-2606: added by "Add a charge": a typed fee line with no product. */
   charge?: boolean;
   category?: string; // product category — for the per-category margin floor
+  was?: LineItemState; // W-3272: the line before the typing in its product field (never sent or stored)
 }
 
 /**

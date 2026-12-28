@@ -1,54 +1,156 @@
 import * as React from "react";
 import { customerTierFor } from "@routeflow/pricing";
+import { pendingScanDecision, type SellLevel } from "@routeflow/pricing";
+import { isShapedLine, UNITS_LOADING_SCAN_MESSAGE } from "@/lib/default-unit-line";
+import { mergeIntoPackLine } from "./invoice-line-unit-adapter";
+import { bumpInvoiceLine } from "../invoice-scan-level";
 import { catalogPricing } from "./invoice-catalog-price";
+import { createEmptyItem } from "./line-item";
 import type { LineItemState } from "./_components/use-sale-submit";
 
+/** W-3308: the latest render's handler per key, so a lookup answered late runs against the page as it is now. */
+function useLatest() {
+  const fns = React.useRef(new Map<string, (...args: any[]) => any>());
+  return <A extends any[], R>(
+    key: string,
+    refused: (args: A) => boolean, // asked of the render the scan or pick began in
+    fn: (...args: A) => R,
+  ) => {
+    fns.current.set(key, fn);
+    return (...args: A): R | false => (refused(args) ? false : fns.current.get(key)!(...args));
+  };
+}
+
 /**
- * A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
- * prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
+ * W-3308 / SA-890: once the customer's prices are confirmed, a pack line picked here whose price nobody typed takes the
+ * customer's price. A line added while they loaded (`waiting`) also gets its last-price start now.
  */
 export function useScanLines(o: {
   customer: { id: string; pricingTier?: number } | null;
   blockPick: boolean;
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
+  waiting: React.RefObject<Set<string>>;
   picked: React.RefObject<Map<string, any>>;
   priceMap: Record<string, number>;
   tierFor: (productId: string) => number;
   layerLineFor: (product: any) => Parameters<typeof catalogPricing>[1]["layerLine"];
+  startOf: (
+    productId: string,
+    fresh: ReturnType<typeof catalogPricing>,
+    layered: boolean,
+    unitsPerBox: number | undefined,
+  ) => Partial<LineItemState>;
 }) {
-  const { customer, blockPick, setItems, picked, priceMap, tierFor, layerLineFor } = o;
-  React.useEffect(() => {
+  const { customer, blockPick, setItems, waiting } = o;
+  function reprice(it: LineItemState, waited = false): LineItemState {
+    const product = it.productId ? o.picked.current!.get(it.productId) : undefined;
+    if (!customer || !product || it.priceEdited || it.unitLabel) return waited ? { ...it } : it;
+    if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
+    const layerLine = o.layerLineFor(product);
+    const fresh = catalogPricing(product, {
+      customerTier: customerTierFor(undefined, customer.pricingTier),
+      customerPrice: o.priceMap[product.id],
+      lineTier: o.tierFor(product.id),
+      layerLine,
+    });
+    if (!waited && fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
+    const special = fresh.effectivePrice !== fresh.listPrice;
+    return {
+      ...it,
+      unitPrice: fresh.effectivePrice,
+      regularPrice: special ? fresh.listPrice : undefined,
+      isSpecialPrice: special,
+      pricing: fresh.pricing,
+      listPrice: fresh.listPrice,
+      priceType: fresh.priceType,
+      tierPrices: fresh.tierPrices,
+      overrideReason: undefined,
+      startedFrom: undefined, // a start never follows a customer switch, nor re-starts
+      ...(waited ? o.startOf(product.id, fresh, !!layerLine, it.unitsPerBox) : {}),
+    };
+  }
+  // A layout effect: a provisional price is never painted with Save enabled.
+  React.useLayoutEffect(() => {
     if (!customer || blockPick) return;
+    const waited = new Set(waiting.current);
+    waiting.current!.clear();
     setItems((prev) => {
-      let changed = false;
       const next = prev.map((it) => {
-        const product = it.productId ? picked.current!.get(it.productId) : undefined;
-        if (!product || it.priceEdited || it.unitLabel) return it;
-        if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
-        const fresh = catalogPricing(product, {
-          customerTier: customerTierFor(undefined, customer.pricingTier),
-          customerPrice: priceMap[product.id],
-          lineTier: tierFor(product.id),
-          layerLine: layerLineFor(product),
-        });
-        if (fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
-        changed = true;
-        const special = fresh.effectivePrice !== fresh.listPrice;
-        return {
-          ...it,
-          unitPrice: fresh.effectivePrice,
-          regularPrice: special ? fresh.listPrice : undefined,
-          isSpecialPrice: special,
-          pricing: fresh.pricing,
-          listPrice: fresh.listPrice,
-          priceType: fresh.priceType,
-          tierPrices: fresh.tierPrices,
-          overrideReason: undefined,
-          startedFrom: undefined, // a start never follows a customer switch, nor re-starts
-        };
+        const waits = waited.has(it.key);
+        // a typed-over line is priced through what it was
+        return it.productId || !it.was
+          ? reprice(it, waits)
+          : { ...it, was: reprice(it.was, waits) };
       });
-      return changed ? next : prev;
+      return next.some((it, i) => it !== prev[i]) ? next : prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
   }, [customer?.id, blockPick]);
+  const change = (key: string, fn: (it: LineItemState) => LineItemState) =>
+    setItems((prev) => prev.map((it) => (it.key === key ? fn(it) : it)));
+  return {
+    latest: useLatest(),
+    putBack: (key = "") => change(key, lineHeld),
+    typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
+  };
+}
+
+/** What typing leaves of a line: a product goes at once, with its price; a line without one keeps everything. */
+const cleared = (it: LineItemState): LineItemState => {
+  const { key, qty, discount, taxable } = it;
+  return it.productId ? { ...createEmptyItem(), key, qty: qty || 1, discount, taxable } : it;
+};
+
+/** W-3272: the line before the typing in its field, unless anything else on it changed since; else the line itself. */
+export function lineHeld(it: LineItemState): LineItemState {
+  if (it.productId || !it.was) return it;
+  const typed = cleared(it.was);
+  const fields = ["unitPrice", "priceEdited", "qty", "discount", "taxable"] as const;
+  return fields.every((k) => it[k] === typed[k]) ? it.was : it;
+}
+
+/** No prices: a pick is refused. Typing is no pick, and one more of the line's product passes. */
+export const failedPick = (failed: boolean, it: LineItemState) => (args: unknown[]) =>
+  failed && !!args[1] && !(args[6] && lineHeld(it).productId === args[1]);
+
+/** A key typed in a line's product field. The old name in full again is the old line again. */
+function typeOver(it: LineItemState, description: string): LineItemState {
+  const held = lineHeld(it);
+  if (held !== it && held.description === description) return held;
+  const was = !description ? undefined : it.productId ? { ...it, was: undefined } : it.was;
+  return { ...cleared(it), description, was };
+}
+
+/** W-3308: the kept draft leaves out a product picked while the prices load; its row stays as it was before. */
+export function draftLines(items: LineItemState[], waiting: Set<string>): LineItemState[] {
+  return items.flatMap((it) => {
+    if (!it.productId || !waiting.has(it.key)) return [it];
+    return it.was ? draftLines([it.was], waiting) : [];
+  });
+}
+
+/** The line as it was plus one of what was scanned; a unit line is left for the scan field's own add. */
+export function scanAgainWith(o: {
+  unitsOn: boolean;
+  toast: (t: { title: string; variant: "info" }) => void;
+  setItems: (change: (lines: LineItemState[]) => LineItemState[]) => void;
+  add: (product: any, level: SellLevel, opts: { startOnDefaultUnit: boolean }) => void;
+}) {
+  return (was: LineItemState, product: any, level: SellLevel, dflt: boolean) => {
+    const shape = { startOnDefaultUnit: was.startOnDefaultUnit, shaped: isShapedLine(was) };
+    const refused = o.unitsOn && pendingScanDecision(shape, { mapsToDefault: dflt }) === "refuse";
+    if (refused) o.toast({ title: UNITS_LOADING_SCAN_MESSAGE, variant: "info" });
+    const oneMore = (line: LineItemState) => {
+      if (!o.unitsOn) return bumpInvoiceLine(line, level);
+      return refused || line.unitLabel ? line : mergeIntoPackLine(line, level, dflt);
+    };
+    o.setItems((prev) =>
+      prev.map((it) => {
+        const base = lineHeld(it);
+        return it.key === was.key && base.productId === product.id ? oneMore(base) : it;
+      }),
+    );
+    // a unit line: the scan goes where the scan field would put it
+    if (o.unitsOn && was.unitLabel) o.add(product, level, { startOnDefaultUnit: dflt });
+  };
 }
