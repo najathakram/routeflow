@@ -831,6 +831,44 @@ async function buildStockTodayWorld() {
       },
       receiveReturn: () => as(() => returns.receive(s.returnId, admin.sub, { restock: undefined })),
       cancelReturn: (by: Role = "admin") => as(() => returns.cancel(s.returnId, users[by])),
+      /** The office's buttons on returns/[id]/page.tsx, up to `status`; PROCESSED is an old return's state no button sets. */
+      async returnAt(status: string, o: { keep?: boolean; notes?: string } = {}) {
+        await s.returnForm(10, { receive: false });
+        const data = { notes: o.notes ?? null };
+        await prisma.return.update({ where: { id: s.returnId }, data });
+        if (status === "PENDING") return;
+        await as(() => returns.approve(s.returnId));
+        if (status === "APPROVED") return;
+        await as(() => returns.markInTransit(s.returnId));
+        if (status === "IN_TRANSIT") return;
+        await as(() => returns.receive(s.returnId, admin.sub, { restock: o.keep }));
+        if (status === "PROCESSED")
+          await prisma.return.update({ where: { id: s.returnId }, data: { status } });
+        if (status === "REFUNDED") await s.creditReturn();
+      },
+      theReturn: () => prisma.return.findUniqueOrThrow({ where: { id: s.returnId } }),
+      /** Both presses wait on the return's row, `first` in front; then the row is let go. */
+      async bothAtOnce(first: () => Promise<unknown>, second: () => Promise<unknown>) {
+        const presses: Promise<PromiseSettledResult<unknown>[]>[] = [];
+        await prisma.$transaction(
+          async (tx: any) => {
+            await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${s.returnId} FOR UPDATE`;
+            for (const press of [first, second]) {
+              presses.push(Promise.allSettled([press()]));
+              for (let tries = 0; ; tries += 1) {
+                const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`
+                  SELECT count(*)::int AS n FROM pg_stat_activity
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+                if (n >= presses.length) break;
+                if (tries > 100) throw new Error("a press never reached the lock");
+                await new Promise((resolve) => setTimeout(resolve, 25));
+              }
+            }
+          },
+          { timeout: 20_000 },
+        );
+        return (await Promise.all(presses)).map(([answer]) => answer.status);
+      },
       // ── Return sheet on the order: RecordInlineReturnDialog.tsx:434 (packages/returns `buildCaptureRequest`) ──
       async returnSheet(pieces: number, key: string = randomUUID()) {
         const t = split(pieces, await packOf());
@@ -1048,6 +1086,10 @@ interface Fault extends Story {
   todayB?: number;
   ref: string;
 }
+
+/** W-3447: the customer's own words, then the one line their press adds, once. */
+const ASKED_ONCE =
+  /^Too many\nThe customer asked to cancel this return on [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/;
 
 /** The press is refused with this code or HTTP status, and nothing moves. */
 async function refused(press: Promise<unknown>, code: string | number) {
@@ -2131,6 +2173,130 @@ const WORKS: Story[] = [
     },
     out: 6,
   },
+  // ── W-3447: the customer cancels a return; once the office has received the goods, the press only asks ──
+  {
+    name: "the customer cancels a return the office already received: the goods are on the shelf",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnForm(10);
+      await s.cancelReturn("buyer");
+    },
+    out: 0,
+  },
+  ...(["buyer", "operator"] as const).flatMap((by) =>
+    (
+      [
+        ["PENDING", "CANCELLED", 10],
+        ["APPROVED", "CANCELLED", 10],
+        ["IN_TRANSIT", "CANCELLED", 10],
+        ["RECEIVED", by === "buyer" ? "RECEIVED" : "CANCELLED", by === "buyer" ? 0 : 10],
+        ["PROCESSED", by === "buyer" ? "PROCESSED" : "CANCELLED", by === "buyer" ? 0 : 10],
+        ["REFUNDED", "REFUNDED", 0],
+      ] as const
+    ).map(([from, to, out]): Story => ({
+      name: `Cancel Return by the ${by === "buyer" ? "customer" : "office"} on ${from}: ${to}`,
+      run: async (s) => {
+        await s.deliveredSent(10);
+        await s.returnAt(from, { notes: "Too many" });
+        if (from === "REFUNDED") await refused(s.cancelReturn(by), 400);
+        else expect(await s.cancelReturn(by)).toMatchObject({ status: to, amendedPeriod: null });
+        const { status, notes } = await s.theReturn();
+        expect(status).toBe(to);
+        const asked = by === "buyer" && out === 0 && from !== "REFUNDED";
+        expect(notes).toMatch(asked ? ASKED_ONCE : /^Too many$/);
+      },
+      out,
+    })),
+  ),
+  ...(
+    [
+      [
+        "the office resolves it: credited",
+        async (s) => {
+          await s.creditReturn();
+          const { status, refundMethod, refundAmount } = await s.theReturn();
+          expect([status, refundMethod]).toEqual(["REFUNDED", "CREDIT_NOTE"]);
+          expect(Number(refundAmount)).toBe(50);
+        },
+        0,
+      ],
+      [
+        "the office cancels it",
+        async (s) => {
+          await s.cancelReturn("operator");
+          expect((await s.theReturn()).status).toBe("CANCELLED");
+        },
+        10,
+      ],
+      ["the customer presses again", async (s) => s.cancelReturn("buyer"), 0],
+    ] as [string, (s: Shop) => Promise<unknown>, number][]
+  ).map(([name, then, out]): Story => ({
+    name: `the customer asks to cancel a received return, then ${name}`,
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("RECEIVED", { notes: "Too many" });
+      await s.cancelReturn("buyer");
+      await then(s);
+      expect((await s.theReturn()).notes).toMatch(ASKED_ONCE);
+    },
+    out,
+  })),
+  {
+    name: "the customer asks twice at the same moment: one note",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("RECEIVED", { notes: "Too many" });
+      const press = () => s.cancelReturn("buyer");
+      expect(await s.bothAtOnce(press, press)).toEqual(["fulfilled", "fulfilled"]);
+      expect((await s.theReturn()).notes).toMatch(ASKED_ONCE);
+    },
+    out: 0,
+  },
+  {
+    name: "the customer asks on a return whose own note is as long as the form allows",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("RECEIVED", { notes: "n".repeat(2000) });
+      await s.cancelReturn("buyer");
+      expect((await s.theReturn()).notes).toMatch(/^n{2000}\nThe customer asked to cancel/);
+    },
+    out: 0,
+  },
+  {
+    name: "received with 'not keeping these goods', the customer cancels, the office credits it",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("RECEIVED", { keep: false });
+      await s.cancelReturn("buyer");
+      await s.creditReturn();
+      expect((await s.theReturn()).creditNoteId).toBeTruthy();
+    },
+    out: 10,
+  },
+  {
+    name: "the office receives while the customer cancels, the office first",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("IN_TRANSIT", { notes: "Too many" });
+      const both = await s.bothAtOnce(s.receiveReturn, () => s.cancelReturn("buyer"));
+      expect(both).toEqual(["fulfilled", "fulfilled"]);
+      const { status, notes } = await s.theReturn();
+      expect(status).toBe("RECEIVED");
+      expect(notes).toMatch(ASKED_ONCE);
+    },
+    out: 0,
+  },
+  {
+    name: "the office receives while the customer cancels, the customer first",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.returnAt("IN_TRANSIT");
+      const both = await s.bothAtOnce(() => s.cancelReturn("buyer"), s.receiveReturn);
+      expect(both).toEqual(["fulfilled", "rejected"]);
+      expect((await s.theReturn()).status).toBe("CANCELLED");
+    },
+    out: 10,
+  },
   {
     name: "return sheet sent again with the same key",
     run: async (s) => {
@@ -2611,17 +2777,6 @@ const WRONG_TODAY: Fault[] = [
     ref: "census A C-1",
   },
 
-  {
-    name: "the customer cancels a return the office already received: the goods are on the shelf",
-    run: async (s) => {
-      await s.deliveredSent(10);
-      await s.returnForm(10);
-      await s.cancelReturn("buyer");
-    },
-    out: 0,
-    today: 10,
-    ref: "census B C-2",
-  },
   {
     name: "1 box of 24 added on an open page while the box size becomes 12",
     shop: { pack: 24 },
