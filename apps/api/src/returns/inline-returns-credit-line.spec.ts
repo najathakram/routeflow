@@ -13,7 +13,7 @@ const use = (invoiceNumber: string, orderId: string, amount = 6) => ({
   invoice: { invoiceNumber, orderId },
 });
 
-function build(holds = false) {
+function build(holds = false, mode = "shadow") {
   const db = {
     creditNote: {
       findUnique: jest
@@ -28,7 +28,7 @@ function build(holds = false) {
   const service = new (InlineReturnsService as any)(
     { forTenant: () => db },
     ...Array(7).fill(null),
-    { hasAny: jest.fn().mockResolvedValue(holds) },
+    { hasAny: jest.fn().mockResolvedValue(holds), mode: () => mode },
   ) as InlineReturnsService;
   jest.spyOn(service as any, "captureCore").mockResolvedValue(row);
   return { db, service };
@@ -50,21 +50,36 @@ it("staff with finance access read the numbers; without it, only the split", asy
   expect(await save(service, UserRole.OPERATOR)).toEqual({
     used: 12,
     left: 8,
-    on: ["this order's invoice"],
+    on: ["invoices of this order"], // INV-1 and INV-9 both took a part
   });
+  db.invoicePayment.findMany.mockResolvedValue([use("INV-1", "sale"), use("INV-1", "sale")]);
+  expect((await save(service, UserRole.OPERATOR)).on).toEqual(["this order's invoice"]);
   db.invoice.count.mockResolvedValue(2);
   expect((await save(service, UserRole.OPERATOR)).on).toEqual(["an invoice of this order"]);
 });
 
-it("no split when part was paid out, or, without finance, used on another order", async () => {
+it("no split when part was paid out", async () => {
   const paidOut = build();
   paidOut.db.invoicePayment.findMany.mockResolvedValue([use("INV-1", "sale", 2)]);
   expect(await save(paidOut.service, UserRole.TENANT_ADMIN)).toBeUndefined();
-  const elsewhere = build(false);
-  elsewhere.db.invoicePayment.findMany.mockResolvedValue([use("INV-9", "other", 12)]);
-  expect(await save(elsewhere.service, UserRole.OPERATOR)).toBeUndefined();
-  expect((await save(elsewhere.service, UserRole.TENANT_ADMIN)).on).toEqual(["INV-9"]);
 });
+
+it.each([
+  ["all of it", [use("INV-9", "other", 12)]],
+  ["a part", [use("INV-1", "sale"), use("INV-9", "other")]],
+])(
+  "%s went to another order: no name without finance, and no total once that read is refused",
+  async (_, uses) => {
+    const { db, service } = build(false);
+    db.invoicePayment.findMany.mockResolvedValue(uses);
+    // the form reads "$12.00 came off invoices. $8.00 given as store credit."
+    expect(await save(service, UserRole.OPERATOR)).toEqual({ used: 12, left: 8, on: [] });
+    const refused = build(false, "live");
+    refused.db.invoicePayment.findMany.mockResolvedValue(uses);
+    expect(await save(refused.service, UserRole.OPERATOR)).toBeUndefined();
+    expect((await save(refused.service, UserRole.TENANT_ADMIN)).on).toContain("INV-9");
+  },
+);
 
 it("a driver gets no line", async () => {
   expect(await save(build().service, UserRole.DRIVER)).toBeUndefined();

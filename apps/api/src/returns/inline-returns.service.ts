@@ -2004,20 +2004,22 @@ export class InlineReturnsService {
       const sees =
         user.role !== UserRole.OPERATOR || !!(await this.permissions?.hasAny(user, ["FINANCE"]));
       const used = Number(note.amountUsed);
-      // no split when some was paid out in cash, or when it would tell them another order's amount
+      // no split when some was paid out in cash, or when it tells them another order's amount and the memo itself is refused
       const applied = roundMoney(uses.reduce((n: number, u: any) => n + Number(u.amount), 0));
-      if (applied !== used || (!sees && uses.some((u: any) => u.invoice.orderId !== ret.orderId)))
-        return ret;
+      const other = !sees && uses.some((u: any) => u.invoice.orderId !== ret.orderId);
+      if (applied !== used || (other && this.permissions?.mode() !== "shadow")) return ret;
       const orderIds = uses.map((u: any) => u.invoice.orderId);
       const several =
         !sees &&
         (await db.invoice.count({
           where: { orderId: { in: orderIds }, status: { not: "VOID" } },
         })) > 1;
-      const mine = several ? "an invoice of this order" : "this order's invoice";
-      const on = uses.map((u: any) => (sees ? u.invoice.invoiceNumber : mine));
+      const names = [...new Set<string>(uses.map((u: any) => u.invoice.invoiceNumber))];
+      const one = several ? "an invoice of this order" : "this order's invoice";
+      const mine =
+        other || !names.length ? [] : [names.length > 1 ? "invoices of this order" : one];
       const left = roundMoney(Number(note.amount) - used);
-      return { ...ret, creditLine: { used, left, on: [...new Set(on)] } };
+      return { ...ret, creditLine: { used, left, on: sees ? names : mine } };
     } catch (err) {
       this.logger.warn(`W-3184: credit read failed for return ${ret.id}: ${String(err)}`);
       return ret;

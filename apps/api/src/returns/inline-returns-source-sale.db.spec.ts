@@ -28,6 +28,7 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
 import { InlineReturnsService } from "./inline-returns.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -80,6 +81,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       addonService: { hasAddon: async () => true },
       quoteService: new InlineReturnsQuoteService(prisma, systemConfig),
       idempotency: new IdempotencyService(),
+      permissions: new OperatorPermissionsService(prisma),
     });
   }, 120_000);
 
@@ -122,7 +124,13 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     tenantIds.push(tenant.id);
     const tenantId = tenant.id;
     const user = await prisma.user.create({
-      data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
+      data: {
+        email: `${slug}@example.invalid`,
+        username: slug,
+        role: "CUSTOMER",
+        tenantId,
+        deniedPermissionGroups: ["FINANCE"], // read when it signs in as `staff`
+      },
     });
     const customer = await prisma.customer.create({
       data: {
@@ -638,8 +646,12 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       left: 6,
       on: [mine.invoiceNumber, other.invoiceNumber],
     });
-    // without finance: the split would tell the other invoice's amount, so none
-    expect((await storeCredit(s, s.orderB, key, staff(s))).creditLine).toBeUndefined();
+    // without finance: the total, but neither invoice
+    expect((await storeCredit(s, s.orderB, key, staff(s))).creditLine).toEqual({
+      used: 10,
+      left: 6,
+      on: [],
+    });
   }, 60_000);
 
   it("W-3184 5b. without finance, two invoices on the order: neither is called 'the' one", async () => {
@@ -690,7 +702,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     expect(again.creditLine).toEqual(first.creditLine);
   }, 60_000);
 
-  it("W-3184 8. goods sold on another order: what was used there is not told without finance", async () => {
+  it("W-3184 8. goods sold on another order: neither order is named without finance", async () => {
     const s = await named("line-sold-elsewhere", { paidB: false });
     const [mine, other] = [await invoiceOf(s.orderB), await invoiceOf(s.orderA)];
     const pay = { tenantId: s.tenantId, status: "PAID" };
@@ -714,6 +726,6 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       where: { id: first.creditNoteId },
       data: { amountUsed: 10 },
     });
-    expect((await send()).creditLine).toBeUndefined();
+    expect((await send()).creditLine).toEqual({ used: 10, left: 10, on: [] });
   }, 60_000);
 });
