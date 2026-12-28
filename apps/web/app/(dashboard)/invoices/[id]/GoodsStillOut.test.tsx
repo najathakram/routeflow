@@ -27,7 +27,6 @@ const show = (over: Partial<GoodsStillOut> = {}) =>
       goods={{
         orderId: "o1",
         orderNumber: "ORD-00001",
-        reopened: false,
         products: [row("Widget"), row("Gadget", { pieces: 5 })],
         ...over,
       }}
@@ -47,40 +46,32 @@ const DELIVERED = [
   "If the customer kept them, do nothing.",
   "If you bill order ORD-00001 again, leave the stock as it is.",
 ];
-const SET_BACK = [
-  ...TITLE,
-  "Order ORD-00001 is open again and its goods are already off your stock, so leave the stock as it is.",
-  "If it won't go out, set it to Delivered and void the invoice that makes. Then check the stock of each one.",
-];
-
 describe("GoodsStillOutSign", () => {
-  it.each([
-    ["a delivered sale", false, DELIVERED],
-    ["an order set back", true, SET_BACK],
-  ])(
-    "%s: the exact words, a link per product and to the order, no button",
-    (_name, reopened, text) => {
-      show({ reopened });
-      expect(lines()).toEqual(text);
-      expect(
-        screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]),
-      ).toEqual([
+  it("the exact words, a link per product and to the order, no button", () => {
+    show();
+    expect(lines()).toEqual(DELIVERED);
+    expect(screen.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(
+      [
         ["Acme Widget", "/products/p-Widget"],
         ["Acme Gadget", "/products/p-Gadget"],
         ["Open order ORD-00001", "/orders/o1"],
-      ]);
-      expect(screen.queryByRole("button")).toBeNull();
-    },
-  );
+      ],
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 
-  it.each([
-    ["a delivered sale", false, DELIVERED],
-    ["an order set back", true, SET_BACK],
-  ])("%s, no right to stock: plain names, and who can check", (_name, reopened, text) => {
+  it("no right to stock: plain names, and who can check", () => {
     mockDenied = ["CATALOG"];
-    show({ reopened });
-    expect(lines()).toEqual([...text, "Someone who can change stock can check this."]);
+    show();
+    expect(lines()).toEqual([...DELIVERED, "Someone who can change stock can check this."]);
     expect(screen.getAllByRole("link")).toHaveLength(1); // the order's
+  });
+
+  it("no right to orders: no link to the order", () => {
+    mockDenied = ["ORDERS"];
+    show();
+    expect(lines()).toEqual(DELIVERED);
+    expect(screen.queryByRole("link", { name: /order/i })).toBeNull();
   });
 
   it("a boxed product in pieces and boxes", () => {

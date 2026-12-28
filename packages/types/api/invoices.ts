@@ -159,8 +159,6 @@ export interface InvoiceEditFields {
 export interface GoodsStillOut {
   orderId: string;
   orderNumber: string | null;
-  /** The order was set back from Delivered: it can go out again. */
-  reopened: boolean;
   products: Array<{
     id: string;
     name: string;

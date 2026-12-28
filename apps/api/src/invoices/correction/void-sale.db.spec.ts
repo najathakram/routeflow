@@ -1977,19 +1977,25 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect(await field(s)).toEqual({
         orderId: s.order.id,
         orderNumber,
-        reopened: false,
         products: [{ id, name, unit, unitsPerBox, pieces: 10 }],
       });
     }, 90_000);
 
-    it.each([[["CONFIRMED"]], [["CONFIRMED", "PENDING", "DRAFT"]]])(
-      "C-4 set back through %s, then voided: named as open again, 90",
+    it.each([
+      [["CONFIRMED"]],
+      [["CONFIRMED", "PENDING"]],
+      [["CONFIRMED", "PENDING", "DRAFT"]],
+      [["PARTIALLY_DELIVERED"]],
+    ])(
+      "C-4 set back through %s, voided before or after: nothing to say, as on master",
       async (steps) => {
         const s = await seed({ on: false });
         await move(s, s.order.id, ...steps);
         await plainVoid(s);
-        expect(await field(s)).toMatchObject({ reopened: true, products: [{ pieces: 10 }] });
-        expect(await onHand(s.pA.id)).toBe(90);
+        expect([await field(s), await onHand(s.pA.id)]).toEqual([null, 90]);
+        const late = await voided();
+        await move(late, late.order.id, ...steps);
+        expect([await field(late), await onHand(late.pA.id)]).toEqual([null, 90]);
       },
       90_000,
     );
@@ -2005,7 +2011,6 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       });
       await plainVoid(s, fresh.id);
       expect(await field(s)).toMatchObject({
-        reopened: false,
         products: [{ pieces: 10 }],
       });
       await count(s, 100);
@@ -2050,6 +2055,38 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect((await field(s)).products).toMatchObject([{ pieces: 10, unitsPerBox: 6 }]);
     }, 90_000);
 
+    it.each(["asked for", "approved", "received", "cancelled"])(
+      "C-10 2 of A on a return that is %s: A leaves the list unless it was cancelled, B stays",
+      async (state) => {
+        const s = await voided({ withB: true });
+        const { returns } = await returnsServices();
+        await as(s, async () => {
+          const items = [{ productId: s.pA.id, qty: 2 }];
+          const r: any = await returns.create(
+            { orderId: s.order.id, reason: "EXCESS_ORDER", items },
+            s.principal.sub,
+            "TENANT_ADMIN",
+          );
+          if (state !== "asked for") await returns.approve(r.id);
+          if (state === "received") await returns.receive(r.id, s.principal.sub, { restock: true });
+          if (state === "cancelled") await returns.cancel(r.id, s.principal);
+        });
+        expect(await sign(s)).toEqual(state === "cancelled" ? ["A 10", "B 5"] : ["B 5"]);
+      },
+      90_000,
+    );
+
+    it("C-12 a variant is named with its family", async () => {
+      const s = await voided();
+      const family = { tenantId: s.tenantId, name: "Acme Soda", unit: "ea", pricePerUnit: 5 };
+      const { id } = await h.prisma.product.create({ data: family });
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { parentProductId: id, variantName: "Classic" },
+      });
+      expect((await field(s)).products[0].name).toBe("Acme Soda - Classic");
+    }, 90_000);
+
     it.each<[string, (s: Seeded) => Promise<unknown>, boolean?]>([
       ["a live invoice", async () => undefined],
       [
@@ -2057,13 +2094,6 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         async (s) => {
           await plainVoid(s);
           await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "CANCELLED" } });
-        },
-      ],
-      [
-        "goods received on a return",
-        async (s) => {
-          await plainVoid(s);
-          await realReturn(s, false);
         },
       ],
       ["an order that never went out", (s) => plainVoid(s), false],

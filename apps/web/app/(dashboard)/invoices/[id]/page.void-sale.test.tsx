@@ -256,7 +256,6 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockGoods = {
       orderId: "o1",
       orderNumber: "ORD-00001",
-      reopened: false,
       products: [product],
     };
     renderWithProviders(<InvoiceDetailPage />);
