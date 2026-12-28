@@ -808,12 +808,12 @@ export class InvoicesService {
     li: any,
     billQty: number,
     tenantId: string | null,
-    opts?: { priorBilledQty?: number; priorPack?: number | null },
+    opts?: { priorBilledQty?: number; priorPack?: number | null; lines?: any[] },
   ) {
     const orderQty = Number(li.qty) || 0;
     const storedSubtotal = li.subtotal != null ? Number(li.subtotal) : null;
     const unitPrice = Number(li.unitPrice);
-    const unitsPerBox = billPackOf(li, opts?.priorPack, li.product?.unitsPerBox); // a unit line's OWN pack wins (SA-178)
+    const unitsPerBox = billPackOf(li, opts?.priorPack, li.product?.unitsPerBox, opts?.lines); // SA-178, W-3345
     const isBoxSplit = li.boxes != null; // stored WITH a box/piece split
     assertIntegerPieces(li, billQty, unitsPerBox); // B652: no fractional pieces on a boxed line
 
@@ -933,19 +933,13 @@ export class InvoicesService {
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
       overriddenBy: li.overriddenBy ?? null, // (never on the buyer portal nor the customer PDF)
-      // B294: placeholder — this builder has no order-level context (isTaxExempt,
-      // order.tax/order.subtotal), so every caller MUST overwrite this via
-      // `applyOrderDerivedTaxRate(itemsData, order, isTaxExempt)` right after
-      // calling buildInvoiceItemData. Leaving it at 0 here (as before B294) let
-      // applyPriceAdjustment's `Σ li.subtotal * li.taxRate` recompute silently
-      // zero the regular tax on any order-derived invoice.
+      // B294: placeholder; every caller MUST overwrite it with `applyOrderDerivedTaxRate(itemsData, order, isTaxExempt)`,
+      // or applyPriceAdjustment's `Σ li.subtotal * li.taxRate` recompute drops the regular tax.
       taxRate: 0,
       subtotal,
       // Phase 4 (W4): carry the line's regulated category onto the invoice line so the split can group by it
       // and reporting/ledger can read it. B297 row 373 (SA-734r2 r-note 8): the order line's own snapshot,
-      // VERBATIM. An uncategorised line stays uncategorised (with its stored levy), whatever its product's
-      // category is now: the copier never re-files a line under the live product. (A pre-snapshot line is
-      // therefore invoiced as the order recorded it; no backfill of OrderItem categories exists today.)
+      // VERBATIM, an uncategorised line too: the copier never re-files a line under the live product's category.
       trackedCategoryId: li.trackedCategoryId ?? null,
       // RF-3: reporting-only subcategory snapshot, mirroring trackedCategoryId (verbatim, never the product's).
       trackedSubcategoryId: li.trackedSubcategoryId ?? null,
@@ -1035,11 +1029,10 @@ export class InvoicesService {
       const pids = new Set(g.items.map(({ li }: any) => li.productId));
       const itemsData = g.items.map(({ li, remainingQty }: any) =>
         // B760: remainingQty = min(qty, delivered basis) − invoicedQty, so prior + bill
-        // reaches the billable qty; for an undelivered/fully delivered line that is the full
-        // line and the stored subtotal is copied exactly (telescoping rounding in
-        // buildInvoiceItemData).
+        // reaches the billable qty and a whole line copies its stored subtotal exactly.
         this.buildInvoiceItemData(li, remainingQty, tenantId, {
           priorBilledQty: Number(li.invoicedQty ?? 0),
+          lines: order.lineItems,
         }),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: each sibling lists its lines in the order's order
@@ -1509,7 +1502,10 @@ export class InvoicesService {
       .filter((x: any) => x.billQty > 0.001);
 
     const itemsData = billable.map(({ li, billQty }: any) =>
-      this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+      this.buildInvoiceItemData(li, billQty, tenantId, {
+        priorPack: priorPackByLine.get(li.id),
+        lines: order.lineItems,
+      }),
     );
     stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order
     grouping.carryProductCategoryLabels(itemsData, priorItems); // W-1485: a line keeps its label
@@ -1908,7 +1904,10 @@ export class InvoicesService {
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
       const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+        this.buildInvoiceItemData(li, billQty, tenantId, {
+          priorPack: priorPackByLine.get(li.id),
+          lines: order.lineItems,
+        }),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
@@ -2432,6 +2431,7 @@ export class InvoicesService {
       // order line's subtotal.
       const itemData = this.buildInvoiceItemData(li, req.qty, this.prisma.getTenantId(), {
         priorBilledQty: Number(li.invoicedQty ?? 0),
+        lines: order.lineItems,
       });
       subtotal += itemData.subtotal;
       itemsData.push(itemData);

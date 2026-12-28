@@ -444,12 +444,15 @@ describe("InvoicesService — update() line preservation", () => {
           expect(prisma.auditLog.create).not.toHaveBeenCalled();
         });
 
-        it("explicit pack DIFFERENT from a recovered snapshot is a 400 disagreement, nothing written", async () => {
+        it("W-3345: explicit pack DIFFERENT from a plain row's snapshot replaces it, audited", async () => {
           arrange([loose()]);
-          await expect(
-            service.update("inv-box", { items: [looseEdit({ unitsPerBox: 6 })] } as any),
-          ).rejects.toThrow("the pack 6 disagrees with this line's own pack 12");
-          expect(prisma.invoiceItem.update).not.toHaveBeenCalled();
+          await service.update("inv-box", { items: [looseEdit({ unitsPerBox: 6 })] } as any);
+          expect(prisma.invoiceItem.update).toHaveBeenCalledWith({
+            where: { id: "a" },
+            data: expect.objectContaining({ unitsPerBox: 6 }),
+          });
+          const meta = { attested: [{ rowId: "a", unitsPerBox: 6 }] };
+          expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ meta });
         });
 
         it("explicit pack with NO recovered snapshot is stored and audited as an attestation", async () => {

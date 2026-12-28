@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { packSoldIn, type SoldPackLine } from "../common/line-pack-factors";
 
 /**
  * B652 / SA-178: billing a PARTIAL unit is legitimate (44 of a 96-piece, 12-per-Case line bills as
@@ -13,12 +14,14 @@ import { BadRequestException } from "@nestjs/common";
  *     is a quantity that is not positive (0, negative, NaN), which the callers already drop.
  */
 export function billPackOf(
-  li: { unitLabel?: string | null; unitsPerBox?: unknown },
+  li: SoldPackLine,
   priorPack?: number | null,
   livePack?: unknown,
+  /** W-3345: the order's lines, for the pack the line was sold in. */
+  lines: readonly SoldPackLine[] = [li],
 ): number {
   if ((li.unitLabel ?? "").trim() !== "") return Number(li.unitsPerBox ?? 0);
-  return Number(priorPack ?? li.unitsPerBox ?? livePack ?? 0);
+  return Number(priorPack ?? li.unitsPerBox ?? packSoldIn(li, lines) ?? livePack ?? 0);
 }
 
 export function assertIntegerPieces(

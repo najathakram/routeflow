@@ -153,6 +153,7 @@ describe("partial invoices: the invoicedQty bump is a compare-and-set (#2070, SA
     categoryTaxRate: null,
     categoryPriceIncludesTax: null,
     unitLabel: null,
+    packAtSale: null,
     originalPrice: null,
     overrideReason: null, // H3b: a real OrderItem row always carries both (CAS basis)
     overriddenBy: null,

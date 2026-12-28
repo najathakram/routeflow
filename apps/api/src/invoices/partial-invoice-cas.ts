@@ -54,6 +54,7 @@ export const INVOICE_LINE_CAS_FIELDS = [
   "categoryPriceIncludesTax",
   "boxes",
   "unitsPerBox",
+  "packAtSale", // W-3345: billPackOf reads it
   "unitLabel",
   "originalPrice",
   "priceType",

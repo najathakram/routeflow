@@ -103,6 +103,7 @@ async function splitThenReplaceAll(orderStatus: string) {
       position: 0,
       overrideReason: null,
       overriddenBy: null,
+      packAtSale: null,
     })),
   }));
 

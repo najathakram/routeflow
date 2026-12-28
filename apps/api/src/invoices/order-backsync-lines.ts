@@ -65,8 +65,12 @@ function rawShape(
         : Number(existing?.unitsPerBox ?? 0)
       : Number(existing?.unitsPerBox ?? sample?.unitsPerBox ?? 0);
   const held = existing ?? sample;
-  if (held?.boxes == null)
-    return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox: upb > 0 ? upb : null };
+  if (held?.boxes == null) {
+    // W-3345: a bill at the pack the line was sold in tells the order nothing new, so its empty pack stays empty.
+    const billed = existing?.unitsPerBox == null && upb > 1 && upb === existing?.packAtSale;
+    const unitsPerBox = upb > 0 && !billed ? upb : null;
+    return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox };
+  }
   // Unchanged qty over a stored split at a known pack: keep the split exactly as stored (no re-normalizing).
   if (single && Number(existing?.unitsPerBox) > 1 && Number(existing?.qty) === agg.qty) {
     return {

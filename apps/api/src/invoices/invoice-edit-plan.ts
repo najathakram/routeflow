@@ -290,11 +290,16 @@ function recoverChangedPack(
   productChanged: boolean,
 ): { pack: number | null; boxes: number | null; pieces: number | null; attested?: boolean } {
   const hasSplit = item.boxes != null || item.pieces != null;
-  const ownPack = rowOwnPack(row, productChanged);
   const splitPack = hasSplit
     ? packFromOwnSplit({ qty: item.qty, boxes: item.boxes, pieces: item.pieces })
     : null;
   const explicit = item.unitsPerBox != null && item.unitsPerBox >= 2 ? item.unitsPerBox : null;
+  const storedPack = rowOwnPack(row, productChanged);
+  const sentPack = splitPack ?? explicit;
+  // W-3345: a line sold as a count only records its pack, so a size a person sends replaces it (audited).
+  const soldAsCount = row.boxes == null && row.pieces == null && !row.unitLabel;
+  const replaced = soldAsCount && storedPack != null && sentPack != null && sentPack !== storedPack;
+  const ownPack = replaced ? null : storedPack;
   if (item.unitsPerBox != null && explicit == null) {
     throw new BadRequestException(
       `Line "${lineLabel(item)}": unitsPerBox must be a whole number of 2 or more`,
@@ -317,7 +322,7 @@ function recoverChangedPack(
   }
   // SA-219: the operator's explicit pack is stored and audited only when the row has NO snapshot of its own to
   // recover (or it is an attested re-pack). An explicit pack equal to the recovered snapshot is ignored.
-  const attested = explicit != null && (ownPack == null || repack);
+  const attested = replaced || (explicit != null && (ownPack == null || repack));
   const pack = recovered ?? explicit;
   const wasBoxed = !productChanged && row.boxes != null;
   if (pack == null) {
@@ -548,7 +553,8 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         // A unit row re-sent as a pack line clears its label (the key is absent on every other pack line).
         ...(row?.unitLabel ? { unitLabel: null } : {}),
         // Never CLEAR a pack the line carried (B717); a stored line keeps its own, never a sibling's.
-        unitsPerBox: unitsPerBox ?? ownPack ?? null,
+        // W-3345: a new line keeps the pack it is sold in today.
+        unitsPerBox: unitsPerBox ?? ownPack ?? (!row && Number(livePack) > 1 ? livePack : null),
         promoFreeUnits: freeUnits > 0 ? freeUnits : null,
         trackedCategoryId: levy.lineCategoryId,
         // Row 338: a kept row keeps the subcategory it was sold under (as it keeps its category and trio); only a

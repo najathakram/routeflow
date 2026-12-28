@@ -207,4 +207,15 @@ describe("recomputeLineCategoryTaxes (order side)", () => {
       recomputeLineCategoryTaxes(tx, [line({ trackedCategoryId: null, categoryTaxAmount: 4.2 })]),
     ).resolves.toBe(4.2);
   });
+
+  it.each([
+    ["sold at 24, pack now 12", 24, 12, 24],
+    ["sold at 24, pack removed", 24, null, 24],
+    ["not known: today's pack, as before", null, 12, 12],
+  ])("W-3345: 10 packs at $0.10 a piece, %s", async (_name, packAtSale, livePack, tax) => {
+    const tx = fakeTx();
+    tx.product.findMany.mockResolvedValue([{ id: "prod-1", unitsPerBox: livePack }]);
+    const sold = line({ qty: 10, categoryTaxRate: "0.1000", packAtSale });
+    expect(await recomputeLineCategoryTaxes(tx, [sold])).toBe(tax);
+  });
 });

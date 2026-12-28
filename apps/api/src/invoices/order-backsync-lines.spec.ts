@@ -3,6 +3,19 @@ import { orderLineShape, orderLineUnchanged } from "./order-backsync-lines";
 import { aggregateInvoiceLines } from "./order-backsync-aggregate";
 
 describe("orderLineShape (SA-203c)", () => {
+  it.each([
+    ["a bill at 24 over a plain line sold at 24", 24, 24, null],
+    ["a bill at 12 over a plain line sold at 24", 24, 12, 12],
+    ["as before when the line's pack is not known", null, 24, 24],
+    ["as before when the product had no pack", 1, 24, 24],
+  ])("W-3345: %s", (_name, packAtSale, billed, unitsPerBox) => {
+    const sold = { boxes: null, pieces: null, unitsPerBox: null, packAtSale };
+    const bill = { qty: 10, sample: { ...sold, unitsPerBox: billed } };
+    const want = { qty: 10, boxes: null, unitsPerBox };
+    expect(orderLineShape(sold, { ...bill, n: 1 })).toMatchObject(want);
+    expect(orderLineShape(sold, { ...bill, n: 2, packs: new Set([billed]) })).toMatchObject(want);
+  });
+
   const legacySample = { boxes: 0, pieces: 5, unitsPerBox: null, unitLabel: null };
 
   it("a single changed invoice line is copied VERBATIM: boxes, pieces, pack and unit label, never re-derived", () => {

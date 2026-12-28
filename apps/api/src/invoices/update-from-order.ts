@@ -38,7 +38,11 @@ import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-fr
 export interface UpdateFromOrderDeps {
   /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
   assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
-  build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
+  build(
+    li: any,
+    qty: number,
+    opts: { priorBilledQty: number; priorPack?: number | null; lines?: any[] },
+  ): any;
   msrp(db: any, customerId: string, items: any[]): Promise<void>;
   ledger(invoiceId: string, orderId: string, items: any[], db: any): Promise<unknown>;
   backSync(orderId: string, tx: any, actor: string | null): Promise<unknown>;
@@ -225,7 +229,7 @@ export class UpdateFromOrderService {
       if (qty > 0)
         built.set(
           li.id,
-          deps.build(li, qty, { priorBilledQty: prior, priorPack: priorPack.get(li.id) }),
+          deps.build(li, qty, { priorBilledQty: prior, priorPack: priorPack.get(li.id), lines }),
         );
       const b = built.get(li.id);
       return {

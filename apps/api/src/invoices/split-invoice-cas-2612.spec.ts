@@ -150,6 +150,7 @@ describe("split/full invoices: the invoicedQty bump is a compare-and-set (#2612,
     originalPrice: null,
     overrideReason: null, // H3b: a real OrderItem row always carries both (CAS basis)
     overriddenBy: null,
+    packAtSale: null,
     priceType: "STANDARD",
     name: null,
     notes: null,

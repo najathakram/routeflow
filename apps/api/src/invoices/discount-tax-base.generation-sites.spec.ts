@@ -63,6 +63,7 @@ const orderLine = () => ({
   originalPrice: null,
   overrideReason: null,
   overriddenBy: null,
+  packAtSale: null,
   priceType: "STANDARD",
   name: null,
   notes: null,

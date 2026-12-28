@@ -35,7 +35,7 @@ export interface FollowDeps {
     li: any,
     qty: number,
     tenantId: string | null,
-    opts: { priorBilledQty: number; priorPack?: number | null },
+    opts: { priorBilledQty: number; priorPack?: number | null; lines?: any[] },
   ): any;
   /** InvoicesService.orderDerivedTaxRate, bound. */
   taxRateOf(
@@ -165,6 +165,7 @@ export async function planPartialPriceFollow(
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
           priorPack: it.unitsPerBox,
+          lines: [...lineById.values()],
         });
       } catch (err) {
         // Only the builder's own REFUSALS (a fractional-piece bill, a unit line missing its split) skip the

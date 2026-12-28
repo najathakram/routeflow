@@ -266,6 +266,7 @@ export function fakeOrderLine(over: Row = {}): Row {
     originalPrice: null,
     overrideReason: null, // H3b: a real OrderItem row always carries both (CAS basis)
     overriddenBy: null,
+    packAtSale: null,
     priceType: "STANDARD",
     name: null,
     notes: null,
