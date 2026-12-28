@@ -245,7 +245,8 @@ describeDb("W-3300: the nightly questions", () => {
       await s.inT(() => h.orders.updateOrderItems(o, { items }, s.principal));
     },
     orderPagePrice: async (s, o) => {
-      const items = [{ id: (await line(s, o)).id, unitPrice: 7 }];
+      const { id, qty } = await line(s, o);
+      const items = [{ id, qty: Number(qty), unitPrice: 7 }]; // a price without a quantity is dropped with the switch off
       await s.inT(() => h.orders.updateOrderItems(o, { items }, s.principal));
     },
     packChange: (s) => s.p.product.update({ where: { id: s.B }, data: { unitsPerBox: 10 } }),
@@ -288,6 +289,7 @@ describeDb("W-3300: the nightly questions", () => {
     },
     // a route stop closed with 4 of the 6 A handed over, as backsync-stock-parity.db.spec.ts pins the state it leaves
     short: (s, o) => closeStop(s, o, "DELIVERED", 4, 24),
+    partly: (s, o) => closeStop(s, o, "PARTIALLY_DELIVERED", 4, 24),
     lineRefused: (s, o) => closeStop(s, o, "DELIVERED", 6, 0),
     refused: (s, o) => closeStop(s, o, "REFUSED", 0, 0),
   };
@@ -401,9 +403,8 @@ describeDb("W-3300: the nightly questions", () => {
     "fee,discount,shipping",
     "fee,invoicePrice,return2",
     "fee,orderPagePrice",
-    "discount,orderPagePrice",
     "invoicePrice,send",
-    "fee,send,orderPagePrice",
+    "fee,send,return2",
     "invoiceRaise,reopen",
   ];
   it.each(draftRoads.flatMap((road) => [true, false].map((on) => [on, road] as const)))(
@@ -421,7 +422,7 @@ describeDb("W-3300: the nightly questions", () => {
     ["short,invoicePrice,return2", true],
     ["short,fee,return2", true],
     ["short,discount,return2", true],
-    ["short,asIs,return2,reopen", true],
+    ["partly,asIs", false], // a part delivery still open gives the cut back to stock
     ["lineRefused,asIs", true],
     ["refused,asIs", true],
     ["short", false],
@@ -464,6 +465,16 @@ describeDb("W-3300: the nightly questions", () => {
         data: { subtotal: { increment: 4 }, total: { increment: 4 } },
       });
       expect(await s.codes()).toEqual([`TOTALS_DIFF ${o}`]);
+    },
+    120_000,
+  );
+
+  it.each([true, false])(
+    "a discount typed on the draft and lost by a later price on the order page is a real difference, switch %s",
+    async (switchOn) => {
+      const road = "deliver,discount,orderPagePrice";
+      const { o, codes } = await walk(road, switchOn, { deliveredNow: false });
+      expect(codes).toEqual([`TOTALS_DIFF ${o}`]); // order 97.20, invoice 92.20
     },
     120_000,
   );

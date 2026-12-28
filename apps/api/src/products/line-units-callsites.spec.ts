@@ -204,6 +204,9 @@ const NON_WRITERS = new Set([
   // W-2565: the returned-cost read takes the live pack only as the `toPieces` fallback for a stored invoice line
   // with no own snapshot. Read-only figure for the profit reports: no line, no write.
   "common/returned-cost.ts",
+  // W-3300: the nightly check takes the live pack only as the `toPieces` fallback for a stored order line with no own
+  // snapshot. Read-only piece count: no line, no write.
+  "invoices/nightly-checks.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
