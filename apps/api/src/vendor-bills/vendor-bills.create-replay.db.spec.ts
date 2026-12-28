@@ -239,53 +239,142 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect(kept.vendorBillId).toBe(first.id);
   });
 
-  describe("W-3053 a last price is compared as the cost it replaced", () => {
-    /** A bill made from a scan of one line at `unitCost`, with the scan's own fingerprint. */
-    const scanned = async (w: BillUnitWorld, unitCost: number, number?: string) => {
+  describe("W-3053 a last price is compared at the price it saves and as the cost it replaced", () => {
+    let scans = 0;
+    /** A bill made from a scan of 3 at `unitCost`, with the scan's own fingerprint. */
+    const scanned = async (
+      w: BillUnitWorld,
+      unitCost = 10,
+      extra: Record<string, unknown> = {},
+    ) => {
       const scan = await rig.prisma.invoiceScan.create({
         data: {
           tenantId: w.tenantId,
-          supplierId: w.supplierId,
-          fileHash: `h-${w.tenantId}`,
+          supplierId: (extra.supplierId as string) ?? w.supplierId,
+          fileHash: `h${(scans += 1)}-${w.tenantId}`,
           extractedPayload: {},
-          lineFingerprint: lineFingerprint([{ qty: 1, unitCost }], unitCost),
+          lineFingerprint: lineFingerprint([{ qty: 3, unitCost }], 3 * unitCost),
         },
       });
-      const items = [rig.line(w, { qty: 1, unitCost })];
-      await post(w, billBody(w, { items, scanId: scan.id, supplierInvoiceNumber: number }));
+      const items = [rig.line(w, { qty: 3, unitCost })];
+      // Two scans of one weekly order are two real deliveries: the second was let through by a person.
+      return post(w, billBody(w, { items, scanId: scan.id, allowDuplicate: true, ...extra }));
     };
     const sent = (w: BillUnitWorld, line: object, extra = {}) =>
-      billBody(w, { billDate: "2026-02-15", items: [rig.line(w, { qty: 1, ...line })], ...extra });
+      billBody(w, { billDate: "2026-02-15", items: [rig.line(w, { qty: 3, ...line })], ...extra });
     const refusal = (p: Promise<unknown>) => p.then(String, (e: any) => e.getResponse());
+    const names = (bill: any) => ({
+      id: bill.id,
+      billNumber: bill.billNumber,
+      billDate: new Date(bill.billDate),
+    });
+    const SAME = { billDate: "2026-01-15" };
+    const FILL = { unitCost: 10, fillCost: 9.5 };
 
     it.each([
-      ["filled 10.00 over 9.9996", 10, { unitCost: 10, fillCost: 9.9996 }, "saves"],
-      ["10.00 typed", 10, { unitCost: 10 }, "lines"],
-      ["12.00 filled over 12.00", 12, { unitCost: 12, fillCost: 12 }, "lines"],
-      ["12.00 filled over 10.00", 10, { unitCost: 12, fillCost: 10 }, "lines"],
-    ])("%s, beside a scan", async (label, scan, line, answer) => {
-      const w = await world(`fill-${label.slice(0, 6)}`);
+      ["10.00 over 9.50, same date", 10, FILL, SAME],
+      ["10.00 over 9.9996, same date", 10, { unitCost: 10, fillCost: 9.9996 }, SAME],
+      ["12.00 over 10.00, same date", 10, { unitCost: 12, fillCost: 10 }, SAME],
+      ["9.50 replaced, scan at 9.50, same date", 9.5, FILL, SAME],
+      ["10.00 typed, other date", 10, { unitCost: 10 }, {}],
+      ["12.00 over 12.00, other date", 12, { unitCost: 12, fillCost: 12 }, {}],
+    ])("%s: asks", async (label, scan, line, extra) => {
+      const w = await world(`ask-${label.slice(0, 5)}`);
       await scanned(w, scan);
-      if (answer === "saves") {
-        const bill = await post(w, sent(w, line), "f");
-        expect([Number(bill.totalOwed), Number(bill.items[0].unitCost)]).toEqual([10, 10]);
-        expect(JSON.stringify(bill)).not.toMatch(/fillCost|9\.9996/);
-        return;
-      }
-      const said = await refusal(post(w, sent(w, line), "f"));
+      const said = await refusal(post(w, sent(w, line, extra), "f"));
       expect(said).toMatchObject({
         code: "DUPLICATE_VENDOR_BILL",
-        duplicate: { matchedBy: "lines" },
+        // The earlier bill's own amount: 28.50 beside a form that shows 30.00.
+        duplicate: { matchedBy: "lines", totalOwed: 3 * scan },
       });
       expect(JSON.stringify(said)).not.toContain("fillCost");
       expect((await counts(w)).bills).toBe(1);
     });
 
+    it.each([
+      ["10.00 over 9.50", FILL, 30],
+      ["10.00 over 9.9996", { unitCost: 10, fillCost: 9.9996 }, 30],
+      ["12.00 over 10.00", { unitCost: 12, fillCost: 10 }, 36],
+    ])("%s, other date: saves and names the earlier bill", async (label, line, owed) => {
+      const w = await world(`say-${label.slice(0, 5)}`);
+      const earlier = await scanned(w);
+      const bill = await post(w, sent(w, line), "f");
+      expect([Number(bill.totalOwed), bill.status]).toEqual([owed, "DRAFT"]);
+      expect(bill.looksLike).toEqual(names(earlier)); // exactly these three keys
+      expect(bill).not.toHaveProperty("more");
+      expect(JSON.stringify(bill)).not.toMatch(/fillCost|9\.9996/);
+      expect(await post(w, sent(w, line), "f")).toMatchObject({
+        id: bill.id,
+        replayed: true,
+        looksLike: { id: earlier.id, billNumber: earlier.billNumber },
+      });
+      expect(await counts(w)).toEqual({ ...ONE_BILL, bills: 2 });
+    });
+
+    it("two scanned bills: the one of the same date is named, not the newest", async () => {
+      const w = await world("two-scans");
+      const first = await scanned(w);
+      await scanned(w, 10, { billDate: "2026-01-22" });
+      expect(await refusal(post(w, sent(w, FILL, SAME)))).toMatchObject({
+        duplicate: { billId: first.id },
+      });
+      expect((await counts(w)).bills).toBe(2);
+    });
+
+    it.each(["create anyway", "void", "another supplier"])(
+      "%s: saves, says nothing",
+      async (how) => {
+        const w = await world(`quiet-${how.slice(0, 4)}`);
+        const other = await rig.prisma.supplier.create({
+          data: { name: "Acme Other", tenantId: w.tenantId },
+        });
+        const earlier = await scanned(
+          w,
+          10,
+          how === "another supplier" ? { supplierId: other.id } : {},
+        );
+        if (how === "void") await rig.inTenant(w, () => rig.bills.voidBill(earlier.id, w.userId));
+        const extra = { ...SAME, ...(how === "create anyway" ? { allowDuplicate: true } : {}) };
+        const bill = await post(w, sent(w, FILL, extra), "q");
+        expect(Number(bill.totalOwed)).toBe(30);
+        expect(bill).not.toHaveProperty("looksLike");
+        expect(bill).not.toHaveProperty("more");
+      },
+    );
+
+    it("deleting the second bill gives back the supplier credit it drew, whole", async () => {
+      const w = await world("credit");
+      await scanned(w);
+      const credit = await rig.prisma.supplierCredit.create({
+        data: {
+          supplierId: w.supplierId,
+          tenantId: w.tenantId,
+          amount: 30,
+          balance: 30,
+          method: "CHECK",
+        },
+      });
+      const left = async () =>
+        Number(
+          (await rig.prisma.supplierCredit.findUniqueOrThrow({ where: { id: credit.id } })).balance,
+        );
+      const bill = await post(w, sent(w, FILL), "c");
+      expect(bill.looksLike).toBeDefined();
+      expect([bill.status, Number(bill.totalPaid), await left()]).toEqual(["DRAFT", 30, 0]);
+      await rig.inTenant(w, () => rig.bills.delete(bill.id, w.userId));
+      expect(await left()).toBe(30);
+      expect(await rig.prisma.billPayment.count({ where: { vendorBillId: bill.id } })).toBe(0);
+      expect(await counts(w)).toEqual(ONE_BILL);
+    });
+
     it("tax is in the compared total, and a recorded number is refused whatever was filled", async () => {
       const w = await world("fill-tax");
-      const fill = { unitCost: 10, fillCost: 9.9996 };
+      const fill = { qty: 1, unitCost: 10, fillCost: 9.9996 };
       const scan = { tenantId: w.tenantId, supplierId: w.supplierId, extractedPayload: {} };
-      const first = await post(w, sent(w, { unitCost: 9.9996 }, { supplierInvoiceNumber: "F-1" }));
+      const first = await post(
+        w,
+        sent(w, { qty: 1, unitCost: 9.9996 }, { supplierInvoiceNumber: "F-1" }),
+      );
       const lines = [{ qty: 1, unitCost: 9.9996 }];
       await rig.prisma.invoiceScan.create({
         data: {

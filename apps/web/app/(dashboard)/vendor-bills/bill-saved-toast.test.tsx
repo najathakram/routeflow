@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import { act, screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
 
 /** W-3048: after Create bill, say what the save did to stock, and link to the bill. */
@@ -124,6 +124,35 @@ describe("After Create bill (W-3048)", () => {
     answer({ id: "b1", status: "DRAFT" });
     await create(typedLine);
     expect(screen.getByText("Bill saved.")).toBeInTheDocument();
+  });
+
+  it("a bill like an earlier scanned one says so until closed, with a way to both", async () => {
+    jest.useFakeTimers();
+    try {
+      const billDate = `${new Date().getFullYear()}-12-03T00:00:00.000Z`;
+      const looksLike = { id: "b9", billNumber: "BILL-0012", billDate };
+      answer({ id: "b1", billNumber: "BILL-0031", status: "DRAFT", looksLike });
+      await create(productLine);
+      act(() => void jest.advanceTimersByTime(60_000));
+      expect(screen.getByText(STOCK)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "BILL-0031 looks like BILL-0012 of Dec 3. If it is the same paper, delete BILL-0031. If it is a new delivery, leave it.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "View bill" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "View BILL-0012" }));
+      expect(mockPush).toHaveBeenCalledWith("/vendor-bills/b9");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("an earlier bill without a date is named without one", async () => {
+    const looksLike = { id: "b9", billNumber: "BILL-0012", billDate: null };
+    answer({ id: "b1", billNumber: "BILL-0031", status: "DRAFT", looksLike });
+    await create(productLine);
+    expect(screen.getByText(/^BILL-0031 looks like BILL-0012\. If it is/)).toBeInTheDocument();
   });
 
   it("a bill on a purchase order says the order moves the stock", async () => {

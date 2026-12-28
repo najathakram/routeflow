@@ -1,8 +1,9 @@
 import * as React from "react";
-import { act, screen, within, fireEvent } from "@testing-library/react";
+import { act, render, screen, within, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
+import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
 
 /**
  * W-3053: a New bill line shows and sends what this supplier last charged, beside the product's own cost. Every road runs
@@ -79,6 +80,7 @@ const settled = async () => {
   for (let n = 0; n < 4; n++) await act(() => new Promise<void>((done) => setTimeout(done, 2)));
 };
 
+const SCANNED = "2026-11-27";
 /** Keys of saved bills, and the same-lines check against scanned bills, as in the API's create-replay DB spec. */
 function server() {
   const st = {
@@ -98,17 +100,20 @@ function server() {
         ? Promise.resolve({ data: { id: `b${was}`, status: "DRAFT", replayed: true } })
         : refuse({ code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: `b${was}` });
     if (st.refuse-- > 0) return refuse({ message: "no" }, 400);
-    const lines = body.items.map((l: any) => `${l.qty}@${Number(l.fillCost ?? l.unitCost)}`).join();
-    if (!body.allowDuplicate && lines === "1@10")
+    const priced = (cost: (l: any) => unknown) =>
+      body.items.map((l: any) => `${l.qty}@${Number(cost(l))}`).join();
+    const [now, before] = [priced((l) => l.unitCost), priced((l) => l.fillCost ?? l.unitCost)];
+    const like = !body.allowDuplicate && [now, before].includes("1@10");
+    if (like && (now === before || body.billDate.startsWith(SCANNED)))
       return refuse({
         code: "DUPLICATE_VENDOR_BILL",
         message: "m",
         duplicate: {
           billId: "b9",
           billNumber: "BILL-0012",
-          billDate: "2026-11-27T00:00:00.000Z",
+          billDate: `${SCANNED}T00:00:00.000Z`,
           receivedDate: null,
-          totalOwed: 10,
+          totalOwed: 9.5,
           resumable: false,
           matchedBy: "lines",
         },
@@ -164,6 +169,7 @@ const DO: Record<string, (d: HTMLElement) => unknown> = {
   s1: (d) => set(within(d).getByLabelText("Supplier"), "s1"),
   s2: (d) => set(within(d).getByLabelText("Supplier"), "s2"),
   dates: (d) => d.querySelectorAll('input[type="date"]').forEach((el) => set(el, "2026-12-27")),
+  scannedDay: (d) => set(within(d).getByLabelText(/^Bill Date/i), SCANNED),
   scan,
   scanBag: (d) => {
     product = BAG;
@@ -211,6 +217,7 @@ async function walk(steps: string[], price: number | undefined) {
       s1 = () => new Promise((done) => (arrive = () => done({ data: price ? [last(price)] : [] })));
     else if (step === "arrive") arrive();
     else if (step === "dearer") s1 = price ? giving(last(12)) : giving();
+    else if (step === "voided") s1 = giving();
     else if (step === "reload" || step === "second tab") {
       if (step === "reload") ui.unmount();
       product = COLA;
@@ -293,7 +300,11 @@ const ROADS: [string, string[], string, string, number, string][] = [
   ["lost, a dearer bill since, reload", [...LOST, "dearer", "reload"], F, L, 1, "closed"],
   ["lost, second tab", [...LOST, "second tab"], F, L, 1, "closed"],
   ["lost, second tab, qty", [...LOST, "second tab", "qty2"], F, L, 1, "says saved"],
-  ["kept, a dearer bill since", [...START, "dearer", "reload"], F, L, 1, "closed"],
+  ["kept, a dearer bill since", [...START, "dearer", "reload"], F, F, 1, "closed"],
+  ["kept, that bill voided since", [...START, "voided", "reload"], F, F, 1, "closed"],
+  ["kept", [...START, "reload"], F, F, 1, "closed"],
+  ["kept, picked again", [...START, "reload", "cola"], F, L, 1, "closed"],
+  ["kept, cost typed", [...START, "cost11", "reload"], "11", "11", 1, "closed"],
   ["refused, same product", [...START, "refuse", "create", "cola"], F, L, 1, "closed"],
   ["refused, supplier and back", [...START, "refuse", "create", "s2", "s1"], F, L, 1, "closed"],
   ["refused, qty", [...START, "refuse", "create", "qty2"], F, L, 1, "closed"],
@@ -344,6 +355,25 @@ describe.each([
       ends,
     });
   });
+});
+
+it("the same bill date as an equal scanned bill: a filled price asks before it saves", async () => {
+  expect(await walk([...START, "scannedDay"], 10)).toMatchObject({ bills: 0, ends: "asks" });
+  // Its own amount and date: the form shows 10.00.
+  expect(screen.getByTestId("duplicate-banner")).toHaveTextContent(
+    "Already recorded as BILL-0012 on Nov 27, 2026 for $9.50.",
+  );
+});
+
+it("an earlier bill that is still a draft is named with its amount and date too", () => {
+  const duplicate = {
+    billNumber: "BILL-0012",
+    totalOwed: 28.5,
+    billDate: SCANNED,
+    resumable: true,
+  };
+  render(<DuplicateBillBanner duplicate={duplicate as any} onCreateAnyway={jest.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("BILL-0012, $28.50 on Nov 27, 2026.");
 });
 
 it("the filled line sends what it replaced; a typed line beside it does not", async () => {

@@ -116,7 +116,10 @@ export const BILL_DRAFT: DraftKind<KeptBill> = {
       put(key, marker(s?.submitKey, s?.done));
       return null;
     }
-    return { savedAt: s.savedAt, snapshot: { ...d, submitKey: s.submitKey, sentAt: s.sentAt } };
+    const { submitKey, sentAt } = s;
+    // Never sent: the bill behind a last price may be void by now, so the product's own cost shows (W-3053).
+    const lines = sentAt ? d.lines : d.lines.map((l) => ({ ...l, lastCost: undefined }));
+    return { savedAt: s.savedAt, snapshot: { ...d, lines, submitKey, sentAt } };
   },
   write(key, form) {
     if (!key || impersonating() || isEmpty(form)) return;

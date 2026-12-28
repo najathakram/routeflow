@@ -626,11 +626,11 @@ export class VendorBillsService {
         message:
           "The bill saved from your first try has since been deleted or voided. Start a new bill to enter it again.",
       },
-      load: async (id) => {
+      load: async (id, more) => {
         const bill = await this.prisma
           .forTenant()
           .vendorBill.findUnique({ where: { id }, include: billInclude });
-        return bill && bill.status !== "VOID" ? bill : null;
+        return bill && bill.status !== "VOID" ? { ...bill, ...(more as object) } : null;
       },
     });
     const saved = await replay.before();
@@ -764,13 +764,7 @@ export class VendorBillsService {
       }
     }
 
-    if (!dto.allowDuplicate) {
-      // W-3053: a last price is compared as the cost it replaced, so this asks exactly as without one.
-      const items = dto.items?.map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
-      const owed = items?.length ? roundMoney(billLinesTotal(items) + billTaxAmount) : totalOwed;
-      const compared = { ...dto, items };
-      await this.assertNoPostedLineMatch(compared, owed, supplierId ?? null, notDuplicateOf);
-    }
+    const more = await this.scannedLookalike(dto, totalOwed, supplierId, billDate, notDuplicateOf);
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
     // be) so a fresh bill can auto-apply the supplier's available on-account
@@ -855,7 +849,8 @@ export class VendorBillsService {
       return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
     };
     // The key commits with the bill, its PO, the scan claim and the credit draw.
-    const saveBill = (tx: Prisma.TransactionClient) => replay.inTx(tx, () => writeBill(tx));
+    const saveBill = (tx: Prisma.TransactionClient) =>
+      replay.inTx(tx, async () => ({ ...(await writeBill(tx)), more }));
     // W-2427: a bill linked to an existing PO locks that PO's row, so a held row is retried like the other PO writers
     // (3 attempts, the 15 s budget: Prisma's 5 s default equals the lock timeout). The body touches only `tx`, so a
     // re-run takes a fresh snapshot. A bill with no PO stays one attempt, as before.
@@ -871,7 +866,9 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return "twin" in bill ? replay.replay(bill.twin) : bill;
+    if ("twin" in bill) return replay.replay(bill.twin);
+    const { more: said, ...created } = bill;
+    return { ...created, ...said };
   }
 
   /**
@@ -1079,13 +1076,52 @@ export class VendorBillsService {
       return;
     }
 
-    const match = await this.vendorBillMatchById(priorScan.vendorBillId, totalOwed);
+    await this.refuseSameLines(priorScan.vendorBillId, priorScan.supplierInvoiceNumber, totalOwed);
+  }
+
+  private async refuseSameLines(billId: string, number: string | null, totalOwed: number) {
+    const match = await this.vendorBillMatchById(billId, totalOwed);
     if (!match) return;
     throw new ConflictException({
       code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
-      message: this.duplicateMessage(priorScan.supplierInvoiceNumber, match),
+      message: this.duplicateMessage(number, match),
       duplicate: await this.toDuplicatePayload(match),
     });
+  }
+
+  /** W-3053: a filled last price is compared as saved and as the cost it replaced, with every scan: the newest may be last week's. */
+  private async scannedLookalike(
+    dto: any,
+    totalOwed: number,
+    supplierId: string | null,
+    billDate: Date | null,
+    notDuplicateOf?: string[],
+  ) {
+    if (dto.allowDuplicate) return undefined;
+    const items = (dto.items ?? []).map((i: any) => ({ ...i, unitCost: i.fillCost ?? i.unitCost }));
+    const owed = roundMoney(billLinesTotal(items) + (Number(dto.taxAmount) || 0));
+    const sent = await this.resolveLineFingerprint(dto, totalOwed);
+    const before = await this.resolveLineFingerprint({ ...dto, items }, owed);
+    if (sent === before)
+      return void (await this.assertNoPostedLineMatch(dto, totalOwed, supplierId, notDuplicateOf));
+    const scans = await this.prisma.forTenant().invoiceScan.findMany({
+      where: {
+        status: "POSTED",
+        lineFingerprint: { in: [sent, before].filter((p): p is string => !!p) },
+        vendorBill: { status: { not: "VOID" } },
+        OR: [{ supplierId }, { supplierId: null }],
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        supplierInvoiceNumber: true,
+        vendorBill: { select: { id: true, billNumber: true, billDate: true } },
+      },
+    });
+    const day = (d?: Date | null) => d?.toISOString().slice(0, 10);
+    const same = scans.find((s) => day(s.vendorBill!.billDate) === day(billDate));
+    if (same)
+      await this.refuseSameLines(same.vendorBill!.id, same.supplierInvoiceNumber, totalOwed);
+    return scans[0]?.vendorBill ? { looksLike: scans[0].vendorBill } : undefined;
   }
 
   /**

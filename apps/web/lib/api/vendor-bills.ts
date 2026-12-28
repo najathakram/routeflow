@@ -101,6 +101,8 @@ export interface VendorBill {
   payments?: VendorBillPayment[];
   createdAt: string;
   updatedAt: string;
+  /** Create only: an earlier bill made from a scan with the same lines, of another date (W-3053). */
+  looksLike?: { id: string; billNumber: string; billDate: string | null };
 }
 
 export interface ProductMapping {

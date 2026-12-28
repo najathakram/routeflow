@@ -41,7 +41,7 @@ export class VendorBillItemDto {
   @IsOptional() @IsNumber() @Min(0) qty?: number;
   @IsOptionalNotNull() @IsNumber() unitCost?: number;
   @IsOptionalNotNull() @IsNumber() unitPrice?: number;
-  /** Create only, never stored: the cost a last price replaced; the same-lines check compares it (W-3053). */
+  /** Create only, never stored: the cost a last price replaced, compared beside the saved cost (W-3053). */
   @IsOptionalNotNull() @IsNumber() fillCost?: number;
   /** The supplier's own item code, as printed — the strongest signal for matching this line next scan. */
   @IsOptional() @IsString() sku?: string;
