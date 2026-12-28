@@ -4,6 +4,7 @@
  */
 import {
   allocateReturnedPieces,
+  piecesAcrossPacks,
   applyCreditOverride,
   CREDIT_OVERRIDE_EQUAL_TOLERANCE,
   priceMatchedChunk,
@@ -218,6 +219,45 @@ describe("resolveReturnPackFactor — SA-101(2)/B3/B765 interim guard", () => {
       factor: null,
       conflictingPacks: [4, 12],
     });
+  });
+});
+
+describe("W-3345: a return across orders sold at different packs", () => {
+  const sale = (order: string, qty: number, unitsPerBox: number, over = {}) =>
+    line({ sourceOrderId: order, qty, unitsPerBox, packRecorded: true, ...over });
+  const newest = { unitPrice: 30, subtotal: 60 };
+  const older = { unitPrice: 60, subtotal: 240 };
+  const typed = (lines: CandidateInvoiceLine[], ask: object, today: number) => {
+    const left = lines.map((l) => ({ ...l, remainingPieces: l.piecesQty }));
+    const pieces = piecesAcrossPacks(lines, left, "prod-1", { qty: 0, ...ask }, today);
+    if (pieces == null) return "refused";
+    const chunks = allocateReturnedPieces(lines, left, "prod-1", pieces).filter((c) => c.line);
+    const credit = chunks.reduce(
+      (s, c) => s + priceMatchedChunk(c.line!, c.pieces, false).subtotal,
+      0,
+    );
+    return [credit, pieces];
+  };
+  const down = [sale("new", 2, 12, newest), sale("old", 4, 24, older)];
+  const up = [sale("new", 2, 24, older), sale("old", 4, 12, { ...newest, subtotal: 120 })];
+
+  it.each([
+    [{ boxes: 1 }, 30, 12],
+    [{ boxes: 2 }, 60, 24],
+    [{ boxes: 3 }, 120, 48],
+    [{ qty: 3 }, 120, 48],
+    [{ boxes: 6 }, 300, 120],
+    [{ boxes: 8 }, 300, 144], // two past every sale, at today's 12
+    [{ boxes: 0, pieces: 36 }, 90, 36],
+  ])("3 boxes across packs of 12 and 24: %j", (ask, credit, pieces) => {
+    expect(typed(down, ask, 12)).toEqual([credit, pieces]);
+  });
+
+  it("the other direction, and old lines that disagree among themselves stay refused", () => {
+    expect(typed(up, { boxes: 3 }, 24)).toEqual([270, 60]);
+    const old = down.map((l) => ({ ...l, packRecorded: false }));
+    expect(typed(old, { boxes: 3 }, 12)).toBe("refused");
+    expect(typed([down[0], old[1]], { boxes: 3 }, 12)).toEqual([120, 48]);
   });
 });
 

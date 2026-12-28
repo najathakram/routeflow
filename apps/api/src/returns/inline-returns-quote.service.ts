@@ -65,6 +65,7 @@ import {
 } from "../credit-notes/line-credit-headroom";
 import {
   allocateReturnedPieces,
+  piecesAcrossPacks,
   applyCreditOverride,
   lastPaidCapOf,
   noteChunkTaken,
@@ -740,7 +741,19 @@ export class InlineReturnsQuoteService {
           });
         }
       }
-      if (conflictingPacks) {
+      // W-3345: the opened order's own lines come first, as they do when the pieces are taken below
+      const opensOn = (l: { sourceOrderId: string }) =>
+        Number(l.sourceOrderId === dto.preferOrderId);
+      const acrossPacks = conflictingPacks
+        ? piecesAcrossPacks(
+            [...matchingSet].sort((a, b) => opensOn(b) - opensOn(a)),
+            remainingByKey,
+            item.productId,
+            { ...item, qty: item.qty ?? 0 },
+            product?.unitsPerBox ?? null,
+          )
+        : null;
+      if (conflictingPacks && acrossPacks == null) {
         throw new ConflictException({
           code: API_ERROR_CODES.INLINE_RETURN_PACK_CONFLICT,
           message:
@@ -766,6 +779,7 @@ export class InlineReturnsQuoteService {
       // than "boxes is a real, positive count" refused every loose-product return outright
       // — a pieces-only entry (boxes: 0) never needs a pack at all.
       if (
+        acrossPacks == null &&
         Number(item.boxes ?? 0) > 0 &&
         (resolvedUnitsPerBox == null || resolvedUnitsPerBox <= 0)
       ) {
@@ -777,12 +791,14 @@ export class InlineReturnsQuoteService {
         });
       }
 
-      const requestedPieces = returnRequestPieces({
-        qty: item.qty ?? 0,
-        boxes: item.boxes ?? null,
-        pieces: item.pieces ?? null,
-        unitsPerBox: resolvedUnitsPerBox,
-      });
+      const requestedPieces =
+        acrossPacks ??
+        returnRequestPieces({
+          qty: item.qty ?? 0,
+          boxes: item.boxes ?? null,
+          pieces: item.pieces ?? null,
+          unitsPerBox: resolvedUnitsPerBox,
+        });
 
       // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
       // They are taken from each source order's gap (W-2663 group first, else newest sale first; a pinned sale alone) through the
@@ -1224,7 +1240,7 @@ export class InlineReturnsQuoteService {
             // B786 Amendment 1: the line's own date, against the product's pack introductions
             createdAt: true,
             // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
-            orderItem: { select: { unitsPerBox: true } },
+            orderItem: { select: { unitsPerBox: true, packAtSale: true } },
           },
         },
       },
@@ -1260,11 +1276,12 @@ export class InlineReturnsQuoteService {
         // ruling 12-02): NEVER the product's CURRENT unitsPerBox; a repack after the sale would count
         // the sold line at the new pack. Resolved ONCE here and stored on the line itself so
         // priceMatchedChunk and resolveReturnPackFactor's refusal set both see the same value.
+        const soldIn = Number(item.orderItem?.packAtSale) > 1 ? item.orderItem!.packAtSale : null; // W-3345
         let upb: number | null =
           item.unitsPerBox ??
           packFromOwnSplit({ qty, boxes: item.boxes, pieces: item.pieces }) ??
           item.orderItem?.unitsPerBox ??
-          null;
+          soldIn;
         let packUnknown = false;
         if (upb == null && item.boxes == null) {
           // B786 Amendment 1 (SA plan-w1475): a pack answered after this line was written says what the line counted in
@@ -1295,6 +1312,7 @@ export class InlineReturnsQuoteService {
           pieces: item.pieces,
           unitsPerBox: upb,
           ...(packUnknown ? { packUnknown: true } : {}),
+          ...(soldIn ? { packRecorded: true } : {}),
           promoFreeUnits: item.promoFreeUnits,
           taxRate: Number(item.taxRate),
           // §4/§5: the QUOTE's category-tax figure is a pro-rated preview of this

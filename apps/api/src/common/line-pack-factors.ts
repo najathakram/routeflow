@@ -29,12 +29,25 @@ export interface PackLine {
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
+  packAtSale?: number | null;
   /** units_v1: a non-blank label marks a unit-aware line, whose stored qty is already base pieces. */
   unitLabel?: string | null;
   product?: { unitsPerBox?: number | null } | null;
 }
 
 const hasSplit = (x: any): boolean => !!x && (x.boxes != null || x.pieces != null);
+
+export type SoldPackLine = Partial<
+  Pick<PackLine, "productId" | "boxes" | "pieces" | "unitsPerBox" | "packAtSale" | "unitLabel">
+>;
+/** W-3345: the pack a plain line was sold in, when EVERY line of its product on the order was sold at that size; else null. */
+export function packSoldIn(li: SoldPackLine, lines: readonly SoldPackLine[]): number | null {
+  const pack = Number(li.packAtSale ?? 0);
+  if (!(pack > 1) || hasSplit(li) || (li.unitLabel ?? "").trim() !== "") return null;
+  const same = (o: SoldPackLine) =>
+    o.productId !== li.productId || Number(o.unitsPerBox ?? o.packAtSale) === pack;
+  return lines.every(same) ? pack : null;
+}
 
 /**
  * B802: a unit-aware line already counts base pieces — a factor-1 unit keeps no split and snapshots
@@ -72,7 +85,11 @@ export async function resolvePackFactors(args: {
   loadInvoiceItems: (lineIds: string[]) => Promise<Map<string, any[]>>;
 }): Promise<Map<string, PackFactor>> {
   const out = new Map<string, PackFactor>();
-  const ambiguous = args.lines.filter(needsPackResolution);
+  for (const li of args.lines) {
+    const factor = Number(li.qty) > 0 ? packSoldIn(li, args.lines) : null;
+    if (factor) out.set(li.id, { factor });
+  }
+  const ambiguous = args.lines.filter((li) => !out.has(li.id) && needsPackResolution(li));
   if (ambiguous.length === 0) return out;
   const invByLine = await args.loadInvoiceItems(ambiguous.map((li) => li.id));
   for (const li of ambiguous) {

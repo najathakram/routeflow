@@ -55,6 +55,8 @@ export interface CandidateInvoiceLine {
    * order-line pack) while the product is packed above 1 TODAY. The quote refuses with INLINE_RETURN_PACK_UNKNOWN rather
    * than count the sale at the live pack. Absent on every line whose pack resolved, and on a loose product. */
   packUnknown?: boolean;
+  /** W-3345: true when the order line records the pack it was sold in. */
+  packRecorded?: boolean;
   /** InvoiceItem.promoFreeUnits — whole free SELLING units, already in the line's own axis. */
   promoFreeUnits: number | null;
   /** InvoiceItem.taxRate snapshot — NEVER the tenant's current rate (oracle: rate change). */
@@ -309,6 +311,39 @@ export function allocateReturnedPieces(
 
   if (left > 0) chunks.push({ line: null, pieces: left });
   return chunks;
+}
+
+/**
+ * W-3345: a return typed in boxes (or a bare count) of a product sold at DIFFERENT packs, in pieces: the boxes walk the lines
+ * as `allocateReturnedPieces` does, each at its own pack, and those past every sale count at today's. `null` = the lines that
+ * don't record their pack disagree among themselves, so the caller refuses (SA-101(2)).
+ */
+export function piecesAcrossPacks(
+  lines: CandidateInvoiceLine[],
+  remainingByKey: RemainingSupply[],
+  productId: string,
+  typed: { qty: number; boxes?: number | null; pieces?: number | null },
+  todaysPack: number | null,
+): number | null {
+  const unrecorded = lines.filter((l) => l.productId === productId && !l.packRecorded);
+  if (
+    resolveReturnPackFactor(
+      unrecorded.map((l) => l.unitsPerBox),
+      null,
+    ).conflictingPacks
+  )
+    return null;
+  const split = typed.boxes != null || typed.pieces != null;
+  let boxes = split ? Math.trunc(Number(typed.boxes ?? 0)) : Number(typed.qty);
+  let total = 0;
+  let pack = 1;
+  for (const c of allocateReturnedPieces(lines, remainingByKey, productId, Infinity)) {
+    pack = [c.line?.unitsPerBox, todaysPack].map(Number).find((p) => p > 1) ?? pack;
+    const take = Math.min(boxes, c.pieces / pack);
+    total += take * pack;
+    boxes -= take;
+  }
+  return Math.round(total) + Math.trunc(Number(typed.pieces ?? 0));
 }
 
 // ─── §3.2 per-chunk pricing ─────────────────────────────────────────────────────

@@ -149,6 +149,7 @@ export function standardRestockResolver(
           boxes: true,
           pieces: true,
           unitsPerBox: true,
+          packAtSale: true,
           unitLabel: true, // A4-F3: a unit-aware line is already base pieces (factor 1)
           product: { select: { unitsPerBox: true } },
         },
@@ -186,6 +187,7 @@ export function standardRestockResolver(
       const answers = new Set(
         lines
           .filter((l) => l.productId === item.productId)
+          .map((l) => ({ ...l, unitsPerBox: l.unitsPerBox ?? l.packAtSale })) // W-3345
           .map((l) => packFactor(introsAfterLine(intros, l, l.product?.unitsPerBox))),
       );
       if (answers.size > 1) return { unknown: true, reason: DIFFERENT_PACKS };

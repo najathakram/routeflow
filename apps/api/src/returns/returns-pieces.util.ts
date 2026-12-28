@@ -55,6 +55,7 @@ export const PACK_LINE_SELECT = {
   boxes: true,
   pieces: true,
   unitsPerBox: true,
+  packAtSale: true,
   unitLabel: true,
   product: { select: { unitsPerBox: true } },
 } as const;
@@ -71,6 +72,7 @@ export interface OrderLineForPieces {
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
+  packAtSale?: number | null;
   unitLabel?: string | null;
   product?: { unitsPerBox?: number | null } | null;
 }
