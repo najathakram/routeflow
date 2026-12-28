@@ -140,7 +140,7 @@ export function sizeBeforeFirstPack(
 }
 
 /** The notes of the cost rows an answer writes itself, a moment before its own record: already in the new unit. */
-export const introCostNotes = (to: unknown) => [
+export const introCostNotes = (to: number) => [
   `Units per box set to ${to}`,
   `Cost per box entered at pack of ${to}`,
 ];

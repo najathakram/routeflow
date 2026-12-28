@@ -922,7 +922,7 @@ async function inTodaysCost(db: IntroTx, rows: any[]): Promise<any[]> {
   );
   return rows.map((r) => {
     const since = (answers.get(r.productId) ?? []).filter((a) => a.at >= r.createdAt);
-    if (since[0] && introCostNotes(since[0].to).includes(r.notes)) since.shift();
+    if (since[0] && introCostNotes(Number(since[0].to)).includes(r.notes)) since.shift();
     const factor = since.reduce((f, a) => f * a.costFactor, 1);
     return factor === 1 ? r : { ...r, avgCostAfter: Number(r.avgCostAfter) / factor };
   });
