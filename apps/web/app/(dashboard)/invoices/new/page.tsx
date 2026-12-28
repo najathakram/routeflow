@@ -148,6 +148,7 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -1146,6 +1147,7 @@ export default function NewInvoicePage() {
     idPrefix: "invoice-scan",
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
+  const slip = useScanSlip(items);
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -1304,18 +1306,10 @@ export default function NewInvoicePage() {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
       issueDate: issueDate || undefined,
-      // The form has two separate fields:
-      //   - `terms` = the Payment Terms dropdown ("Net 30" / "Due on Receipt"
-      //      etc.) which is used purely to drive the due-date calculator.
-      //   - `termsText` = the Terms & Conditions long-form textarea, which
-      //     is what the tenant configures in Settings → Invoicing → "Terms
-      //     & Conditions" and what gets pre-filled on this page.
-      // The invoice schema has a single `terms` column that we render under
-      // the "Terms & Conditions" section of the invoice and PDF — so we
-      // need to send the LONG text, not the dropdown selection. Sending the
-      // dropdown value here was overwriting tenant defaults with "Net 30",
-      // making the configured Terms & Conditions invisible on every new
-      // invoice. The dropdown's effect is preserved via dueDate above.
+      // Two form fields: `terms` is the Payment Terms dropdown ("Net 30") and only drives the due date (dueDate above).
+      // `termsText` is the Terms & Conditions text, pre-filled from Settings → Invoicing. The invoice's one `terms`
+      // column is printed as "Terms & Conditions", so the LONG text is sent. Sending the dropdown value here
+      // overwrote the business's own text with "Net 30" on every new invoice.
       terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
@@ -2067,6 +2061,7 @@ export default function NewInvoicePage() {
                         if (el) rowRefs.current.set(item.key, el);
                         else rowRefs.current.delete(item.key);
                       }}
+                      {...slip.watch(item.key)}
                       className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
                     >
                       {/* Description / product search */}
@@ -2491,6 +2486,7 @@ export default function NewInvoicePage() {
                           {saleLineMessage(item, priceEditAllowed)}
                         </p>
                       )}
+                      {isSale && !saleLocked && slip.note(item.key)}
                     </div>
                   ),
                 )}

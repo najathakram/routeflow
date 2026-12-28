@@ -25,6 +25,7 @@ const LINES: Record<string, { allowedBare: number; why?: string }> = {
   "app/buyer/portal/[seller]/templates/page.tsx": { allowedBare: 0 },
   "app/(dashboard)/returns/_components/UndoReturnSheet.tsx": { allowedBare: 0 },
   "app/(dashboard)/orders/[id]/_components/DeliveredLineRefusal.tsx": { allowedBare: 0 },
+  "app/(dashboard)/invoices/[id]/InvoiceReturns.tsx": { allowedBare: 0 },
   "lib/buyer-order-again.ts": { allowedBare: 0 },
   "lib/buyer-reorder-review.ts": { allowedBare: 0 },
 };

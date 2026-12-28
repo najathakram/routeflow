@@ -84,7 +84,17 @@ describe("#1528 web vendor-bill hooks", () => {
 
 describe("SA-828 web count hook", () => {
   it("useProductCount invalidates products + inventory (it writes currentStock)", async () => {
+    // W-3332: the hook keeps the key of the last entry sent, and rereads after a lost answer too (onSettled)
+    jest.doMock("react", () => ({
+      ...jest.requireActual("react"),
+      useRef: (current: unknown) => ({ current }),
+    }));
     const { mod, run } = load("./inventory");
-    expect(hasAll(await run(() => mod.useProductCount("p1"), {}), STOCK)).toBe(true);
+    const hook = () => {
+      const config = mod.useProductCount("p1");
+      return { ...config, onSuccess: config.onSettled };
+    };
+    expect(hasAll(await run(hook, {}), STOCK)).toBe(true);
+    jest.dontMock("react");
   });
 });
