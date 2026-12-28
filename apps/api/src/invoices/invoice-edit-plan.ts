@@ -45,6 +45,7 @@ import { isNsfLine } from "./nsf-line";
 import { LINE_NAME_PRODUCT_SELECT, displayLineDescription } from "./invoice-line-name";
 import { editedLineLabel } from "./invoice-line-grouping";
 import { priceLineItem, type LineOverrideCtx } from "./invoice-line-override";
+import { soldPackOfBilled } from "./pack-at-sale";
 import {
   categoryTaxSnapshotOf,
   computeCategoryTax,
@@ -262,6 +263,8 @@ interface PlanCtx {
     }
   >;
   categoryMap: ReadonlyMap<string, any>;
+  /** `soldPacksByOrderLine` of the stored rows. */
+  soldPacks?: ReadonlyMap<string, number>;
   clampFreeUnits: (free: number | undefined, boxes: number | null, qty: number) => number;
   warn: (message: string) => void;
   /** VU-4a: `resolveLineUnits` per item (index-aligned; undefined = no unit requested). The CALLER resolves. */
@@ -521,7 +524,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const lineSub = priceReplacedLine(item as any, { qty, boxes, pieces, unitsPerBox, freeUnits });
     const keepsRow = row != null && !productChanged;
     // The levy basis reads the SAME resolved pack the money used (SA-180): never the live pack for a stored line.
-    const basisPack = Number(unitsPerBox ?? ownPack ?? (row ? 0 : livePack) ?? 0);
+    // W-3068: a plain line is taxed in the pack its order line was sold in, unless this save types a size.
+    const billed = keepsRow && attestedPack == null && { ...row, boxes, pieces, unitLabel: null };
+    const soldPack = billed ? soldPackOfBilled(billed, ctx.soldPacks) : null;
+    const basisPack = Number(soldPack ?? unitsPerBox ?? ownPack ?? (row ? 0 : livePack) ?? 0);
     const pieceQty = regulatedUnitBasis(
       // A label that resolved to the pack (the only way one reaches this branch) is a pack line.
       { qty, boxes, pieces, unitLabel: null },

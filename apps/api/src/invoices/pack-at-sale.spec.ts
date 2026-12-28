@@ -19,6 +19,35 @@ describe("packAtSaleByProduct", () => {
   });
 });
 
+describe("W-3068: the state report counts a plain line in the pack its order line was sold in", () => {
+  const single = {
+    id: "ii1",
+    orderItemId: "oi1",
+    productId: "p1",
+    trackedCategoryId: "cat",
+    qty: 10,
+    subtotal: 25,
+    categoryTaxAmount: 1,
+  };
+  const db = (lines: unknown[]) => ({
+    product: { findMany: jest.fn().mockResolvedValue([{ id: "p1", unitsPerBox: 24 }]) },
+    orderItem: { findMany: jest.fn().mockResolvedValue(lines) },
+  });
+  it.each<[string, object, unknown[], number]>([
+    ["10 singles, pack set later", {}, [{ packAtSale: 1 }], 10],
+    ["billed after the pack was set", { unitsPerBox: 24 }, [{ packAtSale: 1 }], 10],
+    ["10 packs of 12, pack now 24", {}, [{ packAtSale: 12 }], 120],
+    ["not known: as before", {}, [], 240],
+    ["another product on the order line: as before", {}, [{ packAtSale: 1, productId: "p2" }], 240],
+    ["boxes and pieces: its own split", { boxes: 0, pieces: 10 }, [{ packAtSale: 12 }], 10],
+  ])("%s", async (_name, over, lines, pieces) => {
+    const items = [{ ...single, ...over }];
+    const sold = lines.map((l) => ({ id: "oi1", productId: "p1", ...(l as object) }));
+    const [line] = toSaleLedgerLines(items, await packAtSaleByProduct(db(sold), items));
+    expect(regulatedUnitBasis(line, line.packAtSale).unitBasisQty).toBe(pieces);
+  });
+});
+
 describe("toSaleLedgerLines — packAtSale (B700: the line's own snapshot wins over the live product)", () => {
   // B700's own repro: an order line snapshotted `unitsPerBox: 12` at sale time, then the
   // product gets repacked to 24 before this line is ever re-processed (a resync, or a second

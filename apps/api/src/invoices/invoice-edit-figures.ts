@@ -14,6 +14,7 @@ import {
   type EditedLine,
 } from "./invoice-edit-plan";
 import { zeroExemptCategoryTax } from "./manual-invoice-context";
+import { soldPacksByOrderLine } from "./pack-at-sale";
 
 /**
  * IF-2p (invoice-first PR 18): the figure steps of an invoice items edit, in ONE writer-free module, so the save (under its
@@ -100,6 +101,7 @@ export async function planEditedLines(a: {
     matches,
     productMap: a.productMap,
     categoryMap: await withRowCategories(a.readDb, a.storedRows, a.categoryMap),
+    soldPacks: await soldPacksByOrderLine(a.readDb, a.storedRows),
     clampFreeUnits: clampLineFreeUnits,
     warn: a.warn,
     override: a.override,

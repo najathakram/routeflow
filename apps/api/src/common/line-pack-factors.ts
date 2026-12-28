@@ -36,6 +36,8 @@ export interface PackLine {
 }
 
 const hasSplit = (x: any): boolean => !!x && (x.boxes != null || x.pieces != null);
+/** A line sold as a bare count: no box and piece split and no named unit. */
+export const isPlainLine = (x: any): boolean => !hasSplit(x) && (x.unitLabel ?? "").trim() === "";
 
 export type SoldPackLine = Partial<
   Pick<PackLine, "productId" | "boxes" | "pieces" | "unitsPerBox" | "packAtSale" | "unitLabel">
@@ -43,7 +45,7 @@ export type SoldPackLine = Partial<
 /** W-3345: the pack a plain line was sold in, when EVERY line of its product on the order was sold at that size; else null. */
 export function packSoldIn(li: SoldPackLine, lines: readonly SoldPackLine[]): number | null {
   const pack = Number(li.packAtSale ?? 0);
-  if (!(pack > 1) || hasSplit(li) || (li.unitLabel ?? "").trim() !== "") return null;
+  if (!(pack > 1) || !isPlainLine(li)) return null;
   const same = (o: SoldPackLine) =>
     o.productId !== li.productId || Number(o.unitsPerBox ?? o.packAtSale) === pack;
   return lines.every(same) ? pack : null;

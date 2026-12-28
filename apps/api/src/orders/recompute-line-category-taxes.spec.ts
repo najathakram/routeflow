@@ -212,6 +212,7 @@ describe("recomputeLineCategoryTaxes (order side)", () => {
     ["sold at 24, pack now 12", 24, 12, 24],
     ["sold at 24, pack removed", 24, null, 24],
     ["not known: today's pack, as before", null, 12, 12],
+    ["singles, pack of 24 set later (W-3068)", 1, 24, 1],
   ])("W-3345: 10 packs at $0.10 a piece, %s", async (_name, packAtSale, livePack, tax) => {
     const tx = fakeTx();
     tx.product.findMany.mockResolvedValue([{ id: "prod-1", unitsPerBox: livePack }]);

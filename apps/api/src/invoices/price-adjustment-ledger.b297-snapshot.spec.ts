@@ -123,6 +123,26 @@ describe("buildPriceAdjustmentUpdates: excise reads the line's snapshot (B297 PR
   });
 });
 
+describe("W-3068: one price for many bills taxes a plain line in the pack it was sold in", () => {
+  it.each<[string, object, number | null, number]>([
+    ["10 singles, pack set later", {}, 1, 1],
+    ["billed after the pack was set", { unitsPerBox: 24 }, 1, 1],
+    ["not known: today's pack, as before", {}, null, 24],
+    ["not known: the bill's own, as before", { unitsPerBox: 12 }, null, 12],
+  ])("%s", async (_name, over, packAtSale, tax) => {
+    const items = [line({ qty: 10, categoryTaxRate: "0.1000", orderItemId: "oi1", ...over })];
+    const sold = packAtSale == null ? [] : [{ id: "oi1", productId: "p1", packAtSale }];
+    const tx = {
+      trackedCategory: { findMany: jest.fn() },
+      product: { findMany: jest.fn().mockResolvedValue([{ id: "p1", unitsPerBox: 24 }]) },
+      orderItem: { findMany: jest.fn().mockResolvedValue(sold) },
+    };
+    const ref = await loadPriceAdjustmentReference(tx, items, new Map([["i1", 11]]));
+    const [u] = build(items, { i1: 11 }, [], ref);
+    expect(u.data.categoryTaxAmount).toBe(tax);
+  });
+});
+
 describe("loadPriceAdjustmentReference: categories only for NULL-trio lines (A3)", () => {
   const db = () => ({
     trackedCategory: { findMany: jest.fn().mockResolvedValue([]) },

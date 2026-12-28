@@ -33,7 +33,7 @@ const LEVY = {
 };
 const TWO_OF_12 = { qty: 24, boxes: 2, pieces: 0 };
 
-function edit(sent: object, stored: StoredEditRow) {
+function edit(sent: object, stored: StoredEditRow, soldPacks?: Map<string, number>) {
   const items = [{ id: "row-1", productId: "prod-1", unitPrice: 60, ...sent }] as any[];
   const [line] = buildEditedLines({
     items,
@@ -41,6 +41,7 @@ function edit(sent: object, stored: StoredEditRow) {
     matches: matchEditLines(items, [stored]),
     productMap: new Map([["prod-1", { id: "prod-1", unitsPerBox: 12 }]]),
     categoryMap: new Map(),
+    soldPacks,
     clampFreeUnits: (free: number | undefined) => free ?? 0,
     warn: jest.fn(),
   } as any);
@@ -70,5 +71,17 @@ describe("W-3345: editing a bill line that was sold as a count", () => {
     const line = edit({ qty: 7 }, row({ ...LEVY, categoryTaxAmount: 24 }));
     expect(line.data).toMatchObject({ qty: 7, unitsPerBox: 24, categoryTaxAmount: 16.8 });
     expect(line.attestedPack).toBeUndefined();
+  });
+
+  it.each([
+    ["price changed, the bill holds a pack set after the sale", { unitPrice: 6 }, 1, 1],
+    ["the same, its size sent back unchanged", { unitPrice: 6, unitsPerBox: 24 }, 1, 1],
+    ["a typed 12 wins", { qty: 7, unitsPerBox: 12 }, 1, 8.4],
+    ["typed as boxes", { ...TWO_OF_12, unitsPerBox: 12 }, 1, 2.4],
+    ["not known: the bill's own size, as before", { unitPrice: 6 }, null, 24],
+  ])("W-3068: 10 singles, %s", (_name, sent, sold, tax) => {
+    const stored = row({ ...LEVY, categoryTaxAmount: 1, orderItemId: "oi1" });
+    const line = edit({ qty: 10, ...sent }, stored, new Map(sold ? [["oi1", sold]] : []));
+    expect(line.data.categoryTaxAmount).toBe(tax);
   });
 });

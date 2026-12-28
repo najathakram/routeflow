@@ -1,4 +1,5 @@
 import { Logger } from "@nestjs/common";
+import { isPlainLine } from "../common/line-pack-factors";
 import { finiteStoredLevy, finiteStoredMoney } from "../common/money-invariants.util";
 
 const logger = new Logger("packAtSale");
@@ -29,7 +30,7 @@ const logger = new Logger("packAtSale");
  */
 export async function packAtSaleByProduct(
   db: any,
-  items: { productId?: string | null }[],
+  items: BilledLine[],
 ): Promise<Map<string, number>> {
   const ids = [...new Set(items.map((i) => i.productId).filter(Boolean))] as string[];
   if (ids.length === 0) return new Map();
@@ -37,8 +38,33 @@ export async function packAtSaleByProduct(
     where: { id: { in: ids } },
     select: { id: true, unitsPerBox: true },
   });
-  return new Map(products.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
+  const live = products.map((p: any): [string, number] => [p.id, Number(p.unitsPerBox ?? 0)]);
+  return new Map([...live, ...(await soldPacksByOrderLine(db, items))]);
 }
+
+type BilledLine = Partial<Record<"productId" | "orderItemId" | "trackedCategoryId", string | null>>;
+/**
+ * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none), for the regulated lines of a
+ * bill. A line that never stored one is absent and is taxed as before.
+ */
+export async function soldPacksByOrderLine(
+  db: any,
+  items: BilledLine[],
+): Promise<Map<string, number>> {
+  const ids = items.flatMap((i) => (i.trackedCategoryId && i.orderItemId ? [i.orderItemId] : []));
+  if (ids.length === 0) return new Map();
+  const lines: any[] =
+    (await db.orderItem.findMany({
+      where: { id: { in: ids }, packAtSale: { not: null } },
+      select: { id: true, productId: true, packAtSale: true },
+    })) ?? [];
+  const same = (l: any) => items.some((i) => i.orderItemId === l.id && i.productId === l.productId);
+  return new Map(lines.filter(same).map((l) => [l.id, Number(l.packAtSale)]));
+}
+
+/** W-3068: the size that counts a plain bill line for tax before its own `unitsPerBox`, which may be a later pack's. */
+export const soldPackOfBilled = (it: any, packs?: ReadonlyMap<string, number>) =>
+  isPlainLine(it) ? packs?.get(it.orderItemId) : undefined;
 
 /**
  * B661/B700: the one shared `SaleLedgerLine[]` builder for all three `writeSaleEntries` callers
@@ -92,7 +118,7 @@ export function toSaleLedgerLines(items: any[], packMap: Map<string, number>) {
       pieces: it.pieces ?? null,
       unitsPerBox: it.unitsPerBox ?? null,
       unitLabel: it.unitLabel ?? null,
-      packAtSale: snapshotPack ?? livePack,
+      packAtSale: soldPackOfBilled(it, packMap) ?? snapshotPack ?? livePack,
       netSales: finiteStoredMoney(it.subtotal, `Invoice line ${it.id} subtotal`), // SA-816c
       // SA-816: a stored non-finite levy is refused (400), never booked as a SALE row's categoryTax NaN.
       categoryTax: finiteStoredLevy(it, `Invoice line ${it.id} category tax`),

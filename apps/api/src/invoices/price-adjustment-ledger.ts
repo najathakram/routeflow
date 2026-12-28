@@ -26,6 +26,7 @@ import {
 } from "../common/money-invariants.util";
 import type { PriceAdjustmentCannotChange, PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
 import { isNsfLine } from "./nsf-line";
+import { packAtSaleByProduct, soldPackOfBilled } from "./pack-at-sale";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import {
@@ -226,7 +227,10 @@ export function buildPriceAdjustmentUpdates(args: {
   const linePieceQty = (li: any): number =>
     regulatedUnitBasis(
       { qty: Number(li.qty) || 0, boxes: li.boxes, pieces: li.pieces, unitLabel: li.unitLabel },
-      li.unitsPerBox ?? (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ?? 0,
+      soldPackOfBilled(li, unitsPerBoxByProduct) ??
+        li.unitsPerBox ??
+        (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ??
+        0,
     ).unitBasisQty;
   const updates: Array<{ id: string; data: Record<string, any> }> = [];
   for (const item of items) {
@@ -397,6 +401,7 @@ export function assertAdjustedTotalsSane(
 export type PriceReferenceDb = {
   trackedCategory: { findMany(args: any): PromiseLike<any[]> };
   product: { findMany(args: any): PromiseLike<any[]> };
+  orderItem: { findMany(args: any): PromiseLike<any[]> };
 };
 
 /** A bulk refusal: the re-judge's own 400 (a bad line, totals or an overpayment) or 409 (the invoice moved under its lock). */
@@ -898,21 +903,12 @@ export async function loadPriceAdjustmentReference(
   const catIds = [
     ...new Set(regulated.filter((i) => hasNullTrio(i)).map((i) => i.trackedCategoryId as string)),
   ];
-  const productIds = [...new Set(regulated.map((i) => i.productId).filter(Boolean))] as string[];
   const cats = catIds.length
     ? await tx.trackedCategory.findMany({ where: { id: { in: catIds } } })
     : [];
-  const products = productIds.length
-    ? await tx.product.findMany({
-        where: { id: { in: productIds } },
-        select: { id: true, unitsPerBox: true },
-      })
-    : [];
   return {
     categoriesById: new Map<string, any>(cats.map((c: any) => [c.id, c])),
-    unitsPerBoxByProduct: new Map<string, number>(
-      products.map((pr: any) => [pr.id, Number(pr.unitsPerBox ?? 0)]),
-    ),
+    unitsPerBoxByProduct: await packAtSaleByProduct(tx, regulated), // W-3068: and the sold packs, by order line
   };
 }
 
