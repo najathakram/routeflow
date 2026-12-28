@@ -471,8 +471,11 @@ describe("W-3425 a removed line comes back", () => {
     await remove(user, 1);
     expect(total()).toBe("$11.00");
     expect(screen.getByText("Removed Case")).toBeInTheDocument();
+    undo()!.focus();
     fireEvent.click(undo()!);
     expect(total()).toBe("$65.00");
+    await nap(60);
+    expect(bar()).toHaveFocus();
     expect(await lines(user)).toEqual(before);
     expect(undo()).toBeNull();
   });

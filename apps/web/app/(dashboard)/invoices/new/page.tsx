@@ -957,8 +957,8 @@ export default function NewInvoicePage() {
     pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
     paused:
       [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
-      createSale.isSuccess || // saved: this page is on its way out
-      [saleLocked, sending, previewLoading, previewUrl].some(Boolean),
+      [createSale.isSuccess, saleLocked, sending, previewLoading, previewUrl].some(Boolean),
+    toScan,
   });
 
   function pickCustomer(c: Customer | null) {

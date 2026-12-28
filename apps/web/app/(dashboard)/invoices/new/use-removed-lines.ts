@@ -12,7 +12,7 @@ export function useRemovedLines(
   items: LineItemState[],
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>,
   focusLine: (key: string) => void,
-  { pricedFor, paused }: { pricedFor: string; paused: boolean },
+  { pricedFor, paused, toScan }: { pricedFor: string; paused: boolean; toScan: () => void },
 ) {
   const { toast, dismiss } = useOptionalToast() ?? {};
   const [removed, setRemoved] = React.useState<
@@ -27,7 +27,7 @@ export function useRemovedLines(
     const undo = () => {
       shown = false;
       setRemoved((all) => all.slice(0, -1)); // the one removed before it is offered next
-      focusLine(line.key);
+      toScan(); // not into the line: its product list would open over the count and the price
       setItems((prev) => {
         const all = prev.filter((it) => it !== blank);
         all.splice(at, 0, line);
@@ -45,7 +45,7 @@ export function useRemovedLines(
       shown = false;
       dismiss?.(id);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- focusLine is new on every render; any one of them will do
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- toScan is new on every render; any one of them will do
   }, [last, paused, toast, dismiss, setItems]);
 
   return (key: string) => {
