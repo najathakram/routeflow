@@ -308,7 +308,7 @@ function replay(
 /**
  * The replay at list price: it decides what still fits. W-3198: with the `invoices` as charged, `over` says how much of that the
  * refunds did not give, because they were made after the discount; the pricer takes it off. A refund that gave more than its
- * goods cost at today's discount, or that was made before the bill, has no `over`.
+ * goods cost at today's discount, or was made before the bill, adds none. Each refund starts where the one before it ended.
  */
 export function replayReturnedQty(
   lines: readonly HeadroomLine[],
@@ -331,22 +331,24 @@ export function replayReturnedQty(
     });
     return priced.refusal ? atListPrice(mine, before, productId, qty) : priced.items;
   };
-  const discounted = all.filter(({ refund }) => {
-    if (refund?.creditSubtotal == null) return false;
+  const less = (m: ReadonlyMap<string, LineCredit>) =>
+    new Map([...m].map(([id, c]) => [id, { ...c, amount: c.amount - (c.over ?? 0), over: 0 }]));
+  const sum = (m: Map<string, LineCredit>) => [...m.values()].reduce((t, c) => t + c.amount, 0);
+  let before = new Map(credited);
+  for (const refund of new Set(all.map((r) => r.refund))) {
     const own = all.filter((r) => r.refund === refund);
-    const cost = [...replay(lines, new Map(), own, asCharged).values()];
-    const rounding = 0.01 * (own.length + 1);
-    return Number(refund.creditSubtotal) <= cost.reduce((t, c) => t + c.amount, rounding);
-  });
-  const given = new Map(
-    [...credited].map(([id, c]) => [id, { ...c, amount: c.amount - (c.over ?? 0), over: 0 }]),
-  );
-  const listed = replay(lines, credited, discounted, atListPrice);
-  for (const [id, c] of replay(lines, given, discounted, asCharged)) {
-    const over = roundMoney((listed.get(id)?.amount ?? 0) - c.amount);
-    const counted = out.get(id);
-    if (counted && over > 0) out.set(id, { ...counted, over });
+    const after = replay(lines, before, own, atListPrice);
+    const cost = replay(lines, less(before), own, asCharged);
+    const most = sum(cost) - sum(less(before)) + 0.01 * (own.length + 1); // a cent of rounding per item
+    if (refund?.creditSubtotal != null && Number(refund.creditSubtotal) <= most)
+      for (const [id, c] of cost) {
+        const listed = after.get(id)!;
+        after.set(id, { ...listed, over: Math.max(0, roundMoney(listed.amount - c.amount)) });
+      }
+    before = after;
   }
+  for (const [id, c] of out)
+    out.set(id, { ...c, over: Math.min(before.get(id)?.over ?? 0, c.amount) });
   return out;
 }
 
