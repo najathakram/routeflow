@@ -44,15 +44,18 @@ export async function packAtSaleByProduct(
 }
 
 /**
- * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none). A line that never stored
- * one is absent and is counted as before.
+ * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none). Absent, and so counted as
+ * before: a line that never stored one, and a line sold in packs that since took a size of its own from its bill.
  */
 export async function soldPacksByOrderLine(db: any, items: any[]): Promise<Map<string, number>> {
   const ids = items.map((i) => i.orderItemId).filter(Boolean);
   if (ids.length === 0) return new Map();
   const lines: any[] =
     (await db.orderItem.findMany({
-      where: { id: { in: ids }, packAtSale: { not: null } },
+      where: {
+        id: { in: ids },
+        OR: [{ packAtSale: 1 }, { packAtSale: { gt: 1 }, unitsPerBox: null }],
+      },
       select: { id: true, productId: true, packAtSale: true },
     })) ?? [];
   const same = (l: any) => items.some((i) => i.orderItemId === l.id && i.productId === l.productId);

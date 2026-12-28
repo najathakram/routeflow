@@ -1190,7 +1190,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
   });
 
   describe("tax by the piece, 0.10 each (W-3068)", () => {
-    /** `qty` of a product at `pack`, sold through the real create; the pack is `later` before the order is billed. */
+    /** `qty` of a product at `pack`, sold through the real create; the pack is `later` before it is delivered, which bills it. */
     async function billed(qty: number, pack: number | null, later: number) {
       const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
       const x = await w.sell([]);
@@ -1209,7 +1209,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       const y = { ...x, id: o.id };
       await w.repack(y, later, 5);
       await w.page(y);
-      await w.inTenant(() => w.invoices.createInvoiceFromOrder(y.id));
+      await w.deliver(y);
       const where = { orderId: y.id };
       const bill = () => w.prisma.invoice.findFirstOrThrow({ where, include: { items: true } });
       const { id, items } = await bill();
@@ -1234,22 +1234,21 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
 
     it("10 singles stay 1.00 after a pack of 24 is set (was 24.00)", async () => {
       const b = await billed(10, null, 24);
-      const steps = [b.send, () => b.price(6), () => b.edit({ unitPrice: 7 })];
+      const steps = [() => b.edit({ unitPrice: 7 }), () => b.price(6), b.send, () => b.price(8)];
       for (const step of [async () => undefined, ...steps]) {
         await step();
         expect((await b.read()).slice(0, 2)).toEqual([1, 1]);
       }
     });
 
-    it("10 packs of 24, the bill typed at 7 of 12 and back at 24: tax and shelf follow", async () => {
+    it("10 packs of 24 delivered, the bill typed at 7 of 12: the tax follows, the goods stay out", async () => {
       const b = await billed(10, 24, 12);
       expect(await b.read()).toEqual([24, 24, 240]);
       await b.edit({ qty: 7, unitsPerBox: 12 });
-      expect(await b.read()).toEqual([8.4, 8.4, 84]);
+      expect(await b.read()).toEqual([8.4, 8.4, 240]);
       await b.price(6);
-      expect(await b.read()).toEqual([8.4, 8.4, 84]);
-      await b.edit({ qty: 7, unitPrice: 6, unitsPerBox: 24 });
-      expect(await b.read()).toEqual([16.8, 16.8, 168]);
+      await expect(b.edit({ qty: 6, unitPrice: 6, unitsPerBox: 24 })).rejects.toThrow(/disagrees/);
+      expect(await b.read()).toEqual([8.4, 8.4, 240]);
     });
   });
 });

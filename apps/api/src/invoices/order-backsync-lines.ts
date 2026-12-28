@@ -1,6 +1,5 @@
 import { normalizeBoxesPieces, roundMoney, splitMatchesQty } from "@routeflow/pricing";
 import { finiteStoredMoney } from "../common/money-invariants.util";
-import { isPlainLine } from "../common/line-pack-factors";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 
 /**
@@ -58,16 +57,13 @@ function rawShape(
       ...(sample.unitLabel != null ? { unitLabel: sample.unitLabel } : {}),
     };
   }
-  // W-3345: a plain line sold in known packs follows the size its one bill was given
-  const billFirst = Number(existing?.packAtSale) > 1 && isPlainLine(existing);
-  const [first, second] = billFirst ? [sample, existing] : [existing, sample];
   const shared = agg.packs?.size === 1 ? [...agg.packs][0] : 0;
   const upb =
     (agg.n ?? 1) > 1
       ? shared > 1
         ? shared
         : Number(existing?.unitsPerBox ?? 0)
-      : Number(first?.unitsPerBox ?? second?.unitsPerBox ?? 0);
+      : Number(existing?.unitsPerBox ?? sample?.unitsPerBox ?? 0);
   const held = existing ?? sample;
   if (held?.boxes == null) {
     // W-3345: a bill at the pack the line was sold in tells the order nothing new, so its empty pack stays empty.
