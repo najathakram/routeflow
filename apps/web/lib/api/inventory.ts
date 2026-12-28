@@ -138,10 +138,6 @@ export function useProductCount(productId: string) {
         })
         .then((r) => r.data);
     },
-    // saved before, and the window says so: the next press is a new adjustment
-    onSuccess: (saved) => {
-      if (saved.replayed) sent.current = null;
-    },
     // after a lost answer too: the window then asks to check the stock
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });

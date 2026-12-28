@@ -77,33 +77,53 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     [90, 100],
     [90, 90],
   ])(
-    "W-2: saved before, stock %i then and %i now: the window stays and says so, the next press counts",
+    "W-2: saved before, stock %i then and %i now: the window stays and says so, however often it is pressed; the same again needs a new window",
     async (stockAfter, stockNow) => {
       mockPost.mockRejectedValueOnce(lost);
-      mockPost.mockResolvedValueOnce({ data: { stockAfter, stockNow, replayed: true } });
-      const { onClose } = openWindow();
+      mockPost.mockResolvedValue({ data: { stockAfter, stockNow, replayed: true } });
+      const { onClose, unmount } = openWindow();
+      const said = () =>
+        expect(screen.getByRole("alert").textContent).toBe(
+          `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`,
+        );
       await press(1);
-      await press(2);
-      expect((await screen.findByRole("alert")).textContent).toBe(
-        `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, press Save again to make it. Otherwise, close this window.`,
-      );
+      for (const sent of [2, 3, 4]) {
+        await press(sent);
+        await waitFor(said);
+        expect(screen.queryByTestId("count-preview")).toBeNull();
+      }
       expect(screen.queryByText(/stock updated|counted once/i)).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
       expect(amount()).toHaveValue("10");
-      expect(screen.getByTestId("count-preview")).toHaveTextContent(String(stockNow - 10));
       expect(screen.queryByText("Cancel")).toBeNull();
       expect(screen.getByText("Close")).toBeInTheDocument();
       pick("Set count"); // not the text of a count
       expect(screen.queryByText(ALREADY)).toBeNull();
       expect(screen.getByText("Cancel")).toBeInTheDocument();
       pick("Adjust");
-      await press(3);
-      expect(keyOf(1)).toBe(keyOf(0));
-      expect(keyOf(2)).toEqual(expect.any(String));
-      expect(keyOf(2)).not.toBe(keyOf(1));
-      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(keyOf(0)).toEqual(expect.any(String));
+      expect(new Set([0, 1, 2, 3].map(keyOf)).size).toBe(1);
+      unmount();
+      openWindow();
+      await press(5);
+      expect(mockPost.mock.calls[4][1]).toEqual(mockPost.mock.calls[0][1]);
+      expect(keyOf(4)).toEqual(expect.any(String));
+      expect(keyOf(4)).not.toBe(keyOf(0));
     },
   );
+
+  it("W-2: after the message a changed number is previewed from the stock now, sent, and the window closes", async () => {
+    mockPost.mockResolvedValueOnce({ data: { stockAfter: 90, stockNow: 95, replayed: true } });
+    const { onClose } = openWindow();
+    await press(1);
+    expect(screen.queryByTestId("count-preview")).toBeNull();
+    type("12");
+    expect(screen.getByTestId("count-preview")).toHaveTextContent("83");
+    await press(2);
+    expect(mockPost.mock.calls[1][1]).toMatchObject({ parts: [{ unit: null, quantity: 12 }] });
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 
   it("W-3: the new stock shows, what was typed and the sentence stay while typing, and 12 is sent", async () => {
     mockPost.mockRejectedValueOnce(lost);

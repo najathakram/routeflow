@@ -121,7 +121,7 @@ export function CountAdjustModal({
   const repeat = form.mode === "ADJUST" && count.data?.replayed ? count.data : null;
   const stockNow = repeat?.stockNow ?? product.currentStock;
   const notice = repeat
-    ? `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, press Save again to make it. Otherwise, close this window.`
+    ? `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
     : serverError;
   // The body scrolls under the pinned footer on a short screen: bring a refusal into view.
   React.useEffect(() => {
@@ -154,7 +154,7 @@ export function CountAdjustModal({
     if (text !== lost) setLost(null);
     count.mutate(body, {
       onSuccess: (res) => {
-        if (res.replayed) return setLost(null); // it changed nothing: the window stays open and says so
+        if (res.replayed) return setLost(text); // it changed nothing: the window stays open and says so
         toast({
           title: `Stock updated to ${stockWithWord(res.stockAfter, options)}`,
           variant: "success",
