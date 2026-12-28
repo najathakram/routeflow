@@ -1978,6 +1978,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         orderId: s.order.id,
         orderNumber,
         products: [{ id, name, unit, unitsPerBox, pieces: 10 }],
+        othersUnknown: false,
       });
     }, 90_000);
 
@@ -2126,6 +2127,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           merge,
         });
         expect([out, await sign(t)]).toEqual([15, ["B 4"]]);
+        expect(await field(t)).toMatchObject({ othersUnknown: true });
       },
       90_000,
     );
@@ -2214,7 +2216,10 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         where: { id: s.pA.id },
         data: { parentProductId: id, variantName: "Classic" },
       });
-      expect((await field(s)).products[0].name).toBe("Acme Soda - Classic");
+      expect(await field(s)).toMatchObject({
+        products: [{ name: "Acme Soda - Classic" }],
+        othersUnknown: false,
+      });
     }, 90_000);
 
     it.each<[string, (s: Seeded) => Promise<unknown>, boolean?]>([

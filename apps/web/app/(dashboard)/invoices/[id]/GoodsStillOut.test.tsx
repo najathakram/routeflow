@@ -42,9 +42,8 @@ const TITLE = [
 ];
 const DELIVERED = [
   ...TITLE,
-  "If they came back, check the stock and history of each one. Somebody may have put them back already.",
-  "If the customer kept them, do nothing.",
-  "If you bill order ORD-00001 again, leave the stock as it is.",
+  "If any came back, add only those to stock. Check each one's history first: somebody may have added them already.",
+  "Goods you bill again with order ORD-00001 stay out of stock: don't add them.",
 ];
 describe("GoodsStillOutSign", () => {
   it("the exact words, a link per product and to the order, no button", () => {
@@ -58,6 +57,22 @@ describe("GoodsStillOutSign", () => {
       ],
     );
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("goods whose figure isn't known: one more sentence, right after the list", () => {
+    show({ othersUnknown: true });
+    expect(lines()).toEqual([
+      ...TITLE,
+      "Other goods of this order may be out too.",
+      ...DELIVERED.slice(TITLE.length),
+    ]);
+  });
+
+  it("an order without a number reads as a sentence", () => {
+    show({ orderNumber: null, othersUnknown: false });
+    expect(lines().at(-1)).toBe(
+      "Goods you bill again with the order stay out of stock: don't add them.",
+    );
   });
 
   it("no right to stock: plain names, and who can check", () => {

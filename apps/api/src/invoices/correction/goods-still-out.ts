@@ -56,5 +56,6 @@ export async function goodsStillOut(
       unitsPerBox: p.unitsPerBox,
       pieces: booked.get(p.id)!,
     })),
+    othersUnknown: found.length > products.length,
   };
 }

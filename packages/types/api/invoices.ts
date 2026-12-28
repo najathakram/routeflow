@@ -166,6 +166,8 @@ export interface GoodsStillOut {
     unitsPerBox: number | null;
     pieces: number;
   }>;
+  /** More of this order's goods are out, but how many isn't known, so they aren't in `products`. */
+  othersUnknown?: boolean;
 }
 
 /** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */

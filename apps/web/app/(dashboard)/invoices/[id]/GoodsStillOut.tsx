@@ -34,12 +34,15 @@ export function GoodsStillOutSign({ goods }: { goods: GoodsStillOut }) {
           </li>
         ))}
       </ul>
+      {goods.othersUnknown && <p>Other goods of this order may be out too.</p>}
       <p>
-        If they came back, check the stock and history of each one. Somebody may have put them back
-        already.
+        If any came back, add only those to stock. Check each one&apos;s history first: somebody may
+        have added them already.
       </p>
-      <p>If the customer kept them, do nothing.</p>
-      <p>If you bill order{number} again, leave the stock as it is.</p>
+      <p>
+        Goods you bill again with {number ? `order${number}` : "the order"} stay out of stock:
+        don&apos;t add them.
+      </p>
       {!seesStock && <p>Someone who can change stock can check this.</p>}
       {!denied.includes("ORDERS") && (
         <Link href={`/orders/${goods.orderId}`} className={LINK}>
