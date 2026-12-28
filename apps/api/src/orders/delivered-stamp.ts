@@ -29,6 +29,7 @@ import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 import { assertRevisionCurrent } from "./locked-edit-guards";
+import { heldCountIn, STOCK_SALE_LINE_SELECT, type StockLineUnits } from "./order-stock";
 import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -45,7 +46,7 @@ export const hasDeliveryEvidence = (basis: DeliveredBasis, lineId: string): bool
   basis.byLineId.has(lineId);
 
 /** A pre-edit line, as `updateOrderItems` reads it under the Order lock. */
-export type HeldLine = {
+export type HeldLine = StockLineUnits & {
   id: string;
   productId: string | null;
   qty: unknown;
@@ -122,7 +123,13 @@ export async function stampDeliveredInFull(
   if (mode !== "entry" && head.status !== OrderStatus.DELIVERED) return 0;
   const lines = await tx.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, qty: true, deliveredQty: true, status: true },
+    select: {
+      ...STOCK_SALE_LINE_SELECT,
+      productId: true,
+      qty: true,
+      deliveredQty: true,
+      status: true,
+    },
     orderBy: [{ position: "asc" }, { id: "asc" }],
   });
   const basis = await deliveredBasisByLine(tx, orderId); // built on hasDeliveryEvidence
@@ -133,13 +140,12 @@ export async function stampDeliveredInFull(
   if (mode === "entry") {
     for (const li of active) targets.set(li.id, Math.max(Number(li.deliveredQty), Number(li.qty)));
   } else if (mode === "edit") {
-    const heldQty = new Map((arg as HeldLine[]).map((h) => [h.id, Number(h.qty)]));
+    const heldById = new Map((arg as HeldLine[]).map((h) => [h.id, h]));
     for (const li of active) {
       if (corrected?.has(li.id)) continue; // this edit's own correction (delivered already restated): never re-raised (W-2537)
-      targets.set(
-        li.id,
-        Math.max(Number(li.deliveredQty), heldQty.get(li.id) ?? 0, Number(li.qty)),
-      );
+      const h = heldById.get(li.id);
+      const was = Math.max(Number(li.deliveredQty), Number(h?.qty ?? 0)); // in the held line's count
+      targets.set(li.id, Math.max(h ? was * heldCountIn(h, li) : was, Number(li.qty)));
     }
   } else {
     recreatedTargets(arg as RecreatedCarry, lines, active, targets);

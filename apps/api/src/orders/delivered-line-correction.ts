@@ -72,7 +72,7 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
-import { bookedPieces } from "./order-stock";
+import { bookedPieces, heldCountIn } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
@@ -257,7 +257,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const left = counted ? Math.min(Number(l.qty), Number(l.deliveredQty)) : Number(l.qty);
       const cut = entry?.correctDelivered && entryChangesQuantity(entry, l) ? entry : null;
       const next = cut && (await resolveEditedLineQty(db, l as any, cut, () => {}).catch(unread));
-      if (!next || next.qty <= 0 || next.qty >= left - EPS) modes.set(l.id, { mode: "EDIT" }); // the write loop skips a 0
+      const sized = next && { ...l, ...next, unitsPerBox: next.upb };
+      const unit = sized && mode.mode === "CORRECT" ? heldCountIn(l, sized) : 1; // any other line saves as before
+      if (!next || next.qty <= 0 || next.qty >= left * unit - EPS)
+        modes.set(l.id, { mode: "EDIT" }); // the write loop skips a 0
     }
     return modes;
   };
@@ -896,8 +899,13 @@ async function applyLineCorrections(
     if (!quantityChanged && money(a.unitPrice) === money(h.unitPrice)) continue;
     const heldD = Number(h.deliveredQty ?? 0);
     const figure = heldDeliveredFor({ id: h.id, qty: h.qty }, basis);
+    const unit = heldCountIn(h, a); // W-3411: the held counts in the final line's own count
     const nextD = correctedDeliveredFor(
-      { deliveredQty: figure, qty: h.qty, bookedDelivered: h.deliveredQty },
+      {
+        deliveredQty: figure * unit,
+        qty: Number(h.qty) * unit,
+        bookedDelivered: Number(h.deliveredQty ?? h.qty) * unit,
+      },
       {
         // W-2172: an undo raises the figure above the quantity, back to what the stamp was
         finalQty: neverLeft ? Math.max(Number(a.qty), Number(entry?.deliveredTo)) : Number(a.qty),

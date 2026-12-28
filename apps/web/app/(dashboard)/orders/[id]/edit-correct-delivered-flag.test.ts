@@ -9,6 +9,7 @@ import {
   buildItemUpdates,
   type EditItemState,
 } from "./_components/order-line-edit";
+import { applyCasesPieces } from "./edit-cases-pieces";
 import type { OrderItem } from "@/lib/api/orders";
 
 const line = (id: string, extra: Partial<OrderItem> = {}): OrderItem =>
@@ -34,6 +35,21 @@ describe("correctDelivered on the diff of a correctable line (SA-1546 M2)", () =
     const base = [correct()];
     expect(buildItemUpdates([edited(base[0], { qty: 8 })], base)).toEqual([
       expect.objectContaining({ id: "a", action: "UPDATE", qty: 8, correctDelivered: true }),
+    ]);
+  });
+
+  // W-3411: the request the API's T-25 rows save with (delivered-line-while-delivered.db.spec.ts)
+  it.each([
+    [7, 0, 168],
+    [7, 3, 171],
+    [11, 0, 264],
+  ])("%i boxes and %i pieces typed on 10 boxes of 24: qty goes in pieces", (boxes, pieces, qty) => {
+    const product = { id: "p-a", name: "a", unit: "Box", unitsPerBox: 24 };
+    const base = [line("a", { product, lineEditMode: "CORRECT" } as Partial<OrderItem>)];
+    const opened = buildEditItemFromLine(base[0]);
+    const typed = { ...opened, ...applyCasesPieces(opened, { boxes, pieces }) };
+    expect(buildItemUpdates([typed], base)).toEqual([
+      { id: "a", action: "UPDATE", qty, boxes, pieces, correctDelivered: true },
     ]);
   });
 

@@ -23,7 +23,7 @@ import { heldWithCounts } from "./old-delivered-count";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import * as carrierGuard from "./order-carrier-guard";
-import { bookedPieces, needsLivePack } from "./order-stock";
+import { bookedPieces } from "./order-stock";
 
 /**
  * SA-1506 PR-1a: the one load of the order-level facts `deliveredLineEditMode` reads, and the per-line decision map
@@ -211,17 +211,16 @@ export async function loadDeliveredLineFacts(
 }
 
 /**
- * W-3175: the plain lines (no box size of their own) whose product's stock log booked other pieces than the order's lines
- * make at today's box size: it was set or changed after the sale, or the sale has no log. Lowering one would put the wrong
- * pieces back. A line that stores its own size (W-3345) never needs this.
+ * W-3175: the lines whose product's stock log booked other pieces than the order's lines make (a plain line at today's box
+ * size): the size was set or changed after the sale, or the sale has no log. Lowering one would put the wrong pieces back.
+ * W-3411: a box split counts too: the order page's first count splits a plain line at today's size, not the size it was sold in.
  */
 async function offSizeLines(db: FactsDb, orderId: string, held: DeliveredModeInput["held"]) {
   const live = held.filter((l) => l.productId && l.status !== "CANCELLED") as any[];
-  const plain = live.filter(needsLivePack);
-  if (plain.length === 0) return new Set<string>();
+  if (live.length === 0) return new Set<string>();
   const packs = await loadLiveUnitsPerBoxByProduct(
     db,
-    plain.map((l) => l.productId),
+    live.map((l) => l.productId),
   );
   const booked = await bookedOutByProduct(db, orderId);
   const off = ({ productId }: any) => {
@@ -229,7 +228,7 @@ async function offSizeLines(db: FactsDb, orderId: string, held: DeliveredModeInp
     const today = bookedPieces(lines, [], packs.get(productId)).before;
     return Math.abs((booked.get(productId) ?? 0) - today) > 0.0005;
   };
-  return new Set<string>(plain.filter(off).map((l) => l.id));
+  return new Set<string>(live.filter(off).map((l) => l.id));
 }
 
 /**

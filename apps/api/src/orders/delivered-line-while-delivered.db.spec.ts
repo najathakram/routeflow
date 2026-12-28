@@ -27,6 +27,7 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
+import { ReturnsService } from "../returns/returns.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { FULFILMENT_MODEL_KEY } from "./order-status-invoicing";
 
@@ -124,6 +125,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     two?: boolean; // a second line, 5 B at 10.00
     boxed?: boolean; // A is 2 boxes of 10 at 50.00 a box
     pack?: number; // A is sold as a plain 10, with this box size already set; 1000 on the shelf
+    loose?: number; // with `pack`: sold as this many pieces instead
     led?: boolean; // the invoice-first switch
     regulated?: boolean;
     noDay?: boolean;
@@ -202,7 +204,11 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
         {
           customerId,
           items: [
-            o.boxed ? { productId: a, qty: 20, boxes: 2, pieces: 0 } : { productId: a, qty: 10 },
+            o.boxed
+              ? { productId: a, qty: 20, boxes: 2, pieces: 0 }
+              : o.loose
+                ? { productId: a, qty: o.loose, boxes: 0, pieces: o.loose }
+                : { productId: a, qty: 10 },
             ...(o.two ? [{ productId: b, qty: 5 }] : []),
           ],
           deliveredNow: true,
@@ -477,7 +483,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     {
       name: "T-5 2 boxes to 1 box 5 pieces",
       seed: { boxed: true },
-      items: (s) => [{ id: s.lineA, boxes: 1, pieces: 5, correctDelivered: true }],
+      items: (s) => [{ id: s.lineA, qty: 15, boxes: 1, pieces: 5, correctDelivered: true }],
       want: after(75, "15/15/15", [85, 100, 100]),
     },
     {
@@ -701,21 +707,238 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
   const boxOf12Later = (s: Seeded) =>
     h.prisma.product.update({ where: { id: s.a }, data: { unitsPerBox: 12 } });
 
-  it("T-22 a box size set after the sale: a price still saves, more pieces too", async () => {
+  // --- T-25 (W-3411): 10 boxes of 24, saved with the order page's own request ------------------------------------------
+  /**
+   * What the order page sends for a typed count of boxes and loose pieces: `applyCasesPieces`, then `buildItemUpdates`
+   * (apps/web, edit-correct-delivered-flag.test.ts pins the same shape). `qty` is in PIECES, never the bare count of boxes.
+   */
+  const page =
+    (boxes: number, pieces = 0, more: object = {}) =>
+    async (s: Seeded, role?: string) => {
+      const l = await pageLines(s, role);
+      const box = Number(l.unitsPerBox ?? l.product.unitsPerBox);
+      return [
+        {
+          id: s.lineA,
+          action: "UPDATE",
+          qty: boxes * box + pieces,
+          boxes,
+          pieces,
+          ...(l.lineEditMode === "CORRECT" ? { correctDelivered: true } : {}),
+          ...more,
+        },
+      ];
+    };
+  const FLOOR = "409 LINE_ALREADY_DELIVERED";
+  type Typed = ReturnType<typeof page>;
+  /** One step: "answer | order total | pieces off the shelf | quantity/delivered". */
+  const step = async (s: Seeded, items: any[], role?: string) => {
+    const answer = (await save(s, items, {}, role)).split(":")[0];
+    return `${answer} ${await figures(s)}`;
+  };
+  const figures = async (s: Seeded) => {
+    const r = await read(s);
+    const line = r.lines.split(", ")[0].split("/").slice(0, 2).join("/");
+    return `| ${r.order.split(" ").pop()} | ${1000 - r.shelf[0]} | ${line}`;
+  };
+  const BOX24 = { pack: 24 };
+  const officeCounted = (n: number, status: string) => async (s: Seeded) => {
+    await evidence(s);
+    const { prisma } = h;
+    await prisma.deliveryMutation.updateMany({
+      where: { orderItemId: s.lineA },
+      data: { quantityDelivered: n },
+    });
+    await prisma.orderItem.update({ where: { id: s.lineA }, data: { deliveredQty: n } });
+    await prisma.order.update({ where: { id: s.orderId }, data: { status: status as any } });
+  };
+  const setBack = (s: Seeded) =>
+    s.run(() => h.orders.changeStatus(s.orderId, { status: "CONFIRMED", reason: "o" }, s.user()));
+  const oneBoxBack = async (s: Seeded) => {
+    const returns: any = (h as any).module.get(ReturnsService);
+    await s.run(async () => {
+      const items = [{ productId: s.a, qty: 1 }]; // the line still counts boxes
+      const dto = { customerId: s.customerId, orderId: s.orderId, reason: "EXCESS_ORDER", items };
+      const made = await returns.create(dto, s.user().sub, "TENANT_ADMIN");
+      await returns.approve(made.id);
+      await returns.receive(made.id, s.user().sub, { restock: true });
+    });
+  };
+  it.each([
+    [
+      "7, then 11",
+      {},
+      [page(7), page(11)],
+      ["saved | 350 | 168 | 168/168", "saved | 550 | 264 | 264/264"],
+    ],
+    [
+      "7, 5, then 11",
+      {},
+      [page(7), page(5), page(11)],
+      ["saved | 350 | 168 | 168/168", "saved | 250 | 120 | 120/120", "saved | 550 | 264 | 264/264"],
+    ],
+    [
+      "7 boxes and 3 pieces, then 11",
+      {},
+      [page(7, 3), page(11)],
+      ["saved | 356.25 | 171 | 171/171", "saved | 550 | 264 | 264/264"],
+    ],
+    [
+      "11, then 7",
+      {},
+      [page(11), page(7)],
+      ["saved | 550 | 264 | 264/264", "saved | 350 | 168 | 168/168"],
+    ],
+    [
+      "7 sent twice, as after a lost answer",
+      {},
+      [page(7), page(7)],
+      ["saved | 350 | 168 | 168/168", "saved | 350 | 168 | 168/168"],
+    ],
+    [
+      "7 with a new price of 45",
+      {},
+      [page(7, 0, { unitPrice: 45 })],
+      ["saved | 315 | 168 | 168/168"],
+    ],
+    [
+      "a new price alone, then 7",
+      {},
+      [async (s: Seeded) => [{ id: s.lineA, action: "UPDATE", unitPrice: 45 }], page(7)],
+      ["saved | 450 | 240 | 10/10", "saved | 315 | 168 | 168/168"],
+    ],
+    ["sold as 30 loose pieces, 1 box typed", { loose: 30 }, [page(1)], ["saved | 50 | 24 | 24/24"]],
+  ] as Array<[string, SeedOpts, Typed[], string[]]>)(
+    "T-25 %s, both switch settings",
+    async (_name, seedOpts, typed, want) => {
+      for (const led of [false, true]) {
+        const s = await seed({ ...BOX24, ...seedOpts, led });
+        const got: string[] = [];
+        for (const t of typed) got.push(await step(s, await t(s)));
+        expect({ led, got }).toEqual({ led, got: want });
+        expect((await read(s)).invoice).toBe(`SENT ${want[want.length - 1].split(" | ")[1]}`);
+      }
+    },
+    90_000,
+  );
+
+  it.each([
+    ["to 7", 7, "saved | 350 | 168 | 168/168"],
+    ["to 9: 8 stay the count", 9, "saved | 450 | 216 | 216/192"],
+  ] as Array<[string, number, string]>)(
+    "T-25 partly delivered, the office recorded 8 of 10 boxes, %s",
+    async (_name, boxes, want) => {
+      const s = await seed(BOX24);
+      await officeCounted(8, "PARTIALLY_DELIVERED")(s);
+      expect(await step(s, await page(boxes)(s))).toBe(want);
+      const rows = await h.prisma.deliveryMutation.findMany({ where: { orderItemId: s.lineA } });
+      expect(rows.reduce((n, r) => n + Number(r.quantityDelivered), 0)).toBe(
+        Math.min(boxes, 8) * 24,
+      );
+    },
+    90_000,
+  );
+
+  it("T-25 the office recorded 8 of 10 boxes, then marked Delivered: 7", async () => {
+    const s = await seed(BOX24);
+    await officeCounted(8, "DELIVERED")(s);
+    expect(await step(s, await page(7)(s))).toBe("saved | 350 | 168 | 168/168");
+  }, 90_000);
+
+  it("T-25 set back, cut to 7, delivered again", async () => {
+    const s = await seed(BOX24);
+    await setBack(s);
+    expect(await step(s, await page(7)(s))).toBe("saved | 350 | 168 | 168/168");
+    await s.run(() => h.orders.changeStatus(s.orderId, { status: "DELIVERED" }, s.user()));
+    expect(await figures(s)).toBe("| 350 | 168 | 168/168");
+    expect(await step(s, await page(11)(s))).toBe("saved | 550 | 264 | 264/264");
+  }, 90_000);
+
+  // The line may not be corrected here: every save is master's own, and the next raise no longer takes goods twice.
+  it.each([
+    ["staff who are not admins", async () => undefined, "OPERATOR"],
+    [
+      "a return of 1 box recorded before (its pieces wait for a box size, as before)",
+      oneBoxBack,
+      undefined,
+    ],
+  ] as Array<[string, (s: Seeded) => Promise<unknown>, string | undefined]>)(
+    "T-25 %s: 7, a refused 5, then 11",
+    async (_name, shape, role) => {
+      const s = await seed(BOX24);
+      await shape(s);
+      expect(await step(s, await page(7)(s, role), role)).toBe("saved | 350 | 240 | 168/240");
+      expect(await step(s, await page(5)(s, role), role)).toBe(`${FLOOR} | 350 | 240 | 168/240`);
+      expect(await step(s, await page(11)(s, role), role)).toBe("saved | 550 | 264 | 264/264");
+    },
+    90_000,
+  );
+
+  it("T-25 staff cut to 7, then an admin says what happened to the other 72 pieces", async () => {
+    for (const [answer, want] of [
+      [{ deliveredTo: 168 }, "saved | 350 | 168 | 168/168"],
+      [{ customerHas: true }, "saved | 350 | 240 | 168/240"],
+    ] as const) {
+      const s = await seed(BOX24);
+      await step(s, await page(7)(s, "OPERATOR"), "OPERATOR");
+      const items = [{ id: s.lineA, ...answer, deliveredReason: "asked" }];
+      expect(await step(s, items)).toBe(want);
+    }
+  }, 90_000);
+
+  // The first count splits the line at today's size; the stock log still says what left, so the line stays shut for a cut.
+  it.each([
+    ["changed from 24 to 12", 24, 240, 252],
+    ["set to 12", undefined, 10, 22],
+  ] as Array<[string, number | undefined, number, number]>)(
+    "T-25 the box size %s after the sale: 7, a refused 5, then 11, then a refused 7",
+    async (_name, pack, sold, raised) => {
+      const s = await seed({ pack });
+      const start = 1000 - (await read(s)).shelf[0] - sold; // a product without a size starts at 100
+      const off = (n: number) => start + n;
+      await boxOf12Later(s);
+      expect(await step(s, await page(7)(s))).toBe(`saved | 350 | ${off(sold)} | 84/120`);
+      expect(await step(s, await page(5)(s))).toBe(`${FLOOR} | 350 | ${off(sold)} | 84/120`);
+      expect(await step(s, await page(11)(s))).toBe(`saved | 550 | ${off(raised)} | 132/132`);
+      expect(await step(s, await page(7)(s))).toBe(`${FLOOR} | 550 | ${off(raised)} | 132/132`);
+    },
+    90_000,
+  );
+
+  it("T-25 the box size changed from 24 to 12 while the page was open: saved as before", async () => {
+    const s = await seed(BOX24);
+    const opened = await page(7)(s);
+    await boxOf12Later(s);
+    expect(await step(s, opened)).toBe("saved | 350 | 240 | 84/120"); // master's figures for this save
+  }, 90_000);
+
+  it("T-22 a box size set after the sale: a price saves; more boxes are counted at today's size, as before", async () => {
     const s = await seed();
     await boxOf12Later(s);
-    expect(await save(s, [{ id: s.lineA, qty: 10, unitPrice: 45 }])).toBe("saved");
+    expect(await save(s, [{ id: s.lineA, action: "UPDATE", unitPrice: 45 }])).toBe("saved");
     expect(await read(s)).toEqual(after(450, "10/10/10", [90, 100, 100], {}, 0));
-    expect(await save(s, [{ id: s.lineA, qty: 12 }])).toBe("saved");
+    expect(await save(s, await page(12)(s))).toBe("saved");
+    expect(await read(s)).toMatchObject({ order: `DELIVERED ${DAY} 540`, shelf: [66, 100, 100] });
+  }, 90_000);
+
+  it("T-22 a box size set after the sale, 7 typed on the page: saved as before, no goods back", async () => {
+    const s = await seed();
+    await boxOf12Later(s);
+    expect(await save(s, await page(7)(s))).toBe("saved");
+    expect(await read(s)).toMatchObject({
+      order: `DELIVERED ${DAY} 350`,
+      shelf: [90, 100, 100],
+      log: 0,
+    });
   }, 90_000);
 
   it("T-22 a product with 12 per box since before the sale: 10 to 7 puts 36 back, then 7 to 5 another 24", async () => {
     const s = await seed({ pack: 12 });
     expect((await read(s)).shelf).toEqual([880, 100, 100]);
-    expect(await save(s, lower(s))).toBe("saved");
-    expect(await read(s)).toEqual(after(350, "7/7/7", [916, 100, 100]));
-    expect(await save(s, [{ id: s.lineA, qty: 5, correctDelivered: true }])).toBe("saved");
-    expect(await read(s)).toEqual(after(250, "5/5/5", [940, 100, 100], {}, 2));
+    expect(await save(s, await page(7)(s))).toBe("saved");
+    expect(await read(s)).toEqual(after(350, "84/84/84", [916, 100, 100]));
+    expect(await save(s, await page(5)(s))).toBe("saved");
+    expect(await read(s)).toEqual(after(250, "60/60/60", [940, 100, 100], {}, 2));
   }, 90_000);
 
   // --- T-15, T-17: still refused, with the line's own reason, nothing written ----------------------------------------
@@ -775,7 +998,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
       page: "WRITTEN_OFF",
     },
     {
-      name: "T-22 a box size set after the sale",
+      name: "T-22 a box size set after the sale, a bare count (the API, never the page)",
       shape: boxOf12Later,
       message: BOX_SIZE,
       page: "BOX_SIZE",

@@ -103,6 +103,16 @@ export const needsLivePack = (li: StockLineUnits) =>
   li.pieces == null &&
   !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
 
+/** W-3411: a plain line counts boxes, the same line with a box split counts pieces: what one of its old counts is now. */
+type CountedLine = StockLineUnits & { productId?: string | null };
+export const heldCountIn = (held: CountedLine, next: CountedLine): number =>
+  needsLivePack(held) &&
+  held.productId === next.productId &&
+  (next.boxes != null || next.pieces != null) &&
+  !next.unitLabel
+    ? Number(next.unitsPerBox) || 1
+    : 1;
+
 /**
  * B283: the ONE stock-decrement code path for turning a set of order lines
  * into a real (non-draft) sale — locks the touched product rows FOR UPDATE,
