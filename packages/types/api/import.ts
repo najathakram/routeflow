@@ -338,46 +338,14 @@ export interface ImportNote {
   next: string;
 }
 
-/**
- * W-3297: how a products import reads the Cost column on boxed products. `box`: the cost of a box, except a figure nearer
- * the price of one piece (or with no price), which waits for its own answer. `piece`: as written. Not sent: as written,
- * and the question stays open.
- */
-export type ImportCostIsPer = "box" | "piece";
-
-/** W-3297: the products a person answered one by one: row number in the file -> what its Cost is for. */
-export type ImportCostRowAnswers = Record<number, "box" | "piece">;
-
-/** W-3297: one boxed product of the question and the cost this result saves for it, worked out by the server. */
+/** W-3297: a product whose Cost looks like the cost of a whole box, and what this result saves for it. */
 export interface ImportCostRow {
+  /** Its row in the file. */
   row: number;
   name: string;
-  /** How its Cost was read. */
+  /** How its Cost was read: `piece`, as written, unless the person chose `box`. */
   per: "box" | "piece";
   /** The saved cost of one piece, and the same cost for a box. */
   piece: number;
   box: number;
-  /** Its Cost looks like a box cost. */
-  doubtful: boolean;
-  /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
-  chosen?: boolean;
-  /** To check: the answer for the file turned it, and its cost is still above the product's price; nobody chose it. */
-  different: boolean;
-}
-
-/** W-3297: set when a Cost in the file looks like the cost of a whole box. One per file; the import never waits for it. */
-export interface ImportCostQuestion {
-  /** The answer this result was made with. */
-  answer?: ImportCostIsPer;
-  /** Rows whose Cost looks like a box cost. */
-  doubtful: number;
-  /** Boxed rows with a Cost. More than `doubtful` = a mixed file. */
-  boxed: number;
-  /**
-   * The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. `turns`: "box" for the whole
-   * file divides its Cost; else only the row's own answer does.
-   */
-  example: { cost: number; pack: number; price: number; turns: boolean };
-  /** Every boxed row with a Cost: the ones to check first, then the furthest from their own price. */
-  rows: ImportCostRow[];
 }

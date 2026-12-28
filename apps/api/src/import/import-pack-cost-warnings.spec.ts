@@ -46,10 +46,8 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         newFamilies: new Map(),
         created: new Map(),
       }),
-      deactivateEmpty: jest.fn().mockResolvedValue({ deactivated: [], cleanupFailed: [] }),
+      deactivateEmpty: jest.fn().mockResolvedValue([]),
       summarize: jest.fn().mockReturnValue({}),
-      ensureFamily: jest.fn().mockResolvedValue("fam-1"),
-      markAssigned: jest.fn(),
       recordApplied: jest.fn().mockResolvedValue(undefined),
     };
     const mod = await Test.createTestingModule({
@@ -76,8 +74,6 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
 
   const preview = (csv: string) =>
     service.importProducts(Buffer.from(csv), "user-1", { dryRun: true });
-  // W-3297: in a preview the cost question's list stands in for these warnings; an unanswered import still gives them
-  const apply = (csv: string) => service.importProducts(Buffer.from(csv), "user-1", {});
 
   describe("C6/S8: a new product with a pack", () => {
     it.each([
@@ -93,7 +89,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       ],
     ])("%s: the row warns and still creates", async (_name, line, said) => {
       stubProductCatalog(prisma, []);
-      const out = await apply(`Item Name,SKU,Rate,Units Per Box,Cost\n${line}\n`);
+      const out = await preview(`Item Name,SKU,Rate,Units Per Box,Cost\n${line}\n`);
 
       expect(out.rows[0]).toMatchObject({
         action: "create",
@@ -168,13 +164,13 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
 
     it("T11 B-a: an update row typing Cost 24.75 on an already-boxed product warns and counts", async () => {
       stubProductCatalog(prisma, boxed);
-      const out = await apply("Name,Cost,Units Per Box\nacme-cola,24.75,5\n");
+      const out = await preview("Name,Cost,Units Per Box\nacme-cola,24.75,5\n");
 
       expect(out.rows[0]).toMatchObject({
         action: "update",
         changes: { standardCost: { from: 4.95, to: 24.75 } },
         warnings: [
-          "Cost is above the price of one piece (the price of a box divided by the pieces in it), so it may be the cost of a whole box. If so, put it in the Cost per box column, or correct it in the product editor.",
+          "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box. If so, put it in the Cost per box column, or correct it in the product editor.",
         ],
       });
       expect(out.warnings).toEqual(
@@ -215,7 +211,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         newFamilies: new Map(),
         created: new Map(),
       });
-      const out = await apply(
+      const out = await preview(
         "Name,Family,Variant Name,Rate,Cost\nacme-cola,Acme Soda,Cola,30,24.75\n",
       );
 
@@ -253,9 +249,9 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       expect(note?.next).not.toMatch(/^(please )?try again\.?$/i);
     });
 
-    it("rows carry notes and the joined warning", async () => {
+    it("preview rows carry notes and the joined warning", async () => {
       stubProductCatalog(prisma, []);
-      const out = await apply(
+      const out = await preview(
         "Item Name,SKU,Rate,Units Per Box,Cost\nQA Cola 24pk C,QA-COLA24C,1.50,24,1.00\n",
       );
 

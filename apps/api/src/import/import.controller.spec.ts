@@ -33,29 +33,13 @@ describe("ImportController.importProducts: the support session reaches the impor
     );
   });
 
-  it("W-3297: the answer to the cost question reaches the import", async () => {
+  it("W-3297: the rows chosen as a box cost reach the import", async () => {
     const { controller, importService } = build();
-    await controller.importProducts(file, { sub: "user-1" } as never, "false", "box" as never);
+    await controller.importProducts(file, { sub: "user-1" } as never, "true", "3,8");
     expect(importService.importProducts).toHaveBeenCalledWith(
       expect.any(Buffer),
       "user-1",
-      expect.objectContaining({ costIsPer: "box" }),
-    );
-  });
-
-  it("W-3297: the choices per row reach the import", async () => {
-    const { controller, importService } = build();
-    await controller.importProducts(
-      file,
-      { sub: "user-1" } as never,
-      "true",
-      undefined,
-      '{"3":"piece"}',
-    );
-    expect(importService.importProducts).toHaveBeenCalledWith(
-      expect.any(Buffer),
-      "user-1",
-      expect.objectContaining({ costRows: { 3: "piece" } }),
+      expect.objectContaining({ costRows: [3, 8] }),
     );
   });
 });

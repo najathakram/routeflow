@@ -33,7 +33,6 @@ export class ProductImportJobService {
     userId: string;
     impersonatedBy?: string | null;
     fileName?: string;
-    costIsPer?: ProductImportJobData["costIsPer"];
     costRows?: ProductImportJobData["costRows"];
     buffer: Buffer;
   }): Promise<{ jobId: string }> {
@@ -46,7 +45,6 @@ export class ProductImportJobService {
         userId: input.userId,
         impersonatedBy: input.impersonatedBy ?? null,
         fileName: input.fileName,
-        costIsPer: input.costIsPer,
         costRows: input.costRows,
         fileBase64: input.buffer.toString("base64"),
       },
