@@ -914,6 +914,32 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     90_000,
   );
 
+  // --- T-20: the delivered count a save leaves; the page's lost-answer check (own-replay.ts) counts on these ------------
+  const twelve = lineSays(12);
+  const twelveCounted = async (s: Seeded) => {
+    await twelve(s);
+    await evidence(s);
+  };
+  it.each([
+    ["12 with 10 delivered, a price", twelve, { unitPrice: 45 }, "12/12"],
+    ["12 with 10 delivered, a note", twelve, { notes: "call first" }, "12/12"],
+    ["12, the office recorded 10, a price", twelveCounted, { unitPrice: 45 }, "12/10"],
+    ["12, the office recorded 10, a note", twelveCounted, { notes: "call first" }, "12/10"],
+    ["12, the office recorded 10, to 13", twelveCounted, { qty: 13 }, "13/10"],
+    ["10, the office recorded 10, to 12", (s) => evidence(s), { qty: 12 }, "12/10"],
+  ] as Array<[string, (s: Seeded) => Promise<unknown>, { qty?: number }, string]>)(
+    "T-20 %s",
+    async (_name, shape, change, counts) => {
+      const s = await seed();
+      await shape(s);
+      const flag = change.qty ? { correctDelivered: true } : {};
+      expect(await save(s, [{ id: s.lineA, action: "UPDATE", ...change, ...flag }])).toBe("saved");
+      const line = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineA } });
+      expect(`${Number(line.qty)}/${Number(line.deliveredQty)}`).toBe(counts);
+    },
+    90_000,
+  );
+
   // --- T-17: a regulated line ----------------------------------------------------------------------------------------
   const ledgerNet = async (s: Seeded) =>
     (await h.prisma.regulatedSalesLedger.findMany({ where: { tenantId: s.tenantId } })).reduce(

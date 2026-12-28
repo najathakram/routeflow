@@ -233,6 +233,66 @@ describe("W-3175: a lost answer after a change of a delivered line", () => {
     },
   );
 
+  // T-20: opened [quantity, delivered], the line, what A sent, the counts A's own save can leave, one it can't, the order's
+  // status at opening and (for that last count) now
+  const OFFICE = { correctionBasis: "OFFICE" };
+  type Sent = { qty?: number; unitPrice?: number; notes?: string; overrideReason?: string };
+  const T20: Array<[string, number[], object, Sent, number[], number, string?, string?]> = [
+    ["12/10, a price", [12, 10], {}, { unitPrice: 3 }, [12], 11],
+    ["12/10, a note", [12, 10], {}, { notes: "n" }, [12], 11],
+    [
+      "12/10, a reason by staff",
+      [12, 10],
+      { lineEditMode: "LOCKED" },
+      { overrideReason: "r" },
+      [12, 10],
+      11,
+    ],
+    ["an old line 10/0, a reason", [10, 0], {}, { overrideReason: "r" }, [0, 10], 5],
+    ["office 12/10, a price", [12, 10], OFFICE, { unitPrice: 3 }, [10], 12],
+    ["office 12/10, to 11", [12, 10], OFFICE, { qty: 11 }, [10], 11],
+    ["office 12/10, to 13", [12, 10], OFFICE, { qty: 13 }, [10], 13],
+    ["office 10/10, to 12", [10, 10], OFFICE, { qty: 12 }, [10, 12], 11],
+    ["office 10/10, to 7, they kept the goods", [10, 10], OFFICE, { qty: 7 }, [7], 10],
+    [
+      "12/10 opened Confirmed, a price, then marked Delivered",
+      [12, 10],
+      {},
+      { unitPrice: 3 },
+      [10],
+      12,
+      "CONFIRMED",
+      "DELIVERED",
+    ],
+    [
+      "12/10 opened Delivered, a price, then set back",
+      [12, 10],
+      {},
+      { unitPrice: 3 },
+      [12],
+      12,
+      "DELIVERED",
+      "CONFIRMED",
+    ],
+  ];
+  it.each(T20)(
+    "T-20 %s",
+    (_name, was, line, sent, own, other, opened = "DELIVERED", now = opened) => {
+      const { qty, ...rest } = sent;
+      const holdsAt = (count: number, status: string) =>
+        serverHoldsWhatWasSent(
+          [{ id: "a", action: "UPDATE", ...sent, ...(qty ? { correctDelivered: true } : {}) }],
+          {
+            ...server([D("a", qty ?? was[0]!, 2, { ...line, ...rest, deliveredQty: count })]),
+            status,
+          },
+          { ...base([D("a", was[0]!, 2, { ...line, deliveredQty: was[1] })]), status: opened },
+        );
+      expect(own.map((count) => holdsAt(count, opened))).toEqual(own.map(() => true));
+      expect(holdsAt(other, now)).toBe(false);
+    },
+  );
+
   it("still a conflict: a plain DELETE of a line found CANCELLED, a delivered figure on an UPDATE, an entry naming nothing", () => {
     const off = D("a", 0, 2, { status: "CANCELLED" });
     expect(holds({ action: "DELETE" }, off, D("b", 3))).toBe(false);

@@ -23,6 +23,7 @@ const isStale = (err: unknown): boolean => {
 /** What an editor is based on: the revision, the lines and the shipping fee it saw. */
 export interface Snapshot<L> {
   rev?: number;
+  status?: string;
   lines?: L[];
   fee?: number;
   /** The credit notes applied to the order (the editor's `appliedCreditNotes` are judged against these). */
@@ -30,12 +31,14 @@ export interface Snapshot<L> {
 }
 type OrderLike<L> = {
   revisionNumber?: number;
+  status?: string;
   shippingFee?: number | string | null;
   lineItems?: L[];
   orderCreditNotes?: Array<{ creditNoteId: string; amount?: number | string | null }>;
 };
 const snapshotOf = <L,>(o: OrderLike<L> | null | undefined): Snapshot<L> => ({
   rev: o?.revisionNumber,
+  status: o?.status,
   lines: o?.lineItems,
   fee: o ? Number(o.shippingFee ?? 0) : undefined,
   credits: o?.orderCreditNotes?.map((c) => ({

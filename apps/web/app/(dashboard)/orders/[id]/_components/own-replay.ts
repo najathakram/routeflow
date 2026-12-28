@@ -16,10 +16,12 @@
  */
 export type SentLine = object;
 export interface ServerOrder {
+  status?: string;
   lineItems?: Array<{ id: string } & Record<string, unknown>>;
   shippingFee?: number | string | null;
 }
 export interface Baseline {
+  status?: string;
   lines?: Array<{ id: string } & Record<string, unknown>>;
   fee?: number;
 }
@@ -52,15 +54,22 @@ const eq = (kind: Kind, a: unknown, b: unknown) =>
       : text(a) === text(b);
 
 /**
- * W-3175: the delivered count this save leaves on the line, so a colleague's other answer about the goods ("not back on the
- * shelf", "never left") is never called yours. A corrected quantity takes it along, pieces above the quantity stay
- * (`correctedDeliveredFor` on the server); anything it leaves differently there is a conflict, which only costs a Reload.
+ * W-3175: the delivered counts this save can leave on the line, so a colleague's other answer about the goods ("not back on
+ * the shelf", "never left") is never called yours. The server's rules: a corrected quantity takes the count along, pieces
+ * above it stay (`correctedDeliveredFor`); an office record keeps its count unless fewer than were handed over are left
+ * (`modesOn`); any other line of a Delivered order counts as handed over in full (`stampDeliveredInFull`). Two counts are
+ * allowed where the page can't tell which of these rules the server used.
  */
-function deliveredAfter(base: Record<string, unknown>, sentQty: number | undefined): number {
-  const was = Number(base.deliveredQty ?? 0);
-  if (sentQty == null) return was;
-  const extra = Math.max(0, was - Number(base.qty));
-  return sentQty < Number(base.qty) ? sentQty + extra : Math.max(sentQty, was);
+function countsAfter(b: Record<string, unknown>, sentQty: number | undefined, delivered: boolean) {
+  const was = Number(b.deliveredQty ?? 0);
+  const held = Number(b.qty);
+  const office = b.correctionBasis === "OFFICE";
+  const next = sentQty ?? held;
+  if (next < (office ? Math.min(was, held) : held)) return [next + Math.max(0, was - held)];
+  const full = Math.max(was, next);
+  if (office) return was < held ? [was] : [was, full];
+  if (sentQty != null) return [full];
+  return delivered ? [was, full] : [was];
 }
 
 /** Fields of `live` that differ from `base`, minus `skip` (the ones the edit sent or the server derives from them). */
@@ -144,8 +153,11 @@ export function serverHoldsWhatWasSent(
       // W-2854, W-3175: a reason, price or note alone names no quantity; drift below then holds the line to its opened count.
       if ((u.qty ?? u.unitPrice ?? u.overrideReason ?? u.notes) == null) return false;
       if (u.qty != null && qty4(live.qty) !== qty4(u.qty)) return false;
-      if (u.qty == null || u.correctDelivered)
-        if (qty4(live.deliveredQty) !== qty4(deliveredAfter(b, u.qty))) return false;
+      if (u.qty == null || u.correctDelivered) {
+        const delivered = base.status === "DELIVERED" && server.status === "DELIVERED";
+        const own = countsAfter(b, u.qty, delivered);
+        if (!own.some((n) => qty4(n) === qty4(live.deliveredQty))) return false;
+      }
       if (u.overrideReason != null && text(live.overrideReason) !== text(u.overrideReason))
         return false;
       if (u.unitPrice != null && !eq("money", live.unitPrice, u.unitPrice)) return false;

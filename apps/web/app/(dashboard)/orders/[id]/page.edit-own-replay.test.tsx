@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
@@ -26,7 +27,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast }),
+  useToast: () => ({ toast, dismiss: () => undefined }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -68,8 +69,10 @@ const stale409 = () =>
 const lostReply = () => Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" });
 
 let server: ReturnType<typeof order>;
-async function openEdit() {
-  server = order(10, 1);
+let client: QueryClient;
+const TakeClient = () => ((client = useQueryClient()), null);
+async function openEdit(start = order(10, 1)) {
+  server = start;
   get.mockImplementation((url: string) => {
     if (url === "/orders/o1") return Promise.resolve({ data: server });
     if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
@@ -78,6 +81,7 @@ async function openEdit() {
   render(
     <Providers>
       <OrderDetailPage />
+      <TakeClient />
     </Providers>,
   );
   fireEvent.click(await screen.findByRole("button", { name: /edit items/i }));
@@ -130,6 +134,72 @@ describe("Save on Edit Items never reports your own save as a conflict (row 698)
     );
     expect(conflictNotice()).toBeNull();
     expect(screen.queryByRole("button", { name: /^save changes$/i })).toBeNull();
+  });
+
+  it("OWN REPLAY on a Delivered order: a price on a line of 12 with 10 handed over, which that save counts as 12", async () => {
+    seedSession("TENANT_ADMIN");
+    const delivered = (rev: number, deliveredQty: number, more: object = {}) => ({
+      ...order(12, rev, {
+        status: "DELIVERED",
+        lineEditMode: "CORRECT",
+        correctionBasis: "NONE",
+        deliveredQty,
+        ...more,
+      }),
+      status: "DELIVERED",
+      editWindow: { editable: true },
+    });
+    patch.mockRejectedValueOnce(lostReply()).mockRejectedValueOnce(stale409());
+    await openEdit(delivered(1, 10));
+    fireEvent.change(screen.getByLabelText(/price/i, { selector: "input" }), {
+      target: { value: "3" },
+    });
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1].items).toEqual([{ id: "li-1", action: "UPDATE", unitPrice: 3 }]);
+    await waitFor(() => expect(saveBtn()).toBeEnabled());
+    server = delivered(2, 12, { unitPrice: 3 });
+    fireEvent.click(saveBtn());
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Order updated" })),
+    );
+    expect(conflictNotice()).toBeNull();
+  });
+
+  it("OWN REPLAY of a take-off: the second press sends the same answer, though the refetched line is CANCELLED by then", async () => {
+    seedSession("TENANT_ADMIN");
+    const delivered = (rev: number, qty: number, more: object) => ({
+      ...order(qty, rev, { deliveredQty: qty, correctionBasis: "NONE", ...more }),
+      status: "DELIVERED",
+      editWindow: { editable: true },
+    });
+    await openEdit(delivered(1, 10, { status: "DELIVERED", lineEditMode: "CORRECT" }));
+    patch
+      .mockImplementationOnce(() => {
+        server = delivered(2, 0, { status: "CANCELLED", lineEditMode: "EDIT" }); // it landed; the answer is lost
+        return Promise.reject(lostReply());
+      })
+      .mockRejectedValueOnce(stale409());
+    fireEvent.click(screen.getByTitle(/^Remove /));
+    fireEvent.click(screen.getByRole("button", { name: "Take off" }));
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveBtn()).toBeEnabled());
+    // A background refetch (the live update) draws the order as the first press left it.
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["orders", "o1"] });
+      await new Promise((drawn) => setTimeout(drawn, 0));
+    });
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    const sent = [{ id: "li-1", action: "DELETE", deliveredTo: 0 }];
+    expect(patch.mock.calls.map(([, body]) => body.items)).toEqual([sent, sent]);
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Saved. Delivered items corrected." }),
+      ),
+    );
+    expect(conflictNotice()).toBeNull();
   });
 
   it("REAL concurrent change: another user set a different qty => the conflict still shows", async () => {

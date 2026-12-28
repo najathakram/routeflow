@@ -620,6 +620,7 @@ export default function OrderDetailPage() {
     return true;
   }
 
+  const base = () => ({ lineItems: stale.baseLines() ?? order!.lineItems }); // as opened: a refetch may already hold this very save
   function handleSaveItems() {
     // Row 698 (F23): ONE write per Save. `isPending` is stale for the second tap of a double tap, so a synchronous latch
     // holds until the write settles; a replayed second write would be judged against the revision the first just moved.
@@ -628,7 +629,7 @@ export default function OrderDetailPage() {
 
     // Hard-delete (or CANCEL fallback) for lines the user removed with the trash button.
     const updates: ItemUpdate[] = [
-      ...deleteUpdates(order!.lineItems, pendingDeletes),
+      ...deleteUpdates(base().lineItems, pendingDeletes),
       ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems),
     ];
 
@@ -659,7 +660,7 @@ export default function OrderDetailPage() {
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      toast(orderEditSavedToast(savedTitle(order!, editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      toast(orderEditSavedToast(savedTitle(base(), editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({
@@ -1546,7 +1547,7 @@ export default function OrderDetailPage() {
                             // publishing straight from edit mode can't bill differently.
                             if (refuseLockedUnitLineEdit()) return;
                             const updates: ItemUpdate[] = [
-                              ...deleteUpdates(order!.lineItems, pendingDeletes),
+                              ...deleteUpdates(base().lineItems, pendingDeletes),
                               ...buildItemUpdates(editItems, stale.baseLines() ?? order!.lineItems),
                             ];
                             const doPublish = () =>
