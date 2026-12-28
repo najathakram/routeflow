@@ -610,6 +610,23 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
         ).toBeInTheDocument();
       });
 
+      it.each([
+        ["new invoice", /^On a new invoice\./, 1],
+        ["older invoice", /^On INV-10\./, 0],
+      ])("the credit had paid INV-10 too, %s picked: its own line", async (_, name, shown) => {
+        const user = userEvent.setup();
+        const invoices = [
+          { invoiceId: "inv-10", invoiceNumber: "INV-10", amount: 5 },
+          { invoiceId: "inv-9", invoiceNumber: "INV-9", amount: 20 },
+        ];
+        mockPreview = { ...mockPreview, invoices, cash: { ...cash, older } };
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        await user.click(sheet.getByRole("radio", { name }));
+        expect(sheet.queryAllByText("INV-10 will owe $5.00 again.")).toHaveLength(shown);
+        expect(sheet.getByText("INV-9 will owe $20.00 again.")).toBeInTheDocument();
+      });
+
       it("already undone by somebody else: the answer alone, without the old question", async () => {
         const user = userEvent.setup();
         mockPreview = { ...mockPreview, cash: { ...cash, older } };

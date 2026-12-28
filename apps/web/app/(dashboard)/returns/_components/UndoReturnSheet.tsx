@@ -348,11 +348,14 @@ export function UndoReturnSheet({
             ) : (
               <p>Nothing goes in or out of stock.</p>
             )}
-            {invoices.map((i) => (
-              <p key={i.invoiceId}>
-                {i.invoiceNumber} will owe {fmt(Number(i.amount))} again.
-              </p>
-            ))}
+            {invoices
+              // The picked invoice's own line above already says all it will owe.
+              .filter((i) => !(onOlder && i.invoiceId === pick?.invoiceId))
+              .map((i) => (
+                <p key={i.invoiceId}>
+                  {i.invoiceNumber} will owe {fmt(Number(i.amount))} again.
+                </p>
+              ))}
           </>
         )}
         {previewFailed && shown !== "gone" && (
