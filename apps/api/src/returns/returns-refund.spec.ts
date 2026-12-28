@@ -37,6 +37,7 @@ let stock!: ReturnType<typeof wireStockHelper>;
 
 /** W-3198: what `loadOrderRefundRoom` reads: the order's invoices, and one earlier credit memo on them. */
 function mockOrderRoom(prisma: any, totals: Record<string, number>, credited: number) {
+  prisma.invoice.count = jest.fn().mockResolvedValue(Object.keys(totals).length);
   prisma.invoice.findMany.mockResolvedValue(
     Object.entries(totals).map(([id, total]) => ({ id, total, createdAt: new Date(0), items: [] })),
   );

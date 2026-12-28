@@ -308,22 +308,21 @@ export function replayReturnedQty(
 
 /**
  * W-3198: `counted` at list price decides what still fits; `net` says what the refunds gave, for the pricer. They are walked in
- * the order they were made. A refund that gave more than its goods cost at today's discount counts at what it gave, spread by
- * list price; one made before the bill counts at list price here too.
+ * the order they were made. A refund that gave more than its goods cost at today's discount counts at that, spread by list price.
  */
 function withNet(
   lines: readonly HeadroomLine[],
   credited: ReadonlyMap<string, LineCredit>,
   counted: Map<string, LineCredit>,
   returned: readonly ReturnedQty[],
-  invoices: readonly StoredInvoice[],
+  own: StoredInvoice,
 ): Map<string, LineCredit> {
-  if (!invoices.some((inv) => Number(inv.discount) > 0)) return counted;
-  const stored = invoices.map((inv) => refundableInvoiceOf(inv));
+  if (!(Number(own.discount) > 0)) return counted;
+  const invoice = refundableInvoiceOf(own);
   const asCharged: typeof atListPrice = (mine, before, productId, qty) => {
     const priced = priceProductSlice({
       lines: mine,
-      invoiceOf: (id) => stored.find((inv) => inv.lines.some((l) => l.id === id))!,
+      invoiceOf: () => invoice,
       credited: before,
       productId,
       axis: { pieces: false, returned: qty },
@@ -745,7 +744,8 @@ export async function loadLineCredits(
     credited = replayReturnedQty(lines, credited, external);
     replayed.push(...external);
   }
-  return withNet(lines, base, credited, replayed, invoice ? [invoice] : []);
+  const own = (await oneBillEach(db, [orderId])) && invoice;
+  return own ? withNet(lines, base, credited, replayed, own) : credited;
 }
 
 /**
@@ -1070,6 +1070,15 @@ export async function lockOrderPoolRows(
   await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${inv.orderId} AND "tenantId" = ${tenantId} FOR UPDATE`;
   for (const s of siblings)
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.id} AND "tenantId" = ${tenantId} FOR UPDATE`;
+}
+
+/** W-3198 counts only here: each sale has one invoice, voided ones counted, and no refund from before it. Else as before (W-3361). */
+export async function oneBillEach(db: any, orderIds: Array<string | null | undefined>) {
+  for (const orderId of orderIds) {
+    if (!orderId || (await db.invoice?.count?.({ where: { orderId } })) !== 1) return false;
+    if ((await loadUnlinkedRefundReturns(db, orderId)).returns.length > 0) return false;
+  }
+  return orderIds.length > 0;
 }
 
 /** B947: how many creditable invoices the order has (the pool only matters from 2): ONE cheap count before any pool read. */

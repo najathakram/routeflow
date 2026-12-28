@@ -1879,7 +1879,7 @@ export class InlineReturnsService {
     }
 
     let minted: any;
-    let cashParts: Awaited<ReturnType<typeof cashPartsOf>>["parts"] = [];
+    let cashParts: NonNullable<Awaited<ReturnType<typeof cashPartsOf>>>["parts"] = [];
     await this.prisma.tenantTransaction(async (tx: any) => {
       // F7: the tenant predicate is explicit (bound), like the Order/Invoice locks right after it
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) FOR UPDATE`;
@@ -1938,14 +1938,14 @@ export class InlineReturnsService {
         const refusal = refundSourcesRefusal(await loadSourceInvoicesState(tx, sourceItemIds));
         if (refusal) throw refusal;
         const perOrder = refundAmountsBySale(fresh.items as any[], amount, fresh.orderId);
-        const { parts, total } = await cashPartsOf(tx, tenantId, id, perOrder);
-        if (total !== cashShown)
+        const cash = await cashPartsOf(tx, tenantId, id, perOrder);
+        if (!cash || cash.total !== cashShown)
           throw new ConflictException({
             code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
             message: "The cash left from this sale changed. Nothing was refunded.",
-            cashLeft: total,
+            cashLeft: cash?.total,
           });
-        cashParts = parts;
+        cashParts = cash.parts;
       }
 
       // the CAS: clear the stored refund intent (the only writer that ever does); the credit mint's own guard needs it null

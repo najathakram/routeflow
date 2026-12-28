@@ -452,7 +452,7 @@ describeDb(
       expect(sum(got)).toBe(65.82);
     });
 
-    describe("several live invoices: as before (the next pull request cures them)", () => {
+    describe("several invoices, voided ones too, or credit before the bill: as before (the next pull request cures them)", () => {
       it.each([
         ["five returns", five, 60.22],
         ["the last goods first", [...five].reverse(), 57.42],
@@ -473,11 +473,41 @@ describeDb(
         await expect(h.refund(s, id, {})).rejects.toMatchObject({ status: 400 });
       });
 
-      it("the other one is voided: the sale has one, and adds up", async () => {
-        const s = await h.seed([{ ...one, card: 999 }, { lines: [B] }]);
-        const where = { id: s.invIds[1] };
+      it.each(["VOID", "WRITTEN_OFF"] as const)(
+        "the other one is %s: five returns by card, 60.22",
+        async (status) => {
+          const s = await h.seed([{ ...one, card: 999 }, { lines: [B] }]);
+          const where = { id: s.invIds[1] };
+          await h.prisma.invoice.update({ where, data: { status } });
+          expect(sum(await inParts(s, five, "CARD"))).toBe(60.22);
+        },
+      );
+
+      it("voided and billed again, a typed memo of 4.00: 16.00, then 20.00", async () => {
+        const bill = { lines: [A], discount: 10, card: 999 };
+        const s = await h.seed([bill, bill]);
+        const line = { id: s.lines.A };
+        await h.prisma.orderItem.update({ where: line, data: { qty: 10, subtotal: 50 } });
+        const where = { id: s.invIds[0] };
         await h.prisma.invoice.update({ where, data: { status: "VOID" } });
-        expect(sum(await inParts(s, five, "CARD"))).toBe(65.82);
+        await h.memo(s, 1, 4);
+        expect(await inParts(s, [[["A", 4]], [["A", 6]]], "CARD")).toEqual([16, 20]);
+      });
+
+      it("store credit before the bill: the 5 B are refused, and give 20.00 once the A are billed", async () => {
+        const s = await h.seed([{ lines: [B] }, { lines: [A] }]);
+        const orderOf = (id: string, orderId: string | null) =>
+          h.prisma.invoice.update({ where: { id }, data: { orderId } });
+        for (const id of s.invIds) await orderOf(id, null);
+        expect((await h.back(s, [["A", 4]])).amount).toBe(20);
+        await orderOf(s.invIds[0], s.orderId);
+        const id = await h.received(s, [["B", 5]]);
+        const press = async () => h.refund(s, id, (await h.press(s, id)).dto);
+        await expect(press()).rejects.toBeDefined();
+        expect((await h.windowOf(s, id)).status).toBe("RECEIVED");
+        await orderOf(s.invIds[1], s.orderId);
+        await press();
+        expect(await h.given(id)).toBe(20);
       });
     });
 

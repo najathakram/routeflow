@@ -46,6 +46,7 @@ import { assertCreditCustomerNotWalkIn } from "../credit-notes/walk-in-credit-gu
 import { creditNoteRemaining } from "../customers/available-credit";
 import {
   addCredits,
+  oneBillEach,
   toHeadroomLine,
   loadLineCredits,
   loadOrderPool,
@@ -322,8 +323,6 @@ type RefundBasis = {
   neverBilledOnly?: boolean;
   /** SA-840: net / tax / category tax of the refund, frozen on the Return in the claim; `amount` is their total. */
   split?: RefundSplit;
-  /** W-3198: the live invoices it was priced on */
-  creditable?: readonly unknown[];
 };
 
 /** F08 B166/B75: options object for `findAll`/`findAllForUser` — `search` narrows by
@@ -1301,7 +1300,7 @@ export class ReturnsService {
     }
 
     // The credit is always minted against ONE invoice: the only creditable one, or the invoice the fill touched last of 2+
-    // (picked by priceReturn, SA-1051). W-3198: with one invoice it is cut to what the ORDER can still give back (`fitToRoom`).
+    // (picked by priceReturn, SA-1051). W-3198: with one bill it is cut to what the ORDER can still give back (`fitToRoom`).
     const source = creditable.find((inv: any) => inv.id === invoiceId);
 
     if (creditable.length >= 2) {
@@ -1346,12 +1345,11 @@ export class ReturnsService {
         effectiveSplit = splitOfItems(itemised);
       }
     }
-    const fits =
-      creditable.length === 1
-        ? await this.fitToRoom({ ...priced, split: effectiveSplit }, order, db)
-        : split;
+    const cut = await this.fitToRoom({ ...priced, split: effectiveSplit }, order, db);
+    const fits = cut ?? effectiveSplit;
+    const gives = splitTotal(fits);
     // the memo keeps its lines when one of them can carry the cents; a real cut is one memo without lines, which counts the goods
-    const off = roundMoney(splitTotal(fits) - splitTotal(effectiveSplit));
+    const off = roundMoney(gives - splitTotal(effectiveSplit));
     if (off !== 0) {
       const carrier = refundItems?.find(({ invoiceItemId: id, amount: net }) => {
         const line = source?.items.find((l: any) => l.id === id);
@@ -1400,18 +1398,18 @@ export class ReturnsService {
       _sum: { amount: true },
     });
     const sourceRoom = Number(source?.total ?? 0) - Number((sourceAgg as any)?._sum?.amount ?? 0);
-    if (creditable.length >= 2 && amount > sourceRoom + 0.001) {
+    if (!cut && gives > sourceRoom + 0.001) {
       // The operator reads this string verbatim, so it names the invoice the way the
       // UI does. `invoiceNumber` is selected by every caller that can reach this line
       // (processRefund's query); the `?? invoiceId` fallback covers only the impossible
       // case of a row that lost the field, and a UUID there is a bug, not a label.
       throw new BadRequestException(
-        `Refund ${amount} exceeds the remaining room ${roundMoney(sourceRoom)} on invoice ` +
+        `Refund ${gives} exceeds the remaining room ${roundMoney(sourceRoom)} on invoice ` +
           `${source?.invoiceNumber ?? invoiceId}; give store credit for what is still billable, or cancel the return`,
       );
     }
     return {
-      amount: splitTotal(fits),
+      amount: gives,
       invoiceId,
       split: fits,
       ...(refundItems ? { items: refundItems } : {}),
@@ -1422,17 +1420,17 @@ export class ReturnsService {
 
   /**
    * W-3198: an amount RouteFlow worked out is cut to what the order can still give back (0.00 too), never refused. The return
-   * that brings back the last billed goods also takes the cents that rounding left.
+   * that brings back the last billed goods also takes the cents that rounding left. Null: as before (`oneBillEach`).
    */
   private async fitToRoom(
     priced: Pick<ReturnType<ReturnsService["priceReturn"]>, "split" | "lastCents">,
     order: any,
     db: any,
-  ): Promise<RefundSplit> {
-    const given = await loadOrderRefundRoom(db, { orderId: order?.id });
-    if (!given) return priced.split;
-    const asked = splitTotal(priced.split);
-    const gives = (await priced.lastCents?.(db, asked, given)) ?? asked;
+  ): Promise<RefundSplit | null> {
+    const one = await oneBillEach(db, [order?.id]);
+    const given = one && (await loadOrderRefundRoom(db, { orderId: order.id }));
+    if (!given || !priced.lastCents) return null;
+    const gives = await priced.lastCents(db, splitTotal(priced.split), given);
     return scaleFrozenSplit(priced.split, Math.max(0, Math.min(gives, given.room)));
   }
 
@@ -1555,10 +1553,8 @@ export class ReturnsService {
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
     // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
     if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
-    const split =
-      shown && priced.creditable.length === 1
-        ? await this.fitToRoom(priced, order, db)
-        : (priced.atList ?? priced.split);
+    const cut = shown ? await this.fitToRoom(priced, order, db) : null;
+    const split = cut ?? priced.atList ?? priced.split;
     const basis = { ...priced, split, amount: splitTotal(split) };
     return neverDelivered.length > 0 ? { ...basis, unbilledItems: neverDelivered } : basis;
   }
@@ -2156,7 +2152,7 @@ export class ReturnsService {
                 });
               // W-3198: both figures the window showed are saved, or nothing is
               else if (
-                basis.creditable?.length !== 1 ||
+                !(await oneBillEach(tx, [orderId])) ||
                 refundAmount !== asked?.amountShown ||
                 (await cashRoomOf(tx, tenantId!, id, [orderId])).get(orderId) !== cash
               )
@@ -2641,22 +2637,12 @@ export class ReturnsService {
       refusal = priced.refusal;
       // a page loaded before W-3198 reads this field and records it, so it keeps the figure it had
       refundEstimate = splitTotal(priced.atList ?? priced.split);
-      if (
-        ret.status === "RECEIVED" &&
-        priced.creditable.length === 1 &&
-        viewer &&
-        viewer.role !== "CUSTOMER"
-      )
-        staffWindow = {
-          refundable: splitTotal(await this.fitToRoom(priced, ret.order, db)),
-          ...(ret.orderId
-            ? {
-                cashLeft: (await cashRoomOf(db, ret.tenantId!, ret.id, [ret.orderId])).get(
-                  ret.orderId,
-                ),
-              }
-            : {}),
-        };
+      const staff = ret.status === "RECEIVED" && viewer && viewer.role !== "CUSTOMER";
+      const cut = staff ? await this.fitToRoom(priced, ret.order, db) : null;
+      if (cut && ret.orderId) {
+        const rooms = await cashRoomOf(db, ret.tenantId!, ret.id, [ret.orderId]);
+        staffWindow = { refundable: splitTotal(cut), cashLeft: rooms.get(ret.orderId) };
+      }
     }
 
     // The invoice graph is fetched only to price the row — strip it back out (this
