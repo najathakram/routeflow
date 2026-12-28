@@ -60,6 +60,8 @@ export interface NeverBilledGap {
   gone: Set<string>;
   /** R-920 MINOR 1, in PIECES: what other live returns (STANDARD `qty x pack`, INLINE as stored) named on each order line. */
   priorOnLine: Map<string, number>;
+  /** W-3343, in PIECES: the products with one live line and one bill row that agree, delivered past the bill (`plainSaleOf`). */
+  clear: Map<string, { billed: number; neverBilled: number }>;
 }
 
 /** Pieces per line unit for a product on this order; null when the pack is not known (unknown or mixed). */
@@ -205,6 +207,7 @@ export async function readNeverBilledGap(
     inlinePieces: new Map(),
     gone: noLiveLineProducts((lines as any[]) ?? []),
     priorOnLine: new Map(),
+    clear: new Map(),
   };
   // B1531: each product's shelf gap, in PIECES (REG-F8R3: never divided into the line's unit and rounded); an unresolved
   // product adds nothing (a truck return of it is refused)
@@ -238,7 +241,38 @@ export async function readNeverBilledGap(
     const pieces = Number(row.neverBilledQty ?? 0);
     recordInlineSplit(gap, row.productId, pieces, row.sourceOrderItemId ?? null);
   }
+  for (const li of (lines as any[]) ?? []) {
+    const sale = plainSaleOf(gap, li, invoices, bookedOut.get(li.productId) ?? 0);
+    if (sale) gap.clear.set(li.productId, sale);
+  }
   return gap;
+}
+
+/**
+ * W-3343: the line's billed and never-billed pieces when the sale leaves no doubt about them: the product's only line and only
+ * bill row, naming each other on a creditable bill and agreeing on the quantity, a known pack, and stock booked out equal to
+ * what was delivered. Null on anything else, and once a return already took never-billed pieces.
+ */
+function plainSaleOf(
+  gap: NeverBilledGap,
+  li: any,
+  invoices: readonly any[],
+  bookedOut: number,
+): { billed: number; neverBilled: number } | null {
+  const f = gapFactorOf(gap, li.productId);
+  if (f == null || !isLive(li)) return null;
+  const same = (x: any) => x.productId === li.productId;
+  const rows = invoices.flatMap((inv) => (inv.items ?? []).filter(same));
+  if (gap.lines.filter(same).length !== 1 || rows.length !== 1) return null;
+  if (rows[0].orderItemId !== li.id || !gap.invoiced.byLine.has(li.id)) return null;
+  // a counted delivery already gives the extra back first; an earlier return leaves the split to the billed-first rule
+  if (gap.basis.byLineId.has(li.id) || gap.others.some(same) || gap.priorOnLine.has(li.id))
+    return null;
+  const billed = Number(rows[0].qty ?? 0) * piecesPerQtyOf(rows[0]);
+  const left = Number(li.deliveredQty ?? 0) * f;
+  if (Math.abs(billed - Number(li.qty ?? 0) * f) > EPS || Math.abs(bookedOut - left) > EPS)
+    return null;
+  return billed > EPS && left - billed > EPS ? { billed, neverBilled: r3(left - billed) } : null;
 }
 
 /** An INLINE split joins the frozen list in PIECES, as stored (no division), and the pieces tally. */

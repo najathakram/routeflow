@@ -380,6 +380,8 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      /** W-3343: price billed pieces first even on a plain sale (a refund asked for from an older screen). */
+      billedFirst?: boolean;
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -839,7 +841,22 @@ export class InlineReturnsQuoteService {
         // the opened order's own group: pieces that never reached the customer do not come first
         const opened = staffGroups.length > 1 ? staffGroups[0] : null;
         for (const orders of staffGroups) {
-          const extra = await takeGap(want, true, orders);
+          let extra = await takeGap(want, true, orders);
+          // W-3343: on the sale the return names, more came back than its bill holds and the customer keeps no more than the
+          // bill: every never-billed piece is in this return, so those come first.
+          const named =
+            orders.length === 1 && orders[0] === (dto.sourceOrderId ?? dto.preferOrderId);
+          if (named && !walkIn && !opts.billedFirst && !overrides.get(item)) {
+            const sale = (await gapOf(orders[0])).clear.get(item.productId);
+            if (
+              sale &&
+              want > sale.billed + 1e-6 &&
+              want > sale.neverBilled - 1e-6 &&
+              want < sale.billed + sale.neverBilled + 1e-6 &&
+              !(await windowHasPriorReturns(item.productId))
+            )
+              extra += await takeGap(sale.neverBilled, false, orders);
+          }
           const part = allocateReturnedPieces(
             matchingSet.filter((l) => orders.includes(l.sourceOrderId)),
             remainingByKey,

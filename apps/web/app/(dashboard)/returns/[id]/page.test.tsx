@@ -305,8 +305,8 @@ describe("ReturnDetailPage (#2406)", () => {
     expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
   });
 
-  // SA 01:19Z: a $0.00 capture mints no memo and stays RECEIVED (issueCredit returns null): never billed, nothing to undo.
-  it("INLINE closed at 0.00 with no memo: no 'Undo this return'", async () => {
+  // W-3343: a $0.00 capture mints no memo and stays RECEIVED, but its goods are on the shelf, so a mistake can be undone.
+  it("INLINE closed at 0.00 with no memo: 'Undo this return'", async () => {
     mockReturn = {
       ...baseReturn,
       kind: "INLINE",
@@ -314,8 +314,7 @@ describe("ReturnDetailPage (#2406)", () => {
       refundAmount: 0,
     } as unknown as Return;
     renderWithProviders(<ReturnDetailPage />);
-    expect(await screen.findByRole("heading", { name: "R-100" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Undo this return" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Undo this return" })).toBeEnabled();
   });
 });
 

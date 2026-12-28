@@ -427,12 +427,12 @@ export default function ReturnDetailPage() {
   // REG-B1: approve, reject, in transit, receive and resolve are staff-only in the API; one guard for the whole group.
   // A customer keeps Cancel (the API lets the owner of a return cancel it).
   const staffActions = !isInline && seesStaffControls(user?.role);
-  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received
-  // held or awaiting its refund. A $0.00 capture (RECEIVED, no hold, no memo, no refund) was never billed: nothing to undo.
+  // B1660: an INLINE return the cancel can still take back: credited (a cash/card/check payout cannot be), or received.
+  // W-3343: that includes a $0.00 one (nothing was billed), so goods recorded by mistake can leave the shelf again.
   // PR-2b: a STANDARD return can be undone once it is refunded to credit (the server decides the rest, by code).
   const canUndoInline = isInline
     ? (status === "REFUNDED" && !(ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt)) ||
-      (status === "RECEIVED" && !!(ret.holdReason || ret.creditNoteId || ret.refundMethod))
+      status === "RECEIVED"
     : status === "REFUNDED" && ret.refundMethod === "CREDIT_NOTE";
   // B1660 C-10: an INLINE return paid back in cash, card or check stays final; the page says why, in the sheet's own words.
   const paidOutInCash =

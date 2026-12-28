@@ -1387,3 +1387,32 @@ describe("a voided sale ends the refund (R-4275, R-4276)", () => {
     await expectEnded();
   });
 });
+
+describe("W-3343: a return of never-billed pieces only", () => {
+  const line = "No credit: these were never billed.";
+  const free = { neverBilled: true, sourceInvoiceItemId: null, subtotal: 0, taxAmount: 0 };
+  const nothing = quote({
+    chunks: [{ ...quote().chunks[0], ...free, unitPrice: 0 }],
+    subtotal: 0,
+    taxAmount: 0,
+    total: 0,
+    canRefund: false,
+  });
+
+  it("says so before the press and after it, never $0.00 store credit", async () => {
+    await toQuote(nothing);
+    expect(screen.getByText(line)).toBeInTheDocument();
+    fireEvent.click(confirmBtn(/^take back items$/i));
+    captureOk({ ...RECORD, status: "RECEIVED", creditNoteId: null, refundAmount: 0 });
+    expect(await screen.findByText("Return recorded")).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText(/store credit/i)).toBeNull();
+  });
+
+  it("a return that is partly billed keeps today's words", async () => {
+    const [billed] = quote().chunks;
+    await toQuote(quote({ chunks: [{ ...billed, ...free }, billed], canRefund: false }));
+    expect(screen.queryByText(line)).toBeNull();
+    expect(confirmBtn(/^take back items and give \$12\.40 store credit$/i)).toBeInTheDocument();
+  });
+});

@@ -37,6 +37,11 @@ import {
   InlineReturnSection,
   type InlineReturnSectionState,
 } from "../../returns/_components/InlineReturnSection";
+import {
+  isNothingBilled,
+  NO_CREDIT_MEMO_SAVED,
+  TAKE_BACK_LABEL,
+} from "../../returns/_components/refund-copy";
 import { CreditAmountPane } from "./CreditAmountPane";
 import { amountAfterSave, beforeSaveLine, productsAfterSave } from "./memo-auto-apply-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
@@ -268,7 +273,9 @@ export function CreditMemoForm({
   // The price each product was quoted at, before any lower price the clerk typed (only a comparison is made on it).
   React.useEffect(() => {
     for (const c of quote?.chunks ?? []) {
-      if (c.unitPrice != null) basePrice.current[c.productId] = c.originalPrice ?? c.unitPrice;
+      // W-3343: a never-billed piece reads 0.00, which is not the selling price a typed one is held against
+      if (c.unitPrice != null && !c.neverBilled)
+        basePrice.current[c.productId] = c.originalPrice ?? c.unitPrice;
     }
   }, [quote]);
 
@@ -446,7 +453,11 @@ export function CreditMemoForm({
           Cancel
         </Button>
         <Button disabled={blocked} onClick={give}>
-          {current && quote ? `Give ${fmt(quote.total)} credit` : "Give credit"}
+          {!current || !quote
+            ? "Give credit"
+            : isNothingBilled(quote)
+              ? TAKE_BACK_LABEL
+              : `Give ${fmt(quote.total)} credit`}
         </Button>
       </>
     ) : undefined;
@@ -523,7 +534,7 @@ export function CreditMemoForm({
               )}
             </>
           ) : (
-            <p>Credit memo saved.</p>
+            <p>{done.record.creditNoteId ? "Credit memo saved." : NO_CREDIT_MEMO_SAVED}</p>
           )}
           <p>{done.stocked ? "Back in stock." : "Not added to stock."}</p>
           <div className="flex justify-end gap-2 pt-2">

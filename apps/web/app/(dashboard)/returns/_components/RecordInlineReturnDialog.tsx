@@ -59,6 +59,9 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
+  isNothingBilled,
+  NOTHING_BILLED_LINE,
+  TAKE_BACK_LABEL,
   creditResultLine,
   handBackLine,
   handOverLine,
@@ -276,6 +279,7 @@ export function RecordInlineReturnDialog({
   // SA-959: a walk-in return is never a credit note (the shared walk-in row cannot hold one). A walk-in that cannot be
   // refunded here (not fully paid, a role, a host with no refund) is told so and offered no take-back.
   const walkInNoRefund = !!quoted?.customerIsWalkIn && !walkIn;
+  const nothingBilled = isNothingBilled(quoted);
   // Which order the credit lands on decides how far the note can go: only the settled counter sale is "the next order".
   const creditContext: CreditContext = sourceOrderId ? "nextOrder" : "account";
   const effTender: InlineRefundTender = tender ?? tenderFromPaidMethods(quoted?.paidMethods);
@@ -548,7 +552,9 @@ export function RecordInlineReturnDialog({
               ? REFUND_COPY.walkIn
               : showChoice
                 ? null
-                : creditOutcomeLine(money(shownAmount), creditContext, customerName)
+                : nothingBilled
+                  ? NOTHING_BILLED_LINE
+                  : creditOutcomeLine(money(shownAmount), creditContext, customerName)
         }
         renderQuoteFooter={() =>
           showChoice ? (
@@ -650,7 +656,9 @@ export function RecordInlineReturnDialog({
                   ? "Refunding…"
                   : showChoice && effResolution === "REFUND"
                     ? takeBackRefundLabel(money(shownAmount))
-                    : takeBackCreditLabel(money(shownAmount))}
+                    : nothingBilled
+                      ? TAKE_BACK_LABEL
+                      : takeBackCreditLabel(money(shownAmount))}
               </Button>
             </>
           )
@@ -714,9 +722,11 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+                : nothingBilled && !outcome.amount
+                  ? NOTHING_BILLED_LINE
+                  : memoLoading
+                    ? null
+                    : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

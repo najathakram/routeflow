@@ -479,20 +479,24 @@ export class InlineReturnsService {
 
     // Same pricing engine the quote endpoint uses, run on THIS transaction's client so
     // it reads the matching-set/prior-returned snapshot under the lock just taken.
-    const priced = await this.quoteService.priceInlineReturn(
-      {
-        customerId: dto.customerId,
-        items: dto.items,
-        routeRunStopId: dto.routeRunStopId,
-        sourceOrderId: dto.sourceOrderId,
-        preferOrderId: dto.preferOrderId,
-      },
-      user,
-      tx,
-      // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
-      // order's never-billed gap is read and taken under that order's row lock.
-      { defaultSourceOrderId: dto.orderId, lockGapOrders: lockedOrderIds },
-    );
+    const price = (billedFirst: boolean) =>
+      this.quoteService.priceInlineReturn(
+        {
+          customerId: dto.customerId,
+          items: dto.items,
+          routeRunStopId: dto.routeRunStopId,
+          sourceOrderId: dto.sourceOrderId,
+          preferOrderId: dto.preferOrderId,
+        },
+        user,
+        tx,
+        // SA-740: a WALK-IN's return is from the sale carrying it unless the caller names another source. F8: each source
+        // order's never-billed gap is read and taken under that order's row lock.
+        { defaultSourceOrderId: dto.orderId, lockGapOrders: lockedOrderIds, billedFirst },
+      );
+    let priced = await price(false);
+    // W-3343: a refund asked for from a screen opened before never-billed goods came first is not refused for being worth 0.00
+    if (opts.forRefund && !(priced.total > 0.001)) priced = await price(true);
 
     // B948 / SA-628a (c): a source line may never be credited past its value by a credit note + an inline return.
     await this.assertWithinLineHeadroom(tx, priced.chunks);

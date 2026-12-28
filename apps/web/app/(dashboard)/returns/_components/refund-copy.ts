@@ -160,6 +160,13 @@ export function creditOutcomeLine(
   if (context === "thisOrder") return `${base} and goes toward this order when you save.`;
   return `${base}.`;
 }
+/** W-3343: a return of never-billed pieces only is worth 0.00 and gives nothing. */
+export const NOTHING_BILLED_LINE = "No credit: these were never billed.";
+export const TAKE_BACK_LABEL = "Take back items";
+export const NO_CREDIT_MEMO_SAVED = "Return saved. No credit memo.";
+export const isNothingBilled = (
+  quote: { chunks?: Array<{ neverBilled?: boolean }> } | null | undefined,
+): boolean => !!quote?.chunks?.length && quote.chunks.every((c) => c.neverBilled);
 /** W-712: the confirm button names the action and the amount. */
 export function takeBackCreditLabel(amount: string): string {
   return `Take back items and give ${amount} store credit`;

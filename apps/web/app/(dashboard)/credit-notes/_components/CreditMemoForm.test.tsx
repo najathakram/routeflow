@@ -1964,3 +1964,43 @@ describe("W-1722 PR B: an opening amount, reason and one idempotency key", () =>
     expect(mockCnMutate.mock.calls[0][0]).not.toHaveProperty("idempotencyKey", expect.anything());
   });
 });
+
+describe("W-3343: a return of never-billed pieces only", () => {
+  const free = chunk({
+    neverBilled: true,
+    pieces: 34,
+    subtotal: 0,
+    taxAmount: 0,
+    unitPrice: 0,
+    sourceInvoiceItemId: null,
+    leftToCredit: null,
+  });
+  const nothing = () => memoQuote({ chunks: [free], subtotal: 0, taxAmount: 0, total: 0 });
+
+  it("says there is no credit before the press and after it, and names no memo", async () => {
+    nextQuote = nothing;
+    renderForm();
+    await addProduct();
+    expect(screen.getByText("No credit: these were never billed.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Take back items" }));
+    act(() => mockCreateMutate.mock.calls[0][1].onSuccess({ id: "ret-1", creditNoteId: null }));
+    expect(screen.getByText("Return saved. No credit memo.")).toBeTruthy();
+    expect(screen.queryByText("Credit memo saved.")).toBeNull();
+  });
+
+  it("a credit price can still be typed: its 0.00 is not a price the typed one is over", async () => {
+    mockRole = "OPERATOR";
+    nextQuote = nothing;
+    renderForm();
+    await addProduct();
+    fireEvent.click(screen.getByRole("button", { name: /options for widget/i }));
+    fireEvent.change(screen.getByLabelText(/^credit price$/i), { target: { value: "1.50" } });
+    fireEvent.change(screen.getByLabelText(/why the lower price/i), {
+      target: { value: "Damaged in the box" },
+    });
+    nextQuote = () => memoQuote();
+    wait(DEBOUNCE);
+    expect(screen.queryByTestId("price-raise-switch")).toBeNull();
+    expect((giveButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
