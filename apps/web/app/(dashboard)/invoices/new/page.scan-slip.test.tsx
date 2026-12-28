@@ -10,6 +10,7 @@ import {
   waitFor,
   within,
 } from "@/test-utils/render";
+import NewInvoiceLayout from "./layout";
 import NewInvoicePage from "./page";
 
 /** W-3205: a barcode scanned into a number box of a line is said under that line. The page itself is as it was. */
@@ -118,7 +119,11 @@ async function open(...more: string[]) {
 }
 async function start(basis: RegExp, ...codes: string[]) {
   const user = userEvent.setup();
-  renderWithProviders(<NewInvoicePage />);
+  renderWithProviders(
+    <NewInvoiceLayout>
+      <NewInvoicePage />
+    </NewInvoiceLayout>,
+  );
   await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
@@ -517,6 +522,22 @@ describe("W-3425 a removed line comes back", () => {
     fireEvent.click(undo()!);
     expect(await sent(user)).toEqual(["Alpha 3.5 x 1", "Upc 6.5 x 1", "Alpha 4 x 1"]);
     expect(total()).toBe("$14.00");
+  });
+
+  it("saved, then the form started over: the line of the invoice before does not come back", async () => {
+    const user = await open(UPC);
+    await remove(user, 0);
+    expect(screen.getByText("Removed Alpha")).toBeInTheDocument();
+    mockSale.mockImplementationOnce((_, on) => on.onSuccess({ id: "inv-1" }));
+    expect(await sent(user)).toEqual(["Upc 6.5 x 1"]);
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i })); // the empty form
+    expect(screen.queryByText("Removed Alpha")).toBeNull();
+    expect(undo()).toBeNull();
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+    await add(user, B);
+    await screen.findByDisplayValue("Beta");
+    expect(await lines(user)).toMatchObject([{ productId: "p-b" }]);
   });
 
   it("another customer: an old price does not come back", async () => {
