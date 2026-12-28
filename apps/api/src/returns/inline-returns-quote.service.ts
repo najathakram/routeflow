@@ -723,9 +723,10 @@ export class InlineReturnsQuoteService {
       const candidatePacksForProduct = matchingSet
         .filter((l) => l.productId === item.productId)
         .map((l) => l.unitsPerBox);
+      const livePack = product?.unitsPerBox ?? null;
       const { factor: resolvedUnitsPerBox, conflictingPacks } = resolveReturnPackFactor(
         candidatePacksForProduct,
-        product?.unitsPerBox ?? null,
+        livePack,
       );
       const productName = product?.name ?? "This product";
       // SA-159: a prior STANDARD return of THIS product whose basis cannot be classified refuses only
@@ -750,7 +751,7 @@ export class InlineReturnsQuoteService {
             remainingByKey,
             item.productId,
             { ...item, qty: item.qty ?? 0 },
-            product?.unitsPerBox ?? null,
+            livePack,
           )
         : null;
       if (conflictingPacks && acrossPacks == null) {

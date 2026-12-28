@@ -127,6 +127,7 @@ export function allocateSplitFreeUnits(
         boxes: f.boxes,
         pieces: f.pieces,
         unitsPerBox: li.unitsPerBox ?? null,
+        packAtSale: li.packAtSale ?? null,
         subtotal: c.subtotal,
         promoFreeUnits: c.free > 0 ? c.free : null,
       },

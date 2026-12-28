@@ -109,7 +109,7 @@ type SoldLine = StockLineUnits & {
   id?: string;
   productId?: string | null;
   packAtSale?: number | null;
-  status?: string;
+  status?: unknown;
 };
 /**
  * W-3345: the lines, each plain one carrying the pack it was sold in (1 = none), for sizing only. All or nothing per

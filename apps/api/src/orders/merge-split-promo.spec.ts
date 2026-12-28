@@ -57,7 +57,7 @@ const created = (qty: number, over: Record<string, unknown> = {}): MergeLineWrit
 
 describe("allocateSplitFreeUnits", () => {
   it("an untouched winner line (7) and a moved line (5) earn 2 on the combined 12, the oldest line first", () => {
-    const out = allocateSplitFreeUnits([created(5)], [winner("a", 7)], opts);
+    const out = allocateSplitFreeUnits([created(5)], [winner("a", 7, { packAtSale: 24 })], opts);
     const create = out.find((w) => w.kind === "create") as Extract<
       MergeLineWrite,
       { kind: "create" }
@@ -67,6 +67,7 @@ describe("allocateSplitFreeUnits", () => {
       { kind: "update" }
     >;
     expect(update).toMatchObject({ lineId: "a", data: { promoFreeUnits: 2, subtotal: 5 } });
+    expect(update.data.packAtSale).toBe(24); // W-3345: the size it was sold in stays
     expect(create.data.promoFreeUnits).toBeNull();
     expect(create.data.subtotal).toBe(5);
   });
