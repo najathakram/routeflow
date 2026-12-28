@@ -2415,6 +2415,16 @@ const WORKS: Story[] = [
     out: 104, // 800 counted beside the promised goods, 96 of those back
   },
   {
+    name: "count typed to 960 with the 10 promised goods counted in, then that order cancelled",
+    run: async (s) => {
+      await s.newOrder(10);
+      await s.countTo(960);
+      await s.cancel();
+    },
+    out: 30, // the request can't say the 10 were counted; 40 comes with W-3409's "Enter 950", as a row of its own
+    outB: 0,
+  },
+  {
     name: "a count with the 144 promised goods left out, then the order cancelled",
     run: async (s) => {
       await s.newOrder(144);
@@ -2574,7 +2584,7 @@ const WORKS: Story[] = [
       const po = await s.purchaseOrder(100);
       await po.receive(100);
       const bill = await s.bill(100, undefined, po.id);
-      await bill.receive().catch(() => undefined);
+      await bill.receive();
     },
     out: -100,
   },
@@ -2716,18 +2726,6 @@ const WRONG_TODAY: Fault[] = [
   },
 
   // ── The audit's others ──
-  {
-    name: "count typed to 960 with the 10 promised goods counted in, then that order cancelled",
-    run: async (s) => {
-      await s.newOrder(10);
-      await s.countTo(960); // the request can't say it; W-3409 tells the person to type 950, this request stays at 30
-      await s.cancel();
-    },
-    out: 40,
-    outB: 0,
-    today: 30,
-    ref: "audit-blind F1, W-3409",
-  },
   {
     name: "estimate turned into an invoice and sent",
     run: (s) => s.estimateToInvoice(20),

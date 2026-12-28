@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { STOCK_MARK } from "../../inventory/stock-mark";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import { confirmedBalance } from "../invoice-balance-classify";
@@ -139,7 +140,8 @@ type SaleRowsDb = {
 };
 
 /**
- * Σ of the sale's SALE rows per product (`ORDER:<orderId>`). Read twice in the edit transaction, under the Order lock: once
+ * Σ of the sale's stock rows per product (`ORDER:<orderId>`): its SALE rows, and its marked ADJUSTMENT rows, so a pair that
+ * cancels out says 0 (W-3429). Read twice in the edit transaction, under the Order lock: once
  * before the stock settle, once at the restatement. Every writer of these rows holds the Order lock, so the difference is
  * exactly the rows this edit wrote; `applyStockMovements` and `settleStockForEdit` are not touched to learn it.
  */
@@ -149,7 +151,13 @@ export async function saleRowsByProduct(
 ): Promise<Map<string, number>> {
   const rows = await db.stockMovement.groupBy({
     by: ["productId"],
-    where: { reference: orderStockReference(orderId), type: MovementType.SALE },
+    where: {
+      reference: orderStockReference(orderId),
+      OR: [
+        { type: MovementType.SALE },
+        { type: MovementType.ADJUSTMENT, notes: { startsWith: STOCK_MARK } },
+      ],
+    },
     _sum: { quantity: true },
   });
   return new Map(rows.map((r) => [r.productId, Number(r._sum?.quantity ?? 0)]));
