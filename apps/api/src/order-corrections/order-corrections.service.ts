@@ -279,11 +279,11 @@ export class OrderCorrectionsService implements OnModuleInit {
   async preview(op: PlanOp, actor: JwtPayload): Promise<Figures | null> {
     try {
       await this.prisma.tenantTransaction(async (tx) => {
-        const after = new AfterCommit();
         const updated = await this.invoices.resyncOrderInvoicesForEdit(
           op.orderId,
+          0, // no line is written
           tx,
-          after,
+          new AfterCommit(),
           actor.sub,
         );
         throw new PreviewRollback(updated ? (await this.read(op, tx)).figures : null);
@@ -590,6 +590,7 @@ export class OrderCorrectionsService implements OnModuleInit {
       // The app's own in-place rebuild, in its own transaction, exactly as the order edit's post-commit call makes it.
       const updated = await this.invoices.resyncOrderInvoicesForEdit(
         op.orderId,
+        0,
         undefined,
         undefined,
         actor.sub,

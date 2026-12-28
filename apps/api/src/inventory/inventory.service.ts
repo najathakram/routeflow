@@ -89,7 +89,7 @@ import {
 import { bareVariantLabel } from "../products/product-variant-name";
 import { effectiveCostingMethod } from "./costing-method-policy";
 import { writeCostChanged } from "../products/cost-audit";
-import { writeStockAdjusted } from "./stock-audit";
+import { writeStockAdjusted, writeStockCounted } from "./stock-audit";
 import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
@@ -1546,6 +1546,18 @@ export class InventoryService {
       const delta = item.mode === "REPLACE" ? counted.minus(stockBefore) : counted;
 
       if (delta.eq(0)) {
+        // W-3428: a session's line (expectedQty) is its own record
+        if (item.mode === "REPLACE" && item.expectedQty == null) {
+          // eslint-disable-next-line no-await-in-loop -- one tx client, sequential by design
+          await writeStockCounted(tx, {
+            tenantId: this.stockTenantId(),
+            productId: item.productId,
+            stock: counted,
+            reason: args.reason?.reason ?? AdjustmentReason.COUNT_CORRECTION,
+            reasonNote: args.reason?.reasonNote,
+            performedById,
+          });
+        }
         skipped += 1;
         continue;
       }
@@ -3985,6 +3997,8 @@ export class InventoryService {
         // re-stamp there would erase a sale made since the count (SA-767 r-note 5 SA-1). ADD-mode lines
         // never read it.
         const recount = !dto.increment && absoluteCountChanged(existing, data);
+        // W-3428: `updatedAt` is when the figure was typed, so a write that isn't a count keeps it.
+        if (!dto.increment && !recount) Object.assign(data, { updatedAt: existing.updatedAt });
         return tx.stockCountLine.update({
           where: { id: existing.id },
           data: recount ? { ...data, expectedQty: live.currentStock } : data,

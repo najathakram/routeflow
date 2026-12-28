@@ -36,7 +36,10 @@ function build() {
       findUnique: jest.fn().mockResolvedValue({ unitsPerBox: DIRECT_READ_PACK }),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
-    deliveryMutation: { create: jest.fn().mockResolvedValue({}) },
+    deliveryMutation: {
+      create: jest.fn().mockResolvedValue({}),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   };
   const dl = deliveredLineEdit({
     deps: {} as any,

@@ -201,6 +201,7 @@ describe("IF-2b census 2: exactly two writers of invoice.revised, both through t
     ]);
     expect(callers("auditRestatement")).toEqual([
       "apps/api/src/invoices/invoices.service.ts",
+      "apps/api/src/invoices/order-discount-share.ts", // W-3086: a draft whose stored discount a save changes
       "apps/api/src/invoices/update-from-order.ts", // B1659 C1: the same restatement, written by Update from order
     ]);
   });

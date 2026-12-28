@@ -107,7 +107,7 @@ export function makeStampDb(seed: {
         return { ...data };
       },
     },
-    invoice: { findMany: async () => [] },
+    invoice: { findMany: async () => [], findFirst: async () => null }, // W-2904: no draft, so nothing is noted
     // SA-1101 A-5: the DELIVERED demotion locks the Order row ($executeRaw) and counts its live returns (none here).
     $executeRaw: async () => 1,
     return: { count: async () => 0 },

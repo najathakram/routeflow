@@ -147,13 +147,14 @@ describe("audit registry rules (T4)", () => {
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    // 85 with W-3361's refund.moved; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
-    expect(by("live")).toHaveLength(85);
+    // 86 with W-3361's refund.moved; 85 with W-3428's stock.counted; 84 with W-3037's sales-agent.customer-moved and sales-agent.rate-changed; 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
+    expect(by("live")).toHaveLength(86);
     expect(by("live")).toContain("customer.price-tier-changed");
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
     expect(by("live")).toContain("stock.adjusted");
+    expect(by("live")).toContain("stock.counted");
     expect(by("live")).toContain("stock-count.reset.started");
     expect(by("live")).toContain("stock-count.reset.committed");
     expect(by("reserved")).toEqual([
@@ -163,7 +164,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(90);
+    expect(rows).toHaveLength(91);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {

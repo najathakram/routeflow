@@ -461,7 +461,11 @@ export class ChangeRequestsService {
           "approved",
           "Your change was applied to today's delivery.",
         );
-        return this.prisma.forTenant().changeRequest.findUnique({ where: { id: cr.id } });
+        const row = await this.prisma
+          .forTenant()
+          .changeRequest.findUnique({ where: { id: cr.id } });
+        const { invoiceOutOfStep } = applied; // W-2846
+        return row && { ...row, ...(invoiceOutOfStep && { invoiceOutOfStep }) };
       }
       case ChangeRequestResolveAction.APPROVE_NEXT_DELIVERY:
         return this.approveNextDelivery(cr, order, dto.reason, user);

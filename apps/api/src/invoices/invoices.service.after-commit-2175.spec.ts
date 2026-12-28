@@ -478,7 +478,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
 
     it("refuses a caller tx that does not pass its AfterCommit queue", async () => {
       armResync();
-      await expect(service.resyncOrderInvoicesForEdit("ord-1", prisma)).rejects.toThrow(
+      await expect(service.resyncOrderInvoicesForEdit("ord-1", 0, prisma)).rejects.toThrow(
         "must pass its AfterCommit queue",
       );
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();
@@ -488,7 +488,7 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
       armResync();
       const after = new AfterCommit();
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, after);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, after);
       expect(prisma.invoice.update).toHaveBeenCalled();
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();
 

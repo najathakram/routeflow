@@ -537,7 +537,10 @@ describe("OrdersService.replayMergeReconcile — the convergent post-fold tail (
     await service.replayMergeReconcile("ord-1", "cust-1", [{ creditNoteId: "cn-1" } as any]);
 
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledTimes(1);
-    expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", { basis: "order" });
+    expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
+      basis: "order",
+      owed: true, // W-2846
+    });
     // An UNDELIVERED order takes the draft-reconcile branch, so the post-delivery in-place
     // resync never runs here (T2d/T2e cover the post-delivery routing).
     expect(invoices.resyncOrderInvoicesForEdit).not.toHaveBeenCalled();
@@ -1055,7 +1058,7 @@ describe("OrdersService.replayMergeReconcile — post-delivery replay reconciles
     // Round 1 skipped this unconditionally, leaving the dispatched order's finalized invoice
     // permanently out of step with the merged lines.
     expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledTimes(1);
-    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1");
+    expect(invoices.resyncOrderInvoicesForEdit).toHaveBeenCalledWith("ord-1", undefined);
     expect(invoices.reconcileOrderDraftInvoice).not.toHaveBeenCalled();
   });
 

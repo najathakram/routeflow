@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { overdueCutoff } from "../common/calendar-date";
 import { computeDepositFields } from "./deposit-fields";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
@@ -44,6 +45,12 @@ export function deriveInvoiceDetailFields(
   };
 }
 
+/** W-3086: a change to a draft never sent is in the history, but doesn't mark the invoice Revised. Most rows have no flag. */
+const path = ["unsent"];
+const NOT_BEFORE_SENT = {
+  OR: [{ meta: { path, equals: Prisma.AnyNull } }, { meta: { path, not: true } }],
+};
+
 /**
  * SA-763r P-3 (R5.1): the derived `revisedAt` — when the invoice's final document was last restated by an
  * order edit (the latest `invoice.revised` audit row), keyed by invoice id. It is not the issue date (W-3148:
@@ -60,6 +67,7 @@ export async function revisedAtByInvoice(
       entityType: "invoice",
       action: AUDIT_ACTIONS.INVOICE_REVISED,
       entityId: { in: invoiceIds },
+      ...NOT_BEFORE_SENT,
     },
     _max: { createdAt: true },
   });

@@ -49,12 +49,15 @@ const NOT_SHOWN: Record<string, string> = {
     "writers and guards; findOne (now invoice-find-one.ts) is pinned below",
   "invoices/invoice-customer-move.ts":
     "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
+  "invoices/nightly-checks.ts": "compares billed amounts with the order (W-3300); shows no list",
   "invoices/nsf-line.ts": "a comment names the read",
   "invoices/order-backsync-aggregate.ts": "sums",
   "invoices/partial-price-follow.ts": "reprices by line id",
   "invoices/price-adjustment-ledger.ts": "ledger lines by id",
   "invoices/resync-plan.ts":
     "reads line links and quantities to vouch for a hand-added fee line a restate keeps (B1659 PR-K); shows no list",
+  "invoices/split-draft-reconcile.ts":
+    "reads line links, category, pack, quantities and ids to pair drafts and spot a stale one (W-2667); shows no list",
   "invoices/split-invoice-retry.ts": "a comment names the read",
   "invoices/update-from-order.ts":
     "pairs invoice lines to order lines by id and re-ranks them through stampFromOrder; shows no list",

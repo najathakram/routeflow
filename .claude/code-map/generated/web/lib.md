@@ -53,6 +53,7 @@
 - `apps/web/lib/client-switches.ts`: `useChangeCustomerOn()`, `useSaleActiveCustomersOnly()`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
 - `apps/web/lib/contact-person-payload.ts`: `clearableField(next, loaded)`, `interface ContactPersonForm`, `contactPersonPayload(form, stored)`
+- `apps/web/lib/cost-entry.ts`: `interface CostUnitProduct`, `interface CostSize`, `interface CostEntry`, `costSizes(product, units, pieceCost?)`, `sizeOf(entry, sizes)`, `typedFor(figure, size, confirmed?)`, `pieceCostOf(entry, sizes)`, `isStored(e, sizes)`, `costFields(entry, sizes)`, `costAskOf(err)`, `costReadings(entry, ask, sizes)`, `pieceMoney(n)`
 - `apps/web/lib/costing-method-options.ts`: `COSTING_METHOD_OPTIONS`
 - `apps/web/lib/counter-back-guard.ts`: `useCounterBackGuard(active, onNoPreviousPage)`
 - `apps/web/lib/counter-cart-signal.ts`: `getCounterCartHasLines()`, `setCounterCartHasLines(next)`, `subscribeCounterCart(fn)`, `getCounterCartBusy()`, `setCounterCartBusy(next)`, `COUNTER_LEAVE_BLOCKED_COPY`, `getCounterLeaveNotice()`, `getCounterLeaveRequest()`, `setCounterDiscardHook(fn)`, `setCounterAutoParkHook(fn)`, `confirmCounterLeave()`, `cancelCounterLeave()`, `guardCounterLeave(proceed?)`
@@ -331,6 +332,7 @@
 - `apps/web/lib/use-back-to-close.ts`: `isSheetPop()`, `useBackToClose(open, onClose)`
 - `apps/web/lib/use-cart-line-order.ts`: `useCartLineOrder({…})`
 - `apps/web/lib/use-clearable-text.ts`: `useClearableText()`
+- `apps/web/lib/use-cost-save.ts`: `useCostSave(left)`, `dropEarlyClick(save)`, `costWarning(text)`
 - `apps/web/lib/use-counter-device-pref.ts`: `useOpenCounterPref()`, `useCounterLanding(i)`
 - `apps/web/lib/use-dismiss-on-leave.ts`: `useDismissOnLeave(setOpen)`
 - `apps/web/lib/use-duplicate-invoice-action.ts`: `useDuplicateInvoiceAction()`

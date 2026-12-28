@@ -210,7 +210,11 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer.price-tier-changed", "none", "Price tier changed"],
   ]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
-  ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
+  // W-3428: `stock.counted` is a typed count that fits what RouteFlow has; it moves nothing.
+  ...area("STOCK", "Product", CATALOG, [
+    ["stock.adjusted", "optional", "Stock adjusted"],
+    ["stock.counted", "optional", "Stock counted"],
+  ]),
   // Row 562 S2b: a stock reset is a marked count session; the started row is its marker (inventory/stock-reset-marker.ts).
   ...area("STOCK", "stock-count", CATALOG, [
     ["stock-count.reset.started", "none", "Stock reset started"],

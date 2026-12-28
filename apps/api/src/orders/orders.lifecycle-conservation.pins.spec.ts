@@ -358,6 +358,8 @@ describe("OrdersService — F07 lifecycle-conservation pins (green pre-fix)", ()
     expect(invoicesService.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       shortDraftIsPartial: true, // SA-681: Mark Delivered only
+      owed: true, // W-2846: what the edits owe is billed now
+      finish: { handOver: false },
     });
     expect(invoicesService.createInvoiceFromOrderWithTenant).not.toHaveBeenCalled();
   });

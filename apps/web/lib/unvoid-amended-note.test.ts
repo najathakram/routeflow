@@ -1,4 +1,23 @@
-import { undoAmendedPeriodNote, unvoidAmendedPeriodNote } from "@routeflow/types";
+import { undoAmendedPeriodNote, unvoidAmendedPeriodNote, unvoidedNote } from "@routeflow/types";
+
+describe("unvoidedNote: W-2938, the unvoid toast's text", () => {
+  const money = (n: number) => `$${n.toFixed(2)}`;
+
+  it("names each draft that gave the goods back; empty when there is nothing to say", () => {
+    const draft = (invoiceNumber: string | null, totalBefore: number, totalAfter: number) => ({
+      invoiceId: "i",
+      invoiceNumber,
+      fromStatus: "DRAFT",
+      toStatus: "DRAFT",
+      totalBefore,
+      totalAfter,
+    });
+    expect(
+      unvoidedNote({ invoicesRestated: [draft("INV-2", 30, 20), draft(null, 9, 0)] }, money),
+    ).toBe("INV-2 changed from $30.00 to $20.00. A draft invoice changed from $9.00 to $0.00.");
+    expect(unvoidedNote(undefined, money)).toBe("");
+  });
+});
 
 describe("undoAmendedPeriodNote: SA-839 §3, a cancelled return / voided note that corrects a filed month", () => {
   it("names the filed month and the month the correction is booked in (UTC)", () => {
