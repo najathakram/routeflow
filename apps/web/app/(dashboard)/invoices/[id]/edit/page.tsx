@@ -177,6 +177,7 @@ function ProductSearchInput({
   keepWording = false,
   fixedText = false,
   charge = false,
+  onWords,
 }: {
   value: string;
   onChange: (
@@ -206,6 +207,8 @@ function ProductSearchInput({
   fixedText?: boolean;
   /** W-2653: a new charge: a typed name, no product search. */
   charge?: boolean;
+  /** W-3288: a stored line of a sent sale: its words can change, the product, price and count stay. */
+  onWords?: false | ((words: string) => void);
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -239,8 +242,18 @@ function ProductSearchInput({
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
+  if (fixedText && onWords)
+    return (
+      <ChargeNameField
+        label="Name on this invoice"
+        autoFocus={false}
+        value={value}
+        onChange={onWords}
+      />
+    );
   if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
   if (charge) return <ChargeNameField value={value} onChange={(name) => onChange(name)} />;
+  const words = query.trim();
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -257,6 +270,7 @@ function ProductSearchInput({
                 ? "Search for a product"
                 : "Description / product…"
         }
+        maxLength={onWords ? 256 : undefined}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -265,7 +279,10 @@ function ProductSearchInput({
         }}
         onFocus={() => setOpen(true)}
         {...leave.inputProps} // row 446 / W-686: Tab and blur close the popup (shared hook)
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised"
+        className={cn(
+          "h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:cursor-not-allowed disabled:bg-surface-raised",
+          onWords && "max-md:h-11",
+        )}
       />
       {/* Hold every product-selection path until the tier data lands: picking or
           scanning earlier resolves `tierPriceFor` to the catalog LIST price, so a
@@ -316,6 +333,20 @@ function ProductSearchInput({
             className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
+              {onWords && words && words !== value.trim() && (
+                <li className="border-b border-surface-border">
+                  <button
+                    type="button"
+                    className="min-h-11 w-full break-words px-3 py-2 text-left text-sm font-medium text-brand-500 hover:bg-surface-raised"
+                    onClick={() => {
+                      onWords(words);
+                      setOpen(false);
+                    }}
+                  >
+                    Use &quot;{words}&quot; on this invoice
+                  </button>
+                </li>
+              )}
               {products.length === 0 && (
                 <li className="px-3 py-2 text-sm text-navy/70">No products found.</li>
               )}
@@ -928,6 +959,13 @@ export default function EditInvoicePage() {
   // a refused Review must not look dead
   React.useEffect(() => (errors.issueDate ? issueRef : itemsErrorRef).current?.focus(), [errors]);
 
+  /** W-3288: a stored line of a sent sale takes its own words, unless the server couldn't tell which row they are for. */
+  const ownWords = (it: LineItemState) => {
+    const [row, twin] = (invoice?.items ?? []).filter((r) => r.orderItemId === it.orderItemId);
+    if (!saleEdit || !it.orderItemId || row?.id !== it.id || twin || isNsfLine(it)) return false;
+    return !row?.unitLabel?.trim() || !!it.unitLabel; // back on the plain pack is a new line
+  };
+
   // ── Validation ────────────────────────────────────────────────────────────────
 
   function validate() {
@@ -950,9 +988,11 @@ export default function EditInvoicePage() {
       }
       if (!it.description.trim()) {
         errs.items =
-          saleEdit || mirrorEdit
-            ? "Pick a product from the list for every line."
-            : "All line items must have a description.";
+          saleEdit && it.id
+            ? "Enter a name for every line."
+            : saleEdit || mirrorEdit
+              ? "Pick a product from the list for every line."
+              : "All line items must have a description.";
         break;
       }
       // W-2871: "0 Cases + 8 pcs" counts 0 and still holds its pieces
@@ -1722,7 +1762,8 @@ export default function EditInvoicePage() {
               )}
               {saleEdit && (
                 <ReadOnlyWhy>
-                  Wording, line discount and tax stay as billed on a sent sale.
+                  Line discount and tax stay as billed on a sent sale. To change only a line&apos;s
+                  name, type it and choose Use.
                 </ReadOnlyWhy>
               )}
               {mirrorEdit && (
@@ -1777,7 +1818,10 @@ export default function EditInvoicePage() {
                         fixedText={
                           (!!item.unitLabel && !!item.id) ||
                           (orderLines && isNsfLine(item)) ||
-                          (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
+                          (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge: no product search
+                        }
+                        onWords={
+                          ownWords(item) && ((description) => updateItem(item.key, { description }))
                         }
                         value={item.description}
                         tierPriceFor={tierPriceFor}
@@ -1882,13 +1926,18 @@ export default function EditInvoicePage() {
                                       ? PRICE_LAYER_FAILED_COPY
                                       : "Loading customer pricing…"
                                 }
-                                onReplace={(next) =>
+                                onReplace={(next) => {
+                                  // the typed name stays, but back on the plain pack is a new line with the product's
+                                  const same = next.unitLabel || !row.unitLabel?.trim();
+                                  const { description } = same ? item : next;
                                   setItems((prev) =>
                                     prev.map((it) =>
-                                      it.key === item.key ? { ...next, key: it.key } : it,
+                                      it.key === item.key
+                                        ? { ...next, key: it.key, description }
+                                        : it,
                                     ),
-                                  )
-                                }
+                                  );
+                                }}
                               />
                             ),
                         )}

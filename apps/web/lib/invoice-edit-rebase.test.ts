@@ -297,3 +297,38 @@ it("R-4758 4: only the unit changed on a line someone took off: kept and named",
   const out = rebaseInvoiceEdit(base, mine, server({ updatedAt: "t2", lines: [] }));
   expect(out).toMatchObject({ kind: "changed", clash: [expect.anything()] });
 });
+
+describe("W-3288: the words of a line", () => {
+  const base = server();
+  const named = (description: string, extra: object = {}) => ({
+    ...line("a", 2),
+    description,
+    ...extra,
+  });
+  const mine = { header: { ...base.header }, lines: [named("Right name "), line("b", 3)] };
+
+  it("a lost save of new words alone is recognised as saved", () => {
+    const fresh = server({ updatedAt: "t2", lines: [named("Right name"), line("b", 3)] });
+    expect(rebaseInvoiceEdit(base, mine, fresh, true)).toEqual({ kind: "saved" });
+  });
+
+  it("another person's words are named, and never overwritten without a word", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      payments: [{ amount: 50, status: "PAID" }],
+      lines: [named("Other name"), line("b", 3)],
+    });
+    expect(rebaseInvoiceEdit(base, mine, fresh)).toMatchObject({ kind: "changed", clash: ["A"] });
+    const untouched = rebaseInvoiceEdit(base, { ...mine, lines: base.lines }, fresh);
+    expect(untouched).toMatchObject({ kind: "changed", clash: [] });
+    if (untouched.kind === "changed")
+      expect(untouched.state.lines[0]).toMatchObject({ description: "Other name" });
+  });
+
+  it("new words on a line the other person took off never bill it again", () => {
+    const fresh = server({ updatedAt: "t2", lines: [line("b", 3)] });
+    const out = rebaseInvoiceEdit(base, mine, fresh);
+    expect(out).toMatchObject({ kind: "changed" });
+    if (out.kind === "changed") expect(out.state.lines.map((l) => l.id)).toEqual(["b"]);
+  });
+});

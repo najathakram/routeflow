@@ -14,6 +14,7 @@ import { monthRange, periodBucketOf } from "../../regulated/period";
 import {
   SaleEditDryRun,
   dryRunMoneyOf,
+  writeWords,
   type SaleEditDryRunFigures,
   type SaleHeader,
 } from "./sale-revision";
@@ -166,6 +167,7 @@ export async function saveSaleHeader(
     assertModeUnderLock(invoice, "ISSUED", opts.expectedUpdatedAt);
     assertInvoiceCurrent(invoice, opts.expectedUpdatedAt);
     const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
+    await writeWords(tx, id, header);
     const written = await tx.invoice.update({
       where: { id },
       data: { ...header.data, pdfUrl: null },

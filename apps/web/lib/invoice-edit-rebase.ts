@@ -27,22 +27,35 @@ export interface RebaseServer<L> extends State<L> {
 const figures = (l: Line) =>
   JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice), l.notes ?? "", l.unitLabel ?? ""]);
 const keyOf = (l?: Line) => l?.orderItemId ?? l?.id;
-/** Same content whatever the row ids: a save may rewrite the invoice's rows. */
-const content = <L extends Line>(s: State<L>) =>
+const wordsOf = (l: Line) => (l.description ?? "").trim();
+/** Same content whatever the row ids: a save may rewrite the invoice's rows. W-3288: with the words of the lines both hold. */
+const content = <L extends Line>(s: State<L>, base: State<L>) =>
   JSON.stringify([
     Object.keys(s.header)
       .sort()
       .map((k) => s.header[k].trim()),
     s.lines.map(figures).sort(),
+    s.lines
+      .filter(
+        (l) =>
+          l.id &&
+          base.lines.some(
+            (b) =>
+              keyOf(b) === keyOf(l) && b.productId === l.productId && b.unitLabel === l.unitLabel,
+          ),
+      )
+      .map((l) => JSON.stringify([keyOf(l), wordsOf(l)]))
+      .sort(),
   ]);
 
-/** The line fields compared; the server rebuilds tax rate, discount and description. */
+/** The line fields compared; the server rebuilds tax rate and discount. */
 const figure = (l: Line) => ({
   productId: l.productId,
   qty: l.qty,
   unitPrice: roundMoney(l.unitPrice),
   notes: l.notes ?? "",
   unitLabel: l.unitLabel ?? "",
+  description: wordsOf(l),
 });
 type Figure = keyof ReturnType<typeof figure>;
 const differs = (a: Line, b: Line, k: Figure) => figure(a)[k] !== figure(b)[k];
@@ -87,10 +100,9 @@ export function rebaseInvoiceEdit<L extends Line>(
   const paid = Math.max(0, roundMoney(after.cash - before.cash));
   const credit = Math.max(0, roundMoney(after.credit - before.credit));
   if (fresh.updatedAt === base.updatedAt && !paid && !credit) return { kind: "unchanged" as const };
-  if (unanswered && content(mine) === content(fresh) && content(mine) !== content(base))
-    return { kind: "saved" as const };
-  if ((paid || credit) && content(base) === content(fresh))
-    return { kind: "payment" as const, paid, credit };
+  const [was, typing, now] = [base, mine, fresh].map((s) => content(s, base));
+  if (unanswered && typing === now && typing !== was) return { kind: "saved" as const };
+  if ((paid || credit) && was === now) return { kind: "payment" as const, paid, credit };
 
   // Three-way merge, field by field: start from the stored value, lay on only what this person changed.
   const clash: string[] = []; // both changed it, to different values
@@ -142,7 +154,7 @@ export function rebaseInvoiceEdit<L extends Line>(
     const mineChanged = (Object.keys(figure(m)) as Figure[]).filter((k) => differs(m, b, k));
     const name = b.description ?? "a line";
     if (!theirs) {
-      if (!mineChanged.length) return [];
+      if (!mineChanged.some((k) => k !== "description")) return []; // new words alone never bill a line again
       clash.push(name);
       return [{ ...m, id: undefined, orderItemId: undefined }];
     }

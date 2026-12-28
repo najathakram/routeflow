@@ -20,7 +20,11 @@ import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.
 import { invoiceEditDecision } from "../invoice-edit-policy";
 import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
-import { LINE_NAME_PRODUCT_SELECT, type LooseLineProduct } from "../invoice-line-name";
+import {
+  displayLineDescription,
+  LINE_NAME_PRODUCT_SELECT,
+  type LooseLineProduct,
+} from "../invoice-line-name";
 import { isNsfLine, type InvoiceItemSystemKind } from "../nsf-line";
 import {
   assertInvoiceCurrent,
@@ -187,6 +191,33 @@ function added(it: EditItem): Entry {
   if (name.length > 256) throw lineRefused("A charge name can be 256 characters at most.");
   assertSaleLinesNotReturnedCheck([{ name }]);
   return { name, qty, unitPrice, notes };
+}
+
+/**
+ * W-3288: the new words of a sent sale's stored lines, by row id, and the items with the stored text back on them, so
+ * every later check is about the figures alone. Words this save can't keep stay on the item, for today's answer.
+ */
+function takeWords(stored: readonly StoredRow[], items: readonly EditItem[]) {
+  const words = new Map<string, string>(); // product lines: the invoice's own text
+  const names = new Map<string, string>(); // charges: the order line holds the name
+  const rest = items.map((it) => {
+    const row = stored.find((r) => r.id === it.id);
+    if (!row?.orderItemId || isNsfLine(row)) return it;
+    if (it.productId && it.productId !== row.productId) return it; // another product brings its own name
+    if (uncarriedFigures({ description: it.description }, row).length === 0) return it;
+    const name = stripHtml(text(it.description)).trim(); // cleaned as `added` does
+    const twin = stored.some(
+      (r) => r !== row && r.orderItemId === row.orderItemId && r.productId === row.productId,
+    );
+    // back on the plain pack is a new line (`toPack`), and a bare variant name reads as the family's
+    const toPack = !!text(row.unitLabel) && it.unitLabel !== undefined && !text(it.unitLabel);
+    const bare = displayLineDescription(name, row.product) !== name;
+    if (!name || name.length > 256 || twin || toPack || bare) return it;
+    assertSaleLinesNotReturnedCheck([{ name }]);
+    (row.productId ? words : names).set(row.id, name);
+    return { ...it, description: row.description ?? "" };
+  });
+  return { words, names, items: rest };
 }
 
 /**
@@ -367,6 +398,7 @@ export function toOrderEdit(
   items: readonly EditItem[],
   answers: ReadonlyMap<string, ShippedLineAnswer>,
   units: UnitChanges = new Map(),
+  names: ReadonlyMap<string, string> = new Map(),
 ): Entry[] {
   const rowById = new Map(stored.map((r) => [r.id, r]));
   const lineById = new Map(lines.map((l) => [l.id, l]));
@@ -382,8 +414,9 @@ export function toOrderEdit(
     if (!row) throw lineRefused("A line on this save is not on the invoice. Reload the invoice.");
     seen.add(row.id);
     const line = lineOfRow(row);
+    const name = names.get(row.id);
     if (!line) {
-      if (!sameLine(it, row))
+      if (name || !sameLine(it, row))
         throw lineRefused("This line is not part of the sale and can't change here.");
       continue;
     }
@@ -399,13 +432,12 @@ export function toOrderEdit(
       continue;
     }
     const sized = size ? { ...row, unitsPerBox: size } : row;
-    const note = noteEdit(it, row, line);
-    if (!sameFigures(it, sized))
-      entries.push({ ...changedLine(it, sized, line, answers), ...note });
-    else if (note || reasonChanged(it, row)) {
+    const own = { ...(name ? { name } : {}), ...noteEdit(it, row, line) };
+    if (!sameFigures(it, sized)) entries.push({ ...changedLine(it, sized, line, answers), ...own });
+    else if (Object.keys(own).length > 0 || reasonChanged(it, row)) {
       // W-2854: a reason-only edit carries no figure, so the order engine writes the text and nothing else
       const reason = reasonChanged(it, row) ? { overrideReason: text(it.overrideReason) } : {};
-      entries.push({ id: line.id, ...reason, ...note });
+      entries.push({ id: line.id, ...reason, ...own });
     }
   }
   for (const row of stored) {
@@ -438,6 +470,9 @@ interface SaleLineReads {
   lines: SaleLine[];
   stored: StoredRow[];
   units: UnitChanges;
+  /** W-3288: the lines sent, with the stored words back on them, and the charges' new names. */
+  items: EditItem[];
+  names: ReadonlyMap<string, string>;
 }
 
 /** W-2580: the invoice's own details this save changes (null: none), and the line edit (null: every line is as stored). */
@@ -487,7 +522,7 @@ async function readSaleEdit(
   }
   const refused = refusedWords(inv, dto);
   if (refused) throw lineRefused(refused, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
-  const header = saleHeaderOf(inv, dto, actor);
+  let header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
   const counted = await regulatedMonthWords(db, inv, header);
@@ -501,7 +536,10 @@ async function readSaleEdit(
   // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
-  if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null, mirror };
+  if (!dto.items) return { header, lineEdit: null, mirror };
+  const { words, names, items } = takeWords(mirror ? [] : stored, dto.items);
+  if (words.size > 0) header = { data: {}, terms: null, actor, ...header, words };
+  if (names.size === 0 && sameLines(stored, items)) return { header, lineEdit: null, mirror };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor (the mirror door asked).
@@ -512,9 +550,9 @@ async function readSaleEdit(
       orderNumber: inv.order?.orderNumber ?? null,
     });
 
-  const addsCharge = dto.items.some((it) => !it.id && !it.productId);
+  const addsCharge = items.some((it) => !it.id && !it.productId);
   if (addsCharge && (mirror || live.length > 1)) {
-    const sentIds = new Set(dto.items.map((it) => it.id));
+    const sentIds = new Set(items.map((it) => it.id));
     const removed = new Set(
       stored.flatMap((r) => (r.orderItemId && !sentIds.has(r.id) ? [r.orderItemId] : [])),
     );
@@ -522,7 +560,7 @@ async function readSaleEdit(
   }
 
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
-  const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
+  const sent = (r: StoredRow) => items.find((it) => it.id === r.id);
   const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
   if (mirror && fee) {
     const [does, back] = sent(fee) ? ["change", "back as it was"] : ["come off", "back"];
@@ -573,10 +611,10 @@ async function readSaleEdit(
   );
   // W-2672: a saved draft never takes a regulated sale, sent or already on it (the ledger books on the day of a save).
   if (mirror && status === "DRAFT")
-    await assertSaleDraftNotRegulated(deps.prisma, [...lines, ...dto.items]);
+    await assertSaleDraftNotRegulated(deps.prisma, [...lines, ...items]);
   // W-3151: the unit of a stored line changes on a sent sale only; a draft's mirror answers as it did
-  const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, dto.items);
-  return { header, lineEdit: { orderId, live, lines, stored, units }, mirror };
+  const units = mirror ? new Map<string, never>() : await loadUnitChanges(db, stored, items);
+  return { header, lineEdit: { orderId, live, lines, stored, units, items, names }, mirror };
 }
 
 /** W-2956: a refused loose-pieces take-off is left out, as it always used to be; `said` tells the person why. */
@@ -660,8 +698,8 @@ export async function translateInvoiceEdit(
     }
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
-  const { orderId, live, lines, stored, units } = lineEdit;
-  const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto), units);
+  const { orderId, live, lines, stored, units, names } = lineEdit;
+  const items = toOrderEdit(stored, lines, lineEdit.items, shippedAnswersOf(dto), units, names);
   if (items.length === 0) return null; // only a fee line was left out: today's answer
   const said: string[] = [];
   const edited = (await editOrderOfSale(deps, orderId, items, actor, stored, said, {
@@ -811,10 +849,10 @@ export async function previewSaleEdit(
           };
     return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
   }
-  const { orderId, live, lines, stored, units } = lineEdit;
-  const shippedCuts = shippedCutsOf(stored, lines, dto.items!, units);
+  const { orderId, live, lines, stored, units, names } = lineEdit;
+  const shippedCuts = shippedCutsOf(stored, lines, lineEdit.items, units);
   const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
-    const items = toOrderEdit(stored, lines, dto.items!, answers, units);
+    const items = toOrderEdit(stored, lines, lineEdit.items, answers, units, names);
     if (items.length === 0) return null;
     const said: string[] = [];
     const answer = await dryRunOf(() =>

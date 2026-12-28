@@ -152,7 +152,7 @@ describe("W-2583 sent sale edit", () => {
       expect(screen.getByLabelText(name)).toBeDisabled();
     expect(screen.getByText(/discount is fixed once/i)).toBeInTheDocument();
     expect(screen.getByText(/shipping is fixed once/i)).toBeInTheDocument();
-    expect(screen.getByText(/wording, line discount and tax stay/i)).toBeInTheDocument();
+    expect(screen.getByText(/line discount and tax stay/i)).toBeInTheDocument();
   });
 
   it("W-3148: the invoice date is open, and a due date counted by the term follows it", async () => {
@@ -1097,11 +1097,105 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(screen.queryByRole("button", { name: "Add a charge" })).not.toBeInTheDocument();
   });
 
-  it("a stored charge keeps its name", () => {
-    mockInvoice = invoice({ items: [caseLine, stored] });
+  it("a stored charge with no line on the order keeps its name", () => {
+    mockInvoice = invoice({ items: [caseLine, { ...stored, orderItemId: null }] });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByText("Delivery")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Delivery")).not.toBeInTheDocument();
+  });
+
+  it("W-3288: a stored charge and a unit line can be renamed, and nothing takes the focus", async () => {
+    mockInvoice = invoice({ items: [caseLine, stored] });
+    renderWithProviders(<EditInvoicePage />);
+    const [unit, charge] = screen.getAllByLabelText("Name on this invoice");
+    expect(document.body).toHaveFocus();
+    expect(unit).toHaveClass("max-md:h-11");
+    fireEvent.change(unit!, { target: { value: "Fresh juice" } });
+    fireEvent.change(charge!, { target: { value: "Freight" } });
+    const [line, fee] = (await review()).items;
+    expect(line).toMatchObject({
+      id: "li-1",
+      productId: "p-oj",
+      description: "Fresh juice",
+      qty: 2,
+      unitLabel: "Case",
+      unitPrice: 20,
+    });
+    expect(fee).toMatchObject({ id: "li-9", description: "Freight", qty: 1, unitPrice: 10 });
+  });
+
+  it("W-3288: an emptied name is asked for, and nothing is sent", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Name on this invoice"), { target: { value: " " } });
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a name for every line.");
+    expect(previewMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe("W-3288 the words of a product line on a sent sale", () => {
+  const gum = {
+    id: "li-2",
+    orderItemId: "oi-2",
+    productId: "p-2",
+    description: "Gum",
+    qty: 4,
+    unitPrice: 1,
+  };
+  const typed = async (text: string) => {
+    const user = userEvent.setup();
+    const box = screen.getAllByPlaceholderText("Search for a product")[0]!;
+    await user.clear(box);
+    await user.type(box, text);
+    return { user, box };
+  };
+  const use = () => screen.queryByRole("button", { name: /^Use / });
+
+  it("typing and leaving restores the name", async () => {
+    mockInvoice = invoice({ items: [gum] });
+    renderWithProviders(<EditInvoicePage />);
+    const { user, box } = await typed("Mint gum");
+    await user.tab();
+    expect(box).toHaveValue("Gum");
+    expect((await review()).items[0]).toMatchObject({ description: "Gum" });
+  });
+
+  it("the first row uses the typed name; product, price and quantity stay", async () => {
+    mockInvoice = invoice({ items: [gum] });
+    renderWithProviders(<EditInvoicePage />);
+    const { user, box } = await typed("Mint gum ");
+    const row = await screen.findByRole("button", { name: 'Use "Mint gum" on this invoice' });
+    expect(row).toHaveClass("min-h-11");
+    expect(row.closest("ul")!.querySelector("button")).toBe(row);
+    await user.click(row);
+    expect(box).toHaveValue("Mint gum");
+    expect((await review()).items[0]).toMatchObject({
+      id: "li-2",
+      productId: "p-2",
+      description: "Mint gum",
+      qty: 4,
+      unitPrice: 1,
+    });
+  });
+
+  it("is not offered while the text is the line's own", async () => {
+    mockInvoice = invoice({ items: [gum] });
+    renderWithProviders(<EditInvoicePage />);
+    await typed("Gum");
+    await screen.findByRole("button", { name: /^Mint/ });
+    expect(use()).toBeNull();
+  });
+
+  it.each([
+    ["a draft", { status: "DRAFT", orderId: null, items: [gum] }],
+    ["two rows of one order line", { items: [gum, { ...gum, id: "li-3" }] }],
+  ])("is not offered on %s", async (_n, extra) => {
+    mockInvoice = invoice(extra);
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getAllByDisplayValue("Gum")[0]!, "x");
+    await screen.findByRole("button", { name: /^Mint/ });
+    expect(use()).toBeNull();
   });
 });
 

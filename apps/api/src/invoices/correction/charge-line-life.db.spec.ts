@@ -25,7 +25,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
-import { deliveredNotBilledQty } from "@routeflow/pricing";
+import { deliveredNotBilledQty, NSF_FEE_DESCRIPTION_PREFIX } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { BookkeepingService } from "../../bookkeeping/bookkeeping.service";
 import { IdempotencyService } from "../../common/idempotency.service";
@@ -33,6 +33,7 @@ import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { NumberingService } from "../../import/numbering.service";
 import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { recorderOf } from "../payment-row-writer";
 import { SEND_SNAPSHOT_INCLUDE } from "../invoice-send-snapshot";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { InvoiceSaleVoider } from "./void-sale";
@@ -136,7 +137,7 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
           customerId: customer.id,
           items: [
             { productId: product.id, qty: 2 },
-            { name: "Delivery", unitPrice: 15, qty: chargeQty },
+            ...(chargeQty ? [{ name: "Delivery", unitPrice: 15, qty: chargeQty }] : []),
           ],
           deliveredNow: true,
         },
@@ -165,8 +166,8 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
     const onHand = async () =>
       Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).currentStock);
 
-    /** A PATCH of the invoice as the edit page sends it: every stored line, changed or left out. */
-    const edit = async (
+    /** The invoice as the edit page sends it: every stored line, changed or left out. */
+    const bodyOf = async (
       change: (row: { productId?: string; qty: number; unitPrice: number }) => object | null,
       shippedLines?: { orderItemId: string; answer: "KEPT" | "CAME_BACK" }[],
     ) => {
@@ -182,18 +183,15 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
         const next = change(row);
         return next ? [next] : [];
       });
-      await inTenant(() =>
-        h.invoicesService.update(
-          invoiceId,
-          {
-            items,
-            ...(shippedLines ? { shippedLines } : {}),
-            expectedUpdatedAt: stored.updatedAt.toISOString(),
-          } as never,
-          principal,
-        ),
-      );
+      return {
+        items,
+        ...(shippedLines ? { shippedLines } : {}),
+        expectedUpdatedAt: stored.updatedAt.toISOString(),
+      } as never;
     };
+    const save = (dto: never) =>
+      inTenant(() => h.invoicesService.update(invoiceId, dto, principal));
+    const edit = async (...args: Parameters<typeof bodyOf>) => save(await bodyOf(...args));
     /** The charge's own order line, and what the order page flags on it ("handed over, not billed"). */
     const orderCharge = async () => {
       const order = await prisma.order.findFirstOrThrow({
@@ -227,6 +225,8 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
       productLine,
       newStock,
       onHand,
+      bodyOf,
+      save,
       edit,
     };
   }
@@ -345,4 +345,187 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
     expect(pnl.revenue).toBe(35); // the charge is revenue
     expect(pnl.cogs).toBe(6); // 2 x $3; nothing for the charge
   }, 120_000);
+
+  /** W-3288: 2 x 10.00 at 8% (21.60), its words corrected on the invoice. */
+  describe("the words of a sent line", () => {
+    const RIGHT = "Right name";
+    const words =
+      (more: object = {}) =>
+      (row: object) => ({ ...row, description: RIGHT, ...more });
+    const orderOf = (s: Awaited<ReturnType<typeof sell>>) =>
+      h.prisma.order.findFirstOrThrow({
+        where: { tenantId: s.tenantId },
+        include: { lineItems: { orderBy: { createdAt: "asc" } } },
+      });
+    const revisions = (s: Awaited<ReturnType<typeof sell>>) =>
+      h.prisma.auditLog.findMany({ where: { tenantId: s.tenantId, action: "invoice.revised" } });
+    const pay = (s: Awaited<ReturnType<typeof sell>>, amount: number) =>
+      s.inTenant(() =>
+        h.invoicesService.recordPayment(s.invoiceId, { amount, method: "CASH" } as never, {
+          by: recorderOf(s.principal, "STAFF"),
+        }),
+      );
+
+    it.each([
+      ["sent", 0, "SENT"],
+      ["part paid", 5, "PARTIAL"],
+      ["paid", 21.6, "PAID"],
+    ])(
+      "words alone on a %s invoice: only the invoice line's text and one history row",
+      async (_n, paid, status) => {
+        const s = await sell(0);
+        if (paid) await pay(s, paid);
+        const was = (await s.productLine()).description;
+        const order = await orderOf(s);
+        const before = await s.invoice();
+        await s.edit(words());
+        const after = await s.invoice();
+        expect(after).toMatchObject({ status, paidAt: before.paidAt });
+        const [line] = after.items;
+        expect(after.items).toEqual([
+          { ...before.items[0], description: RIGHT, updatedAt: line!.updatedAt },
+        ]);
+        expect(await s.money()).toEqual({ subtotal: 20, tax: 1.6, total: 21.6 });
+        expect(await s.newStock()).toEqual([]);
+        expect(await orderOf(s)).toEqual(order);
+        const rows = await revisions(s);
+        expect(rows).toHaveLength(1);
+        expect(JSON.stringify(rows[0])).toContain(RIGHT);
+        expect(JSON.stringify(rows[0])).toContain(was);
+      },
+      120_000,
+    );
+
+    it("words with 10.00 to 9.00: both saved, 19.44, one history row", async () => {
+      const s = await sell(0);
+      await s.edit(words({ unitPrice: 9 }));
+      expect(await s.productLine()).toMatchObject({ description: RIGHT });
+      expect(await s.money()).toEqual({ subtotal: 18, tax: 1.44, total: 19.44 });
+      expect(await s.newStock()).toEqual([]);
+      const rows = await revisions(s);
+      expect(rows).toHaveLength(1);
+      expect(JSON.stringify(rows[0])).toContain(RIGHT);
+    }, 120_000);
+
+    it("the corrected words stay through a quantity save and an edit on the order page", async () => {
+      const s = await sell(0);
+      await s.edit(words());
+      await s.edit((row) => ({ ...row, qty: 5 }));
+      expect(await s.productLine()).toMatchObject({ description: RIGHT });
+      expect(await s.money()).toEqual({ subtotal: 50, tax: 4, total: 54 });
+      expect(await s.newStock()).toEqual([{ productId: s.productId, qty: -3 }]);
+      const order = await orderOf(s);
+      await s.inTenant(() =>
+        h.orders.updateOrderItems(
+          order.id,
+          { replaceAll: false, items: [{ id: order.lineItems[0]!.id, unitPrice: 9 }] },
+          s.principal,
+        ),
+      );
+      expect(await s.productLine()).toMatchObject({ description: RIGHT });
+      expect(await s.money()).toMatchObject({ total: 48.6 });
+    }, 120_000);
+
+    it.each([
+      ["alone", 0, {}, { subtotal: 35, tax: 2.8, total: 37.8 }],
+      ["on a paid invoice", 37.8, {}, { subtotal: 35, tax: 2.8, total: 37.8 }],
+      ["with a new price", 0, { unitPrice: 20 }, { subtotal: 40, tax: 3.2, total: 43.2 }],
+    ])(
+      "a charge's name %s: the same on the order and the invoice",
+      async (_n, paid, more, money) => {
+        const s = await sell();
+        if (paid) await pay(s, paid);
+        const { status, paidAt } = await s.invoice();
+        await s.edit((row) => (row.productId ? row : { ...row, description: "Freight", ...more }));
+        expect(await s.chargeRow()).toMatchObject({ description: "Freight" });
+        const line = (await orderOf(s)).lineItems.find((l) => l.productId === null);
+        expect(line).toMatchObject({ name: "Freight" });
+        expect(await s.orderCharge()).toEqual({ qty: 1, delivered: 1, notBilled: 0 });
+        expect(await s.invoice()).toMatchObject({ status, paidAt });
+        expect(await s.money()).toEqual(money);
+        expect(await s.newStock()).toEqual([]);
+      },
+      120_000,
+    );
+
+    it("the preview answers the same total, no refusal, and writes nothing", async () => {
+      const s = await sell(0);
+      const before = await s.invoice();
+      for (const [more, totalAfter] of [
+        [{}, 21.6],
+        [{ unitPrice: 9 }, 19.44],
+      ] as const) {
+        const dto = await s.bodyOf(words(more));
+        const p: any = await s.inTenant(() =>
+          h.invoicesService.previewEdit(s.invoiceId, dto, s.principal),
+        );
+        expect(p.saleEdit.byAnswer.KEPT).toMatchObject({ wouldRefuse: null, totalAfter });
+        expect(await s.invoice()).toEqual(before);
+      }
+    }, 120_000);
+
+    it("the same save sent twice is stale the second time", async () => {
+      const s = await sell(0);
+      const dto = await s.bodyOf(words());
+      await s.save(dto);
+      const saved = await s.invoice();
+      await expect(s.save(dto)).rejects.toMatchObject({ response: { code: "INVOICE_STALE" } });
+      expect(await s.invoice()).toEqual(saved);
+    }, 120_000);
+
+    it.each([
+      ["an empty name", { description: "  " }],
+      ["257 characters", { description: "x".repeat(257) }],
+      ["a returned-check name", { description: `${NSF_FEE_DESCRIPTION_PREFIX} 12` }],
+    ])(
+      "%s is refused, as before",
+      async (_n, bad) => {
+        const s = await sell(0);
+        const before = await s.invoice();
+        await expect(s.edit((row) => ({ ...row, ...bad }))).rejects.toMatchObject({ status: 400 });
+        expect(await s.invoice()).toEqual(before);
+      },
+      120_000,
+    );
+
+    it("two rows for one order line: refused, as before", async () => {
+      const s = await sell(0);
+      const half = { qty: 1, subtotal: 10 };
+      const { id, ...row } = { ...(await s.productLine()), ...half };
+      await h.prisma.invoiceItem.update({ where: { id }, data: half });
+      await h.prisma.invoiceItem.create({ data: row as never });
+      const before = await s.invoice();
+      await expect(s.edit(words())).rejects.toMatchObject({ status: 409 });
+      expect(await s.invoice()).toEqual(before);
+    }, 120_000);
+
+    it("switch off: refused, as before", async () => {
+      const s = await sell(0);
+      h.switchOn.delete(s.tenantId);
+      const before = await s.invoice();
+      await expect(s.edit(words())).rejects.toMatchObject({
+        response: { code: "INVOICE_EDIT_REFUSED", reason: "ORDER_LINKED" },
+      });
+      expect(await s.invoice()).toEqual(before);
+    }, 120_000);
+
+    it("an old bare variant name: a plain save writes nothing", async () => {
+      const s = await sell(0);
+      const parent = await h.prisma.product.create({
+        data: { name: "Family", unit: "ea", pricePerUnit: 10, tenantId: s.tenantId },
+      });
+      await h.prisma.product.update({
+        where: { id: s.productId },
+        data: { name: "Classic", variantName: "Classic", parentProductId: parent.id },
+      });
+      const { id } = await s.productLine();
+      await h.prisma.invoiceItem.update({ where: { id }, data: { description: "Classic" } });
+      const before = await s.invoice();
+      const read: any = await s.inTenant(() => h.invoicesService.findOne(s.invoiceId, s.principal));
+      await s.edit((row) => ({ ...row, description: read.items[0].description }));
+      expect(await s.invoice()).toEqual(before);
+      await s.edit(words());
+      expect((await s.productLine()).description).toBe(RIGHT);
+    }, 120_000);
+  });
 });

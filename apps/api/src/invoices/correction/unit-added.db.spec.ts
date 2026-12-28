@@ -565,6 +565,25 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     120_000,
   );
 
+  it("W-3288: a unit line's words are saved with a new unit; back on the plain pack they are refused as before", async () => {
+    const s = await caseSale();
+    const named = { description: "Right name" };
+    await s.save(await sold(s, "Case", 1, 24, named));
+    const words = async () =>
+      (await s.invoice()).items.find((r: any) => r.productId === s.cased.id).description;
+    expect(await words()).toBe("Right name");
+    expect(await s.money()).toMatchObject({ total: 124 });
+    await s.save(await sold(s, "Box", 2, 13, { description: "Better name" }));
+    expect(await words()).toBe("Better name");
+    expect(await s.money()).toMatchObject({ total: 126 });
+    expect(await s.stock()).toBe(88);
+    const before = await s.invoice();
+    await expect(s.save(await sold(s, "", 12, 2, named))).rejects.toMatchObject({
+      response: { code: "INVOICE_SALE_LINE_REFUSED" },
+    });
+    expect(await s.invoice()).toEqual(before);
+  }, 120_000);
+
   it("1 Case to 3 Boxes: 39.00, 6 more pieces leave; back to 1 Case; the first save again is stale", async () => {
     const s = await caseSale();
     const dto = await sold(s, "Box", 3, 13);

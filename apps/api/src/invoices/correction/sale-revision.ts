@@ -45,6 +45,18 @@ export interface SaleHeader {
   data: Record<string, any>;
   terms: { label: string | null; dueDate: Date | null } | null;
   actor?: JwtPayload;
+  /** W-3288: the new words of the sent product lines, by invoice row id. */
+  words?: ReadonlyMap<string, string>;
+}
+
+/** W-3288: written once, on the stored row; `keepSentWording` then carries the words through every rebuild. */
+export async function writeWords(
+  db: any,
+  invoiceId: string,
+  header: SaleHeader | null | undefined,
+): Promise<void> {
+  for (const [id, description] of header?.words ?? [])
+    await db.invoiceItem.updateMany({ where: { id, invoiceId }, data: { description } });
 }
 
 /** What the restated invoice and the stock rows read, in the edit transaction, just before a dry run rolls back. */
@@ -213,6 +225,7 @@ export function saleRevisionOf(
       await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
       const { terms = null, actor } = input.header ?? {};
       await auditTermsChanged(db, tenantId, invoice, terms, actor); // its status is on the `invoice.revised` row
+      await writeWords(db, invoice.id, input.header); // before the rebuild reads the rows
     },
     headerOf: (invoiceId) => (invoiceId === input.invoiceId ? input.header?.data : undefined),
     auditExtra(invoiceId) {
