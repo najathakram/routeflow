@@ -29,6 +29,7 @@ const facts = (over: Partial<DeliveredLineFacts> = {}): DeliveredLineFacts => ({
   invoiceLed: false,
   mayCorrectIssued: false,
   restockAdminOnly: false,
+  offSizeLineIds: new Set(),
   ...over,
 });
 
@@ -173,6 +174,15 @@ describe("deliveredLineEditMode", () => {
   it("10: SHIPMENT_BILLED, a bills-at-shipment order the carrier holds", () => {
     expect(deliveredLineEditMode(line, facts({ shipmentBilled: true }))).toMatchObject({
       mode: "LOCKED",
+      reason: "SHIPMENT_BILLED",
+    });
+  });
+
+  it("10b: BOX_SIZE, only the line whose booked pieces differ, after every other reason", () => {
+    const off = { offSizeLineIds: new Set(["L1"]) };
+    expect(deliveredLineEditMode(line, facts(off))).toEqual({ mode: "LOCKED", reason: "BOX_SIZE" });
+    expect(deliveredLineEditMode({ ...line, id: "L2" }, facts(off)).mode).toBe("CORRECT");
+    expect(deliveredLineEditMode(line, facts({ ...off, shipmentBilled: true }))).toMatchObject({
       reason: "SHIPMENT_BILLED",
     });
   });

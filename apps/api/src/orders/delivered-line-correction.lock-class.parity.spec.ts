@@ -41,6 +41,7 @@ function facts(over: Partial<DeliveredLineFacts>): DeliveredLineFacts {
     invoiceLed: false,
     mayCorrectIssued: true,
     restockAdminOnly: false,
+    offSizeLineIds: new Set(),
     ...over,
   };
 }

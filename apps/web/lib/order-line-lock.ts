@@ -5,6 +5,7 @@ import {
   fillLockedCopy,
   type LineEditModeFields,
   type LineLockedReason,
+  type OrderEditInvoiceOutOfStep,
 } from "@routeflow/types";
 
 /**
@@ -129,7 +130,8 @@ export function lockedLineHint(
 
 /**
  * The toast after a save: names a correction when the edit touched (changed or took off) a delivered line the server
- * said an admin may correct. `order.lineItems` are the lines as loaded, `pendingDeletes` the removed ones.
+ * said an admin may correct, and the answer (`saved`) counts another delivered figure on it than at opening (gone = 0).
+ * `order.lineItems` are the lines as loaded, `pendingDeletes` the removed ones.
  */
 export function savedTitle(
   order: { lineItems: ReadonlyArray<ModeLine> },
@@ -141,10 +143,20 @@ export function savedTitle(
     cancelled: boolean;
   }>,
   pendingDeletes: ReadonlyArray<string>,
+  saved?: OrderEditInvoiceOutOfStep & {
+    lineItems?: ReadonlyArray<{ id: string; status?: unknown; deliveredQty?: unknown }>;
+  },
 ): string {
-  const correctable = new Set(order.lineItems.filter(isLineCorrectable).map((l) => l.id as string));
-  const touched =
-    pendingDeletes.some((id) => correctable.has(id)) ||
-    items.some((it) => correctable.has(it.id) && (it.cancelled || it.qty !== it.originalQty));
-  return touched ? CORRECTED_SAVED_TITLE : "Order updated";
+  const corrected = order.lineItems.some((l) => {
+    const touched =
+      pendingDeletes.includes(l.id as string) ||
+      items.some((it) => it.id === l.id && (it.cancelled || it.qty !== it.originalQty));
+    const now = saved?.lineItems?.find((s) => s.id === l.id && s.status !== "CANCELLED");
+    return (
+      isLineCorrectable(l) &&
+      touched &&
+      Number(now?.deliveredQty ?? 0) !== Number(l.deliveredQty ?? 0)
+    );
+  });
+  return corrected ? CORRECTED_SAVED_TITLE : "Order updated";
 }

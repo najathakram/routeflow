@@ -30,7 +30,8 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
  *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
- *  10 bills-at-shipment order with the carrier: SHIPMENT_BILLED   11 otherwise CORRECT (OFFICE if the line has rows, else NONE).
+ *  10 bills-at-shipment order with the carrier: SHIPMENT_BILLED   10b its booked pieces differ from today's box size: BOX_SIZE
+ *  11 otherwise CORRECT (OFFICE if the line has rows, else NONE).
  * A line with zero rows on an order that never was on a run is CORRECT NONE (A2 NEW-M2); on a run order case 6 locks it.
  */
 export const LINE_EDIT_MODES = [
@@ -52,6 +53,7 @@ export const LOCKED_REASONS = [
   "SPLIT_BILL",
   "WRITTEN_OFF",
   "SHIPMENT_BILLED",
+  "BOX_SIZE",
 ] as const satisfies readonly LineLockedReason[];
 export const CORRECTION_BASES = [
   "NONE",
@@ -103,6 +105,8 @@ export interface DeliveredLineFacts {
    * business limits it to admins. This is that limit. false until the settings row lands (a later IF-1S slice).
    */
   restockAdminOnly: boolean;
+  /** W-3175: lines whose booked pieces differ from the line at today's box size (`offSizeLines`). */
+  offSizeLineIds: ReadonlySet<string>;
 }
 
 export interface DeliveredModeLine {
@@ -192,6 +196,7 @@ export function deliveredLineEditMode(
   if (facts.writtenOffInvoiceNumber != null)
     return locked("WRITTEN_OFF", { invoiceNumber: facts.writtenOffInvoiceNumber }); // 9
   if (facts.shipmentBilled) return locked("SHIPMENT_BILLED"); // 10
+  if (facts.offSizeLineIds.has(line.id)) return locked("BOX_SIZE"); // 10b
   return { mode: "CORRECT", basis: office ? "OFFICE" : "NONE" }; // 11
 }
 
@@ -231,6 +236,7 @@ export const NO_ORDER_FACTS: DeliveredLineFacts = {
   invoiceLed: false,
   mayCorrectIssued: false,
   restockAdminOnly: false,
+  offSizeLineIds: new Set(),
 };
 
 /** True when `isDeliveredLine` holds but the line is not live (a struck-off delivered line, legacy data). */

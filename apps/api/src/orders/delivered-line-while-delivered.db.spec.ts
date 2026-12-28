@@ -123,6 +123,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
   type SeedOpts = {
     two?: boolean; // a second line, 5 B at 10.00
     boxed?: boolean; // A is 2 boxes of 10 at 50.00 a box
+    pack?: number; // A is sold as a plain 10, with this box size already set; 1000 on the shelf
     led?: boolean; // the invoice-first switch
     regulated?: boolean;
     noDay?: boolean;
@@ -180,6 +181,7 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
       ).id;
     const a = await product("A", 50, {
       ...(o.boxed ? { unitsPerBox: 10 } : {}),
+      ...(o.pack ? { unitsPerBox: o.pack, currentStock: 1000 } : {}),
       ...(category ? { trackedCategoryId: category.id } : {}),
     });
     const b = await product("B", 10);
@@ -308,6 +310,10 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     await h.prisma.order.update({
       where: { id: s.orderId },
       data: { total: qty * 50, subtotal: qty * 50 },
+    });
+    await h.prisma.stockMovement.updateMany({
+      where: { reference: `ORDER:${s.orderId}`, productId: s.a, type: "SALE" },
+      data: { quantity: -Math.max(qty, 10) }, // what such a sale books; 10 left in any case
     });
   };
   const evidence = (s: Seeded, driverId: string | null = null) =>
@@ -691,10 +697,33 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
     expect(await read(s)).toEqual(after(500, "10/10/10", [90, 100, 100]));
   }, 90_000);
 
+  // --- T-22: the box size set after the sale ------------------------------------------------------------------------
+  const boxOf12Later = (s: Seeded) =>
+    h.prisma.product.update({ where: { id: s.a }, data: { unitsPerBox: 12 } });
+
+  it("T-22 a box size set after the sale: a price still saves, more pieces too", async () => {
+    const s = await seed();
+    await boxOf12Later(s);
+    expect(await save(s, [{ id: s.lineA, qty: 10, unitPrice: 45 }])).toBe("saved");
+    expect(await read(s)).toEqual(after(450, "10/10/10", [90, 100, 100], {}, 0));
+    expect(await save(s, [{ id: s.lineA, qty: 12 }])).toBe("saved");
+  }, 90_000);
+
+  it("T-22 a product with 12 per box since before the sale: 10 to 7 puts 36 back, then 7 to 5 another 24", async () => {
+    const s = await seed({ pack: 12 });
+    expect((await read(s)).shelf).toEqual([880, 100, 100]);
+    expect(await save(s, lower(s))).toBe("saved");
+    expect(await read(s)).toEqual(after(350, "7/7/7", [916, 100, 100]));
+    expect(await save(s, [{ id: s.lineA, qty: 5, correctDelivered: true }])).toBe("saved");
+    expect(await read(s)).toEqual(after(250, "5/5/5", [940, 100, 100], {}, 2));
+  }, 90_000);
+
   // --- T-15, T-17: still refused, with the line's own reason, nothing written ----------------------------------------
   const END = "To take goods back, record a return once the order is marked delivered.";
   const BELOW =
     "This line's quantity can't be less than what was delivered. To take goods back, record a return.";
+  const BOX_SIZE =
+    "This item's box size may have changed since this sale, so it can't be lowered or taken off here. To take goods back, record a return.";
   const refusals: Array<{
     name: string;
     seed?: SeedOpts;
@@ -744,6 +773,27 @@ describeDb("W-3175: a delivered line changed while the order stays Delivered", (
       shape: (s) => money(s, 500, "WRITTEN_OFF"),
       message: /^Invoice INV-\S+ was written off, so this order is closed\./,
       page: "WRITTEN_OFF",
+    },
+    {
+      name: "T-22 a box size set after the sale",
+      shape: boxOf12Later,
+      message: BOX_SIZE,
+      page: "BOX_SIZE",
+    },
+    {
+      name: "T-22 a box size set after the sale, taken off",
+      seed: { two: true },
+      shape: boxOf12Later,
+      items: takeOff,
+      message: BOX_SIZE,
+      page: "BOX_SIZE",
+    },
+    {
+      name: "T-22 a sale from before the stock log",
+      shape: (s) =>
+        h.prisma.stockMovement.deleteMany({ where: { reference: `ORDER:${s.orderId}` } }),
+      message: BOX_SIZE,
+      page: "BOX_SIZE",
     },
     {
       name: "sold by a unit",

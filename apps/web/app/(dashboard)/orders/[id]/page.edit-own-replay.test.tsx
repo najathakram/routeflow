@@ -166,6 +166,31 @@ describe("Save on Edit Items never reports your own save as a conflict (row 698)
     expect(conflictNotice()).toBeNull();
   });
 
+  it("T-24 OWN REPLAY of a raise beside an office record of 10: 10 stays delivered, so nothing was corrected", async () => {
+    seedSession("TENANT_ADMIN");
+    const delivered = (rev: number, qty: number) => ({
+      ...order(qty, rev, {
+        status: "DELIVERED",
+        lineEditMode: "CORRECT",
+        correctionBasis: "OFFICE",
+        deliveredQty: 10,
+      }),
+      status: "DELIVERED",
+      editWindow: { editable: true },
+    });
+    patch.mockRejectedValueOnce(lostReply()).mockRejectedValueOnce(stale409());
+    await openEdit(delivered(1, 10));
+    fireEvent.change(qty(), { target: { value: "12" } });
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveBtn()).toBeEnabled());
+    server = delivered(2, 12);
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Order updated" }));
+    expect(conflictNotice()).toBeNull();
+  });
+
   it("OWN REPLAY of a take-off: the second press sends the same answer, though the refetched line is CANCELLED by then", async () => {
     seedSession("TENANT_ADMIN");
     const delivered = (rev: number, qty: number, more: object) => ({

@@ -105,6 +105,7 @@ describe("IF-1S PR 1: order-led parity (switch off)", () => {
                                     invoiceLed: false,
                                     mayCorrectIssued,
                                     restockAdminOnly,
+                                    offSizeLineIds: new Set(),
                                   };
                                   cases++;
                                   const got = JSON.stringify(deliveredLineEditMode(line, facts));

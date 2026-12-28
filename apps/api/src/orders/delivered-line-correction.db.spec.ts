@@ -632,6 +632,8 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       const o = await reopened([plain(p, c.q, c.d)], "DELIVERED");
       const id = o.lineItems[0].id;
       if (c.rows) await officeRow(o.id, { id, productId: p }, c.d);
+      const sale = { type: "SALE" as const, reference: orderStockReference(o.id), tenantId };
+      await raw.stockMovement.create({ data: { ...sale, productId: p, quantity: -c.q } }); // the sale's own row
       await edit(o.id, { replaceAll: false, items: [c.item(id)] }); // master: 409, shelf 90
       const a = await line(o.id);
       expect([c.name, Number(a.qty), Number(a.deliveredQty), await stock(p)]).toEqual([
@@ -639,7 +641,7 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
         ...c.left,
         c.shelf,
       ]);
-      expect(await ledgerNet(p)).toBe(c.shelf - 90);
+      expect(await ledgerNet(p)).toBe(c.shelf - 90 - c.q);
       expect(await audits(o.id)).toHaveLength(1);
       expect((await raw.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("DELIVERED");
     }

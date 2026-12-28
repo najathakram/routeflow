@@ -149,7 +149,9 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
       expect(lockedLineHint({ lockedReason: r })).not.toMatch(/can't be changed or removed/);
   });
   it("the save toast names a correction only when a correctable line was touched or taken off", () => {
-    const order = { lineItems: [{ id: "c", lineEditMode: "CORRECT" as const }, { id: "e" }] };
+    const order = {
+      lineItems: [{ id: "c", lineEditMode: "CORRECT" as const, deliveredQty: 5 }, { id: "e" }],
+    };
     const it = (id: string, qty: number, correctable = false) => ({
       id,
       qty,
@@ -160,6 +162,20 @@ describe("SA-1506: the server's lineEditMode decides (L-072, no second rule)", (
     expect(savedTitle(order, [it("c", 4, true), it("e", 5)], [])).toBe(CORRECTED_SAVED_TITLE);
     expect(savedTitle(order, [it("e", 4)], [])).toBe("Order updated");
     expect(savedTitle(order, [it("e", 5)], ["c"])).toBe(CORRECTED_SAVED_TITLE);
+  });
+  it("T-24: and only when the answer counts another delivered figure on it", () => {
+    const order = {
+      lineItems: [{ id: "c", lineEditMode: "CORRECT" as const, deliveredQty: "10" }],
+    };
+    const to = (qty: number) => [{ id: "c", qty, originalQty: 10, cancelled: false }];
+    const answer = (deliveredQty: number, status = "PENDING") => ({
+      lineItems: [{ id: "c", deliveredQty, status }],
+    });
+    // the office recorded 10; the raise to 12 leaves that record alone
+    expect(savedTitle(order, to(12), [], answer(10))).toBe("Order updated");
+    expect(savedTitle(order, to(7), [], answer(7))).toBe(CORRECTED_SAVED_TITLE);
+    expect(savedTitle(order, [], ["c"], { lineItems: [] })).toBe(CORRECTED_SAVED_TITLE);
+    expect(savedTitle(order, [], ["c"], answer(10, "CANCELLED"))).toBe(CORRECTED_SAVED_TITLE);
   });
 });
 

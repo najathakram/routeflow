@@ -1,5 +1,5 @@
 import { Logger, ServiceUnavailableException } from "@nestjs/common";
-import { InvoiceStatus, UserRole } from "@prisma/client";
+import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { txConflictState } from "../common/tx-retry";
@@ -7,6 +7,7 @@ import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/deliv
 import { isInvoiceLed, readInvoiceLedStrict } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
 import { liveReturnWhere } from "../returns/live-return-guard";
+import { bookedOutByProduct } from "../returns/returns-pieces.util";
 import {
   deliveredLineEditMode,
   lineEditFields,
@@ -19,8 +20,10 @@ import {
   type DeliveredLockLine,
 } from "./delivered-line-lock";
 import { heldWithCounts } from "./old-delivered-count";
+import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import * as carrierGuard from "./order-carrier-guard";
+import { bookedPieces, needsLivePack } from "./order-stock";
 
 /**
  * SA-1506 PR-1a: the one load of the order-level facts `deliveredLineEditMode` reads, and the per-line decision map
@@ -34,6 +37,8 @@ type FactsDb = {
   invoice: { findFirst(args: any): Promise<{ invoiceNumber: string } | null> };
   invoiceItem: { findMany(args: any): Promise<Array<{ id: string }>> };
   order: { findUnique(args: any): Promise<any> };
+  product: { findMany(args: any): Promise<any[]> };
+  stockMovement: { findMany(args: any): Promise<any[]> };
 };
 
 export interface DeliveredModeInput {
@@ -198,7 +203,33 @@ export async function loadDeliveredLineFacts(
     invoiceLed,
     mayCorrectIssued: invoiceLed && (await i.mayEditIssued()), // IF-2c: the issued-invoice edit policy's one answer
     restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
+    offSizeLineIds:
+      i.status === OrderStatus.DELIVERED && !invoiceLed
+        ? await offSizeLines(i.db, i.order.id, i.held)
+        : new Set(),
   };
+}
+
+/**
+ * W-3175: the plain lines (no box size of their own) whose product's stock log booked other pieces than the order's lines
+ * make at today's box size: it was set or changed after the sale, or the sale has no log. Lowering one would put the wrong
+ * pieces back. A line that stores its own size (W-3345) never needs this.
+ */
+async function offSizeLines(db: FactsDb, orderId: string, held: DeliveredModeInput["held"]) {
+  const live = held.filter((l) => l.productId && l.status !== "CANCELLED") as any[];
+  const plain = live.filter(needsLivePack);
+  if (plain.length === 0) return new Set<string>();
+  const packs = await loadLiveUnitsPerBoxByProduct(
+    db,
+    plain.map((l) => l.productId),
+  );
+  const booked = await bookedOutByProduct(db, orderId);
+  const off = ({ productId }: any) => {
+    const lines = live.filter((l) => l.productId === productId);
+    const today = bookedPieces(lines, [], packs.get(productId)).before;
+    return Math.abs((booked.get(productId) ?? 0) - today) > 0.0005;
+  };
+  return new Set<string>(plain.filter(off).map((l) => l.id));
 }
 
 /**

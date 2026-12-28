@@ -651,7 +651,7 @@ export default function OrderDetailPage() {
     // the server default.
     if (sentEdit.ask(() => handleSaveItems())) return; // B1372 K2: an already-sent invoice turns back into a draft
     saveLatchRef.current = true;
-    const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
+    const onSaved = (res?: Parameters<typeof savedTitle>[3]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
       deliveredLine.clear();
       setIsEditing(false);
@@ -659,7 +659,8 @@ export default function OrderDetailPage() {
       setEditCredits([]);
       setCreditsTouched(false);
       returnSave.onSuccess();
-      toast(orderEditSavedToast(savedTitle(base(), editItems, pendingDeletes), res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
+      const title = savedTitle(base(), editItems, pendingDeletes, res);
+      toast(orderEditSavedToast(title, res, router, order)); // r4 F16 toast; B1659 N3 warns when the invoice stayed as it was
     };
     updateItems.mutate(
       rw.attach({
@@ -694,7 +695,7 @@ export default function OrderDetailPage() {
               fee: feeChanged ? editShippingFee : undefined,
               unverifiable: creditsTouched || !!inlineReturn,
             })
-            .then((mine) => (mine ? onSaved() : fail(err)))
+            .then((mine) => (mine ? onSaved(mine) : fail(err)))
             .finally(() => {
               saveLatchRef.current = false;
             });

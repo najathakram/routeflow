@@ -26,6 +26,8 @@ export const LOCKED_COPY = {
     "Invoice {invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.",
   SHIPMENT_BILLED:
     "This order was billed when it shipped. It can be changed once it is marked delivered.",
+  BOX_SIZE:
+    "{item}'s box size may have changed since this sale, so it can't be lowered or taken off here. To take goods back, record a return.",
   UNIT: "{item} is sold by unit and already invoiced. To take goods back, record a return once the order is marked delivered.",
 } as const;
 

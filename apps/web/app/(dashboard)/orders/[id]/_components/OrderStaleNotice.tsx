@@ -120,26 +120,22 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
 
   /**
    * Row 698: a stale 409 on a Save may be the user's OWN earlier save (its reply was lost, it was applied).
-   * Re-reads the order and answers true only when the server already holds exactly what `sent` carried
-   * (see own-replay.ts) on top of the order the editor opened; then the caller treats the Save as done. False on any other error or any doubt.
+   * Re-reads the order and hands it back only when the server already holds exactly what `sent` carried
+   * (see own-replay.ts) on top of the order the editor opened; then the caller treats the Save as done. Undefined on any other error or any doubt.
    */
   const isOwnReplay = async (
     err: unknown,
     sent: SentLine[],
     opts: { fee?: number; unverifiable?: boolean } = {},
-  ): Promise<boolean> => {
-    if (!order || !editing || !isStale(err) || opts.unverifiable) return false;
+  ): Promise<ServerOrder | undefined> => {
+    if (!order || !editing || !isStale(err) || opts.unverifiable) return undefined;
     try {
       await qc.invalidateQueries({ queryKey: ["orders", order.id] });
     } catch {
-      return false;
+      return undefined;
     }
-    return serverHoldsWhatWasSent(
-      sent,
-      qc.getQueryData<ServerOrder>(["orders", order.id]),
-      base as Baseline | undefined,
-      opts,
-    );
+    const now = qc.getQueryData<ServerOrder>(["orders", order.id]);
+    return serverHoldsWhatWasSent(sent, now, base as Baseline | undefined, opts) ? now : undefined;
   };
 
   const reload = async () => {
