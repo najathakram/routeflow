@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Eye, Paperclip, Trash2, Upload } from "lucide-react";
+import { roundMoney } from "@routeflow/pricing";
 import { Button, Modal, cn, useToast } from "@routeflow/ui/web";
 import {
   useDeletePaymentImage,
@@ -76,7 +77,7 @@ export function EditPaymentModal({
     }
     const next: PaymentFormState = {
       method: payment.method as PaymentFormState["method"],
-      amount: Number(payment.amount).toFixed(2),
+      amount: roundMoney(Number(payment.amount)).toFixed(2),
       paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
       settledAt: tenantDateOf(payment.settledAt, zone),
       reference: payment.reference ?? "",
