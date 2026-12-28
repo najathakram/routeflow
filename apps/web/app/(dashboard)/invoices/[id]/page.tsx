@@ -2609,8 +2609,8 @@ export default function InvoiceDetailPage() {
           orderId={(invoice as any).orderId}
         />
       )}
-      {duplicateDialog}
-      {rw.dialog}
+      <React.Fragment key="duplicate-warning">{duplicateDialog}</React.Fragment>
+      <React.Fragment key="unvoid-warning">{rw.dialog}</React.Fragment>
     </div>
   );
 }

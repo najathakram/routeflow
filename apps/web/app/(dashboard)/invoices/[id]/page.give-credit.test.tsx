@@ -91,9 +91,6 @@ jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
 }));
-jest.mock("@/lib/use-duplicate-invoice-action", () => ({
-  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
-}));
 
 describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
   beforeEach(() => {
@@ -104,6 +101,14 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
+
+  it("the page's two warning dialogs do not share a key (W-3185)", () => {
+    const errors = jest.spyOn(console, "error").mockImplementation(() => {});
+    renderWithProviders(<InvoiceDetailPage />);
+    const said = errors.mock.calls.map((c) => String(c[0]));
+    errors.mockRestore();
+    expect(said.filter((e) => e.includes("same key"))).toEqual([]);
+  });
 
   it("opens the form with the customer and this invoice set", () => {
     renderWithProviders(<InvoiceDetailPage />);
