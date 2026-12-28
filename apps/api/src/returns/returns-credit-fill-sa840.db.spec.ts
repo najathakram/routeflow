@@ -569,12 +569,13 @@ describeDb(
       },
     );
 
-    it("G-F1e (W-3198, was a 400 'remaining room 99'): a MULTI pooled 500 gives the whole 126.00 back in one memo", async () => {
+    it("G-F1e: REG-B53 — the latest invoice's room (99.00) still refuses a MULTI pooled 500", async () => {
       const s = await h.seed("gf1e", { older: "B", smallerId: "B" });
       const r = await h.refund(s, (await h.pooled(s, 500)).id);
       log({ case: "G-F1e", result: r });
-      expect(amountOf(r)).toBe(126);
-      expect(await h.creditNoteCount(s)).toBe(1);
+      expect(r).toMatchObject({ refused: { status: 400 } });
+      expect((r as { refused: { message: string } }).refused.message).toMatch(/remaining room 99/);
+      expect(await h.creditNoteCount(s)).toBe(0);
     });
   },
 );

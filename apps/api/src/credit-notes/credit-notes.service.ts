@@ -225,8 +225,7 @@ export class CreditNotesService {
     });
     const totalExisting = roundMoney(ownNotes.reduce((sum, n) => sum + Number(n.amount), 0));
     const invoiceTotal = Number(invoice.total);
-    // W-3198: one memo for a return over several invoices is bound by the whole order (below), not by the invoice it sits on
-    if (!opts.pooledRefund && totalExisting + dto.amount > invoiceTotal + 0.001) {
+    if (totalExisting + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
         `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,

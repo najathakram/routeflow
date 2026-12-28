@@ -1002,15 +1002,16 @@ export class InlineReturnsQuoteService {
       const left = await loadOrderRefundRoom(db, { orderId });
       const byRoute = mine.filter((m) => m.subtotal > 0.01 && m.priceSource !== "MANUAL");
       if (!orderId || !left || !byRoute.length) continue;
+      const { lines, invoices, credited } = await loadOrderPool(db, orderId);
+      if (invoices?.length !== 1) continue; // several live invoices: as before
       const asked = totalChunks(mine).total;
       let gives = roundMoney(asked - left.room) === 0.01 ? left.room : asked;
+      const unit = new Map(lines.map((l) => [l.id, l.piecesPerQty ?? 1]));
       if (gives === asked && !mine.some((m) => m.priceSource === "MANUAL")) {
-        const { lines, invoices, credited } = await loadOrderPool(db, orderId);
-        const unit = new Map(lines.map((l) => [l.id, l.piecesPerQty ?? 1]));
         const taken = new Map<string, number>();
         for (const { sourceInvoiceItemId: id, pieces } of mine)
           taken.set(id!, (taken.get(id!) ?? 0) + pieces / (unit.get(id!) ?? 1));
-        gives = await withLastCents(db, orderId, asked, left, invoices!, credited, taken);
+        gives = await withLastCents(db, orderId, asked, left, invoices, credited, taken);
       }
       let off = roundMoney(gives - asked);
       for (const c of byRoute) {
@@ -1018,8 +1019,12 @@ export class InlineReturnsQuoteService {
         const own = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };
         const had = totalChunks([c]).total;
         const gets = Math.max(0, roundMoney(had + off));
-        off = roundMoney(off - (gets - had));
         const { net, tax, categoryTax } = scaleFrozenSplit(own, gets);
+        // up only as far as the line itself holds; what doesn't fit isn't given, as before
+        const line = lines.find((l) => l.id === c.sourceInvoiceItemId);
+        const qty = c.pieces / (unit.get(c.sourceInvoiceItemId!) ?? 1);
+        if (gets > had && line && lineTakeRefusal(line, credited, { qty, amount: net })) continue;
+        off = roundMoney(off - (gets - had));
         const unitPrice = roundMoney(net / c.pieces);
         Object.assign(c, { subtotal: net, taxAmount: tax, categoryTax, unitPrice });
         productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);

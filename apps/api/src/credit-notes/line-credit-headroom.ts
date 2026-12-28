@@ -889,8 +889,6 @@ export async function loadOrderPool(
   );
   pinnedReturned.push(...external.filter((r) => r.orderItemId));
   if (external.length > 0) credited = replayReturnedQty(lines, credited, external);
-  const replayed = [...returnedOf(returns), ...external];
-  credited = withNet(lines, itemCredited, credited, replayed, invoices);
   // SA-1042 A-3: line groups are replayed FIRST and fill only their own line, so replaying just them on the item-credited base
   // gives exactly the pinned share of the full replay above.
   const pinned = new Map<string, LineCredit>();

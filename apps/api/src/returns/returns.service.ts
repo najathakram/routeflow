@@ -324,8 +324,6 @@ type RefundBasis = {
   split?: RefundSplit;
   /** W-3198: the same refund with earlier refunds counted at list price, as it was worked out before */
   atList?: RefundSplit;
-  /** W-3198: how much of the refund each invoice's goods are worth */
-  shares?: ReadonlyMap<string, number>;
 };
 
 /** F08 B166/B75: options object for `findAll`/`findAllForUser` — `search` narrows by
@@ -1196,7 +1194,6 @@ export class ReturnsService {
     pooledRefund?: Array<{ productId: string; orderItemId: string | null; qty: number }>;
     unbilledItems?: UnbilledReturnItem[];
     split: RefundSplit;
-    shares?: ReadonlyMap<string, number>;
   }> {
     // B969: the pack basis is loaded FIRST: the price below and the itemiser count in PIECES with it, the same converters the
     // preview (`findOne`/`findAll`) uses, so preview == mint.
@@ -1304,8 +1301,36 @@ export class ReturnsService {
     }
 
     // The credit is always minted against ONE invoice: the only creditable one, or the invoice the fill touched last of 2+
-    // (picked by priceReturn, SA-1051). W-3198: it is bound by what the whole ORDER can still give back (`fitToRoom`).
+    // (picked by priceReturn, SA-1051). W-3198: with one invoice it is cut to what the ORDER can still give back (`fitToRoom`).
     const source = creditable.find((inv: any) => inv.id === invoiceId);
+
+    if (creditable.length >= 2) {
+      const totalBilled = creditable.reduce(
+        (sum: number, inv: any) => sum + Number(inv.total ?? 0),
+        0,
+      );
+      const creditableIds = creditable.map((inv: any) => inv.id);
+      // Scope the credited side by the ORDER, not just by invoice id: an unsourced
+      // credit note (invoiceId null — exactly what the pre-fix code minted for a
+      // 2+-invoice order) is linked to the order through OrderCreditNote, and must
+      // still reduce the headroom.
+      const creditedScope: any[] = [{ invoiceId: { in: creditableIds } }];
+      if (order?.id) creditedScope.push({ orderLinks: { some: { orderId: order.id } } });
+      const agg = await db.creditNote.aggregate({
+        where: {
+          status: { not: "VOID" },
+          OR: creditedScope,
+        },
+        _sum: { amount: true },
+      });
+      const alreadyCredited = Number((agg as any)?._sum?.amount ?? 0);
+      const headroom = totalBilled - alreadyCredited;
+      if (amount > headroom + 0.001) {
+        throw new BadRequestException(
+          "Refund exceeds the remaining headroom on this order's billed invoices",
+        );
+      }
+    }
 
     // SA-628 (B946): a single-invoice refund is ITEMISED against that invoice's lines under the SAME per-line headroom
     // credit notes use, so a credit note and a return refund can never together exceed a line's value. 2+ creditable
@@ -1321,7 +1346,10 @@ export class ReturnsService {
         effectiveSplit = splitOfItems(itemised);
       }
     }
-    const fits = await this.fitToRoom({ ...priced, split: effectiveSplit }, order, db);
+    const fits =
+      creditable.length === 1
+        ? await this.fitToRoom({ ...priced, split: effectiveSplit }, order, db)
+        : split;
     // the memo keeps its lines when one of them can carry the cents; a real cut is one memo without lines, which counts the goods
     const off = roundMoney(splitTotal(fits) - splitTotal(effectiveSplit));
     if (off !== 0) {
@@ -1367,11 +1395,25 @@ export class ReturnsService {
       }
     }
 
+    const sourceAgg = await db.creditNote.aggregate({
+      where: { status: { not: "VOID" }, invoiceId },
+      _sum: { amount: true },
+    });
+    const sourceRoom = Number(source?.total ?? 0) - Number((sourceAgg as any)?._sum?.amount ?? 0);
+    if (creditable.length >= 2 && amount > sourceRoom + 0.001) {
+      // The operator reads this string verbatim, so it names the invoice the way the
+      // UI does. `invoiceNumber` is selected by every caller that can reach this line
+      // (processRefund's query); the `?? invoiceId` fallback covers only the impossible
+      // case of a row that lost the field, and a UUID there is a bug, not a label.
+      throw new BadRequestException(
+        `Refund ${amount} exceeds the remaining room ${roundMoney(sourceRoom)} on invoice ` +
+          `${source?.invoiceNumber ?? invoiceId}; give store credit for what is still billable, or cancel the return`,
+      );
+    }
     return {
       amount: splitTotal(fits),
       invoiceId,
       split: fits,
-      shares: priced.shares,
       ...(refundItems ? { items: refundItems } : {}),
       ...(pooledRefund ? { pooledRefund } : {}),
       ...(unbilledItems ? { unbilledItems } : {}),
@@ -1513,7 +1555,10 @@ export class ReturnsService {
       throw this.mixedUnitRefusal(priced.unresolvedProductId);
     // Amendment 2 rule 6, for the recorded refund too: a used-up pool is refused, never a recorded 0.00 that closes the return
     if (priced.refusal === "ALREADY_REFUNDED") throw alreadyRefundedRefusal();
-    const split = shown ? await this.fitToRoom(priced, order, db) : (priced.atList ?? priced.split);
+    const split =
+      shown && priced.creditable.length === 1
+        ? await this.fitToRoom(priced, order, db)
+        : (priced.atList ?? priced.split);
     const basis = { ...priced, split, amount: splitTotal(split) };
     return neverDelivered.length > 0 ? { ...basis, unbilledItems: neverDelivered } : basis;
   }
@@ -1613,8 +1658,7 @@ export class ReturnsService {
     /** SA-840: net / tax / category tax of `amount` (what the claim freezes on the Return). */
     split: RefundSplit;
     atList?: RefundSplit;
-    shares?: ReadonlyMap<string, number>;
-    /** W-3198: `withLastCents` for this return's goods */
+    /** W-3198: `withLastCents` for this return's goods, on a sale with one live invoice */
     lastCents?: (
       db: any,
       asked: number,
@@ -1686,7 +1730,7 @@ export class ReturnsService {
     const listCredits = new Map([...credited].map(([id, c]) => [id, { ...c, net: c.amount }]));
     const taken = new Map<string, number>();
     let unresolvedProductId: string | undefined;
-    const touched = new Map<string, number>(); // SA-1051: the invoices the priced slices took qty from, and what each is worth
+    const touched = new Set<string>(); // SA-1051: the invoices whose lines the priced slices took qty from
     for (const g of groups.values()) {
       const billedItems = groupInvoiceItems<any>(g, billedAll);
       if (billedQtyOf(g) <= 0) continue;
@@ -1714,10 +1758,8 @@ export class ReturnsService {
       atList = addSplit(atList, splitOfItems(listed));
       for (const it of priced) {
         const invoiceId = billed.invoiceIdOf(it.invoiceItemId);
-        const worth = splitTotal(splitOfItems([it]));
         taken.set(it.invoiceItemId, (taken.get(it.invoiceItemId) ?? 0) + it.qty);
-        if (it.qty > 0 && invoiceId)
-          touched.set(invoiceId, roundMoney((touched.get(invoiceId) ?? 0) + worth));
+        if (it.qty > 0 && invoiceId) touched.add(invoiceId);
       }
     }
     let amount = splitTotal(split);
@@ -1745,9 +1787,10 @@ export class ReturnsService {
       creditable,
       split,
       atList,
-      shares: touched,
-      lastCents: (db, asked, left) =>
-        withLastCents(db, order?.id, asked, left, creditable, credited, taken),
+      ...(creditable.length === 1 && {
+        lastCents: (db: any, asked: number, left: Parameters<typeof withLastCents>[3]) =>
+          withLastCents(db, order?.id, asked, left, creditable, credited, taken),
+      }),
       ...why,
     };
   }
@@ -1806,10 +1849,9 @@ export class ReturnsService {
       amount: refundAmount,
       invoiceId: sourceInvoiceId,
       items: refundItems,
-      pooledRefund = cash == null ? undefined : [], // no lines: bound by the whole order
+      pooledRefund = cash == null || refundItems ? undefined : [], // no lines: bound by the whole order
       unbilledItems,
       split: refundSplit,
-      shares,
     } = claim.basis;
     const updated = claim.row;
     // B959: a mixed return says WHICH item got no refund, in the same response (never a silent $0)
@@ -1933,22 +1975,7 @@ export class ReturnsService {
             requestedById: actor?.sub ?? "",
           });
     // SA-1553 + r1 (row 28): the credit lands on its own source invoice, in its own transaction after the mint (never nested).
-    // W-3198: the return's other invoices take their own share first; the source then takes the rest it has room for.
-    let creditApplied: RefundCreditApplied | null = null;
-    const others = [...(shares ?? [])].filter(([inv, n]) => inv !== sourceInvoiceId && n > 0);
-    for (const [inv, share] of [...others, [sourceInvoiceId, undefined] as const]) {
-      const applied = await this.applyRefundCreditToSource(id, cn.id, inv, share);
-      if (!applied) continue;
-      creditApplied = creditApplied
-        ? {
-            ...applied,
-            invoiceNumber: `${creditApplied.invoiceNumber}, ${applied.invoiceNumber}`,
-            applied: roundMoney(creditApplied.applied + applied.applied),
-            balanceDue: roundMoney(creditApplied.balanceDue + applied.balanceDue),
-            several: true,
-          }
-        : applied;
-    }
+    const creditApplied = await this.applyRefundCreditToSource(id, cn.id, sourceInvoiceId);
     return withUnbilled({ ...updated, creditNoteId: cn.id, creditApplied, cashPaid });
   }
 
@@ -1968,7 +1995,6 @@ export class ReturnsService {
     returnId: string,
     creditNoteId: string,
     sourceInvoiceId: string | undefined,
-    share?: number,
   ): Promise<RefundCreditApplied | null> {
     if (!sourceInvoiceId) return null;
     const where = `return ${returnId}, credit note ${creditNoteId}, invoice ${sourceInvoiceId}`;
@@ -1984,7 +2010,6 @@ export class ReturnsService {
         creditNoteId,
         sourceInvoiceId,
         SYSTEM_RECORDER,
-        ...(share == null ? [] : [share]),
       );
       if (!inv) return null;
       const applied = roundMoney(
@@ -2131,10 +2156,21 @@ export class ReturnsService {
                 });
               // W-3198: both figures the window showed are saved, or nothing is
               else if (
+                basis.creditable?.length !== 1 ||
                 refundAmount !== asked?.amountShown ||
                 (await cashRoomOf(tx, tenantId!, id, [orderId])).get(orderId) !== cash
               )
                 throw refundBasisChanged("AMOUNT");
+              // the memo keeps its lines, as store credit's does: without them no other line of the invoice could go down later
+              else {
+                const asCredit = await this.billedBasisFor(
+                  locked.items ?? [],
+                  locked.order,
+                  tx,
+                ).catch((err) => (err instanceof HttpException ? null : Promise.reject(err)));
+                if (asCredit?.items && asCredit.amount === refundAmount)
+                  Object.assign(basis, { items: asCredit.items, split: asCredit.split });
+              }
             }
             // SA-1091 (row 631): the order-wide bound, under the locks above. The line basis clips per line and cannot see a lump
             // credit note, so the order may not give back more than its creditable invoices billed (refused, never clipped).
@@ -2605,7 +2641,12 @@ export class ReturnsService {
       refusal = priced.refusal;
       // a page loaded before W-3198 reads this field and records it, so it keeps the figure it had
       refundEstimate = splitTotal(priced.atList ?? priced.split);
-      if (ret.status === "RECEIVED" && viewer && viewer.role !== "CUSTOMER")
+      if (
+        ret.status === "RECEIVED" &&
+        priced.creditable.length === 1 &&
+        viewer &&
+        viewer.role !== "CUSTOMER"
+      )
         staffWindow = {
           refundable: splitTotal(await this.fitToRoom(priced, ret.order, db)),
           ...(ret.orderId

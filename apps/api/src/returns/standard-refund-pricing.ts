@@ -25,7 +25,6 @@ import {
   type RefundItem,
   type RefundRefusal,
 } from "../credit-notes/line-credit-headroom";
-import { inlineReturnAmount } from "./inline-return-refund";
 
 /**
  * SA-840: the invoice columns the slices are priced from, spread into EVERY read that feeds the pricer (processRefund, findAll,
@@ -80,9 +79,9 @@ export type CreditableInvoice = Omit<StoredInvoice, "items"> & {
 };
 
 /**
- * W-3198: what a return worth `asked` gives: the one that brings back the last billed goods also takes the cents rounding left,
- * and all that a bill changed after an earlier return left (`noneByHand`). `taken`: its qty per line. A charge with no goods
- * (a delivery fee) never comes back, so it stays in the room.
+ * W-3198: what a return worth `asked` gives when it brings back the last billed goods and nothing on the sale was set by hand:
+ * no more than the sale has left, else exactly what the goods still cost when only rounding parts the two (`creditDriftTol`, or a
+ * cent for each line in net, in tax and in category tax). `taken`: its qty per line. A charge with no goods (a delivery fee) stays in the room.
  */
 export async function withLastCents(
   db: any,
@@ -94,6 +93,7 @@ export async function withLastCents(
   taken: ReadonlyMap<string, number>,
 ): Promise<number> {
   let goods = 0;
+  let cents = 0.001;
   for (const inv of creditable)
     for (const it of (inv.items ?? []).filter((l) => l.productId)) {
       const [lineId, returnedQty] = [it.id!, Number(it.qty)];
@@ -101,26 +101,29 @@ export async function withLastCents(
       if (Number(it.subtotal) > 0 && out > 0.002) return asked;
       const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
       const invoice = toRefundableInvoice(inv);
-      goods += refundableLineShare({ invoice, lineId, returnedQty, prior }).total;
+      const cost = refundableLineShare({ invoice, lineId, returnedQty, prior });
+      goods += cost.total;
+      cents += 0.01 * [cost.net, cost.tax, cost.categoryTax].filter((n) => n > 0).length;
     }
-  const cents = creditDriftTol([...credited.values()].reduce((t, c) => t + (c.items ?? 0), 0));
   const due = roundMoney(left.room - left.billed + goods);
-  if (!(asked > 0 && left.room > 0) || due === asked) return asked;
-  if (due > asked && roundMoney(due - asked) <= cents) return due;
-  return (await noneByHand(db, orderId)) ? Math.max(due, Math.min(asked, left.room)) : asked;
+  const over = asked > left.room;
+  const drift = creditDriftTol([...credited.values()].reduce((t, c) => t + (c.items ?? 0), 0));
+  const near = Math.abs(roundMoney(due - asked)) <= Math.max(cents, drift);
+  if (!(asked > 0 && left.room > 0 && (over || near))) return asked;
+  return due !== asked && (await noneByHand(db, orderId)) ? (over ? left.room : due) : asked;
 }
 
-/** W-3198: RouteFlow worked out all this sale gave back: no typed credit memo, no lowered refund, no price set by hand. */
+/** W-3198: RouteFlow worked out all this sale gave back: no typed credit memo, no price set by hand. */
 async function noneByHand(db: any, orderId: string): Promise<boolean> {
   const refunds: any[] = await db.return.findMany({
-    where: { orderId, kind: "STANDARD", status: "REFUNDED" },
+    where: { orderId, creditNoteId: { not: null } },
+    select: { creditNoteId: true },
   });
-  const own = refunds.map((r) => r.creditNoteId).filter(Boolean);
+  const own = refunds.map((r) => r.creditNoteId);
   const memo = { invoice: { orderId }, status: { not: "VOID" }, id: { notIn: own } };
   const live = { status: { notIn: ["CANCELLED", "REJECTED"] } };
   const price = { sourceOrderId: orderId, priceSource: "MANUAL", return: live };
   return (
-    refunds.every((r) => inlineReturnAmount(r) === Number(r.refundAmount)) &&
     !(await db.creditNote.findFirst({ where: memo })) &&
     !(await db.returnItem.findFirst({ where: price }))
   );
