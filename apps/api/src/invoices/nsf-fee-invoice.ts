@@ -224,7 +224,29 @@ export async function billNsfFeeInvoiceInTx(
     customerId: string;
   },
 ): Promise<{ id: string; invoiceNumber: string }> {
-  const lines = stampInvoicePositions([nsfFeeLineData(ctx.payment, ctx.fee)]);
+  return writeFeeInvoiceInTx(
+    tx,
+    after,
+    deps,
+    { ...plan, customerId: ctx.customerId },
+    [nsfFeeLineData(ctx.payment, ctx.fee)],
+    ctx.payment.id,
+  );
+}
+
+/**
+ * The writer itself: an order-less SENT invoice of stamped fee lines. Shared by the returned-check fee and by a return's cash
+ * that was paid out before the return was undone (returns/cash-left.ts, W-3361), which has no payment to link.
+ */
+export async function writeFeeInvoiceInTx(
+  tx: any,
+  after: AfterCommit,
+  deps: NsfFeeWriterDeps,
+  plan: NsfFeeInvoicePlan,
+  feeLines: Array<ReturnType<typeof nsfFeeLineData>>,
+  feeForPaymentId?: string,
+): Promise<{ id: string; invoiceNumber: string }> {
+  const lines = stampInvoicePositions(feeLines);
   const totals = sumInvoiceTotalsStrict(lines, {
     discountBase: plan.stamp.discountMode,
   });
@@ -233,7 +255,7 @@ export async function billNsfFeeInvoiceInTx(
       id: plan.feeInvoiceId, // minted in the plan: the bounce compare-and-swap already linked the payment to it
       invoiceNumber: plan.invoiceNumber,
       createdAt: plan.stamp.createdAt,
-      customerId: ctx.customerId,
+      customerId: plan.customerId,
       status: InvoiceStatus.SENT,
       sentAt: new Date(),
       issueDate: plan.issueDate,
@@ -243,8 +265,8 @@ export async function billNsfFeeInvoiceInTx(
       subtotal: roundMoney(totals.subtotal),
       taxAmount: roundMoney(totals.tax),
       total: roundMoney(totals.total),
-      feeForPaymentId: ctx.payment.id,
-      lineGrouping: null, // one line: never grouped (as the historical import, where a mode never applies)
+      feeForPaymentId: feeForPaymentId ?? null,
+      lineGrouping: null, // fee lines only: never grouped (as the historical import, where a mode never applies)
       items: { create: lines },
     },
     select: {
