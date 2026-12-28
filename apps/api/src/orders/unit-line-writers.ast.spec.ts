@@ -163,6 +163,15 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty = qty on the product-less lines a sale edit just added; never factor or price",
   },
+  // W-2846: a full-list save that keeps its invoices puts each line's billed count on the line that replaced it.
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "FIELD_ONLY",
+    why: "a line's notes only, under the order row lock (lockEditedOrder); never factor or price",
+  },
+  "orders/held-short-counts.ts::carryBilledCounts": {
+    kind: "FIELD_ONLY",
+    why: "invoicedQty carried onto a re-created line; never factor or price",
+  },
   // Row 587 (SA-833): PD -> DELIVERED completes office-evidenced lines to their qty.
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "FIELD_ONLY",
@@ -454,6 +463,8 @@ const FREE_WRITER_FILES = [
   "orders/line-position.ts",
   "orders/order-line-order.ts",
   "orders/delivered-stamp.ts",
+  "orders/held-short-counts.ts",
+  "orders/note-alone.ts",
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
@@ -557,6 +568,8 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
+  "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
+  "orders/note-alone.ts::saveNotesAlone": ["notes"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
@@ -1130,6 +1143,7 @@ interface RevisionRow {
 }
 const REVISION_CALLS = [
   "appendOrderRevisionInTx",
+  "appendStoredRevisionInTx",
   "appendMergeRevisionInTx",
   "appendReopenRevisionInTx",
   "bumpRevisionIfSaleMoved",
@@ -1179,6 +1193,14 @@ const REVISIONS: Record<string, RevisionRow> = {
     kind: "BUMPS",
     why: "invoice edit back-synced onto the order's lines: SYSTEM_INVOICE_SYNC revision in tx, only when a sale field was written",
   },
+  "invoices/order-backsync-lines.ts::repriceShortLine": covered(
+    RECOMPUTE,
+    "W-3234: its one caller; beside a line billed short the revision stays on purpose, so a page opened before still saves",
+  ),
+  "invoices/order-backsync-lines.ts::putBackRaise": covered(
+    RECOMPUTE,
+    "W-3234: its one caller; a line it wrote counts as touched, so the caller bumps",
+  ),
   "invoices/finalize-order-recompute.ts::finalizeOrderRecompute": covered(
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
@@ -1245,6 +1267,16 @@ const REVISIONS: Record<string, RevisionRow> = {
   ),
   "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
     "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",
+  ),
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "BUMPS",
+    why: "a line's notes, under the order row lock (lockEditedOrder): its own EDIT revision in tx",
+  },
+  "invoices/backsync-stock-settle.ts::settleBackSyncStock": statusOnly(
+    "delivery evidence (deliveredQty) lowered with goods put back; its caller recomputeOrderFromInvoices holds the order row lock and moves the revision when the sale moved",
+  ),
+  "orders/held-short-counts.ts::carryBilledCounts": statusOnly(
+    "the billed count (invoicedQty) of a re-created line; the edit's own EDIT revision covers the sale",
   ),
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
@@ -1544,7 +1576,11 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   [`${S}.followDeps`]: inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
+  "orders/edit-overpay-judge.ts::relinkFullList": inv1("staff edit"), // W-2667
+  "invoices/partial-price-follow.ts::applyPartialPriceFollow": inv1("staff edit"), // W-2667: relinkFullList re-derives the counts after it
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
+  "orders/held-short-counts.ts::carryBilledCounts": inv1("staff edit"), // W-2846: a full-list save that keeps its invoices
+  "orders/edit-overpay-judge.ts::judgeOrKeepInvoices": inv1("staff edit"), // W-2846: relinks before the held look
   "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
   [`${S}.fromOrderDeps`]: inv1("W11 update from order"),
   "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": inv1("W11 update from order"),

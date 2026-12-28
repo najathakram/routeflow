@@ -101,6 +101,24 @@ describe("SA-760 Q-760-1: a DRAFT partial follows order price edits (price only)
     expect(db.line("oi-B").invoicedQty).toBe(0);
   });
 
+  it("W-2667: a dropped row comes off its draft, the total follows, the ledger is re-synced, and no price moves", async () => {
+    const created = await partialA(72);
+    const [row] = db.invoicesOf("ord-1")[0].items;
+    repriceA();
+    mockLedger.settleRegulatedLedger.mockClear();
+    prisma.invoiceItem.deleteMany.mockClear();
+
+    await service.followPartialPrices("ord-1", undefined, ["another-row"]);
+    expect(db.invoiceUpdateCalls).toHaveLength(0); // no row of this order: nothing is written, the new price neither
+    await service.followPartialPrices("ord-1", undefined, [row.id]);
+
+    expect(prisma.invoiceItem.deleteMany.mock.calls).toEqual([
+      [{ where: { invoiceId: created.id, id: { in: [row.id] } } }],
+    ]);
+    expect(Number(db.invoicesOf("ord-1")[0].total)).toBe(0);
+    expect(mockLedger.settleRegulatedLedger).toHaveBeenCalledTimes(1);
+  });
+
   it("an ISSUED partial is unchanged and listed in issuedPartialsUnchanged", async () => {
     const created = await partialA(72);
     db.invoices.find((i) => i.id === created.id)!.status = "SENT";

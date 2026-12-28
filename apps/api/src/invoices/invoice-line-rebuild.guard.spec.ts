@@ -11,6 +11,7 @@ import { join, relative } from "path";
 const PINS: Record<string, number> = {
   "invoices/invoices.service.ts": 2, // update keep-in-place (matched rows stay), deleteInvoice teardown
   "invoices/kept-invoice-lines.ts": 1, // rebuildKeptItems itself
+  "invoices/partial-price-follow.ts": 1, // W-2667: an open draft's rows of goods a full list left out; a draft a credit holds keeps them
   "invoices/update-from-order.ts": 1, // staff Update from order: deletes only the chosen rows; a cited line refuses the whole invoice first (CITED)
   "orders/order-delete-invoices.ts": 1, // order delete teardown (moved verbatim out of orders.service.ts, W-1503 K0)
   "orders/order-merge-fold.ts": 1, // merge loser DRAFT teardown

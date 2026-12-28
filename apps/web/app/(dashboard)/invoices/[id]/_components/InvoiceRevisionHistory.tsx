@@ -38,6 +38,9 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
               </div>
               <div>
                 {SOURCE[e.source] ?? "Edit"} · Total {fmt(e.totalBefore)} → {fmt(e.totalAfter)}
+                {e.before && e.after && e.before.discount !== e.after.discount
+                  ? ` · Discount ${fmt(e.before.discount)} → ${fmt(e.after.discount)}`
+                  : null}
               </div>
               {e.reason && <div className="break-words text-navy/70">Reason: {e.reason}</div>}
             </li>

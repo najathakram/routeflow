@@ -21,13 +21,13 @@ import {
 export interface DiscountModeDoc {
   createdAt?: Date | string | null;
   orderId?: string | null;
-  order?: { createdAt?: Date | string | null } | null;
+  order?: { createdAt?: Date | string | null; discountAmount?: unknown; subtotal?: unknown } | null;
   estimate?: { createdAt?: Date | string | null } | null;
 }
 
 /** The relations a loader adds so `discountModeOf` can resolve an invoice's source (one scalar each, no new query shape). */
 export const DISCOUNT_SOURCE_SELECT = {
-  order: { select: { createdAt: true } },
+  order: { select: { createdAt: true, discountAmount: true, subtotal: true } },
   estimate: { select: { createdAt: true } },
 } as const;
 

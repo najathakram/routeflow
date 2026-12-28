@@ -45,7 +45,14 @@ describe("updateOrderItems: the overpay judge is wired at the tail of the edit t
     const tail = fs
       .readFileSync(path.join(__dirname, "order-edit-invoice-sync.ts"), "utf8")
       .replace(/(^|[^:])\/\/.*$/gm, "$1");
-    expect(tail).toContain("staffEdit && !rebuilt");
+    // W-3086: for anyone else it runs only to hand on the discount of goods that left unbilled, and re-prices nothing
+    // W-2938: a kept order's drafts follow only a price a staff save changed
+    expect(tail).toContain(
+      "const follows = only ? staffEdit && only.length > 0 : !rebuilt && (staffEdit || routing.unbilled);",
+    );
+    expect(tail).toContain(
+      "const gives = [undefined, staffEdit ? undefined : [], routing.unbilled]",
+    );
     expect(tail).toContain("followPartialPrices(");
     expect(tail.indexOf("followPartialPrices(")).toBeGreaterThan(
       tail.indexOf("reconcileOrderDraftInvoice("),

@@ -13,6 +13,8 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "./invoice-led";
 const SRC = path.resolve(__dirname, "..");
 const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
 const CALLERS = [
+  "orders/invoice-owed.ts", // W-2846: a draft keeps its short count only where the invoice leads; no stock write here
+  "invoices/order-backsync.ts", // W-3234: the order follows an invoice beside a short line only where the invoice leads
   "orders/delivered-line-facts.ts",
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
@@ -24,6 +26,11 @@ const CALLERS = [
   "order-corrections/order-corrections.service.ts", // W-1726 PR2: the owner-run script's cut report prints the switch (no stock write)
   "invoices/order-invoice-text.ts", // W-2584: the default "Order #N" note is left out with the switch on (words only, no stock)
   "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
+  "invoices/remaining-to-bill.ts", // W-2938: the plain sentence and the hidden Split button, switch on only (words, no stock)
+  "invoices/invoice-order-match.ts", // W-2846: a driver's approved change on an order split after an edit, switch on only
+  "invoices/invoice-send-snapshot.ts", // W-2904: imports only the type, to hand the switch to the Send check (no stock write)
+  "orders/order-list.ts", // W-3435: imports only the type, to hand the switch to what "Bill an order" may offer (no stock write)
+  "orders/replay-merge-reconcile.ts", // W-2846: the same rule for a cart sent again
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
   "invoices/invoice-led-change-guard.ts", // W-2589: imports only the key, to know which row the check is for
   "billing/feature-config.service.ts", // W-3162: imports only the second key, to write both switches together (no stock write)

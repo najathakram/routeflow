@@ -2,9 +2,11 @@
  * B1659 (SA chair N3): the order edit saved, but the order's invoice could not be brought along (PR-A, #5042's
  * `withEditNotices` / `InvoiceOutOfStep`). The edit response carries `invoiceOutOfStep` then, and the order screen says so
  * instead of a plain success. One shared shape: web (and later mobile) import it, never redeclare it.
+ * OTHER_INVOICE_KEPT (W-2783): "Update from order" saved, but this other invoice's payment or credit can't move yet, so its
+ * lines went back onto the order as they were billed.
  */
 export type InvoiceOutOfStepReason =
-  "UNLINKED_LINE" | "SHARED_LINE" | "COUNT_MISMATCH" | "RESYNC_BAILED";
+  "UNLINKED_LINE" | "SHARED_LINE" | "COUNT_MISMATCH" | "RESYNC_BAILED" | "OTHER_INVOICE_KEPT";
 
 export interface InvoiceOutOfStep {
   invoiceId: string;
@@ -55,6 +57,9 @@ export const EXCESS_HOLD_SENTENCES: Record<ExcessHold, string> = {
 /** The part of an order-edit response the screens read for this; absent or null on an edit that kept its invoice in step. */
 export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
-  /** W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591). */
+  /**
+   * W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591).
+   * W-3086: or changed a draft that did not match the order before the edit (`fromStatus` DRAFT).
+   */
   invoicesRestated?: InvoiceRestated[] | null;
 }

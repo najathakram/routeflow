@@ -281,7 +281,7 @@ describeDb(
         await editQtyTo12(s);
 
         const updated: any = await tenantCtx.run(s.tenantId, () =>
-          invoices.resyncOrderInvoicesForEdit(s.orderId),
+          invoices.resyncOrderInvoicesForEdit(s.orderId, 0),
         );
         expect(updated?.map((i: any) => i.id)).toEqual([s.invoiceId]); // resynced, not a bail
 
@@ -327,7 +327,7 @@ describeDb(
       await editQtyTo12(s);
 
       const updated = await tenantCtx.run(s.tenantId, () =>
-        invoices.resyncOrderInvoicesForEdit(s.orderId),
+        invoices.resyncOrderInvoicesForEdit(s.orderId, 0),
       );
       expect(updated).toBeNull();
 
