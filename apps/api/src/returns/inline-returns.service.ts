@@ -102,7 +102,9 @@ import {
   type RefundTender,
 } from "./inline-return-refund";
 import { assertSaleNotTakenBack } from "../invoices/correction/take-back-payments";
-import { assertCashRefundWithinCap, refundAmountsBySale } from "./cash-refund-cap";
+import { assertCashRefundWithinCap, cashPartsOf, refundAmountsBySale } from "./cash-refund-cap";
+import { returnCashPaid } from "../refunds/refund-reader";
+import { payReturnCash } from "../refunds/return-cash-payout";
 import {
   dbClockNow,
   lockCounterClose,
@@ -1315,6 +1317,8 @@ export class InlineReturnsService {
       creditNoteNumber?: string;
       /** In-order path (#2094): cap the system-owned intent at the order's remaining balance. */
       capIntentToOrderBalance?: boolean;
+      /** W-3198: paid out in cash right after, so the order never spends it. */
+      keepForCash?: number;
       /** SA-980: a REDUCED hold approval re-freezes the Return's split pro rata, in the same guarded write. */
       refrozenSplit?: { creditSubtotal: number; creditTax: number; creditCategoryTax: number };
     },
@@ -1382,7 +1386,7 @@ export class InlineReturnsService {
     // balance, read under the Order lock the caller holds = the order total minus the credits
     // already applied to it. A new order has no invoice yet, so that is the whole balance. The CN is
     // minted in full either way; whatever the cap leaves out stays on the customer's account.
-    let intent = amount;
+    let intent = roundMoney(amount - (extra?.keepForCash ?? 0));
     if (extra?.capIntentToOrderBalance) {
       const order = await tx.order.findFirst({
         where: { id: fresh.orderId },
@@ -1853,14 +1857,17 @@ export class InlineReturnsService {
    * {from: REFUND_PENDING, to: STORE_CREDIT}. The CAS loser (a refund or another conversion won) gets 409
    * RETURN_ALREADY_RESOLVED; a failure anywhere rolls the whole thing back, intent included.
    */
-  async storeCreditInstead(id: string, user: JwtPayload): Promise<any> {
+  async storeCreditInstead(id: string, user: JwtPayload, cashShown?: number): Promise<any> {
     if (!canRefundRole(user.role)) {
       throw this.refundNotAllowed("Only office staff can give store credit instead of a refund");
     }
     const tenantId = this.requireRefundTenant();
     await this.assertGranted(tenantId);
 
-    const pre = await this.prisma.forTenant().return.findFirst({ where: { id, kind: "INLINE" } });
+    const pre = await this.prisma.forTenant().return.findFirst({
+      where: { id, kind: "INLINE" },
+      include: { order: { select: { counterSale: true, registerKey: true, fulfillPath: true } } },
+    });
     if (!pre) throw new NotFoundException("Return not found");
     // F3: a retry of an already-converted return is a 200 with the row (the same as a refund replay); a return resolved some
     // other way (a refund, a plain credit, a conversion with no audit row) still refuses
@@ -1872,6 +1879,7 @@ export class InlineReturnsService {
     }
 
     let minted: any;
+    let cashParts: Awaited<ReturnType<typeof cashPartsOf>>["parts"] = [];
     await this.prisma.tenantTransaction(async (tx: any) => {
       // F7: the tenant predicate is explicit (bound), like the Order/Invoice locks right after it
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) FOR UPDATE`;
@@ -1925,6 +1933,21 @@ export class InlineReturnsService {
         });
       }
 
+      // W-3198: less cash is left than the refund: that is paid out of the memo below, and the rest stays store credit
+      if (cashShown != null) {
+        const refusal = refundSourcesRefusal(await loadSourceInvoicesState(tx, sourceItemIds));
+        if (refusal) throw refusal;
+        const perOrder = refundAmountsBySale(fresh.items as any[], amount, fresh.orderId);
+        const { parts, total } = await cashPartsOf(tx, tenantId, id, perOrder);
+        if (total !== cashShown)
+          throw new ConflictException({
+            code: API_ERROR_CODES.REFUND_EXCEEDS_CASH_PAID,
+            message: "The cash left from this sale changed. Nothing was refunded.",
+            cashLeft: total,
+          });
+        cashParts = parts;
+      }
+
       // the CAS: clear the stored refund intent (the only writer that ever does); the credit mint's own guard needs it null
       const claimed = await tx.return.updateMany({
         where: {
@@ -1939,7 +1962,7 @@ export class InlineReturnsService {
       });
       if (claimed.count === 0) throw this.alreadyResolved();
 
-      minted = await this.issueCreditInTx(tx, fresh, amount, tenantId);
+      minted = await this.issueCreditInTx(tx, fresh, amount, tenantId, { keepForCash: cashShown });
 
       await tx.auditLog.create({
         data: {
@@ -1956,6 +1979,7 @@ export class InlineReturnsService {
             from: "REFUND_PENDING",
             to: "STORE_CREDIT",
             amount,
+            cash: cashShown,
             creditNoteId: minted?.id ?? null,
             actor: user.sub,
             impersonatedBy: user.impersonatedBy ?? null,
@@ -1965,6 +1989,16 @@ export class InlineReturnsService {
     });
 
     if (minted) this.emitCreditNoteCreated(tenantId, minted);
+    for (const [orderId, cash] of cashParts)
+      await payReturnCash(this.prisma, id, {
+        tenantId,
+        customerId: pre.customerId,
+        orderId,
+        sourceId: minted.id,
+        amount: cash,
+        registerKey: tillRegisterOfSale(pre.order),
+        requestedById: user.sub,
+      });
     return this.storeCreditResult(this.prisma.forTenant(), id);
   }
 
@@ -1985,7 +2019,8 @@ export class InlineReturnsService {
   private async storeCreditResult(db: any, id: string): Promise<any> {
     const after = await db.return.findUnique({ where: { id }, include: { items: true } });
     if (!after) throw new NotFoundException("Return not found");
-    return this.withParkedReversals(after);
+    const cashPaid = await returnCashPaid(db, after.tenantId, id); // W-3198
+    return { ...(await this.withParkedReversals(after)), cashPaid };
   }
 
   /** SA-727: the refund gate's 403 carries a code (`{code}` body) like every 409 here; the controller's RolesGuard 403 does not. */

@@ -102,10 +102,23 @@ export async function assertCashRefundWithinCap(
           `This is more cash than was taken for this sale (less the cash already refunded): at most $${roundMoney(room).toFixed(2)} can ` +
           "go back in cash. Refund the rest by card or check, or give store credit.",
         maxCashRefund: room,
+        cashLeft: (await cashPartsOf(tx, input.tenantId, input.returnId, input.perOrder)).total,
         requested,
       });
     }
   }
+}
+
+/** W-3198: what cash can give of a refund, sale by sale. */
+export async function cashPartsOf(
+  tx: any,
+  tenantId: string,
+  returnId: string,
+  perOrder: ReadonlyMap<string, number>,
+) {
+  const rooms = await cashRoomOf(tx, tenantId, returnId, [...perOrder.keys()]);
+  const parts = [...perOrder].map(([id, n]) => [id, Math.min(n, rooms.get(id) ?? 0)] as const);
+  return { parts, total: roundMoney(parts.reduce((t, [, n]) => t + n, 0)) };
 }
 
 /** Each sale's cash room: the cash applied to it less the cash already refunded or paid out for it (W-3198), `returnId` (this refund's own row) left out. */

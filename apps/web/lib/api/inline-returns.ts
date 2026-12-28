@@ -131,10 +131,10 @@ export function refundReturn(
 /**
  * SA-727b: POST /returns/inline/:id/store-credit — a saved REFUND-intent return whose refund is still
  * pending is credited instead (mints the credit note). Replay-safe; 409 RETURN_ALREADY_RESOLVED when
- * the return was already refunded or credited.
+ * the return was already refunded or credited. W-3198: `cashShown` (the refund 409's `cashLeft`) of it is paid in cash.
  */
-export function storeCreditInstead(id: string): Promise<InlineReturnRecord> {
-  return apiClient.post(`/returns/inline/${id}/store-credit`, {}).then((r) => r.data);
+export function storeCreditInstead(id: string, cashShown?: number): Promise<InlineReturnRecord> {
+  return apiClient.post(`/returns/inline/${id}/store-credit`, { cashShown }).then((r) => r.data);
 }
 
 /** The kinds the undo takes: INLINE (PR-1) and a STANDARD return refunded to credit (PR-2a/2b). */

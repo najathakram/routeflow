@@ -21,6 +21,7 @@ export async function payReturnCash(
   > & { orderId: string },
 ): Promise<number> {
   const { tenantId, orderId, registerKey } = input;
+  if (!input.amount) return 0;
   try {
     return await withKeptCreditLock(input.customerId, () =>
       prisma.tenantTransaction(async (tx: any) => {
@@ -33,7 +34,7 @@ export async function payReturnCash(
           amount: Math.min(input.amount, left),
           tender: "CASH",
           reason: "Cash part of a return's refund",
-          idempotencyKey: returnCashKey(returnId),
+          idempotencyKey: returnCashKey(returnId, orderId),
           threshold: 0,
           selfApprove: true,
         });

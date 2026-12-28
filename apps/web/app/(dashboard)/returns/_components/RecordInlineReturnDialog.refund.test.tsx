@@ -442,6 +442,41 @@ describe("refund flow", () => {
     expect(captureMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("W-3198: the refusal says how much cash is left: the split shows, and the next press saves it", async () => {
+    const err = apiErr(409, "REFUND_EXCEEDS_CASH_PAID");
+    refundReturn.mockRejectedValueOnce({
+      response: { ...err.response, data: { ...err.response.data, cashLeft: 2.4 } },
+    });
+    storeCreditInstead.mockResolvedValueOnce({
+      id: "ret-1",
+      status: "REFUNDED",
+      refundMethod: "CREDIT_NOTE",
+      refundAmount: "12.4",
+      creditNoteId: "cn-1",
+      cashPaid: 2.4,
+    });
+    const { onRecorded } = await refundFlow(quote({ paidMethods: ["CASH"] }));
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk();
+    await findLine(REFUND_COPY.exceedsCash);
+    expect(screen.getByText("$2.40 in cash, $10.00 as store credit")).toBeInTheDocument();
+    const select = screen.getByLabelText("Refund by");
+    fireEvent.change(select, { target: { value: "CARD" } });
+    expect(screen.queryByText(/as store credit/)).toBeNull();
+    fireEvent.change(select, { target: { value: "CASH" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry refund" }));
+    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", 2.4));
+    expect(refundReturn).toHaveBeenCalledTimes(1);
+    await screen.findByText(
+      "Refunded $2.40 in cash, $10.00 as store credit. Hand $2.40 back to the customer.",
+    );
+    expect(onRecorded).toHaveBeenCalledWith(
+      expect.objectContaining({ creditNoteId: "cn-1" }),
+      expect.objectContaining({ resolution: "REFUND", amount: 12.4, cashPaid: 2.4 }),
+    );
+  });
+
   it("SA-750r3: a refund dated inside a closed day gets its own fixed copy; Retry is not offered, store credit is", async () => {
     refundReturn.mockRejectedValueOnce(apiErr(409, "COUNTER_SALE_DAY_CLOSED"));
     const { onRecorded } = await refundFlow();
@@ -783,7 +818,7 @@ describe("refund flow", () => {
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     captureOk();
     fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
-    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1"));
+    await waitFor(() => expect(storeCreditInstead).toHaveBeenCalledWith("ret-1", undefined));
     await waitFor(() =>
       expect(onRecorded).toHaveBeenCalledWith(expect.anything(), {
         resolution: "STORE_CREDIT",

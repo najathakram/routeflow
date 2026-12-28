@@ -19,6 +19,7 @@ import {
 } from "@/app/(dashboard)/returns/_components/RecordInlineReturnDialog";
 import {
   handOverLine,
+  mixedRefundLine,
   REFUND_COPY,
   refundedLine,
   creditResultLine,
@@ -61,6 +62,7 @@ function CreditedLine({
 function recordedLine(recorded: RecordedInfo, customer: string | null | undefined): string {
   if (recorded.saleVoided) return REFUND_COPY.voidedReceipt;
   if (recorded.pending) return REFUND_COPY.pendingReceipt;
+  if (recorded.cashPaid != null) return mixedRefundLine(recorded.cashPaid, recorded.amount ?? 0);
   if (recorded.resolution === "REFUND" && recorded.amount !== undefined) {
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";
     return `Return recorded. ${refundedLine(recorded.tender, money(recorded.amount))}${hand}`;

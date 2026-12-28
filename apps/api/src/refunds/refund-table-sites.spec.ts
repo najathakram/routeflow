@@ -44,6 +44,7 @@ const READER_IMPORTERS = [
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
   "orders/counter-sale/day-close/day-close-facts.ts", // SA-1552 R1: the close fold
   "returns/cash-refund-cap.ts", // W-3198: cash paid out for a sale uses up its cash
+  "returns/inline-returns.service.ts", // W-3198: the same, by "Record return"
   "returns/returns.service.ts", // W-3198: the cash part of a return's refund
 ];
 /** What a file outside `refunds/` may take from the writer: the two carry helpers. */
@@ -93,7 +94,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(7); // + the credit memo read (PR5) and the two of W-3198
+    expect(readers).toHaveLength(8); // + the credit memo read (PR5) and the three of W-3198
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);

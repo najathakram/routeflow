@@ -37,3 +37,12 @@ it.each([
   act(() => recorded({ creditNoteId: "cn1" }, { resolution: "STORE_CREDIT", amount: 25 }));
   expect(screen.getByRole("status")).toHaveTextContent(line);
 });
+
+it("W-3198: part in cash, part as store credit: both parts, and only the cash is handed back", () => {
+  renderWithProviders(<CounterReturnAction orderId="o1" />);
+  const info = { resolution: "REFUND", amount: 25, cashPaid: 5 };
+  act(() => recorded({ creditNoteId: "cn1" }, info));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Refunded $5.00 in cash, $20.00 as store credit. Hand $5.00 back to the customer.",
+  );
+});

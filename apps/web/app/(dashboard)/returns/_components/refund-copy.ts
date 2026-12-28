@@ -2,6 +2,7 @@
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
 import { openCreditBalance } from "@/lib/api/credit-notes";
 import { fmt } from "@/lib/formatting";
+import { cashAndCredit } from "@/lib/refund-toast";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 
@@ -58,7 +59,7 @@ export const REFUND_COPY = {
   paidWithCredit: "Paid with store credit, so it goes back as store credit",
   /** SA-749r2 #9: the cash refund is more than the cash taken for the sale (less cash already refunded). Not terminal: switch the tender. */
   exceedsCash:
-    "Return recorded. That's more cash than was taken for this sale. Refund the rest by card or check, or give store credit.",
+    "Return recorded. This sale has less cash left than that. Check Refund by and retry, or give store credit.",
   /** SA-959: the same over-cash refusal for a walk-in, who can't hold store credit: only another tender is left. */
   exceedsCashWalkIn:
     "Return recorded. That's more cash than was taken for this sale. Refund the rest by card or check.",
@@ -134,6 +135,12 @@ export function tenderFromPaidMethods(methods: readonly string[] | undefined): I
   }
   return "CASH";
 }
+
+/** W-3198: what one press gave in cash and as store credit; `cash` 0 means none could be recorded. */
+export const mixedRefundLine = (cash: number, total: number): string =>
+  cash > 0
+    ? `Refunded ${cashAndCredit(cash, total)}. Hand ${fmt(cash)} back to the customer.`
+    : `No cash was recorded, so don't hand any over. ${storeCreditAddedLine(fmt(total))}`;
 
 /** The hand-back sentence: card refunds go back on the card, cash/check are handed over. */
 export function handBackLine(tender: InlineRefundTender, amount: string): string {

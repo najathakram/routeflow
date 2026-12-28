@@ -341,6 +341,8 @@ export interface InlineReturnRecord {
   /** A Prisma Decimal: JSON carries it as a STRING ("22.5000"); consumers parse it (refundAmountOf). */
   refundAmount?: number | string | null;
   refundedAt?: string | null;
+  /** W-3198: of a store-credit answer, the part paid out in cash. */
+  cashPaid?: number;
   kind: "INLINE";
   returnKey?: string | null;
   /** "DRIVER_CAP" while a driver-captured return awaits approval above the driver cap, or "ALREADY_RETURNED" (B961, wins over

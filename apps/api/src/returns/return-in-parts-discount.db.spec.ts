@@ -6,6 +6,11 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { ReturnsService } from "./returns.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { ReturnUndoService } from "./return-undo";
+import { InlineReturnsService } from "./inline-returns.service";
+import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { EncryptionService } from "../common/encryption.service";
+import { SystemConfigService } from "../system-config/system-config.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -63,6 +68,23 @@ async function buildHarness() {
     creditNotes,
     anyMethod as RouteFlowGateway,
   );
+  const encryption = new EncryptionService({ get: () => undefined } as any);
+  const inline: InlineReturnsService = Object.assign(
+    Object.create(InlineReturnsService.prototype),
+    {
+      prisma,
+      gateway: anyMethod,
+      ledger: mod.get(RegulatedLedgerService),
+      creditNotes,
+      numbering: mod.get(NumberingService),
+      addonService: { hasAddon: async () => true },
+      quoteService: new InlineReturnsQuoteService(
+        prisma,
+        new SystemConfigService(prisma, encryption),
+      ),
+      idempotency: new IdempotencyService(),
+    },
+  );
   const tenantIds: string[] = [];
   let seq = 0;
   async function cleanup() {
@@ -87,18 +109,25 @@ async function buildHarness() {
     card?: number;
     fee?: number;
   }
-  async function seed(invoices: I[]) {
+  /** `same`: one more sale of that customer, with the same products. */
+  async function seed(invoices: I[], same?: any) {
     seq += 1;
     const slug = assertTestTenant(`qa-w3198-${run}-${seq}`, "w3198");
-    const tenant = await prisma.tenant.create({ data: { slug, name: slug } });
-    tenantIds.push(tenant.id);
+    const tenant = same
+      ? { id: same.tenantId as string }
+      : await prisma.tenant.create({ data: { slug, name: slug } });
+    if (!same) tenantIds.push(tenant.id);
     const tenantId = tenant.id;
-    const user = await prisma.user.create({
-      data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
-    });
-    const customer = await prisma.customer.create({
-      data: { userId: user.id, businessName: "c", contactName: "c", tenantId },
-    });
+    const user = same
+      ? { id: same.userId as string }
+      : await prisma.user.create({
+          data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
+        });
+    const customer = same
+      ? { id: same.customerId as string }
+      : await prisma.customer.create({
+          data: { userId: user.id, businessName: "c", contactName: "c", tenantId },
+        });
     const order = await prisma.order.create({
       data: {
         tenantId,
@@ -110,7 +139,7 @@ async function buildHarness() {
         status: "DELIVERED",
       } as any,
     });
-    const products: Record<string, string> = {},
+    const products: Record<string, string> = { ...same?.products },
       lines: Record<string, string> = {};
     const r2 = (n: number) => Math.round((n + 1e-9) * 100) / 100;
     let billed = 0,
@@ -293,6 +322,25 @@ async function buildHarness() {
     const amounts = [...whole.map((r) => r.refundAmount), ...parts.map((r) => r.amount)];
     return Math.round(amounts.reduce((t, a) => t + Number(a) * 100, 0)) / 100;
   }
+  /** "Record return": the goods taken back for a refund, not refunded yet. */
+  const capture = (s: Seed, step: Step) =>
+    inTenant(s, () =>
+      inline.capture(
+        {
+          customerId: s.customerId,
+          orderId: s.orderId,
+          items: step.map(([p, n]) => ({ productId: s.products[p], qty: n, boxes: 0, pieces: n })),
+          returnKey: randomUUID(),
+          resolution: "REFUND",
+        } as any,
+        actor(s),
+      ),
+    ) as Promise<any>;
+  const refundInline = (s: Seed, id: string, tender: Tender, expectedAmount: number) =>
+    inTenant(s, () => inline.refund(id, { tender, expectedAmount }, actor(s)));
+  /** "Give store credit instead"; with `cash`, that much of it in cash. */
+  const creditInline = (s: Seed, id: string, cash?: number) =>
+    inTenant(s, () => inline.storeCreditInstead(id, actor(s), cash));
   const undo = (s: Seed, id: string) => inTenant(s, () => undoService.undo(id, actor(s)));
   const byCategory: I[] = [
     { lines: [{ p: "A", qty: 10, price: 5 }], discount: 10, taxRate: 0.0825 },
@@ -323,6 +371,9 @@ async function buildHarness() {
     refund,
     memo,
     back,
+    capture,
+    refundInline,
+    creditInline,
     undo,
     byCategory,
     cleanup,
@@ -605,6 +656,18 @@ describeDb(
         },
       );
 
+      it('the fifth by "Record return" in cash: 1.38 in cash and 3.82 as store credit', async () => {
+        const s = await h.seed([{ ...one, paid: 62, card: 3.82 }]);
+        await inParts(s, five.slice(0, 4), "CASH");
+        const ret = await h.capture(s, five[4]);
+        await expect(h.refundInline(s, ret.id, "CASH", 5.2)).rejects.toMatchObject({
+          response: { code: "REFUND_EXCEEDS_CASH_PAID", cashLeft: 1.38 },
+        });
+        expect(await h.creditInline(s, ret.id, 1.38)).toMatchObject({ cashPaid: 1.38 });
+        expect(await h.given(ret.id)).toBe(5.2); // master refunds less each time, so there its 5.20 still fits the cash
+        expect(await h.cashOut(s)).toBe(62);
+      });
+
       it("only staff read the new figures", async () => {
         const { s, id } = await last();
         const customer = await h.seenBy(s, id, "CUSTOMER");
@@ -722,6 +785,84 @@ describeDb(
         await expect(h.undo(s, id)).rejects.toBeDefined();
         expect((await h.windowOf(s, id)).status).toBe("REFUNDED");
         expect(await h.cashOut(s)).toBe(24);
+      });
+    });
+
+    describe('"Record return" with less cash left than the refund', () => {
+      const plain = (cash: number): any => ({ lines: [A], paid: cash, card: 50 - cash });
+      const pending = async (cash: number) => {
+        const s = await h.seed([plain(cash)]);
+        const ret = await h.capture(s, [["A", 6]]); // 30.00
+        return { s, id: ret.id as string };
+      };
+      const memoOf = async (id: string) => {
+        const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
+        return h.prisma.creditNote.findUniqueOrThrow({ where: { id: row.creditNoteId! } });
+      };
+
+      it("12.00 left of 30.00: one memo, 12.00 paid out of it; a retry answers the same", async () => {
+        const { s, id } = await pending(12);
+        const first = await h.creditInline(s, id, 12);
+        expect(first).toMatchObject({
+          status: "REFUNDED",
+          refundMethod: "CREDIT_NOTE",
+          cashPaid: 12,
+        });
+        expect(await h.creditInline(s, id, 12)).toMatchObject({ cashPaid: 12 });
+        const note = await memoOf(id);
+        expect([note.amount, note.amountUsed].map(Number)).toEqual([30, 12]);
+        expect(await h.prisma.creditNote.count({ where: { tenantId: s.tenantId } })).toBe(1);
+        expect(await h.cashOut(s)).toBe(12);
+        expect(await h.windowOf(s, id)).toMatchObject({ cashPaid: 12 });
+      });
+
+      it("goods of two sales, 12.00 and 5.00 of cash: 17.00 in cash, each sale its own", async () => {
+        const s = await h.seed([plain(12)]);
+        const other = await h.seed([plain(5)], s);
+        const ret = await h.capture(s, [["A", 16]]); // 80.00: all of one sale, 6 of the other
+        await expect(h.refundInline(s, ret.id, "CASH", 80)).rejects.toMatchObject({
+          response: { cashLeft: 17 },
+        });
+        expect(await h.creditInline(s, ret.id, 17)).toMatchObject({ cashPaid: 17 });
+        expect([await h.cashOut(s), await h.cashOut(other)]).toEqual([12, 5]);
+        expect(Number((await memoOf(ret.id)).amount)).toBe(80);
+      });
+
+      it("credit put on an open order never takes the cash part", async () => {
+        const sold = await h.seed([plain(12)]);
+        const open = await h.seed([{ lines: [B] }], sold); // 20.00, not paid
+        const ret = await h.capture({ ...open, products: sold.products }, [["A", 6]]);
+        expect(await h.creditInline(open, ret.id, 12)).toMatchObject({ cashPaid: 12 });
+        expect(Number((await h.bill(open, 0)).total)).toBe(20);
+        const paid = await h.prisma.invoicePayment.findMany({
+          where: { invoiceId: open.invIds[0] },
+        });
+        expect(sum(paid.map((p) => Number(p.amount)))).toBe(18);
+      });
+
+      it("another refund took cash meanwhile: nothing is saved, and the new figure works", async () => {
+        const { s, id } = await pending(12);
+        await h.back(s, [["A", 1]], "CASH"); // 5.00
+        await expect(h.creditInline(s, id, 12)).rejects.toMatchObject({
+          response: { code: "REFUND_EXCEEDS_CASH_PAID", cashLeft: 7 },
+        });
+        expect(await h.windowOf(s, id)).toMatchObject({ status: "RECEIVED", creditNoteId: null });
+        expect(await h.creditInline(s, id, 7)).toMatchObject({ cashPaid: 7 });
+      });
+
+      it("the pay-out fails: all of it is store credit, and the answer says no cash", async () => {
+        const { s, id } = await pending(12);
+        (recordRefundInTx as jest.Mock).mockRejectedValueOnce(new Error("day closed"));
+        expect(await h.creditInline(s, id, 12)).toMatchObject({ cashPaid: 0 });
+        expect(Number((await memoOf(id)).amountUsed)).toBe(0);
+      });
+
+      it("a walk-in: no store credit, so no split; card gives all", async () => {
+        const { s, id } = await pending(12);
+        await h.prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn: true } });
+        await expect(h.creditInline(s, id, 12)).rejects.toBeDefined();
+        await h.refundInline(s, id, "CARD", 30);
+        expect(await h.given(id)).toBe(30);
       });
     });
 

@@ -57,6 +57,7 @@ import {
 import {
   REFUND_COPY,
   WALK_IN_REFUND_LINE,
+  mixedRefundLine,
   TENDER_OPTIONS,
   creditOutcomeLine,
   creditResultLine,
@@ -71,6 +72,7 @@ import {
   type CreditContext,
   type RefundErrorKind,
 } from "./refund-copy";
+import { cashAndCredit } from "@/lib/refund-toast";
 import { confirmRefusal, walkInStoreCreditRefused } from "./quote-guards";
 import { InlineReturnSection, type InlineReturnSectionState } from "./InlineReturnSection";
 
@@ -126,6 +128,8 @@ export interface RecordedInfo {
   resolution: InlineReturnResolution;
   tender?: InlineRefundTender;
   amount?: number;
+  /** W-3198: this much was given in cash, the rest as store credit. */
+  cashPaid?: number;
   /** SA-727b: the return is saved but its refund is still pending (nothing paid out). */
   pending?: boolean;
   /** Pending because the sale's invoice was voided or written off: no refund is coming. */
@@ -145,10 +149,10 @@ function recordedFromServer(ret: InlineReturnRecord, fallbackAmount: number): Re
 
 type DialogPhase = "capture" | "success" | "refused";
 
-/** The real amount a 409 REFUND_AMOUNT_CHANGED body carries; null when absent or unusable. */
-function serverAmountOf(err: unknown): number | null {
-  const amount = (err as { response?: { data?: { amount?: unknown } } } | undefined)?.response?.data
-    ?.amount;
+/** The real amount a 409 REFUND_AMOUNT_CHANGED body carries (or the cash left, W-3198); null when absent or unusable. */
+function serverAmountOf(err: unknown, field: "amount" | "cashLeft" = "amount"): number | null {
+  const amount = (err as { response?: { data?: Record<string, unknown> } } | undefined)?.response
+    ?.data?.[field];
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
@@ -227,6 +231,8 @@ export function RecordInlineReturnDialog({
   // The amount the 409 REFUND_AMOUNT_CHANGED body carried: the server's real figure, which the
   // clerk's fresh confirm sends as expectedAmount (no re-quote, so it cannot loop on a re-priced quote).
   const [serverAmount, setServerAmount] = React.useState<number | null>(null);
+  // W-3198: the cash left when a cash refund is refused for more: the next cash press gives that, the rest as store credit
+  const [cashLeft, setCashLeft] = React.useState<number | null>(null);
   const busyRef = React.useRef(false);
   // a refund POST already failed once: a later RETURN_ALREADY_RESOLVED means "check before handing over"
   const retriedRef = React.useRef(false);
@@ -256,6 +262,7 @@ export function RecordInlineReturnDialog({
     setOutcome(null);
     setRequoteOverride(null);
     setServerAmount(null);
+    setCashLeft(null);
     setCrediting(false);
     setRequoting(false);
     retriedRef.current = false;
@@ -281,6 +288,8 @@ export function RecordInlineReturnDialog({
   const effTender: InlineRefundTender = tender ?? tenderFromPaidMethods(quoted?.paidMethods);
   const quotedAmount = quoted?.total ?? 0;
   const shownAmount = serverAmount ?? quotedAmount;
+  const split =
+    cashLeft && !walkIn && effTender === "CASH" ? cashAndCredit(cashLeft, shownAmount) : undefined;
   // A 409 that carried the server's figure: the quote's Total follows it, so the screen never shows two amounts. Keyed on the
   // figure alone (the latest quote rides in a ref) so handing it down cannot feed back into its own quote state.
   const quotedRef = React.useRef(quoted);
@@ -313,19 +322,20 @@ export function RecordInlineReturnDialog({
   }
 
   // SA-727b: a saved REFUND-intent return whose refund is pending is credited instead (never re-captured).
-  function doStoreCredit(ret: InlineReturnRecord) {
+  function doStoreCredit(ret: InlineReturnRecord, cash?: number) {
     if (walkInStoreCreditRefused(quoted)) return; // SA-972 §2.2: a walk-in cannot hold store credit, whatever canRefund says
     if (busyRef.current) return;
     busyRef.current = true;
     retriedRef.current = true;
     setCrediting(true);
     setRefundError(null);
-    storeCreditInstead(ret.id).then(
+    storeCreditInstead(ret.id, cash).then(
       (rec) => {
         busyRef.current = false;
         setCrediting(false);
         pendingReportedRef.current = true;
         const info = recordedFromServer(rec, savedAmountOf(ret));
+        if (cash) Object.assign(info, { resolution: "REFUND", cashPaid: rec.cashPaid ?? 0 });
         setResult(rec);
         setOutcome(info);
         setPhase("success");
@@ -334,6 +344,7 @@ export function RecordInlineReturnDialog({
       (err: unknown) => {
         busyRef.current = false;
         setCrediting(false);
+        setCashLeft(serverAmountOf(err, "cashLeft"));
         setRefundError(classify(err));
       },
     );
@@ -386,6 +397,7 @@ export function RecordInlineReturnDialog({
         setRefunding(false);
         const kind = classify(err);
         setRefundError(kind);
+        setCashLeft(serverAmountOf(err, "cashLeft"));
         const changedAmount = kind === "changed" ? serverAmountOf(err) : null;
         if (changedAmount !== null) {
           // The server's own figure came back: show it; the clerk's confirm re-POSTs with it.
@@ -575,6 +587,7 @@ export function RecordInlineReturnDialog({
               }
               // SA-749r2 #9: after "more cash than was taken" the tender is the way out, so it stays editable
               tenderEditable={refundError === "exceedsCash"}
+              split={split}
               error={refundError}
               errorHost={errorHost}
             />
@@ -614,7 +627,9 @@ export function RecordInlineReturnDialog({
                     className="max-lg:min-h-11"
                     loading={refunding}
                     disabled={crediting}
-                    onClick={() => saved && doRetry(saved)}
+                    onClick={() =>
+                      saved && (split ? doStoreCredit(saved, cashLeft!) : doRetry(saved))
+                    }
                   >
                     Retry refund
                   </Button>
@@ -712,11 +727,13 @@ export function RecordInlineReturnDialog({
             </p>
           ) : outcome ? (
             <p role="status" className="text-sm text-navy">
-              {outcome.resolution === "REFUND"
-                ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+              {outcome.cashPaid != null
+                ? mixedRefundLine(outcome.cashPaid, outcome.amount ?? 0)
+                : outcome.resolution === "REFUND"
+                  ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
+                  : memoLoading
+                    ? null
+                    : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (
@@ -788,6 +805,7 @@ function RefundChoice({
   onTender,
   locked,
   tenderEditable = false,
+  split,
   error,
   errorHost,
 }: {
@@ -805,6 +823,8 @@ function RefundChoice({
   locked: boolean;
   /** SA-749r2 #9: keep the "Refund by" tender editable although the choice is locked (the way out of a cash cap refusal). */
   tenderEditable?: boolean;
+  /** W-3198: what the next cash press gives when less cash is left than the refund. */
+  split?: string;
   error: RefundErrorKind | null;
   /** B1465: the dialog's fixed footer, where the error is drawn (null = not mounted yet; undefined = in place). */
   errorHost?: HTMLElement | null;
@@ -884,7 +904,7 @@ function RefundChoice({
         {refund && (
           <>
             {tenderSelect}
-            <p className="text-sm text-navy">{handBackLine(tender, amount)}</p>
+            <p className="text-sm text-navy">{split ?? handBackLine(tender, amount)}</p>
           </>
         )}
         {errorSlot}
