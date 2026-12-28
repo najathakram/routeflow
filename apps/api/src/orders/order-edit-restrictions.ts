@@ -56,6 +56,7 @@ import { STORED_UNIT_LINE_SELECT } from "./unit-line-build";
 /** The `OrderItem` columns the edit decision reads; the service's lock-time read selects the same. */
 export const EXISTING_LINE_SELECT = {
   id: true,
+  createdAt: true,
   productId: true,
   qty: true,
   boxes: true,

@@ -3,9 +3,18 @@ import { Prisma, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { saleMovementRow } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
+import {
+  boxIntrosIn,
+  introsAfter,
+  isPlainLine,
+  packFactor,
+  packIntrosByProduct,
+  sizeBeforeFirstPack,
+} from "../products/pack-intro-undo";
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
+import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { saleMarkers } from "./backorder-marker";
 import {
   applyCarriedMarkers,
@@ -69,6 +78,7 @@ export type StockLine = StockLineUnits & {
   qty: any;
   id?: string;
   position?: number | null;
+  createdAt?: Date | null;
 };
 /** Spread into an `orderItem.findMany` select so a settle caller hands over the unit fields. */
 export const STOCK_LINE_UNIT_SELECT = {
@@ -80,6 +90,7 @@ export const STOCK_LINE_UNIT_SELECT = {
 /** A sale line that already has a row (promotion, reopen): its units plus `id`/`position` for the marker. */
 export const STOCK_SALE_LINE_SELECT = {
   id: true,
+  createdAt: true,
   productId: true,
   qty: true,
   deliveredQty: true,
@@ -89,6 +100,7 @@ export const STOCK_SALE_LINE_SELECT = {
 /** The held-line select a cancel/demote settle reads: the line, its delivery, and its unit fields. */
 export const STOCK_SETTLE_SELECT = {
   id: true,
+  createdAt: true,
   productId: true,
   qty: true,
   deliveredQty: true,
@@ -97,11 +109,68 @@ export const STOCK_SETTLE_SELECT = {
 } as const;
 
 /** A box-unaware line with no own snapshot: only the product's live pack can size it. Row 635: the D2 repair reads it too. */
-export const needsLivePack = (li: StockLineUnits) =>
-  li.unitsPerBox == null &&
-  li.boxes == null &&
-  li.pieces == null &&
-  !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+export const needsLivePack = (li: StockLineUnits) => li.unitsPerBox == null && isPlainLine(li);
+
+type TakenLine = BookedLine & { status?: string; createdAt?: Date | null };
+
+/**
+ * W-3357: a plain line older than its product's first pack answer, in the size that answer gave it, when the order's own
+ * stock rows prove it was taken so: they add up to what the lines hold, or, with nothing held, the last one is what this
+ * change undoes (a reopen). Not proved (no rows, or a size the product had before the answer): today's size.
+ */
+export async function sizedAsTaken<H extends TakenLine, F extends TakenLine>(
+  db: any,
+  orderId: string,
+  held: H[],
+  final: F[],
+): Promise<{ held: H[]; final: F[] }> {
+  const asIs = { held, final };
+  const dated = held.filter((h) => h.id && h.productId && h.createdAt && isPlainLine(h));
+  if (dated.length === 0) return asIs;
+  const answers = await packIntrosByProduct(
+    db,
+    dated.map((h) => h.productId as string),
+  );
+  const sizes = new Map<string, { productId: string; size: number }>();
+  for (const h of dated) {
+    const productId = h.productId as string;
+    const size = sizeBeforeFirstPack(answers.get(productId), h);
+    if (size !== undefined) sizes.set(h.id as string, { productId, size });
+  }
+  if (sizes.size === 0) return asIs;
+
+  const ids = [...new Set([...sizes.values()].map((s) => s.productId))];
+  const rows: { productId: string; quantity: unknown; createdAt: Date }[] =
+    await db.stockMovement.findMany({
+      where: { reference: orderStockReference(orderId), type: "SALE", productId: { in: ids } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { productId: true, quantity: true, createdAt: true },
+    });
+  const packs = await loadLiveUnitsPerBoxByProduct(db, ids);
+  const own = <T extends TakenLine>(l: T): T => {
+    const s = l.id ? sizes.get(l.id) : undefined;
+    return s && s.productId === l.productId && isPlainLine(l) ? { ...l, unitsPerBox: s.size } : l;
+  };
+  const sized = { held: held.map(own), final: final.map(own) };
+  const isProved = (id: string) => {
+    const boxes = boxIntrosIn(answers.get(id) ?? []);
+    const taken = rows
+      .filter((r) => r.productId === id)
+      .map((r) => -Number(r.quantity) * packFactor(introsAfter(boxes, r.createdAt)));
+    const out = Math.round(taken.reduce((sum, n) => sum + n, 0) * 1000) / 1000;
+    const { before, after } = bookedPieces(
+      sized.held.filter((l) => l.productId === id && l.status !== "CANCELLED"),
+      sized.final.filter((l) => l.productId === id),
+      packs.get(id),
+    );
+    if (before !== 0) return before === out;
+    return out === 0 && after > 0 && after === -(taken.at(-1) ?? 0);
+  };
+  const proved = new Set(ids.filter(isProved));
+  const keep = <T extends TakenLine>(was: T[], now: T[]) =>
+    was.map((l, i) => (proved.has(l.productId as string) ? now[i] : l));
+  return { held: keep(held, sized.held), final: keep(final, sized.final) };
+}
 
 /**
  * B283: the ONE stock-decrement code path for turning a set of order lines
@@ -127,6 +196,9 @@ export async function decrementStockForSale(
   const productIds = stockLines.map((li) => li.productId);
   // SA-767 L-1 (#2841): one tenant-filtered statement in the catalog house lock order (family first).
   await lockProductsForStock(tx, deps.tenantId, productIds);
+  // W-3357: a draft put back and placed again takes what its last row gave back.
+  const none = stockLines.map((li) => ({ ...li, qty: 0, deliveredQty: 0 }));
+  const { final: sized } = await sizedAsTaken(tx, event.orderId, none, stockLines);
 
   const lockedProducts = await tx.product.findMany({
     where: { id: { in: productIds } },
@@ -134,7 +206,7 @@ export async function decrementStockForSale(
   });
   // B703 (SA-136b): each line in PIECES, once — the oversell check, the decrement and the SALE row
   // all read this one number (a 2-box line of a 12-pack is 24, never 2).
-  const pieceLines = stockLines.map((li) => ({
+  const pieceLines = sized.map((li) => ({
     productId: li.productId,
     pieces: toPieces(
       li,
@@ -191,7 +263,7 @@ export async function decrementStockForSale(
       pending = await writeSaleMarkers(
         tx,
         saleMarkers({
-          lines: stockLines,
+          lines: sized,
           packByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, lp.unitsPerBox])),
           availableByProduct: new Map(lockedProducts.map((lp: any) => [lp.id, available(lp.id)])),
           allowOversell,
@@ -482,6 +554,8 @@ export async function settleStockForEdit(
   heldItems: Array<
     StockLineUnits & {
       id?: string;
+      /** W-3357: `sizedAsTaken` reads it; `null` = unknown, and the line keeps today's size. */
+      createdAt: Date | null;
       productId: string | null;
       qty: any;
       deliveredQty?: any;
@@ -513,6 +587,15 @@ export async function settleStockForEdit(
   if (opts?.correctedDelivered && opts.lineIdentity === "recreated")
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
+
+  // W-3357: a kept line stays in its own size. A full-list rebuild has no kept line.
+  if (opts?.lineIdentity !== "recreated")
+    ({ held: heldItems, final: finalActiveItems } = await sizedAsTaken(
+      db,
+      order.id,
+      heldItems ?? [],
+      finalActiveItems,
+    ));
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no
   // product, so the stock deltas below cannot see them). Folded into the SAME refusal as the product
@@ -782,7 +865,13 @@ export async function restoreStockForReopen(
   tx: any,
   orderId: string,
   cancelledLines: Array<
-    StockLineUnits & { id?: string; productId: string | null; qty: any; deliveredQty?: any }
+    StockLineUnits & {
+      id?: string;
+      createdAt: Date | null;
+      productId: string | null;
+      qty: any;
+      deliveredQty?: any;
+    }
   >,
 ): Promise<void> {
   if (cancelledLines.length === 0) return;

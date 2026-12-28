@@ -122,6 +122,23 @@ export const isPlainLine = (l: StockLineUnits): boolean =>
   l.pieces == null &&
   !(typeof l.unitLabel === "string" && l.unitLabel.trim() !== "");
 
+/**
+ * W-3357: how many pieces one of a plain line's units is, going by its product's first pack answer, when the line is older
+ * than that: N after Boxes, 1 after Pieces. Undefined = not such a line. An invoice save fills in the pack it bills at
+ * (`order-backsync-lines.ts`), so that answer's own size on the line says nothing.
+ */
+export function sizeBeforeFirstPack(
+  answers: readonly PackIntroRow[] | undefined,
+  line: StockLineUnits & { createdAt?: Date | null },
+): number | undefined {
+  const first = answers?.[0];
+  if (!first || !line.createdAt || line.createdAt >= first.at || !isPlainLine(line))
+    return undefined;
+  const own = Number(line.unitsPerBox ?? 1);
+  if (own > 1 && own !== first.to) return undefined;
+  return packFactor(boxIntrosIn(answers ?? []));
+}
+
 /** The notes of the cost rows an answer writes itself, a moment before its own record: already in the new unit. */
 export const introCostNotes = (to: unknown) => [
   `Units per box set to ${to}`,

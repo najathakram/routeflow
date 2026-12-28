@@ -71,7 +71,7 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
-import { bookedPieces } from "./order-stock";
+import { bookedPieces, sizedAsTaken } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
@@ -851,6 +851,8 @@ async function applyLineCorrections(
   // The evidence read ONCE under the Order lock (A5 j): the decisions' own rows, folded here; the line writes leave evidence alone.
   const loaded = evidenceOfModes(modes) ?? { rows: [] };
   const basis = basisFromRows(loaded.rows);
+  // W-3357: in the sizes the stock settle books them at
+  const own = await sizedAsTaken(tx, i.order.id, [...held] as any[], afterRows as any[]);
   for (const h of held) {
     const a = afterById.get(h.id);
     if (!a || modes.get(h.id)?.mode !== "CORRECT") continue;
@@ -916,8 +918,8 @@ async function applyLineCorrections(
     // SA-1533 (w): the booking rule has ONE home (`bookedTerms`, through `bookedPieces`), with the same map the stock settle
     // reads, so the audit row's delta can never drift from what the counter moved.
     const booked = bookedPieces(
-      [{ ...h, qty: h.qty }],
-      struck ? [] : [{ ...a, qty: a.qty }],
+      own.held.filter((l) => l.id === h.id),
+      struck ? [] : own.final.filter((l) => l.id === h.id),
       pack,
       "stable",
       corrected,

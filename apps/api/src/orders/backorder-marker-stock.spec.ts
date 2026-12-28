@@ -146,7 +146,16 @@ describe("settleStockForEdit ADJUSTS the marker", () => {
           deps,
           t.tx,
           order,
-          [{ id: "L1", productId: "p1", qty: heldQty, deliveredQty: 0, status: "PENDING" }],
+          [
+            {
+              id: "L1",
+              createdAt: null,
+              productId: "p1",
+              qty: heldQty,
+              deliveredQty: 0,
+              status: "PENDING",
+            },
+          ],
           [{ id: "L1", productId: "p1", qty: finalQty }],
           user,
           undefined,
@@ -191,8 +200,8 @@ describe("settleStockForEdit ADJUSTS the marker", () => {
       t.tx,
       order,
       [
-        { id: "A", productId: "p1", qty: 2, deliveredQty: 0, status: "PENDING" },
-        { id: "B", productId: "p1", qty: 2, deliveredQty: 0, status: "PENDING" },
+        { id: "A", createdAt: null, productId: "p1", qty: 2, deliveredQty: 0, status: "PENDING" },
+        { id: "B", createdAt: null, productId: "p1", qty: 2, deliveredQty: 0, status: "PENDING" },
       ],
       [
         { id: "A", productId: "p1", qty: 4 },
@@ -220,7 +229,7 @@ describe("settleStockForEdit ADJUSTS the marker", () => {
       deps,
       t.tx,
       order,
-      [{ id: "L1", productId: "p1", qty: 10, deliveredQty: 0, status: "PENDING" }],
+      [{ id: "L1", createdAt: null, productId: "p1", qty: 10, deliveredQty: 0, status: "PENDING" }],
       [],
       user,
       { notes: "DEMOTE" },
@@ -235,8 +244,8 @@ describe("restoreStockForReopen SETs the marker (its own value, never the stale 
     const rows = [row("A", 0, 5), row("B", 1, 5)];
     const { tx } = fakeTx([prod(4)], rows);
     await restoreStockForReopen(deps, tx, "o-1", [
-      { id: "A", productId: "p1", qty: 6, deliveredQty: 0 },
-      { id: "B", productId: "p1", qty: 6, deliveredQty: 0 },
+      { id: "A", createdAt: null, productId: "p1", qty: 6, deliveredQty: 0 },
+      { id: "B", createdAt: null, productId: "p1", qty: 6, deliveredQty: 0 },
     ]);
     expect([marker(rows, "A"), marker(rows, "B")]).toEqual([2, 6]);
   });
@@ -245,7 +254,7 @@ describe("restoreStockForReopen SETs the marker (its own value, never the stale 
     const rows = [row("A", 0, 5)];
     const { tx } = fakeTx([prod(500)], rows);
     await restoreStockForReopen(deps, tx, "o-1", [
-      { id: "A", productId: "p1", qty: 6, deliveredQty: 0 },
+      { id: "A", createdAt: null, productId: "p1", qty: 6, deliveredQty: 0 },
     ]);
     expect(marker(rows, "A")).toBe(0);
   });
@@ -262,7 +271,16 @@ describe("recreate-mode create-merge fold CARRIES the held markers (SA-716 M2)",
           deps,
           t.tx,
           order,
-          [{ id: "old", productId: "p1", qty: heldQty, deliveredQty: 0, status: "PENDING" }],
+          [
+            {
+              id: "old",
+              createdAt: null,
+              productId: "p1",
+              qty: heldQty,
+              deliveredQty: 0,
+              status: "PENDING",
+            },
+          ],
           [{ id: "new", productId: "p1", qty: finalQty }],
           user,
           undefined,
@@ -299,7 +317,7 @@ describe("reopen SETs every re-taken line, even a product with a zero stock delt
     const rows = [row("A", 0, 5)];
     const { tx } = fakeTx([prod(500)], rows);
     await restoreStockForReopen(deps, tx, "o-1", [
-      { id: "A", productId: "p1", qty: 6, deliveredQty: 6 },
+      { id: "A", createdAt: null, productId: "p1", qty: 6, deliveredQty: 6 },
     ]);
     expect(marker(rows, "A")).toBe(0);
   });

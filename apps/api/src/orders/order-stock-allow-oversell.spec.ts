@@ -61,6 +61,7 @@ const prod = (stock: number): P => ({
   unitsPerBox: null,
 });
 const line = (qty: number) => ({
+  createdAt: null,
   productId: "p",
   qty,
   boxes: null,

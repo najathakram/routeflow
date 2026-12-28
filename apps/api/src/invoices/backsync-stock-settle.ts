@@ -42,7 +42,7 @@ export async function settleBackSyncStock(
   db: Prisma.TransactionClient,
   deps: OrderStockDeps,
   order: { id: string; status: string },
-  held: Array<HeldLine & StockLineUnits>,
+  held: Array<HeldLine & StockLineUnits & { createdAt: Date }>,
   actorId: string | null = null,
 ): Promise<void> {
   if (order.status === OrderStatus.DRAFT || order.status === OrderStatus.CANCELLED) return;

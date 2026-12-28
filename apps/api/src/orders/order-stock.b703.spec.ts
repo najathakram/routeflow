@@ -146,6 +146,13 @@ describe("B703 — decrementStockForSale moves the counter and books the row in 
 
 describe("B703 — settleStockForEdit settles the delta and the undelivered cap in PIECES", () => {
   const order = { id: "o-1", status: "PENDING" };
+  const boxes = (qty: number) => ({
+    productId: "p12",
+    qty,
+    boxes: null,
+    pieces: null,
+    unitsPerBox: null,
+  });
 
   it("an increase of one box on a box-unaware line decrements 12 and books −12", async () => {
     const products = [pack12()];
@@ -155,7 +162,7 @@ describe("B703 — settleStockForEdit settles the delta and the undelivered cap 
       deps,
       tx,
       order,
-      [{ productId: "p12", qty: 2, boxes: null, pieces: null, unitsPerBox: null }],
+      [{ ...boxes(2), createdAt: null }],
       [{ productId: "p12", qty: 3, boxes: null, pieces: null, unitsPerBox: null }],
     );
 
@@ -170,7 +177,7 @@ describe("B703 — settleStockForEdit settles the delta and the undelivered cap 
       deps,
       tx,
       order,
-      [{ productId: "p12", qty: 2, deliveredQty: 1, boxes: null, pieces: null, unitsPerBox: null }],
+      [{ ...boxes(2), createdAt: null, deliveredQty: 1 }],
       [],
     );
 
@@ -186,7 +193,7 @@ describe("B703 — settleStockForEdit settles the delta and the undelivered cap 
       deps,
       tx,
       order,
-      [{ productId: "p12", qty: 2, boxes: null, pieces: null, unitsPerBox: null }],
+      [{ ...boxes(2), createdAt: null }],
       [{ productId: "p12", qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12 }],
     );
 
@@ -196,7 +203,7 @@ describe("B703 — settleStockForEdit settles the delta and the undelivered cap 
 
   it("an unchanged box-unaware line neither locks nor reads (the short circuit holds at any pack)", async () => {
     const { tx } = fakeTx([pack12()]);
-    const line = { productId: "p12", qty: 2, boxes: null, pieces: null, unitsPerBox: null };
+    const line = { ...boxes(2), createdAt: null };
 
     await settleStockForEdit(deps, tx, order, [line], [{ ...line }]);
 
@@ -212,7 +219,7 @@ describe("B703 — settleStockForEdit settles the delta and the undelivered cap 
       deps,
       tx,
       order,
-      [{ productId: "pl", qty: 5 }],
+      [{ createdAt: null, productId: "pl", qty: 5 }],
       [{ productId: "pl", qty: 3 }],
     );
 

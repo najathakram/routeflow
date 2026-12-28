@@ -60,6 +60,7 @@ function fakeTx(products: P[]) {
 
 const pack12 = (): P => ({ id: "p12", name: "Water 12pk", currentStock: 100, unitsPerBox: 12 });
 const line = (qty: number) => ({
+  createdAt: null,
   productId: "p12",
   qty,
   boxes: null,

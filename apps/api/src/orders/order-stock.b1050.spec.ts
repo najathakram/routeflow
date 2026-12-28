@@ -67,6 +67,7 @@ const prod = (stock: number): P => ({
 const order = { id: "o-1", status: "PENDING" };
 const held = (id: string | undefined, qty: number, deliveredQty: number) => ({
   ...(id ? { id } : {}),
+  createdAt: null,
   productId: "p1",
   qty,
   deliveredQty,
@@ -125,8 +126,8 @@ describe("B1050 — settleStockForEdit books max(q, delivered) per matched line"
     const products = [prod(100)];
     const { tx, rows } = fakeTx(products);
     await restoreStockForReopen(deps, tx, "o-1", [
-      { productId: "p1", qty: 6, deliveredQty: 10 },
-      { productId: "p1", qty: 5, deliveredQty: 0 },
+      { createdAt: null, productId: "p1", qty: 6, deliveredQty: 10 },
+      { createdAt: null, productId: "p1", qty: 5, deliveredQty: 0 },
     ]);
     expect(products[0].currentStock).toBe(95);
     expect(rows()).toEqual([-5]);
@@ -173,7 +174,8 @@ describe("B1050 T7 — #3244's carrier refusals run on RAW deltas, before any ef
   it("an unlisted-line delta refuses even when the product side nets to zero", async () => {
     const products = [prod(90)];
     const { tx, updates } = fakeTx(products);
-    const heldRows = [held("L1", 6, 10), { id: "u1", productId: null, qty: 2, status: "PENDING" }];
+    const unlisted = { id: "u1", createdAt: null, productId: null, qty: 2, status: "PENDING" };
+    const heldRows = [held("L1", 6, 10), unlisted];
     const final = [line("L1", 6), { id: "u1", productId: null, qty: 1 }];
     const run = settleStockForEdit(deps, tx, order, heldRows, final, undefined, undefined, {
       blockCredits: true,

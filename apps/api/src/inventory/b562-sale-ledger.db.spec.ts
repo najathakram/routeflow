@@ -226,7 +226,9 @@ describeDb("B562 PR-2 sale ledger — real Postgres", () => {
   it("edit +2 then −1 → two SALE rows, each stockAfter equal to the counter right after its write", async () => {
     const w = await seedWorld("edit");
     const order = { id: w.orderId, status: "PENDING" };
-    const line = (qty: number) => [{ productId: w.productId, qty, status: "PENDING" }];
+    const line = (qty: number) => [
+      { createdAt: null, productId: w.productId, qty, status: "PENDING" },
+    ];
     await inTx(w, (tx) =>
       decrementStockForSale(deps(w), tx, [{ productId: w.productId, qty: 5 }], true, {
         orderId: w.orderId,
@@ -263,8 +265,8 @@ describeDb("B562 PR-2 sale ledger — real Postgres", () => {
       ),
     );
     const held = [
-      { productId: w.productId, qty: 10, deliveredQty: 4, status: "PENDING" },
-      { productId: w.otherProductId, qty: 3, deliveredQty: 3, status: "PENDING" },
+      { createdAt: null, productId: w.productId, qty: 10, deliveredQty: 4, status: "PENDING" },
+      { createdAt: null, productId: w.otherProductId, qty: 3, deliveredQty: 3, status: "PENDING" },
     ];
     await inTx(w, (tx) =>
       settleStockForEdit(
@@ -291,7 +293,7 @@ describeDb("B562 PR-2 sale ledger — real Postgres", () => {
     // uncancel: the delivered portion is modelled as already held, so the re-take is exactly the credit.
     await inTx(w, (tx) =>
       restoreStockForReopen(deps(w), tx, w.orderId, [
-        { productId: w.productId, qty: 10, deliveredQty: 4 },
+        { createdAt: null, productId: w.productId, qty: 10, deliveredQty: 4 },
       ]),
     );
     expect(await counter(w.productId)).toBe(90);
@@ -407,7 +409,7 @@ describeDb("B562 PR-2 sale ledger — real Postgres", () => {
         deps(w),
         tx,
         { id: w.orderId, status: "PENDING" },
-        [{ ...boxUnaware, qty: 2, deliveredQty: 1, status: "PENDING" }],
+        [{ ...boxUnaware, createdAt: null, qty: 2, deliveredQty: 1, status: "PENDING" }],
         [],
         operator(w),
         { notes: "CANCEL" },
@@ -437,7 +439,7 @@ describeDb("B562 PR-2 sale ledger — real Postgres", () => {
         deps(w),
         tx,
         { id: w.orderId, status: "PENDING" },
-        [{ productId: w.productId, qty: 8, status: "PENDING" }],
+        [{ createdAt: null, productId: w.productId, qty: 8, status: "PENDING" }],
         [{ productId: w.productId, qty: 5 }],
         operator(w),
       ),

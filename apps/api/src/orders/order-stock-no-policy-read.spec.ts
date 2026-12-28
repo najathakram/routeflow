@@ -87,6 +87,7 @@ describe("stock paths issue zero policy queries (behavioural)", () => {
   it("settleStockForEdit", async () => {
     const { tx, policyAccesses, wasLocked } = spyTx(10);
     const line = (qty: number) => ({
+      createdAt: null,
       productId: "p",
       qty,
       boxes: null,
