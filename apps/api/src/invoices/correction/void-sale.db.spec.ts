@@ -40,7 +40,6 @@ import { EntitlementsService } from "../../billing/entitlements.service";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import { NumberingService } from "../../import/numbering.service";
 import { InventoryService } from "../../inventory/inventory.service";
-import { setupBillUnitRig } from "../../vendor-bills/testing/bill-unit-db-rig";
 import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
@@ -72,11 +71,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
-    await h.prisma.stockCountSession.deleteMany(w); // its lines go with it
     await h.prisma.stockLot.deleteMany(w);
-    await h.prisma.vendorBillItem.deleteMany(w);
-    await h.prisma.vendorBill.deleteMany(w);
-    await h.prisma.supplier.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
     await h.prisma.driver.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
@@ -1947,15 +1942,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     const field = async (s: Seeded): Promise<any> =>
       ((await as(s, () => h.invoicesService.findOne(s.invoice.id, s.principal))) as any)
         .goodsStillOut ?? null;
-    /** null, or per product "A 10", with "held 20" and "in <count>" when there are any. */
+    /** null, or per product "A 10". */
     const sign = async (s: Seeded) =>
-      (await field(s))?.products.map((p: any) =>
-        [
-          `${p.name[0]} ${p.pieces}`,
-          ...(p.held ? [`held ${p.held}`] : []),
-          ...(p.openCount ? [`in ${p.openCount}`] : []),
-        ].join(", "),
-      ) ?? null;
+      (await field(s))?.products.map((p: any) => `${p.name[0]} ${p.pieces}`) ?? null;
     const inventory = () =>
       new InventoryService(h.prisma, {
         fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }),
@@ -1980,40 +1969,6 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await plainVoid(s);
       return s;
     };
-    /** Another order for 20 of A that hasn't gone out. */
-    const another = async (s: Seeded) => {
-      const items = [{ productId: s.pA.id, qty: 20 }];
-      await as(s, () =>
-        h.orders.createSale(
-          { customerId: s.customerId, items, deliveredNow: false } as any,
-          s.principal,
-        ),
-      );
-      return h.prisma.order.findFirstOrThrow({
-        where: { tenantId: s.tenantId, id: { not: s.order.id } },
-      });
-    };
-    /** A supplier bill for A, received through the real VendorBillsService in this sale's tenant. */
-    const receiveBill = async (s: Seeded, qty: number) => {
-      const supplier = await h.prisma.supplier.create({
-        data: { tenantId: s.tenantId, name: "Acme Supply" },
-      });
-      const rig = await setupBillUnitRig(async () => s.pA);
-      const w = {
-        tenantId: s.tenantId,
-        userId: s.principal.sub,
-        supplierId: supplier.id,
-        productId: s.pA.id,
-      };
-      try {
-        const today = new Date().toISOString().slice(0, 10);
-        const bill = await rig.createBill(w, [rig.line(w, { qty, unitCost: 2 })], today);
-        await rig.receive(w, bill.id);
-      } finally {
-        await rig.cleanup();
-      }
-    };
-
     it("C-1 the void moves nothing: 90, and the page names 10 of A", async () => {
       const s = await voided();
       expect(await onHand(s.pA.id)).toBe(90);
@@ -2023,46 +1978,17 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         orderId: s.order.id,
         orderNumber,
         reopened: false,
-        products: [{ id, name, unit, unitsPerBox, pieces: 10, held: 0, openCount: null }],
+        products: [{ id, name, unit, unitsPerBox, pieces: 10 }],
       });
     }, 90_000);
 
-    it("C-2 another order of 20: held until it goes out; 80 counted, then delivered, 80", async () => {
-      const s = await voided();
-      const { id, status } = await another(s);
-      const put = (to: any) => h.prisma.order.update({ where: { id }, data: { status: to } });
-      expect(await onHand(s.pA.id)).toBe(70);
-      expect(await sign(s)).toEqual(["A 10, held 20"]);
-      await put("DRAFT");
-      expect(await sign(s)).toEqual(["A 10, held 20"]);
-      await put("OUT_FOR_DELIVERY");
-      expect(await sign(s)).toEqual(["A 10"]);
-      await put(status);
-      await count(s, 80); // 100 on the shelf less the 20 the form names
-      await move(s, id, ...(status === "CONFIRMED" ? [] : ["CONFIRMED"]), "DELIVERED");
-      expect(await onHand(s.pA.id)).toBe(80); // 100 when the 20 aren't left out
-    }, 90_000);
-
-    it("C-3 in an open count: the page names it; 100 typed there and saved: 100, and nothing left", async () => {
-      const s = await voided();
-      const who = s.principal as any;
-      const { id } = (await as(s, () =>
-        inventory().startStockCountSession({ name: "Morning" } as any, who),
-      )) as any;
-      const line = { productId: s.pA.id, countedQty: 100 } as any;
-      await as(s, () => inventory().upsertStockCountLine(id, line, who));
-      expect(await sign(s)).toEqual([`A 10, in ${id}`]);
-      await as(s, () => inventory().commitStockCountSession(id, {} as any, who));
-      expect([await onHand(s.pA.id), await sign(s)]).toEqual([100, null]);
-    }, 90_000);
-
     it.each([[["CONFIRMED"]], [["CONFIRMED", "PENDING", "DRAFT"]]])(
-      "C-4 set back through %s, then voided: open again, its own 10 are held, 90",
+      "C-4 set back through %s, then voided: named as open again, 90",
       async (steps) => {
         const s = await seed({ on: false });
         await move(s, s.order.id, ...steps);
         await plainVoid(s);
-        expect(await field(s)).toMatchObject({ reopened: true, products: [{ held: 10 }] });
+        expect(await field(s)).toMatchObject({ reopened: true, products: [{ pieces: 10 }] });
         expect(await onHand(s.pA.id)).toBe(90);
       },
       90_000,
@@ -2080,7 +2006,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       await plainVoid(s, fresh.id);
       expect(await field(s)).toMatchObject({
         reopened: false,
-        products: [{ pieces: 10, held: 0 }],
+        products: [{ pieces: 10 }],
       });
       await count(s, 100);
       expect([await onHand(s.pA.id), await sign(s)]).toEqual([100, null]);
@@ -2150,13 +2076,5 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       },
       90_000,
     );
-
-    it("C-10 voided, a supplier bill of 10 received, 100 counted: 100", async () => {
-      const s = await voided();
-      await receiveBill(s, 10);
-      expect(await onHand(s.pA.id)).toBe(100);
-      await count(s, 100);
-      expect(await onHand(s.pA.id)).toBe(100); // 110 with the withdrawn put-back press
-    }, 90_000);
   });
 });

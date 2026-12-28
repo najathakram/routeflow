@@ -88,14 +88,9 @@ function Segmented<T extends string>({
 export function CountAdjustModal({
   product,
   onClose,
-  held,
-  startReason,
 }: {
   product: CountTarget;
   onClose: () => void;
-  /** W-3319: pieces to leave out of a count: on the shelf, but already off the stock for orders that haven't gone out. */
-  held?: number;
-  startReason?: AdjustmentReason;
 }) {
   const unitsEnabled = useUnitsEnabled();
   const ladder = useProductUnits(product.id, unitsEnabled);
@@ -109,7 +104,7 @@ export function CountAdjustModal({
     mode: "SET",
     sign: "-",
     quantities: {},
-    reason: startReason ?? "",
+    reason: "",
     note: "",
     date: "",
   });
@@ -204,12 +199,6 @@ export function CountAdjustModal({
           <legend className="mb-1 block text-xs text-navy">
             {form.mode === "SET" ? "Counted" : "Amount"}
           </legend>
-          {held !== undefined && form.mode === "SET" && (
-            <p className="text-sm text-navy">
-              Leave out goods for orders that haven&apos;t gone out. RouteFlow already took them off
-              {held > 0 ? `: ${stockWithWord(held, options)} right now` : null}.
-            </p>
-          )}
           {options.map((o, i) => {
             const text = form.quantities[o.value] ?? "";
             const err = rowProblem(o, text, options);

@@ -1,15 +1,13 @@
 import { HttpException } from "@nestjs/common";
 import { OrderStatus, type Prisma } from "@prisma/client";
 import type { GoodsStillOut } from "@routeflow/types";
-import { findOpenCountConflicts } from "../../inventory/stock-count-seed";
-import { orderStockReference } from "../../orders/order-stock";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { SHIPPED_STATUSES } from "../../orders/shipment-notifications";
 import { bookedOutByProduct } from "../../returns/returns-pieces.util";
 import { assertNotAlreadyReturnedInTx } from "./take-back-payments";
 
-/** Orders whose goods are on the shelf although stock has already taken them off. */
-const WAITING = ["DRAFT" as const, ...CANCEL_CREDITS_FROM.filter((s) => !SHIPPED_STATUSES.has(s))];
+/** A delivered order set back to one of these hasn't gone out again. */
+const SET_BACK = ["DRAFT", ...CANCEL_CREDITS_FROM.filter((s) => !SHIPPED_STATUSES.has(s))];
 
 /** W-3319: what a delivered sale still has booked out once its last invoice is void; null = nothing to say. Moves nothing. */
 export async function goodsStillOut(
@@ -21,7 +19,7 @@ export async function goodsStillOut(
     where: { id: inv.orderId, invoices: { none: { status: { not: "VOID" } } } },
     include: { invoices: true, lineItems: { where: { deliveredQty: { gt: 0 } } } },
   });
-  const reopened = !!order?.lineItems.length && WAITING.includes(order.status);
+  const reopened = !!order?.lineItems.length && SET_BACK.includes(order.status);
   if (!order || !(reopened || order.status === "DELIVERED")) return null;
   const firstVoid = await db.auditLog.findFirst({
     where: { action: "invoice.voided", entityId: { in: order.invoices.map((i) => i.id) } },
@@ -38,36 +36,20 @@ export async function goodsStillOut(
     orderBy: { name: "asc" },
   });
   if (!firstVoid || products.length === 0) return null;
-  const ids = products.map((p) => p.id);
   try {
-    await assertNotAlreadyReturnedInTx(db, order.id, ids);
+    await assertNotAlreadyReturnedInTx(
+      db,
+      order.id,
+      products.map((p) => p.id),
+    );
   } catch (e) {
     if (e instanceof HttpException) return null;
     throw e;
   }
-  const waiting = await db.order.findMany({
-    where: { status: { in: WAITING }, lineItems: { some: { productId: { in: ids } } } },
-    select: { id: true },
-  });
-  const sold = await db.stockMovement.groupBy({
-    by: ["productId"],
-    where: {
-      productId: { in: ids },
-      type: "SALE",
-      reference: { in: waiting.map((o) => orderStockReference(o.id)) },
-    },
-    _sum: { quantity: true },
-  });
-  const open = await findOpenCountConflicts(db, ids);
   return {
     orderId: order.id,
     orderNumber: order.orderNumber,
     reopened,
-    products: products.map((p) => ({
-      ...p,
-      pieces: booked.get(p.id)!,
-      held: 0 - Number(sold.find((s) => s.productId === p.id)?._sum.quantity ?? 0),
-      openCount: open.find((c) => c.productId === p.id)?.sessionId ?? null,
-    })),
+    products: products.map((p) => ({ ...p, pieces: booked.get(p.id)! })),
   };
 }

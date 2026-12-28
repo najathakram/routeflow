@@ -257,10 +257,9 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
       orderId: "o1",
       orderNumber: "ORD-00001",
       reopened: false,
-      products: [{ ...product, held: 0, openCount: null }],
+      products: [product],
     };
     renderWithProviders(<InvoiceDetailPage />);
-    expect(screen.getByText("Acme Widget: 10 ea")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Count Acme Widget" })).toBeEnabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Acme Widget: 10 ea");
   });
 });

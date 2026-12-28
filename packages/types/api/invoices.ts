@@ -155,11 +155,11 @@ export interface InvoiceEditFields {
   orderRevisionNumber?: number;
 }
 
-/** W-3319: `pieces` this voided sale has booked out; `held` for orders that haven't gone out (on the shelf, already off stock). */
+/** W-3319: per product, the `pieces` a voided sale still has booked out of stock. */
 export interface GoodsStillOut {
   orderId: string;
   orderNumber: string | null;
-  /** Set back from Delivered: the goods stay off the stock until the order goes out. */
+  /** The order was set back from Delivered: it can go out again. */
   reopened: boolean;
   products: Array<{
     id: string;
@@ -167,9 +167,6 @@ export interface GoodsStillOut {
     unit: string;
     unitsPerBox: number | null;
     pieces: number;
-    held: number;
-    /** The open stock count that holds this product: it is counted there. */
-    openCount: string | null;
   }>;
 }
 
