@@ -1994,6 +1994,7 @@ export class InlineReturnsService {
         select: { amount: true, amountUsed: true, status: true },
       });
       if (!note || note.status === "VOID") return ret;
+      // scan-ok: draft-payment-not-void — method-scoped to CREDIT_NOTE, never written as DRAFT.
       const uses = await db.invoicePayment.findMany({
         where: { creditNoteId: ret.creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
         orderBy: [{ paidAt: "asc" }, { id: "asc" }],
