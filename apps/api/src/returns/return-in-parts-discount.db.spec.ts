@@ -11,6 +11,7 @@ import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
+import { refundableInvoiceOf, refundableLineShare } from "@routeflow/pricing";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -238,6 +239,9 @@ async function buildHarness() {
   /** The return page: the amount it shows and what its first press sends (in cash, the cash left when the old figure fits it). */
   async function press(s: Seed, id: string, tender?: Tender) {
     const { refundable, refundEstimate, cashLeft } = await windowOf(s, id);
+    // a server from before W-3198 sends no `refundable`: the page shows its figure and sends no amount
+    if (refundable == null)
+      return { shown: refundEstimate, dto: tender ? { method: "EXTERNAL_REFUND", tender } : {} };
     if (!tender) return { shown: refundable, dto: {} };
     const less = tender === "CASH" && cashLeft < refundable && refundEstimate <= cashLeft;
     const shown = Number(less ? cashLeft : refundable);
@@ -245,6 +249,8 @@ async function buildHarness() {
   }
   const refund = (s: Seed, id: string, dto: object) =>
     inTenant(s, () => returns.processRefund(id, dto as any, actor(s)));
+  const bill = (s: Seed, n: number) =>
+    prisma.invoice.findUniqueOrThrow({ where: { id: s.invIds[n] }, include: { items: true } });
   const given = async (id: string) =>
     Number((await prisma.return.findUniqueOrThrow({ where: { id } })).refundAmount);
   /** A credit memo by hand: without lines, or on one line of invoice `n`. */
@@ -293,6 +299,7 @@ async function buildHarness() {
     windowOf,
     press,
     given,
+    bill,
     olderMemo,
     seenBy,
     refund,
@@ -394,6 +401,23 @@ describeDb(
       expect(got.map((g) => g.amount)).toEqual([1.81, 2.74, 1.81]); // 6.36 billed
     });
 
+    it("the same with a delivery fee: the goods end at exactly what they cost, the fee stays", async () => {
+      const a = { p: "A", qty: 7, price: 0.99, taxRate: 0.02 };
+      const s = await h.seed([{ lines: [a], discount: 1.39, fee: 7, paid: 999 }]);
+      const goods = refundableLineShare({
+        invoice: refundableInvoiceOf(await h.bill(s, 0)),
+        lineId: (await h.bill(s, 0)).items.find((it) => it.productId)!.id,
+        returnedQty: 7,
+        prior: { qty: 0, net: 0, tax: 0, categoryTax: 0 },
+      }).total;
+      const got = [
+        await h.back(s, [["A", 2]], "CASH"),
+        await h.back(s, [["A", 3]]),
+        await h.back(s, [["A", 2]], "CASH"),
+      ];
+      expect(sum(got.map((g) => g.amount))).toBe(goods);
+    });
+
     it.each([
       [
         "two rates of tax",
@@ -491,11 +515,14 @@ describeDb(
         });
       });
 
-      it.each(["CARD", "CHECK", undefined] as const)("the fifth by %s: all 5.20", async (tender) => {
-        const { s, id } = await last();
-        await h.refund(s, id, (await h.press(s, id, tender)).dto);
-        expect(await h.given(id)).toBe(5.2);
-      });
+      it.each(["CARD", "CHECK", undefined] as const)(
+        "the fifth by %s: all 5.20",
+        async (tender) => {
+          const { s, id } = await last();
+          await h.refund(s, id, (await h.press(s, id, tender)).dto);
+          expect(await h.given(id)).toBe(5.2);
+        },
+      );
 
       it("only staff read the new figures", async () => {
         const { s, id } = await last();

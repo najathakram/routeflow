@@ -586,7 +586,13 @@ describe("ReturnsService.processRefund → dispute creates a store credit (P5-13
   });
   it.each([
     ["two invoices of 50, 90 credited: 20 is cut to 10", [5, 5], 90, 2, 10],
-    ["90 and 60, the older one 60 credited: 50 is given, no refusal for its own 30", [9, 6], 60, 5, 50],
+    [
+      "90 and 60, the older one 60 credited: 50 is given, no refusal for its own 30",
+      [9, 6],
+      60,
+      5,
+      50,
+    ],
     ["one invoice of 100, 70 credited: 50 is cut to 30", [10], 70, 5, 30],
     ["one invoice of 100, all of it credited: it closes at 0", [10], 100, 5, 0],
   ])("REG-B53 / W-3198 %s", async (_, qtys, credited, qty, amount) => {

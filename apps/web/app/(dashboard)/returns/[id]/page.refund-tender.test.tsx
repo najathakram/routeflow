@@ -165,7 +165,9 @@ describe("Resolve Return: the cash left from the sale (W-3198)", () => {
   it("the same for a walk-in: Card is chosen already, one press finishes", async () => {
     const { dialog, select } = await openRefund(short, true);
     expect(select.value).toBe("CARD");
-    expect(within(dialog).getByRole("status")).toHaveTextContent("Choose card or check for the $5.20.");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Choose card or check for the $5.20.",
+    );
     expect(resolve(dialog)).toMatchObject({ tender: "CARD", amountShown: 5.2 });
   });
 

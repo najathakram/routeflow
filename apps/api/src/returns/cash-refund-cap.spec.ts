@@ -59,10 +59,12 @@ const run = async (
 
 describe("W-3198: more than the cash left, although the old figure fitted it", () => {
   const ask = (listAmount: number | undefined, cash: number) =>
-    assertCashRefundWithinCap(
-      fakeTx({ pay: [{ amount: cash, invoice: { orderId: "o1" } }] }).tx,
-      { returnId: "ret-now", tender: "CASH", perOrder: new Map([["o1", 25.98]]), listAmount },
-    );
+    assertCashRefundWithinCap(fakeTx({ pay: [{ amount: cash, invoice: { orderId: "o1" } }] }).tx, {
+      returnId: "ret-now",
+      tender: "CASH",
+      perOrder: new Map([["o1", 25.98]]),
+      listAmount,
+    });
   const refused = { response: { code: "REFUND_EXCEEDS_CASH_PAID" } };
 
   it("21.98 before, 25.98 now, 24.68 of cash: the 24.68 is given back", async () => {

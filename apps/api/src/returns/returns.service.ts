@@ -97,7 +97,7 @@ import {
 } from "./counter-close-lock";
 import { assertCounterWindowOpen } from "./counter-close-window";
 import { refundTenderData, refundTenderOfColumn } from "./refund-tender";
-import { roundMoney, scaleFrozenSplit, unitWords } from "@routeflow/pricing";
+import { refundableLineShare, roundMoney, scaleFrozenSplit, unitWords } from "@routeflow/pricing";
 import type { ProcessRefundDto } from "./dto/process-refund.dto";
 import { CREDIT_SOURCE_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
@@ -1381,16 +1381,18 @@ export class ReturnsService {
    * that brings back the last billed goods also takes the cents that rounding left.
    */
   private async fitToRoom(
-    priced: { split: RefundSplit; lastCents?: number },
+    priced: { split: RefundSplit; last?: { cents: number; goods: number } },
     order: any,
     db: any,
   ): Promise<RefundSplit> {
     const given = await loadOrderRefundRoom(db, { orderId: order?.id });
     if (!given) return priced.split;
-    const left = roundMoney(given.room - splitTotal(priced.split));
-    return left < 0 || (left > 0 && left <= (priced.lastCents ?? 0))
-      ? scaleFrozenSplit(priced.split, Math.max(0, given.room))
-      : priced.split;
+    const asked = splitTotal(priced.split);
+    const { cents, goods } = priced.last ?? { cents: 0, goods: 0 };
+    // a charge with no goods (a delivery fee) never comes back: it stays in the room, and is not rounding
+    const due = roundMoney(given.room - given.billed + goods);
+    const fits = due > asked && roundMoney(due - asked) <= cents ? due : asked;
+    return scaleFrozenSplit(priced.split, Math.max(0, Math.min(fits, given.room)));
   }
 
   /**
@@ -1613,8 +1615,8 @@ export class ReturnsService {
     split: RefundSplit;
     atList?: RefundSplit;
     shares?: ReadonlyMap<string, number>;
-    /** W-3198: the rounding this return may make up, because it brings back the last billed goods; else 0 */
-    lastCents?: number;
+    /** W-3198: set when this return brings back the last billed goods: the rounding it may make up, and what all goods cost */
+    last?: { cents: number; goods: number };
   } {
     // B1458: every pricer (list, detail, external refund, the mint) prices the BILLED part only (idempotent on billed items)
     items = billedItemsOf(items);
@@ -1732,14 +1734,20 @@ export class ReturnsService {
       split = NO_SPLIT;
       atList = NO_SPLIT;
     }
-    // a charge with no goods (a delivery fee) never comes back, so what is left of such an order is not rounding
     const goodsOut = billedAll.some(
       (it) =>
+        it.productId &&
         Number(it.subtotal) > 0 &&
         Number(it.qty) - (credited.get(it.id)?.qty ?? 0) - (taken.get(it.id) ?? 0) > 0.002,
     );
     const priorItems = [...credited.values()].reduce((t, c) => t + (c.items ?? 0), 0);
-    const lastCents = amount > 0 && !goodsOut ? creditDriftTol(priorItems) : 0;
+    const last = { cents: amount > 0 && !goodsOut ? creditDriftTol(priorItems) : 0, goods: 0 };
+    const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
+    for (const inv of last.cents > 0 ? creditable : [])
+      for (const it of inv.items.filter((l: any) => l.productId)) {
+        const whole = { lineId: it.id, returnedQty: Number(it.qty), prior };
+        last.goods += refundableLineShare({ invoice: toRefundableInvoice(inv), ...whole }).total;
+      }
 
     // 2+ creditable invoices (SA-1051): the source is the invoice the fill touched LAST, so create()'s per-invoice cap still
     // applies, on the invoice the goods were billed on. billedBasisFor gates it.
@@ -1750,7 +1758,7 @@ export class ReturnsService {
       split,
       atList,
       shares: touched,
-      lastCents,
+      last,
       ...why,
     };
   }
