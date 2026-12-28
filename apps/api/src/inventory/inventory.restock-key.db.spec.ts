@@ -151,7 +151,12 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     const first = await restock(w, {}, key);
     const second = await restock(w, {}, key);
     expect(await booked(w)).toEqual(ONCE);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 110 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 110,
+      savedAt: asJson(first).createdAt,
+    });
   }, 60_000);
 
   it("R-2: the same at one moment on two connections counts once", async () => {
@@ -167,7 +172,7 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     const saved = await answers();
     expect(await booked(w)).toEqual(ONCE);
     const [first, repeat] = asJson(saved).sort((a: any) => (a.replayed ? 1 : -1));
-    expect(repeat).toEqual({ ...first, replayed: true, stockNow: 110 }); // never the 100 of before the wait
+    expect(repeat).toEqual({ ...first, replayed: true, stockNow: 110, savedAt: first.createdAt }); // never the 100 of before the wait
   }, 60_000);
 
   it("R-3: 2 boxes of 12 at 60.00 a box, twice: 124 at 2.5806", async () => {
@@ -187,7 +192,12 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     const second = await restock(w, sized, key);
     expect(await booked(w)).toEqual({ movements: 1, lots: [24], stock: 124, average: "2.5806" });
     expect(asJson(first).sizeChanged).toBe(true);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 124 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 124,
+      savedAt: asJson(first).createdAt,
+    });
   }, 60_000);
 
   it("R-4: a failed lot write saves nothing and no key; the same key then saves, once", async () => {
@@ -263,7 +273,12 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
       } as never,
     });
     const second = await restock(w, dated, key);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 110 });
+    expect(asJson(second)).toEqual({
+      ...asJson(first),
+      replayed: true,
+      stockNow: 110,
+      savedAt: asJson(first).createdAt,
+    });
     expect(await booked(w)).toEqual(ONCE);
     await expect(restock(w, dated, randomUUID())).rejects.toMatchObject({
       response: { code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD },
@@ -376,5 +391,91 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     await restock(b, {}, key);
     expect(await booked(a)).toEqual(ONCE);
     expect(await booked(b)).toEqual(ONCE);
+  }, 60_000);
+
+  const lastAdjustment = (w: World) =>
+    prisma.stockMovement.findFirstOrThrow({
+      where: { productId: w.productId, type: "ADJUSTMENT" },
+      orderBy: { createdAt: "desc" },
+    });
+
+  it.each<[string, (w: World) => Promise<unknown>, number]>([
+    ["a colleague took 10 out", (w) => adjust(w, -10), -10],
+    ["Set count 112 from 110", (w) => count(w, 112), 2],
+    ["10 out and 10 back", async (w) => [await adjust(w, -10), await adjust(w, 10)], 0],
+  ])(
+    "W-3351: %s: the repeat says when it was saved, the net since and the last one's time",
+    async (_name, since, net) => {
+      const w = await seedWorld("since");
+      const key = randomUUID();
+      const first = asJson(await restock(w, {}, key));
+      await since(w);
+      const last = await lastAdjustment(w);
+      expect(asJson(await restock(w, {}, key))).toMatchObject({
+        replayed: true,
+        savedAt: first.createdAt,
+        correctedSince: net,
+        correctedAt: last.createdAt.toISOString(),
+      });
+    },
+    60_000,
+  );
+
+  const sell10 = async (w: World) => {
+    const sold = { type: "SALE", quantity: -10, tenantId: w.tenantId, productId: w.productId };
+    await prisma.stockMovement.create({ data: sold as never });
+    await prisma.product.update({
+      where: { id: w.productId },
+      data: { currentStock: { decrement: 10 } },
+    });
+  };
+  const otherProduct = async (w: World) => {
+    const row = await prisma.product.create({
+      data: {
+        name: "Acme Gadget",
+        unit: "ea",
+        pricePerUnit: 10,
+        currentStock: 100,
+        tenantId: w.tenantId,
+      },
+    });
+    await adjust({ ...w, productId: row.id }, -10);
+  };
+  const nothing = async () => undefined;
+
+  it.each<[string, (w: World) => Promise<unknown>, (w: World) => Promise<unknown>]>([
+    ["10 sold only", nothing, sell10],
+    ["an adjustment of another product", nothing, otherProduct],
+    ["another business's adjustment", nothing, async () => adjust(await seedWorld("else"), -10)],
+    ["an adjustment before the first save", (w) => adjust(w, -10), nothing],
+  ])(
+    "W-3351: %s: the repeat names no correction",
+    async (_name, before, since) => {
+      const w = await seedWorld("none");
+      const key = randomUUID();
+      await before(w);
+      await restock(w, {}, key);
+      await since(w);
+      const repeat = asJson(await restock(w, {}, key));
+      expect(repeat).toMatchObject({ replayed: true, savedAt: expect.any(String) });
+      expect(repeat).not.toHaveProperty("correctedSince");
+      expect(repeat).not.toHaveProperty("correctedAt");
+    },
+    60_000,
+  );
+
+  it("W-3412: the button's key on two connections at once adds once", async () => {
+    const w = await seedWorld("button");
+    await restock(w, {}, randomUUID());
+    await adjust(w, -10);
+    const button = randomUUID();
+    const answers = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Product" WHERE id = ${w.productId} FOR UPDATE`;
+      const both = Promise.all([restock(w, {}, button), restock(w, {}, button)]);
+      await new Promise((r) => setTimeout(r, 500));
+      return () => both;
+    });
+    expect(asJson(await answers()).filter((a: any) => a.replayed)).toHaveLength(1);
+    expect(await booked(w)).toMatchObject({ movements: 2, stock: 110 });
   }, 60_000);
 });
