@@ -73,7 +73,8 @@ import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard"
 import { assertCustomPricesAllowed } from "../orders/staff-override";
 import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predicates";
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
-import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
+import { packAtSaleByProduct, toSaleLedgerLines } from "./pack-at-sale";
+import { rebuildOptsOf, typedOffOf, type LineBuildOpts } from "./typed-line-off";
 import { regulatedContentChanged } from "./regulated-content-change";
 import { assertIntegerPieces, billPackOf } from "./unit-line-bill-guard";
 import { resolveRecipientEmail, sendReminder as sendReminderEmail } from "./invoice-reminder-email";
@@ -829,10 +830,11 @@ export class InvoicesService {
     li: any,
     billQty: number,
     tenantId: string | null,
-    opts?: { priorBilledQty?: number; priorPack?: number | null },
+    opts?: LineBuildOpts,
   ) {
     const orderQty = Number(li.qty) || 0;
-    const storedSubtotal = li.subtotal != null ? Number(li.subtotal) : null;
+    const typedOff = typedOffOf(li, billQty, opts?.invoiceId); // W-3359
+    const storedSubtotal = typedOff?.full ?? (li.subtotal != null ? Number(li.subtotal) : null);
     const unitPrice = Number(li.unitPrice);
     const unitsPerBox = billPackOf(li, opts?.priorPack, li.product?.unitsPerBox); // a unit line's OWN pack wins (SA-178)
     const isBoxSplit = li.boxes != null; // stored WITH a box/piece split
@@ -909,6 +911,7 @@ export class InvoicesService {
       );
     }
 
+    if (typedOff) subtotal = roundMoney(subtotal - typedOff.own);
     // RF-4: prorate the line's snapshotted category tax the SAME telescoping way as
     // the subtotal, so a partial / delivered-basis bill collects only its share and
     // Σ(partials) == the order line's full category tax. A full bill from scratch
@@ -940,16 +943,13 @@ export class InvoicesService {
       pieces: split.pieces,
       unitsPerBox: unitsPerBox > 0 ? unitsPerBox : null,
       promoFreeUnits: promoFreeUnits > 0 ? promoFreeUnits : null,
-      // MSRP snapshot — set below by the caller's applyMsrpSnapshots (null when
-      // flag.msrp is off for the tenant).
+      // MSRP snapshot — set below by the caller's applyMsrpSnapshots (null when flag.msrp is off for the tenant).
       msrp: null as number | null,
       notes: li.notes ?? null, // the per-line note, verbatim from the order line (buyer-visible)
       unitPrice,
-      // `unitPrice` is ALREADY the net (post-override) price: the order stores the override as a reduced unitPrice
-      // plus `originalPrice` for the strikethrough. Re-deriving a `discount` from originalPrice double-counts it:
-      // every invoice consumer computes `computeLineSubtotal(unitPrice) - discount`, so {unitPrice 90, discount 10}
-      // would bill 80 for a 100→90 override. Keep discount 0; `originalPrice` shows the savings (mirrors the order).
-      discount: 0,
+      // `unitPrice` is ALREADY the net (post-override) price. Never re-derive a `discount` from `originalPrice` (it only
+      // shows the savings): {unitPrice 90, discount 10} would bill 80 for a 100→90 override. Only an amount typed here stays.
+      discount: typedOff?.own ?? 0,
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
       priceType: li.priceType ?? "STANDARD",
       overrideReason: li.overrideReason ?? null, // H3b: verbatim with the override price; STAFF-ONLY
@@ -1450,7 +1450,7 @@ export class InvoicesService {
         categoryTaxAmount: true,
       },
     });
-    const priorPackByLine = priorUnitsPerBoxMap(priorItems);
+    const optsOf = rebuildOptsOf(draft.id, priorItems);
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -1477,7 +1477,7 @@ export class InvoicesService {
       .filter((x: any) => x.billQty > 0.001);
 
     const itemsData = billable.map(({ li, billQty }: any) =>
-      this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+      this.buildInvoiceItemData(li, billQty, tenantId, optsOf(li.id)),
     );
     stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order
     grouping.carryProductCategoryLabels(itemsData, priorItems); // W-1485: a line keeps its label
@@ -1877,12 +1877,12 @@ export class InvoicesService {
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
-      const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
+      const optsOf = rebuildOptsOf(draft.id, draft.items ?? []);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
       const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+        this.buildInvoiceItemData(li, billQty, tenantId, optsOf(li.id)),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a

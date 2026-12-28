@@ -170,9 +170,14 @@ export async function repriceShortLine(
   const billed = roundMoney(agg.subtotal);
   const backTo = (sum: unknown) =>
     prorateLineSubtotal(Number(sum), agg.qty, qty, freeUnits, line.boxes != null ? pack : 1);
-  if (sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed) return false;
+  const off = roundMoney(Number(sample.discount ?? 0)); // W-3359: it belongs to the pieces on this invoice
+  if (!off && sameValue(line.unitPrice, unitPrice) && backTo(line.subtotal) === billed)
+    return false;
   const full = computeLineSubtotal({ ...line, unitPrice, qty, unitsPerBox: pack, freeUnits });
-  const subtotal = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
+  const scaled = backTo(full) === billed ? full : roundMoney((billed * qty) / agg.qty);
+  const subtotal = off ? roundMoney(full - off) : scaled;
+  if (off && sameValue(line.unitPrice, unitPrice) && sameValue(line.subtotal, subtotal))
+    return false;
   Object.assign(line, { unitPrice, subtotal }); // the caller sums the lines it was handed
   await db.orderItem.update({ where: { id: line.id }, data: { unitPrice, subtotal } });
   const exempt = await customerIsTaxExempt(db, customerId);

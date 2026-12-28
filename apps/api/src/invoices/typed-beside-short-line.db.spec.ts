@@ -51,6 +51,7 @@ interface Line {
   price: number;
   pack?: number;
   levy?: number;
+  free?: number; // free units of a buy N, get M offer
 }
 interface Sale {
   on?: boolean;
@@ -107,7 +108,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     await h?.prisma.$disconnect();
   }, 120_000);
 
-  const money = (l: Line) => (l.price * l.qty) / (l.pack ?? 1);
+  const money = (l: Line) => (l.price * (l.qty - (l.free ?? 0))) / (l.pack ?? 1);
   const boxes = (qty: number, pack?: number) =>
     pack ? { boxes: Math.floor(qty / pack), pieces: qty % pack, unitsPerBox: pack } : {};
 
@@ -197,6 +198,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           deliveredQty: o.pending || o.by === "nobody" ? 0 : (o.did?.[position] ?? l.qty),
           unitPrice: l.price,
           subtotal: money(l),
+          ...(l.free ? { promoFreeUnits: l.free } : {}),
         },
       });
       if (!o.pending && o.by !== "nobody")
@@ -281,6 +283,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
           ...(r.unitsPerBox ? { unitsPerBox: r.unitsPerBox } : {}),
           ...(Number(r.taxRate) ? { taxRate: Number(r.taxRate) } : {}),
+          ...(Number(r.discount) ? { discount: Number(r.discount) } : {}),
           ...change,
         },
       ];
@@ -2852,6 +2855,102 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await cutAndUpdate(s, choice)).toEqual([draft, order, null, "saved"]);
       const same = ["50, 50 paid, SENT", "credit 0", `draft ${draft}`, `order ${order}`];
       expect(await books(s)).toEqual(same);
+    });
+  });
+
+  describe("W-3359: an amount typed off a line billed short belongs to the pieces on that invoice", () => {
+    const shortA = (billed: number, more: Partial<Line> = {}): Line[] => [
+      { ...A, billed, ...more },
+      { ...B, billed: 5 },
+      C,
+    ];
+    const off = (discount: number, more: Row = {}) => ({ 0: { discount, ...more } });
+    /** Bills `qty` more of A; that invoice's total. */
+    const billMore = async (s: Sold, qty: number) => {
+      const items = [{ orderItemId: s.rows[0].id, qty }];
+      const made: any = await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+      );
+      const id = (made.invoice ?? made).id;
+      s.invoices.push(id);
+      return Number((await h.prisma.invoice.findUniqueOrThrow({ where: { id } })).total);
+    };
+    /** The invoice, the order, then what the rest is billed at; at the end the order is what was billed. */
+    const figures = async (s: Sold, rest: number[], steps: Array<(s: Sold) => Promise<string>>) => {
+      for (const step of steps) expect(await step(s)).toBe("saved");
+      const { billed, order } = await state(s);
+      const parts: number[] = [];
+      for (const qty of rest) parts.push(await billMore(s, qty));
+      expect(await note(s)).toBe("saved");
+      const end = await state(s);
+      const apart = Math.round((end.billed - parseFloat(end.order)) * 100) / 100;
+      return { bill: billed, order: parseFloat(order), rest: parts, apart };
+    };
+
+    // Red on the base: 3.00 off 7 of 10 leaves 71.71 on the order and 13.71 for the other 3; 1 of 10 leaves 46.00 and 18.00.
+    it.each<[string, Sale, Typed, number[], number, number, number[]]>([
+      ["7 of 10, 3.00 off", { lines: shortA(7) }, off(3), [3], 58, 73, [15]],
+      ["the rest in two bills", { lines: shortA(7) }, off(3), [2, 1], 58, 73, [10, 5]],
+      ["1 of 10, 3.00 off", { lines: shortA(1) }, off(3), [9], 28, 73, [45]],
+      ["4.50 typed", { lines: shortA(7) }, { 0: { unitPrice: 4.5 } }, [3], 57.5, 71, [13.5]],
+      [
+        "4.50 and 3.00 off",
+        { lines: shortA(7) },
+        off(3, { unitPrice: 4.5 }),
+        [3],
+        54.5,
+        68,
+        [13.5],
+      ],
+      ["7.60 off the order", { lines: shortA(7), discount: 7.6 }, off(3), [3], 51.9, 65.4, [13.5]],
+      [
+        "24 of 48, 5.00 off",
+        { lines: [{ ...BOXED[0], billed: 24 }, C] },
+        off(5),
+        [24],
+        61,
+        121,
+        [60],
+      ],
+      ["a sales tax", { lines: shortA(7), tax: 0.0825 }, off(3), [3], 62.78, 79.02, [16.24]],
+      ["a category tax", { lines: shortA(7, { levy: 2 }) }, off(3), [3], 72, 93, [21]],
+      [
+        "both taxes",
+        { lines: shortA(7, { levy: 2 }), tax: 0.0825 },
+        off(3),
+        [3],
+        76.78,
+        99.02,
+        [22.24],
+      ],
+      ["2 of 12 free", { lines: shortA(7, { qty: 12, free: 2 }) }, off(3), [5], 53, 73, [20]],
+      ["the whole line billed", { lines: shortA(10) }, off(3), [], 73, 73, []],
+    ])(
+      "%s",
+      async (_n, sale, typed, more, bill, order, rest) => {
+        const s = await sell(sale);
+        const first = (x: Sold) => type(x, typed);
+        const got = await figures(s, more, [first, note, send]);
+        expect(got).toEqual({ bill, order, rest, apart: 0 });
+      },
+      120_000,
+    );
+
+    it("the amount set back to 0 gives the full price back", async () => {
+      const s = await sell({ lines: shortA(7) });
+      const steps = [(x: Sold) => type(x, off(3)), note, (x: Sold) => type(x, off(0)), note];
+      expect(await figures(s, [3], steps)).toEqual({ bill: 61, order: 76, rest: [15], apart: 0 });
+    });
+
+    it("the same save again changes nothing, and Update from order keeps the amount", async () => {
+      const s = await sell({ lines: shortA(7) });
+      expect(await type(s, off(3))).toBe("saved");
+      const was = await state(s);
+      expect(await type(s, {})).toBe("saved");
+      expect(await state(s)).toEqual(was);
+      // it bills the 3 that waited too
+      const right = { bill: 73, order: 73, rest: [], apart: 0 };
+      expect(await figures(s, [], [updateFromOrder, note])).toEqual(right);
     });
   });
 });

@@ -23,7 +23,7 @@ import { moreGiven, orderDiscountShare, shiftDiscount } from "./order-discount-s
 import { loadResyncInputs } from "./resync-plan";
 import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
-import { priorUnitsPerBoxMap } from "./pack-at-sale";
+import { rebuildOptsOf, type LineBuildOpts } from "./typed-line-off";
 import { isNsfLine } from "./nsf-line";
 import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import { revisionSides } from "./invoice-revisions";
@@ -50,7 +50,7 @@ type OrderEdit = {
 export interface UpdateFromOrderDeps {
   /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
   assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
-  build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
+  build(li: any, qty: number, opts: LineBuildOpts): any;
   msrp(db: any, customerId: string, items: any[]): Promise<void>;
   ledger(invoiceId: string, orderId: string, items: any[], db: any): Promise<unknown>;
   backSync(orderId: string, tx: any, actor: string | null): Promise<unknown>;
@@ -235,17 +235,14 @@ export class UpdateFromOrderService {
     const basis =
       order && DELIVERED_BASIS.has(order.status) ? await deliveredBasisByLine(tx, order.id) : null;
     const useDelivered = !!basis && basis.byLineId.size > 0; // order basis until delivery evidence exists (R5 d)
-    const priorPack = priorUnitsPerBoxMap(invoice.items);
+    const optsOf = rebuildOptsOf(invoice.id, invoice.items);
     const built = new Map<string, any>();
     const planOrder = lines.map((li) => {
       const target = useDelivered ? deliveredQtyFromBasis(li, basis!) : num(li.qty);
       const prior = elsewhere.get(li.id) ?? 0;
       const qty = Math.max(0, target - prior);
       if (qty > 0)
-        built.set(
-          li.id,
-          deps.build(li, qty, { priorBilledQty: prior, priorPack: priorPack.get(li.id) }),
-        );
+        built.set(li.id, deps.build(li, qty, { ...optsOf(li.id), priorBilledQty: prior }));
       const b = built.get(li.id);
       return {
         id: li.id,

@@ -10,6 +10,7 @@ import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
+import type { LineBuildOpts } from "./typed-line-off";
 import type { InvoicesService } from "./invoices.service";
 // discount-source: exempt (discountModeOf(order) reads the ORDER's own createdAt; the order loader uses include, which returns every scalar)
 
@@ -33,12 +34,7 @@ const logger = new Logger("PartialPriceFollow");
  */
 export interface FollowDeps {
   /** InvoicesService.buildInvoiceItemData, bound. */
-  buildItem(
-    li: any,
-    qty: number,
-    tenantId: string | null,
-    opts: { priorBilledQty: number; priorPack?: number | null },
-  ): any;
+  buildItem(li: any, qty: number, tenantId: string | null, opts: LineBuildOpts): any;
   /** InvoicesService.orderDerivedTaxRate, bound. */
   taxRateOf(
     order: { tax?: unknown; subtotal?: unknown; discountAmount?: unknown },
@@ -178,6 +174,7 @@ export async function planPartialPriceFollow(
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
           priorBilledQty: priorOf(it.orderItemId),
           priorPack: it.unitsPerBox,
+          invoiceId: inv.id,
         });
       } catch (err) {
         // Only the builder's own REFUSALS (a fractional-piece bill, a unit line missing its split) skip the

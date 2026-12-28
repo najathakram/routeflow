@@ -61,6 +61,11 @@ export const ORDER_LINE_INCLUDE = {
   components: { orderBy: { position: "asc" as const } },
   product: { select: ORDER_LINE_PRODUCT_SELECT },
   trackedCategory: { select: { name: true, invoiceTreatment: true } },
+  // W-3359: the amounts typed off this line on its invoices (typed-line-off.ts)
+  invoiceItems: {
+    where: { discount: { gt: 0 }, invoice: { status: { not: "VOID" as const } } },
+    select: { invoiceId: true, qty: true, discount: true },
+  },
 } as const;
 
 export interface LineNameProduct extends DisplayNameProduct {
