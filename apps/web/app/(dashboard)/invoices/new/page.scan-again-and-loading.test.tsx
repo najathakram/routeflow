@@ -1164,3 +1164,45 @@ describe("W-3444: a slow scan on an empty line is kept when that line is gone", 
     expect(await saved(user)).toEqual([["p-b", 7, 2]]);
   });
 });
+
+describe("W-3446: the box price behind a Case line", () => {
+  const unitOf = () => field().parentElement!.parentElement!.querySelector("select")!;
+  const sellBy = async (user: User, name: RegExp) => {
+    const to = [...unitOf().options].find((o) => name.test(o.textContent ?? ""))!;
+    await user.selectOptions(unitOf(), to);
+    await settle();
+  };
+  const boxLine = async () => {
+    mockRole = "OPERATOR";
+    mockUnits = [unit({ price: "30.00", priceTier2: "24.00" })];
+    const user = await open(SODA_PACK, "Soda");
+    await settle();
+    return user;
+  };
+
+  it.each([
+    ["box", /^each/i, 24],
+    ["piece", /^piece/i, 1],
+  ])("another customer, back to %s: that customer's 48.00", async (_n, back, qty) => {
+    const user = await boxLine();
+    await sellBy(user, /^case/i);
+    await pick(user, "Acme Two");
+    await settle();
+    expect(price()).toHaveValue("24.00");
+    await sellBy(user, back);
+    expect(await sent(user)).toEqual([["p-s", 48, qty]]);
+  });
+
+  it("a typed box price stays: another customer, and then the line's own code", async () => {
+    const user = await boxLine();
+    await type(user, price(), "55");
+    await sellBy(user, /^case/i);
+    await pick(user, "Acme Two");
+    await settle();
+    await sellBy(user, /^each/i);
+    expect(price()).toHaveValue("55.00");
+    await wedge(user, SODA_PACK, field());
+    await settle();
+    expect(await sent(user)).toEqual([["p-s", 55, 48]]);
+  });
+});

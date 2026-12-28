@@ -214,14 +214,12 @@ function seeded(seed: number) {
     return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
   };
 }
-/** 50: a late answer at the old prices. The others: a slow scan on an empty line, lost (W-3444). */
-const FOUND = [50, 54, 200, 258, 321, 531];
+/** 50: a late answer at the old prices. 450: the box price behind a Case line (W-3446). The others: a slow scan on an empty line, lost (W-3444). */
+const FOUND = [50, 54, 200, 258, 321, 450, 531];
 const CHAINS = Number(process.env.CHAIN_N ?? FOUND.length);
 const FIRST = Number(process.env.CHAIN_SEED ?? 1);
 const STEPS = 14;
 let reads = 0;
-/** Faults master has too, left to their own items; CHAIN_STRICT=1 lists them. */
-const KNOWN = !process.env.CHAIN_STRICT;
 
 const NAMES: Record<string, string> = { "cust-1": "Acme Co", "cust-2": "Acme Two" };
 /** What each customer pays, written here and not asked of the page. Acme Two has Beta at list. */
@@ -315,8 +313,6 @@ async function chain(seed: number) {
   const idOf = (name: string) => ({ Alpha: "p-a", Beta: "p-b", Soda: "p-s" })[name];
   let said = "";
   const tierOnly = new Set<number>();
-  const oldUnit = new Set<number>();
-  let moved = false; // the customer was changed
 
   const mount = async () => {
     renderWithProviders(<NewInvoicePage />);
@@ -463,7 +459,6 @@ async function chain(seed: number) {
       await press(button(/^change$/i)!);
       onForm = false;
     } else if (what === "customer") {
-      moved = true;
       customer = customer === "cust-1" ? "cust-2" : "cust-1";
       const wait = roll(3) > 0;
       log.push(`customer ${NAMES[customer]}${wait ? " (prices loading)" : ""}`);
@@ -498,7 +493,6 @@ async function chain(seed: number) {
       if (select && !select.disabled && other) {
         log.push(`row ${row} unit ${other.textContent}`);
         fireEvent.change(select, { target: { value: other.value } });
-        if (KNOWN && moved) oldUnit.add(row);
         typed.delete(row);
         if (last[row]?.productId) unsure.add(last[row].productId!);
       }
@@ -526,7 +520,7 @@ async function chain(seed: number) {
         continue;
       }
       typed.delete(i);
-      if (kept.has(i) || oldUnit.has(i)) continue;
+      if (kept.has(i)) continue;
       const key = line.unitLabel === "Case" ? "p-s Case" : line.productId;
       const allowed = [PRICES[customer][key]];
       if (remembers && key === "p-s" && !tierOnly.has(i)) allowed.push(50);

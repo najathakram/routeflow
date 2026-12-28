@@ -62,7 +62,10 @@ export interface InvoiceUnitFields {
   /** Pieces in one `unitLabel` unit (W-2719 counts a piece-named unit only when this is 1). */
   unitFactor?: number;
   /** What the pack line showed before a level replaced it: restored with the pack. */
-  packDisplay?: { regularPrice?: number; isSpecialPrice?: boolean; pricing?: SaleLinePricing };
+  packDisplay?: Pick<
+    InvoiceUnitFields,
+    "regularPrice" | "isSpecialPrice" | "pricing" | "priceEdited"
+  >;
   /** Piece mode (a pack line): the ladder's Piece option value + its per-piece price, for display only. */
   pieceUnit?: string;
   pieceUnitPrice?: number;
@@ -149,12 +152,14 @@ export function fromUnitLine<T extends InvoiceUnitFields>(
             regularPrice: orig.regularPrice,
             isSpecialPrice: orig.isSpecialPrice,
             pricing: orig.pricing,
+            priceEdited: orig.priceEdited,
           });
   } else if (orig.unitLabel) {
     // back on the pack: its own display, exactly as it was
     next.regularPrice = orig.packDisplay?.regularPrice;
     next.isSpecialPrice = orig.packDisplay?.isSpecialPrice;
     next.pricing = orig.packDisplay?.pricing;
+    next.priceEdited = orig.packDisplay?.priceEdited;
     next.packDisplay = undefined;
     next.overrideReason = undefined;
   }

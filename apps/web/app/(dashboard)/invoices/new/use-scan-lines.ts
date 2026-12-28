@@ -44,6 +44,19 @@ export function useScanLines(o: {
   const live = React.useRef(o);
   live.current = o;
   function reprice(it: LineItemState, waited = false): LineItemState {
+    const { packBase, packDisplay } = it;
+    if (it.unitLabel && packBase && packDisplay) {
+      // W-3446: the box behind a unit line, priced like any box
+      const box = reprice({ ...it, ...packBase, ...packDisplay, unitLabel: undefined });
+      const { unitPrice, listPrice = 0, priceType = "STANDARD", startedFrom } = box;
+      const { regularPrice, isSpecialPrice, pricing } = box;
+      return {
+        ...it,
+        startedFrom,
+        packBase: { ...packBase, unitPrice, listPrice, priceType },
+        packDisplay: { ...packDisplay, regularPrice, isSpecialPrice, pricing },
+      };
+    }
     const now = live.current;
     const { customer } = now;
     const product = it.productId ? now.picked.current!.get(it.productId) : undefined;
