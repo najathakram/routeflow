@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useOptionalToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
+import { PACK_PRICE_WORDS } from "../pack-price-words";
 import { auditHistoryKey } from "./audit";
 import type { ProductKind, FamilyMovePreviewDto } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
@@ -149,6 +151,7 @@ export const previewFamilyMove = (
 
 export function useUpdateProduct(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  const toasts = useOptionalToast();
   return useMutation({
     meta: { localErrorToast: options?.localErrorToast },
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
@@ -158,6 +161,8 @@ export function useUpdateProduct(options?: LocalErrorToastOption) {
       void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) });
       return invalidateProductSetAndWait(qc);
     },
+    // W-3404: a price may have moved, so what was said about it goes. Runs before the screen's own message for this save.
+    onSettled: () => toasts?.dismiss(PACK_PRICE_WORDS),
   });
 }
 

@@ -76,7 +76,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
-import { usePackPriceOffer } from "@/components/PackPriceOffer";
+import { packPriceWords } from "@/lib/pack-price-words";
 import { CostPerBox } from "@/components/CostPerBox";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
@@ -886,7 +886,6 @@ export default function ProductsPage() {
   const { data: tierLabels } = useTierLabels();
   const updateProduct = useUpdateProduct();
   const packSave = usePackReadingSave(updateProduct);
-  const offerBoxPrice = usePackPriceOffer();
   const bulkDelete = useBulkDeleteProducts();
 
   // Section names must resolve for deactivated sections too (a product can still
@@ -944,17 +943,17 @@ export default function ProductsPage() {
           packHeld(product),
         );
         if (!saved) return false;
-        toast({ title: `${field} updated`, variant: "success" });
-        const stack = (step: EditRecord) => {
-          setUndoStack((prev) => [...prev.slice(-19), step]);
-          setRedoStack([]);
-          return () => setUndoStack((prev) => prev.filter((r) => r !== step));
-        };
-        const edit = { ...record, kind: product.kind };
-        void offerBoxPrice(product.id, product, pack.save, (oldValue, newValue) =>
-          stack({ ...edit, field: "pricePerUnit", oldValue, newValue }),
-        );
-        if (!saved.answered) stack({ ...edit, oldValue: pack.undo, newValue: pack.redo });
+        toast({
+          title: `${field} updated`,
+          ...packPriceWords(displayProductName(product), product, saved.saved, tierLabels),
+          variant: "success",
+        });
+        if (saved.answered) return;
+        setUndoStack((prev) => [
+          ...prev.slice(-19),
+          { ...record, kind: product.kind, oldValue: pack.undo, newValue: pack.redo },
+        ]);
+        setRedoStack([]);
         return;
       }
       const updates: { id: string; [k: string]: unknown } = {
@@ -1020,7 +1019,7 @@ export default function ProductsPage() {
       ]);
       setRedoStack([]);
     },
-    [updateProduct, toast, tierLabels, askFamily, offerBoxPrice],
+    [updateProduct, toast, tierLabels, askFamily],
   );
 
   // Regulated section + subcategory save from the Section Quick-Edit cell — an

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
 import {
   PRICE_WRITE_METHOD,
@@ -7,6 +7,8 @@ import {
   useSavePrices,
   useUndoPrices,
 } from "./usePriceWrites";
+import { ToastProvider, useToast } from "@routeflow/ui/web";
+import { PACK_PRICE_WORDS } from "../pack-price-words";
 import { priceGridKey } from "./usePriceGrid";
 import { useUpdateProduct } from "./products";
 import { productCustomerPricesKey } from "./useProductCustomerPrices";
@@ -59,6 +61,30 @@ describe("usePriceWrites", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(mockPost.mock.calls[0][0]).toBe("/products/p1/prices/undo");
     expect(spy).toHaveBeenCalledWith({ queryKey: priceGridKey("p1") });
+  });
+
+  it.each([
+    ["answered", () => mockPost.mockResolvedValue({ data: { revision: 8, grid: {} } })],
+    ["failed", () => mockPost.mockRejectedValue(new Error("lost"))],
+  ])("W-3404 W5: a price window save that is %s takes the price words away", async (_end, end) => {
+    end();
+    const Query = wrap(new QueryClient());
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <Query>
+        <ToastProvider>{children}</ToastProvider>
+      </Query>
+    );
+    const { result } = renderHook(() => ({ save: useSavePrices("p1"), ...useToast() }), {
+      wrapper,
+    });
+    act(
+      () => void result.current.toast({ id: PACK_PRICE_WORDS, title: "Saved", duration: 60_000 }),
+    );
+    expect(screen.getByLabelText("Dismiss")).toBeInTheDocument();
+    act(() =>
+      result.current.save.mutate({ expectedRevision: 7, expectedPriceState: "ps", patches: [] }),
+    );
+    await waitFor(() => expect(screen.queryByLabelText("Dismiss")).toBeNull());
   });
 
   describe("every cached product the write may have left stale is refetched", () => {

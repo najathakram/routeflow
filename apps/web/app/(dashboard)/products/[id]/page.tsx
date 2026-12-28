@@ -54,7 +54,8 @@ import { productTierLabel, tierOneLabel } from "@/lib/tier-one-label";
 import { unitsLabel } from "@/lib/stock-label";
 import { PiecesPerBoxValue } from "./PiecesPerBoxValue";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
-import { usePackPriceOffer } from "@/components/PackPriceOffer";
+import { packPriceWords } from "@/lib/pack-price-words";
+import { displayProductName } from "@/lib/product-display";
 import { MoneyFigure } from "./MoneyFigure";
 import { FamilyPriceSection } from "./FamilyPriceSection";
 import { FamilySalesCards } from "./FamilySalesCards";
@@ -228,7 +229,6 @@ export default function ProductDetailPage() {
   /** K12 O1: the pack size typed into the prompt and not yet confirmed there (null when none). */
   const pendingPackSizeRef = React.useRef<number | null>(null);
   const packSave = usePackReadingSave(updateProduct);
-  const offerBoxPrice = usePackPriceOffer();
   // The price strings the Details form was SEEDED with: a price is sent only when the draft differs (a dirty field).
   // The value each Details tier box held at its last commit in this edit (an Auto box focuses with no value).
   const lastTierCommitRef = React.useRef<Record<string, number>>({});
@@ -511,7 +511,6 @@ export default function ProductDetailPage() {
       ? parseInt(draft.unitsPerBox, 10)
       : pendingPackSizeRef.current;
     const opened = pricesWhenEditStartedRef.current;
-    const openedPack = packWhenEditStartedRef.current;
     const pricePatch = pricesInWindow ? {} : detailsPricePatch(product, draft, opened);
     const priced = isFamily ? await famMove.askFor(id, pricePatch, unitsPerBoxToSend) : pricePatch;
     if (!priced) return;
@@ -571,18 +570,21 @@ export default function ProductDetailPage() {
       {
         // Close edit mode ONLY once the PATCH lands. A 409/500 keeps the form open with the typed draft
         // (startEdit re-seeds the draft, so closing early threw the operator's edits away).
-        onSuccess: (data: { keptLabels?: string[]; movedVariants?: number }) => {
+        onSuccess: (data: ApiProduct & { keptLabels?: string[]; movedVariants?: number }) => {
           const kept = keptLabelsNote(data?.keptLabels);
+          const pack = data && packWhenEditStartedRef.current;
+          const priceTyped = Object.values(pricePatch).some((v) => v !== undefined);
+          const name = displayProductName(data ?? product, allProducts);
+          const words = pack && !priceTyped && packPriceWords(name, pack, data, tierLabels);
           toast(
             kept
               ? { title: "Product moved", description: kept, variant: "success" }
-              : { title: "Saved", ...familyMoveToast(priced, data), variant: "success" },
+              : { title: "Saved", ...familyMoveToast(priced, data), ...words, variant: "success" },
           );
           setEditDraft({});
           setIsEditing(false);
           setLadderNote(null);
           scrollCardIntoView(detailsCardRef.current);
-          void offerBoxPrice(id, openedPack, { ...priced, unitsPerBox: unitsPerBoxToSend });
         },
         onError: (e: any) =>
           toast({

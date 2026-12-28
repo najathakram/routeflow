@@ -198,47 +198,48 @@ describe("K12 O1: a pack size typed into the prompt is saved with the header Sav
   });
 });
 
-describe("W-3404 D1: a size saved with no price typed says what the price counts for now", () => {
-  const TITLE = "Acme Widget: $10.00 now counts for a box of 12.";
-  const pagePrice = async (typed?: string) => {
+describe("W-3404 W7: a size saved with no price typed: Saved carries the words", () => {
+  /** Size 12 on a product at 10.00 (Tier 2 9.00), and a figure retyped in the same save; what the message holds. */
+  const saved = async (from?: string, typed = "") => {
     flagOn = false;
-    let stored: object = { ...PRODUCT, unit: "each" };
-    getProduct.mockImplementation(() => Promise.resolve({ data: stored }));
-    patch.mockImplementation(() => {
-      stored = { ...stored, unitsPerBox: 12 };
-      return Promise.resolve({ data: { id: "p1" } });
-    });
+    getProduct.mockImplementation(() => Promise.resolve({ data: { ...PRODUCT, unit: "each" } }));
+    patch.mockImplementation((_url: string, body: object) =>
+      Promise.resolve({
+        data: { ...PRODUCT, unit: "each", ...JSON.parse(JSON.stringify(body)) },
+      }),
+    );
     const user = userEvent.setup();
     await renderPage();
     await edit(user);
     await user.type(await screen.findByLabelText(/pieces per box/i), "12");
-    if (typed) {
-      const price = screen.getByDisplayValue("10.00");
-      await user.clear(price);
-      await user.type(price, typed);
+    if (from) {
+      const box = screen.getByDisplayValue(from);
+      await user.clear(box);
+      await user.type(box, typed);
+      await user.tab();
     }
-    return save(user);
+    const body = await save(user);
+    expect(body.unitsPerBox).toBe(12);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    return { body, message: mockToast.mock.calls[0][0] };
   };
 
-  it("no price typed: the message", async () => {
-    const body = await pagePrice();
-    expect(body.unitsPerBox).toBe(12);
+  it("no price typed: the words, from the answer", async () => {
+    const { body, message } = await saved();
     expect(body.pricePerUnit).toBeUndefined();
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: TITLE })),
+    expect(message).toMatchObject({ title: "Saved", id: "pack-price-words" });
+    expect(message.description).toContain(
+      "Acme Widget: the price didn't change, so $10.00 is now for a box of 12 (about $0.83 a piece). To sell a box of 12 at $10.00 a piece, the price needs to be $120.00 (Tier 2: $108.00, Tier 3: $96.00).",
     );
   });
 
-  it("a price typed in the same save: saved as typed, no message", async () => {
-    const body = await pagePrice("120.00");
-    expect(Number(body.pricePerUnit)).toBe(120);
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: "Saved" })),
-    );
-    await new Promise((r) => setTimeout(r, 0));
-    expect(mockToast).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: expect.stringContaining("now counts for") }),
-    );
+  it.each([
+    ["price", "10.00", "120.00", "pricePerUnit"],
+    ["tier", "9.00", "8.50", "priceTier2"],
+  ])("guard: a %s typed in the same save: no words", async (_what, from, typed, field) => {
+    const { body, message } = await saved(from, typed);
+    expect(Number(body[field])).toBe(Number(typed));
+    expect(message).toEqual({ title: "Saved", variant: "success" });
   });
 });
 
