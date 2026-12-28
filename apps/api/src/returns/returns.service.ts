@@ -32,7 +32,7 @@ import {
 } from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
-import { MovementType, Prisma } from "@prisma/client";
+import { MovementType, Prisma, type ReturnStatus } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
 import type { UnbilledReturnItem } from "@routeflow/types";
@@ -939,31 +939,41 @@ export class ReturnsService {
     return { data: enriched, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
+  /** W-3465: writes only while the return still has the status the step starts from, as `receive` does. */
+  private async claimStep(id: string, from: ReturnStatus, to: ReturnStatus, refusal: string) {
+    const db = this.prisma.forTenant();
+    const claimed = await db.return.updateMany({
+      where: { id, status: from },
+      data: { status: to },
+    });
+    if (claimed.count === 0) throw new BadRequestException(refusal);
+    return db.return.findUnique({ where: { id } });
+  }
+
   async approve(id: string) {
     const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
     if (!ret) throw new NotFoundException("Return not found");
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "PENDING")
-      throw new BadRequestException("Only PENDING returns can be approved");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "APPROVED" } });
+    return this.claimStep(id, "PENDING", "APPROVED", "Only PENDING returns can be approved");
   }
 
   async reject(id: string) {
     const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
     if (!ret) throw new NotFoundException("Return not found");
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "PENDING")
-      throw new BadRequestException("Only PENDING returns can be rejected");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "REJECTED" } });
+    return this.claimStep(id, "PENDING", "REJECTED", "Only PENDING returns can be rejected");
   }
 
   async markInTransit(id: string) {
     const ret = await this.prisma.forTenant().return.findUnique({ where: { id } });
     if (!ret) throw new NotFoundException("Return not found");
     if (ret.kind === "INLINE") throw new BadRequestException(INLINE_RETURN_USE_INLINE_ENDPOINTS);
-    if (ret.status !== "APPROVED")
-      throw new BadRequestException("Only APPROVED returns can be marked in transit");
-    return this.prisma.forTenant().return.update({ where: { id }, data: { status: "IN_TRANSIT" } });
+    return this.claimStep(
+      id,
+      "APPROVED",
+      "IN_TRANSIT",
+      "Only APPROVED returns can be marked in transit",
+    );
   }
 
   /** B1531b: `GET /returns/returnable?orderId=`, the products with no live line and what may still come back of each. */
