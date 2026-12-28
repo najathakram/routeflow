@@ -210,9 +210,9 @@ export function CountAdjustModal({
     <Modal
       open
       onClose={onClose}
+      anchor="top"
       // a pressed Save takes the lost-answer text away and the window shrinks: a second click then lands outside
       onInteractOutside={(e) => (lost || count.isPending) && e.preventDefault()}
-      anchor="top"
       closeClassName="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
       title={`Count / Adjust — ${product.name}`}
       footer={
