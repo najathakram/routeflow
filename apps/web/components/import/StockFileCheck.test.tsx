@@ -194,6 +194,24 @@ describe("W-3418: the presses, and what Import sends", () => {
     expect((await sent()).page).toEqual({ saved: AT, leave: [3, 4], time: [] });
   });
 
+  it("the result says how many products kept their newer stock", async () => {
+    const kept = [
+      row({ status: "unchanged" }), // 985 stays, the file says 1,000
+      row({ row: 3, status: "unchanged", fromPieces: 880 }),
+      row({ row: 4, status: "unchanged", fromPieces: 40, toPieces: 40 }),
+    ];
+    await choose([sold, wrong, still], kept);
+    await sent();
+    expect(await screen.findAllByText(/2 products kept their newer stock/)).not.toHaveLength(0);
+  });
+
+  it("a plain import's result says nothing about kept stock", async () => {
+    await choose([cherry], [cherry, lemon]);
+    await sent();
+    await screen.findAllByText(/1 updated/);
+    expect(screen.queryByText(/newer stock/)).not.toBeInTheDocument();
+  });
+
   it("the result says which count stayed", async () => {
     const says = ["Counted after 8:14 AM: stock stays 880."];
     await choose([cherry], [row({ file: { figure: 880, says } })]);

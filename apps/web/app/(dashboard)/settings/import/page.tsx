@@ -327,6 +327,11 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       if (duplicates > 0) {
         summary += `, ${duplicates} duplicate${duplicates !== 1 ? "s" : ""} skipped`;
       }
+      const kept = ((d.rows ?? []) as InventoryImportRow[]).filter(
+        (r) => r.status === "unchanged" && r.fromPieces !== r.toPieces,
+      ).length;
+      if (kept > 0)
+        summary += `, ${kept} ${kept === 1 ? "product kept its" : "products kept their"} newer stock`;
       if (d.suppliersCreated || d.suppliersUpdated) {
         const parts: string[] = [];
         if (d.suppliersCreated)

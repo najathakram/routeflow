@@ -315,12 +315,14 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       );
     });
 
-    it("counted 880 after the file: the check says the count stays", async () => {
+    it("counted 880 after the file: the check gives both figures and doesn't say yet that the count stays", async () => {
       const p = await product(1000);
       await count(p, 880);
       const { rows } = await check(plainFile(p, 1000), ago(MIN));
       expect(rows[0].file?.figure).toBe(880);
-      expect(rows[0].file?.says[0]).toMatch(/^Counted after .+: stock stays 880\.$/);
+      expect(rows[0].file?.says).toEqual([
+        expect.stringMatching(/^With the time: 880, counted after .+\.$/),
+      ]);
     });
   });
 
@@ -452,6 +454,23 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       expect(await stockOf(p)).toBe(now);
       await load(csv, ago(0));
       expect(await stockOf(p)).toBe(1000);
+      await plainGives(csv, p, 1000);
+    });
+
+    it("counted after the export and after the time: no row says that the count stays before a press", async () => {
+      const p = await product(1000);
+      const csv = await exportOf(p);
+      await count(p, 880);
+      const seen = await check(csv, ago(MIN));
+      expect(seen.rows[0].file?.says).toEqual([
+        expect.stringMatching(/Stock was counted or corrected since: it's 880\.$/),
+        expect.stringMatching(/^With the time: 880, counted after .+\.$/),
+      ]);
+      await send(csv, imported(seen, {}));
+      expect(await stockOf(p)).toBe(1000);
+      await count(p, 880);
+      await send(csv, imported(seen, { time: true }));
+      expect(await stockOf(p)).toBe(880);
       await plainGives(csv, p, 1000);
     });
 

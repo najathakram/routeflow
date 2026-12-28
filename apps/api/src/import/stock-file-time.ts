@@ -116,7 +116,8 @@ function movedWords(moves: StockMove[], clock: string): string {
 
 /**
  * The file's figure with the time the file was saved: what was sold and received after it is added, a paper dated before it
- * is named and left out (the shelf already showed it), and a count typed after it stays.
+ * is named and left out (the shelf already showed it), and a count typed after it stays. Only the import (`done`) says that
+ * it stays: before the press the row's own "Stock will be" is the one outcome.
  */
 export function withTime(
   closing: number,
@@ -124,14 +125,18 @@ export function withTime(
   moves: StockMove[],
   saved: Date,
   zone: string,
+  done = false,
 ) {
   const clock = clockWords(saved, zone);
   const day = (d: Date) => collectedDayOf(d, zone);
   const early = (m: StockMove) =>
     m.offline ? m.offline < saved : !!m.day && day(m.day) < day(saved);
   const later = moves.filter((m) => m.at > saved);
-  if (later.some((m) => m.kind === "count" && !early(m)))
-    return { figure: now, says: [`Counted after ${clock}: stock stays ${pieces(now)}.`] };
+  if (later.some((m) => m.kind === "count" && !early(m))) {
+    const stays = `Counted after ${clock}: stock stays ${pieces(now)}.`;
+    const could = `With the time: ${pieces(now)}, counted after ${clock}.`;
+    return { figure: now, says: [done ? stays : could] };
+  }
 
   const goods = later.filter((m) => m.kind === "goods");
   const since = goods.filter((m) => !early(m));
