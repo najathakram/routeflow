@@ -50,7 +50,7 @@ export function DuplicateBillBanner({
                 {subject
                   ? `${subject} is already on draft bill ${duplicate.billNumber}, `
                   : `A draft bill for this invoice already exists — ${duplicate.billNumber}, `}
-                {fmt(duplicate.totalOwed) + (seenOn ? ` on ${fmtCalendarDate(seenOn)}` : "")}.
+                {fmt(duplicate.totalOwed)}.
               </span>{" "}
               Finish that one instead of creating a second bill.
             </>
@@ -59,7 +59,7 @@ export function DuplicateBillBanner({
               <span className="font-semibold">
                 {subject ? `${subject} is already recorded as ` : "Already recorded as "}
                 {duplicate.billNumber}
-                {seenOn ? ` on ${fmtCalendarDate(seenOn)}` : ""} for {fmt(duplicate.totalOwed)}.
+                {seenOn ? ` on ${fmtCalendarDate(seenOn)}` : ""}.
               </span>{" "}
               Creating it again would double stock and the amount owed.
             </>

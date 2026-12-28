@@ -1,5 +1,3 @@
-import { useRef } from "react";
-import type { CaseRow } from "@/app/(dashboard)/vendor-bills/_components/CasePackHint";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import { isSavedTry, targetKeys, postWithKey, type CreateKeys } from "../create-key";
@@ -10,9 +8,9 @@ import { codedToastCopy } from "../generic-toast-copy";
 import { outcomeUnknown } from "../credit-note-error-copy";
 import type {
   CheckVendorBillDuplicateDto,
+  LastBilledPrice,
   DuplicateVendorBillError,
   DuplicateVendorBillInfo,
-  LastBilledPrice,
   PriorScanSummary,
   PurchaseOrderReconciliation,
   SameLinesBill,
@@ -101,8 +99,6 @@ export interface VendorBill {
   payments?: VendorBillPayment[];
   createdAt: string;
   updatedAt: string;
-  /** Create only: an earlier bill made from a scan with the same lines, of another date (W-3053). */
-  looksLike?: { id: string; billNumber: string; billDate: string | null };
 }
 
 export interface ProductMapping {
@@ -222,9 +218,9 @@ export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) 
   });
 }
 
-/** W-3053: what this supplier last charged, every product. None while the read is out or failed: never an old answer. */
+/** W-3053: what this supplier last charged, per product and case size. Only shown beside a line, never filled in. */
 export function useLastPrices(supplierId: string) {
-  const { data, isSuccess, fetchStatus } = useQuery<LastBilledPrice[]>({
+  const { data } = useQuery<LastBilledPrice[]>({
     queryKey: ["last-bill-prices", supplierId],
     queryFn: () =>
       apiClient
@@ -234,12 +230,8 @@ export function useLastPrices(supplierId: string) {
     staleTime: 0,
     retry: false,
   });
-  /** The bill as first sent: a product picked again keeps its price from there. */
-  const sent = useRef<{ supplierId: string; lines: CaseRow[] } | undefined>(undefined);
-  return { supplierId, prices: isSuccess && fetchStatus === "idle" ? data : [], sent };
+  return data;
 }
-/** `line`: the one being picked. */
-export type LastPrices = ReturnType<typeof useLastPrices> & { line?: number };
 
 export function useProductMappings(supplierName: string) {
   return useQuery<ProductMapping[]>({
@@ -266,8 +258,6 @@ export interface CreateVendorBillItem {
   sku?: string;
   /** Units per box/case, only when the line explicitly printed one. */
   packSize?: number;
-  /** Create only: the cost a last price took the place of; the same-lines check reads it (W-3053). */
-  fillCost?: number;
   /** Create only: the line states its own unit (a lot, "5 Boxes + 2 Pieces"). */
   unitLabel?: string;
   /** Line amount as printed. Evidence from the document, not derived from

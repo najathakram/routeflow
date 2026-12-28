@@ -3,10 +3,8 @@ import {
   caseCostPrefill,
   linePrefillFor,
   pickLineUpdate,
-  pickedLastCost,
   scanTarget,
   swapPrefill,
-  withLastCost,
 } from "./bill-case-prefill";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
@@ -144,65 +142,5 @@ describe("swapPrefill (W-3265: an exact code takes over from the name pick)", ()
       productId: "p1",
       description: "Acme Bag",
     });
-  });
-});
-
-describe("pickedLastCost and withLastCost (W-3053)", () => {
-  const cased = { id: "p1", averageCost: "0.8333", unitsPerBox: 12, pricePerUnit: "15" };
-  const single = { ...cased, unitsPerBox: 1 };
-  const bill = (unitCost: number, packSize: number | null, day = "03", productId = "p1") => ({
-    productId,
-    packSize,
-    unitCost,
-    billedOn: `2026-12-${day}T00:00:00.000Z`,
-  });
-  const laid = (p: typeof cased, packSize: number, ...prices: ReturnType<typeof bill>[]) =>
-    pickedLastCost(
-      p,
-      { unitCost: "1", packSize },
-      { supplierId: "s1", sent: { current: undefined }, prices },
-    ).lastCost?.unitCost;
-
-  it.each([
-    ["the same case size", cased, 12, [bill(10, 12)], "10.0000"],
-    ["another case size", cased, 12, [bill(20, 24)], undefined],
-    ["another product", cased, 12, [bill(10, 12, "03", "p2")], undefined],
-    ["exactly 2x the box price", cased, 12, [bill(30, 12)], "30.0000"],
-    ["over 2x the box price", cased, 12, [bill(30.01, 12)], undefined],
-    ["no pack said, sold in cases", cased, 1, [bill(2, null)], undefined],
-    ["no pack said, sold singly", single, 1, [bill(2, null)], "2.0000"],
-    [
-      "said by the piece, then not said later",
-      single,
-      1,
-      [bill(2, 1), bill(3, null, "09")],
-      "3.0000",
-    ],
-  ])("%s", (_name, p, pack, prices, cost) => {
-    expect(laid(p, pack, ...prices)).toBe(cost);
-  });
-
-  it("a pick that keeps the typed cost lays nothing", () => {
-    expect(
-      pickedLastCost(
-        cased,
-        {},
-        { supplierId: "s1", sent: { current: undefined }, prices: [bill(10, 12)] },
-      ),
-    ).toEqual({});
-  });
-
-  it.each([
-    ["shown", {}, "s1", "10.0000"],
-    ["other supplier, or an order", {}, "", "9.9996"],
-    ["other product", { productId: "p2" }, "s1", "9.9996"],
-    ["other case size", { packSize: 24 }, "s1", "9.9996"],
-    ["cost typed", { costTyped: true }, "s1", "9.9996"],
-    ["the order's cost", { orderCost: true }, "s1", "9.9996"],
-    ["a lot", { unitLabel: "7 pieces" }, "s1", "9.9996"],
-  ])("%s", (_name, over, supplierId, cost) => {
-    const lastCost = { unitCost: "10.0000", on: "", supplierId: "s1", productId: "p1", pack: 12 };
-    const row = { productId: "p1", qty: "1", packSize: 12, unitCost: "9.9996", lastCost, ...over };
-    expect(withLastCost(row as never, supplierId)).toMatchObject({ unitCost: cost });
   });
 });

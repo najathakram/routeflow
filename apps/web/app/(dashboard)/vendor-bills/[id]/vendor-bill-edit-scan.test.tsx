@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import VendorBillDetailPage from "./page";
 
@@ -342,25 +342,57 @@ describe("the pieces tap and an exact-code swap", () => {
     expect(await sent()).toEqual({ qty: 5, packSize: undefined, unitCost: 0.5 });
   });
 
-  /** W-3053: what the supplier last charged fills an added line, for that product only. */
-  it.each([
-    ["saved as shown", false, { qty: 5, packSize: 6, unitCost: 39.3 }],
-    ["then the swap: the new product's own cost", true, { qty: 5, packSize: 24, unitCost: 12 }],
-  ])("a last price of 39.30, %s", async (_name, swap, line) => {
+  const offers = (rows: object[]) => {
     const base = mockGet.getMockImplementation()!;
-    const billedOn = "2025-12-03T00:00:00.000Z";
-    const rows = [{ productId: "p-mints", packSize: 6, unitCost: 39.3, billedOn }];
     mockGet.mockImplementation((url, opts) =>
       url === "/vendor-bills/last-prices" ? Promise.resolve({ data: rows }) : base(url, opts),
     );
-    const answer = await named();
-    expect(boxes()).toEqual(["6", "39.3000"]);
-    expect(screen.getByText("Last bill, Dec 3, 2025")).toBeInTheDocument();
-    if (swap) await answer();
-    expect(screen.queryAllByText(/^Last bill/)).toHaveLength(swap ? 0 : 1);
-    const items = await save();
-    expect(items[1]).toMatchObject(line);
-    expect(items[1]).not.toHaveProperty("fillCost");
-    mockGet.mockImplementation(base);
-  });
+    return () => mockGet.mockImplementation(base);
+  };
+  const MINT = [
+    { productId: "p-mints", packSize: 6, unitCost: 39.3, billedOn: "2025-12-03T00:00:00.000Z" },
+  ];
+  const use = () => fireEvent.click(screen.getByRole("button", { name: "Use 39.30" }));
+  it.each([["left"], ["swap"], ["pieces"], ["pack"]])(
+    "W-3053 not tapped, %s: as without a last price",
+    async (road) => {
+      const run = async (rows: object[]) => {
+        const back = offers(rows);
+        const answer = await named();
+        const seen = screen.queryAllByText(/^Last bill 39.30 on Dec 3, 2025/).length;
+        if (road === "swap") await answer();
+        if (road === "pieces") await tap("5 pieces");
+        if (road === "pack") typeIn(4, "12");
+        const out = { shown: boxes(), sent: (await save())[1] };
+        back();
+        cleanup();
+        mockPatch.mockClear();
+        return { out, seen };
+      };
+      const without = await run([]);
+      const withOffer = await run(MINT);
+      expect([without.seen, withOffer.seen]).toEqual([0, 1]);
+      expect(withOffer.out).toEqual(without.out);
+    },
+  );
+  it.each([["left"], ["swap"], ["pieces"], ["pack"]])(
+    "W-3053 tapped, %s: as typed",
+    async (road) => {
+      const run = async (rows: object[], set: () => void) => {
+        const back = offers(rows);
+        const answer = await named();
+        set();
+        if (road === "swap") await answer();
+        if (road === "pieces") await tap("5 pieces");
+        if (road === "pack") typeIn(4, "12");
+        const out = { shown: boxes(), sent: (await save())[1] };
+        back();
+        cleanup();
+        mockPatch.mockClear();
+        return out;
+      };
+      const typed = await run([], () => typeIn(5, "39.30"));
+      expect(await run(MINT, use)).toEqual(typed);
+    },
+  );
 });

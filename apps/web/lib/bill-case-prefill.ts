@@ -1,7 +1,5 @@
 import { billLineUnit, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
-import type { LastPrices } from "@/lib/api/vendor-bills";
 import { displayProductName } from "@/lib/product-display";
-import type { CaseRow } from "@/app/(dashboard)/vendor-bills/_components/CasePackHint";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -54,51 +52,6 @@ export function linePrefillFor(
     unitCost: boxed?.unitCost ?? piece,
     suspectCost: suspectBlank(p),
   };
-}
-
-const packOf = (packSize?: number | string) => Math.max(Math.trunc(Number(packSize) || 0), 1);
-
-/**
- * W-3053: what the supplier last charged for the product just picked, in the case size the pick fills. Kept beside the
- * fill, never over it: `withLastCost` shows it. Nothing when the pick keeps a typed cost.
- */
-export function pickedLastCost(
-  p: { id: string } & Parameters<typeof caseCostPrefill>[0],
-  fill: { unitCost?: string; packSize?: number | string },
-  last?: LastPrices,
-): Pick<CaseRow, "lastCost"> {
-  if (fill.unitCost === undefined) return {};
-  const pack = packOf(fill.packSize);
-  // Picked again after Create: priced as it was sent, or a lost answer's bill would count as changed (W-3004).
-  const first = last?.sent.current;
-  const sent = first?.supplierId === last?.supplierId ? (first?.lines ?? []) : [];
-  const like = (l?: CaseRow) => l?.productId === p.id && packOf(l.packSize) === pack;
-  const same = [sent[last?.line ?? -1], ...sent].find(like);
-  if (same) return { lastCost: same.lastCost };
-  // A bill line that didn't say its pack counts as a piece only on a product not sold in cases.
-  const unsaid = Number(p.unitsPerBox ?? 0) > 1 ? null : 1;
-  const price = last?.prices
-    .filter((l) => l.productId === p.id && (l.packSize ?? unsaid) === pack)
-    .sort((a, b) => b.billedOn.localeCompare(a.billedOn))[0];
-  if (!last || !price || isCaseCostSuspect(price.unitCost, Number(p.pricePerUnit ?? 0)))
-    return { lastCost: undefined };
-  const { supplierId } = last;
-  const unitCost = price.unitCost.toFixed(4);
-  return { lastCost: { unitCost, on: price.billedOn, supplierId, productId: p.id, pack } };
-}
-
-/**
- * The line as shown and sent: its last price while it is still that supplier, product and case size and nobody typed a
- * cost, else the line itself. `supplierId` is "" on a bill with an order. Never store the result in the rows.
- */
-export function withLastCost<T extends CaseRow>(row: T, supplierId: string): T {
-  const l = row.lastCost;
-  if (!l || row.costTyped || row.orderCost || row.unitLabel) return row;
-  return l.supplierId === supplierId &&
-    l.productId === row.productId &&
-    l.pack === packOf(row.packSize)
-    ? { ...row, unitCost: l.unitCost, fillCost: row.unitCost }
-    : row;
 }
 
 /** The unrounded cost of one piece. */

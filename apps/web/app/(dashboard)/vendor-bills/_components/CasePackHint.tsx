@@ -12,10 +12,6 @@ export interface CaseRow {
   unitLabel?: string | null;
   locked?: boolean;
   suspectCost?: boolean;
-  /** The supplier's last price, for this product and pack (W-3053). `unitCost` stays the product's cost: `withLastCost`. */
-  lastCost?: { unitCost: string; on: string; supplierId: string; productId: string; pack: number };
-  /** Only on a line from `withLastCost`: the cost its last price took the place of. */
-  fillCost?: string;
   /** Pcs/case came from a tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
   /** Typed in the cost box, or saved on the bill: a tap never changes it (W-3180). */

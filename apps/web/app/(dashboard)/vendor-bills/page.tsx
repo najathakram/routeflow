@@ -54,7 +54,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate, withLastCost } from "@/lib/bill-case-prefill";
+import { pickLineUpdate } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -64,6 +64,7 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { resolveBillScan, withScanned } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
+import { LastBillOffer } from "./_components/LastBillOffer";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
@@ -219,10 +220,6 @@ function CreateBillModal({
     lineItemsRef.current = lineItems;
   }, [lineItems]);
 
-  const billedPrices = useLastPrices(isOpen ? supplierId : "");
-  const billedPricesRef = React.useRef(billedPrices);
-  billedPricesRef.current = billedPrices;
-
   // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
   const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
 
@@ -243,7 +240,7 @@ function CreateBillModal({
         return;
       }
       // Matched against the rows of the same update, so two answers together both count.
-      setLineItems((prev) => withScanned(prev, product, billedPricesRef.current));
+      setLineItems((prev) => withScanned(prev, product));
       scheduleScannerRefocus(scanInputRef, 50);
     },
     [toast],
@@ -254,6 +251,7 @@ function CreateBillModal({
   const purchaseOrders: Array<{ id: string; poNumber: string; status?: string }> =
     billablePurchaseOrders((posData as any)?.data ?? []);
   const [purchaseOrderId, setPurchaseOrderId] = React.useState("");
+  const lastPrices = useLastPrices(isOpen && !purchaseOrderId ? supplierId : "");
   const [poRefusal, setPoRefusal] = React.useState<PoBillRefusal | null>(null);
   const keptPoRef = React.useRef<{ supplierId: string; id: string } | null>(null);
   const kept = useBillDraft(
@@ -293,7 +291,6 @@ function CreateBillModal({
     seededSupplierRef.current = seeded ? sid || null : null;
     keptPoRef.current = was?.po?.supplierId === sid ? was.po : null;
     const rows = was?.lines ?? [emptyLineItem()];
-    billedPrices.sent.current = was?.sentAt ? { supplierId: sid, lines: rows } : undefined;
     setSupplierId(sid);
     setPurchaseOrderId(keptPoRef.current?.id ?? "");
     setBillDate(date);
@@ -395,16 +392,14 @@ function CreateBillModal({
     setErrors((prev) => dropLine(prev, i));
   }
 
-  // As shown and sent. The rows themselves keep the product's cost, so every edit works as without a last price.
-  const lines = lineItems.map((row) => withLastCost(row, purchaseOrderId ? "" : supplierId));
   const lineTotal = roundMoney(
-    lines.reduce(
+    lineItems.reduce(
       (sum, row) => sum + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
   );
 
-  const validate = () => billProblems(supplierId, billDate, dueDate, lines);
+  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
   const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
@@ -416,8 +411,7 @@ function CreateBillModal({
   }
 
   function postBill(allowDuplicate: boolean) {
-    const items: CreateVendorBillItem[] = lines.map(billItemFromRow);
-    billedPrices.sent.current ??= { supplierId, lines: lineItems };
+    const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
     createBill.mutate(
       {
         supplierId,
@@ -796,7 +790,6 @@ function CreateBillModal({
                       errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
-                      billedPrices={{ ...billedPrices, line: i }}
                       onCreateNew={(search) => {
                         setCreateProductForIndex(i);
                         setCreateProductSearch(search);
@@ -871,12 +864,8 @@ function CreateBillModal({
                         // line (mirrors mobile scan-to-bill since #791); the server-side
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
-                        value={lines[i].unitCost}
-                        {...caseCostHintProps(
-                          lines[i],
-                          i,
-                          errors[`cost_${i}`] && `vb-cost-err-${i}`,
-                        )}
+                        value={row.unitCost}
+                        {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
                         onChange={(e) =>
                           updateLineItem(i, {
                             unitCost: e.target.value,
@@ -889,6 +878,7 @@ function CreateBillModal({
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
                         )}
                       />
+                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
@@ -898,8 +888,6 @@ function CreateBillModal({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                    {/* Its own grid row, or the bottom-aligned fields would shift. */}
-                    <CaseCostHint row={lines[i]} i={i} className="col-span-2 col-start-3 !mt-0" />
                   </div>
                   <CasePackHint
                     row={row}
@@ -909,16 +897,20 @@ function CreateBillModal({
                     inputId={`vb-pack-${i}`}
                     onUse={(patch) => updateLineItem(i, patch)}
                   />
+                  <LastBillOffer
+                    row={row}
+                    prices={lastPrices}
+                    products={lineProducts}
+                    onUse={(typed) => updateLineItem(i, typed)}
+                  />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
-                    lines[i].unitCost !== "" &&
-                    !Number.isNaN(parseFloat(lines[i].unitCost)) && (
+                    row.unitCost !== "" &&
+                    !Number.isNaN(parseFloat(row.unitCost)) && (
                       <div className="text-right text-xs text-navy/70">
                         Subtotal:{" "}
                         {fmt(
-                          roundMoney(
-                            (parseFloat(row.qty) || 0) * (parseFloat(lines[i].unitCost) || 0),
-                          ),
+                          roundMoney((parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0)),
                         )}
                       </div>
                     )}

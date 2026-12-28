@@ -67,14 +67,8 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
-import {
-  linePrefillFor,
-  packToSend,
-  pickedLastCost,
-  savedPackBox,
-  swapPrefill,
-  withLastCost,
-} from "@/lib/bill-case-prefill";
+import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
+import { LastBillOffer } from "../_components/LastBillOffer";
 import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
@@ -711,11 +705,10 @@ function EditLineItems({
   costRequired?: boolean;
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
-  /** The supplier chosen in the form: whose last prices fill an added line (W-3053). */
+  /** The supplier chosen in the form: whose last prices are said (W-3053). */
   supplierId: string;
 }) {
-  const billedPrices = useLastPrices(supplierId);
-  const lines = items.map((row) => withLastCost(row, orderId ? "" : supplierId));
+  const lastPrices = useLastPrices(orderId ? "" : supplierId);
   const orderItems = useOrderItems(orderId);
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -748,12 +741,8 @@ function EditLineItems({
               placeholder="Search products… (or leave as custom item)"
               onChange={(id, product, from) => {
                 if (!product) return update(i, { productId: "" });
-                const fill = from ? swapPrefill(product, from, row) : linePrefillFor(product, row);
-                update(i, {
-                  ...fill,
-                  ...pickedLastCost(product, fill, billedPrices),
-                  ...(from ? {} : { filled: !row.touched }),
-                });
+                if (from) return update(i, swapPrefill(product, from, row));
+                update(i, { ...linePrefillFor(product, row), filled: !row.touched });
               }}
             />
             {!row.productId && (
@@ -819,15 +808,15 @@ function EditLineItems({
               // line (mirrors mobile scan-to-bill since #791); the server-side
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
-              value={lines[i].unitCost}
-              {...caseCostHintProps(lines[i], i)}
+              value={row.unitCost}
+              {...caseCostHintProps(row, i)}
               onChange={(e) =>
                 update(i, { unitCost: e.target.value, touched: true, costTyped: true })
               }
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
-            <CaseCostHint row={lines[i]} i={i} />
-            {costRequired && costMissing(lines[i]) && (
+            <CaseCostHint row={row} i={i} />
+            {costRequired && costMissing(row) && (
               <p role="alert" className="mt-1 text-xs text-danger">
                 Cost is required.
               </p>
@@ -854,6 +843,15 @@ function EditLineItems({
             onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
             className="sm:col-span-5"
           />
+          {!row.id && (
+            <LastBillOffer
+              row={row}
+              prices={lastPrices}
+              products={lineProducts}
+              onUse={(typed) => update(i, typed)}
+              className="sm:col-span-5"
+            />
+          )}
         </div>
       ))}
       <button
@@ -966,9 +964,6 @@ export default function VendorBillDetailPage() {
   const [isEditingNumber, setIsEditingNumber] = React.useState(false);
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
-  const editLines = editItems.map((r) =>
-    withLastCost(r, bill?.purchaseOrder ? "" : editSupplierId),
-  );
 
   React.useEffect(() => {
     if (bill) setTitle(bill.billNumber);
@@ -1264,11 +1259,11 @@ export default function VendorBillDetailPage() {
 
   const handleSaveEdit = (allowDuplicate = false) => {
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
-    if (editLines.some(costMissing)) {
+    if (editItems.some(costMissing)) {
       setCostRequired(true);
       return;
     }
-    const items: CreateVendorBillItem[] = editLines
+    const items: CreateVendorBillItem[] = editItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
         const pack = rowUnit(row).factor;
@@ -1356,7 +1351,7 @@ export default function VendorBillDetailPage() {
 
   // ── Computed edit total ───────────────────────────────────────────────────────
   const editTotal = roundMoney(
-    editLines.reduce(
+    editItems.reduce(
       (s, row) => s + (parseFloat(row.qty) || 0) * (parseFloat(row.unitCost) || 0),
       0,
     ),
