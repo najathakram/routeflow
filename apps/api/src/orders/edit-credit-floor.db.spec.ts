@@ -772,7 +772,7 @@ describeDb(
       return { answer, total: Number((await invoiceRow(s.invoice.id)).total) };
     }
 
-    it("REG-W2628 update from order, invoice-led: a SENT sibling the save rewrites meets the floor", async () => {
+    it("REG-W2628 update from order, invoice-led: a SENT sibling the save would cut below its memo stays as it is", async () => {
       const s = await seed({ bInvoiced: 0, cn: { qty: 4, amount: 90 } }); // INV-1: A 100.00, sent
       await prisma.orderItem.update({ where: { id: s.lineB.id }, data: { invoicedQty: 8 } });
       const draft = await prisma.invoice.create({
@@ -830,9 +830,9 @@ describeDb(
         () => "saved",
         (e: any) => e.response?.code ?? e.message,
       );
-      // Red: "saved", INV-1 at 30.00 beside the 90.00 memo.
+      // Red: INV-1 at 30.00 beside the 90.00 memo. W-2783: the order is saved, INV-1 stays.
       expect({ answer, inv1: Number((await invoiceRow(s.invoice.id)).total) }).toEqual({
-        answer: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+        answer: "saved",
         inv1: 100,
       });
     }, 120_000);

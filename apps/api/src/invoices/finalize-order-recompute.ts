@@ -437,7 +437,7 @@ export async function settleOrderCents<T>(db: any, orderId: string, out: T): Pro
   const whole = lines.every((li) => Number(li.invoicedQty) >= Number(li.qty) - QTY_EPSILON);
   if (!whole || !(Number(order?.tax) > 0)) return out;
   const orderTax = sumSignedMoney([order.tax, ...lines.map((li) => li.categoryTaxAmount)]);
-  const bills = order.invoices.map((inv: any) => Number(inv.taxAmount));
+  const bills = (order?.invoices ?? []).map((inv: any) => Number(inv.taxAmount));
   const by = { increment: billedTaxRounding(orderTax, bills, Number(order.subtotal)) };
   if (by.increment) await db.order.update({ where: { id: orderId }, data: { tax: by, total: by } });
   return out;

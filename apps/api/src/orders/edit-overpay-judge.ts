@@ -432,6 +432,34 @@ const isMoneyRefusal = (e: unknown): boolean => {
 };
 
 /**
+ * W-2783: "Update from order" lowers another invoice than the chosen draft, whose money or credit memo can't move: that
+ * invoice's id. The chosen draft keeps its own credit floor, for the refusal came before it was judged.
+ */
+async function otherHeld(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+  e: unknown,
+): Promise<string | undefined> {
+  if (!edit.preEdit || !isMoneyRefusal(e)) return undefined;
+  const id = ((e as ConflictException).getResponse() as { invoiceId?: string }).invoiceId;
+  const chosen = edit.invoiceUpdate?.block?.invoiceId;
+  if (!id || id === chosen) return undefined;
+  if (!(edit.postDeliveryEdit && !shouldSkipInPlaceResync(edit.heldItems)))
+    await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+      invoiceId: chosen,
+      projected: [],
+      held: edit.preEdit,
+      feesBefore: edit.feesBefore,
+      postDelivery: true,
+      locked: true,
+      staffEdit: true,
+    });
+  return id;
+}
+
+/**
  * W-2938: with the switch on, an order split after an edit takes its saves. Where the invoice rule would turn one away, the order is saved,
  * the invoices stay as they are and the save says so. A save of the invoice itself can't leave it.
  */
@@ -443,8 +471,10 @@ async function judgeOrLeaveSplit(
 ): Promise<boolean> {
   return judgeOrKeepInvoices(deps, tx, orderId, edit).catch(async (e) => {
     const { keepInvoices } = edit;
-    if (!keepInvoices || !edit.invoiceLed || edit.sale || !isOutOfStepRefusal(e)) throw e;
-    const second = await splitAfterEdit(tx, orderId);
+    if (!keepInvoices || !edit.invoiceLed || edit.sale) throw e;
+    const second = isOutOfStepRefusal(e)
+      ? await splitAfterEdit(tx, orderId)
+      : await otherHeld(deps, tx, orderId, edit, e);
     if (!second) throw e;
     edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
     await keepInvoices(tx, [], second);
@@ -565,7 +595,11 @@ async function judgeTail(
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     ...floor,
-    projected,
+    // W-2783: this save already wrote the draft, so its planned rows show no cut; the floor reads the lines before the edit
+    projected:
+      edit.preEdit && !(edit.postDeliveryEdit && !skip) && !edit.hasCorrectEntry
+        ? projected.map((p) => ({ ...p, lines: undefined }))
+        : projected,
     // By the writer's own branch: a resync already asked (at.projected); after delivery nothing else is rebuilt
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
@@ -701,6 +735,7 @@ async function judgeCreditFloor(
     postDelivery: boolean;
     locked: boolean;
     staffEdit: boolean;
+    invoiceId?: string; // W-2783: judge this invoice only
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
     restates?: boolean; // W-2635: every invoice is restated after this check
     plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
@@ -716,7 +751,7 @@ async function judgeCreditFloor(
     items?: Stored[];
   }> =
     (await tx.invoice.findMany({
-      where: { orderId, status: { not: InvoiceStatus.VOID } },
+      where: { orderId, status: { not: InvoiceStatus.VOID }, id: at.invoiceId },
       select: {
         id: true,
         status: true,
