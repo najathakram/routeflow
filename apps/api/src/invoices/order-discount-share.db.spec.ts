@@ -2092,6 +2092,45 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         60_000,
       );
 
+      it("goods sold by the box, saved as the invoice page sends them", async () => {
+        const boxed = async (paid: number) => {
+          const s = await start(paid);
+          const { productId } = await h.prisma.orderItem.findUnique({ where: { id: s.ids[0] } });
+          const box = { unitsPerBox: 5, boxes: 2, pieces: 0, unitPrice: 25 };
+          const pack = { unitsPerBox: 5, pricePerUnit: 25 };
+          await h.prisma.product.update({ where: { id: productId }, data: pack });
+          await h.prisma.orderItem.update({ where: { id: s.ids[0] }, data: box });
+          await h.prisma.invoiceItem.updateMany({ where: { orderItemId: s.ids[0] }, data: box });
+          return s;
+        };
+        // edit-body.ts: pieces with their boxes and pieces, no order line id
+        const page = async (s: World, a: number) => {
+          const items = (await s.at(0)).items.map((it: any) => {
+            const qty = it.unitsPerBox ? a : Number(it.qty);
+            const split = it.unitsPerBox ? { boxes: Math.floor(qty / 5), pieces: qty % 5 } : {};
+            const { id, productId, description } = it;
+            const [unitPrice, taxRate] = [Number(it.unitPrice), Number(it.taxRate)];
+            return { id, productId, description, qty, unitPrice, taxRate, ...split };
+          });
+          await s.save(0, { discount: 0, shippingFee: 0, items });
+        };
+        const s = await boxed(55);
+        for (const [a, total, paid, credit] of [
+          [5, 51, 51, 4],
+          [7, 61, 51, 4],
+          [6, 56, 51, 4],
+          [3, 41, 41, 14],
+          [2, 36, 36, 19],
+        ]) {
+          await page(s, a);
+          const bills = [`DRAFT ${total}.00 paid ${paid}.00`];
+          expect([a, await s.money()]).toMatchObject([a, { bills, order: total, credit }]);
+        }
+        const free = await boxed(0);
+        await page(free, 2);
+        expect((await s.money()).stock).toBe((await free.money()).stock);
+      }, 60_000);
+
       it("only the discount, or only the shipping, changes", async () => {
         const s = await start(55);
         await s.save(0, { discount: 40 });
