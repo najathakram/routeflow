@@ -1,12 +1,19 @@
 import * as React from "react";
 import { useOptionalToast } from "@routeflow/ui/web";
+import { isTouchFirst } from "@/lib/touch-first";
 import type { LineItemState } from "./_components/use-sale-submit";
 import { createEmptyItem } from "./line-item";
 import { focusAddLineNextFrame } from "./use-focus-new-line";
 
+/** A keyboard on the screen would cover the message. Samsung phones say they hover, so their size and touch decide. */
+const onPhone = () =>
+  isTouchFirst() ||
+  (navigator.maxTouchPoints > 0 && window.matchMedia("(max-width: 767px)").matches);
+const leaveField = () => (document.activeElement as HTMLElement | null)?.blur();
+
 /**
  * W-3425: a removed line comes back as it was, by Undo, as on an order. Not once `pricedFor` (whose prices the lines
- * carry) changed: an old price must not return. While `paused` (a save or the preview is up) the message waits.
+ * carry) changed: an old price must not return. While `paused` (a save, its question or the preview) the message waits.
  */
 export function useRemovedLines(
   items: LineItemState[],
@@ -27,7 +34,9 @@ export function useRemovedLines(
     const undo = () => {
       shown = false;
       setRemoved((all) => all.slice(0, -1)); // the one removed before it is offered next
-      toScan(); // not into the line: its product list would open over the count and the price
+      // not into the line (its product list would cover its price), nor left on the closed message (the next would stay)
+      if (onPhone()) setTimeout(leaveField);
+      else toScan();
       setItems((prev) => {
         const all = prev.filter((it) => it !== blank);
         all.splice(at, 0, line);
@@ -51,8 +60,9 @@ export function useRemovedLines(
   return (key: string) => {
     const at = items.findIndex((it) => it.key === key);
     // PR-10: focus goes to the next line's product, else Add line item (never the body).
-    if (items[at + 1]) focusLine(items[at + 1].key);
-    else focusAddLineNextFrame();
+    if (!items[at + 1]) focusAddLineNextFrame();
+    else if (!onPhone()) focusLine(items[at + 1].key);
+    else leaveField();
     // only a charge row can remove the last line: the blank row takes its place
     const blank = items.length > 1 ? undefined : createEmptyItem();
     setItems((prev) => (blank ? [blank] : prev.filter((it) => it.key !== key)));

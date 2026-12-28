@@ -309,6 +309,7 @@ export default function NewInvoicePage() {
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const previewBlobRef = React.useRef<Blob | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [downloadLoading, setDownloadLoading] = React.useState(false);
 
   React.useEffect(() => {
     const named = { newSale: "New invoice", standalone: "Fee or correction" } as const;
@@ -577,6 +578,7 @@ export default function NewInvoicePage() {
     () => undefined, // SA-1068 M25: a manual invoice carries its price as typed
   );
   const resolvingRef = React.useRef(false);
+  const [waiting, setWaiting] = React.useState(false); // a save was pressed and is not sent yet
   // S19b MUST-1: a level pick is priced from the customer layer when its row is there (else the ladder, as master).
   const layerLevelLine = (it: LineItemState, unitLabel: string, tierPrice?: number) => {
     if (!it.productId) return undefined;
@@ -639,6 +641,7 @@ export default function NewInvoicePage() {
     if (!items.some((i) => isPendingDefaultUnit(toUnitLine(i)))) return void run(items);
     if (resolvingRef.current) return;
     resolvingRef.current = true;
+    setWaiting(true);
     const before = items;
     void resolveBeforeSubmit(unitViews(before))
       .then(({ lines, blocked, folds }) => {
@@ -659,6 +662,7 @@ export default function NewInvoicePage() {
       })
       .finally(() => {
         resolvingRef.current = false;
+        setWaiting(false);
       });
   }
   /**
@@ -958,7 +962,8 @@ export default function NewInvoicePage() {
     pricedFor: `${customer?.id} ${basis} ${pricingGate.blockPick}`,
     paused:
       [createSale, createInvoice, updateInvoice].some((save) => save.isPending) ||
-      [saleLocked, sending, previewLoading, previewUrl].some(Boolean),
+      [rw.open, licenseGuard.dialog, waiting, saleLocked, sending].some(Boolean) ||
+      [previewLoading, downloadLoading, previewUrl].some(Boolean),
     toScan,
   });
 
@@ -1412,7 +1417,6 @@ export default function NewInvoicePage() {
    * preview iframe. Useful when the operator wants a printable copy
    * before finalising / emailing.
    */
-  const [downloadLoading, setDownloadLoading] = React.useState(false);
   async function handleDownload(lines: LineItemState[] = items) {
     answer.close();
     if (priceBlocked) return;
@@ -1496,7 +1500,9 @@ export default function NewInvoicePage() {
       const dto = buildInvoiceDto(false, lines);
       if (customer && draftCustomer.current !== customer.id) {
         // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
-        alignDraft(dto, live).then(
+        setWaiting(true);
+        const aligned = alignDraft(dto, live).finally(() => setWaiting(false));
+        aligned.then(
           (id) => handleSubmit(sendNow, lines, id),
           alignFailed(
             toast,

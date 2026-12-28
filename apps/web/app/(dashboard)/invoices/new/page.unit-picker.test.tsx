@@ -453,6 +453,23 @@ describe("U: the picker", () => {
     expect(createInvoiceMutate).not.toHaveBeenCalled();
   });
 
+  it("W-3425: Undo for a removed line waits from the press of Save, also while the units load", async () => {
+    mockLadder = [level({ isDefaultSelling: true })];
+    let release!: () => void;
+    mockLadderGate = new Promise<void>((r) => (release = r));
+    const { user } = await open("other");
+    await scan(user, BOXED);
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.click(screen.getAllByTitle("Remove item")[1]);
+    expect(screen.getByText("Removed item")).toBeInTheDocument();
+    await saveDraft(user);
+    expect(createInvoiceMutate).not.toHaveBeenCalled();
+    expect(screen.queryByText("Removed item")).toBeNull();
+    release();
+    await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalledTimes(1));
+    expect(posted()).toHaveLength(1);
+  });
+
   it("U7: Piece on a boxed product is a PACK line: picker shows Piece, box price and no unitLabel are kept; Box restores the split", async () => {
     const { user } = await open("other");
     await scan(user, BOXED);

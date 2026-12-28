@@ -540,6 +540,86 @@ describe("W-3425 a removed line comes back", () => {
     expect(await lines(user)).toMatchObject([{ productId: "p-b" }]);
   });
 
+  it("not over the question about a restricted product; sent again are the lines on screen", async () => {
+    const line = {
+      lineKey: "n:0",
+      productId: "p-u",
+      displayName: "Upc",
+      outcome: "BLOCK",
+      rules: [],
+    };
+    const data = { code: "RESTRICTION_WARNING", message: "", warningHash: "h", lines: [line] };
+    mockSale.mockImplementation((_, on) => on.onError({ response: { status: 409, data } }));
+    const user = await open(UPC);
+    await remove(user, 0);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    const back = await screen.findByRole("button", { name: "Go back" });
+    expect(screen.queryByText("Removed Alpha")).toBeNull();
+    await user.click(back);
+    expect(await screen.findByText("Removed Alpha")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await user.type(await screen.findByPlaceholderText("Why is this sale OK?"), "Asked");
+    mockSale.mockReset();
+    await user.click(screen.getByRole("button", { name: "Sell anyway" }));
+    expect(mockSale.mock.calls[0][0].items).toMatchObject([{ productId: "p-u" }]);
+    expect(screen.getAllByLabelText("Unit price")).toHaveLength(1);
+  });
+
+  it("the words about a barcode come back with their line, and stay when another line does", async () => {
+    const user = await open(B);
+    await scan(user, `5.4${UPC}{Enter}`);
+    expect(under()).toEqual(["Alpha"]);
+    await remove(user, 1);
+    await scan(user, `5.4${UPC}{Enter}`);
+    await add(user, CASE);
+    await screen.findByDisplayValue("Case");
+    await nap();
+    expect(under()).toEqual([]); // another change of the lines ended them, so they do not return either
+    await remove(user, 0);
+    fireEvent.click(undo()!);
+    await nap();
+    expect(under()).toEqual([]);
+    await scan(user, `5.4${UPC}{Enter}`);
+    await remove(user, 0);
+    await nap();
+    expect(under()).toEqual([]);
+    fireEvent.click(undo()!);
+    await nap();
+    expect(under()).toEqual(["Alpha"]);
+    expect(price().value).toBe("5.46");
+    fireEvent.click(undo()!); // Beta, removed first
+    await nap();
+    expect(under()).toEqual(["Alpha"]);
+  });
+
+  it.each([
+    ["a phone", "coarse", 0],
+    ["a Samsung phone, which says it hovers", "max-width", 5],
+  ])(
+    "on %s no field takes the cursor: its keyboard would cover the message",
+    async (_, q, points) => {
+      const user = await open(UPC, B);
+      const media = window.matchMedia;
+      window.matchMedia = ((m: string) => ({ ...media(m), matches: m.includes(q) })) as never;
+      Object.defineProperty(navigator, "maxTouchPoints", { value: points, configurable: true });
+      try {
+        act(() => price(1).focus());
+        fireEvent.click(screen.getAllByTitle("Remove item")[0]);
+        await nap(60);
+        expect(document.body).toHaveFocus();
+        act(() => undo()!.focus()); // as a tap does
+        fireEvent.click(undo()!);
+        await nap(60);
+        expect(document.body).toHaveFocus();
+      } finally {
+        window.matchMedia = media;
+        delete (navigator as { maxTouchPoints?: number }).maxTouchPoints;
+      }
+      await remove(user, 0);
+      await waitFor(() => expect(screen.getByDisplayValue("Upc")).toHaveFocus()); // elsewhere as before
+    },
+  );
+
   it("another customer: an old price does not come back", async () => {
     const user = await open(UPC);
     await remove(user, 0);
