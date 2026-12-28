@@ -30,7 +30,7 @@ const result = (costQuestion?: ImportCostQuestion, dryRun = true) => ({
 const ask: ImportCostQuestion = {
   doubtful: 510,
   boxed: 510,
-  example: { cost: 47, pack: 12, price: 48 },
+  example: { cost: 47, pack: 12, price: 48, turns: true },
   rows: [
     {
       row: 1,
@@ -258,6 +258,28 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
       await waitFor(() => expect(question()).not.toHaveTextContent(/for one piece, because/));
     });
 
+    it("many stay for one piece: names the Cost per box column as the quick way", async () => {
+      const small = {
+        ...cheap,
+        name: "acme-two",
+        per: "piece",
+        piece: 33,
+        box: 66,
+        different: true,
+      };
+      await preview({ ...two, rows: [small, { ...small, row: 9 }] } as never);
+      expect(question()).toHaveTextContent(
+        "2 stay for one piece, because their cost may not be for a box. If it is, choose Box. For many products, put it in a column named Cost per box and import the file again.",
+      );
+    });
+
+    it("no product the big button turns: it shows no figure", async () => {
+      const example = { cost: 33, pack: 2, price: 48, turns: false };
+      await preview({ ...two, answer: undefined, example } as never);
+      button("For a box");
+      button("For one piece: $66.00 a box");
+    });
+
     it("the new figure of a tapped product is read out, and only that one", async () => {
       await preview(two);
       let land!: (r: unknown) => void;
@@ -271,7 +293,11 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
 
     it("a cost under one cent shows what is saved, not $0.00", async () => {
       const tiny = { ...grape, name: "acme-straw", piece: 0.0021, box: 1 };
-      await preview({ ...two, example: { cost: 1, pack: 480, price: 1.2 }, rows: [tiny] } as never);
+      await preview({
+        ...two,
+        example: { cost: 1, pack: 480, price: 1.2, turns: true },
+        rows: [tiny],
+      } as never);
       expect(line("acme-straw")).toHaveTextContent("$1.00 a box = $0.0021 a piece");
       button("For a box: about $0.0021 a piece");
     });

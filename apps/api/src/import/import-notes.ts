@@ -106,7 +106,7 @@ export const pieceCostTooHighNote = (cost: number, n: number, price: number): Im
 });
 
 export const pieceCostKeptNote = (cost: number, before: number): ImportNote => ({
-  text: `The cost of one piece, ${cost}, was not saved: it is far from the stored cost, ${money(before)}, and the selling price doesn't confirm it.`,
+  text: `The cost of one piece, ${cost}, was not saved: it is far from the stored cost, ${money(before)}.`,
   next: `If one piece really costs ${cost}, put it in Cost, or use Set cost on the product.`,
 });
 

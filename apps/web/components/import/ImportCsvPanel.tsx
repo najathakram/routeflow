@@ -603,9 +603,10 @@ function CostQuestion({
   const chosen = answersOf(question);
   const toCheck = rows.filter((r) => r.different).length;
   const kept = answer === "box" ? rows.filter((r) => r.different && r.per === "piece").length : 0;
-  const { cost, pack, price } = example;
+  const { cost, pack, price, turns } = example;
+  const perPiece = pieceCostText(costFromLevel(String(cost), pack));
   const choices: [ImportCostIsPer, string][] = [
-    ["box", `For a box: about ${pieceCostText(costFromLevel(String(cost), pack))} a piece`],
+    ["box", turns ? `For a box: about ${perPiece} a piece` : "For a box"],
     ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
   ];
   return (
@@ -642,6 +643,8 @@ function CostQuestion({
           `${plural(toCheck, "product looks", "products look")} different. Check ${toCheck === 1 ? "it" : "them"} first.`}
         {kept > 0 &&
           ` ${kept} ${kept === 1 ? "stays for one piece, because its cost" : "stay for one piece, because their cost"} may not be for a box. If it is, choose Box.`}
+        {kept > 1 &&
+          " For many products, put it in a column named Cost per box and import the file again."}
       </p>
       <ul className="divide-y divide-surface-border">
         {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (

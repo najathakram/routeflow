@@ -361,7 +361,7 @@ export interface ImportCostRow {
   doubtful: boolean;
   /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
   chosen?: boolean;
-  /** To check: the answer for the file saves a cost here above the product's price, or didn't turn it; nobody chose it. */
+  /** To check: the answer for the file saves a cost above the price, didn't turn it, or may have divided a piece cost. */
   different: boolean;
 }
 
@@ -373,8 +373,11 @@ export interface ImportCostQuestion {
   doubtful: number;
   /** Boxed rows with a Cost. More than `doubtful` = a mixed file. */
   boxed: number;
-  /** The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. */
-  example: { cost: number; pack: number; price: number };
+  /**
+   * The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. `turns`: "box" for the whole
+   * file divides its Cost; else only the row's own answer does.
+   */
+  example: { cost: number; pack: number; price: number; turns: boolean };
   /** Every boxed row with a Cost: the ones to check first, then the furthest from their own price. */
   rows: ImportCostRow[];
 }
