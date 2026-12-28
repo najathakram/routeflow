@@ -2,6 +2,9 @@ import * as React from "react";
 import { useAfterPress } from "@/lib/hooks/useAfterPress";
 import type { LineItemState } from "./_components/use-sale-submit";
 
+// the page's scroll padding keeps it clear of the save bar
+const show = (p: HTMLElement | null) => p?.scrollIntoView?.({ block: "nearest" });
+
 /** W-3205: says under a line that a barcode seems to have gone into one of its number boxes. It only watches. */
 export function useScanSlip(items: LineItemState[]) {
   const run = React.useRef<{ box?: HTMLInputElement; digits: number }>({ digits: 0 });
@@ -34,7 +37,7 @@ export function useScanSlip(items: LineItemState[]) {
     }),
     note: (key: string) =>
       slips.includes(key) && (
-        <p role="alert" className="col-span-full text-xs font-medium text-danger">
+        <p ref={show} role="alert" className="col-span-full text-xs font-medium text-danger">
           It looks like a barcode was scanned into this line. Check its price and count. To add a
           product, scan it in the scan field.
         </p>

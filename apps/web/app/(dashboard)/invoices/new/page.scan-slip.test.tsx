@@ -290,6 +290,24 @@ describe("W-3205 any scanner", () => {
     expect(await sent(user)).toEqual(["Alpha 4 x 1250"]);
   });
 
+  it("22: the words come into view once, not under a finger, and the cursor stays", async () => {
+    const user = await open();
+    const reveal = Element.prototype.scrollIntoView as jest.Mock;
+    const shown = () => reveal.mock.calls.filter((_, n) => reveal.mock.contexts[n] === slip());
+    await user.click(price());
+    fireEvent.pointerDown(document.body);
+    await user.keyboard(B);
+    await nap();
+    expect(slip()).toBeNull();
+    fireEvent.pointerUp(document.body);
+    await nap();
+    expect(shown()).toEqual([[{ block: "nearest" }]]);
+    await user.keyboard("7");
+    await nap();
+    expect(shown()).toHaveLength(1);
+    expect(price()).toHaveFocus();
+  });
+
   it("20: a code in the count of a blank line", async () => {
     const user = await open();
     await user.click(screen.getByRole("button", { name: "Add line item" }));
