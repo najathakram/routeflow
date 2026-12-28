@@ -95,6 +95,26 @@ export const boxCostSavedAsNote = (cell: string, piece: number, shows: number): 
   next: "If that box figure is wrong, correct Cost per box or Units Per Box in the file and import again.",
 });
 
+export const pieceCostNotUsedNote = (piece: number, used: number): ImportNote => ({
+  text: `The cost of one piece, ${piece}, was not used: another cost column on this row gives ${used}.`,
+  next: `If ${piece} is right, clear the other cost on this row and import again.`,
+});
+
+export const pieceCostTooHighNote = (cost: number, n: number, price: number): ImportNote => ({
+  text: `The cost of one piece, ${cost}, was not saved: one piece sells for less (a box of ${n} sells for ${money(price)}).`,
+  next: `If ${cost} is the cost of a box, put it in Cost per box. If one piece really costs ${cost}, put it in Cost, or use Set cost on the product.`,
+});
+
+export const pieceCostKeptNote = (cost: number, before: number): ImportNote => ({
+  text: `The cost of one piece, ${cost}, was not saved: it is far from the stored cost, ${money(before)}.`,
+  next: `If one piece really costs ${cost}, put it in Cost, or use Set cost on the product.`,
+});
+
+export const pieceCostNotReadNote: ImportNote = {
+  text: "The cost of one piece was not read: it is not a plain amount.",
+  next: "Put an amount such as 3.92 in the file and import again, or leave the cell empty.",
+};
+
 // --- products import rows (import.service.ts) ---
 
 export const categoryFromSubcategoryNote: ImportNote = {

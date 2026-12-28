@@ -32,4 +32,14 @@ describe("ImportController.importProducts: the support session reaches the impor
       expect.objectContaining({ impersonatedBy: null, dryRun: true }),
     );
   });
+
+  it("W-3297: the rows chosen as a box cost reach the import", async () => {
+    const { controller, importService } = build();
+    await controller.importProducts(file, { sub: "user-1" } as never, "true", "3,8");
+    expect(importService.importProducts).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      "user-1",
+      expect.objectContaining({ costRows: [3, 8] }),
+    );
+  });
 });
