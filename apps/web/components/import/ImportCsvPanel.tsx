@@ -598,21 +598,16 @@ function CostQuestion({
 }) {
   const titleId = React.useId();
   const [showAll, setShowAll] = React.useState(false);
-  const { answer, doubtful, boxed, example, rows } = question;
+  const { answer, example, rows } = question;
   const [tapped, setTapped] = React.useState<number | null>(null);
   const chosen = answersOf(question);
   const toCheck = rows.filter((r) => r.different).length;
+  const kept = answer === "box" ? rows.filter((r) => r.different && r.per === "piece").length : 0;
   const { cost, pack, price } = example;
   const choices: [ImportCostIsPer, string][] = [
     ["box", `For a box: about ${pieceCostText(costFromLevel(String(cost), pack))} a piece`],
     ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
   ];
-  if (doubtful > 0 && doubtful < boxed) {
-    choices.splice(1, 0, [
-      "box-doubtful",
-      `For a box, only the ${doubtful} that ${doubtful === 1 ? "looks" : "look"} wrong`,
-    ]);
-  }
   return (
     <div
       role="group"
@@ -645,6 +640,8 @@ function CostQuestion({
       <p role="status">
         {toCheck > 0 &&
           `${plural(toCheck, "product looks", "products look")} different. Check ${toCheck === 1 ? "it" : "them"} first.`}
+        {kept > 0 &&
+          ` ${kept} ${kept === 1 ? "stays for one piece, because its cost" : "stay for one piece, because their cost"} may not be for a box. If it is, choose Box.`}
       </p>
       <ul className="divide-y divide-surface-border">
         {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (

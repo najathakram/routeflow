@@ -124,19 +124,6 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
     expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("a mixed file offers only the ones that look wrong", async () => {
-    await preview({ ...ask, doubtful: 380 });
-    post.mockResolvedValueOnce(result({ ...ask, doubtful: 380, answer: "box-doubtful" }));
-    fireEvent.click(button("For a box, only the 380 that look wrong"));
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(urls()[1]).toBe("/import/products?dryRun=true&costIsPer=box-doubtful");
-  });
-
-  it("one that looks wrong reads as one", async () => {
-    await preview({ ...ask, doubtful: 1 });
-    button("For a box, only the 1 that looks wrong");
-  });
-
   it("the line that takes the focus after Preview says there is a question, until it is answered", async () => {
     await preview(ask);
     const line = screen.getByTestId("p-summary");
@@ -251,6 +238,24 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
       post.mockResolvedValueOnce(result(marked(false, false)));
       fireEvent.click(button("Piece: acme-cheap"));
       await waitFor(() => expect(question()).not.toHaveTextContent(/different/));
+    });
+
+    it("for a box: says how many stay for one piece, and what to do", async () => {
+      const loss = {
+        ...cheap,
+        name: "acme-loss",
+        per: "piece",
+        piece: 6,
+        box: 72,
+        different: true,
+      };
+      await preview({ ...two, rows: [loss, { ...grape, different: true }] } as never);
+      expect(question()).toHaveTextContent(
+        "2 products look different. Check them first. 1 stays for one piece, because its cost may not be for a box. If it is, choose Box.",
+      );
+      post.mockResolvedValueOnce(result({ ...two, answer: "piece", rows: [loss] } as never));
+      fireEvent.click(button(FOR_PIECE));
+      await waitFor(() => expect(question()).not.toHaveTextContent(/for one piece, because/));
     });
 
     it("the new figure of a tapped product is read out, and only that one", async () => {

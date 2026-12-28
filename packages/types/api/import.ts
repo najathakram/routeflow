@@ -339,10 +339,11 @@ export interface ImportNote {
 }
 
 /**
- * W-3297: how a products import reads the Cost column on boxed products. `box`: every one is the cost of a box.
- * `box-doubtful`: only the ones that look wrong. `piece`: as written. Not sent: as written, and the question stays open.
+ * W-3297: how a products import reads the Cost column on boxed products. `box`: the cost of a box, except a figure nearer
+ * the price of one piece (or with no price), which waits for its own answer. `piece`: as written. Not sent: as written,
+ * and the question stays open.
  */
-export type ImportCostIsPer = "box" | "box-doubtful" | "piece";
+export type ImportCostIsPer = "box" | "piece";
 
 /** W-3297: the products a person answered one by one: row number in the file -> what its Cost is for. */
 export type ImportCostRowAnswers = Record<number, "box" | "piece">;
@@ -360,7 +361,7 @@ export interface ImportCostRow {
   doubtful: boolean;
   /** Answered on its own (`ImportCostRowAnswers`), so the answer for the file doesn't move it. */
   chosen?: boolean;
-  /** The answer for the file saves a cost here that is far from the product's own price, and nobody chose it. */
+  /** To check: the answer for the file saves a cost here above the product's price, or didn't turn it; nobody chose it. */
   different: boolean;
 }
 
@@ -370,7 +371,7 @@ export interface ImportCostQuestion {
   answer?: ImportCostIsPer;
   /** Rows whose Cost looks like a box cost. */
   doubtful: number;
-  /** Boxed rows with a Cost: what `box` applies to. More than `doubtful` = a mixed file. */
+  /** Boxed rows with a Cost. More than `doubtful` = a mixed file. */
   boxed: number;
   /** The first row that looks wrong: its Cost, the pieces in a box, and the price of a box. */
   example: { cost: number; pack: number; price: number };

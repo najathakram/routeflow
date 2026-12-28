@@ -10,6 +10,7 @@ import { MAX_STANDARD_COST } from "./import-columns";
 import {
   boxCostDividedNote,
   boxCostSavedAsNote,
+  pieceCostKeptNote,
   pieceCostNotReadNote,
   pieceCostNotUsedNote,
   pieceCostTooHighNote,
@@ -57,7 +58,6 @@ export interface PackSource {
 /** The answers a caller may send, for the controller's check (the API can't value-import @routeflow/types). */
 export const COST_IS_PER: { [K in ImportCostIsPer]: K } = {
   box: "box",
-  "box-doubtful": "box-doubtful",
   piece: "piece",
 };
 
@@ -91,6 +91,8 @@ type SeenCost = ImportCostQuestion["example"] & {
   /** How the answer for the file reads it, before the row's own choice. */
   file: "box" | "piece";
   doubtful: boolean;
+  /** Answered "for a box", but its Cost is nearer the price of one piece: only its own row's answer turns it. */
+  kept: boolean;
 };
 
 /**
@@ -126,10 +128,12 @@ export class CostQuestion {
           })
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
-    const file = all === "box" || (all === "box-doubtful" && doubtful) ? "box" : "piece";
-    const per = costRows?.[row] ?? file;
-    this.seen.push({ row, cost, pack, price, per, file, doubtful });
-    return { box: per === "box", asked: doubtful && !!(dryRun || all || costRows?.[row]) };
+    const kept = all === "box" && !nearerBox(cost, pack, price);
+    const file = all === "box" && !kept ? "box" : "piece";
+    const own = costRows?.[row];
+    const per = own ?? file;
+    this.seen.push({ row, cost, pack, price, per, file, doubtful, kept });
+    return { box: per === "box", asked: doubtful && !!(dryRun || own || (all && !kept)) };
   }
 
   /** The result's `costQuestion`, or nothing. A row the import leaves out isn't counted. */
@@ -140,7 +144,10 @@ export class CostQuestion {
     const names = new Map(plans.filter((p) => p.action !== "skip").map((p) => [p.row, p.label]));
     const boxed = this.seen.filter((r) => names.has(r.row));
     const doubtful = boxed.filter((r) => r.doubtful);
-    const first = doubtful[0] ?? (answer && boxed[0]);
+    const first =
+      doubtful.find((r) => nearerBox(r.cost, r.pack, r.price)) ??
+      doubtful[0] ??
+      (answer && boxed[0]);
     if (!first) return {};
     return {
       costQuestion: {
@@ -167,6 +174,10 @@ export class CostQuestion {
   }
 }
 
+/** Its box reading is nearer the price of one piece than the figure as written. No price: nothing says so. */
+const nearerBox = (cost: number, pack: number, price: number) =>
+  price > 0 && cost > (price / pack) * Math.sqrt(pack);
+
 /** The one division: the figure a box cost is saved as. */
 const boxToPiece = (cell: string, pack: number) =>
   roundUnitCost(pieceCostFromSellingUnit(cell, pack));
@@ -175,14 +186,14 @@ const savedPiece = (r: SeenCost, per = r.per) =>
 
 /**
  * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: too high is
- * the import's own warning, too low is a box reading of a figure that also fits one piece.
+ * the import's own warning, `kept` is a figure the answer didn't turn.
  */
 function judge(r: SeenCost): { off: number; check: boolean } {
   const price = r.price / r.pack;
-  if (!(price > 0)) return { off: 0, check: false };
+  if (!(price > 0)) return { off: 0, check: r.kept };
   const cost = savedPiece(r, r.file);
   const high = costAbovePiecePrice({ pricePerUnit: r.price, averageCost: cost }, r.pack);
-  const other = r.file === "box" ? r.cost <= price * (1 + UNIT_ASK_TOLERANCE) : r.doubtful;
+  const other = r.kept || (r.file === "piece" && r.doubtful);
   return { off: Math.max(cost / price, price / cost), check: high || other };
 }
 
@@ -193,7 +204,8 @@ function judge(r: SeenCost): { off: number; check: boolean } {
  * (variant create). No pack, 0 or below 1: the row is refused, never divided and never stored as the box figure.
  * `pieceCost` is a fallback, read only when the row has neither of the others. It names its unit, so the question and its
  * answer never touch it. A figure above the selling price of one piece isn't saved (master never read the column); the
- * stored average is no judge of it, because that is often the mistake being corrected.
+ * stored average is no judge of it, because that is often the mistake being corrected. Where the price says nothing (no pack,
+ * no price) or the figure is as low as a cost divided twice, one far from the stored cost isn't saved.
  */
 export async function applyBoxCost(
   values: Row,
@@ -223,6 +235,12 @@ export async function applyBoxCost(
   if (fallback) {
     if (costUnitAsk({ pieceCost: spare!, factor: n, levelPrice: price })) {
       return { refused: false, notes: [pieceCostTooHighNote(spare!, n, price)] };
+    }
+    const before = Number(stored?.standardCost) || Number(stored?.averageCost) || 0;
+    const far = before > 0 && Math.abs(spare! - before) > UNIT_ASK_TOLERANCE * before;
+    const fits = n > 1 && price > 0 && spare! >= price / n / Math.sqrt(n);
+    if (far && !fits) {
+      return { refused: false, notes: [pieceCostKeptNote(spare!, before)] };
     }
     values.standardCost = spare;
     return { refused: false, notes: [] };
