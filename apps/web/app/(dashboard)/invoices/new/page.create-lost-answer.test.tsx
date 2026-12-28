@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
@@ -703,6 +703,29 @@ describe("W-2977: a draft's save answer is lost", () => {
       await waitFor(() => expect(send).toHaveTextContent("Send invoice"));
       await tryAll();
       expect(shown()).toBeNull();
+    });
+
+    it("a PDF that can't be drawn: Send holds its Download, and Download holds Send", async () => {
+      // a phone draws the PDF itself; an empty one can't be drawn, so the preview offers its own Download
+      const media = window.matchMedia;
+      window.matchMedia = ((q: string) => ({
+        matches: q === "(any-pointer: coarse)",
+        addEventListener() {},
+        removeEventListener() {},
+      })) as never;
+      let drop!: (e: unknown) => void;
+      const { user, send } = await previewed(() => new Promise((_r, no) => (drop = no)));
+      const shown = within(screen.getByTestId("invoice-preview-modal"));
+      window.matchMedia = media;
+      const download = await shown.findByRole("button", { name: /^download$/i });
+      await user.click(send);
+      expect(download).toBeDisabled();
+      await act(async () => drop(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })));
+      await waitFor(() => expect(download).toBeEnabled());
+      mockPatch.mockReturnValue(new Promise(() => {}));
+      await user.click(download);
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+      expect(send).toBeDisabled();
     });
 
     it("no answer: it may have gone out, so the invoice opens and nothing says 'failed'", async () => {

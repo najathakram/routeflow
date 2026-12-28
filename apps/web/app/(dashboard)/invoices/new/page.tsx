@@ -2723,12 +2723,7 @@ export default function NewInvoicePage() {
                   leftIcon={<Download className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handleDownload(l))}
                   loading={downloadLoading}
-                  disabled={
-                    downloadLoading ||
-                    createInvoice.isPending ||
-                    updateInvoice.isPending ||
-                    saveBlocked
-                  }
+                  disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
                   title="Save as draft and download the PDF without sending"
                 >
                   Download
@@ -2827,7 +2822,7 @@ export default function NewInvoicePage() {
                 <Button
                   className="shrink-0 max-sm:h-11"
                   onClick={handleSendFromPreview}
-                  disabled={previewLoading || priceBlocked || sending}
+                  disabled={previewLoading || priceBlocked || sending || downloadLoading}
                 >
                   {sending ? "Sending…" : "Send invoice"}
                 </Button>
@@ -2844,7 +2839,11 @@ export default function NewInvoicePage() {
               fallback={
                 <div className="space-y-3 text-center">
                   <p className="text-sm text-navy/70">{PDF_PREVIEW_UNAVAILABLE}</p>
-                  <Button variant="secondary" onClick={() => void handleDownload()}>
+                  <Button
+                    variant="secondary"
+                    disabled={sending || downloadLoading}
+                    onClick={() => void handleDownload()}
+                  >
                     Download
                   </Button>
                 </div>
