@@ -210,7 +210,7 @@ function ProductSearchInput({
   charge?: boolean;
   /** W-3288: a stored line of a sent sale: its words can change, the product, price and count stay. */
   onWords?: false | ((words: string) => void);
-  /** The stored line's product: a variant's bare name reads as the family's, so the save refuses it as a new name. */
+  /** The stored line's product: a variant's bare name reads as the family's, so it is never a new name. */
   product?: DisplayProductLike;
 }) {
   const [query, setQuery] = React.useState(value);
@@ -245,20 +245,26 @@ function ProductSearchInput({
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
+  const bare = product?.parentProductId ? [product.name, product.variantName] : [];
+  /** The server's rule (`displayLineDescription`): a variant's bare name shows as "Family - Classic". */
+  const shown = (name: string) =>
+    bare.some((n) => n?.trim().toLowerCase() === name.trim().toLowerCase())
+      ? displayProductName(product!)
+      : name;
   if (fixedText && onWords)
     return (
-      <ChargeNameField
-        label="Name on this invoice"
-        autoFocus={false}
-        value={value}
-        onChange={onWords}
-      />
+      <div onBlur={() => onWords(shown(value))}>
+        <ChargeNameField
+          label="Name on this invoice"
+          autoFocus={false}
+          value={value}
+          onChange={onWords}
+        />
+      </div>
     );
   if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
   if (charge) return <ChargeNameField value={value} onChange={(name) => onChange(name)} />;
   const words = query.trim();
-  const bare = product?.parentProductId ? [product.name, product.variantName] : [];
-  const isBare = bare.some((n) => n?.trim().toLowerCase() === words.toLowerCase());
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -338,7 +344,7 @@ function ProductSearchInput({
             className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
-              {onWords && words && words !== value.trim() && !isBare && (
+              {onWords && words && words !== value.trim() && words === shown(words) && (
                 <li className="border-b border-surface-border">
                   <button
                     type="button"

@@ -1124,6 +1124,28 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(fee).toMatchObject({ id: "li-9", description: "Freight", qty: 1, unitPrice: 10 });
   });
 
+  it.each([
+    ["Classic", "Orange juice", "Orange juice - Classic"],
+    ["classic ", "Orange juice", "Orange juice - Classic"],
+    ["Classic fresh", "Orange juice", "Classic fresh"],
+    ["Classic", null, "Classic"], // no family to name: as the invoice shows it
+  ])("W-3288: a unit line named %j in family %s is sent as %s", async (text, family, sent) => {
+    const parent = family ? { name: family } : null;
+    const product = { id: "p-oj", name: "Classic", parentProductId: "p-fam", parent };
+    mockInvoice = invoice({
+      items: [{ ...caseLine, description: "Orange juice - Classic", product }],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const field = screen.getByLabelText("Name on this invoice");
+    await user.clear(field);
+    await user.type(field, text);
+    expect(field).toHaveValue(text); // not while typing
+    await user.click(screen.getByRole("button", { name: /save changes/i })); // straight from the field
+    expect(field).toHaveValue(sent);
+    expect(previewMutate.mock.calls.at(-1)![0].items[0]).toMatchObject({ description: sent });
+  });
+
   it("W-3288: an emptied name is asked for, and nothing is sent", async () => {
     renderWithProviders(<EditInvoicePage />);
     fireEvent.change(screen.getByLabelText("Name on this invoice"), { target: { value: " " } });
@@ -1199,6 +1221,17 @@ describe("W-3288 the words of a product line on a sent sale", () => {
       await screen.findByRole("button", { name: /^Mint/ });
       expect(!!use()).toBe(offered);
     }
+  });
+
+  it("an old variant whose own name is the full name: that name is offered again", async () => {
+    const product = {
+      ...{ id: "p-2", name: "Gum - Classic", parentProductId: "p-fam" },
+      parent: { name: "Gum" },
+    };
+    mockInvoice = invoice({ items: [{ ...gum, description: "Right name", product }] });
+    renderWithProviders(<EditInvoicePage />);
+    await typed("Gum - Classic");
+    expect(await screen.findByRole("button", { name: /^Use "Gum - Classic"/ })).toBeVisible();
   });
 
   it("a name and a count typed while the line went to a unit: the notice says the name wasn't kept", async () => {
