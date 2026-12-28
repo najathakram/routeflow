@@ -109,6 +109,8 @@ describeDb("W-2776: an added box keeps its box count", () => {
       categoryTax: Number(l.categoryTaxAmount ?? 0),
       total: Number(o.total),
       stockOut: 1000 - (await stock(productId)),
+      lineOut: Number(l.outPieces), // W-3345: the line's own stock, and the pack it left in
+      packAtSale: l.packAtSale,
     };
     process.stdout.write(`W2776 ${expect.getState().currentTestName}: ${JSON.stringify(row)}\n`);
     return row;
@@ -272,6 +274,8 @@ describeDb("W-2776: an added box keeps its box count", () => {
     price: PRICE,
     subtotal: 24,
     stockOut: 10,
+    lineOut: 10,
+    packAtSale: UPB,
   };
 
   it("1 box added: stored 1 box, 0 pieces, 10; same money and stock", async () => {

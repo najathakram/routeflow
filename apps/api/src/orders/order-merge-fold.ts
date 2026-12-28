@@ -230,6 +230,8 @@ export async function mergeAllPendingForCustomerImpl(
                   categoryTaxRate: append.data.categoryTaxRate,
                   categoryPriceIncludesTax: append.data.categoryPriceIncludesTax,
                   backorderedPieces: append.data.backorderedPieces ?? 0, // SA-716: carried
+                  outPieces: append.data.outPieces, // W-3345: the losers' own stock
+                  packAtSale: append.data.packAtSale,
                   restrictionOverrideReason: append.data.restrictionOverrideReason, // row 510: carried
                   restrictionOverrideBy: append.data.restrictionOverrideBy,
                   restrictionOverrideAt: append.data.restrictionOverrideAt,
@@ -472,6 +474,8 @@ export async function forceConsolidateCustomerImpl(
                   categoryTaxRate: append.data.categoryTaxRate,
                   categoryPriceIncludesTax: append.data.categoryPriceIncludesTax,
                   backorderedPieces: append.data.backorderedPieces ?? 0, // SA-716: carried
+                  outPieces: append.data.outPieces, // W-3345: the losers' own stock
+                  packAtSale: append.data.packAtSale,
                   restrictionOverrideReason: append.data.restrictionOverrideReason, // row 510: carried
                   restrictionOverrideBy: append.data.restrictionOverrideBy,
                   restrictionOverrideAt: append.data.restrictionOverrideAt,

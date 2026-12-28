@@ -85,13 +85,12 @@ const P0A_LABELS_LINECODE: Record<string, GapRef> = {
 const SA772_ORDER_TAX_GAP: Record<string, GapRef> = { taxRate: "unfiled" };
 
 /**
- * W-3345: five empty columns on OrderItem for the stock design (decision record of 2026-12-28); nothing writes them yet.
- * `packAtSale` and `outPieces` get their writer in step 1, so they are a known gap on every OrderItem copier until then:
- * a new sale starts its own; at a merge the winner's `outPieces` is the sum; a line a bill adds (C17) gets its pack when
- * its goods leave. `packAtSale` at a merge isn't ruled yet. The other three never travel: a copy starts without them, and
- * a delivered line never merges.
+ * W-3345: the line's own stock on OrderItem (decision record of 2026-12-28). `packAtSale` and `outPieces` are written by
+ * the order stock code when the goods leave (orders/line-stock-record.ts), so a new sale starts its own; a merge carries
+ * them (the pieces add up). The other three have no writer yet and never travel: a copy starts without them, and a
+ * delivered line never merges.
  */
-const W3345_STOCK_GAP: Record<string, GapRef> = { packAtSale: "unfiled", outPieces: "unfiled" };
+const W3345_STOCK = " packAtSale outPieces";
 const W3345_STOCK_RESET = " backPieces saidBackPieces keptPieces";
 
 /**
@@ -122,6 +121,8 @@ const MERGE = {
     "categoryTaxType categoryTaxRate categoryPriceIncludesTax " +
     // SA-716 MUST 2: the backorder marker is a fact of the sale; the fold CARRIES it (winner += losers').
     "backorderedPieces " +
+    // W-3345: the pieces add up; two packs that differ leave the pack empty (not ruled yet).
+    "packAtSale outPieces " +
     // SA ruling (#3418): the folded line's OWN author (its marker, else its loser order's rule), never the winner's.
     "authorChannel " +
     // W-1187 (D4): a created line takes the next slot after the winner's lines, in the losers' cart order.
@@ -137,7 +138,6 @@ const MERGE = {
   gaps: {
     ...P0A_LABELS,
     ...SA772_ORDER_TAX_GAP,
-    ...W3345_STOCK_GAP,
     // B776/SA-124a (#938): buildMergeLineWrites now carries the contributing line's OWN
     // snapshot pack through every write (the whole point of the fix — never re-split at the
     // live product's CURRENT pack) — unitsPerBox moved to carried above, gap closed.
@@ -274,7 +274,7 @@ export const COPIERS: Copier[] = [
     rederived:
       "unitPrice subtotal priceType originalPrice promoFreeUnits trackedCategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion " +
       // SA-714/SA-716: a standing order is a fresh sale — decrementStockForSale SETs the marker after the create.
-      "backorderedPieces " +
+      "backorderedPieces packAtSale outPieces " +
       // SA ruling (#3418): the run's judged channel, stamped by `withAuthor` at the nested create.
       "authorChannel",
     components: "rederived", // #2717 M3: syncOrderLineCompositions plans a RECIPE line from the ACTIVE recipe, mode-gated
@@ -283,7 +283,6 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
-      ...W3345_STOCK_GAP,
       boxes: "B647",
       pieces: "B647",
       unitsPerBox: "B647",
@@ -308,7 +307,7 @@ export const COPIERS: Copier[] = [
     rederived:
       "name subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount position categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion " +
       // SA-716: the rollover line is a fresh sale of the remainder — create()'s decrement SETs the marker.
-      "backorderedPieces " +
+      "backorderedPieces packAtSale outPieces " +
       // SA ruling (#3418): create() stamps the creating principal's marker (the buyer pseudo-user: BUYER).
       "authorChannel",
     components: "rederived", // #2717 M3: written by OrdersService.create, which syncs compositions in its tx
@@ -317,7 +316,6 @@ export const COPIERS: Copier[] = [
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
-      ...W3345_STOCK_GAP,
       unitLabel: "unfiled",
       notes: "unverified",
     },
@@ -336,11 +334,12 @@ export const COPIERS: Copier[] = [
     viaOptions: "unitsPerBox unitPrice priceType originalPrice overrideReason overriddenBy",
     rederived:
       // boxes pieces: recurringLineSplit's split rides a spread (`...recurringLineSplit(...)`), which this checker cannot see
-      "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel",
+      "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel" +
+      W3345_STOCK,
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
     na: "deliveredQty invoicedQty status notes",
     reset: R510_STAMP + W3345_STOCK_RESET, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
-    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, ...W3345_STOCK_GAP, unitLabel: "unfiled" },
+    gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, unitLabel: "unfiled" },
   },
   { id: "C9a", fn: "mergeAllPendingForCustomerImpl", ...MERGE },
   { id: "C9b", fn: "forceConsolidateCustomerImpl", ...MERGE },
@@ -455,13 +454,12 @@ export const COPIERS: Copier[] = [
     // SA-716: a line rebuilt from invoice lines has no sale-time stock history — backorderedPieces stays 0.
     reset: "priceType status invoicedQty backorderedPieces" + W3345_STOCK_RESET,
     // SA ruling (#3418): an invoice edit is a staff-initiated path, so the back-synced new line is STAFF.
-    rederived: "name compositionMode recipeId recipeVersion authorChannel",
+    rederived: "name compositionMode recipeId recipeVersion authorChannel" + W3345_STOCK,
     components: "rederived", // #2717 M3: syncOrderLineCompositions runs right after the back-sync loop
     na: "deliveredQty overrideReason overriddenBy",
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
-      ...W3345_STOCK_GAP,
       originalPrice: "unfiled",
       notes: "unfiled",
     },

@@ -936,7 +936,7 @@ model OrderItem {
   // backordered OR unknown (history is not backfilled; a recreate-mode edit resets it).
   backorderedPieces          Decimal                 @default(0) @db.Decimal(10, 3)
   // W-3345, the stock design: where this line's PIECES are (`currentStock`'s unit). To be written only by the order stock
-  // code, in the transaction of its stock row. All nullable, no default, no backfill; no writer or reader yet.
+  // code, in the transaction of its stock row. All nullable, no default, no backfill; no reader yet.
   // Off the shelf for this sale, before returns; an order's lines add up to its SALE rows with the sign turned. Null = not
   // recorded (an old line): max(qty, deliveredQty), on a draft deliveredQty, as read today; a cancelled line has none out.
   outPieces                  Decimal?                @db.Decimal(10, 3)
