@@ -24,6 +24,7 @@ export function RecordPaymentModal({
   statusCheck,
   prefill,
   onKeepAsCredit,
+  notice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -38,6 +39,8 @@ export function RecordPaymentModal({
   prefill?: Partial<PaymentFormState> | null;
   /** W-2858: record more than is owed on the customer form (rest kept as credit); absent where none can be kept. */
   onKeepAsCredit?: (form: PaymentFormState, file: File | null) => void;
+  /** W-3140: said before anything is saved: the balance below may be old. */
+  notice?: React.ReactNode;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
@@ -125,6 +128,7 @@ export function RecordPaymentModal({
       }
     >
       <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        {notice}
         <PaymentStatusCheck status={statusCheck} />
         <PaymentMethodPicker
           method={form.method}
