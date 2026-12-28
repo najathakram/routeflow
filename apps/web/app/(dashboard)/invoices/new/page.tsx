@@ -1559,6 +1559,7 @@ export default function NewInvoicePage() {
 
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
+        setSending(true); // off until the invoice is open: the form has a new key, so a press makes a second one
         draft.clear();
         if (!answer.replayed(invoice, sendNow))
           toast({
@@ -1578,6 +1579,7 @@ export default function NewInvoicePage() {
         const keptId = keptDraftInvoiceId(err);
         if (keptId) {
           // Train S2 (SA): the server holds this invoice now; a restore + submit would create a SECOND one.
+          setSending(true);
           draft.clear();
           toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
           router.push(`/invoices/${keptId}`);

@@ -762,6 +762,26 @@ describe("W-2977: a draft's save answer is lost", () => {
     for (const [, b] of BUTTONS) expect(screen.getByRole("button", { name: b })).toBeDisabled();
   });
 
+  it.each([
+    ["made", /save as draft/i, undefined],
+    ["made and sent", /save and send/i, undefined],
+    ["made but not sent", /save and send/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
+  ])(
+    "W-3358: a first invoice %s: no press can make a second while it opens",
+    async (_n, b, kept) => {
+      if (kept) mockPost.mockRejectedValue(fail(409, kept));
+      const { user } = await open();
+      await press(user, b);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      for (const [, name] of BUTTONS) {
+        const button = screen.getByRole("button", { name });
+        expect(button).toBeDisabled();
+        await user.click(button);
+      }
+      expect(creates()).toHaveLength(1);
+    },
+  );
+
   it("W-3358: after a save, a press while the invoice opens saves on top of it", async () => {
     const user = await draftOpen();
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
