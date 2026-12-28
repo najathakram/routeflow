@@ -148,6 +148,8 @@ import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useScannedPrice } from "./use-scanned-price";
+import { productByBarcode } from "@/lib/barcode-resolve";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -1146,6 +1148,13 @@ export default function NewInvoicePage() {
     idPrefix: "invoice-scan",
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
+  const addByCode = (code: string, product: any) =>
+    addProductFromCatalog(product, scanLevelForHit(code, product), {
+      startOnDefaultUnit: scanCodeIsShared(code, product),
+    });
+  const off =
+    !saleBasis || saleLocked || createSale.isPending || pricingGate.blockPick || unsettled;
+  const scanned = useScannedPrice({ setItems, add: addByCode, who: customer?.id, off, toScan });
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -1161,20 +1170,9 @@ export default function NewInvoicePage() {
     if (!code || saleLocked) return;
     setScanQuery("");
     setDebouncedScanQuery("");
-    // 1) Dedicated barcode field
-    try {
-      const product = await apiClient
-        .get(`/products/barcode/${encodeURIComponent(code)}`)
-        .then((r) => r.data);
-      if (product?.id) {
-        addProductFromCatalog(product, scanLevelForHit(code, product), {
-          startOnDefaultUnit: scanCodeIsShared(code, product),
-        });
-        return;
-      }
-    } catch {
-      // not found by barcode — fall through to SKU/name search
-    }
+    // 1) Dedicated barcode field; a miss falls through to the SKU/name search
+    const byBarcode = await productByBarcode(code).catch(() => null);
+    if (byBarcode) return addByCode(code, byBarcode);
     // 2) SKU / name search; prefer exact SKU, else the first row the operator was shown (M3).
     // Without a shown list (a scan sent before the dropdown rendered) fetch the search instead:
     // only an exact SKU is added from it (row 671).
@@ -2369,6 +2367,7 @@ export default function NewInvoicePage() {
                             min={0}
                             value={item.unitPrice}
                             onChange={(v) => fam.typed(item.key, v ?? 0)}
+                            onKeyDown={scanned.keys(item)}
                             readOnly={!!pendingUnitOf(item)}
                             aria-disabled={!!pendingUnitOf(item) || undefined}
                             aria-label="Unit price"
@@ -2417,6 +2416,7 @@ export default function NewInvoicePage() {
                         </div>
                       </div>
 
+                      {scanned.under(item)}
                       {fam.under(item.key)}
                       {/* Discount (not on a sale line, C-7) */}
                       {!isSale && (
