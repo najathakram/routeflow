@@ -1680,7 +1680,7 @@ export class ReturnsService {
     // 12 x (120 / 24), not 1 x (120 / 24).
     let split = NO_SPLIT;
     let atList = NO_SPLIT;
-    const listCredits = new Map([...credited].map(([id, c]) => [id, { ...c, over: 0 }]));
+    const listCredits = new Map([...credited].map(([id, c]) => [id, { ...c, net: c.amount }]));
     const taken = new Map<string, number>();
     let unresolvedProductId: string | undefined;
     const touched = new Map<string, number>(); // SA-1051: the invoices the priced slices took qty from, and what each is worth
