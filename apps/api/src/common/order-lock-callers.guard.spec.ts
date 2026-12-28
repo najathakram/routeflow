@@ -470,11 +470,22 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     // Exact count: the one in-tx site is fromOrderDeps. The standalone apply AND C1b's combined write reach it through
     // the same builder (no second call site); the edit-tx caller is pinned by name in the next test.
     expect(inTx).toHaveLength(1);
+    // W-3424 (the second exception, by name): an invoice's items save runs its back-sync in the bill's transaction, which
+    // already holds the Order row (`loadLockedInvoiceForEdit`, its first lock); the advisory after that row could deadlock.
+    const inSave = callPrefixes("recomputeOrderFromInvoices").filter((c) =>
+      c.args.includes("(inv.orderId, tx, "),
+    );
+    expect(inSave.map((c) => c.site)).toEqual([`${IS}#update`]);
+    const save = read("invoices/save-with-order.ts");
+    expect(save).not.toMatch(/withAdvisoryLock\(|withOrderRecomputeLock\(/);
+    expect(save.indexOf("await saveBill(tx)")).toBeGreaterThan(-1);
+    expect(save.indexOf("await saveBill(tx)")).toBeLessThan(save.indexOf("await syncOrder(tx)"));
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) =>
         c.site !== `${IS}#recomputeOrderFromInvoices` && // the delegate
         c.site !== "invoices/order-backsync.ts#recomputeOrderFromInvoices" && // R-1711 PR-1: its own advisory re-entry
-        c.site !== `${IS}#fromOrderDeps`,
+        c.site !== `${IS}#fromOrderDeps` &&
+        !inSave.some((s) => s.site === c.site && s.line === c.line),
     );
     expect(calls.length).toBeGreaterThan(0);
     // B1530 R-612: an explicit `undefined` tx with the acting user's id third still passes no tx

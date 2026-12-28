@@ -27,7 +27,7 @@ import {
  *    a cut credits it; so does a cut before delivery.
  *  - final = the order's active lines AFTER the rewrite (read back, so a created line carries its id and units);
  *  - the default "stable" identity: the back-sync updates lines in place and creates only new ones;
- *  - `allowOversell: true`: it runs after the invoice edit has committed (FINANCE / OPERATOR staff), so it records
+ *  - `allowOversell: true`: it follows an invoice edit (FINANCE / OPERATOR staff), so it records
  *    what was billed rather than refusing; a refusal belongs before the invoice write (IF-1S).
  *  - the SALE rows carry `EDIT`, the order edit's own marker (no new event kind for the D2 repair or the movement list),
  *    and the invoice editor as their actor (`performedById`, null when the recompute has none);
