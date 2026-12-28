@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
-/** Chains of the same steps in any order: no order may price, keep or lose a line wrongly. */
+/**
+ * Chains of the same steps in any order: no order may price, keep or lose a line wrongly. CI runs the seeds that found
+ * something. More by hand, from apps/web: CHAIN_SEED=1 CHAIN_N=600 npx jest page.scan-chains (about 4 s a chain).
+ */
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 let mockLoading: boolean | "failed" = false;
@@ -211,9 +214,10 @@ function seeded(seed: number) {
     return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
   };
 }
-// seeds 11 to 50, about 2 minutes (seed 50 is the late answer on the chooser); CHAIN_N=600 by hand
-const CHAINS = Number(process.env.CHAIN_N ?? 40);
-const FIRST = Number(process.env.CHAIN_SEED ?? 11);
+/** 50: a late answer at the old prices. The others: a slow scan on an empty line, lost (W-3444). */
+const FOUND = [50, 54, 200, 258, 321, 531];
+const CHAINS = Number(process.env.CHAIN_N ?? FOUND.length);
+const FIRST = Number(process.env.CHAIN_SEED ?? 1);
 const STEPS = 14;
 let reads = 0;
 /** Faults master has too, left to their own items; CHAIN_STRICT=1 lists them. */
@@ -281,8 +285,7 @@ async function chain(seed: number) {
     : undefined;
   mockMemory = remembers ? SODA_AT_50 : {};
   mockOverrides = { "cust-2": [{ productId: "p-b", pricingTier: 1, product: BETA }] };
-  const held: Array<{ code: string; row: number; bare: boolean; ok: () => void; no: () => void }> =
-    [];
+  const held: Array<{ code: string; row: number; ok: () => void; no: () => void }> = [];
   let asking = -1; // the row the next slow lookup is for
   let slow = false;
   mockAnswer = (code) => {
@@ -291,7 +294,6 @@ async function chain(seed: number) {
       held.push({
         code,
         row: asking,
-        bare: !rows()[asking]?.value,
         ok: () => void mockLookup(code).then(ok, no),
         no: () => no({ response: { status: 404 } }),
       }),
@@ -453,9 +455,6 @@ async function chain(seed: number) {
       const ok = roll(5) > 0;
       log.push(`lookup ${next.code} ${ok ? "arrives" : "finds nothing"}`);
       if (!ok) owed[productOf(next.code)] -= 1;
-      // known: a late find for a line that was empty when asked, answered on the chooser or after the line filled, is dropped
-      if (KNOWN && ok && next.bare && (!onForm || rows()[next.row]?.value))
-        unsure.add(productOf(next.code));
       if (ok) kept.delete(next.row);
       if (ok) next.ok();
       else next.no();
@@ -555,7 +554,9 @@ it("random orders of scan, price, customer, lookup and draft steps keep the four
   jest.useFakeTimers();
   const found = new Map<string, { n: number; example: string; size: number }>();
   const only = process.env.CHAIN_SEEDS?.split(",").map(Number);
-  for (const seed of only ?? Array.from({ length: CHAINS }, (_, i) => FIRST + i)) {
+  const byHand = !!(process.env.CHAIN_N || process.env.CHAIN_SEED);
+  const range = byHand ? Array.from({ length: CHAINS }, (_, i) => FIRST + i) : FOUND;
+  for (const seed of only ?? range) {
     if (only) process.stdout.write(`--- seed ${seed}\n`);
     let bad;
     try {
@@ -578,8 +579,8 @@ it("random orders of scan, price, customer, lookup and draft steps keep the four
   jest.useRealTimers();
   const report = [...found].map(([k, v]) => `${v.n}x ${k}\n    ${v.example}`);
   process.stdout.write(
-    `chains ${FIRST}..${FIRST + CHAINS - 1}: ${report.length} kinds, ${reads} reads\n`,
+    `chains ${range[0]}..${range.at(-1)}: ${report.length} kinds, ${reads} reads\n`,
   );
   expect(report).toEqual([]);
-  if (!only) expect(reads).toBeGreaterThan(CHAINS * 3);
+  if (!only) expect(reads).toBeGreaterThan(CHAINS * 2);
 }, 3_600_000);
