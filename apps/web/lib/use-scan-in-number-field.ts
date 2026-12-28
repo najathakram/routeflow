@@ -3,9 +3,9 @@ import { productByBarcode, SCAN_LOOKUP_TIMEOUT_MS } from "./barcode-resolve";
 
 /**
  * W-3205: a wedge scan while the cursor is in a price or count box. The KEYS are read (no clock): digits typed one after
- * the other up to Enter that are, or END in, a product's barcode are a scan (see findScan). At Enter the cursor goes to
- * the scan field, so the next scan lands there. What was typed stays until the answer: on a hit the box gets its earlier
- * value back and the product is added; anything else stays typed. Nothing waits for that answer.
+ * the other up to Enter that are a product's barcode are a scan (see findScan). At Enter the cursor goes to the scan
+ * field, so the next scan lands there. What was typed stays until the answer: on a hit the box gets its earlier value
+ * back and the product is added; anything else stays typed and the cursor goes. Nothing waits for that answer.
  */
 
 type Change<L> = (lines: L[]) => L[];
@@ -27,45 +27,29 @@ function holds(product: any, code: string, exact = false): boolean {
   return stored.some((c) => bare(c) === bare(code));
 }
 
-/** What tells a scanner's front 0: the length, and a front 0 past 12 digits. */
-const shape = (code: string) => (code.length > 12 && code[0] === "0" ? -1 : 1) * code.length;
-
 /**
- * The scan in the digits; null when there is none or a lookup fails. All of them finding a product is a scan; 12 to 14
- * of them with a good check digit and no product are an unknown barcode. Otherwise an ending (8 digits or more) counts
- * only when the product stores that very code, so the server's looser matches never add a product through an unknown
- * code's last digits; and when the next shorter ending is the same product, the zero rule took a typed digit (count 10,
- * then a scan): nothing is read as a scan.
- * A 0 in front of 12 digits or more is typed (a free item) or the scanner's: the shapes of the codes already sent on this
- * page (`seen`) tell, and when they do not fit exactly one ending the digits stay. In front of a full 8-digit barcode it
- * is typed; of any other code, the digits stay. After a decimal point (`cents`) a 0 is always typed.
+ * The scan in the digits; null when there is none or a lookup fails, and then they stay typed. All of them finding a
+ * product is a scan. After a decimal point (`cents`) one or two may be the typed price's own; the rest counts when it has
+ * 12 digits or more and a good check digit and the product stores that very code, unless the next shorter ending is the
+ * same product too: then a 0 may be typed or its own. A shorter ending, or one after digits typed without a point, can be
+ * the end of an unknown code. A front 0 the product's own code does not have, or past 12 digits, is typed (a free item)
+ * or the scanner's, nothing tells: no scan.
  */
-async function findScan(digits: string, cents: boolean, seen: Set<number>): Promise<Hit | null> {
+async function findScan(digits: string, cents: boolean): Promise<Hit | null> {
   const lookup = (code: string) => productByBarcode(code, SCAN_LOOKUP_TIMEOUT_MS);
   try {
-    for (let i = 0; digits.length - i >= 8; i++) {
+    for (let i = 0; i <= (cents ? 2 : 0) && digits.length - i >= (i ? 12 : 8); i++) {
       const code = digits.slice(i);
       const product = await lookup(code);
       if (!product) {
         if (i === 0 && code.length >= 12 && code.length <= 14 && gs1Valid(code)) return null;
         continue;
       }
-      const zeros = !cents && /^0*$/.test(digits.slice(0, i));
-      if (zeros && code.length >= 12 && (i > 0 || shape(code) < 0)) {
-        const fits: string[] = [];
-        for (let at = digits; at.length >= 12; at = at.slice(1)) {
-          if (seen.has(shape(at))) fits.push(at);
-          if (at[0] !== "0") break;
-        }
-        const [at] = fits;
-        if (fits.length !== 1 || !holds(product, at)) return null;
-        return { i: digits.length - at.length, code: at, product };
-      }
-      if (zeros && code[0] === "0" && !holds(product, code, true)) continue;
+      if (!cents && code[0] === "0" && (code.length > 12 || !holds(product, code, true)))
+        return null;
       if (i > 0) {
-        if (zeros && (code.length !== 8 || digits.length > 11 || !gs1Valid(code))) return null;
         if ((await lookup(digits.slice(i + 1)))?.id === product.id) return null;
-        if (!holds(product, code)) continue;
+        if (!holds(product, code) || !gs1Valid(code)) continue;
       }
       return { i, code, product };
     }
@@ -89,9 +73,9 @@ function undo<L extends { key: string }>(typed: L[], before: L[], key?: string):
 }
 
 /**
- * Returns the handlers for an element around the boxes, `add` for the scan field and `place`, through which every product
+ * Returns the handlers for an element around the boxes and the scan field, and `place`, through which every product
  * reaches the lines: a piece added while a code is typed or looked up is then added to the value before the code too.
- * `byHand`: a typed code, which tells nothing about the scanner. `rows` are the lines' elements.
+ * `rows` are the lines' elements.
  */
 export function useScanInNumberField<L extends { key: string }>(
   lines: L[],
@@ -108,7 +92,8 @@ export function useScanInNumberField<L extends { key: string }>(
   const latest = React.useRef({ lines, placed: 0, add, ...more });
   latest.current = { lines, placed: changes.current.length, add, ...more };
   const run = React.useRef<Run<L> | null>(null);
-  const seen = React.useRef(new Set<number>());
+  /** Set while the cursor is in the scan field only because of a scan being looked up, not because of a person. */
+  const lent = React.useRef<object | null>(null);
 
   function place(change: Change<L>) {
     changes.current.push(change);
@@ -117,25 +102,27 @@ export function useScanInNumberField<L extends { key: string }>(
   const since = ({ lines, placed }: Moment<L>) =>
     changes.current.slice(placed).reduce((ls, change) => change(ls), lines);
 
-  function addScanned(code: string, product: any, byHand = false) {
-    if (!byHand) seen.current.add(shape(code));
-    add(code, product); // with the page as it was at the scan, as it always did
-  }
-
   async function resolve(el: HTMLElement, { digits, before, cents }: Run<L>) {
     const typed = latest.current;
     const key = [...typed.rows.current].find(([, row]) => row.contains(el))?.[0];
     typed.toScan();
-    const hit = await findScan(digits, cents, seen.current);
-    if (!hit || latest.current.off) return;
+    const mine = (lent.current = {});
+    const hit = await findScan(digits, cents);
+    const still = lent.current === mine;
+    if (still) lent.current = null;
+    if (!hit || latest.current.off) {
+      // no scan: the cursor is nowhere, as after any Enter in a box, and what was typed since goes nowhere
+      if (still) latest.current.toScan();
+      if (still) (document.activeElement as HTMLElement).blur();
+      return;
+    }
     // another customer picked meanwhile: the earlier price was not theirs, so the digits stay in sight
     if (latest.current.who === typed.who) place(undo(since(typed), since(before[hit.i]), key));
-    seen.current.add(shape(hit.code));
     latest.current.add(hit.code, hit.product);
   }
 
   const leave = () => {
-    run.current = null;
+    run.current = lent.current = null;
   };
   const box = {
     onBlurCapture: leave,
@@ -143,6 +130,12 @@ export function useScanInNumberField<L extends { key: string }>(
     onKeyDownCapture(e: React.KeyboardEvent) {
       if (e.key === "Shift" || e.key === "CapsLock") return;
       const el = e.target as HTMLInputElement;
+      if (lent.current && e.key === "Enter" && !/^\d{8,}$/.test(el.value)) {
+        // typed blind while a number is looked up: it picks nothing from the list
+        e.preventDefault();
+        e.stopPropagation();
+        return more.toScan();
+      }
       const last = run.current?.el === el ? run.current : null;
       const box = el.type === "number" || el.getAttribute("inputmode") === "decimal";
       const plain = box && !e.ctrlKey && !e.metaKey && !e.altKey;
@@ -165,5 +158,5 @@ export function useScanInNumberField<L extends { key: string }>(
       }
     },
   };
-  return [box, addScanned, place] as const;
+  return [box, place] as const;
 }
