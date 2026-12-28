@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen } from "@/test-utils/render";
+import { aMomentLater } from "@/test-utils/a-moment-later";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { apiClient } from "@/lib/api-client";
 import { SetCostModal } from "./SetCostModal";
@@ -80,7 +81,7 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     await userEvent.click(screen.getByRole("button", { name: "Set cost" }));
   };
   const NOT_SAVED =
-    "The cost of Acme Cola was not changed. Open Set cost again and choose per case or per piece.";
+    "The new cost of Acme Cola was not saved. Open Set cost again and choose per case or per piece.";
 
   it.each(ways)("%s while it is saving: the question that comes back is said", async (way) => {
     const save = held(patch);
@@ -99,6 +100,7 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     show((onClose) => <SetCostModal item={item} onClose={onClose} />);
     await typeAndSave();
     await save.fail(refusal(409, question));
+    aMomentLater();
     expect(screen.queryByText("Cost not saved")).toBeNull();
     await close[way]();
     expect(screen.getAllByText(NOT_SAVED)).toHaveLength(1);
@@ -120,6 +122,7 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     show((onClose) => <SetCostModal item={item} onClose={onClose} />);
     await typeAndSave();
     await save.fail(refusal(409, question));
+    aMomentLater();
     const answer = held(patch);
     const box = screen.getByRole("button", { name: /^\$5\.00 per case/ });
     await userEvent.click(box);
@@ -140,6 +143,7 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     show((onClose) => <SetCostModal item={item} onClose={onClose} />);
     await typeAndSave();
     await save.fail(refusal(409, question));
+    aMomentLater();
     const answer = held(patch);
     await userEvent.dblClick(screen.getByRole("button", { name: /^\$5\.00 per case/ }));
     expect(patch).toHaveBeenCalledTimes(2);
@@ -147,6 +151,38 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(words()).toContain("Cost basis set");
     expect(words()).not.toContain("not saved");
+  });
+
+  it("a click aimed before the question came up does nothing: not the tick line, not Set", async () => {
+    const save = held(patch);
+    show((onClose) => <SetCostModal item={item} onClose={onClose} />);
+    await typeAndSave();
+    await save.fail(refusal(409, question));
+    const line = screen.getByText(/Also rewrite open stock lots/);
+    await userEvent.click(line);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Set cost" }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    aMomentLater();
+    await userEvent.click(line);
+    expect(screen.getByRole("checkbox")).toBeChecked();
+  });
+
+  it("a lost reply, then a new figure is asked about: closing speaks of the new cost only", async () => {
+    const lost = held(patch);
+    show((onClose) => <SetCostModal item={item} onClose={onClose} />);
+    await typeAndSave();
+    await lost.fail(new Error("Network Error"));
+    const save = held(patch);
+    await userEvent.type(screen.getByRole("spinbutton"), "0");
+    await userEvent.click(screen.getByRole("button", { name: "Set cost" }));
+    await save.fail(refusal(409, question));
+    aMomentLater();
+    await close.Cancel();
+    expect(screen.getByText(NOT_SAVED)).toBeInTheDocument();
+    expect(words()).not.toContain("was not changed");
   });
 
   it("closed with nothing asked says nothing", async () => {
@@ -199,6 +235,7 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
     screen.getAllByRole("button", { name: new RegExp(`^\\$5\\.00 per ${words} `) })[row];
   const rows = () => screen.getAllByText(/^Acme [A-Z]$/).map((el) => el.textContent);
   /** n figures of 5, saved, and the server asks about `ids`. */
+  let wait = true;
   const askAbout = async (n: number, ...ids: string[]) => {
     const save = held(post);
     showList(n);
@@ -209,6 +246,7 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
         ids.map((id) => asked(id)),
       ),
     );
+    if (wait) aMomentLater();
   };
 
   it.each(ways)("%s while it is saving: the products left out are named", async (way) => {
@@ -334,10 +372,67 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
     await userEvent.click(screen.getByRole("button", { name: "Set 3 Costs" }));
     // The first has its answer. The second isn't doubtful any more: a colleague entered a bill meanwhile.
     await save.answer(result(2, [asked("p2")]));
+    aMomentLater();
     expect(screen.getByText("1 cost needs an answer above.")).toBeInTheDocument();
     await userEvent.click(reading("box", 0));
+    await userEvent.click(reading("box", 1));
     await close.Cancel();
     expect(words()).toContain("Not saved: Acme C.");
+  });
+
+  it.each(["closed", "answered"])(
+    "a saved row tapped to the other reading and back is as stored: %s",
+    async (then) => {
+      await askAbout(2, "p0", "p1");
+      await userEvent.click(reading("box", 0));
+      const save = held(post);
+      await userEvent.click(screen.getByRole("button", { name: "Set 2 Costs" }));
+      await save.answer(result(1, [asked("p1")]));
+      aMomentLater();
+      await userEvent.click(reading("piece", 0));
+      expect(screen.getByRole("button", { name: "Set 2 Costs" })).toBeInTheDocument();
+      await userEvent.click(reading("box", 0));
+      expect(screen.getByText("Saved as $0.4167 a piece")).toBeInTheDocument();
+      if (then === "closed") {
+        await close.Cancel();
+        expect(words()).toContain("Not saved: Acme B. Open");
+      } else {
+        held(post);
+        await userEvent.click(reading("box", 1));
+        expect(post.mock.calls[2][1].items).toEqual([
+          { productId: "p1", unitCost: 5, per: "pack", expectedFactor: 12, unitConfirmed: true },
+        ]);
+      }
+    },
+  );
+
+  it("a changed choice whose reply was lost is sent again when it is tapped back", async () => {
+    await askAbout(2, "p0", "p1");
+    await userEvent.click(reading("box", 0));
+    const first = held(post);
+    await userEvent.click(screen.getByRole("button", { name: "Set 2 Costs" }));
+    await first.answer(result(1, [asked("p1")]));
+    aMomentLater();
+    await userEvent.click(reading("piece", 0));
+    const lost = held(post);
+    await userEvent.click(reading("box", 1));
+    await lost.fail(refusal(502, {}));
+    held(post);
+    await userEvent.click(reading("box", 0));
+    expect(post.mock.calls[3][1].items[0]).toMatchObject({ productId: "p0", per: "pack" });
+  });
+
+  it("one product: a click aimed at Set before the question came up answers nothing", async () => {
+    wait = false;
+    await askAbout(1, "p0");
+    wait = true;
+    await userEvent.click(reading("box", 0));
+    expect(reading("box", 0)).toHaveAttribute("aria-pressed", "false");
+    expect(post).toHaveBeenCalledTimes(1);
+    aMomentLater();
+    held(post);
+    await userEvent.click(reading("box", 0));
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it("a refused save keeps the choices; Set sends them again", async () => {

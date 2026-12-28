@@ -5,11 +5,12 @@ import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import type { BulkSetCostResult } from "@routeflow/types";
-import { costFields, costSizes, type CostEntry, type CostUnitProduct } from "@/lib/cost-entry";
+import type { CostEntry, CostUnitProduct } from "@/lib/cost-entry";
+import { costFields, costSizes, isStored, pieceCostOf } from "@/lib/cost-entry";
 import { useUnitsEnabled } from "@/lib/api/product-units";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { shortNameList } from "@/lib/short-name-list";
-import { costWarning, useCostSave } from "@/lib/use-cost-save";
+import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 
 type Costs = Record<string, CostEntry>;
@@ -36,16 +37,16 @@ export function BulkSetCostModal({
   const [products] = React.useState(given);
   const [costs, setCosts] = React.useState<Costs>({});
   const listRef = React.useRef<HTMLDivElement>(null);
-  const showQuestion = React.useRef(false);
+  const showQuestion = React.useRef<string>(undefined);
 
   const entryOf = (id: string): CostEntry => costs[id] ?? { figure: "", per: "pack" };
   const sizesOf = (p: (typeof products)[number]) => costSizes(p, (unitsEnabled && p.units) || []);
   const toSend = (from: Costs) =>
-    products.filter((p) => from[p.id]?.figure.trim() && !from[p.id].saved);
-  const isOpen = (c?: CostEntry) => !!c?.ask && !c.answer && !c.saved;
+    products.filter((p) => from[p.id]?.figure.trim() && !isStored(from[p.id], sizesOf(p)));
+  const openIn = (from: Costs) => toSend(from).filter((p) => from[p.id].ask && !from[p.id].answer);
   const namesOf = (of: typeof products) => shortNameList(of.map((p) => fullName(p.id, p.name)));
   const filledCount = toSend(costs).length;
-  const asked = Object.values(costs).filter(isOpen).length;
+  const asked = openIn(costs).length;
   const left = toSend(costs).filter((p) => costs[p.id].ask);
   const notSaved = (of: typeof products) =>
     `Not saved: ${namesOf(of)}. Open Set Costs again and choose Box or Piece.`;
@@ -54,13 +55,13 @@ export function BulkSetCostModal({
   );
 
   // The list scrolls: after a save, bring the first question into view with its whole row, so the product's name shows.
-  React.useEffect(() => {
-    if (!showQuestion.current) return;
-    showQuestion.current = false;
-    listRef.current?.children[products.findIndex((p) => isOpen(costs[p.id]))]?.scrollIntoView?.({
-      block: "nearest",
-    });
-  }, [costs, products]);
+  React.useLayoutEffect(() => {
+    const first = products.findIndex((p) => p.id === showQuestion.current);
+    if (first < 0) return;
+    showQuestion.current = undefined;
+    state.askedAt = Date.now();
+    listRef.current?.children[first]?.scrollIntoView?.({ block: "nearest" });
+  }, [costs, products, state]);
 
   const save = (from: Costs) => {
     const sent = toSend(from);
@@ -93,20 +94,22 @@ export function BulkSetCostModal({
         if (rows.length === 0) return onClose(); // still `sending`: nothing is left to say
         state.sending = false;
         state.unsure = false;
-        showQuestion.current = true;
         const next = { ...from };
         for (const p of sent) {
           const row = rows.find((r) => r.productId === p.id);
           next[p.id] = row
             ? { ...from[p.id], ask: "asTyped" in row ? row : undefined, answer: undefined }
-            : { ...from[p.id], saved: true };
+            : { ...from[p.id], saved: pieceCostOf(from[p.id].answer ?? from[p.id], sizesOf(p)) };
         }
+        showQuestion.current = openIn(next)[0]?.id;
         setCosts(next);
       },
       (err: unknown) => {
         state.sending = false;
         if (outcomeUnknown(err)) {
           state.unsure = true;
+          const unknown = sent.map((p) => [p.id, { ...from[p.id], saved: undefined }]);
+          setCosts({ ...from, ...Object.fromEntries(unknown) }); // the server may hold either cost now
           const description = `We couldn't confirm that these costs were saved: ${namesOf(sent)}. Check them before you set them again.`;
           toast(costWarning({ title: "Costs not confirmed", description }));
         } else if (!state.closed) {
@@ -122,11 +125,9 @@ export function BulkSetCostModal({
 
   // A choice only marks its row. The last one finishes the save the person already asked for.
   const answer = (id: string, chosen: CostEntry) => {
-    const { answer: before, saved } = costs[id];
-    if (saved && before?.per === chosen.per && before.figure === chosen.figure) return; // stored as chosen
-    const next = { ...costs, [id]: { ...costs[id], answer: chosen, saved: undefined } };
+    const next = { ...costs, [id]: { ...costs[id], answer: chosen } };
     setCosts(next);
-    if (!Object.values(next).some(isOpen)) save(next);
+    if (openIn(next).length === 0) save(next);
   };
 
   return (
@@ -141,6 +142,7 @@ export function BulkSetCostModal({
           e.preventDefault();
           save(costs);
         }}
+        onClickCapture={dropEarlyClick(state)}
         className="space-y-4"
       >
         <div ref={listRef} className="max-h-80 space-y-1.5 overflow-y-auto pr-1">

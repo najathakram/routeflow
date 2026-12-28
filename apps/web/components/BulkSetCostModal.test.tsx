@@ -1,5 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { aMomentLater } from "@/test-utils/a-moment-later";
 import { act, renderWithProviders, screen } from "@/test-utils/render";
 import { BulkSetCostModal } from "./BulkSetCostModal";
 
@@ -100,6 +101,7 @@ describe("W-2135 bulk Set costs", () => {
       }),
     );
     await userEvent.click(screen.getByRole("button", { name: /Set 3 Costs/ }));
+    aMomentLater();
     expect(mutate.mock.calls[0][0].items).toHaveLength(3);
     expect(screen.getByText(/2 costs need an answer above/)).toBeInTheDocument();
     // the whole row comes into view: a question without its product's name reads as the next product's

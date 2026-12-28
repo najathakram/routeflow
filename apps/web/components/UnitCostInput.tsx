@@ -6,6 +6,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import {
   costReadings,
+  isStored,
   pieceCostOf,
   pieceMoney,
   sizeOf,
@@ -45,7 +46,8 @@ export function UnitCostInput({
   const id = React.useId();
   const size = sizeOf(entry, sizes);
   const text = label(wordOf(size));
-  const { figure, ask, answer, saved } = entry;
+  const { figure, ask, answer } = entry;
+  const saved = isStored(entry, sizes);
   const sent = answer ?? entry;
   const pieces = sent.factor ?? size.factor;
   const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";

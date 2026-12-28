@@ -41,8 +41,8 @@ export interface CostEntry {
   ask?: CostUnitCheckBody;
   /** The reading the person chose, sent in place of the figure. */
   answer?: CostEntry;
-  /** Stored by the server; the row stays where it is. */
-  saved?: boolean;
+  /** The piece cost the server stored for this row; the row stays where it is. */
+  saved?: number;
 }
 
 /** The product's own sizes. One entry (the piece) means there is nothing to choose. */
@@ -77,6 +77,10 @@ export const typedFor = (
 /** What one piece costs, as it will be stored. */
 export const pieceCostOf = (entry: CostEntry, sizes: readonly CostSize[]): number =>
   entry.stored ?? costFromLevel(entry.figure, entry.factor ?? sizeOf(entry, sizes).factor);
+
+/** What the row shows is what the server stored: nothing to save. */
+export const isStored = (e: CostEntry, sizes: readonly CostSize[]): boolean =>
+  e.saved !== undefined && e.saved === pieceCostOf(e.answer ?? e, sizes);
 
 /** The largest figure the cost doors accept (Decimal(10,4)). */
 const MAX_SENT = 999999.9999;

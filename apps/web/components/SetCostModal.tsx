@@ -17,7 +17,7 @@ import {
 } from "@/lib/cost-entry";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
-import { costWarning, useCostSave } from "@/lib/use-cost-save";
+import { costWarning, dropEarlyClick, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 
 /**
@@ -75,9 +75,12 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
   const notSaved = {
     title: "Cost not saved",
-    description: `The cost of ${item.name} was not changed. Open Set cost again and choose per ${packWord} or per piece.`,
+    description: `The new cost of ${item.name} was not saved. Open Set cost again and choose per ${packWord} or per piece.`,
   };
   const state = useCostSave(entry.ask ? notSaved : null);
+  React.useLayoutEffect(() => {
+    if (entry.ask) state.askedAt = Date.now();
+  }, [entry.ask, state]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +144,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
       title={`Set cost basis — ${item.name}`}
       description="Manually sets the average cost. This is recorded as an audited cost-basis adjustment; future purchases keep updating the average from here."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} onClickCapture={dropEarlyClick(state)} className="space-y-4">
         <div>
           {boxMode ? (
             <>

@@ -8,7 +8,7 @@ import { useToast } from "@routeflow/ui/web";
  */
 export function useCostSave(left: { title: string; description: string } | null) {
   const { toast } = useToast();
-  const [save] = React.useState({ closed: false, sending: false, unsure: false });
+  const [save] = React.useState({ closed: false, sending: false, unsure: false, askedAt: 0 });
   const say = React.useRef(() => {});
   React.useEffect(() => {
     say.current = () => {
@@ -24,6 +24,13 @@ export function useCostSave(left: { title: string; description: string } | null)
   }, [save]);
   return save;
 }
+
+/** A question that just came up moved the buttons: for 0.6 s a click was aimed at what stood there before. */
+export const dropEarlyClick = (save: { askedAt: number }) => (e: React.MouseEvent) => {
+  if (Date.now() - save.askedAt >= 600) return;
+  e.preventDefault();
+  e.stopPropagation();
+};
 
 /** At least 10 seconds on screen: the window it is about may be gone. */
 export const costWarning = (text: { title: string; description: string }) => ({

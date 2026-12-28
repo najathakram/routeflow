@@ -1,5 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
+import { aMomentLater } from "@/test-utils/a-moment-later";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { SetCostModal } from "./SetCostModal";
 
@@ -104,7 +105,10 @@ describe("W-3298 Set cost names the size its figure is for", () => {
     mutate.mockImplementationOnce((_v, o) => o.onError({ response: { status: 409, data } }));
   const open = (item: typeof boxed) =>
     renderWithProviders(<SetCostModal item={item} onClose={() => {}} />);
-  const setCost = () => userEvent.click(screen.getByRole("button", { name: "Set cost" }));
+  const setCost = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Set cost" }));
+    aMomentLater();
+  };
 
   beforeEach(() => {
     mutate.mockReset();
