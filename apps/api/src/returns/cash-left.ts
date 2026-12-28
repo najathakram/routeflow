@@ -20,7 +20,12 @@ import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
 import { paidPayoutsOfNotes, payoutTotal } from "../refunds/refund-reader";
 import { movePaidPayoutsInTx } from "../refunds/refund-writer";
-import { gapFactorOf, readNeverBilledGap, takeNeverBilledPieces } from "./never-billed-gap";
+import {
+  gapFactorOf,
+  readNeverBilledGap,
+  takeNeverBilledPieces,
+  MAX_PIECE_PACK,
+} from "./never-billed-gap";
 
 /**
  * W-3361 PR 1a: the credit of a return was paid out in money and the return is then undone. The goods are the customer's
@@ -61,8 +66,11 @@ async function othersOverCredited(db: any, creditNoteId: string): Promise<boolea
     });
     const gap = await readNeverBilledGap(db, orderId, { excludeReturnId: ret.id });
     for (const i of items) {
-      const pack = i.return.kind === "INLINE" ? 1 : (gapFactorOf(gap, i.productId) ?? 1);
-      const credited = (Number(i.qty) - Number(i.neverBilledQty ?? 0)) * pack;
+      const pack = gapFactorOf(gap, i.productId);
+      const units = Number(i.qty) - Number(i.neverBilledQty ?? 0);
+      const credited = units * (i.return.kind === "INLINE" ? 1 : (pack ?? 1));
+      // Pieces that can't be counted are not "none": refused as before.
+      if (credited > 0 && (pack == null || pack > MAX_PIECE_PACK)) return true;
       if (takeNeverBilledPieces(gap, i.productId, credited) > 0) return true;
     }
   }

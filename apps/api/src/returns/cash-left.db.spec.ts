@@ -758,6 +758,9 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       paid: Record<number, number | null>;
       undo: number;
       owed: string | null;
+      /** Before the undo: the product gets a box size, or the order line holds such boxes. */
+      box?: number;
+      lineBox?: number;
     };
     const rows: Row[] = [
       { back: [4, 36], paid: { 1: null }, undo: 1, owed: null },
@@ -766,34 +769,53 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       { back: [3, 8], paid: { 1: null }, undo: 1, owed: null },
       { back: [2, 2, 36], paid: { 2: null }, undo: 2, owed: null },
       { back: [4, 36], paid: { 0: null, 1: null }, undo: 1, owed: null },
+      // The pack of the 4 can't be read any more: refused, never "nobody has too much credit".
+      { back: [4, 36], paid: { 1: null }, undo: 1, owed: null, box: 12 },
+      { back: [4, 36], paid: { 1: null }, undo: 1, owed: null, lineBox: 1200 },
       { back: [4, 36], paid: { 0: null }, undo: 0, owed: "4.00" },
       { back: [34, 6], paid: { 0: null }, undo: 0, owed: "12.00" },
       { back: [6, 34], paid: { 0: null }, undo: 0, owed: "12.00" },
     ];
-    it.each(rows)("$back back, paid out $paid, undo #$undo: $owed", async (row) => {
-      const s = await seed({ delivered: 40 });
-      await prisma.orderItem.updateMany({ where: { orderId: s.order.id }, data: { qty: 6 } });
-      const ids: string[] = [];
-      for (const [n, qty] of row.back.entries()) {
-        ids.push(await giveBack(s, "INLINE", qty));
-        if (n in row.paid)
-          await payOut(s, ids[n], row.paid[n] ?? Number((await memoOf(ids[n])).amount));
-      }
-      const id = ids[row.undo];
-      const cash = await previewCash(s, "INLINE", id);
-      expect(cash).toMatchObject({ canBill: true, overCredited: row.owed === null });
-      const at = await owes(s);
-      if (row.owed !== null) {
-        await undo(s, "INLINE", id);
-        return expect(await owes(s)).toBe(row.owed);
-      }
-      for (const shown of [undefined, cash!.amount])
-        expect(await refusal(press(s, "INLINE", id, shown))).toMatchObject({
-          status: 400,
-          code: "RETURN_CREDIT_CONSUMED",
-        });
-      expect(await cashInvoices(s)).toEqual([]);
-      expect(await owes(s)).toBe(at);
-    });
+    it.each(rows)(
+      "$back back, paid out $paid, undo #$undo, box $box $lineBox: $owed",
+      async (row) => {
+        const s = await seed({ delivered: 40 });
+        await prisma.orderItem.updateMany({ where: { orderId: s.order.id }, data: { qty: 6 } });
+        const ids: string[] = [];
+        for (const [n, qty] of row.back.entries()) {
+          ids.push(await giveBack(s, "INLINE", qty));
+          if (n in row.paid)
+            await payOut(s, ids[n], row.paid[n] ?? Number((await memoOf(ids[n])).amount));
+        }
+        if (row.box)
+          await prisma.product.update({
+            where: { id: s.product.id },
+            data: { unitsPerBox: row.box },
+          });
+        if (row.lineBox) {
+          const unitsPerBox = row.lineBox;
+          await prisma.orderItem.update({ where: { id: s.line.id }, data: { unitsPerBox } });
+          await prisma.invoiceItem.updateMany({
+            where: { invoiceId: s.invoice.id },
+            data: { qty: 6 * unitsPerBox, boxes: 6, pieces: 0, unitsPerBox },
+          });
+        }
+        const id = ids[row.undo];
+        const cash = await previewCash(s, "INLINE", id);
+        expect(cash).toMatchObject({ canBill: true, overCredited: row.owed === null });
+        const at = await owes(s);
+        if (row.owed !== null) {
+          await undo(s, "INLINE", id);
+          return expect(await owes(s)).toBe(row.owed);
+        }
+        for (const shown of [undefined, cash!.amount])
+          expect(await refusal(press(s, "INLINE", id, shown))).toMatchObject({
+            status: 400,
+            code: "RETURN_CREDIT_CONSUMED",
+          });
+        expect(await cashInvoices(s)).toEqual([]);
+        expect(await owes(s)).toBe(at);
+      },
+    );
   });
 });
