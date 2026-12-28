@@ -692,17 +692,24 @@ export class ProductFamiliesService {
             codes: claimed,
           });
         }
-        // W-3356 G2: the variants this save gives their first box size, read under their row locks. No cost:
-        // this answer isn't redacted.
+        // W-3356 G2: the variants this save gives their first box size, read under their row locks. No cost (this
+        // answer isn't redacted), and no price where the save carries one.
         const sized = new Map(update.filter((u) => (u.unitsPerBox ?? 0) > 1).map((u) => [u.id, u]));
         const noSize = [{ unitsPerBox: null }, { unitsPerBox: { lte: 1 } }];
         const where = { tenantId, id: { in: [...sized.keys()] }, OR: noSize };
-        const select = { id: true, variantName: true, currentStock: true };
+        const select = {
+          id: true,
+          variantName: true,
+          unit: true,
+          currentStock: true,
+          pricePerUnit: true,
+        };
         const found = sized.size ? await tx.product.findMany({ where, select }) : [];
         const firstSizes = found.map((p: any) => {
           const u = sized.get(p.id)!;
+          const pricePerUnit = u.pricePerUnit === undefined ? p.pricePerUnit : null;
           const name = u.name ?? p.variantName ?? undefined;
-          return { ...p, name, unitsPerBox: u.unitsPerBox };
+          return { ...p, name, unitsPerBox: u.unitsPerBox, pricePerUnit };
         });
         // W-1504 R9: the costs a cost edit replaces, read under the variants' row locks taken above.
         const costEdits = update.filter((u) => u.standardCost !== undefined).map((u) => u.id);

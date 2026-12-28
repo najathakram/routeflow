@@ -7,6 +7,17 @@ import { handleMutationError } from "@/lib/mutation-error-toast";
 import { packReadingCopy, usePackReadingSave } from "./PackReadingAsk";
 
 /** SA-961 R1: the save goes first; the server's 409 opens the question, and the answer re-sends the same save. */
+let denied: string[] = [];
+const toast = jest.fn();
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceGridEditAllowed: () => !denied.includes("PRICING"),
+}));
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast }),
+}));
+
 const required = {
   response: { status: 409, data: { code: API_ERROR_CODES.PACK_READING_REQUIRED } },
 };
@@ -431,5 +442,82 @@ describe("the errors around it", () => {
         response: { status: 409, data: { code: API_ERROR_CODES.PACK_CONVERSION_TOO_LARGE } },
       }),
     ).toBe("That many pieces won't fit. Choose Pieces, or use a smaller pack size.");
+  });
+});
+
+describe("W-3356 G2: what the price buys after a first box size", () => {
+  const now = "Cherry: $15.00 is now the price of a box of 5.";
+  const check =
+    "If it was for one piece, first check the standing orders and open orders with Cherry: 10 there now counts as 10 boxes. Then change the price.";
+  /** One save of `vars`, asked first, answered Pieces; `saved` is what the server answers. */
+  function Save({ vars, saved, wait }: { vars: object; saved: object; wait?: boolean }) {
+    const product = {
+      name: "Cherry",
+      unit: "each",
+      unitsPerBox: 5,
+      pricePerUnit: "15.00",
+      ...saved,
+    };
+    const answer = async (v: any) => {
+      if (!v.packReading) throw required;
+      return product;
+    };
+    const save = usePackReadingSave({
+      mutateAsync: answer,
+      mutate: (v: any, o: any) => void answer(v).then(o.onSuccess, o.onError),
+    } as any);
+    const sent = { id: "p1", unitsPerBox: 5, expectedUnitsPerBox: null, ...vars };
+    const held = { stock: 10, cost: null };
+    const press = () =>
+      wait ? void save.mutateAsync(sent, held) : save.mutate(sent, { onSuccess }, held);
+    return (
+      <>
+        <button onClick={press}>Save</button>
+        {save.dialog}
+      </>
+    );
+  }
+  const onSuccess = jest.fn();
+  const run = async (saved: object = {}, vars: object = {}, wait = false) => {
+    renderWithProviders(<Save vars={vars} saved={saved} wait={wait} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pieces" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pieces" })).toBeNull());
+    if (!wait) await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    return toast.mock.calls.map(([t]) => t);
+  };
+  beforeEach(() => {
+    denied = [];
+    toast.mockClear();
+    onSuccess.mockClear();
+  });
+
+  it.each([false, true])(
+    "price and size come from the save's answer (awaited: %s)",
+    async (wait) => {
+      await run({}, {}, wait);
+      await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+      expect(toast).toHaveBeenCalledWith({ title: now, description: check, variant: "info" });
+    },
+  );
+
+  it("a colleague set 16.00 in between: it says 16.00", async () => {
+    expect((await run({ pricePerUnit: "16.00" }))[0].title).toBe(now.replace("15", "16"));
+  });
+
+  it("no right to change prices: the first sentence only", async () => {
+    denied = ["PRICING"];
+    expect(await run()).toEqual([{ title: now, description: undefined, variant: "info" }]);
+  });
+
+  it.each([
+    ["a price of 0", { pricePerUnit: "0.00" }, {}],
+    ["no price in the answer", { pricePerUnit: undefined }, {}],
+    ["a dozen", { unit: "Dozen" }, {}],
+    ["a box", { unit: "box" }, {}],
+    ["a price in the same save", {}, { pricePerUnit: "20.00" }],
+    ["a size there before", {}, { expectedUnitsPerBox: 12 }],
+  ])("nothing at %s", async (_what, saved, vars) => {
+    expect(await run(saved, vars)).toEqual([]);
   });
 });

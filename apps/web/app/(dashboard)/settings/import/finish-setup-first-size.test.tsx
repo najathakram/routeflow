@@ -50,9 +50,11 @@ const saveSize = async () => {
   await screen.findByText("Box size 12 is saved.");
 };
 /** The server says whether this save set the first size, and the stock the product holds. */
-const complete = ({ unitsPerBox }: any) => ({
-  data: product.unitsPerBox ? {} : { firstSizes: [{ ...product, unitsPerBox }] },
-});
+const complete = ({ unitsPerBox, pricePerUnit: typed }: any) => {
+  const pricePerUnit = typed === undefined ? product.pricePerUnit : null;
+  const first = { ...product, unitsPerBox, pricePerUnit };
+  return { data: product.unitsPerBox ? {} : { firstSizes: [first] } };
+};
 const refusal = (code: string) =>
   Object.assign(new Error("Request failed"), { response: { status: 409, data: { code } } });
 
@@ -88,6 +90,15 @@ it("not pressed: the same save as before, and the message says what the 5 now me
   expect(patch).toHaveBeenCalledTimes(1);
   expect(toast.mock.calls.at(-1)[0].description).toBe(
     "Acme Cherry: stock stays 5 and now counts as pieces. If those were boxes, open Acme Cherry, clear Pieces per box, save, enter 12 again and choose Boxes.",
+  );
+});
+
+it("the price field emptied: Confirm sends no price, so the message also says what the price now buys", async () => {
+  await mount();
+  fireEvent.change(screen.getByLabelText("Sell price"), { target: { value: "" } });
+  expect(await confirm()).toEqual({ unitsPerBox: 12 });
+  expect(toast.mock.calls.at(-1)[0].description).toMatch(
+    /choose Boxes\.\nAcme Cherry: \$15\.00 is now the price of a box of 12\. If it was/,
   );
 });
 

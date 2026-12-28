@@ -77,7 +77,8 @@ describeDb("W-3356 G2: a first box size without an answer", () => {
     // Only the save that set the first size says so, with the stock it found under the product's lock.
     const first: any = await save(id);
     expect(first.firstSizes).toHaveLength(1);
-    expect(first.firstSizes[0]).toMatchObject({ id, unitsPerBox: 12 });
+    const { pricePerUnit } = await w.prisma.product.findUniqueOrThrow({ where: { id } });
+    expect(first.firstSizes[0]).toMatchObject({ id, unitsPerBox: 12, pricePerUnit });
     expect(Number(first.firstSizes[0].currentStock)).toBe(5);
     expect(await figures(id)).toEqual(after);
     expect(await save(id)).not.toHaveProperty("firstSizes");

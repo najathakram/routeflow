@@ -137,7 +137,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   {t.title}
                 </RadixToast.Title>
                 {t.description && (
-                  <RadixToast.Description className="mt-0.5 text-[12.5px] text-ink-500">
+                  <RadixToast.Description className="mt-0.5 whitespace-pre-line text-[12.5px] text-ink-500">
                     {t.description}
                   </RadixToast.Description>
                 )}

@@ -205,9 +205,10 @@ export class VariantResolutionService {
       if (labelNameKey(row.category) !== labelNameKey(product.category)) {
         await syncCategoryLabel(tx, { tenantId, productId: row.id, text: row.category });
       }
-      // W-3356 G2: names the product when this save gave it its first box size.
+      // W-3356 G2: names the product when this save gave it its first box size; no price where it carried one.
       const first = (dto.unitsPerBox ?? 0) > 1 && !(product.unitsPerBox > 1);
-      return first ? { ...row, firstSizes: [row] } : row;
+      const pricePerUnit = dto.pricePerUnit === undefined ? row.pricePerUnit : null;
+      return first ? { ...row, firstSizes: [{ ...row, pricePerUnit }] } : row;
     });
   }
 }

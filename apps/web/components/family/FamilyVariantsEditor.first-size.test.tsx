@@ -95,6 +95,9 @@ const answer = async (which: "box" | "piece") =>
 const SAVED = "Box size 12 is saved. Cancel keeps it.";
 const UNANSWERED =
   "Cherry: stock stays 5 and now counts as pieces. If those were boxes, open Cherry, clear Pieces per box, save, enter 12 again and choose Boxes.";
+const PRICE =
+  "Cherry: $15.00 is now the price of a box of 12. If it was for one piece, first check the standing orders and open orders with Cherry: 10 there now counts as 10 boxes. Then change the price.";
+const BOTH = `${UNANSWERED}\n${PRICE}`;
 /** Presses Save variants and gives the bodies the grid's own route got. */
 const saveGrid = async () => {
   await waitFor(() => expect(button("Save variants")).toBeEnabled());
@@ -109,12 +112,13 @@ beforeEach(() => {
   productSave = asked;
   patch.mockImplementation(async (url: string, body: any) => {
     if (url !== "/products/fam1/variants") return productSave(url.split("/")[2], body);
-    // The server says which variants had no size until this save, and the stock they hold.
+    // The server says which variants had no size until this save, and the stock and price they hold.
     const firstSizes = (body.update ?? [])
       .filter((u: any) => u.unitsPerBox > 1 && !(db[u.id].unitsPerBox > 1))
-      .map(({ id, unitsPerBox }: any) => {
-        const { variantName: name, currentStock } = db[id];
-        return { id, name, unitsPerBox, currentStock };
+      .map(({ id, unitsPerBox, pricePerUnit: typed }: any) => {
+        const { variantName: name, unit, currentStock, pricePerUnit } = db[id];
+        const price = typed === undefined ? pricePerUnit : null;
+        return { id, name, unit, unitsPerBox, currentStock, pricePerUnit: price };
       });
     for (const u of body.update ?? []) db[u.id] = { ...db[u.id], ...u };
     return { data: { firstSizes } };
@@ -166,7 +170,7 @@ describe("not pressed", () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Variants saved (0 added, 1 changed)",
-        description: UNANSWERED,
+        description: BOTH,
       }),
     );
   });
@@ -177,8 +181,24 @@ describe("not pressed", () => {
     size(2, "6");
     await saveGrid();
     expect(toast.mock.calls[0][0].description).toBe(
-      "Cherry, Lime: stock and cost stay and now count as pieces. If those were boxes, open each one, clear Pieces per box, save, enter the size again and choose Boxes.",
+      "Cherry, Lime: stock and cost stay and now count as pieces. If those were boxes, open each one, clear Pieces per box, save, enter the size again and choose Boxes.\nCherry, Lime: each price is now the price of a whole box. If it was for one piece, first check the standing orders and open orders with them: 10 there now counts as 10 boxes. Then change the price.",
     );
+  });
+
+  it("a colleague set 16.00 meanwhile: the message says 16.00", async () => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "12");
+    db.v1 = { ...db.v1, pricePerUnit: "16.00" };
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toBe(BOTH.replace("$15.00", "$16.00"));
+  });
+
+  it("a price typed in the same save: only the stock sentence", async () => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "12");
+    type("Variant 1 price", "20.00");
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toBe(UNANSWERED);
   });
 
   it("a colleague set 12 and answered Boxes meanwhile: nothing is said, 60 stay 60", async () => {
@@ -195,7 +215,7 @@ describe("not pressed", () => {
     size(1, "12");
     db.v1 = { ...db.v1, currentStock: "4" };
     await saveGrid();
-    expect(toast.mock.calls.at(-1)[0].description).toBe(UNANSWERED.replace("stays 5", "stays 4"));
+    expect(toast.mock.calls.at(-1)[0].description).toBe(BOTH.replace("stays 5", "stays 4"));
   });
 
   it("a save without a first size says nothing about stock", async () => {
@@ -369,5 +389,5 @@ it("Boxes refused: the message is shown and 'Save variants' still saves", async 
   );
   expect(cell("Variant 1 pieces per box")).toBe("12");
   expect(await saveGrid()).toEqual([{ update: [{ id: "v1", unitsPerBox: 12 }] }]);
-  expect(toast.mock.calls.at(-1)[0].description).toBe(UNANSWERED);
+  expect(toast.mock.calls.at(-1)[0].description).toBe(BOTH);
 });

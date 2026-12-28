@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { unitWords } from "@routeflow/pricing";
+import { isPackUnitWord, unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
@@ -218,6 +218,20 @@ function PackReadingQuestion({
   );
 }
 
+/** What the price buys after a first box size, in the save's own figures. RouteFlow never changes it. */
+function priceCopy(saved: any[], mayPrice: boolean) {
+  const isPack = (unit: string) => isPackUnitWord(unit) || /^(dozen|tray)s?$/i.test(unit);
+  const priced = saved.filter((p) => Number(p.pricePerUnit) > 0 && !isPack(p.unit ?? ""));
+  if (priced.length === 0) return [];
+  const [{ name, pricePerUnit, unitsPerBox }] = priced;
+  const [now, them] =
+    priced.length === 1
+      ? [`${dollars(Number(pricePerUnit))} is now the price of a box of ${unitsPerBox}`, name]
+      : ["each price is now the price of a whole box", "them"];
+  const check = `If it was for one piece, first check the standing orders and open orders with ${them}: 10 there now counts as 10 boxes. Then change the price.`;
+  return [`${priced.map((p) => p.name).join(", ")}: ${now}.`, ...(mayPrice ? [check] : [])];
+}
+
 type Vars = { id: string; unitsPerBox?: unknown; [k: string]: unknown };
 type Mutation = {
   mutate: (vars: Vars, options?: any) => void;
@@ -232,6 +246,17 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
+  const { toast } = useToast();
+  /** `onSuccess` of a save of `vars`: after a first size it says what the price now buys. */
+  const told =
+    (vars: Vars, onSuccess?: (...a: any[]) => void) =>
+    (p: any, ...rest: unknown[]) => {
+      onSuccess?.(p, ...rest);
+      const { unitsPerBox, expectedUnitsPerBox: was, pricePerUnit } = vars;
+      const first = Number(unitsPerBox) > 1 && was !== undefined && Number(was) <= 1;
+      const [title, description] = first && !pricePerUnit ? priceCopy([p], mayCost) : [];
+      if (title) toast({ title, description, variant: "info" });
+    };
   const ask = (held: PackHeld, vars: Vars, refusal: unknown) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
@@ -247,7 +272,8 @@ export function usePackReadingSave(mutation: Mutation) {
     });
 
   /** The mutation's own `mutate`, with the product's held stock and cost for the question. */
-  const mutate = (vars: Vars, options: Record<string, any>, held: PackHeld) =>
+  const mutate = (vars: Vars, given: Record<string, any>, held: PackHeld) => {
+    const options: typeof given = { ...given, onSuccess: told(vars, given.onSuccess) };
     mutation.mutate(vars, {
       ...options,
       onError: (e: unknown, ...rest: unknown[]) => {
@@ -257,6 +283,7 @@ export function usePackReadingSave(mutation: Mutation) {
         });
       },
     });
+  };
 
   /** Resolves with the answer given (null when none was needed), or null in place of a result when it was closed. */
   const mutateAsync = async (
@@ -265,7 +292,7 @@ export function usePackReadingSave(mutation: Mutation) {
   ): Promise<{ answered: PackReading | null } | null> => {
     let refusal: unknown;
     try {
-      await mutation.mutateAsync(vars);
+      told(vars)(await mutation.mutateAsync(vars));
       return { answered: null };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
@@ -273,7 +300,7 @@ export function usePackReadingSave(mutation: Mutation) {
     }
     const answer = await ask(held, vars, refusal);
     if (!answer) return null;
-    await mutation.mutateAsync({ ...vars, ...answer });
+    told(vars)(await mutation.mutateAsync({ ...vars, ...answer }));
     return { answered: answer.packReading };
   };
 
@@ -325,11 +352,15 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
       )}
     </div>
   );
+  const mayPrice = usePriceGridEditAllowed();
   /** After a save that asked nothing: the server names the products it gave a first size, with their figures. */
-  const savedCopy = (saved: any[] = []) =>
-    unansweredCopy(
-      saved.flatMap((p) => firstSize({ ...p, unitsPerBox: 0 }, p.name, p.unitsPerBox) ?? []),
+  const savedCopy = (saved: any[] = []) => {
+    const open = saved.flatMap(
+      (p) => firstSize({ ...p, unitsPerBox: 0 }, p.name, p.unitsPerBox) ?? [],
     );
+    const price = priceCopy(saved, mayPrice).join(" ");
+    return [unansweredCopy(open), price].filter(Boolean).join("\n") || undefined;
+  };
   return { button, dialog, savedCopy };
 }
 
