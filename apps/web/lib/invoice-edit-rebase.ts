@@ -41,7 +41,7 @@ const content = <L extends Line>(s: State<L>, base: State<L>) =>
           l.id &&
           base.lines.some(
             (b) =>
-              keyOf(b) === keyOf(l) && b.productId === l.productId && b.unitLabel === l.unitLabel,
+              keyOf(b) === keyOf(l) && b.productId === l.productId && (l.unitLabel || !b.unitLabel), // not back on the plain pack: a new line
           ),
       )
       .map((l) => JSON.stringify([keyOf(l), wordsOf(l)]))
@@ -153,18 +153,29 @@ export function rebaseInvoiceEdit<L extends Line>(
     );
     const mineChanged = (Object.keys(figure(m)) as Figure[]).filter((k) => differs(m, b, k));
     const name = b.description ?? "a line";
+    const renamed = mineChanged.includes("description");
+    const touched = mineChanged.some((k) => k !== "description");
     if (!theirs) {
-      if (!mineChanged.some((k) => k !== "description")) return []; // new words alone never bill a line again
+      if (!touched) {
+        if (renamed) same.push({ name, qty: 0, lowered: true }); // new words alone never bill a line again
+        return [];
+      }
       clash.push(name);
       return [{ ...m, id: undefined, orderItemId: undefined }];
     }
-    // W-3151: a count and a price belong to their unit, so a line whose unit moved is taken whole, never by field
+    // W-3151: a count and a price belong to their unit, so a line whose unit moved is taken whole, never by field.
+    // W-3288: only its words go apart, but a line back on the plain pack can't take new ones
     const unit = (l: Line) => l.unitLabel ?? "";
     if (unit(m) !== unit(b) || unit(theirs) !== unit(b)) {
-      const touched = unit(m) !== unit(b) || mineChanged.length > 0;
-      if (touched && figures(theirs) !== figures(b) && figures(theirs) !== figures(m))
+      const whole = touched ? m : theirs;
+      const own = m.productId !== b.productId || (renamed && (unit(whole) || !unit(theirs)));
+      if (
+        (touched && figures(theirs) !== figures(b) && figures(theirs) !== figures(m)) ||
+        (renamed && differs(theirs, b, "description") && differs(m, theirs, "description"))
+      )
         clash.push(name);
-      return [touched ? { ...m, id: theirs.id, orderItemId: theirs.orderItemId } : theirs];
+      const { id, orderItemId } = theirs;
+      return [{ ...whole, id, orderItemId, description: (own ? m : theirs).description }];
     }
     const both = mineChanged.filter((k) => differs(theirs, b, k));
     const clashed = both.some((k) => differs(m, theirs, k));

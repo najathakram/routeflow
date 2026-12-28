@@ -328,7 +328,110 @@ describe("W-3288: the words of a line", () => {
   it("new words on a line the other person took off never bill it again", () => {
     const fresh = server({ updatedAt: "t2", lines: [line("b", 3)] });
     const out = rebaseInvoiceEdit(base, mine, fresh);
-    expect(out).toMatchObject({ kind: "changed" });
+    expect(out).toMatchObject({
+      kind: "changed",
+      clash: [],
+      same: [{ name: "A", qty: 0, lowered: true }], // "A is already taken off."
+    });
     if (out.kind === "changed") expect(out.state.lines.map((l) => l.id)).toEqual(["b"]);
+  });
+
+  describe("and its unit", () => {
+    const row = (description: string, unitLabel: string, qty: number, unitPrice: number) => ({
+      ...line("a", qty, unitPrice),
+      description,
+      unitLabel,
+    });
+    type Row = ReturnType<typeof row>;
+    const plain = row("Acme Coal", "", 12, 2);
+    const cased = row("Acme Coal", "Case", 1, 24);
+    const merge = (was: Row, typed: Row, now: Row, unanswered = false) =>
+      rebaseInvoiceEdit(
+        server({ lines: [was] }),
+        { header: { ...base.header }, lines: [typed] },
+        server({ updatedAt: "t2", lines: [{ ...now, id: "a2" }] }),
+        unanswered,
+      );
+    const NAMED = ["Acme Coal"];
+
+    it.each<[string, Row, Row, Row, Row, string[]]>([
+      // what happened, the line as opened, mine, theirs, the merged line, the named clash
+      [
+        "they corrected the name, I changed the unit: both stay",
+        plain,
+        cased,
+        row("Acme Cola", "", 12, 2),
+        row("Acme Cola", "Case", 1, 24),
+        [],
+      ],
+      [
+        "they corrected the name, I put the Case back on the plain pack: their name, so it saves",
+        cased,
+        plain,
+        row("Acme Cola", "Case", 1, 24),
+        row("Acme Cola", "", 12, 2),
+        [],
+      ],
+      [
+        "I corrected the name, they changed the unit: their unit, count and price stay",
+        plain,
+        row("Acme Cola", "", 12, 2),
+        cased,
+        row("Acme Cola", "Case", 1, 24),
+        [],
+      ],
+      [
+        "both picked the same unit and they corrected the name",
+        plain,
+        cased,
+        row("Acme Cola", "Case", 1, 24),
+        row("Acme Cola", "Case", 1, 24),
+        [],
+      ],
+      [
+        "both corrected the name, to different texts: mine, and it is named",
+        plain,
+        row("Acme Cola", "Case", 1, 24),
+        row("Acme Kola", "", 12, 2),
+        row("Acme Cola", "Case", 1, 24),
+        NAMED,
+      ],
+      [
+        "I changed name and count, they the unit: back on the plain pack takes no new name",
+        plain,
+        row("Acme Cola", "", 5, 2),
+        cased,
+        row("Acme Coal", "", 5, 2),
+        NAMED,
+      ],
+      [
+        "I picked another product: its own name",
+        plain,
+        { ...row("Gum", "", 1, 3), productId: "p-gum" },
+        cased,
+        { ...row("Gum", "", 1, 3), productId: "p-gum" },
+        NAMED,
+      ],
+    ])("%s", (_n, was, typed, now, merged, clash) => {
+      expect(merge(was, typed, now)).toMatchObject({
+        kind: "changed",
+        clash,
+        state: { lines: [{ ...merged, id: "a2" }] },
+      });
+    });
+
+    it("a lost save of a unit and a name is saved only when that name is stored", () => {
+      const typed = row("Acme Cola", "Case", 1, 24);
+      expect(merge(plain, typed, typed, true)).toEqual({ kind: "saved" });
+      expect(merge(plain, typed, row("Acme Kola", "Case", 1, 24), true)).toMatchObject({
+        kind: "changed",
+        clash: NAMED,
+      });
+    });
+
+    it("a lost save back on the plain pack, stored as a new line, is still saved", () => {
+      const stored = { ...plain, orderItemId: "oi-new", description: "Acme Cola" };
+      expect(merge(cased, plain, stored, true)).toEqual({ kind: "saved" });
+    });
   });
 });
