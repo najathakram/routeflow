@@ -1427,9 +1427,12 @@ describe("W-3365: a change that already put goods back", () => {
     });
     // wrong value: the entry order's line said twice
     expect(screen.getAllByText(/changed after delivery/).map((n) => n.textContent)).toEqual([
-      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf. Don't count them again.",
-      "Another order was changed after delivery. Pieces that came back with that change already went back on the shelf. Don't count them again.",
+      "This order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
+      "Another order was changed after delivery. Pieces that came back with that change already went back on the shelf.",
     ]);
+    expect(row("prod-1")).toHaveTextContent(
+      /Don't count them again, but do count any that came back later\./,
+    );
     expect(last()).toMatchObject({ quoteStatus: "current", problem: null });
   });
 
