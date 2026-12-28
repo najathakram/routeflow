@@ -110,8 +110,8 @@ export async function readCashLeft(
     select: { amountUsed: true, customerId: true, customer: { select: BILLABLE_CUSTOMER_SELECT } },
   });
   if (!memo) return null;
+  // scan-ok: draft-payment-not-void — CREDIT_NOTE payments are never DRAFT/PENDING (see cancelStandaloneInTx).
   const applied = await db.invoicePayment.aggregate({
-    // scan-ok: draft-payment-not-void — CREDIT_NOTE payments are never DRAFT/PENDING (see cancelStandaloneInTx).
     where: { creditNoteId, method: "CREDIT_NOTE", status: { not: "VOID" } },
     _sum: { amount: true },
   });
@@ -185,7 +185,7 @@ export async function billCashLeftInTx(
   const { amount, customerId, outs } = cash;
   if (!cash.canBill)
     throw consumed(
-      `$${amount.toFixed(2)} of this credit was paid out and this customer can't be billed, so the return can't be undone.`,
+      `$${roundMoney(amount).toFixed(2)} of this credit was paid out and this customer can't be billed, so the return can't be undone.`,
     );
   const { numbering, commissionEngine } = creditNotes;
   const what = cash.inCash ? "Cash" : "Credit";

@@ -7,6 +7,7 @@ import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { createAdvanceInTx, debitAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { outsideRows, restatusInTx, sharesOfExcess } from "../invoices/excess-to-credit";
+import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { paymentAuditActor } from "../invoices/payment-audit";
 import { sumConfirmed } from "../invoices/payment-predicates";
 import {
@@ -52,7 +53,8 @@ async function lookAtOlderInvoice(
     : memo.invoice;
   if (!inv) return null;
   const { invoiceNumber, status, dueDate } = inv;
-  const closed = ["DRAFT", "VOID", "WRITTEN_OFF"].includes(status);
+  const opensAgain = status === "PAID";
+  const closed = !opensAgain && !OPEN_INVOICE_STATUSES.includes(status);
   if (!found || closed || inv.customerId !== memo.customerId)
     return { choice: { invoiceNumber, why: "CLOSED" } };
   const money = await outsideRows(db, found);
@@ -65,7 +67,6 @@ async function lookAtOlderInvoice(
   // What this memo itself paid here is taken off by the undo, so it is owed again too.
   const paid = sumConfirmed(inv.payments.filter((p: any) => p.creditNoteId !== creditNoteId));
   const owes = Math.max(0, roundMoney(Number(inv.total) - paid + amount));
-  const opensAgain = status === "PAID";
   return {
     choice: { invoiceId: found, invoiceNumber, owes, dueDate, opensAgain },
     inv,
@@ -104,7 +105,7 @@ export async function payFromOlderInvoiceInTx(
       message: "The older invoice changed. Check it and try again.",
     });
   // On both invoices and in History: else the older one is owed again and nothing says why.
-  const reason = `$${cash.amount.toFixed(2)} paid on ${inv.invoiceNumber} was moved to ${cash.invoiceNumber}: credit paid out for ${cash.returnNumber}, and the goods are not back.`;
+  const reason = `$${roundMoney(cash.amount).toFixed(2)} paid on ${inv.invoiceNumber} was moved to ${cash.invoiceNumber}: credit paid out for ${cash.returnNumber}, and the goods are not back.`;
   const by = recorderOf(ret.user, "STAFF");
   const actor = paymentAuditActor(ret.user);
   const run = inv.order?.routeRun;
