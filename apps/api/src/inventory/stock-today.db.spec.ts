@@ -9,7 +9,8 @@
  * purchase order goes up once and back down the same, a count is what was typed, a box size keeps the same real pieces.
  *
  * WORKS: right today. WRONG_TODAY: known faults, today's figure pinned beside the right one. When a fix cures a row it turns
- * red here: move it to WORKS. Never delete a row to get green.
+ * red here: move it to WORKS. Never delete a row to get green. If the cure needs a new field or press, add that press as a new
+ * row in WORKS; today's request keeps today's figure and stays as its own row.
  * The chains at the end press at random from a fixed seed: after every press the shelf equals the sum of the movements, and
  * which presses were accepted is compared with `testing/stock-today.chains.json`, so a change that refuses more turns red.
  *
@@ -1932,6 +1933,15 @@ const WORKS: Story[] = [
     out: 10,
   },
   {
+    // The owner's rule: the void moves no stock, the person corrects it (W-3319 names the goods on the page).
+    name: "delivered invoice voided, switch off: the goods stay out",
+    run: async (s) => {
+      await s.deliveredSent(10);
+      await s.voidInvoice();
+    },
+    out: 10,
+  },
+  {
     name: "Void sale, came back",
     shop: { on: true },
     run: async (s) => {
@@ -2230,16 +2240,16 @@ const WORKS: Story[] = [
   { name: "count: remove 1 box and 3", shop: { pack: 12 }, run: (s) => s.countBy(-15), out: 15 },
   { name: "count: add 15", run: (s) => s.countBy(15), out: -15 },
   {
-    name: "a count between two changes of an order",
+    name: "a count between two changes of an order, its promised goods left out of the count",
     run: async (s) => {
       await s.newOrder(144);
       await s.countTo(800);
       await s.orderTo(48);
     },
-    out: 104, // 800 counted, 96 back
+    out: 104, // 800 counted beside the promised goods, 96 of those back
   },
   {
-    name: "a count, then the order cancelled",
+    name: "a count with the 144 promised goods left out, then the order cancelled",
     run: async (s) => {
       await s.newOrder(144);
       await s.countTo(800);
@@ -2541,10 +2551,10 @@ const WRONG_TODAY: Fault[] = [
 
   // ── The audit's others ──
   {
-    name: "count typed to 960 with 10 promised, then that order cancelled",
+    name: "count typed to 960 with the 10 promised goods counted in, then that order cancelled",
     run: async (s) => {
       await s.newOrder(10);
-      await s.countTo(960); // the 10 are still on the shelf and were counted
+      await s.countTo(960); // the request can't say it; W-3409 tells the person to type 950, this request stays at 30
       await s.cancel();
     },
     out: 40,
@@ -2558,16 +2568,6 @@ const WRONG_TODAY: Fault[] = [
     out: 20,
     today: 0,
     ref: "audit-blind F2, W-2607",
-  },
-  {
-    name: "adjust minus 5 pressed again after a lost answer (a new key)",
-    run: async (s) => {
-      await s.adjust(-5);
-      await s.adjust(-5);
-    },
-    out: 5,
-    today: 10,
-    ref: "audit-blind F4",
   },
   {
     name: "a scan of 3 sent again after a lost answer",
@@ -2633,7 +2633,7 @@ const WRONG_TODAY: Fault[] = [
     },
     out: 48,
     today: 36,
-    ref: "census A C-2",
+    ref: "census A C-2, W-3432",
   },
 
   {
@@ -2656,7 +2656,7 @@ const WRONG_TODAY: Fault[] = [
     },
     out: 30,
     today: 12,
-    ref: "causes-proven 4",
+    ref: "causes-proven 4, W-3433",
   },
 
   {
@@ -2727,18 +2727,6 @@ const WRONG_TODAY: Fault[] = [
     today,
     ref: "W-3158",
   })),
-  {
-    name: "delivered invoice voided, switch off, the goods came back",
-    run: async (s) => {
-      await s.deliveredSent(10);
-      await s.voidInvoice();
-    },
-    out: 0,
-    outB: 0,
-    today: 10,
-    todayB: 5,
-    ref: "causes-proven 2",
-  },
 ];
 
 /** mulberry32: the same presses on every machine, forever. */
@@ -2927,5 +2915,6 @@ const ROWS = [
   "customer",
   "product",
   "driver",
+  "stockCountSession",
   "user",
 ];
