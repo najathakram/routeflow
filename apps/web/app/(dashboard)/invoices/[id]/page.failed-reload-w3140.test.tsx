@@ -169,3 +169,21 @@ it("$40.00 recorded, the reload fails: the page and the payment form both say so
   expect(amount()).toHaveValue(60); // the form starts again from the new balance, as after any reload
   expect(mockPost).toHaveBeenCalledTimes(1); // Try again sends no payment
 });
+
+it("a payment edited to $30.00, the reload fails: the edit form says so, and Try again shows the $30.00", async () => {
+  const paid = (amount: number) => {
+    const { data } = invoice(amount);
+    const row = { id: "pay-1", method: "CASH", status: "PAID", createdAt: data.issueDate };
+    return { data: { ...data, payments: [{ ...row, amount: amount.toFixed(2) }] } };
+  };
+  mockRead.mockResolvedValue(paid(40));
+  await reloadFails(refusal(500, {})); // the page still shows the $40.00 the server no longer has
+  fireEvent.click(screen.getByRole("button", { name: "Edit payment" }));
+  const form = within(await screen.findByRole("dialog", { name: "Edit payment" }));
+  expect(form.getByText(WORDS)).toBeInTheDocument();
+  expect(form.getByDisplayValue("40.00")).toBeInTheDocument();
+  mockRead.mockResolvedValue(paid(30));
+  fireEvent.click(form.getByRole("button", { name: "Try again" }));
+  expect(await form.findByDisplayValue("30.00")).toBeInTheDocument();
+  expect(screen.queryByText(WORDS)).toBeNull();
+});

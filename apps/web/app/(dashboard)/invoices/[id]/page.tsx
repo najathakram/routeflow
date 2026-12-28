@@ -2412,7 +2412,8 @@ export default function InvoiceDetailPage() {
         isOpen={!!editingPayment}
         onClose={() => setEditingPayment(null)}
         onSave={handleSavePayment}
-        payment={editingPayment}
+        payment={payments.find((p) => p.id === editingPayment?.id) ?? editingPayment}
+        notice={reloadNotice}
         maxAmount={editPaymentMax}
         isPending={updatePayment.isPending}
       />

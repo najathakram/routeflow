@@ -47,6 +47,18 @@ function renderModal(over: Partial<React.ComponentProps<typeof EditPaymentModal>
 }
 
 describe("EditPaymentModal", () => {
+  it("a new image on the payment keeps what was typed (W-3140)", () => {
+    const props = { isOpen: true, onClose: jest.fn(), onSave: jest.fn(), maxAmount: 100 };
+    const { rerender } = renderWithProviders(
+      <EditPaymentModal {...props} payment={payment} isPending={false} />,
+    );
+    fireEvent.change(screen.getByDisplayValue("40.00"), { target: { value: "55.50" } });
+    rerender(
+      <EditPaymentModal {...props} payment={{ ...payment, imageKey: "k" }} isPending={false} />,
+    );
+    expect(screen.getByDisplayValue("55.50")).toBeInTheDocument();
+  });
+
   it("shows the stored amount, method and check details and saves an edit", () => {
     const { onSave } = renderModal();
     expect(screen.getByText("Edit payment")).toBeInTheDocument();

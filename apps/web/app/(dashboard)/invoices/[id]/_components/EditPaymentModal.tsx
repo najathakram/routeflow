@@ -28,6 +28,7 @@ export function EditPaymentModal({
   payment,
   maxAmount,
   isPending,
+  notice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -35,6 +36,8 @@ export function EditPaymentModal({
   payment: InvoicePayment | null;
   maxAmount: number;
   isPending: boolean;
+  /** W-3140: said before anything is saved: the payment below may be old. */
+  notice?: React.ReactNode;
 }) {
   const { toast } = useToast();
   const zone = useTenantTimeZone(); // SA-943: the edit box shows the stored instant's TENANT-local day
@@ -65,6 +68,12 @@ export function EditPaymentModal({
   const deletePaymentImage = useDeletePaymentImage();
   const getPaymentImageUrl = useGetPaymentImageUrl();
 
+  // what the form shows of the payment: a fresh read that changed it starts the form again, a new image does not
+  const shown =
+    payment &&
+    ["id", "method", "amount", "paidAt", "settledAt", "reference", "notes"]
+      .map((k) => String(payment[k as keyof InvoicePayment] ?? ""))
+      .join("|");
   React.useEffect(() => {
     if (isOpen && payment) {
       setForm({
@@ -78,7 +87,7 @@ export function EditPaymentModal({
       setAmountError("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, payment]);
+  }, [isOpen, shown]);
 
   function handleViewImage() {
     if (!payment) return;
@@ -139,6 +148,7 @@ export function EditPaymentModal({
       }
     >
       <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        {notice}
         <PaymentMethodPicker
           method={form.method}
           onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
