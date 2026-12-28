@@ -2463,6 +2463,16 @@ const WORKS: Story[] = [
     },
     out: 24,
   },
+  {
+    name: "sold 5 pieces, first box size (pieces), order cancelled",
+    run: async (s) => {
+      await s.newOrder(5);
+      await s.boxSize(12, "piece");
+      await s.cancel();
+    },
+    out: 0,
+    outB: 0,
+  },
 ];
 
 const WRONG_TODAY: Fault[] = [
@@ -2524,18 +2534,6 @@ const WRONG_TODAY: Fault[] = [
     out: 64,
     today: 60,
     ref: "audit-blind F4, W-3420",
-  },
-  {
-    name: "sold 5 pieces, first box size (pieces), order cancelled",
-    run: async (s) => {
-      await s.newOrder(5);
-      await s.boxSize(12, "piece");
-      await s.cancel();
-    },
-    out: 0,
-    outB: 0,
-    today: -55,
-    ref: "W-3357",
   },
   {
     name: "T23 10 single pieces delivered, box size 12 set as Pieces, draft cut to 7: never 36 back",
