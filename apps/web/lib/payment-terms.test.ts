@@ -80,7 +80,10 @@ describe("B-8: no second payment-terms day table in apps/web or apps/mobile", ()
   // The shared generated-folder list (generated-dirs.pin.spec): web jest renames temp files under .jest-cache mid-walk.
   const SKIP_DIRS = new Set([...GENERATED_DIRS, "e2e", "__tests__"]);
   // Supplier terms are another row (W-1487 brief): their lists stay as they are.
-  const OTHER_ROW = ["app/(dashboard)/suppliers/page.tsx", "app/(dashboard)/vendor-bills/page.tsx"];
+  const OTHER_ROW = [
+    "app/(dashboard)/suppliers/page.tsx",
+    "app/(dashboard)/vendor-bills/_components/bill-line.ts",
+  ];
 
   function walk(dir: string, out: string[]): string[] {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

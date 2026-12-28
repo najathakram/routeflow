@@ -30,6 +30,7 @@ import { tenantSafeParentView } from "../products/product-parent";
 import * as rGate from "./order-restriction-gate";
 import * as flags from "./offline/review-flags";
 import * as carrierGuard from "./order-carrier-guard";
+import { creditedOrderLineIdsOf } from "../invoices/invoice-edit-policy";
 import { editRevertedInvoicesFor, seesSentRevertConfirm } from "../invoices/order-edit-revert-set";
 import { attachLineEditModes } from "./delivered-line-facts";
 import { attachToBill } from "../invoices/remaining-to-bill";
@@ -183,6 +184,10 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
   await attachToBill(self.prisma.forTenant(), order, user.role, self.featureConfig); // W-2938 (staff only)
+  if (seesSentRevertConfirm(user.role)) {
+    const creditedLineIds = await creditedOrderLineIdsOf(self.prisma.forTenant(), order);
+    Object.assign(order, { creditedLineIds }); // W-3138 (staff only)
+  }
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
 
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here

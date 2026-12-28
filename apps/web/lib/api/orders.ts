@@ -4,7 +4,7 @@ import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-req
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { savedWithoutInvoice } from "@routeflow/types";
 import { keptDraftInvoiceId, keptOrderId } from "../kept-draft-invoice";
-import { isDefinitiveSaleRefusal } from "@routeflow/types/sale-attempt";
+import { isDefinitiveSaleRefusal, isSaleVoided } from "@routeflow/types/sale-attempt";
 import type {
   ActiveOrderSummary,
   BatchShipRequest,
@@ -41,6 +41,7 @@ import type {
   ReorderLinesRequest,
   ReorderLinesResponse,
 } from "@routeflow/types";
+import { isPriceEditRefusal } from "../price-rights-copy";
 
 export type { ChangeRequest } from "@/lib/change-requests";
 
@@ -71,6 +72,8 @@ export interface Order {
   updatedAt?: string;
   /** W-1187 BR7: who last rearranged the lines (staff reads only; the buyer never gets it). */
   linesRearranged?: { by: "CUSTOMER" | "STAFF"; at: string };
+  /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
+  creditedLineIds?: string[];
   customerId: string;
   customer?: {
     id: string;
@@ -466,8 +469,11 @@ export function useCreateSale() {
     CreateSaleDto & { idempotencyKey?: string }
   >({
     // Row 485: an UNKNOWN outcome (a 5xx, a dropped connection, a body naming a committed sale) is rendered by the
-    // page's lock panel alone; the global toast would contradict it. A definitive refusal still reaches the toast.
-    meta: { localErrorToast: (err: unknown) => !isDefinitiveSaleRefusal(err) },
+    // page's lock panel alone; the global toast would contradict it. A definitive refusal still reaches the toast,
+    // except a voided sale, which the page says in its own words (W-3296).
+    meta: {
+      localErrorToast: (err: unknown) => !isDefinitiveSaleRefusal(err) || isSaleVoided(err),
+    },
     mutationFn: async ({ idempotencyKey, ...dto }) => {
       // W-1870 V2: while this sale is in flight its own "New order placed" echo waits for the reply (it names the order).
       const sale = beginSaleInFlight();
@@ -633,6 +639,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
     {
       id: string;
       items: ItemUpdate[];
+      /** Sent once in place of `items` when the server refuses a price in them (403, nothing written). */
+      withoutPriceRight?: ItemUpdate[];
       orderNotes?: string;
       replaceAll?: boolean;
       shippingFee?: number;
@@ -662,6 +670,7 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
     mutationFn: ({
       id,
       items,
+      withoutPriceRight,
       orderNotes,
       replaceAll,
       shippingFee,
@@ -669,19 +678,25 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       inlineReturn,
       expectedRevisionNumber,
       ...ack
-    }) =>
-      apiClient
-        .patch<Order>(`/orders/${id}/items`, {
-          items,
-          orderNotes,
-          replaceAll,
-          shippingFee,
-          appliedCreditNotes,
-          inlineReturn,
-          expectedRevisionNumber,
-          ...ack,
-        })
-        .then((r) => r.data),
+    }) => {
+      const send = (lines: ItemUpdate[]) =>
+        apiClient
+          .patch<Order>(`/orders/${id}/items`, {
+            items: lines,
+            orderNotes,
+            replaceAll,
+            shippingFee,
+            appliedCreditNotes,
+            inlineReturn,
+            expectedRevisionNumber,
+            ...ack,
+          })
+          .then((r) => r.data);
+      return send(items).catch((err) => {
+        if (withoutPriceRight && isPriceEditRefusal(err)) return send(withoutPriceRight);
+        throw err;
+      });
+    },
     onSuccess: (data, variables) => {
       // B93: the response lacks fields the detail read has; merge, never replace (the refetch below completes it).
       qc.setQueryData<Order>(["orders", data.id], (old) => ({ ...old, ...data }));

@@ -46,6 +46,12 @@ describe("useCreateSale — the global error toast", () => {
     expect(globalToast(err, meta as never)).not.toHaveBeenCalled();
   });
 
+  it("W-3296: a voided sale shows no app-wide toast (the page says it)", async () => {
+    const err = e(409, { code: "COUNTER_SALE_VOIDED" });
+    const meta = await metaAfter(err);
+    expect(globalToast(err, meta as never)).not.toHaveBeenCalled();
+  });
+
   it("a definitive refusal with no committed sale still gets the global toast", async () => {
     const err = e(400, { statusCode: 400, message: "Customer not found" });
     const meta = await metaAfter(err);

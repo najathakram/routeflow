@@ -295,15 +295,16 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
   });
 
   it.each([
-    ["stored off", "off"],
-    ["no rows", null],
+    // both write "on": an "off" saved first leaves the value both admins saw, so the "on" after it rightly saves too
+    ["stored off", "off", "on"],
+    ["no rows", null, "off"],
   ] as const)(
     "(d) same expectedValue (%s): one wins, the other is 409 CHANGED; rows and audit are the winner's",
-    async (_, start) => {
+    async (_, start, second) => {
       await seed(start, start);
       const res = await Promise.allSettled([
         set("on", { expected: start, reason: "one" }),
-        set("off", { expected: start, reason: "two" }),
+        set(second, { expected: start, reason: "two" }),
       ]);
       expect(res.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
       const lost = res.find((r) => r.status === "rejected") as PromiseRejectedResult;
@@ -311,8 +312,10 @@ describeDb("W-3162: the invoice switch pair — real Postgres", () => {
         response: { code: "FEATURE_INPUTS_CHANGED", cause: "CHANGED" },
       });
       const winner = res[0].status === "fulfilled" ? "one" : "two";
-      const mode = winner === "one" ? "on" : "off";
+      const mode = winner === "one" ? "on" : second;
       expect(await rows()).toEqual({ a: mode, b: mode });
+      const stored = await prisma.tenantFeatureConfig.findMany({ where: { tenantId: t } });
+      expect(stored.map((row) => row.reason)).toEqual([winner, winner]);
       const log = await audits();
       expect(log).toHaveLength(1);
       expect(log[0].meta).toMatchObject({ reason: winner, mode });

@@ -55,6 +55,12 @@ export function isDefinitiveSaleRefusal(err: unknown): boolean {
   return typeof res?.status === "number" && DEFINITIVE_REFUSAL_STATUSES.has(res.status);
 }
 
+/** True for the 409 that says this key's sale exists and was voided, cancelled or written off (W-3296). */
+export function isSaleVoided(err: unknown): boolean {
+  const res = (err as ApiErrorLike)?.response;
+  return res?.status === 409 && res.data?.code === API_ERROR_CODES.COUNTER_SALE_VOIDED;
+}
+
 /** The key held for one sale attempt, bound to the cart/form it was minted for. */
 export interface HeldSaleKey {
   key: string;
@@ -287,7 +293,14 @@ export function createSaleKeyHolder(mint: () => string = mintSaleKey) {
       if (!held) return;
       // A refusal that follows an UNKNOWN outcome (a timeout or 5xx under this same key) proves nothing about the
       // first call, which may still be committing: keep the key and the lock, or the next ring mints a second sale.
-      if (unknown && !outcome.ok && isDefinitiveSaleRefusal(outcome.error)) return;
+      // Except a voided sale: the server read the dead sale under this very key, so the first call cannot still land.
+      if (
+        unknown &&
+        !outcome.ok &&
+        !isSaleVoided(outcome.error) &&
+        isDefinitiveSaleRefusal(outcome.error)
+      )
+        return;
       held = heldAfterSale(held, outcome);
       if (!held || outcome.ok) {
         held = null;

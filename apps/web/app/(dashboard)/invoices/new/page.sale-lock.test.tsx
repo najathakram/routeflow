@@ -19,6 +19,7 @@ jest.mock("next/navigation", () => ({
 let mockCustomers: Array<Record<string, unknown>> = [];
 const mockCreateSale = jest.fn();
 const mockToast = jest.fn();
+const mockDismiss = jest.fn();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: mockCustomers } }),
   useCustomerPrices: () => ({ data: [] }),
@@ -95,7 +96,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: mockToast }),
+  useToast: () => ({ toast: mockToast, dismiss: mockDismiss }),
 }));
 
 const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
@@ -225,6 +226,34 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
     expect(keyOf(1)).toBeTruthy();
     expect(keyOf(1)).toBe(keyOf(0));
     expect(mockCreateSale.mock.calls[1][0]).toEqual(mockCreateSale.mock.calls[0][0]);
+  });
+
+  it("W-3296: voided on Try again: the panel goes, the line is still there, one message says so, and the next press is a new sale", async () => {
+    const user = await ringAndFail(fiveHundred);
+    await user.click(screen.getByRole("button", { name: COPY.tryAgain }));
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(2));
+    mockToast.mockClear();
+    mockToast.mockReturnValueOnce("voided-message");
+    act(() =>
+      callOpts(1).onError({ response: { status: 409, data: { code: "COUNTER_SALE_VOIDED" } } }),
+    );
+    expect(screen.queryByTestId("sale-unknown")).toBeNull();
+    expect(screen.getByDisplayValue("Widget")).toBeInTheDocument();
+    expect(screen.getByLabelText("Unit price")).toBeEnabled();
+    expect(mockToast.mock.calls.map((c) => c[0])).toEqual([
+      expect.objectContaining({
+        title: "Your earlier sale was voided, cancelled or written off",
+        description:
+          "Nothing new was saved, and everything you entered is still here. Check recent orders in another tab first. Saving again makes a new sale.",
+        variant: "warning",
+        duration: 10_000,
+      }),
+    ]);
+    expect(mockDismiss).not.toHaveBeenCalled();
+    await submit(user);
+    expect(mockDismiss).toHaveBeenCalledWith("voided-message"); // "nothing new was saved" stops being true here
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
   });
 
   it.each([

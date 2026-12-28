@@ -134,6 +134,21 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     );
   });
 
+  it("W-3296: the key keeps the time the whole create left on the invoice, not the time of its first write", async () => {
+    const [first, last] = [
+      new Date("2026-12-01T10:00:00.000Z"),
+      new Date("2026-12-01T10:00:00.250Z"),
+    ];
+    const write = prisma.invoice.create.getMockImplementation()!;
+    prisma.invoice.create.mockImplementation(async (args: any) => {
+      const row = await write(args);
+      rows.set(row.id, { ...row, updatedAt: last }); // a later write in the same create
+      return { ...row, updatedAt: first };
+    });
+    await service.create(body(10), undefined, keyed("k-time"));
+    expect(store.get("test-tenant:invoiceCreate:k-time")).toMatchObject({ updatedAt: last });
+  });
+
   it("1b. the lock and the check run inside the create transaction, before the write", async () => {
     await service.create(body(), undefined, keyed("k-tx"));
     const lock = idem.acquireLock.mock.invocationCallOrder[0];

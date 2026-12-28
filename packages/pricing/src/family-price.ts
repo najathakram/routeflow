@@ -17,6 +17,10 @@ export interface FamilyPriceLine {
   special: boolean;
   /** A fee, locked, cancelled, returned, billed, or still waiting for its unit. */
   locked?: boolean;
+  /** The list price it came in with: a saved line's stored one, else the catalog's. */
+  list?: number | null;
+  /** Saved without a size of its own: `size` is only the product's size of today. */
+  unsized?: boolean;
 }
 
 /** The selling unit and size of a line. A price never crosses keys. */
@@ -80,8 +84,16 @@ export function familyPriceOffer<T extends FamilyPriceLine>(
   const target = anchor.before === null ? (asked?.price ?? mostTyped(group)) : from.price;
   if (!target || !(target > 0)) return null;
   const off = group.filter((l) => cents(l.price) !== cents(target) && l.price > 0);
+  // A price typed on a line that holds no size goes to another list price only by hand: the boxes may differ.
+  const givers =
+    anchor.before !== null
+      ? [from]
+      : asked
+        ? [asked]
+        : group.filter((l) => l.typed && cents(l.price) === cents(target));
+  const fits = (l: T) => givers.every((g) => !g.unsized || (!!g.list && g.list === l.list));
   const moving = off.filter(
-    (l) => (old !== null && cents(l.price) === cents(old)) || (!l.typed && !l.special),
+    (l) => (old !== null && cents(l.price) === cents(old)) || (!l.typed && !l.special && fits(l)),
   );
   if (!moving.length) return null;
   const ids = moving.map((l) => l.productId ?? l.key);

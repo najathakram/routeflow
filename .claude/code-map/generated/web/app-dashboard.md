@@ -276,7 +276,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
-- `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
+- `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `interface DraftKind`, `useInvoiceDraft(key, form, kind)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
@@ -334,11 +334,12 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original, priceEditAllowed)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `interface CountedEditLine`, `deliveredQtyText(item)`, `QtyWords({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-invoice-draft-notice.ts`: `useInvoiceDraftNotice(invoices)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/use-order-family-price.tsx`: `useOrderFamilyPrice({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-ready-for-pickup.ts`: `useReadyForPickupAction(p)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-scroll-after-save.ts`: `useScrollAfterSave(isEditing)`
@@ -663,4 +664,3 @@
 - `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
 - `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
-- `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`, `useConfirmWindow()`

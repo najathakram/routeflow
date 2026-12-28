@@ -42,7 +42,7 @@
 - `apps/api/src/common/global-validation-pipe.ts`: `GLOBAL_VALIDATION_PIPE_OPTIONS`, `buildGlobalValidationPipe()`
 - `apps/api/src/common/html-escape.ts`: `escapeHtml(value)`, `refusedEmailLinkCount()`, `safeLinkHref(url, where)`, `LINK_BASE_ENV_VARS`, `schemelessLinkBaseVars(env)`
 - `apps/api/src/common/id-chunks.ts`: `ID_CHUNK`, `chunks(items)`
-- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx), save(key, tenantId, scopeSuffix, response, tx), saveOrThrow(key, tenantId, scopeSuffix, response, tx)}`
+- `apps/api/src/common/idempotency.service.ts`: `IdempotencyService{keyHash(key, scope), hashFor(key, tenantId, scopeSuffix), acquireLock(hash, tx), check(key, tenantId, scopeSuffix, tx, cutoff), save(key, tenantId, scopeSuffix, response, tx), saveOrThrow(key, tenantId, scopeSuffix, response, tx)}`
 - `apps/api/src/common/internal-email.ts`: `isInternalEmail(email?)`
 - `apps/api/src/common/invoice-reader-census.declarations.ts`: `READER_DECLARATIONS`
 - `apps/api/src/common/invoice-reader-census.ts`: `type Verdict`, `type Declaration`, `listSourceFiles(root)`, `interface Site`, `interface Reader`, `scanReaders(root)`, `PREDICATE_TEXT`, `siteGuarded(site)`, `censusProblems(scan, declared)`

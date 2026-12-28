@@ -43,7 +43,7 @@ import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
 import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
+import { STAYS, storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import {
@@ -1013,9 +1013,12 @@ export default function EditInvoicePage() {
         pack: it.unitsPerBox ?? (it.id ? it.storedPack : undefined),
         saved: !!it.id, // a swapped row is not the stored line
         moved: priceMoved(it),
-        // a line still waiting for its default unit has no price of its own yet
-        locked:
-          isNsfLine(it) || !!it.locked || !!it.charge || (orderLines && !!it.startOnDefaultUnit),
+        locked: isNsfLine(it) || !!it.charge,
+        stays: it.locked
+          ? STAYS.unreadable
+          : orderLines && it.startOnDefaultUnit
+            ? STAYS.waiting
+            : undefined,
         credited: !!invoice?.creditedLineIds?.includes(it.id!),
         layerOf: priceLayer.layerOf,
         customerPrices: customerPricesData,
