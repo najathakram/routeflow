@@ -68,26 +68,30 @@ export function EditPaymentModal({
   const deletePaymentImage = useDeletePaymentImage();
   const getPaymentImageUrl = useGetPaymentImageUrl();
 
-  // what the form shows of the payment: a fresh read that changed it starts the form again, a new image does not
-  const shown =
-    payment &&
-    ["id", "method", "amount", "paidAt", "settledAt", "reference", "notes"]
-      .map((k) => String(payment[k as keyof InvoicePayment] ?? ""))
-      .join("|");
+  const seen = React.useRef<{ id: string; form: PaymentFormState } | null>(null);
   React.useEffect(() => {
-    if (isOpen && payment) {
-      setForm({
-        method: payment.method as PaymentFormState["method"],
-        amount: Number(payment.amount).toFixed(2),
-        paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
-        settledAt: tenantDateOf(payment.settledAt, zone),
-        reference: payment.reference ?? "",
-        notes: payment.notes ?? "",
-      });
-      setAmountError("");
+    if (!isOpen || !payment) {
+      seen.current = null;
+      return;
     }
+    const next: PaymentFormState = {
+      method: payment.method as PaymentFormState["method"],
+      amount: Number(payment.amount).toFixed(2),
+      paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
+      settledAt: tenantDateOf(payment.settledAt, zone),
+      reference: payment.reference ?? "",
+      notes: payment.notes ?? "",
+    };
+    const was = seen.current?.id === payment.id ? seen.current.form : null;
+    seen.current = { id: payment.id, form: next };
+    // W-3140: the payment changed under the open form: only the fields nobody touched follow it
+    const typed = ([k, v]: [string, unknown]) => v !== was?.[k as keyof PaymentFormState];
+    setForm((f) =>
+      was ? { ...next, ...Object.fromEntries(Object.entries(f).filter(typed)) } : next,
+    );
+    if (!was) setAmountError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, shown]);
+  }, [isOpen, payment]);
 
   function handleViewImage() {
     if (!payment) return;

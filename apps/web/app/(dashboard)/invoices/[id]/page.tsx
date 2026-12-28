@@ -363,6 +363,7 @@ function WriteOffModal({
   invoiceNumber,
   amount,
   isPending,
+  notice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -371,6 +372,7 @@ function WriteOffModal({
   /** The balance still owed, already formatted: it is what the write-off takes off the books. */
   amount: string;
   isPending: boolean;
+  notice: React.ReactNode;
 }) {
   const [reason, setReason] = React.useState("");
   const [error, setError] = React.useState("");
@@ -411,6 +413,7 @@ function WriteOffModal({
       }
     >
       <form id="write-off-form" onSubmit={handleSubmit} className="space-y-3">
+        {notice}
         <div className="flex items-start gap-2 rounded-lg bg-yellow-50 p-3">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600" />
           <p className="text-sm text-yellow-800">
@@ -1363,7 +1366,6 @@ export default function InvoiceDetailPage() {
   const paymentPrimary = canRecordPayment && balanceDue > 0;
   const rawInvoiceEmail = invoice.customer?.email;
   const noEmailOnRecord = !rawInvoiceEmail || isInternalEmail(rawInvoiceEmail);
-
   const reloadNotice = <FailedReloadNotice query={query} />;
 
   return (
@@ -2493,6 +2495,7 @@ export default function InvoiceDetailPage() {
         invoiceNumber={invoice.invoiceNumber}
         amount={fmt(balanceDue)}
         isPending={writeOffInvoice.isPending}
+        notice={reloadNotice}
       />
 
       <EditTermsModal

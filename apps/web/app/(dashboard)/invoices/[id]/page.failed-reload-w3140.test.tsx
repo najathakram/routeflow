@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { refusal } from "@/test-utils/global-error-toast";
 import { seedSession } from "@/test-utils/session";
@@ -185,5 +186,18 @@ it("a payment edited to $30.00, the reload fails: the edit form says so, and Try
   mockRead.mockResolvedValue(paid(30));
   fireEvent.click(form.getByRole("button", { name: "Try again" }));
   expect(await form.findByDisplayValue("30.00")).toBeInTheDocument();
+  expect(screen.queryByText(WORDS)).toBeNull();
+});
+
+it("a $40.00 payment voided, the reload fails: the write-off box still names $60.00, and says that it may be old", async () => {
+  mockRead.mockResolvedValue(invoice(40));
+  await userEvent.click(await reloadFails(refusal(500, {})));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Write off" }));
+  const box = within(await screen.findByRole("dialog", { name: "Write off invoice" }));
+  expect(box.getByTestId("write-off-amount")).toHaveTextContent("$60.00");
+  expect(box.getByText(WORDS)).toBeInTheDocument();
+  mockRead.mockResolvedValue(invoice());
+  fireEvent.click(box.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(box.getByTestId("write-off-amount")).toHaveTextContent("$100.00"));
   expect(screen.queryByText(WORDS)).toBeNull();
 });
