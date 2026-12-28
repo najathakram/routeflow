@@ -19,7 +19,7 @@ describe("packAtSaleByProduct", () => {
   });
 });
 
-describe("W-3068: the state report counts a plain line in the pack its order line was sold in", () => {
+describe("W-3068: the state report counts a plain line in the pack its order line was sold in, singles only", () => {
   const single = {
     id: "ii1",
     orderItemId: "oi1",
@@ -36,10 +36,10 @@ describe("W-3068: the state report counts a plain line in the pack its order lin
   it.each<[string, object, unknown[], number]>([
     ["10 singles, pack set later", {}, [{ packAtSale: 1 }], 10],
     ["billed after the pack was set", { unitsPerBox: 24 }, [{ packAtSale: 1 }], 10],
-    ["10 packs of 12, pack now 24", {}, [{ packAtSale: 12 }], 120],
+    ["packs of 24: the bill's own size, as before", { unitsPerBox: 12 }, [{ packAtSale: 24 }], 120],
     ["not known: as before", {}, [], 240],
     ["another product on the order line: as before", {}, [{ packAtSale: 1, productId: "p2" }], 240],
-    ["boxes and pieces: its own split", { boxes: 0, pieces: 10 }, [{ packAtSale: 12 }], 10],
+    ["boxes and pieces: its own split", { boxes: 0, pieces: 10 }, [{ packAtSale: 1 }], 10],
   ])("%s", async (_name, over, lines, pieces) => {
     const items = [{ ...single, ...over }];
     const sold = lines.map((l) => ({ id: "oi1", productId: "p1", ...(l as object) }));

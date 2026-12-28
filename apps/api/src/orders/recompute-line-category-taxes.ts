@@ -1,6 +1,7 @@
 import { hasNullTrio, recomputeCategoryTax, roundMoney } from "@routeflow/pricing";
 import { linePieceQty } from "./line-piece-qty";
 import { isPlainLine } from "../common/line-pack-factors";
+import { sizedAtSale } from "./order-stock";
 
 /**
  * RF-4 / B297 PR3: recompute + persist each regulated order line's `categoryTaxAmount` and return the
@@ -55,15 +56,16 @@ export async function recomputeLineCategoryTaxes(
       })
     : [];
   const upbMap = new Map<string, number>(prods.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
+  const sized = sizedAtSale(lines); // W-3345: the pack each line was sold in
   let sum = 0;
-  for (const li of lines) {
+  for (const [i, li] of lines.entries()) {
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
         storedAmount: li.categoryTaxAmount,
-        // W-3068: a plain line counts in the pack it was sold in (1 = none), whatever the product's is today
+        // W-3068: sold as singles (1) counts singles, whatever pack the line or the product took later
         unitBasisQty: linePieceQty(
-          isPlainLine(li) && li.packAtSale != null ? { ...li, unitsPerBox: li.packAtSale } : li,
+          isPlainLine(li) && li.packAtSale === 1 ? { ...li, unitsPerBox: 1 } : sized[i],
           upbMap.get(li.productId),
         ),
         lineSubtotal: Number(li.subtotal),

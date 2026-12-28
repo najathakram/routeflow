@@ -45,7 +45,6 @@ import { isNsfLine } from "./nsf-line";
 import { LINE_NAME_PRODUCT_SELECT, displayLineDescription } from "./invoice-line-name";
 import { editedLineLabel } from "./invoice-line-grouping";
 import { priceLineItem, type LineOverrideCtx } from "./invoice-line-override";
-import { soldPackOfBilled } from "./pack-at-sale";
 import {
   categoryTaxSnapshotOf,
   computeCategoryTax,
@@ -328,7 +327,8 @@ function recoverChangedPack(
   }
   // SA-219: the operator's explicit pack is stored and audited only when the row has NO snapshot of its own to
   // recover (or it is an attested re-pack). An explicit pack equal to the recovered snapshot is ignored.
-  const attested = replaced || (explicit != null && (ownPack == null || repack));
+  const attested =
+    replaced || (explicit != null && (ownPack == null || repack || (soldAsCount && sold === 1)));
   const pack = recovered ?? explicit;
   const wasBoxed = !productChanged && row.boxes != null;
   if (pack == null) {
@@ -528,10 +528,9 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const lineSub = priceReplacedLine(item as any, { qty, boxes, pieces, unitsPerBox, freeUnits });
     const keepsRow = row != null && !productChanged;
     // The levy basis reads the SAME resolved pack the money used (SA-180): never the live pack for a stored line.
-    // W-3068: a plain line is taxed in the pack its order line was sold in, unless this save types a size.
-    const billed = keepsRow && attestedPack == null && { ...row, boxes, pieces, unitLabel: null };
-    const soldPack = billed ? soldPackOfBilled(billed, ctx.soldPacks) : null;
-    const basisPack = Number(soldPack ?? unitsPerBox ?? ownPack ?? (row ? 0 : livePack) ?? 0);
+    // W-3068: a line sold as singles is taxed as singles, unless this save types a size.
+    const singles = sold === 1 && keepsRow && !attestedPack && boxes == null && pieces == null;
+    const basisPack = Number((singles ? 1 : unitsPerBox) ?? ownPack ?? (row ? 0 : livePack) ?? 0);
     const pieceQty = regulatedUnitBasis(
       // A label that resolved to the pack (the only way one reaches this branch) is a pack line.
       { qty, boxes, pieces, unitLabel: null },
@@ -758,6 +757,13 @@ export async function auditAttestedPacks(
     l.attestedPack ? [{ rowId: l.rowId, unitsPerBox: l.attestedPack }] : [],
   );
   if (attested.length === 0) return;
+  // W-3068: a size typed for a line sold as singles: the order line no longer says singles.
+  const ids = editLines.flatMap((l) => (l.attestedPack ? (l.data.orderItemId ?? []) : []));
+  if (ids.length > 0)
+    await tx.orderItem.updateMany({
+      where: { id: { in: ids }, tenantId: tenantId ?? undefined, packAtSale: 1 },
+      data: { packAtSale: null },
+    });
   await tx.auditLog.create({
     data: {
       tenantId,

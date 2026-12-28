@@ -30,7 +30,7 @@ const logger = new Logger("packAtSale");
  */
 export async function packAtSaleByProduct(
   db: any,
-  items: BilledLine[],
+  items: { productId?: string | null; trackedCategoryId?: string | null }[],
 ): Promise<Map<string, number>> {
   const ids = [...new Set(items.map((i) => i.productId).filter(Boolean))] as string[];
   if (ids.length === 0) return new Map();
@@ -43,16 +43,12 @@ export async function packAtSaleByProduct(
   return new Map([...live, ...(await soldPacksByOrderLine(db, regulated))]);
 }
 
-type BilledLine = Partial<Record<"productId" | "orderItemId" | "trackedCategoryId", string | null>>;
 /**
  * W-3068: order line id -> the pack that line was sold in (`OrderItem.packAtSale`, 1 = none). A line that never stored
  * one is absent and is counted as before.
  */
-export async function soldPacksByOrderLine(
-  db: any,
-  items: BilledLine[],
-): Promise<Map<string, number>> {
-  const ids = items.flatMap((i) => (i.orderItemId ? [i.orderItemId] : []));
+export async function soldPacksByOrderLine(db: any, items: any[]): Promise<Map<string, number>> {
+  const ids = items.map((i) => i.orderItemId).filter(Boolean);
   if (ids.length === 0) return new Map();
   const lines: any[] =
     (await db.orderItem.findMany({
@@ -63,9 +59,9 @@ export async function soldPacksByOrderLine(
   return new Map(lines.filter(same).map((l) => [l.id, Number(l.packAtSale)]));
 }
 
-/** W-3068: the size that counts a plain bill line for tax before its own `unitsPerBox`, which may be a later pack's. */
+/** W-3068: 1 for a plain bill line sold as singles: tax counts singles, also when the row holds a pack set after the sale. */
 export const soldPackOfBilled = (it: any, packs?: ReadonlyMap<string, number>) =>
-  isPlainLine(it) ? packs?.get(it.orderItemId) : undefined;
+  isPlainLine(it) && packs?.get(it.orderItemId) === 1 ? 1 : undefined;
 
 /**
  * B661/B700: the one shared `SaleLedgerLine[]` builder for all three `writeSaleEntries` callers

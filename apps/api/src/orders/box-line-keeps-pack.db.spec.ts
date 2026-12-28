@@ -1189,58 +1189,67 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
     });
   });
 
-  it("10 singles stay taxed as 10 pieces after a pack of 24 is set (W-3068, was 24.00)", async () => {
-    const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
-    const category = await w.prisma.trackedCategory.create({
-      data: { ...w.T, name: "per piece", ...perPiece } as any,
-    });
-    const x = await w.sell([]);
-    await w.prisma.order.update({ where: { id: x.id }, data: { status: "CANCELLED" } });
-    await w.prisma.product.update({
-      where: { id: x.p },
-      data: { unitsPerBox: null, pricePerUnit: 5, trackedCategoryId: category.id },
-    });
-    const o: any = await w.inTenant(() =>
-      w.orders.create(
-        { customerId: w.customerId, items: [{ productId: x.p, qty: 10 }] } as any,
-        w.jwt,
-        { skipAutoMerge: true } as any,
-      ),
-    );
-    const y = { ...x, id: o.id };
-    await w.repack(y, 24, 5);
-    await w.page(y);
-    expect(Number((await w.boxLines(y))[0].categoryTaxAmount)).toBe(1);
-
-    await w.inTenant(() => w.invoices.createInvoiceFromOrder(y.id));
-    const bill = () =>
-      w.prisma.invoice.findFirstOrThrow({ where: { orderId: y.id }, include: { items: true } });
-    const { id, items } = await bill();
-    const line = items[0];
-    const steps: Array<[string, () => Promise<unknown>]> = [
-      ["billed", async () => undefined],
-      ["sent", () => w.prisma.invoice.update({ where: { id }, data: { status: "SENT" } })],
-      [
-        "price changed",
-        () =>
-          w.invoices.applyPriceAdjustment(id, {
-            items: [{ itemId: line.id, newUnitPrice: 6 }],
-            scope: "SINGLE",
-          }),
-      ],
-      [
-        "bill edited",
-        () => {
-          const { id: itemId, productId, description, orderItemId } = line;
-          const edited = { id: itemId, productId, description, orderItemId, qty: 10, unitPrice: 7 };
-          return w.invoices.update(id, { items: [edited] }, w.jwt);
+  describe("tax by the piece, 0.10 each (W-3068)", () => {
+    /** `qty` of a product at `pack`, sold through the real create; the pack is `later` before the order is billed. */
+    async function billed(qty: number, pack: number | null, later: number) {
+      const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
+      const x = await w.sell([]);
+      const category = await w.prisma.trackedCategory.create({
+        data: { ...w.T, name: `per piece ${x.id}`, ...perPiece } as any,
+      });
+      await w.prisma.order.update({ where: { id: x.id }, data: { status: "CANCELLED" } });
+      await w.prisma.product.update({
+        where: { id: x.p },
+        data: { unitsPerBox: pack, pricePerUnit: 5, trackedCategoryId: category.id },
+      });
+      const sold = { customerId: w.customerId, items: [{ productId: x.p, qty }] };
+      const o: any = await w.inTenant(() =>
+        w.orders.create(sold as any, w.jwt, { skipAutoMerge: true } as any),
+      );
+      const y = { ...x, id: o.id };
+      await w.repack(y, later, 5);
+      await w.page(y);
+      await w.inTenant(() => w.invoices.createInvoiceFromOrder(y.id));
+      const where = { orderId: y.id };
+      const bill = () => w.prisma.invoice.findFirstOrThrow({ where, include: { items: true } });
+      const { id, items } = await bill();
+      const { id: itemId, productId, description, orderItemId } = items[0];
+      const line = { id: itemId, productId, description, orderItemId, qty, unitPrice: 5 };
+      return {
+        send: () => w.prisma.invoice.update({ where: { id }, data: { status: "SENT" } }),
+        price: (newUnitPrice: number) => {
+          const dto = { items: [{ itemId, newUnitPrice }], scope: "SINGLE" };
+          return w.inTenant(() => w.invoices.applyPriceAdjustment(id, dto));
         },
-      ],
-    ];
-    for (const [step, run] of steps) {
-      await w.inTenant(run);
-      const tax = (await bill()).items.map((i) => Number(i.categoryTaxAmount));
-      expect([step, ...tax]).toEqual([step, 1]);
+        edit: (over: object) =>
+          w.inTenant(() => w.invoices.update(id, { items: [{ ...line, ...over }] }, w.jwt)),
+        /** The tax on the bill, the tax on the order, and what the sale holds off the shelf. */
+        read: async () => [
+          Number((await bill()).items[0].categoryTaxAmount),
+          Number((await w.boxLines(y))[0].categoryTaxAmount),
+          OPENING - (await w.stockOf(y.p)),
+        ],
+      };
     }
+
+    it("10 singles stay 1.00 after a pack of 24 is set (was 24.00)", async () => {
+      const b = await billed(10, null, 24);
+      const steps = [b.send, () => b.price(6), () => b.edit({ unitPrice: 7 })];
+      for (const step of [async () => undefined, ...steps]) {
+        await step();
+        expect((await b.read()).slice(0, 2)).toEqual([1, 1]);
+      }
+    });
+
+    it("10 packs of 24, the bill typed at 7 of 12 and back at 24: tax and shelf follow", async () => {
+      const b = await billed(10, 24, 12);
+      expect(await b.read()).toEqual([24, 24, 240]);
+      await b.edit({ qty: 7, unitsPerBox: 12 });
+      expect(await b.read()).toEqual([8.4, 8.4, 84]);
+      await b.price(6);
+      expect(await b.read()).toEqual([8.4, 8.4, 84]);
+      await b.edit({ qty: 7, unitPrice: 6, unitsPerBox: 24 });
+      expect(await b.read()).toEqual([16.8, 16.8, 168]);
+    });
   });
 });
