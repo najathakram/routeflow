@@ -184,7 +184,8 @@ function PackReadingQuestion({
       {asked.stock !== 0 && step === 1 && (
         <p className="mt-3 text-sm text-navy/70">
           Bought in pieces and sold in boxes, or the other way round? Then neither number is right.
-          Choose Pieces, then set the count with Count / Adjust on the product&apos;s page.
+          Choose what you bought it in, then set the count with Count / Adjust on the product&apos;s
+          page.
         </p>
       )}
     </Modal>

@@ -107,7 +107,7 @@ describe("W-2159: stock and cost both held", () => {
   });
 
   const neither =
-    "Bought in pieces and sold in boxes, or the other way round? Then neither number is right. Choose Pieces, then set the count with Count / Adjust on the product's page.";
+    "Bought in pieces and sold in boxes, or the other way round? Then neither number is right. Choose what you bought it in, then set the count with Count / Adjust on the product's page.";
   it("PI-W28: says when neither number is right, under both results, and not on the cost step", async () => {
     const { user } = await open(held);
     const after = await screen.findByText("Stock will be 960 pieces (40 × 24).");
