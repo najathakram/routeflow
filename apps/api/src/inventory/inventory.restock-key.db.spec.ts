@@ -259,6 +259,79 @@ describeDb("W-3289 Quick restock Idempotency-Key: real Postgres", () => {
     });
   }, 60_000);
 
+  const adjust = (w: World, quantity: number) =>
+    tenantCtx.run(w.tenantId, () =>
+      service.recordAdjustment(
+        { productId: w.productId, quantity, reason: "DAMAGED" } as never,
+        w.userId,
+      ),
+    );
+  const TAKEN_OUT = { replayed: true, takenOut: true };
+
+  it("R-11, R-14: a colleague took the 10 out: the repeat says so (100), a new key adds them (110), once", async () => {
+    const w = await seedWorld("r11");
+    const key = randomUUID();
+    await restock(w, {}, key);
+    await adjust(w, -10);
+    expect(await restock(w, {}, key)).toMatchObject(TAKEN_OUT);
+    expect(await booked(w)).toMatchObject({ movements: 1, stock: 100 });
+    const next = randomUUID();
+    expect(await restock(w, {}, next)).not.toHaveProperty("replayed");
+    expect(await booked(w)).toMatchObject({ movements: 2, stock: 110 });
+    const again = await restock(w, {}, next);
+    expect(again).toHaveProperty("replayed", true);
+    expect(again).not.toHaveProperty("takenOut");
+    expect(await booked(w)).toMatchObject({ movements: 2, stock: 110 });
+  }, 60_000);
+
+  it("R-12: a colleague counted the shelf to 100: the repeat says so, 100", async () => {
+    const w = await seedWorld("r12");
+    const key = randomUUID();
+    await restock(w, {}, key);
+    await tenantCtx.run(w.tenantId, () =>
+      service.countProduct(
+        w.productId,
+        { mode: "SET", parts: [{ unit: "PIECE", quantity: 100 }], reason: "DAMAGED" } as never,
+        w.userId,
+      ),
+    );
+    expect(await restock(w, {}, key)).toMatchObject(TAKEN_OUT);
+    expect(await booked(w)).toMatchObject({ movements: 1, stock: 100 });
+  }, 60_000);
+
+  it.each([
+    ["5 added by hand since", 0, 5, 115],
+    ["10 taken out before the restock", -10, 0, 100],
+  ])(
+    "R-13: %s is not a take-out since, counted once",
+    async (_name, before, since, stock) => {
+      const w = await seedWorld("r13");
+      const key = randomUUID();
+      if (before) await adjust(w, before);
+      await restock(w, {}, key);
+      if (since) await adjust(w, since);
+      const repeat = await restock(w, {}, key);
+      expect(repeat).toHaveProperty("replayed", true);
+      expect(repeat).not.toHaveProperty("takenOut");
+      expect(await booked(w)).toMatchObject({ movements: 1, stock });
+    },
+    60_000,
+  );
+
+  it("R-13: a sale since is not a take-out: the sale stays out, 101", async () => {
+    const w = await seedWorld("r13-sale");
+    const key = randomUUID();
+    await restock(w, {}, key);
+    const sold = { type: "SALE", quantity: -9, tenantId: w.tenantId, productId: w.productId };
+    await prisma.stockMovement.create({ data: sold as never });
+    await prisma.product.update({
+      where: { id: w.productId },
+      data: { currentStock: { decrement: 9 } },
+    });
+    expect(await restock(w, {}, key)).not.toHaveProperty("takenOut");
+    expect(await booked(w)).toMatchObject({ movements: 1, stock: 101 });
+  }, 60_000);
+
   it("R-9: another business with the same key books its own restock", async () => {
     const a = await seedWorld("r9-a");
     const b = await seedWorld("r9-b");

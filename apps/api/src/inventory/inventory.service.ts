@@ -485,7 +485,7 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx): Promise<StockMovement & { replayed?: true }> => {
+      this.stockTx(async (tx): Promise<StockMovement & { replayed?: true; takenOut?: true }> => {
         if (key && this.idempotency) {
           // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
           await setStockLockTimeout(tx);
@@ -499,7 +499,18 @@ export class InventoryService {
             "stock.purchase",
             tx,
           );
-          if (hit) return { ...hit, replayed: true };
+          if (hit) {
+            // Somebody took stock out by hand since: maybe this very restock, seen as not wanted.
+            const takenOut = await tx.stockMovement.findFirst({
+              where: {
+                productId: dto.productId,
+                type: MovementType.ADJUSTMENT,
+                quantity: { lt: 0 },
+                createdAt: { gt: new Date(hit.createdAt) },
+              },
+            });
+            return { ...hit, replayed: true, ...(takenOut && { takenOut: true }) };
+          }
         }
         // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped. After the key
         // read, so a repeat whose month was filed since still gets its first answer.

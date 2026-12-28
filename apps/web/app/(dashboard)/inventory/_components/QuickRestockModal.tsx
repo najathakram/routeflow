@@ -140,6 +140,7 @@ export function QuickRestockModal({
   const save = (data: RecordPurchaseInput) =>
     restock.mutate(data, {
       onSuccess: (saved) => {
+        if (saved?.takenOut) return; // the window stays open and says it
         if (saved?.replayed) {
           scanToast({
             title: "This restock is saved. It was counted once.",
@@ -439,6 +440,12 @@ export function QuickRestockModal({
             <p role="alert" className="mx-6 mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
               We couldn&apos;t confirm that this restock was saved. Press Record restock again: the
               same entry counts only once. If you change it first, check the stock before you save.
+            </p>
+          )}
+          {restock.data?.takenOut && (
+            <p role="alert" className="mx-6 mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
+              This restock was saved. Since then, someone took stock of this product out by hand. If
+              your goods aren&apos;t in the current stock, press Record restock again to add them.
             </p>
           )}
           <div className={MODAL_FOOTER}>

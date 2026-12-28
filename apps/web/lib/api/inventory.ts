@@ -70,13 +70,17 @@ export interface RecordPurchaseInput {
 export function useRecordPurchase() {
   const qc = useQueryClient();
   // W-3289: one key per open window, sent with every press. The server adds the contents, so a changed entry still saves.
-  const [key] = React.useState(mintSaleKey);
+  const [key, setKey] = React.useState(mintSaleKey);
   return useMutation({
     meta: { localErrorToast: outcomeUnknown }, // the window says this one itself
     mutationFn: (data: RecordPurchaseInput) =>
       apiClient
         .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
         .then((r) => r.data),
+    // saved, but somebody took stock out since: the next press adds the goods again
+    onSuccess: (saved) => {
+      if (saved?.takenOut) setKey(mintSaleKey());
+    },
     // after a lost answer too: the window then asks to check the stock
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });

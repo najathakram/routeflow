@@ -139,6 +139,8 @@ describe("W-3289 Quick restock after a lost answer", () => {
 const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
 const ALREADY = "This restock is saved. It was counted once.";
+const TAKEN_OUT =
+  "This restock was saved. Since then, someone took stock of this product out by hand. If your goods aren't in the current stock, press Record restock again to add them.";
 const refused = Object.assign(new Error("Request failed"), {
   response: { status: 400, data: { message: "no" } },
 });
@@ -162,6 +164,24 @@ describe("W-3289 Quick restock: what the person reads", () => {
     await waitFor(() => expect(general).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(UNSAVED)).toBeNull();
     expect(screen.queryByText(ALREADY)).toBeNull();
+  });
+
+  it("W-6 somebody took stock out since: the window stays, says it, and the next press counts", async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    mockPost.mockResolvedValueOnce({ data: { id: "m-1", replayed: true, takenOut: true } });
+    const { onClose, qty } = await openWindow();
+    await press(1);
+    await press(2);
+    expect(await screen.findByRole("alert")).toHaveTextContent(TAKEN_OUT);
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(qty).toHaveValue(3);
+    await press(3);
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(keyOf(2)).toEqual(expect.any(String));
+    expect(keyOf(2)).not.toBe(keyOf(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(TAKEN_OUT)).toBeNull();
   });
 
   it("a repeat says the earlier restock was saved and closes the window", async () => {
