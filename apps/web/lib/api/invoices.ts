@@ -43,6 +43,7 @@ import {
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
+import { useSayGoodsOut } from "./goods-out";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isVoidReasonRequired } from "../void-reason-required";
@@ -596,6 +597,7 @@ export function useUpdateInvoice({
   muted,
 }: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
+  const sayGoodsOut = useSayGoodsOut();
   return useMutation<
     /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
     Invoice & { invoicesRestated?: InvoiceRestated[]; notice?: string },
@@ -628,6 +630,7 @@ export function useUpdateInvoice({
     },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
+      void sayGoodsOut(`/invoices/${id}`);
       invalidateInvoiceMoney(qc, id);
     },
   });

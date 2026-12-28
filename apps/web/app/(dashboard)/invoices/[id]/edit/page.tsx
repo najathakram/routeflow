@@ -42,6 +42,7 @@ import { AdvanceIds } from "../_components/CreditBackButton";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
 import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
+import { GoodsOutNote } from "@/components/LineStockNote";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { STAYS, storedFamilyLine, useFamilyPriceOffer } from "@/lib/hooks/useFamilyPriceOffer";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
@@ -751,7 +752,7 @@ export default function EditInvoicePage() {
   const [items, setItems] = React.useState<LineItemState[]>([createEmptyItem()]);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   // W-1870: the order-create aids (history, stock, cost) and the start rule; this invoice is never its own history.
-  const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items });
+  const aids = useEditLineAids({ invoiceId: id, customerId: invoice?.customerId, items, invoice });
   const [saveBarH, saveBarRef] = useBarHeightWithInset(true);
   // The bar floats over the page scroller: scroll-padding keeps a focused field or the last line's product dropdown clear of it.
   useMainScrollPadding(saveBarH > 0 ? saveBarH + 16 : 0);
@@ -1914,6 +1915,7 @@ export default function EditInvoicePage() {
                           The returned-check fee can&apos;t be changed here.
                         </ReadOnlyWhy>
                       )}
+                      <GoodsOutNote notes={aids.goodsOut} line={item.key} />
                     </div>
                     {/* Editable while typing — commit numbers live, format on blur only
                       (the old parseFloat(...) || 0 bindings collapsed "2." and turned

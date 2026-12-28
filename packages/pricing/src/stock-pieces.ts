@@ -62,3 +62,11 @@ export const sumPiecesByProduct = (lines: Array<{ productId: string; pieces: num
   }
   return byProduct;
 };
+
+/**
+ * W-3158: how many of `raise` more pieces already left for this order, so they leave the shelf once. `asked` = the order's
+ * pieces after the edit, `out` = booked out less returns, `kept` = what the customer has or is still billed for. The save
+ * and the note on both edit pages share this sum.
+ */
+export const goodsUsedAgain = (raise: number, asked: number, out: number, kept: number): number =>
+  Math.max(0, Math.round((raise - Math.max(0, asked - Math.min(out, kept))) * 1000) / 1000);

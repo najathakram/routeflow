@@ -1,4 +1,4 @@
-import { linePieceQty, sumPiecesByProduct, toPieces } from "./stock-pieces";
+import { linePieceQty, goodsUsedAgain, sumPiecesByProduct, toPieces } from "./stock-pieces";
 
 /**
  * SA-1086: the ONE line-to-pieces conversion and the ONE per-product sum that the order save
@@ -58,5 +58,19 @@ describe("sumPiecesByProduct (B920: judge the product, never the line)", () => {
     ]);
     expect([...sums.keys()]).toEqual(["b", "a"]);
     expect(sums.get("b")).toBe(0.3);
+  });
+});
+
+describe("goodsUsedAgain (W-3158: goods leave the shelf once)", () => {
+  it.each<[string, [number, number, number, number], number]>([
+    ["144 taken off, 48 added: all 48 are among them", [48, 48, 144, 144], 48],
+    ["144 taken off, 200 added: 144 of them, 56 leave", [200, 200, 144, 144], 144],
+    ["144 still billed, 48 beside it: none", [48, 192, 144, 144], 0],
+    ["100 of the 144 came back, 48 added: 44, 4 leave", [48, 48, 44, 144], 44],
+    ["144 left, 100 delivered, 120 added: 100, 20 leave", [120, 120, 144, 100], 100],
+    ["nothing left for the order: none", [48, 48, 0, 0], 0],
+    ["3 decimals", [0.3, 0.3, 0.1, 0.1], 0.1],
+  ])("%s", (_name, [raise, asked, out, kept], used) => {
+    expect(goodsUsedAgain(raise, asked, out, kept)).toBe(used);
   });
 });

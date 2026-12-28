@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
+import { orderGoodsOut } from "./goods-already-out";
 import { PolicyOversellReader } from "./policy-oversell-reader";
 import { getStockAvailability } from "./stock-availability";
 
@@ -25,5 +26,9 @@ export class StockAvailabilityService {
       products: this.prisma.forTenant().product,
       oversellReader: this.oversellReader,
     });
+  }
+
+  goodsOut(orderId: string) {
+    return orderGoodsOut(this.prisma.forTenant(), orderId, "order");
   }
 }

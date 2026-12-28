@@ -27,6 +27,8 @@ import { EncryptionService } from "../../common/encryption.service";
 import { SystemConfigService } from "../../system-config/system-config.service";
 import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../../returns/inline-returns.service";
+import { orderGoodsOut } from "../../orders/goods-already-out";
+import { goodsOutNotes, type EditedLine } from "../../../../web/lib/goods-already-out";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -697,5 +699,195 @@ describeDb("W-3158: a taken-off delivered line added again, real Postgres", () =
       expect(await inline(await offAndOn(SOLD), 145)).toEqual([360, 360]);
       expect((await giveBack(await offAndOn(SOLD), 145)).refundEstimate).toBe(360);
     }, 120_000);
+  });
+
+  /** The note both edit pages show before Save (the pages' own function on the read's figures) beside what the save books. */
+  describe("the note says what the save does", () => {
+    type Page = "invoice" | "order";
+    /** `keep`: the product's stored rows after the edit (null: off, absent: untouched); `added`: a new row's pieces. */
+    type Edit = { keep?: number | null; added?: number };
+
+    async function noteThenSave(s: Seeded, page: Page, { keep, added }: Edit, answers?: any) {
+      const { status } = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      const door = page === "order" ? page : status === "DRAFT" ? "draft" : "sent";
+      const [productId] = s.products;
+      const { unitsPerBox } = await h.prisma.product.findUniqueOrThrow({
+        where: { id: productId },
+      });
+      const pack = Number(unitsPerBox ?? 0);
+      // what both pages send for a count: pieces, and for a line sold in boxes its boxes and loose pieces too
+      const count = (qty: number) =>
+        pack > 1 ? { qty, boxes: Math.floor(qty / pack), pieces: qty % pack } : { qty };
+      const unitPrice = pack > 1 ? 30 : 2.5;
+      const read = () => as(s, () => orderGoodsOut(h.prisma, s.order.id, door));
+      const stored: any[] =
+        page === "order"
+          ? (await linesOf(s)).filter((l) => l.status !== "CANCELLED")
+          : await h.prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id, productId } });
+      const row = (id: string, pieces?: number): EditedLine => ({
+        ...{ key: id, id, productId, name: "P0", pieces },
+      });
+      const lines = keep === null ? [] : stored.map((l) => row(l.id, keep));
+      if (added) lines.push(row("new", added));
+      const before = await read();
+      const was = await gone(s);
+      const [note] = goodsOutNotes(before, stored, lines);
+      const change = (l: any) =>
+        keep === null
+          ? { id: l.id, action: "CANCEL", ...(l.deliveredQty > 0 ? { deliveredTo: 0 } : {}) }
+          : { id: l.id, action: "UPDATE", ...count(keep!), correctDelivered: true };
+      if (page === "invoice")
+        await edit(
+          s,
+          (r) => (keep === null ? null : { ...r, ...(keep ? count(keep) : {}) }),
+          added ? [{ ...count(added), unitPrice }] : [],
+          answers,
+        );
+      else
+        await as(s, () =>
+          h.orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [
+                ...(keep === undefined ? [] : stored.map(change)),
+                ...(added ? [{ productId, ...count(added), unitPrice }] : []),
+              ],
+            } as any,
+            s.principal(),
+          ),
+        );
+      const left = (await gone(s)) - was;
+      const after = await read();
+      const booked = (g: typeof after) => g.find((x) => x.productId === productId)!.booked;
+      // the figure the message after Save reads is the shelf's own, whatever the note said
+      expect(booked(after) - booked(before)).toBe(left);
+      return { used: note?.used ?? 0, said: note?.left, left };
+    }
+    const both = ["invoice", "order"] as const;
+    const none = async () => {};
+    /** [name, done before, the edit, pieces used again, pieces that leave, the line sold] */
+    type Case = [string, (s: Seeded) => Promise<unknown>, Edit, number, number, Line?];
+    const anyPage: Case[] = [
+      ["off, saved, then 48", off, { added: 48 }, 48, 0],
+      ["off, saved, then 200", off, { added: 200 }, 144, 56],
+      ["48 beside the 144", none, { added: 48 }, 0, 48],
+      ["144 to 200 in place", none, { keep: 200 }, 0, 56],
+      [
+        "100 came back, off, then 48",
+        async (s) => void (await giveBack(s, 100), await off(s)),
+        { added: 48 },
+        44,
+        4,
+      ],
+      ["no count on record: off, then 48", off, { added: 48 }, 48, 0, { ...SOLD, count: 0 }],
+    ];
+    it.each([
+      ...both.flatMap((page) => anyPage.map((c) => [page, ...c] as const)),
+      ["invoice", "off and 48 in one save", none, { keep: null, added: 48 }, 48, 0],
+      ["invoice", "off and 200 in one save", none, { keep: null, added: 200 }, 144, 56],
+      [
+        ...(["invoice", "100 of 144 on record: off and 120 in one save", none] as const),
+        ...([{ keep: null, added: 120 }, 120, 0, { ...SOLD, count: 100 }] as const),
+      ],
+      ["order", "corrected off and 48 in one save", none, { keep: null, added: 48 }, 0, -96],
+    ] as [Page, ...Case][])(
+      "%s page: %s",
+      async (page, _name, before, change, used, left, line = SOLD) => {
+        const s = await sale(line, true);
+        await before(s);
+        const got = await noteThenSave(s, page, change);
+        expect(got).toEqual({ used, said: used ? left : undefined, left });
+      },
+      90_000,
+    );
+
+    /** 144 taken off, the product added again and its count changed twice, each save as the page sends it. */
+    const BOXED: Line = { qty: 144, price: 30, subtotal: 360, count: 144, boxes: 12, pack: 12 };
+    const counts: [string, Line, number[]][] = [
+      ["whole boxes", BOXED, [48, 60, 156]],
+      ["boxes and pieces", BOXED, [51, 66, 149]],
+      ["single pieces of a boxed product", BOXED, [5, 7, 150]],
+      ["single pieces", SOLD, [48, 60, 150]],
+    ];
+    it.each(both.flatMap((page) => counts.map((c) => [page, ...c] as const)))(
+      "%s page, %s: off, added again, changed twice",
+      async (page, _name, line, [first, second, third]) => {
+        const s = await sale(line, true);
+        await off(s);
+        const saves = [{ added: first }, { keep: second }, { keep: third }];
+        const got: unknown[] = [];
+        for (const change of saves) got.push(await noteThenSave(s, page, change));
+        const over = third - 144;
+        expect(got).toEqual([
+          { used: first, said: 0, left: 0 },
+          { used: second - first, said: 0, left: 0 },
+          { used: third - second - over, said: over, left: over },
+        ]);
+        expect([await gone(s), await billed(s)]).toEqual([third, third]);
+        const bill = await h.prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: s.invoice.id, productId: s.products[0] },
+        });
+        expect(Number(bill.subtotal)).toBe(third * 2.5);
+      },
+      90_000,
+    );
+
+    it.each(counts)(
+      "order page, %s: corrected off there, added again, changed twice: as new goods",
+      async (_name, line, [first, second, third]) => {
+        const s = await sale(line, true);
+        expect(await noteThenSave(s, "order", { keep: null })).toMatchObject({ left: -144 });
+        await noteThenSave(s, "order", { added: first });
+        await noteThenSave(s, "order", { keep: second });
+        await noteThenSave(s, "order", { keep: third });
+        expect([await gone(s), await billed(s)]).toEqual([third, third]);
+      },
+      90_000,
+    );
+
+    it.each(both)(
+      "off a SENT invoice with 'customer has them', then 48 on the %s page",
+      async (page) => {
+        const s = await seed([SOLD, OTHER]);
+        await edit(s, () => null, [], { 0: "KEPT" });
+        expect(await noteThenSave(s, page, { added: 48 })).toEqual({ used: 48, said: 0, left: 0 });
+      },
+      90_000,
+    );
+
+    it("off a SENT invoice and 48 in one save, answered 'came back': the note says 0, the shelf's own 96 back is what the message reads", async () => {
+      const s = await seed([SOLD, OTHER]);
+      const got = await noteThenSave(s, "invoice", { keep: null, added: 48 }, { 0: "CAME_BACK" });
+      expect(got).toEqual({ used: 48, said: 0, left: -96 });
+    }, 90_000);
+
+    /** A driver left 100 of 144; the line is cut and the product added again in ONE save. */
+    it.each<[string, Page, boolean, Edit, number, number]>([
+      ["cut to 100, 50 added", "invoice", false, { keep: 100, added: 50 }, 44, 6],
+      ["cut to 100, 20 added", "invoice", false, { keep: 100, added: 20 }, 20, 0],
+      ["cut to 100, 50 added", "order", false, { keep: 100, added: 50 }, 0, 6],
+      ["cut to 100, 20 added", "order", false, { keep: 100, added: 20 }, 0, -24],
+      ["cut to 100, 50 added", "invoice", true, { keep: 100, added: 50 }, 0, 6],
+    ])(
+      "a short visit, %s, %s page (sent: %s)",
+      async (_name, page, sent, change, used, left) => {
+        const s = await sale(SOLD, true);
+        if (sent) await invoiceTo(s, "SENT");
+        const { tenantId } = s;
+        const userId = s.principal().sub;
+        const driver = await h.prisma.driver.create({ data: { userId, tenantId } });
+        await h.prisma.deliveryMutation.create({
+          data: {
+            ...{ tenantId, orderId: s.order.id, orderItemId: s.ids[0], productId: s.products[0] },
+            ...{ driverId: driver.id, type: "PARTIAL", quantityDelivered: 100 },
+          } as any,
+        });
+        await h.prisma.orderItem.update({ where: { id: s.ids[0] }, data: { deliveredQty: 100 } });
+        const got = await noteThenSave(s, page, change);
+        expect(got).toEqual({ used, said: used ? left : undefined, left });
+      },
+      90_000,
+    );
   });
 });

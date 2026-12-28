@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { useSayGoodsOut } from "./goods-out";
 import type { ChangeRequest, ChangeRequestResolveAction } from "@/lib/change-requests";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
 import { savedWithoutInvoice } from "@routeflow/types";
@@ -630,6 +631,7 @@ export interface ItemUpdate {
 
 export function useUpdateOrderItems(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
+  const sayGoodsOut = useSayGoodsOut();
   return useMutation<
     Order,
     Error,
@@ -703,6 +705,7 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
       if (variables.inlineReturn) qc.invalidateQueries({ queryKey: ["returns"] });
       // B1659 MF1: "Update invoice and save" changed the invoice too; refresh what shows it.
       if (variables.invoiceUpdate) qc.invalidateQueries({ queryKey: ["invoices"] });
+      void sayGoodsOut(`/orders/${variables.id}`);
     },
   });
 }

@@ -715,6 +715,14 @@ export class OrdersController {
     return this.stockAvailability.get(ids, user, q.mode ?? "entry", q.customerId);
   }
 
+  /** W-3158: what a delivered order has out, for the order edit's note. Staff only, like the read above. */
+  @Get(":id/goods-out")
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.OPERATOR)
+  getGoodsOut(@Param("id") id: string) {
+    return this.stockAvailability.goodsOut(id);
+  }
+
   @Get(":id/tracking")
   getTracking(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.ordersService.getOrderTracking(id, user);

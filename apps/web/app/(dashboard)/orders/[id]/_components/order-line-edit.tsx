@@ -16,8 +16,9 @@ import {
 import { formatMoney } from "@/lib/format";
 import { EditCasesPieces } from "./EditCasesPieces";
 import { isCasesPiecesLine } from "../edit-cases-pieces";
-import { useEditLineStock } from "../edit-line-stock";
-import { LineStockNote } from "@/components/LineStockNote";
+import { editedLineOf, useEditLineStock } from "../edit-line-stock";
+import { GoodsOutNote, LineStockNote } from "@/components/LineStockNote";
+import { useGoodsOut } from "@/lib/api/goods-out";
 import { EDIT_QTY_INPUT, EDIT_TAP_BELOW_LG } from "../edit-line-controls";
 import { EditScanBar } from "./EditScanBar";
 import {
@@ -892,7 +893,9 @@ export function EditableLineItems({
   // Live cost/margin floor for the edit builder (pos-cost-roles-spec §1).
   const { data: marginConfig } = useMarginConfig();
   // SA-1086: live stock note per line, keyed by line id (a note only; the server decides at save).
-  const lineStock = useEditLineStock(items, orderStatus);
+  const sale = orderId && orderStatus === "DELIVERED" ? `/orders/${orderId}` : null;
+  const goodsOut = useGoodsOut(sale, savedLines ?? [], items.map(editedLineOf));
+  const lineStock = useEditLineStock(items, orderStatus, goodsOut);
   React.useEffect(() => {
     if (!scrollToId) return;
     rowRefs.current.get(scrollToId)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -1241,6 +1244,7 @@ export function EditableLineItems({
               )}
               {item.cancelled && <span className="text-xs text-danger ml-1.5">Not available</span>}
               {!item.cancelled && <LineStockNote stock={lineStock.get(item.id)} />}
+              <GoodsOutNote notes={goodsOut} line={item.id} />
             </div>
 
             {/* SA-388: a LOCKED unit line takes no qty edit; saves refuse any edit to it. */}

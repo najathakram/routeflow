@@ -1,5 +1,7 @@
 import * as React from "react";
+import type { useGoodsOut } from "@/lib/api/goods-out";
 import { useLineStockViews } from "@/lib/api/stock-availability";
+import type { EditedLine } from "@/lib/goods-already-out";
 import { stockPiecesOf, type StockLine } from "@/lib/line-stock";
 
 /**
@@ -70,20 +72,38 @@ export function savedPiecesByProduct(items: EditStockItem[]): Map<string, number
   return saved;
 }
 
+/** W-3158: a changed line's pieces, for the goods-already-out note (`pieces` absent = as it was opened). */
+export const editedLineOf = (it: EditStockItem & { productName: string }): EditedLine => ({
+  key: it.id,
+  id: it.id,
+  productId: it.productId,
+  name: it.productName,
+  pieces: it.cancelled ? 0 : asOpened(it) ? undefined : stockPiecesOf(stockLineOfEditItem(it)),
+});
+const asOpened = (it: EditStockItem) =>
+  !it.isNew &&
+  it.productId === it.originalProductId &&
+  it.qty === it.originalQty &&
+  it.unitLabel === it.originalUnitLabel &&
+  !!it.boxSplit === !!it.originalBoxSplit;
+
 /**
  * One read for every live line of the edit builder, keyed by the line's id. A DRAFT holds no stock
  * (`settleStockForEdit` returns early for it) and publishing takes the whole order, so on a draft every line
  * counts whole and nothing is subtracted as "already taken".
  */
-export function useEditLineStock(items: EditStockItem[], orderStatus?: string) {
+export function useEditLineStock(
+  items: EditStockItem[],
+  orderStatus?: string,
+  goodsOut: ReturnType<typeof useGoodsOut> = [],
+) {
   const lines = React.useMemo(
     () => items.filter((it) => !it.cancelled && eligible(it)).map(stockLineOfEditItem),
     [items],
   );
   const holdsStock = orderStatus !== "DRAFT";
-  const saved = React.useMemo(
-    () => (holdsStock ? savedPiecesByProduct(items) : undefined),
-    [items, holdsStock],
-  );
+  const saved = holdsStock ? savedPiecesByProduct(items) : undefined;
+  // W-3158: of these, only what the save takes is asked of the shelf
+  for (const n of goodsOut) saved?.set(n.productId, n.asked + n.net - n.left);
   return useLineStockViews({ lines, mode: "edit", savedPiecesByProduct: saved });
 }

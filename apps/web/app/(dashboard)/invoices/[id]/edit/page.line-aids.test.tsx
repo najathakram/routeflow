@@ -210,7 +210,7 @@ const callsTo = (match: (url: string) => boolean) =>
 
 async function addLine(name = "Acme Cola 12oz") {
   await userEvent.click(screen.getByRole("button", { name: /add line item/i }));
-  const boxes = screen.getAllByPlaceholderText("Description / product…");
+  const boxes = screen.getAllByPlaceholderText(/product/i);
   const box = boxes[boxes.length - 1]!;
   await userEvent.type(box, "Acme");
   await userEvent.click(await screen.findByRole("button", { name: new RegExp(name) }));
@@ -496,5 +496,67 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
       }
       unmount();
     }
+  });
+});
+
+describe("W-3158: goods that already left for this order", () => {
+  const said = /already left your stock for this order/;
+  const delivered = (over: object = {}) =>
+    draft({ orderId: "ord-9", order: { orderNumber: "A-1", status: "DELIVERED" }, ...over });
+  const out = { asked: 0, booked: 144, out: 144, kept: 144, back: 0, packed: true };
+  let stock: Promise<unknown> | undefined;
+  beforeEach(() => {
+    stock = undefined;
+    apiGet.mockImplementation((url: string, cfg?: never) => {
+      if (url === "/invoices/inv-1/goods-out")
+        return Promise.resolve({
+          data: [
+            { ...out, productId: "p-cola" },
+            { ...out, productId: "p-saved", asked: 2, booked: 2, out: 2, kept: 2 },
+          ],
+        });
+      if (stock && url === "/orders/stock-availability") return stock;
+      return Promise.resolve(respond(url, cfg));
+    });
+  });
+
+  it.each([
+    ["a draft", {}],
+    ["a sent invoice", { status: "SENT", issuedEditOn: true, editAction: "EDIT" }],
+  ])("%s: added again, the sentence stands before Save", async (_name, over) => {
+    mockInvoice = delivered(over);
+    renderWithProviders(<EditInvoicePage />);
+    await addLine();
+    expect(await screen.findByText(said)).toHaveTextContent(
+      "144 pieces already left your stock for this order, and these 12 count as part of them. Stock stays at 30. If these are 12 more, lower the stock count by 12 after you save.",
+    );
+  });
+
+  it("no right to read stock: the same sentence without the stock figure", async () => {
+    stock = Promise.reject(Object.assign(new Error("403"), { response: { status: 403 } }));
+    stock.catch(() => undefined);
+    mockInvoice = delivered();
+    renderWithProviders(<EditInvoicePage />);
+    await addLine();
+    expect(await screen.findByText(said)).toHaveTextContent(
+      "144 pieces already left your stock for this order, and these 12 count as part of them. If these are 12 more, lower the stock count by 12 after you save.",
+    );
+  });
+
+  it("the same line raised in place, or an order not delivered: no sentence", async () => {
+    mockInvoice = delivered();
+    const { unmount } = renderWithProviders(<EditInvoicePage />);
+    const qty = await screen.findByLabelText("Qty");
+    await waitFor(() => expect(callsTo((u) => u.endsWith("/goods-out")).length).toBe(1));
+    await userEvent.clear(qty);
+    await userEvent.type(qty, "5");
+    expect(screen.queryByText(said)).toBeNull();
+    unmount();
+    apiGet.mockClear();
+    mockInvoice = delivered({ order: { orderNumber: "A-1", status: "CONFIRMED" } });
+    renderWithProviders(<EditInvoicePage />);
+    await screen.findByText(/can't be changed here before delivery/);
+    expect(screen.queryByText(said)).toBeNull();
+    expect(callsTo((u) => u.endsWith("/goods-out"))).toHaveLength(0);
   });
 });

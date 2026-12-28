@@ -13,3 +13,19 @@ export interface StockAvailability {
   /** One entry per product the tenant can see; a recipe product is left out (no honest number). */
   items: StockAvailabilityItem[];
 }
+
+/** W-3158: `GET /orders/:id/goods-out` and `/invoices/:id/goods-out`: one product of a delivered order, in PIECES. */
+export interface OrderGoodsOut {
+  productId: string;
+  /** On the order now. */
+  asked: number;
+  /** Left the shelf for this order; `out` less what came back. */
+  booked: number;
+  out: number;
+  /** Billed or with the customer: what the order holds before the edit. */
+  kept: number;
+  /** The most a cut on this page puts back on the shelf. */
+  back: number;
+  /** Sold in packs, so a count says its base word. */
+  packed: boolean;
+}

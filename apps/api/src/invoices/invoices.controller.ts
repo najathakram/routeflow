@@ -56,6 +56,7 @@ import { KpiSummaryDto } from "./dto/kpi-summary.dto";
 import { PriceAdjustmentDto } from "./dto/price-adjustment.dto";
 import { UpdateInvoiceTermsDto } from "./dto/update-invoice-terms.dto";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
+import { orderGoodsOut } from "../orders/goods-already-out";
 import { MB, uploadLimits } from "../common/upload-limits";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
@@ -221,6 +222,16 @@ export class InvoicesController {
   @Roles(UserRole.OPERATOR)
   revisions(@Param("id") id: string) {
     return this.invoicesService.revisions(id);
+  }
+
+  /** W-3158: this sale's own counts for the edit page's note, for whoever may edit it; never a stock figure. */
+  @Get(":id/goods-out")
+  @Roles(UserRole.OPERATOR)
+  async goodsOut(@Param("id") id: string) {
+    const db = this.prisma.forTenant();
+    const select = { orderId: true, status: true };
+    const invoice = await db.invoice.findFirst({ where: { id }, select });
+    return orderGoodsOut(db, invoice?.orderId, invoice?.status === "DRAFT" ? "draft" : "sent");
   }
 
   @RequirePermission("FINANCE", "ORDERS")

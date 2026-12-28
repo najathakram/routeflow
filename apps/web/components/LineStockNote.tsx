@@ -41,3 +41,13 @@ export function LineStockNote({ stock }: { stock: LineStockView | undefined }) {
     </div>
   );
 }
+
+/** W-3158: before Save, that goods already out count as part of this line, with the figures. */
+export function GoodsOutNote(o: { notes: Array<{ key: string; words: string }>; line: string }) {
+  const words = o.notes.find((n) => n.key === o.line)?.words;
+  return words ? (
+    <p role="status" className="mt-1 text-xs text-pretty text-amber-700">
+      {words}
+    </p>
+  ) : null;
+}
