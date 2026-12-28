@@ -365,7 +365,8 @@ export async function importInventory(
       if (expected && expected.fromPieces !== lockedFrom) {
         planRow.drift = `was ${expected.fromPieces} at preview, ${lockedFrom} at commit, set to ${target}`;
       }
-      result.updated++;
+      // W-3418: with the page's choices only a row whose stock moved counts; a plain import counts every row, as always.
+      if (!page || !moveQty.isZero()) result.updated++;
     } catch (e: unknown) {
       planRow.status = "skipped";
       planRow.reason = "import failed";

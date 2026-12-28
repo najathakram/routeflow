@@ -293,6 +293,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
       setResult(null);
       setShowErrors(false);
     }
+    // the same name chosen again is a change only when the field is empty
+    e.target.value = "";
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -364,7 +366,9 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         onDragOver={(e) => e.preventDefault()}
         onClick={() => inputRef.current?.click()}
         className={cn(
-          "flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors min-h-[100px]",
+          "flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 cursor-pointer transition-colors min-h-[100px]",
+          // the stock list comes in below Import; a zone that gives way would move Import from under the finger
+          !(file && section.id === "inventory") && "flex-1",
           file
             ? "border-brand-300 bg-brand-50"
             : "border-surface-border hover:border-brand-300 hover:bg-brand-50/30",
@@ -395,8 +399,6 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         )}
       </div>
 
-      {check.list}
-
       {/* Import button */}
       <button
         onClick={handleImport}
@@ -414,6 +416,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
           `Import ${section.label}`
         )}
       </button>
+
+      {check.list}
 
       {/* Errors */}
       {result && result.errors.length > 0 && (

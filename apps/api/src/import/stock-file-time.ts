@@ -12,11 +12,12 @@ import { orderStockReference } from "../orders/order-stock";
 const ORDER = orderStockReference("");
 
 /**
- * goods = sold, received, returned; count = a typed count; file = a stock file or a repair row; hand = any other
+ * goods = sold, received, returned; count = a typed count; file = a stock file; repair = a repair row; hand = any other
  * correction. A count is known by its reference and note, never by its reason: a person picks the reason.
  */
 function kindOf(type: string, reference: string, notes: string) {
-  if (/^(stock-import|UNIT-REPAIR|B562):/.test(reference)) return "file";
+  if (reference.startsWith("stock-import:")) return "file";
+  if (/^(UNIT-REPAIR|B562):/.test(reference)) return "repair";
   if (["SALE", "PURCHASE", "RETURN"].includes(type)) return "goods";
   const counted =
     reference === "PRODUCT_COUNT" || reference.startsWith(STOCK_COUNT_REFERENCE_PREFIX);
@@ -116,7 +117,8 @@ function movedWords(moves: StockMove[], clock: string): string {
 
 /**
  * The file's figure with the time the file was saved: what was sold and received after it is added, a paper dated before it
- * is named and left out (the shelf already showed it), and a count typed after it stays. Only the import (`done`) says that
+ * is named and left out (the shelf already showed it), and a count typed after it stays, with
+ * everything since but stock files: a count beats a file, a wrong one or this one a moment ago. Only the import (`done`) says that
  * it stays: before the press the row's own "Stock will be" is the one outcome.
  */
 export function withTime(
@@ -132,10 +134,13 @@ export function withTime(
   const early = (m: StockMove) =>
     m.offline ? m.offline < saved : !!m.day && day(m.day) < day(saved);
   const later = moves.filter((m) => m.at > saved);
-  if (later.some((m) => m.kind === "count" && !early(m))) {
-    const stays = `Counted after ${clock}: stock stays ${pieces(now)}.`;
-    const could = `With the time: ${pieces(now)}, counted after ${clock}.`;
-    return { figure: now, says: [done ? stays : could] };
+  const counted = later.findLastIndex((m) => m.kind === "count" && !early(m));
+  if (counted >= 0) {
+    const files = later.slice(counted).filter((m) => m.kind === "file");
+    const figure = roundQty(now - total(files));
+    const stays = `Counted after ${clock}: stock ${figure === now ? "stays" : "goes back to"} ${pieces(figure)}.`;
+    const could = `With the time: ${pieces(figure)}, counted after ${clock}.`;
+    return { figure, says: [done ? stays : could] };
   }
 
   const goods = later.filter((m) => m.kind === "goods");

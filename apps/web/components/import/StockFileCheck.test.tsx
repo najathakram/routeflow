@@ -120,6 +120,26 @@ describe("W-3418: the stock file, before Import", () => {
   });
 });
 
+describe("W-3418: the stock card itself", () => {
+  beforeEach(() => post.mockReset());
+
+  it("a corrected file with the same name is checked again: the field is empty after each choice", async () => {
+    await choose([cherry]);
+    expect(fileField().files).toHaveLength(0); // a browser reports no change for a name the field still holds
+    await userEvent.upload(fileField(), new File(["SKU,Closing Stock\nA,970\n"], "stock.csv"));
+    await waitFor(() => expect(calls()).toHaveLength(2));
+    expect(calls()[1]).toMatchObject({ url: "/import/inventory?dryRun=true", file: "stock.csv" });
+  });
+
+  it("the list comes in under Import, so none of its buttons lands where Import was tapped", async () => {
+    await choose([cherry]);
+    const list = screen.getByTestId("stock-file-check");
+    expect(importButton().compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // the drop zone must not give way either: it would pull Import up and the list under the finger
+    expect(fileField().parentElement).not.toHaveClass("flex-1");
+  });
+});
+
 /** Three rows of an export: goods moved, nothing moved, a wrong count in between. */
 const same = "The file says 1,000, the same as when it was exported.";
 const sold = row({

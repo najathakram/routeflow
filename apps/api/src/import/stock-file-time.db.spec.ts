@@ -148,6 +148,7 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
         sku,
         unit: "unit",
         pricePerUnit: 5,
+        averageCost: 2.5,
         currentStock: 0,
       },
     });
@@ -209,10 +210,22 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
   const check = (csv: string, saved: Date) => send(csv, chosen(saved), "?dryRun=true");
   const stockOf = async (p: P) =>
     Number((await prisma.product.findUniqueOrThrow({ where: { id: p.id } })).currentStock);
+  /** The figure on the product and on its last stock row; a stock file never moves the average cost. */
+  async function shelf(p: P) {
+    const last = await prisma.stockMovement.findFirstOrThrow({
+      where: { tenantId, productId: p.id },
+      orderBy: { createdAt: "desc" },
+    });
+    const now = await prisma.product.findUniqueOrThrow({ where: { id: p.id } });
+    expect([now.averageCost, last.avgCostAfter].map(Number)).toEqual([2.5, 2.5]);
+    expect(Number(last.stockAfter)).toBe(Number(now.currentStock));
+    return Number(now.currentStock);
+  }
   /** The second, plain import of every comparison: today's result, the file's figure. */
   async function plainGives(csv: string, p: P, figure: number) {
     const res = await send(csv);
     expect(res.rows[0]).not.toHaveProperty("file");
+    expect(res.updated).toBe(res.rows.length); // as always, also when the figure already stood there
     expect(await stockOf(p)).toBe(figure);
   }
   /** The page end to end: choose the file, press, Import. */
@@ -334,6 +347,7 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       const csv = plainFile(p, 1000);
       const first = await load(csv, saved, { time: true });
       expect(first.rows[0]).toMatchObject({ status: "unchanged", fromPieces: 985 });
+      expect(first.updated).toBe(0); // kept, so not updated as well
       await load(csv, saved, { time: true });
       expect(await stockOf(p)).toBe(985);
       await load(csv, saved);
@@ -352,6 +366,7 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       const res = await load(plainFile(p, 990), saved, { time: true });
       expect(await stockOf(p)).toBe(1177);
       expect(res.rows[0].file?.says[0]).toMatch(/200 received on BILL-8, 2 returned\.$/);
+      expect(res.updated).toBe(1);
       await plainGives(plainFile(p, 990), p, 990);
     });
 
@@ -360,10 +375,31 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       await count(p, 880);
       const res = await load(plainFile(p, 1000), ago(MIN), { time: true });
       expect(await stockOf(p)).toBe(880);
+      expect(res.updated).toBe(0);
       expect(res.rows[0].file?.says).toEqual([
         expect.stringMatching(/^Counted after .+: stock stays 880\.$/),
       ]);
       await plainGives(plainFile(p, 1000), p, 1000);
+    });
+
+    it("counted 880, imported without the press, then with it: 880, also when the first answer was lost", async () => {
+      const p = await product(1000);
+      const csv = plainFile(p, 1000);
+      await count(p, 880);
+      const seen = await check(csv, ago(MIN));
+      expect(seen.rows[0].file?.figure).toBe(880);
+      await send(csv, imported(seen, {}));
+      expect(await shelf(p)).toBe(1000);
+      await send(csv, imported(seen, { time: true })); // the page still holds its first check
+      expect(await shelf(p)).toBe(880);
+      await send(csv);
+      const res = await load(csv, ago(MIN), { time: true }); // the page opened again
+      expect(await shelf(p)).toBe(880);
+      expect(res.updated).toBe(1);
+      expect(res.rows[0].file?.says).toEqual([
+        expect.stringMatching(/^Counted after .+: stock goes back to 880\.$/),
+      ]);
+      await plainGives(csv, p, 1000);
     });
 
     it("a sale that commits between the check and Import is taken off too", async () => {
@@ -468,11 +504,39 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       ]);
       await send(csv, imported(seen, {}));
       expect(await stockOf(p)).toBe(1000);
-      await count(p, 880);
       await send(csv, imported(seen, { time: true }));
       expect(await stockOf(p)).toBe(880);
       await plainGives(csv, p, 1000);
     });
+
+    it.each([
+      ["nothing else", stockOf, 880],
+      ["15 sold", (p: P) => sell(p, 15, "1070"), 865],
+      [
+        "15 sold, 200 received and 5 taken out by hand",
+        async (p: P) => {
+          await sell(p, 15, "1071");
+          await move({ productId: p.id, type: "PURCHASE", quantity: 200, reference: "BILL-9" });
+          await handFix(p, -5);
+        },
+        1060,
+      ],
+    ])(
+      "counted 880, a wrong file of 100, %s: the old export with its time is the way back to the count",
+      async (_name, then, now) => {
+        const p = await product(1000);
+        const csv = await exportOf(p);
+        await count(p, 880);
+        await send(plainFile(p, 100));
+        await then(p);
+        const seen = await check(csv, ago(MIN));
+        expect(seen.rows[0].file).toMatchObject({ own: "corrected", figure: now });
+        await send(csv, imported(seen, { time: true }));
+        expect(await shelf(p)).toBe(now);
+        await plainGives(csv, p, 1000);
+        expect(await shelf(p)).toBe(1000);
+      },
+    );
 
     it("saved again in Excel: the text stays; a changed or empty time cell gives today's result", async () => {
       const p = await product(1000);

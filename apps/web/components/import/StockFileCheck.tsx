@@ -6,7 +6,7 @@ import { apiClient } from "@/lib/api-client";
 
 const qty = (n: number | null) => (n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 3 });
 const PRESS =
-  "rounded-md border border-surface-border px-2 py-1 font-medium text-navy hover:bg-brand-50 aria-pressed:border-brand-500 aria-pressed:bg-brand-50";
+  "rounded-md border border-surface-border px-2 py-1 max-md:min-h-[44px] font-medium text-navy hover:bg-brand-50 aria-pressed:border-brand-500 aria-pressed:bg-brand-50";
 
 /**
  * W-3418: choosing a stock file runs the server's check (`dryRun`), so both figures and the sales behind them are on the
