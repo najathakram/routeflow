@@ -1,15 +1,14 @@
 import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
-import type { OutOfStepReason } from "../invoices/invoice-order-match";
-import type { InvoiceRestated } from "@routeflow/types";
+import type { InvoiceOutOfStepReason, InvoiceRestated } from "@routeflow/types";
 import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 import { shortDraftOf, type HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
   invoiceId: string;
-  reason: OutOfStepReason;
+  reason: InvoiceOutOfStepReason;
 }
 
 /** What a change request approved at the stop answers. */
@@ -117,6 +116,7 @@ export async function syncInvoicesAfterEdit(
     split?: boolean; // W-2938: kept because the order was split after an edit
     /** W-2846: this edit asked more of the invoices than they bill; said when the part drafts below stay as they are. */
     owedInvoiceId?: string;
+    otherKeptId?: string; // W-2783: its lines went back onto the order
     unbilled?: number; // W-3086: `unbilledDiscount` before the edit
     behind?: any[]; // W-3086: what did not match the order before it
   },
@@ -195,6 +195,8 @@ export async function syncInvoicesAfterEdit(
   // W-2846: this edit asked more of the part drafts than they bill, and they stayed as they are
   if (partDrafts && !routing.restatedInTx && !routing.postDeliveryEdit && routing.owedInvoiceId)
     invoiceOutOfStep ??= { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" };
+  if (routing.otherKeptId)
+    invoiceOutOfStep = { invoiceId: routing.otherKeptId, reason: "OTHER_INVOICE_KEPT" };
   return {
     issuedPartialsUnchanged,
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),

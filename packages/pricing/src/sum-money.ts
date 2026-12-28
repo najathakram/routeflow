@@ -19,10 +19,10 @@ export function sumSignedMoney(values: readonly (number | string | null | undefi
 
 /**
  * What the bills of a whole order charge in tax beyond the order's own, when rounding explains it, else 0: half a cent a
- * figure, more where the order's rate was read back from the tax on a smaller `prev`, and the rate's four decimals.
+ * figure, more where the order's rate was read back from the tax on a smaller `prev`, and the rate's six decimals.
  */
 export function billedTaxRounding(tax: number, bills: number[], base: number, prev = base): number {
   const diff = roundMoney(sumSignedMoney(bills) - tax);
-  const most = 0.005 * bills.length * (1 + base / (prev || base)) + 0.005 + 0.00005 * base;
+  const most = 0.005 * bills.length * (1 + base / (prev || base)) + 0.005 + 0.0000005 * base;
   return bills.length > 0 && Math.abs(diff) <= most ? diff : 0;
 }

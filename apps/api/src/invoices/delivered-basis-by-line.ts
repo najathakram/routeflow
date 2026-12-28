@@ -113,7 +113,7 @@ export function writtenOnRoute(m: {
 
 export async function deliveredBasisByLine(
   db: TxOrClient,
-  orderId: string,
+  orderId: string | { in: string[] },
 ): Promise<DeliveredBasis> {
   const mutations = await db.deliveryMutation.findMany({
     where: { orderId },
@@ -176,7 +176,25 @@ export function billableQtyFromBasis(
   if (!basis.hasMutations) return qty;
   const delivered = basis.byLineId.get(li.id);
   if (delivered === undefined) return qty;
-  return Math.min(qty, delivered);
+  const raised = Math.max(0, qty - (basis.raisedFrom?.get(li.id) ?? Infinity)); // W-2783: raised after delivery, it left too
+  return Math.min(qty, delivered + raised);
+}
+
+const QTY_EPSILON = 0.001; // not imported from merge-idempotency: that import loads ReturnsService before its ledger service
+type RaisedLine = { id: string; qty: unknown; invoicedQty?: unknown };
+
+/** W-2783: the count before a raise, once the line was billed whole; undefined until then: nothing to take back. */
+export function billedRaiseFrom(li: RaisedLine, basis: DeliveredBasis): number | undefined {
+  const from = basis.raisedFrom?.get(li.id);
+  const whole = Number(li.invoicedQty ?? 0) >= Number(li.qty) - QTY_EPSILON;
+  return whole ? from : undefined;
+}
+
+/** W-3234 S1: `billableQtyFromBasis`, but a count raised, billed and put back is covered at the count before the raise. */
+export function coverableQtyFromBasis(li: RaisedLine, basis: DeliveredBasis): number {
+  const from = billedRaiseFrom(li, basis);
+  if (from === undefined) return billableQtyFromBasis(li, basis);
+  return Math.min(Number(li.qty ?? 0), basis.byLineId.get(li.id) ?? Infinity, from);
 }
 
 /**

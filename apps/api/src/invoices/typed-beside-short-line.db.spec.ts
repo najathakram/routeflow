@@ -27,12 +27,15 @@ import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
 import { attachInvoicesNeedReview } from "../orders/order-invoices-review";
 import { latestEditRevisionNumber } from "../orders/order-revisions";
+import { OrdersController } from "../orders/orders.controller";
 import {
   buildInvoiceLedHarness,
   deleteTestTenants,
 } from "./correction/testing/invoice-led-db-harness";
 import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
 import { settleOrderInvoice } from "../orders/order-status-invoicing";
+import { ReturnsService } from "../returns/returns.service";
+import { attachToBill } from "./remaining-to-bill";
 import { UpdateFromOrderService } from "./update-from-order";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -56,6 +59,7 @@ interface Sale {
   split?: number[][];
   pending?: boolean; // not delivered
   by?: "driver" | "nobody"; // who recorded the delivered counts; the office by default
+  did?: number[]; // what was delivered of each line; all of it by default
   sent?: number; // the nth invoice went out
   discount?: number;
   fee?: number;
@@ -89,12 +93,14 @@ type Typed = { 0?: Row | null; 1?: Row | null; 2?: Row | null; addD?: boolean };
 describeDb("W-3234: what is typed beside a line billed short stays, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let fromOrder: UpdateFromOrderService;
+  let page: OrdersController; // the order page's own door
   const tenants: string[] = [];
 
   beforeAll(async () => {
     h = await buildInvoiceLedHarness();
     fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
     h.orders.fromOrder = fromOrder;
+    page = new OrdersController(h.orders, {} as any, {} as any, {} as any, {} as any);
   }, 120_000);
   afterAll(async () => {
     await deleteTestTenants(h.prisma, tenants);
@@ -188,7 +194,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
           trackedCategoryId: category?.id ?? null,
           categoryTaxAmount: (l.levy ?? 0) * l.qty,
           ...(l.levy ? { categoryTaxType: "EXCISE_PER_UNIT", categoryTaxRate: l.levy } : {}),
-          deliveredQty: o.pending || o.by === "nobody" ? 0 : l.qty,
+          deliveredQty: o.pending || o.by === "nobody" ? 0 : (o.did?.[position] ?? l.qty),
           unitPrice: l.price,
           subtotal: money(l),
         },
@@ -201,7 +207,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
             orderItemId: row.id,
             productId: product.id,
             type: "DELIVERED",
-            quantityDelivered: l.qty,
+            quantityDelivered: o.did?.[position] ?? l.qty,
             ...(driver ? { driverId: driver.id } : { note: OFFICE_MARKED_NOTE }),
           },
         });
@@ -308,7 +314,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
   const save = (s: Sold, dto: Row) =>
     said(
       h.tenantCtx.run(s.tenantId, () =>
-        h.orders.updateOrderItems(
+        page.updateOrderItems(
           s.orderId,
           { replaceAll: false, items: [], ackSentRevert: true, ...dto },
           s.actor,
@@ -1017,8 +1023,20 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     );
   });
 
+  // The stock is as on master: goods taken off here come back only through a return.
   describe("a count raised on the invoice of a delivered order, then put back there", () => {
     const at = (qty: number): Typed => ({ 0: { qty } });
+    /** `count` of one line as a return, received. */
+    const giveBack = async (s: Sold, row: OrderItem, count: Row) => {
+      const { customerId } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      const returns = h.module.get(ReturnsService);
+      const items = [{ productId: row.productId, orderItemId: row.id, ...count }];
+      const dto: any = { customerId, orderId: s.orderId, reason: "EXCESS_ORDER", items };
+      const { id }: any = await returns.create(dto, s.actor.sub, "TENANT_ADMIN");
+      await returns.approve(id);
+      await returns.receive(id, s.actor.sub, {});
+      return () => returns.cancel(id, s.actor);
+    };
     it.each<[string, Sale, number]>([
       ["switch on, all on one draft", { lines: WHOLE }, 76],
       ["switch on, all on two drafts", { lines: WHOLE, split: SPLIT }, 76],
@@ -1029,20 +1047,22 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       ["switch on, nothing recorded, all billed", { by: "nobody", lines: WHOLE }, 76],
       ["switch on, nothing recorded, B billed short", { by: "nobody" }, 68],
     ])(
-      "%s: 12, 10, 12, 11, 10 all save, and the goods come back",
+      "%s: 12, 10, 12, 11, 10 all save; billed short the 2 come back, billed whole they wait for a return",
       async (_n, sale, billed) => {
         const s = await sell(sale);
         const now = async () => figures(s);
-        const out = { billed, order: 76, stock: [-10, -5, -2] };
+        const stock: number[][] = [];
         for (const qty of [12, 10, 12, 11, 10]) {
           expect(await type(s, at(qty))).toBe("saved");
           const more = (qty - 10) * 5;
-          expect(await now()).toEqual({
-            billed: billed + more,
-            order: 76 + more,
-            stock: [-qty, -5, -2],
-          });
+          const { stock: left, ...totals } = await now();
+          expect(totals).toEqual({ billed: billed + more, order: 76 + more });
+          stock.push(left);
         }
+        // after a second raise the figure depends on W-3158, so it isn't pinned
+        const back = billed === 76 ? -12 : -10;
+        expect(stock.slice(0, 2)).toEqual([-12, back].map((a) => [a, -5, -2]));
+        const out = { billed, order: 76, stock: stock.at(-1) };
         expect(await note(s)).toBe("saved");
         expect(await now()).toEqual(out);
         if (!sale.split) {
@@ -1084,7 +1104,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         expect(await updateFromOrder(s)).toBe("saved");
         expect(await figures(s)).toEqual({ billed: 86, order: 86, stock: [-12, -5, -2] });
         expect(await type(s, at(10))).toBe("saved");
-        expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-10, -5, -2] });
+        expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-12, -5, -2] });
       },
     );
 
@@ -1109,6 +1129,200 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await save(s, { items: [back] })).toBe("saved");
       expect(await figures(s)).toEqual({ billed: 76, order: 76, stock: [-10, -5, -2] });
     });
+
+    // Red without the put-back: 12 stay out, 10 after the return.
+    it.each<[Sale["by"], string]>([
+      [undefined, "then"],
+      ["driver", "then"],
+      [undefined, "in between"],
+      ["driver", "in between"],
+    ])(
+      "B billed 8 of 10, C 2 of 4: B 12 on the draft, then 10; the 2 come back, and a return of 2 counts once (by %s, the return %s)",
+      async (by, when) => {
+        const lines = [A, { qty: 10, billed: 8, price: 10 }, { qty: 4, billed: 2, price: 3 }];
+        const split = [
+          [10, 0, 0],
+          [0, 8, 2],
+        ];
+        const s = await sell({ by, lines, split });
+        const typed = (qty: number) => async () =>
+          expect(await type(s, { 1: { qty } })).toBe("saved");
+        const back = () => h.tenantCtx.run(s.tenantId, () => giveBack(s, s.rows[1], { qty: 2 }));
+        const out: number[] = [];
+        for (const step of when === "then"
+          ? [typed(12), typed(10), back]
+          : [typed(12), back, typed(10)]) {
+          await step();
+          out.push((await figures(s)).stock[1]);
+        }
+        const { invoices, order } = await state(s);
+        expect([out, invoices, order.split(":")[0]]).toEqual([
+          [-12, -10, -8],
+          ["50: A 10@5", "106: B 10@10, C 2@3"],
+          "162",
+        ]);
+      },
+    );
+
+    describe("B raised and lowered, stock and money after every step", () => {
+      /** `billed` of B's 10 and of C's 4, delivered; A is paid. */
+      const deal = (by: Sale["by"], b: number, c: number): Sale => ({
+        ...{ by, sent: 0, paid: 50 },
+        lines: [A, { qty: 10, billed: b, price: 10 }, { qty: 4, billed: c, price: 3 }],
+        split: [
+          [10, 0, 0],
+          [0, b, c],
+        ],
+      });
+      let undo: () => Promise<unknown>;
+      const draft = (qty: number) => (s: Sold) => type(s, { 1: { qty } });
+      const onPage = (qty: number, how: Row) => (s: Sold) =>
+        save(s, { items: [{ id: s.rows[1].id, qty, ...how }] });
+      const page = (qty: number) => onPage(qty, { correctDelivered: true });
+      const kept = (qty: number) => onPage(qty, { billOnly: true });
+      const back = (qty: number) => (s: Sold) =>
+        said(
+          h.tenantCtx.run(s.tenantId, async () => {
+            undo = await giveBack(s, s.rows[1], { qty });
+          }),
+        );
+      const undone = (s: Sold) => said(h.tenantCtx.run(s.tenantId, () => undo()));
+
+      it.each<[string, Sale, Array<(s: Sold) => Promise<string>>, number[], number, number]>([
+        // Red before: the 10 was refused, master saves it.
+        [
+          "the office, billed short: 12 on the page, 2 returned, 10, the return undone",
+          deal(undefined, 8, 2),
+          [page(12), back(2), page(10), undone],
+          [12, 10, 8, 10],
+          162,
+          86,
+        ],
+        [
+          "the office, billed short: 12 on the page, 1 returned, 10",
+          deal(undefined, 8, 2),
+          [page(12), back(1), page(10)],
+          [12, 11, 9],
+          162,
+          86,
+        ],
+        // Red before: the second 12 took the 2 out again, 14.
+        [
+          "nothing recorded: the draft 12, 10, 12",
+          deal("nobody", 10, 4),
+          [draft(12), draft(10), draft(12)],
+          [12, 12, 12],
+          182,
+          132,
+        ],
+        [
+          "nothing recorded: the draft 13, 10, then the 3 returned",
+          deal("nobody", 10, 4),
+          [draft(13), draft(10), back(3)],
+          [13, 13, 10],
+          162,
+          112,
+        ],
+        [
+          "nothing recorded: the draft 12, 10, then 8 on the page",
+          deal("nobody", 10, 4),
+          [draft(12), draft(10), page(8)],
+          [12, 12, 8],
+          142,
+          92,
+        ],
+        [
+          "nothing recorded: the draft 14, on the page 10 kept, then 8",
+          deal("nobody", 10, 4),
+          [draft(14), kept(10), page(8)],
+          [14, 14, 12],
+          142,
+          92,
+        ],
+        [
+          "nothing recorded, billed short: the draft 12, 8, 12",
+          deal("nobody", 8, 4),
+          [draft(12), draft(8), draft(12)],
+          [12, 10, 12],
+          182,
+          132,
+        ],
+      ])(
+        "%s",
+        async (_n, sale, steps, stock, order, bill) => {
+          const s = await sell(sale);
+          const out: number[] = [];
+          for (const step of steps) {
+            expect(await step(s)).toBe("saved");
+            out.push(-(await figures(s)).stock[1]);
+          }
+          expect(out).toEqual(stock);
+          expect(await note(s)).toBe("saved");
+          const now = await state(s);
+          const total = (x: string) => Number(x.split(":")[0]);
+          expect([now.stock[1], total(now.order), ...now.invoices.map(total)]).toEqual([
+            -stock.at(-1)!,
+            order,
+            50,
+            bill,
+          ]);
+        },
+        90_000,
+      );
+
+      it("the office, billed short: 12 on the page, 2 returned, then 9 is refused, as on master", async () => {
+        const s = await sell(deal(undefined, 8, 2));
+        for (const step of [page(12), back(2)]) expect(await step(s)).toBe("saved");
+        expect(await page(9)(s)).toBe("409 LINE_ALREADY_DELIVERED");
+        expect((await figures(s)).stock[1]).toBe(-10);
+      });
+    });
+
+    // Red when the cut itself puts goods back: the return then counts them a second time (7 out, 21 of the box line).
+    it.each<[string, Sale, number]>([
+      ["by the piece", { lines: WHOLE }, 10],
+      ["by the piece, a driver", { by: "driver", lines: WHOLE }, 10],
+      ["by the box", { lines: [{ ...BOXED[0], qty: 24, billed: 24 }] }, 24],
+    ])(
+      "3 more, back again, then the same 3 as a return (%s), as the pages send them",
+      async (_n, sale, qty) => {
+        const s = await sell(sale);
+        const [row] = s.rows;
+        const pack = Number(row.unitsPerBox ?? 0);
+        const split = (n: number) =>
+          pack ? { boxes: Math.floor(n / pack), pieces: n % pack } : {};
+        const onInvoice = async (n: number) => {
+          const where = { id: s.invoices[0] };
+          const order = { position: "asc" } as const;
+          const inv = await h.prisma.invoice.findUniqueOrThrow({
+            where,
+            include: { items: { orderBy: order } },
+          });
+          const items = inv.items.map((r) => ({
+            id: r.id,
+            productId: r.productId,
+            description: r.description,
+            qty: r.orderItemId === row.id ? n : Number(r.qty),
+            unitPrice: Number(r.unitPrice),
+            taxRate: 0,
+            ...(r.orderItemId === row.id ? split(n) : {}),
+          }));
+          const body = { items, expectedUpdatedAt: inv.updatedAt.toISOString() };
+          return h.invoicesService.update(inv.id, body as any, s.actor as any);
+        };
+        const stock: number[] = [];
+        for (const step of [
+          () => onInvoice(qty + 3),
+          () => onInvoice(qty),
+          () => giveBack(s, row, pack ? split(3) : { qty: 3 }),
+        ]) {
+          expect(await said(h.tenantCtx.run(s.tenantId, step))).toBe("saved");
+          stock.push((await figures(s)).stock[0]);
+        }
+        expect(stock).toEqual([-qty - 3, -qty - 3, -qty]);
+      },
+      90_000,
+    );
 
     it("below what was delivered the invoice still refuses, and a return keeps its goods counted once", async () => {
       const s = await sell({ lines: WHOLE });
@@ -1670,7 +1884,10 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     const cutAndUpdate = async (
       s: Sold,
       choice: "USE_ORDER" | "KEEP_INVOICE",
-      prices: number[] = [3],
+      typed: Array<number | Row> = [3],
+      choices: Row = Object.fromEntries(
+        s.rows.slice(s.invoices.length - 1).map((r) => [`order:${r.id}`, choice]),
+      ),
     ) => {
       const ask = (more: Row) =>
         h.tenantCtx.run(s.tenantId, () =>
@@ -1679,14 +1896,14 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
             {
               replaceAll: false,
               ackSentRevert: true,
-              items: prices.map((unitPrice, i) => ({
-                ...{ id: s.rows[i].id, unitPrice, overrideReason: "deal" },
-              })),
+              items: typed.map((t, i) =>
+                typeof t === "number"
+                  ? { id: s.rows[i].id, unitPrice: t, overrideReason: "deal" }
+                  : t,
+              ),
               invoiceUpdate: {
                 invoiceId: s.invoices.at(-1)!,
-                choices: Object.fromEntries(
-                  s.rows.slice(s.invoices.length - 1).map((r) => [`order:${r.id}`, choice]),
-                ),
+                choices,
                 ...more,
               },
             },
@@ -1696,15 +1913,16 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       const { invoicePreview: p, wouldRefuse } = await ask({ dryRun: true }).catch((e: any) =>
         e.result ? e.result : Promise.reject(e),
       );
-      let left: string | undefined;
+      let left: { invoiceId: string; reason: string } | undefined;
       const saved = await said(
         ask({
           expectedUpdatedAt: p.updatedAt,
           expectedNewTotal: p.newInvoiceTotal,
           expectedOrderTotal: p.orderTotalAfter,
-        }).then((order: any) => (left = order.invoiceOutOfStep?.invoiceId)),
+        }).then((order: any) => (left = order.invoiceOutOfStep)),
       );
-      const named = left ? `, ${left === s.invoices[0] ? "INV-1" : "another"} left` : "";
+      const which = left?.invoiceId === s.invoices[0] ? "INV-1" : "another";
+      const named = left ? `, ${which} ${left.reason}` : "";
       return [p.newInvoiceTotal, p.orderTotalAfter, wouldRefuse, saved + named];
     };
     /** The sent invoice's total, what is paid on it and its status; the customer's credit; the draft; the order. */
@@ -1751,7 +1969,7 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       expect(await books(s)).toEqual(right);
     });
 
-    /** Money or a credit memo that can't move: that invoice stays as it is and the save says so. */
+    /** Money or a credit memo that can't move. */
     const HOLDS: Record<string, (s: Sold) => Promise<unknown>> = {
       "a check not cleared": (s) =>
         h.prisma.invoicePayment.updateMany({
@@ -1798,37 +2016,443 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       "a credit memo on the order": ({ tenantId }) =>
         h.prisma.creditNote.updateMany({ where: { tenantId }, data: { status: "VOID" } }),
     };
-    // Red without the cure: refused; on master 20.00 stays hidden, or the typed price is lost.
+    const KEPT = "saved, INV-1 OTHER_INVOICE_KEPT";
+    /** Each live invoice's total, what the order says and what of it no invoice bills yet; bills and order agree. */
+    const sums = async (s: Sold, pack = 1) => {
+      const { invoices, order } = await state(s);
+      const [total, lines] = order.split(": ");
+      const open = [...lines.matchAll(/ ([\d.]+) of ([\d.]+)@([\d.]+)/g)].reduce(
+        (n, [, billed, qty, price]) => n + ((Number(qty) - Number(billed)) * Number(price)) / pack,
+        0,
+      );
+      const bills = invoices.map((i) => Number(i.split(":")[0]));
+      expect(Number(total)).toBeCloseTo(bills.reduce((n, x) => n + x, 0) + open, 2);
+      return [...bills, `order ${Number(total)}`];
+    };
+    // Red: the order says 130 beside bills of 150, for good.
     it.each(
       Object.keys(HOLDS).flatMap((hold) =>
         BOTH.flatMap((choice) => [0, undefined].map((sent) => [hold, choice, sent] as const)),
       ),
     )(
-      "%s, %s, INV-1 sent %s: saved, INV-1 stays 50.00 and is named; it follows once it can",
+      "%s, %s, INV-1 sent %s: INV-1's lines go back onto the order and the save names it, or it follows as on master",
       async (hold, choice, sent) => {
         const s = await sell({ ...TEN_EIGHT, sent, paid: 50 });
         await HOLDS[hold](s);
-        const [first] = await books(s);
-        const rest = ["credit 0", `draft ${draftOf[choice]}`, "order 130"];
-        expect(await cutAndUpdate(s, choice)).toEqual([
-          ...[draftOf[choice], 130, null],
-          "saved, INV-1 left",
-        ]);
-        expect(await books(s)).toEqual([first, ...rest]);
-        expect(await note(s)).toBe("saved");
-        expect(await books(s)).toEqual([first, ...rest]);
+        const follows = choice === "KEEP_INVOICE" && sent === 0 && !hold.includes("memo");
+        const draft = draftOf[choice];
+        const order = follows ? 130 : 150;
+        const right = [follows ? 30 : 50, draft, `order ${order}`];
+        const answer = [draft, order, null, follows ? "saved" : KEPT];
+        expect(await cutAndUpdate(s, choice)).toEqual(answer);
+        expect(await sums(s)).toEqual(right);
+        expect(await note(s)).toBe("saved"); // money that waits holds no note back
+        expect(await sums(s)).toEqual(right);
         if (!FREED[hold]) return;
         await FREED[hold](s);
         expect(await note(s)).toBe("saved");
-        expect(await books(s)).toEqual([
-          `30, 30 paid, ${sent === 0 ? "PAID" : "DRAFT"}`,
-          "credit 20",
-          `draft ${draftOf[choice]}`,
-          "order 130",
-        ]);
+        expect(await sums(s)).toEqual(right);
+        if (follows)
+          expect(await books(s)).toEqual([
+            "30, 30 paid, PAID",
+            "credit 20",
+            "draft 80",
+            "order 130",
+          ]);
       },
       120_000,
     );
+
+    const cntB = (s: Sold, qty: number) =>
+      save(s, { items: [{ id: s.rows[1].id, qty, correctDelivered: true }] });
+    type Later = [string, (s: Sold) => Promise<unknown>, number, number];
+    const later: Later[] = [
+      ["B at 9.00 on the draft", (s) => type(s, { 1: { unitPrice: 9 } }), 90, 140],
+      ["the order's fee 5.00", (s) => save(s, { shippingFee: 5 }), 95, 145],
+      ["B 12", (s) => cntB(s, 12), 113, 163],
+      ["B 7", (s) => cntB(s, 7), 68, 118],
+      ["a note", (s) => note(s), 68, 118],
+    ];
+    // Red: each later save puts INV-1 further from the order, or is refused.
+    it.each(Object.keys(HOLDS))(
+      "%s, USE_ORDER: every later save keeps them equal",
+      async (hold) => {
+        const s = await sell({ ...TEN_EIGHT, paid: 50 });
+        await HOLDS[hold](s);
+        const twice = [await cutAndUpdate(s, "USE_ORDER"), await cutAndUpdate(s, "USE_ORDER")];
+        expect(twice).toEqual([0, 0].map(() => [100, 150, null, KEPT]));
+        // an order on a driver's run takes no lower count, as on master
+        const steps = hold.includes("run") ? later.filter(([name]) => name !== "B 7") : later;
+        let [draft, order] = [100, 150];
+        for (const [name, step, ...now] of steps) {
+          [draft, order] = name === "a note" ? [draft, order] : now;
+          expect([name, await step(s), await sums(s)]).toEqual([
+            ...[name, "saved"],
+            [50, draft, `order ${order}`],
+          ]);
+        }
+        const sendDraft = h.invoicesService.send(s.invoices[1], {} as any);
+        expect(await said(h.tenantCtx.run(s.tenantId, () => sendDraft))).toBe("saved");
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s)).toEqual([50, draft, `order ${order}`]);
+      },
+    );
+
+    const BOXES: Sale = {
+      ...TEN_EIGHT,
+      lines: BOXED.slice(0, 2),
+      split: [
+        [48, 0],
+        [0, 14],
+      ],
+      paid: 120,
+    };
+    const WAITING: Sale = { ...TEN_EIGHT, pending: true };
+    it.each<[string, Sale, string, (typeof BOTH)[number], number, number[], number]>([
+      ["boxes", BOXES, "", "USE_ORDER", 20, [80, 20], 100],
+      ["boxes", BOXES, "a check not cleared", "USE_ORDER", 20, [120, 20], 140],
+      ["not delivered", WAITING, "", "KEEP_INVOICE", 3, [30, 80], 130],
+      ["not delivered", WAITING, "", "USE_ORDER", 3, [30, 100], 130],
+      ["not delivered", WAITING, "a credit memo on the order", "KEEP_INVOICE", 3, [50, 80], 150],
+      ["not delivered", WAITING, "a credit memo on the order", "USE_ORDER", 3, [50, 100], 150],
+    ])(
+      "%s (case %#): the bills and the order stay equal",
+      async (_name, sale, hold, choice, price, bills, order) => {
+        const s = await sell(sale);
+        await HOLDS[hold]?.(s);
+        const answer = [bills[1], order, null, hold ? KEPT : "saved"];
+        expect(await cutAndUpdate(s, choice, [price])).toEqual(answer);
+        expect(await sums(s)).toEqual([...bills, `order ${order}`]);
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s)).toEqual([...bills, `order ${order}`]);
+      },
+    );
+
+    it("cash on a run still out, USE_ORDER, the run closes: a note saves and nothing moves", async () => {
+      const s = await sell({ ...TEN_EIGHT, paid: 50 });
+      await HOLDS["cash on a driver's run"](s);
+      const run = (status: "IN_PROGRESS" | "COMPLETED") =>
+        h.prisma.routeRun.updateMany({ where: { tenantId: s.tenantId }, data: { status } });
+      await run("IN_PROGRESS");
+      expect(await cutAndUpdate(s, "USE_ORDER")).toEqual([100, 150, null, KEPT]);
+      await run("COMPLETED");
+      expect(await note(s)).toBe("saved");
+      expect(await sums(s)).toEqual([50, 100, "order 150"]);
+    });
+
+    /** INV-1 bills A, INV-2 C, the draft B: 8 of 10. */
+    const THREE: Sale = {
+      lines: [A, C, { qty: 10, billed: 8, price: 10 }],
+      split: [
+        [10, 0, 0],
+        [0, 2, 0],
+        [0, 0, 8],
+      ],
+      ...{ sent: 0, paid: 50 },
+    };
+    it.each(
+      Object.keys(HOLDS).flatMap((hold) =>
+        BOTH.flatMap((choice) =>
+          [1, 5].flatMap((c) => ["DRAFT", "SENT"].map((st) => [hold, choice, c, st] as const)),
+        ),
+      ),
+    )(
+      "three invoices, %s, %s, C at %s.00 on a %s one: the name is INV-1's",
+      async (hold, choice, c, status) => {
+        const s = await sell(THREE);
+        await HOLDS[hold](s);
+        await h.prisma.invoice.update({
+          where: { id: s.invoices[1] },
+          data: { status: status as "DRAFT" | "SENT" },
+        });
+        const follows = choice === "KEEP_INVOICE" && !hold.includes("memo");
+        const draft = draftOf[choice];
+        const order = follows ? 130 + 2 * c : 156;
+        const answer = [draft, order, null, follows ? "saved" : KEPT];
+        expect(await cutAndUpdate(s, choice, [3, c])).toEqual(answer);
+        const right = [...(follows ? [30, 2 * c] : [50, 6]), draft, `order ${order}`];
+        expect(await sums(s)).toEqual(right);
+        await FREED[hold]?.(s);
+        if (follows && !FREED[hold]) return;
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s)).toEqual(right);
+      },
+      120_000,
+    );
+
+    it("a check, KEEP_INVOICE, the rest of B billed by hand, the check clears: a note makes the 20.00 credit", async () => {
+      const s = await sell({ ...TEN_EIGHT, paid: 50 });
+      await HOLDS["a check not cleared"](s);
+      await cutAndUpdate(s, "KEEP_INVOICE");
+      const items = [{ orderItemId: s.rows[1].id, qty: 2 }];
+      const made: any = await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+      );
+      await FREED["a check not cleared"](s);
+      expect(await note(s)).toBe("saved");
+      const right = ["30, 30 paid, PAID", "credit 20", "draft 80", "order 130"];
+      expect(await books(s)).toEqual(right);
+      s.invoices.push((made.invoice ?? made).id);
+      expect(await sums(s)).toEqual([30, 80, 20, "order 130"]);
+      expect(await note(s)).toBe("saved");
+      expect(await books({ ...s, invoices: s.invoices.slice(0, 2) })).toEqual(right);
+    });
+
+    it.each(BOTH.flatMap((choice) => [2, 3].map((n) => [choice, n] as const)))(
+      "tax 8.25 %%, %s, %s invoices: saved, and the bills are the order",
+      async (choice, n) => {
+        const s = await sell({ ...(n === 3 ? THREE : TEN_EIGHT), paid: 50, tax: 0.0825 });
+        expect((await cutAndUpdate(s, choice, [3, 1].slice(0, n - 1))).slice(2)).toEqual([
+          null,
+          "saved",
+        ]);
+        expect(await note(s)).toBe("saved");
+        const now = await state(s);
+        const open = choice === "KEEP_INVOICE" ? 21.65 : 0; // B's other 2, with their tax
+        const total = n === 3 ? 142.89 : 140.73;
+        expect([now.billed, Number(now.order.split(":")[0])]).toEqual([
+          Math.round((total - open) * 100) / 100,
+          total,
+        ]);
+      },
+    );
+
+    it.each(BOTH)("INV-1 a draft, 50.00 paid, %s: 20.00 is credit", async (choice) => {
+      const s = await sell({ ...TEN_EIGHT, sent: undefined, paid: 50 });
+      expect(await cutAndUpdate(s, choice)).toEqual([draftOf[choice], 130, null, "saved"]);
+      const right = ["30, 30 paid, DRAFT", "credit 20", `draft ${draftOf[choice]}`, "order 130"];
+      expect(await books(s)).toEqual(right);
+    });
+
+    /** The order page's own requests (order-line-edit.tsx): a box line's count goes as pieces, boxes and loose pieces. */
+    const PACK = 12;
+    const PAGE: Sale = {
+      lines: [
+        { qty: 48, billed: 48, price: 30, pack: PACK },
+        { qty: 24, billed: 14, price: 10, pack: PACK },
+        { qty: 5, billed: 5, price: 12, pack: PACK },
+      ],
+      split: [
+        [48, 0, 0],
+        [0, 14, 5],
+      ],
+      sent: 0,
+      paid: 120,
+    };
+    const PAGE_SALES: Record<string, Sale> = {
+      office: PAGE,
+      waiting: { ...PAGE, paid: undefined, pending: true },
+    };
+    const WHY: Record<string, string> = {
+      overpay: "409 ORDER_EDIT_WOULD_OVERPAY",
+      delivered: "409 LINE_ALREADY_DELIVERED",
+    };
+    // Each step and what it gives: INV-1, the draft, the order ("kept": INV-1 is named), or why it is refused.
+    it.each<[string, string, (typeof BOTH)[number], string]>([
+      [
+        "office",
+        "",
+        "KEEP_INVOICE",
+        "A@20 = 80 16.67 105; A36 = 60 16.67 85; A60 = 100 16.67 125; B30 = 100 16.67 130; B20 = 100 16.67 121.67; C8 = 100 19.67 124.67; C3 = 100 14.67 119.67; note = 100 14.67 119.67",
+      ],
+      [
+        "office",
+        "",
+        "KEEP_INVOICE",
+        "A@20 B30 = 80 16.67 110; A@20 B20 = 80 16.67 101.67; note = 80 16.67 101.67; send = 80 16.67 101.67",
+      ],
+      [
+        "office",
+        "",
+        "USE_ORDER",
+        "A@20 = 80 25 105; A36 = 60 25 85; A60 = 100 25 125; B30 = 100 30 130; B20 = 100 21.67 121.67; C8 = 100 24.67 124.67; C3 = 100 19.67 119.67; note = 100 19.67 119.67",
+      ],
+      [
+        "office",
+        "",
+        "USE_ORDER",
+        "A@20 B30 = 80 30 110; A@20 B20 = 80 21.67 101.67; note = 80 21.67 101.67; send = 80 21.67 101.67",
+      ],
+      [
+        "waiting",
+        "",
+        "KEEP_INVOICE",
+        "A@20 = 80 16.67 105; A36 = 60 16.67 85; A60 = 100 16.67 125; B30 = 100 16.67 130; B20 = 100 16.67 121.67; C8 = 100 19.67 124.67; C3 = 100 14.67 119.67; note = 100 14.67 119.67",
+      ],
+      [
+        "waiting",
+        "",
+        "KEEP_INVOICE",
+        "A@20 B30 = 80 16.67 110; A@20 B20 = 80 16.67 101.67; note = 80 16.67 101.67",
+      ],
+      [
+        "waiting",
+        "",
+        "USE_ORDER",
+        "A@20 = 80 25 105; A36 = 60 25 85; A60 = 100 25 125; B30 = 100 30 130; B20 = 100 21.67 121.67; C8 = 100 24.67 124.67; C3 = 100 19.67 119.67; note = 100 19.67 119.67",
+      ],
+      [
+        "waiting",
+        "",
+        "USE_ORDER",
+        "A@20 B30 = 80 30 110; A@20 B20 = 80 21.67 101.67; note = 80 21.67 101.67",
+      ],
+      [
+        "office",
+        "a check not cleared",
+        "KEEP_INVOICE",
+        "A@20 = 80 16.67 105; A36 = overpay; A60 = overpay; B30 = overpay; B20 = overpay; C8 = overpay; C3 = overpay; note = 80 16.67 105; freed = 80 16.67 105; note = 80 16.67 105; note = 80 16.67 105",
+      ],
+      [
+        "office",
+        "a check not cleared",
+        "KEEP_INVOICE",
+        "A@20 B30 = 80 16.67 110; A@20 B20 = overpay; note = 80 16.67 110; send = 80 16.67 110; freed = 80 16.67 110; note = 80 16.67 110; note = 80 16.67 110",
+      ],
+      [
+        "office",
+        "a check not cleared",
+        "USE_ORDER",
+        "A@20 = 120 25 145 kept; A36 = overpay; A60 = 150 25 175; B30 = 150 30 180; B20 = 150 21.67 171.67; C8 = 150 24.67 174.67; C3 = 150 19.67 169.67; note = 150 19.67 169.67; freed = 150 19.67 169.67; note = 150 19.67 169.67; note = 150 19.67 169.67",
+      ],
+      [
+        "office",
+        "a check not cleared",
+        "USE_ORDER",
+        "A@20 B30 = 120 30 150 kept; A@20 B20 = 120 21.67 141.67 kept; note = 120 21.67 141.67; send = 120 21.67 141.67; freed = 120 21.67 141.67; note = 120 21.67 141.67; note = 120 21.67 141.67",
+      ],
+      [
+        "office",
+        "cash on a driver's run",
+        "KEEP_INVOICE",
+        "A@20 = 80 16.67 105; A36 = delivered; A60 = overpay; B30 = overpay; B20 = delivered; C8 = overpay; C3 = delivered; note = 80 16.67 105",
+      ],
+      [
+        "office",
+        "cash on a driver's run",
+        "KEEP_INVOICE",
+        "A@20 B30 = 80 16.67 110; A@20 B20 = delivered; note = 80 16.67 110; send = 80 16.67 110",
+      ],
+      [
+        "office",
+        "cash on a driver's run",
+        "USE_ORDER",
+        "A@20 = 120 25 145 kept; A36 = delivered; A60 = 150 25 175; B30 = 150 30 180; B20 = delivered; C8 = 150 33 183; C3 = delivered; note = 150 33 183",
+      ],
+      [
+        "office",
+        "cash on a driver's run",
+        "USE_ORDER",
+        "A@20 B30 = 120 30 150 kept; A@20 B20 = delivered; note = 120 30 150; send = 120 30 150",
+      ],
+      [
+        "office",
+        "a credit memo on the order",
+        "KEEP_INVOICE",
+        "A@20 = 120 16.67 145 kept; A36 = overpay; A60 = 150 16.67 175; B30 = 150 16.67 180; B20 = 150 16.67 171.67; C8 = 150 19.67 174.67; C3 = 150 14.67 169.67; note = 150 14.67 169.67; freed = 150 14.67 169.67; note = 150 14.67 169.67; note = 150 14.67 169.67",
+      ],
+      [
+        "office",
+        "a credit memo on the order",
+        "KEEP_INVOICE",
+        "A@20 B30 = 120 16.67 150 kept; A@20 B20 = 120 16.67 141.67 kept; note = 120 16.67 141.67; send = 120 16.67 141.67; freed = 120 16.67 141.67; note = 120 16.67 141.67; note = 120 16.67 141.67",
+      ],
+      [
+        "office",
+        "a credit memo on the order",
+        "USE_ORDER",
+        "A@20 = 120 25 145 kept; A36 = overpay; A60 = 150 25 175; B30 = 150 30 180; B20 = 150 21.67 171.67; C8 = 150 24.67 174.67; C3 = 150 19.67 169.67; note = 150 19.67 169.67; freed = 150 19.67 169.67; note = 150 19.67 169.67; note = 150 19.67 169.67",
+      ],
+      [
+        "office",
+        "a credit memo on the order",
+        "USE_ORDER",
+        "A@20 B30 = 120 30 150 kept; A@20 B20 = 120 21.67 141.67 kept; note = 120 21.67 141.67; send = 120 21.67 141.67; freed = 120 21.67 141.67; note = 120 21.67 141.67; note = 120 21.67 141.67",
+      ],
+      [
+        "waiting",
+        "a credit memo on the order",
+        "KEEP_INVOICE",
+        "A@20 = 120 16.67 145 kept; A36 = 90 16.67 115; A60 = 150 16.67 175; B30 = 150 16.67 180; B20 = 150 16.67 171.67; C8 = 150 19.67 174.67; C3 = 150 14.67 169.67; note = 150 14.67 169.67; freed = 150 14.67 169.67; note = 150 14.67 169.67; note = 150 14.67 169.67",
+      ],
+      [
+        "waiting",
+        "a credit memo on the order",
+        "KEEP_INVOICE",
+        "A@20 B30 = 120 16.67 150 kept; A@20 B20 = 120 16.67 141.67 kept; note = 120 16.67 141.67; freed = 120 16.67 141.67; note = 120 16.67 141.67; note = 120 16.67 141.67",
+      ],
+      [
+        "waiting",
+        "a credit memo on the order",
+        "USE_ORDER",
+        "A@20 = 120 25 145 kept; A36 = 90 25 115; A60 = 150 25 175; B30 = 150 30 180; B20 = 150 21.67 171.67; C8 = 150 24.67 174.67; C3 = 150 19.67 169.67; note = 150 19.67 169.67; freed = 150 19.67 169.67; note = 150 19.67 169.67; note = 150 19.67 169.67",
+      ],
+      [
+        "waiting",
+        "a credit memo on the order",
+        "USE_ORDER",
+        "A@20 B30 = 120 30 150 kept; A@20 B20 = 120 21.67 141.67 kept; note = 120 21.67 141.67; freed = 120 21.67 141.67; note = 120 21.67 141.67; note = 120 21.67 141.67",
+      ],
+    ])(
+      "the page's own saves, %s, %s, %s: %s",
+      async (sale, hold, choice, chain) => {
+        const s = await sell(PAGE_SALES[sale]);
+        await HOLDS[hold]?.(s);
+        const waits = sale === "waiting";
+        /** "A@20 B30": A at 20.00 a box, B to 30 pieces. */
+        const entries = (step: string): Row[] =>
+          step.split(" ").map((edit) => {
+            const row = s.rows["ABC".indexOf(edit[0])];
+            const id = { id: row.id, action: "UPDATE" };
+            const count = (qty: number) => ({
+              qty,
+              boxes: Math.floor(qty / PACK),
+              pieces: qty % PACK,
+            });
+            if (edit[1] === "@") {
+              const price = { unitPrice: Number(edit.slice(2)), overrideReason: "deal" };
+              return { ...id, ...(waits ? count(Number(row.qty)) : {}), ...price };
+            }
+            const mark = waits ? {} : { correctDelivered: true };
+            return { ...id, ...count(Number(edit.slice(1))), ...mark };
+          });
+        const OTHER: Record<string, () => Promise<unknown>> = {
+          note: () => note(s),
+          freed: () => FREED[hold](s).then(() => "saved"),
+          send: () =>
+            said(
+              h.tenantCtx.run(s.tenantId, () => h.invoicesService.send(s.invoices[1], {} as any)),
+            ),
+        };
+        const onSheet = async (step: string) => {
+          let answer: unknown[] = []; // the sheet itself can refuse
+          const work = cutAndUpdate(s, choice, entries(step), {
+            [`order:${s.rows[1].id}`]: choice,
+          });
+          const no = await said(work.then((a) => (answer = a)));
+          return no === "saved" ? answer[3] : no;
+        };
+        const onPage = async (step: string) =>
+          save(s, {
+            items: entries(step),
+            expectedRevisionNumber: await latestEditRevisionNumber(h.prisma as any, s.orderId),
+          });
+        const seen: string[] = [];
+        for (const [step] of chain.split("; ").map((x) => x.split(" = "))) {
+          const before = await sums(s, PACK);
+          const did = await (OTHER[step]?.() ??
+            (step.includes("@") ? onSheet(step) : onPage(step)));
+          const now = await sums(s, PACK);
+          const why = Object.keys(WHY).find((k) => WHY[k] === did);
+          if (why) expect(now).toEqual(before);
+          const kept = did === KEPT ? " kept" : did === "saved" ? "" : ` ${did}`;
+          seen.push(`${step} = ${why ?? now.join(" ").replace("order ", "") + kept}`);
+        }
+        expect(seen.join("; ")).toBe(chain);
+      },
+      120_000,
+    );
+    // end of the page table
 
     const memoOn = async ({ tenantId, slug }: Sold, invoiceId: string, amount: number) => {
       const where = { id: invoiceId };
@@ -1838,6 +2462,356 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
         data: { tenantId, customerId, invoiceId, creditNoteNumber, amount, status: "ISSUED" },
       });
     };
+
+    describe("a count changed beside the price cut: what was delivered before the save decides", () => {
+      const [KEEP, USE] = BOTH;
+      const C10: Line = { qty: 2, billed: 2, price: 3 };
+      const sale = (b: number, c: Line, more: Sale = {}): Sale => ({
+        lines: [A, { qty: 10, billed: b, price: 10 }, c],
+        split: [
+          [10, 0, 0],
+          [0, b, c.billed],
+        ],
+        ...{ sent: 0, paid: 50, ...more },
+      });
+      const SHORT = sale(8, C10);
+      const WHOLE_SALE = sale(10, C10);
+      const BOTH_SHORT = sale(8, { ...C10, qty: 4 });
+      const DRIVEN: Sale = { ...TEN_EIGHT, paid: 50, by: "driver" };
+      const EIGHT_CAME = { ...DRIVEN, did: [10, 8] };
+      const named = KEPT;
+      type Beside = [string, Sale, Array<number | null>, string[], string, number[], number];
+      // B and C as typed (null: not typed), the choices for B and C, then the bills and the order
+      const rows: Beside[] = [
+        ["a driver, B raised", DRIVEN, [12], [USE], named, [50, 120], 170],
+        ["a driver, 8 of 10 came", EIGHT_CAME, [], [KEEP], named, [50, 80], 130],
+        ["a driver, 8 of 10 came", EIGHT_CAME, [], [USE], named, [50, 80], 130],
+        ["B short", SHORT, [12, 4], [USE, KEEP], named, [50, 126], 182],
+        ["billed whole", WHOLE_SALE, [12, 4], [USE, KEEP], named, [50, 126], 182],
+        ["billed whole, C kept", WHOLE_SALE, [null, 4], [KEEP, KEEP], named, [50, 106], 162],
+        [
+          "billed whole, no counts",
+          { ...WHOLE_SALE, by: "nobody" },
+          [12, 4],
+          [USE, KEEP],
+          named,
+          [50, 126],
+          182,
+        ],
+        ["B and C short", BOTH_SHORT, [12, 5], [USE, KEEP], "saved", [30, 126], 165],
+        ["B short", SHORT, [12, 4], [KEEP, KEEP], "saved", [30, 86], 162],
+        ["B short, B cut", SHORT, [9, 4], [KEEP, USE], named, [50, 92], 152],
+        ["B and C short", BOTH_SHORT, [], [USE, KEEP], "saved", [30, 106], 142],
+        ["B and C short", BOTH_SHORT, [], [KEEP, USE], "saved", [30, 92], 142],
+      ];
+      // a delivered line takes no cut on a driver's run, as on master
+      const onRun = rows.filter(([name]) => name !== "B short, B cut");
+      it.each([
+        ...rows.map((row) => ["a check not cleared", ...row] as const),
+        ...onRun.map((row) => ["cash on a driver's run", ...row] as const),
+      ])("%s: %s (case %#)", async (hold, _, of, typed, choice, answer, bills, order) => {
+        const s = await sell(of);
+        await HOLDS[hold](s);
+        const counts = typed.flatMap((qty, i) =>
+          qty === null ? [] : [{ id: s.rows[i + 1].id, qty, correctDelivered: true }],
+        );
+        const choices = Object.fromEntries(choice.map((c, i) => [`order:${s.rows[i + 1].id}`, c]));
+        expect((await cutAndUpdate(s, USE, [3, ...counts], choices))[3]).toBe(answer);
+        const right = [...bills, `order ${order}`];
+        expect(await sums(s)).toEqual(right);
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s)).toEqual(right);
+        if (!FREED[hold]) return;
+        await FREED[hold](s);
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s)).toEqual(right);
+        expect((await books(s))[1]).toBe(`credit ${50 - bills[0]}`);
+      });
+
+      it.each(["a check not cleared", "cash on a driver's run"])(
+        "%s: billed whole, B 12 kept, then the 2 billed one by one: the order keeps the 12",
+        async (hold) => {
+          const s = await sell(WHOLE_SALE);
+          await HOLDS[hold](s);
+          const more = { id: s.rows[1].id, qty: 12, correctDelivered: true };
+          expect((await cutAndUpdate(s, KEEP, [3, more]))[3]).toBe(named);
+          expect(await sums(s)).toEqual([50, 106, "order 176"]);
+          for (const parts of [[10], [10, 10]]) {
+            const items = [{ orderItemId: s.rows[1].id, qty: 1 }];
+            const made: any = await h.tenantCtx.run(s.tenantId, () =>
+              h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+            );
+            s.invoices.push((made.invoice ?? made).id);
+            expect(await note(s)).toBe("saved");
+            expect(await sums(s)).toEqual([50, 106, ...parts, "order 176"]);
+          }
+          const now = await state(s);
+          expect(now.order).toContain("B 12 of 12@10");
+          expect(now.stock).toEqual([-10, -12, -2]);
+        },
+      );
+    });
+
+    // The order page's request on a driver's run: A to 20.00, B from 2 boxes to 2 boxes and 6 pieces, C as billed.
+    describe("a count raised on a driver's run beside the price cut is billed, or can be", () => {
+      const sale = (by: "driver" | undefined, did?: number[]): Sale => ({
+        lines: [...BOXED.slice(0, 2), { qty: 5, billed: 3, price: 12, pack: 12 }],
+        split: [
+          [48, 0, 0],
+          [0, 14, 3],
+        ],
+        ...{ sent: 0, paid: 120, by, did },
+      });
+      const raise = async (s: Sold, choice: "USE_ORDER" | "KEEP_INVOICE") => {
+        await HOLDS["cash on a driver's run"](s);
+        const [, b, c] = s.rows;
+        const more = { id: b.id, qty: 30, boxes: 2, pieces: 6, correctDelivered: true };
+        const choices = { [`order:${b.id}`]: choice, [`order:${c.id}`]: "KEEP_INVOICE" };
+        const [draft, order, refused, saved] = await cutAndUpdate(s, choice, [20, more], choices);
+        expect([refused, saved]).toEqual([null, "saved"]);
+        expect(await sums(s, 12)).toEqual([80, draft, `order ${order}`]); // as the sheet said
+        return [draft, order];
+      };
+      /** What the order page and its Split window offer to bill, per line. */
+      const toBill = (s: Sold) =>
+        h.tenantCtx.run(s.tenantId, async () => {
+          const order = await h.prisma.order.findUniqueOrThrow({
+            where: { id: s.orderId },
+            include: { lineItems: { orderBy: { position: "asc" } } },
+          });
+          const { featureConfig } = h.invoicesService as any;
+          await attachToBill(h.prisma.forTenant() as any, [order], "TENANT_ADMIN", featureConfig);
+          return order.lineItems.map((l: any) => l.toBill);
+        });
+
+      it.each<[string, "driver" | undefined, number[] | undefined]>([
+        ["counts by the office", undefined, undefined],
+        ["counts by the driver", "driver", undefined],
+        ["the driver brought all 30", "driver", [48, 30, 5]],
+      ])("%s, Use order: the 30 are billed", async (_, by, did) => {
+        const s = await sell(sale(by, did));
+        expect(await raise(s, "USE_ORDER")).toEqual([28, 110]);
+        expect(await toBill(s)).toEqual([0, 0, 2]);
+        expect(await note(s)).toBe("saved");
+        expect(await sums(s, 12)).toEqual([80, 28, "order 110"]);
+        if (!did) expect((await state(s)).stock).toEqual([-48, -30, -5]);
+      });
+
+      it.each([undefined, "driver"] as const)(
+        "Keep invoice, counts by %s: the page offers the 16 left, and billing them saves",
+        async (by) => {
+          const s = await sell(sale(by));
+          expect(await raise(s, "KEEP_INVOICE")).toEqual([14.67, 110]);
+          expect(await note(s)).toBe("saved");
+          expect(await toBill(s)).toEqual([0, 16, 2]);
+          const items = [{ orderItemId: s.rows[1].id, qty: 16 }];
+          const made: any = await h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+          );
+          s.invoices.push((made.invoice ?? made).id);
+          expect(await note(s)).toBe("saved");
+          expect(await sums(s, 12)).toEqual([80, 14.67, 13.33, "order 110"]);
+          expect(await toBill(s)).toEqual([0, 0, 2]);
+          expect((await state(s)).stock).toEqual([-48, -30, -5]);
+        },
+      );
+    });
+
+    describe("Bill an order offers what can be billed, a driver brought 8 of 10 (W-3435)", () => {
+      const sale: Sale = { ...TEN_EIGHT, by: "driver", did: [10, 8] };
+      /** The customer's orders as the new-invoice page lists them: `toBill` of each line of the first. */
+      const offered = (s: Sold) =>
+        h.tenantCtx.run(s.tenantId, async () => {
+          const { customerId } = await h.prisma.order.findUniqueOrThrow({
+            where: { id: s.orderId },
+          });
+          const { data }: any = await h.orders.findAll({ customerId, limit: 50 } as any, s.actor);
+          return s.rows.map(({ id }) => data[0].lineItems.find((l: Row) => l.id === id).toBill);
+        });
+      const bill = (s: Sold, qty: number) => {
+        const items = [{ orderItemId: s.rows[1].id, qty }];
+        return said(
+          h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.createPartialFromOrder(s.orderId, { items } as any),
+          ),
+        );
+      };
+
+      it("B raised to 12, kept off the invoice: 2 are offered, 4 are refused, and the 2 save", async () => {
+        const s = await sell(sale);
+        await HOLDS["cash on a driver's run"](s);
+        const more = { id: s.rows[1].id, qty: 12, correctDelivered: true };
+        const answer = await cutAndUpdate(s, "KEEP_INVOICE", [more]);
+        expect(answer.slice(2)).toEqual([null, "saved"]);
+        expect(await offered(s)).toEqual([0, 2]);
+        expect(await bill(s, 4)).toMatch(/^400 /);
+        expect(await bill(s, 2)).toBe("saved");
+        expect(await offered(s)).toEqual([0, 0]);
+      });
+
+      it("switch off: the list says nothing about it, as before", async () => {
+        expect(await offered(await sell({ ...sale, on: false }))).toEqual([undefined, undefined]);
+      });
+    });
+
+    describe("a note the money would turn away is saved on its own", () => {
+      /** Every row the business has, but for what a note itself writes: its text, its time and the order's edit history. */
+      const everything = async ({ tenantId }: Sold) => {
+        const tables: { t: string }[] = await h.prisma.$queryRawUnsafe(
+          `SELECT c.table_name AS t FROM information_schema.columns c
+             JOIN information_schema.tables b USING (table_schema, table_name)
+            WHERE c.table_schema = current_schema() AND c.column_name = 'tenantId'
+              AND b.table_type = 'BASE TABLE' AND c.table_name <> 'OrderRevision' ORDER BY 1`,
+        );
+        const all: Row = {};
+        for (const { t } of tables) {
+          const own = ["Order", "OrderItem"].includes(t) ? `- 'notes' - 'updatedAt'` : "";
+          const rows: { r: unknown }[] = await h.prisma.$queryRawUnsafe(
+            `SELECT to_jsonb(x) ${own} AS r FROM "${t}" x WHERE "tenantId"::text = $1 ORDER BY 1`,
+            tenantId,
+          );
+          if (rows.length) all[t] = rows.map((x) => x.r);
+        }
+        return all;
+      };
+      /** An order cheaper than its bill, from before the rule, with a credit memo on the line. */
+      const cheaper = async (s: Sold) => {
+        await HOLDS["a credit memo on the order"](s);
+        const where = { id: s.rows[0].id };
+        await h.prisma.orderItem.update({ where, data: { unitPrice: 3, subtotal: 30 } });
+        const total = { subtotal: 130, total: 130 };
+        await h.prisma.order.update({ where: { id: s.orderId }, data: total });
+      };
+      const cutWithCheck = async (s: Sold) => {
+        await HOLDS["a check not cleared"](s);
+        expect((await cutAndUpdate(s, "KEEP_INVOICE", [s.rows[0].boxes ? 20 : 3]))[3]).toBe(
+          "saved",
+        );
+      };
+      const WHOLE_BILL: Sale = { lines: [A, { qty: 10, billed: 10, price: 10 }], sent: 0 };
+      const REFUSED: Record<string, [Sale, (s: Sold) => Promise<unknown>, string]> = {
+        "more paid than the bill": [
+          { ...TEN_EIGHT, paid: 50 },
+          cutWithCheck,
+          "409 ORDER_EDIT_WOULD_OVERPAY",
+        ],
+        "more paid than the bill, boxes": [BOXES, cutWithCheck, "409 ORDER_EDIT_WOULD_OVERPAY"],
+        "below a credit memo": [WHOLE_BILL, cheaper, "409 ORDER_EDIT_BELOW_CREDIT"],
+        "a paid invoice before delivery": [
+          { ...WHOLE_BILL, on: false, pending: true, paid: 150 },
+          async () => undefined,
+          "400 ORDER_EDIT_INVOICE_HAS_PAYMENTS",
+        ],
+      };
+      const stored = (r: OrderItem) => ({
+        qty: Number(r.qty),
+        ...(r.boxes == null ? {} : { boxes: r.boxes, pieces: r.pieces ?? 0 }),
+      });
+      const line = (r: OrderItem, more: Row = {}) => ({ id: r.id, action: "UPDATE", ...more });
+      /** What the pages send: a line's note alone, with the count as stored, and the order's own note. */
+      const NOTES: Record<string, (s: Sold) => Row> = {
+        "a line's note": (s) => ({ items: [line(s.rows[1], { notes: "ring first" })] }),
+        "a line's note with its count": (s) => ({
+          items: [line(s.rows[1], { ...stored(s.rows[1]), notes: "ring first" })],
+        }),
+        "the order's note": () => ({ items: [], orderNotes: "ring first" }),
+      };
+      /** The order page's request, with the edit it had open. */
+      const sent = async (s: Sold, dto: Row) => ({
+        ...{ replaceAll: false, ackSentRevert: true, ...structuredClone(dto) },
+        expectedRevisionNumber: await latestEditRevisionNumber(h.prisma as any, s.orderId),
+      });
+      const texts = async (s: Sold) => {
+        const { notes, lineItems } = await h.prisma.order.findUniqueOrThrow({
+          where: { id: s.orderId },
+          include: { lineItems: true },
+        });
+        return [notes, ...lineItems.map((l) => l.notes)].join(" ").trim();
+      };
+      const edits = (s: Sold) => h.prisma.orderRevision.count({ where: { orderId: s.orderId } });
+      const inShop = <T>(s: Sold, work: () => Promise<T>) => h.tenantCtx.run(s.tenantId, work);
+
+      it.each(
+        Object.keys(REFUSED).flatMap((why) => Object.keys(NOTES).map((n) => [why, n] as const)),
+      )("%s, %s: saved, and every other row stays", async (why, what) => {
+        const [sale, before, refusal] = REFUSED[why];
+        const s = await sell(sale);
+        await before(s);
+        const dto = await sent(s, NOTES[what](s));
+        const was = await everything(s);
+        const n = await edits(s);
+        const judged = inShop(s, () =>
+          h.orders.updateOrderItems(s.orderId, structuredClone(dto) as any, s.actor),
+        );
+        expect(await said(judged)).toBe(refusal); // the money does refuse it
+        const order: any = await inShop(s, () =>
+          page.updateOrderItems(s.orderId, dto as any, s.actor),
+        );
+        expect(Object.keys(order).filter((k) => /invoice(OutOf|sRest)|issuedPart/.test(k))).toEqual(
+          [],
+        );
+        expect(await texts(s)).toBe("ring first");
+        expect(await everything(s)).toEqual(was);
+        expect(await edits(s)).toBe(n + 1);
+        expect(order.revisionNumber).toBe(
+          await latestEditRevisionNumber(h.prisma as any, s.orderId),
+        );
+      });
+
+      it.each(Object.keys(REFUSED))(
+        "%s: a note with one line changed is judged as before",
+        async (why) => {
+          const [sale, before, refusal] = REFUSED[why];
+          const s = await sell(sale);
+          await before(s);
+          const was = await everything(s);
+          const [a, b] = s.rows;
+          const price = { unitPrice: 11, overrideReason: "deal" };
+          const count = stored({
+            ...b,
+            qty: Number(b.qty) + 1,
+            pieces: (b.pieces ?? 0) + 1,
+          } as any);
+          for (const items of [
+            [line(a, { notes: "ring first" }), line(b, price)],
+            [line(b, { notes: "ring first", ...price })],
+            [line(a, { notes: "ring first" }), line(b, { ...count, correctDelivered: true })],
+          ]) {
+            const dto = await sent(s, { items });
+            const judged = inShop(s, () =>
+              h.orders.updateOrderItems(s.orderId, structuredClone(dto) as any, s.actor),
+            );
+            expect(await said(judged)).toBe(refusal);
+            expect(await save(s, dto)).toBe(refusal);
+          }
+          expect(await texts(s)).toBe("");
+          expect(await everything(s)).toEqual(was);
+        },
+      );
+
+      it("two people save a note at once: one is saved, the other reads the order again", async () => {
+        const [sale, before] = REFUSED["more paid than the bill"];
+        const s = await sell(sale);
+        await before(s);
+        const [mine, theirs] = await Promise.all(
+          ["mine", "theirs"].map((notes) => sent(s, { items: [line(s.rows[1], { notes })] })),
+        );
+        const n = await edits(s);
+        const answers = await Promise.all([save(s, mine), save(s, theirs)]);
+        expect([...answers].sort()).toEqual(["409 ORDER_REVISION_STALE", "saved"]);
+        expect(await texts(s)).toBe(answers[0] === "saved" ? "mine" : "theirs");
+        expect(await edits(s)).toBe(n + 1);
+        expect(await save(s, mine)).toBe("409 ORDER_REVISION_STALE"); // and so does an old page later
+      });
+
+      it("another refusal stands: a cancelled order takes no note", async () => {
+        const s = await sell({ ...TEN_EIGHT, paid: 50 });
+        const data = { status: "CANCELLED" as const };
+        await h.prisma.order.update({ where: { id: s.orderId }, data });
+        expect(await save(s, NOTES["a line's note"](s))).toMatch(/^400 /);
+        expect(await texts(s)).toBe("");
+      });
+    });
 
     it("INV-1 held, a credit memo on the chosen draft, which is kept: a line cut there is refused, as on master", async () => {
       const s = await sell({
@@ -1861,6 +2835,13 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
       const s = await sell({ lines: [A, { qty: 10, billed: 10, price: 10 }] });
       await memoOn(s, s.invoices[0], 5);
       expect(await cutAndUpdate(s, "USE_ORDER", [3, 20])).toEqual([230, 230, null, "saved"]);
+    });
+
+    it("a credit memo on the chosen draft, A down and B up, USE_ORDER: INV-1 stays and is named", async () => {
+      const s = await sell({ ...TEN_EIGHT, paid: 50 });
+      await memoOn(s, s.invoices[1], 5);
+      expect(await cutAndUpdate(s, "USE_ORDER", [3, 20])).toEqual([200, 250, null, KEPT]);
+      expect(await sums(s)).toEqual([50, 200, "order 250"]);
     });
 
     it.each([

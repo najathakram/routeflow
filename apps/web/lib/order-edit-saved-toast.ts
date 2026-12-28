@@ -11,9 +11,13 @@ import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
  * holds the earlier one, with Review and resend to the invoice's saved=issued prompt (nothing is sent from the edit).
  * W-3086: a draft that did not match the order before this save, and that the save changed, is named with its totals.
  * W-2591: and where the invoice's money went, when the edit moved any (`creditMovedWords`).
+ * W-2783: another invoice's lines went back onto the order (`OTHER_INVOICE_KEPT`): its own sentence.
  * Without either field it is today's success toast.
  */
 export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Open the invoice.";
+
+export const OTHER_INVOICE_KEPT_TITLE =
+  "Saved, but not every change. A payment or credit on another invoice can't move yet. Check the order.";
 
 export const INVOICE_RESTATED_TITLE = "Saved. The customer still has the earlier invoice.";
 
@@ -54,7 +58,8 @@ export function orderEditSavedToast(
   const isDraft = order?.invoices?.some((i) => i.id === out.invoiceId && i.status === "DRAFT");
   const href = isDraft ? invoiceUpdateFromOrderHref(out.invoiceId) : `/invoices/${out.invoiceId}`;
   return {
-    title: INVOICE_NOT_UPDATED_TITLE,
+    title:
+      out.reason === "OTHER_INVOICE_KEPT" ? OTHER_INVOICE_KEPT_TITLE : INVOICE_NOT_UPDATED_TITLE,
     // W-2938: one draft can move while another stays; the moved ones are still named
     description: restated?.length ? restated.map(line).join(" ") : undefined,
     variant: "warning" as const,

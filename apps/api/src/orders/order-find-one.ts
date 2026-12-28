@@ -183,7 +183,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   ); // W-1995 (staff only): each invoice's dueDate, balanceDue, isOverdue
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
-  await attachToBill(self.prisma.forTenant(), order, user.role, self.featureConfig); // W-2938 (staff only)
+  await attachToBill(self.prisma.forTenant(), [order], user.role, self.featureConfig); // W-2938 (staff only)
   if (seesSentRevertConfirm(user.role)) {
     const creditedLineIds = await creditedOrderLineIdsOf(self.prisma.forTenant(), order);
     Object.assign(order, { creditedLineIds }); // W-3138 (staff only)

@@ -210,6 +210,7 @@ describeDb(
         oversellReader: { read: async () => false },
         featureConfig: { getEffectiveMode: async () => invoiceSwitch },
       });
+      (invoicesService as any).featureConfig = (orders as any).featureConfig; // one switch for both, as in the app
     }, 120_000);
 
     afterAll(async () => {
@@ -830,10 +831,13 @@ describeDb(
         () => "saved",
         (e: any) => e.response?.code ?? e.message,
       );
-      // Red: INV-1 at 30.00 beside the 90.00 memo. W-2783: the order is saved, INV-1 stays.
-      expect({ answer, inv1: Number((await invoiceRow(s.invoice.id)).total) }).toEqual({
+      // Red: INV-1 at 30.00 beside the 90.00 memo. W-2783: INV-1 stays, and its line goes back onto the order at 10.00.
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      const inv1 = Number((await invoiceRow(s.invoice.id)).total);
+      expect({ answer, inv1, order: Number(order.total) }).toEqual({
         answer: "saved",
         inv1: 100,
+        order: 200,
       });
     }, 120_000);
 

@@ -30,6 +30,10 @@ describe("billedTaxRounding", () => {
     expect(billedTaxRounding(8, [8.25], 100, 1)).toBe(0.25);
     expect(billedTaxRounding(8, [9], 100, 1)).toBe(0);
   });
+  it("a large order: 1.78 on 35,310.10 is a real difference, never rounding", () => {
+    expect(billedTaxRounding(2913.08, [1456.54, 1458.32], 35310.1)).toBe(0);
+    expect(billedTaxRounding(2913.08, [1456.54, 1456.55], 35310.1)).toBe(0.01);
+  });
   it("is 0 with no bill", () => {
     expect(billedTaxRounding(0.01, [], 200)).toBe(0);
   });

@@ -91,6 +91,7 @@ import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
+import type { OverpayJudgeScope } from "../orders/edit-overpay-judge";
 import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
@@ -232,7 +233,13 @@ import {
   shiftDiscount,
   type PlannedInvoice,
 } from "./order-discount-share";
-import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
+import {
+  deliveryKeptRows,
+  handFeeIds,
+  loadResyncInputs,
+  planResync,
+  shippingLeft,
+} from "./resync-plan";
 import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
@@ -1377,7 +1384,7 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean; draft?: boolean; held?: HeldCounts }, // draft: W-2635; held: W-2846
+    scope: OverpayJudgeScope,
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[]; given?: number }>> {
     if (scope.draft)
       return planOrderDraft(
@@ -1389,24 +1396,16 @@ export class InvoicesService {
         tx,
         scope.held,
       );
-    const out: Awaited<ReturnType<typeof this.projectEditedInvoiceTotals>> = [];
-    let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
-      const loaded = await loadResyncInputs(tx, orderId);
-      if (loaded) {
-        rebuilt = true;
-        for (const p of await this.rebuildSiblingDrafts(loaded.order, loaded.pairs, "order", tx, {
-          preserveStatus: true,
-          planOnly: true,
-          held: scope.held,
-        }))
-          out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines, given: p.given }); // B1595: the floor's lines
-      }
+      const opts = { preserveStatus: true, planOnly: true, held: scope.held };
+      const planned = await planResync(tx, orderId, scope.written, ({ order, pairs }) =>
+        this.rebuildSiblingDrafts(order, pairs, "order", tx, opts),
+      );
+      if (planned) return planned; // the invoices are restated: the partial follow does not run (the writer's rule)
     }
-    if (scope.partials && !rebuilt)
-      for (const d of (await planPartialPriceFollow(this.followDeps(), tx, orderId)).drafts)
-        out.push({ invoiceId: d.invoiceId, projectedTotal: d.total });
-    return out;
+    if (!scope.partials) return [];
+    const follow = await planPartialPriceFollow(this.followDeps(), tx, orderId);
+    return follow.drafts.map((d) => ({ invoiceId: d.invoiceId, projectedTotal: d.total }));
   }
 
   /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */

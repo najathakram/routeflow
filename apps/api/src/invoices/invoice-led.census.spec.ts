@@ -29,6 +29,7 @@ const CALLERS = [
   "invoices/remaining-to-bill.ts", // W-2938: the plain sentence and the hidden Split button, switch on only (words, no stock)
   "invoices/invoice-order-match.ts", // W-2846: a driver's approved change on an order split after an edit, switch on only
   "invoices/invoice-send-snapshot.ts", // W-2904: imports only the type, to hand the switch to the Send check (no stock write)
+  "orders/order-list.ts", // W-3435: imports only the type, to hand the switch to what "Bill an order" may offer (no stock write)
   "orders/replay-merge-reconcile.ts", // W-2846: the same rule for a cart sent again
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
   "invoices/invoice-led-change-guard.ts", // W-2589: imports only the key, to know which row the check is for

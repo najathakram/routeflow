@@ -8,7 +8,7 @@ import { effectiveTaxRateFromTotals } from "../common/tax-rate";
 import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../common/db-locks";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
-import { billableQtyFromBasis, type DeliveredBasis } from "./delivered-basis-by-line";
+import { coverableQtyFromBasis, type DeliveredBasis } from "./delivered-basis-by-line";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict, stockTxRetryState } from "../common/tx-retry";
 
@@ -224,12 +224,7 @@ export async function checkOrderCoverage(params: {
   const { db, orderId, order, byTarget, invoices, deliveredBasis, ambiguousLineIds } = params;
   const skippedAmbiguousLineIds: string[] = [];
   const activeLines = (order.lineItems as any[]).filter((li) => li.status !== "CANCELLED");
-  // W-3234 S1: a count raised on the invoice and put back there is covered at the count before the raise
-  const billableQtyOf = (li: any) =>
-    Math.min(
-      billableQtyFromBasis(li, deliveredBasis),
-      deliveredBasis.raisedFrom?.get(li.id) ?? Infinity,
-    );
+  const billableQtyOf = (li: any) => coverableQtyFromBasis(li, deliveredBasis);
   // Reuse merge-idempotency.ts's shouldSkipInPlaceResync tolerance/zero-qty rule exactly: `qty`
   // is Decimal(10,3), and Node's float math (0.7 + 0.1 === 0.7999999999999999) means a strict
   // `>=` never counts a fully-billed line as covered. A zero-billable-qty line (never billable

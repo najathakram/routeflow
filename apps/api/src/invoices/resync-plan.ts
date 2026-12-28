@@ -275,6 +275,46 @@ export async function loadResyncInputs(
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
 }
 
+type ResyncInputs = NonNullable<Awaited<ReturnType<typeof loadResyncInputs>>>;
+
+/**
+ * What the re-sync will bill per invoice, for the order edit's judge; null when it can't run. W-2783: with `written` the
+ * invoices the re-sync leaves out stand at their stored total, with the lines a whole re-sync gives them, for the credit floor.
+ */
+export async function planResync(
+  db: any,
+  orderId: string,
+  written: string | undefined,
+  plan: (from: ResyncInputs) => Promise<any[]>,
+): Promise<Array<{
+  invoiceId: string;
+  projectedTotal: number;
+  lines?: any[];
+  given?: number;
+}> | null> {
+  const loaded = await loadResyncInputs(db, orderId, written);
+  if (!loaded) return null;
+  const { pairs } = loaded;
+  const planned = (await plan(loaded)).map((p) => ({
+    invoiceId: p.id,
+    projectedTotal: p.total,
+    lines: p.lines, // B1595: the floor's lines
+    given: p.given,
+  }));
+  const whole = written === undefined ? null : await loadResyncInputs(db, orderId);
+  if (!whole) return planned;
+  const lines = new Map((await plan(whole)).map((p) => [p.id, p.lines]));
+  const left = whole.pairs.filter((w) => !pairs.some((p) => p.draft.id === w.draft.id));
+  return [
+    ...left.map(({ draft }) => ({
+      invoiceId: draft.id,
+      projectedTotal: Number(draft.total),
+      lines: lines.get(draft.id),
+    })),
+    ...planned,
+  ];
+}
+
 /** W-2846: `lines` with what a loose invoice row stands for counted as billed, by the rebuild's own pairing. */
 export async function countStanding<T extends Omit<KeepFacts["lines"][number], "status">>(
   db: any,

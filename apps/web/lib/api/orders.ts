@@ -268,6 +268,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   notes?: string;
   /** Cumulative qty already covered by issued invoices for this item. */
   invoicedQty?: number;
+  /** What the server would bill now, on an order billed in part; absent: `qty - invoicedQty`. */
+  toBill?: number;
   /** #2717 M3: frozen components of a composed (mixed-pack) line; absent on a plain line. */
   components?: LineComponentView[];
   /** Cumulative qty actually delivered — advanced by the route completeStop flow. */
@@ -514,7 +516,9 @@ export function useUninvoicedOrders(customerId: string | null | undefined) {
     (o) =>
       (!customerId || o.customerId === customerId) &&
       o.status !== "CANCELLED" &&
-      (o.lineItems ?? []).some((li) => Number(li.qty) - Number(li.invoicedQty ?? 0) > 0.001),
+      (o.lineItems ?? []).some(
+        (li) => (li.toBill ?? Number(li.qty) - Number(li.invoicedQty ?? 0)) > 0.001,
+      ),
   );
   return { isLoading: query.isLoading, isError: query.isError, orders };
 }

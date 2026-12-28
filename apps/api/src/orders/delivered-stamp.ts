@@ -85,10 +85,11 @@ const keyOf = (productId: string | null | undefined) => productId ?? UNLISTED;
  *    `deliveredQty := max(deliveredQty, oldQty, newQty)`, `held` being the pre-edit lines. A cut never lowers it;
  *    a raise lifts it to the new qty (items added after hand-over count as handed over); the first edit of a
  *    legacy line (d 0, never stamped) normalises it to its old qty first.
+ *  - "typed" = "edit" for a count typed on an invoice: all that is out is booked, so not held at the count before the raise.
  *  - "recreated" = a replace-all edit of a DELIVERED order WITHOUT evidence rows (new row ids): each recreated
  *    row first carries the delivered quantity its product had before the edit (the per-product sum of the
  *    deleted rows' deliveredQty, captured by `captureRecreatedCarry` BEFORE the delete), then the entry rule.
- * "edit" and "recreated" act only while the order (read under the caller's lock) is DELIVERED.
+ * "edit", "typed" and "recreated" act only while the order (read under the caller's lock) is DELIVERED.
  *
  * `corrected` (edit only): the lines this same edit corrected (`applyLineCorrections` restated their delivered figure); the
  * stamp leaves them as corrected, or a came-back cut would be raised again by the pre-edit held qty.
@@ -103,7 +104,7 @@ export async function stampDeliveredInFull(
 export async function stampDeliveredInFull(
   tx: Prisma.TransactionClient,
   orderId: string,
-  mode: "edit",
+  mode: "edit" | "typed",
   held: HeldLine[],
   corrected?: ReadonlyMap<string, number>,
 ): Promise<number>;
@@ -116,7 +117,7 @@ export async function stampDeliveredInFull(
 export async function stampDeliveredInFull(
   tx: Prisma.TransactionClient,
   orderId: string,
-  mode: "entry" | "edit" | "recreated",
+  mode: "entry" | "edit" | "typed" | "recreated",
   arg?: HeldLine[] | RecreatedCarry,
   corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
@@ -138,7 +139,7 @@ export async function stampDeliveredInFull(
   const targets = new Map<string, number>();
   if (mode === "entry") {
     for (const li of active) targets.set(li.id, Math.max(Number(li.deliveredQty), Number(li.qty)));
-  } else if (mode === "edit") {
+  } else if (mode !== "recreated") {
     const heldQty = new Map((arg as HeldLine[]).map((h) => [h.id, Number(h.qty)]));
     for (const li of active) {
       if (corrected?.has(li.id)) continue; // this edit's own correction (delivered already restated): never re-raised (W-2537)

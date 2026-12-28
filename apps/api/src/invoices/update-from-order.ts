@@ -36,8 +36,15 @@ import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-ord
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
 
-/** W-3086, of the order edit it runs in: `unbilledDiscount` before it, and the invoice-first switch. */
-type OrderEdit = { unbilled?: number; invoiceLed?: boolean };
+/**
+ * W-3086, of the order edit it runs in: `unbilledDiscount` before it, and the invoice-first switch. W-2783: `othersFollow`
+ * says whether the order's other invoices can follow it; if not, their lines go back onto it.
+ */
+type OrderEdit = {
+  unbilled?: number;
+  invoiceLed?: boolean;
+  othersFollow?: () => Promise<boolean>;
+};
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
 export interface UpdateFromOrderDeps {
@@ -458,7 +465,8 @@ export class UpdateFromOrderService {
     // W-3086: the switch brings the others in step with the order next, so their old lines don't go back onto it
     const next = s.edit.invoiceLed && (await loadResyncInputs(tx, order.id, invoice.id));
     // SR-4: under this tx's held Order row; no advisory inside
-    if (!next || !next.pairs.length) await deps.backSync(order.id, tx, s.actor);
+    const follow = !!next && next.pairs.length > 0 && ((await s.edit.othersFollow?.()) ?? true);
+    if (!follow) await deps.backSync(order.id, tx, s.actor);
     await deps.settleCredits(tx, order.id);
     return null;
   }

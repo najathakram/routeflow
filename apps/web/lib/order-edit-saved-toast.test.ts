@@ -205,6 +205,22 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
   });
 });
 
+it("W-2783: another invoice's payment or credit can't move yet: its own sentence, and it opens that invoice", () => {
+  const push = jest.fn();
+  const invoiceOutOfStep = { invoiceId: "inv-1", reason: "OTHER_INVOICE_KEPT" as const };
+  const invoices = [
+    { id: "inv-1", status: "SENT" },
+    { id: "inv-2", status: "DRAFT" },
+  ];
+  const toast = orderEditSavedToast("Saved", { invoiceOutOfStep }, { push }, { invoices });
+  expect(toast.title).toBe(
+    "Saved, but not every change. A payment or credit on another invoice can't move yet. Check the order.",
+  );
+  expect(toast.variant).toBe("warning");
+  toast.action!.onClick();
+  expect(push).toHaveBeenCalledWith("/invoices/inv-1");
+});
+
 const INVOICE_NOT_UPDATED = "Saved. The invoice was not updated. Open the invoice.";
 it("W-2938: a moved draft is named beside one that was not updated", () => {
   const toast = orderEditSavedToast(

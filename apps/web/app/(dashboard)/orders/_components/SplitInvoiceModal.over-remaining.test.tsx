@@ -10,7 +10,7 @@ jest.mock("@/lib/api/invoices", () => ({
   useCreatePartialInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
 }));
 
-function renderModal(item: Record<string, unknown>) {
+function openModal(item: Record<string, unknown>) {
   renderWithProviders(
     <SplitInvoiceModal
       isOpen
@@ -25,6 +25,9 @@ function renderModal(item: Record<string, unknown>) {
       ]}
     />,
   );
+}
+function renderModal(item: Record<string, unknown>) {
+  openModal(item);
   return screen.getByRole("spinbutton") as HTMLInputElement;
 }
 
@@ -41,6 +44,23 @@ describe("SplitInvoiceModal: a quantity above what is left (F04)", () => {
     fireEvent.change(box, { target: { value: "9" } });
     expect(box.value).toBe("3");
     expect(screen.getByText("Only 3 cases left to invoice")).toBeInTheDocument();
+  });
+
+  // W-3435: 4 are on the order and on no invoice, but 2 of them never arrived
+  it("offers only what the server would bill", () => {
+    const box = renderModal({ qty: 12, invoicedQty: 8, toBill: 2, unitPrice: 10, subtotal: 120 });
+    expect(box.value).toBe("2");
+    fireEvent.change(box, { target: { value: "9" } });
+    expect(box.value).toBe("2");
+    expect(screen.getByText("Only 2 cases left to invoice")).toBeInTheDocument();
+  });
+
+  it("nothing the server would bill: the window says so", () => {
+    openModal({ qty: 10, invoicedQty: 8, toBill: 0, unitPrice: 10, subtotal: 100 });
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(
+      screen.getByText("All items on this order have already been invoiced."),
+    ).toBeInTheDocument();
   });
 
   it("a quantity within what is left shows no message, and a valid one after an over clears it", () => {

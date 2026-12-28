@@ -2,9 +2,11 @@
  * B1659 (SA chair N3): the order edit saved, but the order's invoice could not be brought along (PR-A, #5042's
  * `withEditNotices` / `InvoiceOutOfStep`). The edit response carries `invoiceOutOfStep` then, and the order screen says so
  * instead of a plain success. One shared shape: web (and later mobile) import it, never redeclare it.
+ * OTHER_INVOICE_KEPT (W-2783): "Update from order" saved, but this other invoice's payment or credit can't move yet, so its
+ * lines went back onto the order as they were billed.
  */
 export type InvoiceOutOfStepReason =
-  "UNLINKED_LINE" | "SHARED_LINE" | "COUNT_MISMATCH" | "RESYNC_BAILED";
+  "UNLINKED_LINE" | "SHARED_LINE" | "COUNT_MISMATCH" | "RESYNC_BAILED" | "OTHER_INVOICE_KEPT";
 
 export interface InvoiceOutOfStep {
   invoiceId: string;

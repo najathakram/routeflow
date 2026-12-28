@@ -10,7 +10,7 @@ import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { customerIsTaxExempt } from "../orders/order-totals";
 import { recomputeLineCategoryTaxes } from "../orders/recompute-line-category-taxes";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
-import type { DeliveredBasis } from "./delivered-basis-by-line";
+import { billedRaiseFrom, type DeliveredBasis } from "./delivered-basis-by-line";
 
 /**
  * The denomination (qty, boxes, pieces, pack, unit label) an order line is written with by the invoice ->
@@ -191,7 +191,9 @@ export async function putBackRaise(
 ): Promise<boolean> {
   const { line } = agg;
   const was = Number(line.qty);
-  const qty = Math.max(agg.qty, basis.raisedFrom?.get(line.id) ?? Infinity);
+  const from = billedRaiseFrom(line, basis);
+  if (from === undefined) return false;
+  const qty = Math.max(agg.qty, from);
   if (!(qty < was - QTY_EPSILON)) return false;
   const { boxes, pieces, unitsPerBox } = orderLineShape(line, { ...agg, qty, n: 2 });
   const part = (sum: unknown) => roundMoney((Number(sum ?? 0) * qty) / was);

@@ -10,8 +10,6 @@ import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
-import { outsideRows } from "./excess-to-credit";
-import { creditByLineOf } from "./invoice-edit-policy";
 import type { InvoicesService } from "./invoices.service";
 // discount-source: exempt (discountModeOf(order) reads the ORDER's own createdAt; the order loader uses include, which returns every scalar)
 
@@ -270,16 +268,6 @@ export async function planPartialPriceFollow(
   return plan;
 }
 
-/** W-2783: the follow would take this draft below its money, or lower it beside a credit memo. */
-async function holdsDraft(db: any, d: FollowDraftPlan): Promise<boolean> {
-  if (d.total >= Number(d.was.total)) return false;
-  const paid = (await outsideRows(db, d.invoiceId)).reduce((n, r) => n + Number(r.amount), 0);
-  if (roundMoney(paid) > d.total) return true;
-  const rows = d.storedRows.map((r) => r.id);
-  const { uncitedCredit, creditByLine } = await creditByLineOf(db, d.invoiceId, rows);
-  return !!uncitedCredit || Object.keys(creditByLine ?? {}).length > 0;
-}
-
 /** Write the DRAFT partials' plan (price fields and totals only) and report the issued ones left alone. */
 export async function applyPartialPriceFollow(
   deps: FollowDeps,
@@ -288,11 +276,6 @@ export async function applyPartialPriceFollow(
   resyncLedger: FollowLedgerResync,
 ): Promise<ReturnType<typeof noFollow>> {
   const plan = await planPartialPriceFollow(deps, db, orderId);
-  if (deps.only) {
-    // W-2783: the save leaves the invoices as they are; a draft that holds money or a memo is left too
-    const held = await Promise.all(plan.drafts.map((d) => holdsDraft(db, d)));
-    plan.drafts = plan.drafts.filter((_, i) => !held[i]);
-  }
   for (const d of plan.drafts) {
     if (deps.drop)
       await db.invoiceItem.deleteMany({
