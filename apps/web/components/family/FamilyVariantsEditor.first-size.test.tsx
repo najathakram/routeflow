@@ -185,6 +185,30 @@ describe("not pressed", () => {
     );
   });
 
+  it("only a cost: the message names the question's own button, A box", async () => {
+    const costOnly = { currentStock: "0", averageCost: "12", pricePerUnit: "0" };
+    await mount(variant("v1", "Cherry", costOnly));
+    size(1, "12");
+    press();
+    const box = (await screen.findByTestId("pack-reading-box")).textContent;
+    expect(box).toBe("A box");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("pack-reading-box")).toBeNull());
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toContain(`and choose ${box}.`);
+  });
+
+  it("one with stock and one with only a cost: both buttons are named", async () => {
+    const costOnly = { currentStock: "0", averageCost: "12", pricePerUnit: "0" };
+    await mount(variant("v1", "Cherry", { pricePerUnit: "0" }), variant("v2", "Lime", costOnly));
+    size(1, "12");
+    size(2, "6");
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toMatch(
+      /size again and choose Boxes or A box\.$/,
+    );
+  });
+
   it("a colleague set 16.00 meanwhile: the message says 16.00", async () => {
     await mount(variant("v1", "Cherry"));
     size(1, "12");

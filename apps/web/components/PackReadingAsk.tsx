@@ -373,5 +373,7 @@ function unansweredCopy(rows: FirstSize[]) {
     rows.length === 1 && held.stock
       ? [`stock stays ${count(held.stock)} and now counts`, name, n]
       : ["stock and cost stay and now count", rows.length === 1 ? name : "each one", "the size"];
-  return `${rows.map((r) => r.name).join(", ")}: ${stays} as pieces. If those were boxes, open ${open}, clear ${W.base.other} per ${W.pack.lower}, save, enter ${size} again and choose Boxes.`;
+  // The question's own button: Boxes for stock, A box for a cost.
+  const labels = rows.map((r) => packReadingCopy(r.held.stock, r.n, r.held.cost).box.label);
+  return `${rows.map((r) => r.name).join(", ")}: ${stays} as pieces. If those were boxes, open ${open}, clear ${W.base.other} per ${W.pack.lower}, save, enter ${size} again and choose ${[...new Set(labels)].join(" or ")}.`;
 }
