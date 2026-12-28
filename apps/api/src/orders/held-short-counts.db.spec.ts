@@ -544,12 +544,15 @@ describeDb(
         expect(await billed(s)).toEqual(["44 of 48", "2 of 2", "5 of 5"]);
       }, 90_000);
 
-      it("A's delivered count is not corrected while part of A is unbilled: refused, as today", async () => {
-        // no delivery record on A: the count this edit leaves would be the delivered count
+      it("A's delivered count corrected from 52 to 48 while part of A is unbilled: 44 stay billed", async () => {
+        // no delivery record on A: the count this edit leaves is the delivered count
         const s = await seed({ lines: [{ ...A, qty: 52, delivered: null }, B] });
         const fix = { id: s.a.id, qty: 48, boxes: 4, pieces: 0, correctDelivered: true };
-        expect(await save(s, { items: [fix] })).toMatch(/^409 LINE_ALREADY_DELIVERED/);
-        expect((await bills(s))[0].total).toBe(120);
+        expect(await save(s, { items: [fix] })).toBe("saved"); // W-3234: was refused
+        expect((await bills(s))[0]).toMatchObject({ total: 120, lines: ["44@30=110", "2@5=10"] });
+        expect(await billed(s)).toEqual(["44 of 48", "2 of 2"]);
+        const a = await h.prisma.orderItem.findUniqueOrThrow({ where: { id: s.a.id } });
+        expect(Number(a.deliveredQty)).toBe(48);
       }, 90_000);
 
       it.each<[string, Seed, number]>([

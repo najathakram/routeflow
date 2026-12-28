@@ -1732,10 +1732,7 @@ export class InvoicesService {
    * new delivered total, the regulated ledger re-syncs, and commission re-syncs.
    * Returns null (no-op) whenever the fence doesn't hold.
    */
-  private async rebuildIssuedDepositMirrorOnDelivery(
-    orderId: string,
-    db: any,
-  ): Promise<any[] | null> {
+  async rebuildIssuedDepositMirrorOnDelivery(orderId: string, db: any): Promise<any[] | null> {
     await withOrderBillingLock(db, this.prisma.getTenantId(), orderId); // SA-760 R-1: caller's tx
     const nonVoid = await db.invoice.findMany({
       where: { orderId, status: { not: InvoiceStatus.VOID } }, // discount-source: exempt (the ORDER mode is read from the order; this loader only reads the mirror rows)
@@ -3739,7 +3736,7 @@ export class InvoicesService {
     reconcileOrderIds?: string[],
     userId?: string,
   ): Promise<void> {
-    await reconcileDeliveredOrdersInTxImpl(this as any, tx, orderIds, reconcileOrderIds, userId);
+    await reconcileDeliveredOrdersInTxImpl(this, tx, orderIds, reconcileOrderIds, userId);
     // W-2904: only what this stop delivered; an order the office delivered before may be left short on purpose
     for (const orderId of reconcileOrderIds ?? orderIds)
       await owed.noteUnbilled(tx, { orderId, tenantId: this.prisma.getTenantId(), userId });

@@ -34,6 +34,7 @@ import {
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
   assertDeliveredToShape,
+  deliveredLockApplies,
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
@@ -272,7 +273,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let projectedNow: DeliveredModeInput["held"] | null = null;
   const modesOn = async (db: any, held: DeliveredModeInput["held"], status: string) => {
     projectedNow = await projectedHeldForCut(db, i.order.id, held, i.dto, i.isDiffPayload);
-    return deliveredLineModes({
+    const modes = await deliveredLineModes({
       deps: i.deps,
       db,
       order: i.order,
@@ -284,6 +285,21 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       mayEditIssued,
       readLed: ledRead,
     });
+    // W-3234: beside a line billed short, a change not marked as a correction gets the answer it always got
+    const facts = factsOfModes(modes);
+    if (!facts?.invoiceLed || !facts.partlyInvoiced || deliveredLockApplies(status)) return modes;
+    for (const e of i.dto.items ?? []) {
+      const l = held.find((x) => x.id === (e.id ?? e.orderItemId));
+      if (!l || modes.get(l.id)?.mode !== "CORRECT") continue;
+      const marked = e.correctDelivered || e.billOnly || (e.deliveredTo ?? e.customerHas) != null;
+      if (
+        i.dto.inlineReturn != null ||
+        (renamesUnit(e, l) && !i.sale) ||
+        (!marked && entryTouchesLine({ ...e, unitPrice: undefined }, l))
+      )
+        (modes as Map<string, object>).set(l.id, { mode: "LOCKED", reason: "SPLIT_BILL" });
+    }
+    return modes;
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
   let lockedStatus = i.order.status;
@@ -601,7 +617,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ),
       );
       const modes = await modesOn(tx, held, lockedStatus);
-      projectedPass = projectedNow != null && [...modes.values()].some((d) => d.mode === "CORRECT");
+      projectedPass =
+        projectedNow != null &&
+        !ledByFacts(modes) &&
+        [...modes.values()].some((d) => d.mode === "CORRECT");
       await assertFigures(held, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))
         throw changedDuringEdit(); // CORRECT under the lock, but the returns lock was not the first statement: nothing is written
@@ -667,7 +686,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);
-      // W-3234: beside a line billed short no count is corrected here, so a raise keeps the count it can be put back to
+      // W-3234: a count raised without the correction's mark beside a line billed short keeps the count it can be put back to
       if (rebuilds && lockedStatus === "DELIVERED") await markRaisedBesideShort(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)

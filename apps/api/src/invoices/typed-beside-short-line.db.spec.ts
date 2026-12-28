@@ -1034,6 +1034,151 @@ describeDb("W-3234: what is typed beside a line billed short stays, real Postgre
     });
   });
 
+  describe("a delivered line corrected on the order, beside one a person billed short", () => {
+    const LOCKED = "409 LINE_ALREADY_DELIVERED";
+    const MARK = { correctDelivered: true };
+    const toA = (s: Sold, entry: Row) => save(s, { items: [{ id: s.rows[0].id, ...entry }] });
+    const CUT = [{ ...A, billed: 7 }, WHOLE[1], C];
+    const three = (b: number) => [
+      [10, 0, 0],
+      [0, b, 0],
+      [0, 0, 2],
+    ];
+    /** What is billed at A 8, 12 and 10. With 7.60 off, what isn't billed keeps the share it had after the note. */
+    const chains: Array<[string, Sale, number[]]> = [
+      ["B 3 of 5, one invoice", {}, [58, 78, 68]],
+      ["B 3 of 5, two invoices", { split: TWO }, [58, 78, 68]],
+      ["B 3 of 5, three invoices", { split: three(3) }, [58, 78, 68]],
+      ["B 3 of 5, one invoice, 7.60 off", { discount: 7.6 }, [51.2, 70.63, 60.63]],
+      ["B 3 of 5, two invoices, 7.60 off", { split: TWO, discount: 7.6 }, [51.2, 70.63, 60.63]],
+      ["B 3 of 5, three, 7.60 off", { split: three(3), discount: 7.6 }, [51.2, 70.63, 60.63]],
+      ["A 7 of 10, one invoice", { lines: CUT }, [61, 61, 61]],
+      ["A cut to 7, two invoices", { lines: WHOLE, split: SPLIT }, [61, 61, 61]],
+      ["A cut to 7, three invoices", { lines: WHOLE, split: three(5) }, [61, 61, 61]],
+      ["A 7 of 10, one invoice, 7.60 off", { lines: CUT, discount: 7.6 }, [54.9, 54.9, 54.9]],
+      [
+        "A cut to 7, two, 7.60 off",
+        { lines: WHOLE, split: SPLIT, discount: 7.6 },
+        [53.4, 53.4, 53.4],
+      ],
+      [
+        "A cut to 7, three, 7.60 off",
+        { lines: WHOLE, split: three(5), discount: 7.6 },
+        [53.4, 53.4, 53.4],
+      ],
+    ];
+    describe.each(["a draft", "sent", "paid"])("the first invoice is %s", (first) => {
+      it.each(chains)(
+        "%s: a note, then A to 8, 12 and 10",
+        async (_n, sale, billed) => {
+          const s = await sell(sale);
+          if (sale.lines === WHOLE) expect(await type(s, { 0: { qty: 7 } })).toBe("saved");
+          if (first !== "a draft") expect(await send(s)).toBe("saved");
+          const { total } = await h.prisma.invoice.findUniqueOrThrow({
+            where: { id: s.invoices[0] },
+          });
+          const cash = { amount: Number(total), method: "CASH" } as any;
+          if (first === "paid")
+            await h.tenantCtx.run(s.tenantId, () =>
+              h.invoicesService.recordPayment(s.invoices[0], cash, { by: TEST_RECORDER }),
+            );
+          expect(await note(s)).toBe("saved");
+          for (const [n, qty] of [8, 12, 10].entries()) {
+            expect([qty, await toA(s, { qty, ...MARK })]).toEqual([qty, "saved"]);
+            const now = await state(s);
+            const [a, b] = sale.lines ? [7, 5] : [qty, 3];
+            const total = Math.round((qty * 5 + 26 - (sale.discount ?? 0)) * 100) / 100;
+            expect(now).toMatchObject({
+              billed: billed[n],
+              order: `${total}: A ${a} of ${qty}@5, B ${b} of 5@4, C 2 of 2@3`,
+              stock: [-qty, -5, -2],
+            });
+            const goods = now.invoices.map((i) => i.split(": ")[1]).join(", ");
+            expect(goods).toBe(`A ${a}@5, B ${b}@4, C 2@3`);
+          }
+        },
+        90_000,
+      );
+    });
+
+    it.each<[string, Row, string, number, number]>([
+      ["a price typed alone is kept", { unitPrice: 4.5 }, "71: A 10 of 10@4.5", 63, -10],
+      ["kept by the customer, 8", { qty: 8, billOnly: true }, "66: A 8 of 8@5", 58, -10],
+      ["taken off", { action: "CANCEL", deliveredTo: 0 }, "26: B 3 of 5@4", 18, 0],
+    ])("%s, and two notes keep it", async (_n, entry, order, billed, stock) => {
+      const s = await sell({});
+      expect([await note(s), await toA(s, entry)]).toEqual(["saved", "saved"]);
+      expect([await note(s), await note(s)]).toEqual(["saved", "saved"]);
+      const now = await state(s);
+      expect(now).toMatchObject({ billed, stock: [stock, -5, -2] });
+      expect(now.order.startsWith(order)).toBe(true);
+    });
+
+    it.each(["DELIVERED", "CONFIRMED"] as const)(
+      "%s: a count typed without the correction's mark saves as before",
+      async (status) => {
+        const s = await sell({});
+        await h.prisma.order.update({ where: { id: s.orderId }, data: { status } });
+        expect([await note(s), await toA(s, { qty: 12 })]).toEqual(["saved", "saved"]);
+        expect(await figures(s)).toEqual({ billed: 78, order: 86, stock: [-12, -5, -2] });
+        expect(await toA(s, { qty: 10 })).toBe("saved");
+        expect(await figures(s)).toEqual({ billed: 68, order: 76, stock: [-10, -5, -2] });
+      },
+    );
+
+    it.each([{}, MARK])("a change to the unit it is sold by saves as before (%j)", async (mark) => {
+      const s = await sell({ lines: BOXED });
+      const { tenantId, rows } = s;
+      const unit = { label: "Case", factorToBase: 12, price: 30 };
+      await h.prisma.productUnit.create({
+        data: { tenantId, productId: rows[0].productId!, ...unit },
+      });
+      expect(await toA(s, { qty: 5, unitLabel: "Case", ...mark })).toBe("saved");
+      expect(await figures(s)).toEqual({ billed: 167.67, order: 176, stock: [-60, -24, -2] });
+    });
+
+    it("a new count, marked or not, on the save that also takes a return: as before", async () => {
+      const wired = h.orders.inlineReturns;
+      h.orders.inlineReturns = {
+        assertInlineReturnAllowed: async () => undefined,
+        preflightCapture: async () => 1,
+        reserveCreditNoteNumber: async () => "CM-1",
+        captureAndIssueInTx: async () => ({ minted: null }),
+        lockCustomerInTx: async () => undefined,
+      };
+      try {
+        for (const mark of [{}, MARK]) {
+          const s = await sell({});
+          const items = [{ id: s.rows[0].id, qty: 12, ...mark }];
+          expect(await save(s, { items, inlineReturn: { items: [] } })).toBe("saved");
+          expect(await figures(s)).toEqual({ billed: 78, order: 86, stock: [-12, -5, -2] });
+        }
+      } finally {
+        h.orders.inlineReturns = wired;
+      }
+    });
+
+    it.each<[string, Sale, string]>([
+      ["a driver delivered it", { by: "driver" }, LOCKED],
+      [
+        "it was split by hand over two invoices",
+        {
+          split: [
+            [6, 3, 0],
+            [4, 0, 2],
+          ],
+        },
+        "409 ORDER_INVOICES_NEED_REVIEW",
+      ],
+      ["the switch is off", { on: false }, LOCKED],
+    ])("still refused: %s", async (_n, sale, answer) => {
+      const s = await sell(sale);
+      const before = await state(s);
+      expect(await toA(s, { qty: 8, ...MARK })).toBe(answer);
+      expect(await state(s)).toEqual(before);
+    });
+  });
+
   /** Send takes a count a person left short; the order keeps "7 of 10". What nobody chose is still refused. */
   describe("W-2904: an invoice goes out with a count a person left short", () => {
     const REVIEW = "409 ORDER_INVOICES_NEED_REVIEW";
