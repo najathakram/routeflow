@@ -1,9 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { Button, Modal } from "@routeflow/ui/web";
+import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { apiClient } from "@/lib/api-client";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
+import { useUpdateProduct } from "@/lib/api/products";
+import { expectedPackFor } from "@/lib/product-edit-unit";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
 
 export type PackReading = "box" | "piece";
@@ -273,4 +278,66 @@ export function usePackReadingSave(mutation: Mutation) {
   };
 
   return { mutate, mutateAsync, dialog: <PackReadingQuestion opener={opener} /> };
+}
+
+type FirstSize = { name: string; n: number; held: PackHeld };
+
+/** W-3356 G2: `n` typed on a product that had no box size when last read, and has stock or a cost to ask about. */
+export function firstSize(p: any, name: string, n: number): FirstSize | null {
+  const held = packHeld(p);
+  const first = Number.isInteger(n) && n > 1 && !(p.unitsPerBox > 1);
+  return first && (held.stock !== 0 || held.cost) ? { name, n, held } : null;
+}
+
+/** Saves a row's first box size at once, through the product's own save and its question. Nobody has to press it. */
+export function FirstSizeSave(props: {
+  id: string;
+  first: FirstSize | null;
+  note?: string;
+  onSaved: (product: any) => void;
+}) {
+  const { id, first, note, onSaved } = props;
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { mutate, dialog } = usePackReadingSave(useUpdateProduct());
+  const reread = () => void qc.invalidateQueries(); // after an error too: the size may be saved
+  const press = useMutation({
+    mutationFn: (_: FirstSize) => apiClient.get(`/products/${id}`),
+    onError: reread,
+    onSuccess: ({ data: p }, { name, n }) => {
+      const size = { unitsPerBox: n, ...expectedPackFor({ unitsPerBox: n }, p) };
+      if (!(p.unitsPerBox > 1))
+        return mutate({ id, ...size }, { onSuccess: onSaved, onSettled: reread }, packHeld(p));
+      reread();
+      if (p.unitsPerBox === n) onSaved(p);
+      else toast({ title: `${name} already has a box size: ${p.unitsPerBox}.`, variant: "info" });
+    },
+  });
+  const busy = useIsMutating() > 0;
+  const ask = first?.held.stock
+    ? `${count(first.held.stock)} in stock: boxes or pieces?`
+    : `Cost ${dollars(first?.held.cost ?? 0)}: for a box or for one piece?`;
+  return (
+    <div className="mt-1 text-xs text-navy/70 empty:hidden">
+      {note ?? (first && ask)}
+      {!note && first && (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => press.mutate(first)}>
+          Save box size
+        </Button>
+      )}
+      {dialog}
+    </div>
+  );
+}
+
+/** After a save that left the question open: the numbers stay, and now count pieces. */
+export function unansweredCopy(rows: FirstSize[]) {
+  if (rows.length === 0) return undefined;
+  const { name, n, held } = rows[0];
+  const W = unitWords();
+  const [stays, open, size] =
+    rows.length === 1 && held.stock
+      ? [`stock stays ${count(held.stock)} and now counts`, name, n]
+      : ["stock and cost stay and now count", rows.length === 1 ? name : "each one", "the size"];
+  return `${rows.map((r) => r.name).join(", ")}: ${stays} as pieces. If those were boxes, open ${open}, clear ${W.base.other} per ${W.pack.lower}, save, enter ${size} again and choose Boxes.`;
 }

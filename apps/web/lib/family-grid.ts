@@ -31,6 +31,8 @@ export interface GridRow {
   pricePerUnit: string;
   /** "" = inherit the family cost (SA-606g). */
   standardCost: string;
+  /** W-3356 G2: said once the row's own button has saved its box size. */
+  sizeNote?: string;
 }
 
 export const blankRow = (key: string): GridRow => ({

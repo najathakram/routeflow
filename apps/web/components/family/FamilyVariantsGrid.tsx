@@ -82,6 +82,7 @@ export function FamilyVariantsGrid({
   showCostHint = true,
   maxRows = MAX_FAMILY_ROWS,
   focusId,
+  sizeNote,
 }: {
   rows: GridRow[];
   onChange: (rows: GridRow[]) => void;
@@ -96,6 +97,7 @@ export function FamilyVariantsGrid({
   maxRows?: number;
   /** K13 F18: a saved variant to bring into view (scroll, focus its link, mark it briefly) on arrival. */
   focusId?: string;
+  sizeNote?: (row: GridRow) => React.ReactNode;
 }) {
   const [marked, setMarked] = React.useState<string | null>(focusId ?? null);
   const tableRef = React.useRef<HTMLTableSectionElement>(null);
@@ -214,6 +216,7 @@ export function FamilyVariantsGrid({
                           )}
                         />
                       )}
+                      {!readOnly && c.field === "unitsPerBox" && sizeNote?.(r)}
                       {msg && (
                         <p id={`family-cell-${i}-${c.field}`} className="mt-1 text-xs text-danger">
                           {msg.message}

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useIsMutating } from "@tanstack/react-query";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
 import { isAccountAdmin } from "@/lib/auth";
@@ -35,6 +36,7 @@ import {
   useCompleteSetup,
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
+import { FirstSizeSave, firstSize, unansweredCopy } from "@/components/PackReadingAsk";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import {
   PRODUCT_IMPORT_COLUMNS,
@@ -696,9 +698,18 @@ function NumberingCard() {
 function FinishSetupRow({ product }: { product: IncompleteProduct }) {
   const { toast } = useToast();
   const completeSetup = useCompleteSetup();
-  const [price, setPrice] = React.useState(product.pricePerUnit ?? "");
+  const [typedPrice, setPrice] = React.useState<string>();
+  const [saved, setSaved] = React.useState<{ unitsPerBox: number; pricePerUnit: string }>();
+  // Confirm sends the price touched or not, so an untouched field shows the one last saved or read.
+  const price = typedPrice ?? saved?.pricePerUnit ?? product.pricePerUnit ?? "";
   const [unitsPerBox, setUnitsPerBox] = React.useState(product.unitsPerBox?.toString() ?? "");
   const [saving, setSaving] = React.useState(false);
+  const busy = useIsMutating() > 0;
+  // The list reads one cost, whatever the method; the button's fresh read has both.
+  const read = { ...product, averageCost: product.standardCost };
+  const first = saved ? null : firstSize(read, product.name, parseInt(unitsPerBox, 10));
+  const description = unansweredCopy(first ? [first] : []);
+  const note = saved && `Box size ${saved.unitsPerBox} is saved.`;
 
   const confirm = () => {
     const data: { pricePerUnit?: number; unitsPerBox?: number } = {};
@@ -710,7 +721,8 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
     completeSetup.mutate(
       { id: product.id, data },
       {
-        onSuccess: () => toast({ title: `${product.name} is set up`, variant: "success" }),
+        onSuccess: () =>
+          toast({ title: `${product.name} is set up`, description, variant: "success" }),
         onError: (e: any) =>
           toast({
             title: "Could not finish setup",
@@ -752,11 +764,12 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
       </label>
       <button
         onClick={confirm}
-        disabled={saving}
+        disabled={saving || busy}
         className="self-end rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-40 transition-colors"
       >
         {saving ? "Saving…" : "Confirm"}
       </button>
+      <FirstSizeSave id={product.id} first={first} note={note} onSaved={setSaved} />
     </div>
   );
 }

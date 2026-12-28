@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useIsMutating } from "@tanstack/react-query";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAuth } from "@/lib/auth-context";
 import { useUpdateFamilyVariants } from "@/lib/api/product-families";
@@ -14,6 +15,7 @@ import {
   validateRows,
   type GridRow,
 } from "@/lib/family-grid";
+import { FirstSizeSave, firstSize, unansweredCopy } from "@/components/PackReadingAsk";
 import { FamilyVariantsGrid, type CellMessage } from "./FamilyVariantsGrid";
 
 export interface FamilyVariantSource {
@@ -124,6 +126,28 @@ export function FamilyVariantsEditor({
     setRows(next);
   };
 
+  const busy = useIsMutating() > 0;
+  // Judged on the variant as last read, not on the baseline: a lost answer may have saved the size.
+  const first = (r: GridRow) => {
+    const read = variants.find((v) => v.id === r.id);
+    return read && !r.sizeNote ? firstSize(read, r.name.trim(), Number(r.unitsPerBox)) : null;
+  };
+  // Cells and baseline both, or the next Save writes the old price back. A cell typed into keeps what was typed.
+  const takeSaved = (p: FamilyVariantSource) => {
+    const was = baseline.find((b) => b.id === p.id);
+    const take = (r: GridRow) => {
+      if (r.id !== p.id) return r;
+      const next = { ...r, sizeNote: `Box size ${p.unitsPerBox} is saved. Cancel keeps it.` };
+      for (const f of ["unitsPerBox", "pricePerUnit", "standardCost"] as const)
+        if (r[f] === was?.[f]) next[f] = str(p[f]);
+      return next;
+    };
+    setBaseline((rs) => rs.map(take));
+    setRows((rs) => rs.map(take));
+  };
+  const sizeNote = (r: GridRow) =>
+    r.id && <FirstSizeSave id={r.id} first={first(r)} note={r.sizeNote} onSaved={takeSaved} />;
+
   const cancel = () => {
     setEditing(false);
     setShowErrors(false);
@@ -144,10 +168,12 @@ export function FamilyVariantsEditor({
     }
     const sent = request;
     const sentRows = rows;
+    const description = unansweredCopy(rows.flatMap((r) => first(r) ?? []));
     update.mutate(sent, {
       onSuccess: () => {
         toast({
           title: `Variants saved (${sent.add?.length ?? 0} added, ${sent.update?.length ?? 0} changed)`,
+          description,
           variant: "success",
         });
         setEditing(false);
@@ -198,15 +224,10 @@ export function FamilyVariantsEditor({
         )}
         {editing && (
           <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setEditing(false)}
-              disabled={update.isPending}
-            >
-              Cancel
+            <Button size="sm" variant="secondary" onClick={() => setEditing(false)} disabled={busy}>
+              {!changed && rows.some((r) => r.sizeNote) ? "Close" : "Cancel"}
             </Button>
-            <Button size="sm" onClick={save} disabled={!changed} loading={update.isPending}>
+            <Button size="sm" onClick={save} disabled={!changed || busy} loading={update.isPending}>
               Save variants
             </Button>
           </div>
@@ -236,6 +257,7 @@ export function FamilyVariantsEditor({
         cellMessages={editing ? cellMessages : {}}
         readOnly={!editing}
         disabled={update.isPending}
+        sizeNote={sizeNote}
       />
     </div>
   );
