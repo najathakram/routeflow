@@ -15,7 +15,7 @@ import {
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
 import type {
-  ImportCostQuestion,
+  ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
@@ -61,7 +61,7 @@ import {
   importPaymentStatus,
 } from "./import-payment-status";
 import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
-import { parse } from "csv-parse/sync";
+import { parse, type Options } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
@@ -72,7 +72,7 @@ import {
 } from "./product-export-round-trip";
 import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
 import * as ladder from "./import-price-ladder";
-import { applyBoxCost, CostQuestion } from "./import-cost-per-box";
+import { applyBoxCost, BoxCostRows } from "./import-cost-per-box";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -82,6 +82,7 @@ import {
   resolveColumns,
   parseRow,
   withoutCustomerLiteralHeaders,
+  SAME_HEADER_TWICE,
 } from "./import-columns";
 import type { CustomerComplianceInput } from "../customers/customer-compliance-input";
 
@@ -246,7 +247,7 @@ export class ImportService {
     @Optional() private readonly requirementLabels?: ImportRequirementLabelService,
   ) {}
 
-  private parseCsv(buffer: Buffer): any[] {
+  private parseCsv(buffer: Buffer, options: Options<any> = {}): any[] {
     let records: any[];
     try {
       records = parse(buffer.toString("utf8"), {
@@ -256,6 +257,7 @@ export class ImportService {
         relax_quotes: true,
         trim: true,
         bom: true,
+        ...options,
       });
     } catch (e) {
       this.logger.error("CSV parse error", e);
@@ -2580,13 +2582,13 @@ export class ImportService {
     families?: ImportFamilySummary;
     /** SA-823 section 5: set INSTEAD of a result when the apply was queued; poll GET /import/products/jobs/:id. */
     queued?: { jobId: string; rows: number };
-    /** W-3297: is the Cost column per box or per piece? */
-    costQuestion?: ImportCostQuestion;
+    /** W-3297: the products whose Cost looks like the cost of a whole box. */
+    costRows?: ImportCostRow[];
   }> {
     const dryRun = !!opts?.dryRun;
-    const costQuestion = new CostQuestion(opts);
+    const boxCosts = new BoxCostRows(opts?.costRows);
     const impersonatedBy = opts?.impersonatedBy ?? null;
-    const rawRows = this.parseCsv(buffer);
+    const rawRows = this.parseCsv(buffer, SAME_HEADER_TWICE);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
     // ── SA-1193 K1: file-level entitlement gates — BEFORE any write-capable query, identical in dryRun and real. Every
     // gate whose column is present is asked (no short-circuit); a denied column is dropped and named, an outage refuses.
@@ -2687,7 +2689,6 @@ export class ImportService {
         userId,
         impersonatedBy,
         fileName: opts.fileName,
-        costIsPer: opts.costIsPer,
         costRows: opts.costRows,
         buffer,
       });
@@ -2947,7 +2948,7 @@ export class ImportService {
           }
           // ── Update: diff only fields with a DEFINED, DIFFERING parsed value ──────────────────
           const from = { row: rowNumber, stored: existing };
-          const box = await applyBoxCost(parsed.values, from, skipRow, costQuestion);
+          const box = await applyBoxCost(parsed.values, from, skipRow, boxCosts);
           if (box.refused) continue;
           const changes: Record<string, unknown> = {};
           const rowNotes: ImportNote[] = [];
@@ -3188,7 +3189,7 @@ export class ImportService {
         }
         const family = () => ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers);
         const from = { row: rowNumber, family };
-        const box = await applyBoxCost(parsed.values, from, skipRow, costQuestion);
+        const box = await applyBoxCost(parsed.values, from, skipRow, boxCosts);
         if (box.refused) continue;
         const dto: Record<string, unknown> = {
           name: createName,
@@ -3298,7 +3299,7 @@ export class ImportService {
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
-      ...costQuestion.result(rowPlans),
+      ...boxCosts.result(rowPlans),
     };
   }
 

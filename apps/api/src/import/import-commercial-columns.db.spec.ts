@@ -323,8 +323,8 @@ describeDb(
       expect(JSON.stringify(audits[0])).toContain("IMPORT");
     }, 30_000);
 
-    // W-3297: the import that undid a hand-corrected cost (7.25 back to the box figure 36.25), with its question answered
-    it("Cost 36.25 on a pack of 5, answered 'for a box', keeps 7.25; another business's product isn't touched", async () => {
+    // W-3297: the import that undid a hand-corrected cost (7.25 back to the box figure 36.25), with Box on its row
+    it("Cost 36.25 on a pack of 5, Box on its row, keeps 7.25; another business's product isn't touched", async () => {
       const sku = `${RUN_MARKER}-ASK`;
       const row = { name: "acme-ask-cola", sku, unit: "box", unitsPerBox: 5, pricePerUnit: 40 };
       const mine = await prisma.product.create({ data: { ...row, tenantId, standardCost: 7.25 } });
@@ -335,11 +335,7 @@ describeDb(
         data: { ...row, tenantId: other.id, standardCost: 36.25 },
       });
       createdProductIds.push(theirs.id);
-      const run = (opts: {
-        dryRun?: boolean;
-        costIsPer?: "box";
-        costRows?: Record<number, "box">;
-      }) =>
+      const run = (opts: { dryRun?: boolean; costRows?: number[] }) =>
         tenantCtx.run(tenantId, () =>
           importService.importProducts(Buffer.from(`SKU,Cost\n${sku},36.25\n`), "user-1", opts),
         );
@@ -347,19 +343,13 @@ describeDb(
         Number((await prisma.product.findUniqueOrThrow({ where: { id } })).standardCost);
       try {
         const seen = await run({ dryRun: true });
-        expect(seen.costQuestion).toMatchObject({
-          doubtful: 1,
-          boxed: 1,
-          example: { cost: 36.25, pack: 5, price: 40 },
-        });
-        expect((await run({ costIsPer: "box" })).unchanged).toBe(1);
+        expect(seen.costRows).toMatchObject([{ row: 1, per: "piece", piece: 36.25 }]);
+        expect((await run({ costRows: [1] })).unchanged).toBe(1);
         expect(await costOf(mine.id)).toBe(7.25);
 
-        await run({}); // no answer: as before, the figure lands as written
+        await run({}); // no choice: as before, the figure lands as written
         expect(await costOf(mine.id)).toBe(36.25);
-        await run({ costIsPer: "box" }); // the stored figure is repeated, so the answer for the file leaves it
-        expect(await costOf(mine.id)).toBe(36.25);
-        await run({ costRows: { 1: "box" } }); // Box on its own row repairs it
+        await run({ costRows: [1] }); // Box on its row repairs it
         expect(await costOf(mine.id)).toBe(7.25);
         expect(await costOf(theirs.id)).toBe(36.25);
       } finally {

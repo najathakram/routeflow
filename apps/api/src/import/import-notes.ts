@@ -76,7 +76,7 @@ export const boxCostAboveRateNote = (cell: string, rate: unknown): ImportNote =>
 });
 
 export const PACK_COST_ABOVE_PIECE_NOTE: ImportNote = {
-  text: "Cost is above the price of one piece (the price of a box divided by the pieces in it), so it may be the cost of a whole box.",
+  text: "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box.",
   next: "If so, put it in the Cost per box column, or correct it in the product editor.",
 };
 
@@ -102,7 +102,7 @@ export const pieceCostNotUsedNote = (piece: number, used: number): ImportNote =>
 
 export const pieceCostTooHighNote = (cost: number, n: number, price: number): ImportNote => ({
   text: `The cost of one piece, ${cost}, was not saved: one piece sells for less (a box of ${n} sells for ${money(price)}).`,
-  next: `If ${cost} is the cost of a box, put it in Cost per box. If one piece really costs ${cost}, put it in Cost and answer "For one piece", or use Set cost on the product.`,
+  next: `If ${cost} is the cost of a box, put it in Cost per box. If one piece really costs ${cost}, put it in Cost, or use Set cost on the product.`,
 });
 
 export const pieceCostKeptNote = (cost: number, before: number): ImportNote => ({

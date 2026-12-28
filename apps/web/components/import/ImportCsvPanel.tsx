@@ -69,16 +69,13 @@ import {
 } from "@/lib/import-skipped-columns-copy";
 import type { ImportColumnAlias } from "@routeflow/types";
 import type {
-  ImportCostIsPer,
-  ImportCostQuestion,
   ImportCostRow,
-  ImportCostRowAnswers,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
   ImportSkippedColumn,
 } from "@routeflow/types";
-import { basePriceText, costFromLevel, costPerSellingUnit } from "@routeflow/pricing";
+import { basePriceText } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 import { apiClient } from "@/lib/api-client";
 
@@ -161,8 +158,8 @@ export interface ImportCsvResult {
   families?: ImportFamilySummary;
   /** SA-823: set INSTEAD of a result when the server queued a large apply. */
   queued?: { jobId: string; rows: number };
-  /** W-3297: a Cost in the file looks like the cost of a whole box (products only). */
-  costQuestion?: ImportCostQuestion;
+  /** W-3297: the products whose Cost looks like the cost of a whole box (products only). */
+  costRows?: ImportCostRow[];
 }
 
 export interface ImportCsvPanelProps {
@@ -522,15 +519,12 @@ function SkippedColumnsNotice({
   );
 }
 
-/** W-3297: the answers a preview was made with, so the next request sends the same ones. */
-interface CostAnswers {
-  all?: ImportCostIsPer;
-  rows: ImportCostRowAnswers;
-}
-const answersOf = (q?: ImportCostQuestion): CostAnswers => ({
-  all: q?.answer,
-  rows: Object.fromEntries(q?.rows.filter((r) => r.chosen).map((r) => [r.row, r.per]) ?? []),
-});
+/** W-3297: the rows a preview read as a box cost, so the next request sends the same ones. */
+const boxRows = (rows: ImportCostRow[] = []) =>
+  rows.filter((r) => r.per === "box").map((r) => r.row);
+
+/** How many products the list shows before "Show all". */
+const COST_ROWS_SHOWN = 5;
 
 const costButton = (on: boolean) =>
   cn(
@@ -540,20 +534,14 @@ const costButton = (on: boolean) =>
       : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
   );
 
-/** How many products the list shows before "Show all". */
-const COST_ROWS_SHOWN = 5;
-
-/** What the import saves for one product, with its own Box / Piece choice. The figures come from the server. */
+/** What the import saves for one product, with its Box / Piece choice. The figures come from the server. */
 function CostRow({
   row: { name, per, piece, box },
   busy,
-  spoken,
   onPick,
 }: {
   row: ImportCostRow;
   busy: boolean;
-  /** The tapped product: its new figure is read out. */
-  spoken: boolean;
   onPick: (per: ImportCostRow["per"]) => void;
 }) {
   const figures = [`${formatMoney(box)} a box`, `${pieceCostText(piece)} a piece`];
@@ -562,7 +550,7 @@ function CostRow({
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
       <div className="min-w-0 flex-1 basis-40">
         <p className="break-words font-medium">{name}</p>
-        <p aria-live={spoken ? "polite" : "off"}>{figures.join(" = ")}</p>
+        <p aria-live="polite">{figures.join(" = ")}</p>
       </div>
       <div className="flex gap-2">
         {(["box", "piece"] as const).map((value) => {
@@ -586,82 +574,31 @@ function CostRow({
   );
 }
 
-/** W-3297: one question per file, and each product's own choice. A tap previews again; Import never waits for one. */
-function CostQuestion({
-  question,
+/** W-3297: the products whose Cost is too high for one piece. A tap previews again; Import never waits for one. */
+function CostRows({
+  rows,
   busy,
-  onAnswer,
+  onChoose,
 }: {
-  question: ImportCostQuestion;
+  rows: ImportCostRow[];
   busy: boolean;
-  onAnswer: (answers: CostAnswers) => void;
+  onChoose: (boxRows: number[]) => void;
 }) {
-  const titleId = React.useId();
+  const lineId = React.useId();
   const [showAll, setShowAll] = React.useState(false);
-  const { answer, example, rows } = question;
-  const [tapped, setTapped] = React.useState<number | null>(null);
-  const chosen = answersOf(question);
-  const different = rows.filter((r) => r.different);
-  const kept = rows.filter((r) => answer === "box" && r.per === "piece" && !r.chosen);
-  const toCheck = different.length;
-  const one = kept.length === 1;
-  // a line about one product has it in sight, and a tapped product stays there
-  const inSight = [different, kept].flatMap((list) => (list.length === 1 ? list[0].row : []));
-  const shown = rows.filter(
-    (r, i) => showAll || i < COST_ROWS_SHOWN || [...inSight, tapped].includes(r.row),
-  );
-  const { cost, pack, price, turns } = example;
-  const perPiece = pieceCostText(costFromLevel(String(cost), pack));
-  const choices: [ImportCostIsPer, string][] = [
-    ["box", turns ? `For a box: about ${perPiece} a piece` : "For a box"],
-    ["piece", `For one piece: ${formatMoney(costPerSellingUnit(cost, pack))} a box`],
-  ];
   return (
-    <div
-      role="group"
-      aria-labelledby={titleId}
-      className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
-    >
-      <p id={titleId} className="font-medium">
-        Is the cost for a box or for one piece?
+    <div className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy">
+      <p id={lineId}>
+        If the costs in this file are for a box, rename the Cost column to Cost per box and import
+        it again.
       </p>
-      <p className="mt-0.5">
-        This file says {formatMoney(cost)}. The product has {pack} in a box, and a box sells for{" "}
-        {formatMoney(price)}. “For a box” changes only products whose stored cost fits it. Below,
-        you can choose for each product.
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {choices.map(([value, words]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={answer === value}
-            aria-disabled={busy}
-            onClick={() => onAnswer({ all: value, rows: chosen.rows })}
-            className={cn(costButton(answer === value), "flex-1 basis-56")}
-          >
-            {words}
-          </button>
-        ))}
-      </div>
-      <p className="mt-3 font-medium">What Import saves</p>
-      <p role="status">
-        {toCheck > 0 &&
-          `${plural(toCheck, "product looks", "products look")} different. Check ${toCheck === 1 ? "it" : "them"} first.`}
-        {kept.length > 0 &&
-          ` ${plural(kept.length, "product stays", "products stay")} as written, because ${one ? "its cost" : "their costs"} may not be for a box. If ${one ? "it is, choose Box on the product, or put the cost" : "they are, choose Box on each product, or put the costs"} in the file's Cost per box column and import again.`}
-      </p>
-      <ul className="divide-y divide-surface-border">
-        {shown.map((r) => (
+      <ul aria-labelledby={lineId} className="divide-y divide-surface-border">
+        {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (
           <CostRow
             key={r.row}
             row={r}
             busy={busy}
-            spoken={tapped === r.row}
-            onPick={(per) => {
-              setTapped(r.row);
-              onAnswer({ all: answer, rows: { ...chosen.rows, [r.row]: per } });
-            }}
+            onPick={(per) => onChoose(boxRows(rows.map((x) => (x === r ? { ...x, per } : x))))}
           />
         ))}
       </ul>
@@ -711,7 +648,7 @@ export function ImportCsvPanel({
   latest.current = { onImported, toast, title, endpoint };
   const inputRef = React.useRef<HTMLInputElement>(null);
 
-  // An answer read for one file must never reach the next one, so a late preview of a replaced file is dropped.
+  // A choice made for one file must never reach the next one, so a late preview of a replaced file is dropped.
   const fileRef = React.useRef<File | null>(null);
   fileRef.current = file;
 
@@ -742,8 +679,8 @@ export function ImportCsvPanel({
     if (inputRef.current) inputRef.current.value = "";
   };
 
-  // The answer lives in the preview it made, so Import always sends the one behind the figures on the page.
-  const run = async (dryRun: boolean, cost = answersOf(preview?.costQuestion)) => {
+  // The choices live in the preview they made, so Import always sends the ones behind the figures on the page.
+  const run = async (dryRun: boolean, costRows = boxRows(preview?.costRows)) => {
     if (!file) return;
     setLoading(dryRun ? "preview" : "import");
     if (dryRun) {
@@ -753,15 +690,11 @@ export function ImportCsvPanel({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      if (Object.keys(cost.rows).length > 0) formData.append("costRows", JSON.stringify(cost.rows));
-      const res = await apiClient.post(
-        `${endpoint}?dryRun=${dryRun}${cost.all ? `&costIsPer=${cost.all}` : ""}`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-          timeout: 300_000, // 5 min for large files
-        },
-      );
+      if (costRows.length > 0) formData.append("costRows", costRows.join());
+      const res = await apiClient.post(`${endpoint}?dryRun=${dryRun}`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 300_000, // 5 min for large files
+      });
       const data = res.data as ImportCsvResult;
       if (dryRun) {
         if (fileRef.current === file) setPreview(data);
@@ -888,7 +821,7 @@ export function ImportCsvPanel({
   }, [focusKey]);
 
   const active = final ?? preview;
-  const costQuestion = !final && !job && !gateError ? preview?.costQuestion : undefined;
+  const costRows = !final && !job && !gateError ? preview?.costRows : undefined;
 
   return (
     <div className="space-y-3">
@@ -990,12 +923,12 @@ export function ImportCsvPanel({
         )}
       </div>
 
-      {costQuestion && (
-        <CostQuestion
-          question={costQuestion}
+      {costRows && (
+        <CostRows
+          rows={costRows}
           busy={loading !== null}
-          onAnswer={(answers) => {
-            if (loading === null) void run(true, answers);
+          onChoose={(chosen) => {
+            if (loading === null) void run(true, chosen);
           }}
         />
       )}
@@ -1069,10 +1002,6 @@ export function ImportCsvPanel({
               <>
                 {final ? "Import complete — " : job ? "Last preview — " : "Preview — "}
                 {summarize(active)}
-                {costQuestion &&
-                  !costQuestion.answer &&
-                  costQuestion.rows.some((r) => r.doubtful && !r.chosen) &&
-                  ". The question above asks if the cost is for a box or for one piece."}
               </>
             )}
           </span>
