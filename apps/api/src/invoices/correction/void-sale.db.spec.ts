@@ -39,6 +39,7 @@ import { AuditService } from "../../audit/audit.service";
 import { EntitlementsService } from "../../billing/entitlements.service";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import { NumberingService } from "../../import/numbering.service";
+import { InventoryService } from "../../inventory/inventory.service";
 import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
@@ -70,6 +71,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
+    await h.prisma.stockLot.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
     await h.prisma.driver.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
@@ -1930,5 +1932,314 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       );
       expect((await rows(c))[0].meta).toEqual({ fromStatus: "CONFIRMED" });
     });
+  });
+
+  describe("W-3319 the goods a voided delivered sale leaves out of stock", () => {
+    const as = <T>(s: Seeded, fn: () => Promise<T>): Promise<T> => h.tenantCtx.run(s.tenantId, fn);
+    const plainVoid = (s: Seeded, id = s.invoice.id) =>
+      as(s, () => h.invoicesService.voidInvoice(id, s.principal as any, { reason: "typed wrong" }));
+    /** What the invoice page reads. */
+    const field = async (s: Seeded): Promise<any> =>
+      ((await as(s, () => h.invoicesService.findOne(s.invoice.id, s.principal))) as any)
+        .goodsStillOut ?? null;
+    /** null, or per product "A 10". */
+    const sign = async (s: Seeded) =>
+      (await field(s))?.products.map((p: any) => `${p.name[0]} ${p.pieces}`) ?? null;
+    const inventory = () =>
+      new InventoryService(h.prisma, {
+        fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }),
+      } as any);
+    const count = (s: Seeded, quantity: number, productId = s.pA.id) =>
+      as(s, () =>
+        inventory().countProduct(
+          productId,
+          { mode: "SET", parts: [{ quantity }], reason: "COUNT_CORRECTION" } as any,
+          s.principal.sub,
+        ),
+      );
+    const move = async (s: Seeded, id: string, ...statuses: string[]) => {
+      for (const status of statuses)
+        // eslint-disable-next-line no-await-in-loop -- one step after the other
+        await as(s, () =>
+          h.orders.changeStatus(id, { status, reason: "fixing the sale" } as any, s.principal),
+        );
+    };
+    const voided = async (opts: Parameters<typeof seed>[0] = {}) => {
+      const s = await seed({ on: false, ...opts });
+      await plainVoid(s);
+      return s;
+    };
+    it("C-1 the void moves nothing: 90, and the page names 10 of A", async () => {
+      const s = await voided();
+      expect(await onHand(s.pA.id)).toBe(90);
+      const { orderNumber } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      const { id, name, unit, unitsPerBox } = s.pA;
+      expect(await field(s)).toEqual({
+        orderId: s.order.id,
+        orderNumber,
+        products: [{ id, name, unit, unitsPerBox, pieces: 10 }],
+        othersUnknown: false,
+      });
+    }, 90_000);
+
+    it.each([
+      [["CONFIRMED"]],
+      [["CONFIRMED", "PENDING"]],
+      [["CONFIRMED", "PENDING", "DRAFT"]],
+      [["PARTIALLY_DELIVERED"]],
+    ])(
+      "C-4 set back through %s, voided before or after: nothing to say, as on master",
+      async (steps) => {
+        const s = await seed({ on: false });
+        await move(s, s.order.id, ...steps);
+        await plainVoid(s);
+        expect([await field(s), await onHand(s.pA.id)]).toEqual([null, 90]);
+        const late = await voided();
+        await move(late, late.order.id, ...steps);
+        expect([await field(late), await onHand(late.pA.id)]).toEqual([null, 90]);
+      },
+      90_000,
+    );
+
+    it("C-4b set back and voided, delivered again, its new invoice voided, then counted: 100", async () => {
+      const s = await seed({ on: false });
+      await move(s, s.order.id, "CONFIRMED");
+      await plainVoid(s);
+      await move(s, s.order.id, "DELIVERED");
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, null]); // a live invoice again
+      const fresh = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      await plainVoid(s, fresh.id);
+      expect(await field(s)).toMatchObject({
+        products: [{ pieces: 10 }],
+      });
+      await count(s, 100);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([100, null]);
+    }, 90_000);
+
+    it("C-5 B refused at the door is still booked out: named too, until it is counted", async () => {
+      const s = await seed({ on: false, withB: true });
+      const id = s.lineB!.id;
+      await h.prisma.orderItem.update({ where: { id }, data: { deliveredQty: 0 } });
+      await h.prisma.deliveryMutation.updateMany({
+        where: { orderItemId: id },
+        data: { quantityDelivered: 0 },
+      });
+      await plainVoid(s);
+      expect(await sign(s)).toEqual(["A 10", "B 5"]);
+      await count(s, 100, s.pB.id);
+      expect([await onHand(s.pB.id), await sign(s)]).toEqual([100, ["A 10"]]);
+    }, 90_000);
+
+    it("C-6 one product counted before the void, one after it: only the second leaves", async () => {
+      const s = await seed({ on: false, withB: true });
+      await count(s, 91);
+      await plainVoid(s);
+      await count(s, 100, s.pB.id);
+      expect(await sign(s)).toEqual(["A 10"]);
+    }, 90_000);
+
+    it("C-7 a count of exactly what RouteFlow has leaves no trace: still named, 90", async () => {
+      const s = await voided();
+      await count(s, 90);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, ["A 10"]]);
+    }, 90_000);
+
+    it("C-8 a box size given after the sale: the line has none of its own, so nothing is said, as on master", async () => {
+      const s = await seed({ on: false });
+      const size = (unitsPerBox: number) =>
+        h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox } });
+      await plainVoid(s);
+      expect(await sign(s)).toEqual(["A 10"]);
+      await size(6);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, null]);
+    }, 90_000);
+
+    it.each(["asked for", "approved", "received", "cancelled"])(
+      "C-10 2 of A on a return that is %s: A leaves the list unless it was cancelled, B stays",
+      async (state) => {
+        const s = await voided({ withB: true });
+        const { returns } = await returnsServices();
+        await as(s, async () => {
+          const items = [{ productId: s.pA.id, qty: 2 }];
+          const r: any = await returns.create(
+            { orderId: s.order.id, reason: "EXCESS_ORDER", items },
+            s.principal.sub,
+            "TENANT_ADMIN",
+          );
+          if (state !== "asked for") await returns.approve(r.id);
+          if (state === "received") await returns.receive(r.id, s.principal.sub, { restock: true });
+          if (state === "cancelled") await returns.cancel(r.id, s.principal);
+        });
+        expect(await sign(s)).toEqual(state === "cancelled" ? ["A 10", "B 5"] : ["B 5"]);
+      },
+      90_000,
+    );
+
+    /** Real orders of the same customer, merged when there are two, delivered, billed and voided: what the page says. */
+    type Item = { qty: number; boxes?: number; pieces?: number; b?: true };
+    const realSale = async (
+      orders: Item[][],
+      opts: { pack?: number; merge?: "hand" | "hourly"; between?: (s: Seeded) => Promise<unknown> },
+    ) => {
+      const s = await seed({ on: false });
+      const start = await onHand(s.pA.id);
+      const pack = (unitsPerBox: number) =>
+        h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox } });
+      if (opts.pack) await pack(opts.pack);
+      for (const items of orders) {
+        const lines = items.map(({ b, ...i }) => ({ ...i, productId: b ? s.pB.id : s.pA.id }));
+        // eslint-disable-next-line no-await-in-loop -- the second order is the newer one
+        await as(s, () =>
+          h.orders.create({ customerId: s.customerId, items: lines } as any, s.principal),
+        );
+      }
+      if (opts.merge === "hand") await as(s, () => h.orders.forceConsolidateCustomer(s.customerId));
+      if (opts.merge === "hourly")
+        await as(s, () => h.orders.mergeAllPendingForCustomer(s.customerId));
+      const order = await h.prisma.order.findFirstOrThrow({
+        where: { tenantId: s.tenantId, id: { not: s.order.id } },
+      });
+      const t = { ...s, order } as Seeded;
+      await opts.between?.(t);
+      await move(t, order.id, "CONFIRMED", "DELIVERED");
+      t.invoice = (await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: order.id, status: { not: "VOID" } },
+      })) as any;
+      await plainVoid(t);
+      return { t, out: start - (await onHand(s.pA.id)) };
+    };
+    const cutTo = (qty: number) => async (s: Seeded) => {
+      const lines = await h.prisma.orderItem.findMany({ where: { orderId: s.order.id } });
+      const items = lines.map((l) => ({
+        id: l.id,
+        productId: l.productId,
+        qty: l.productId === s.pA.id ? qty : Number(l.qty),
+      }));
+      await as(s, () => h.orders.updateOrderItems(s.order.id, { items } as any, s.principal));
+    };
+
+    it.each(["hand", "hourly"] as const)(
+      "C-13 two orders merged by the %s merge (A 10; A 5, B 4): 15 of A are out, so A isn't named; B 4 is",
+      async (merge) => {
+        const { t, out } = await realSale([[{ qty: 10 }], [{ qty: 5 }, { qty: 4, b: true }]], {
+          merge,
+        });
+        expect([out, await sign(t)]).toEqual([15, ["B 4"]]);
+        expect(await field(t)).toMatchObject({ othersUnknown: true });
+      },
+      90_000,
+    );
+
+    it("C-13 merged boxes, a merged order cut before delivery, a box size given after it: A isn't named", async () => {
+      const box = { qty: 24, boxes: 1, pieces: 0 };
+      const boxes = await realSale([[box], [box]], { merge: "hand", pack: 24 });
+      expect([boxes.out, await sign(boxes.t)]).toEqual([48, null]);
+      const cut = await realSale([[{ qty: 10 }], [{ qty: 5 }]], {
+        merge: "hand",
+        between: cutTo(12),
+      });
+      expect([cut.out, await sign(cut.t)]).toEqual([12, null]);
+      const later = await realSale([[{ qty: 10 }], [{ qty: 5 }]], { merge: "hand" });
+      await h.prisma.product.update({ where: { id: later.t.pA.id }, data: { unitsPerBox: 12 } });
+      expect([later.out, await sign(later.t)]).toEqual([15, null]);
+      // its line taken off the bill after delivery: the line keeps what was delivered
+      const off = { status: "CANCELLED" as const, qty: 0 };
+      await h.prisma.orderItem.updateMany({ where: { orderId: later.t.order.id }, data: off });
+      expect(await sign(later.t)).toBeNull();
+    }, 180_000);
+
+    it.each<[string, Item, number, Parameters<typeof realSale>[1]]>([
+      ["2 boxes of 24", { qty: 48, boxes: 2, pieces: 0 }, 48, { pack: 24 }],
+      ["1 box of 24 and 3 pieces", { qty: 27, boxes: 1, pieces: 3 }, 27, { pack: 24 }],
+      ["cut from 10 to 6 before delivery", { qty: 10 }, 6, { between: cutTo(6) }],
+      [
+        "10, 2 of them free",
+        { qty: 10 },
+        10,
+        {
+          between: (s) =>
+            h.prisma.orderItem.updateMany({
+              where: { orderId: s.order.id },
+              data: { promoFreeUnits: 2 },
+            }),
+        },
+      ],
+    ])(
+      "C-14 %s: named with what left the stock",
+      async (_name, item, pieces, opts) => {
+        const { t, out } = await realSale([[item]], opts);
+        expect([out, await sign(t)]).toEqual([pieces, [`A ${pieces}`]]);
+      },
+      90_000,
+    );
+
+    it("C-14 a line with no pack of its own on a product in boxes: 1 for 10 pieces, then 10 (a merge) for 10, never named", async () => {
+      const s = await seed({ on: false });
+      const one = { qty: 1, deliveredQty: 1 };
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 10 } });
+      const line = { id: s.lineA.id };
+      await h.prisma.orderItem.update({ where: line, data: one });
+      await plainVoid(s);
+      expect(await sign(s)).toBeNull();
+      await h.prisma.orderItem.update({ where: line, data: { qty: 10, deliveredQty: 10 } });
+      expect(await sign(s)).toBeNull(); // 100 pieces are out, the rows say 10
+    }, 90_000);
+
+    it("C-15 set back to Draft, sent out and voided again (W-3410): taken twice (80), so 20 for a sale of 10 isn't named", async () => {
+      const s = await voided();
+      await move(s, s.order.id, "CONFIRMED", "PENDING", "DRAFT", "PENDING", "CONFIRMED");
+      await move(s, s.order.id, "DELIVERED");
+      const fresh = await h.prisma.invoice.findFirstOrThrow({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      await plainVoid(s, fresh.id);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([80, null]);
+      // a box of 2 given later makes the line read 20 as well: still not a figure to name
+      await h.prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 2 } });
+      expect(await sign(s)).toBeNull();
+    }, 90_000);
+
+    it("C-14 delivered 6 of 10: the 10 of the stock rows, as the stock shows", async () => {
+      const s = await seed({ on: false });
+      await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: { deliveredQty: 6 } });
+      await plainVoid(s);
+      expect([await onHand(s.pA.id), await sign(s)]).toEqual([90, ["A 10"]]);
+    }, 90_000);
+
+    it("C-12 a variant is named with its family", async () => {
+      const s = await voided();
+      const family = { tenantId: s.tenantId, name: "Acme Soda", unit: "ea", pricePerUnit: 5 };
+      const { id } = await h.prisma.product.create({ data: family });
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { parentProductId: id, variantName: "Classic" },
+      });
+      expect(await field(s)).toMatchObject({
+        products: [{ name: "Acme Soda - Classic" }],
+        othersUnknown: false,
+      });
+    }, 90_000);
+
+    it.each<[string, (s: Seeded) => Promise<unknown>, boolean?]>([
+      ["a live invoice", async () => undefined],
+      [
+        "a cancelled order",
+        async (s) => {
+          await plainVoid(s);
+          await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "CANCELLED" } });
+        },
+      ],
+      ["an order that never went out", (s) => plainVoid(s), false],
+    ])(
+      "C-9 %s: nothing to say",
+      async (_name, act, shipped = true) => {
+        const s = await seed({ on: false, shipped });
+        await act(s);
+        expect(await field(s)).toBeNull();
+      },
+      90_000,
+    );
   });
 });

@@ -1,6 +1,5 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
-import { openCreditBalance } from "@/lib/api/credit-notes";
 import { fmt } from "@/lib/formatting";
 import { cashAndCredit } from "@/lib/refund-toast";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
@@ -174,6 +173,7 @@ export function creditOutcomeLine(
   if (context === "thisOrder") return `${base} and goes toward this order when you save.`;
   return `${base}.`;
 }
+export const NO_CREDIT_MEMO_SAVED = "Return saved. No credit memo.";
 /** W-712: the confirm button names the action and the amount. */
 export function takeBackCreditLabel(amount: string): string {
   return `Take back items and give ${amount} store credit`;
@@ -191,16 +191,15 @@ export function refundedLine(tender: InlineRefundTender | undefined, amount: str
 export function storeCreditAddedLine(amount: string): string {
   return `${amount} given as store credit.`;
 }
-/** W-2861: what came off invoices, as Give credit says it; "store credit" only for what is left over. */
-export function creditResultLine(
+/** W-3184: the return's last screen, from the save's own answer; "store credit" is never a guess. */
+export function returnCreditLine(
   amount: string,
-  memo?: Parameters<typeof openCreditBalance>[0],
+  line?: { used: number; left: number; on: string[] },
 ): string {
-  const used = Number(memo?.amountUsed ?? 0);
-  if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
-  const left = openCreditBalance(memo);
-  const came = `${fmt(used)} came off invoices.`;
-  return left > 0 ? `${came} ${storeCreditAddedLine(fmt(left))}` : came;
+  if (!line) return `${amount} credited.`;
+  if (!(line.used > 0)) return storeCreditAddedLine(amount);
+  const came = `${fmt(line.used)} came off ${line.on.join(", ") || "invoices"}.`;
+  return line.left > 0 ? `${came} ${storeCreditAddedLine(fmt(line.left))}` : came;
 }
 /** The hand-over instruction that follows `refundedLine` (the amount is already stated there). */
 export function handOverLine(tender: InlineRefundTender): string {

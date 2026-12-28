@@ -10,6 +10,7 @@ import type { VendorBill } from "@/lib/api/vendor-bills";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { billBalance, isOverdue } from "../bill-due";
 import { SupplierNameLink } from "./SupplierBillsFilter";
+import { TakenOutOfStockMark } from "./TakenOutOfStock";
 
 /**
  * The bill table's columns, in order (W-2855). Every header is here: a new column goes in this list, so the business
@@ -103,6 +104,7 @@ export function BillsList({
                   badges={
                     <>
                       {show("status") && <Badge status={bill.status} />}
+                      {bill.takenOutOfStock && <TakenOutOfStockMark />}
                       {bill.status === "DRAFT" &&
                         ((bill.items ?? []).length === 0 ||
                           (bill.items ?? []).some((i) => !i.productId)) && (
@@ -287,6 +289,11 @@ export function BillsList({
                       </td>
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
                         {bill.billNumber}
+                        {bill.takenOutOfStock && (
+                          <span className="ml-2 font-sans">
+                            <TakenOutOfStockMark />
+                          </span>
+                        )}
                         {/* With Due date hidden the late mark moves here. */}
                         {!show("dueDate") && overdue && (
                           <span className="ml-1.5 font-sans text-xs font-semibold text-red-500">

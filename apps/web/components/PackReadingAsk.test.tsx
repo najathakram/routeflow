@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { cleanup, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
@@ -17,15 +17,17 @@ function Harness({
   options,
   useAsync,
   held = { stock: 240, cost: null },
+  unitsPerBox = 24,
 }: {
   mutation: { mutate: jest.Mock; mutateAsync: jest.Mock };
   onResult?: (r: unknown) => void;
   options?: Record<string, unknown>;
   useAsync?: boolean;
   held?: { stock: number; cost: number | null };
+  unitsPerBox?: number;
 }) {
   const save = usePackReadingSave(mutation as any);
-  const vars = { id: "p1", name: "Acme", unitsPerBox: 24 };
+  const vars = { id: "p1", name: "Acme", unitsPerBox };
   return (
     <>
       <button
@@ -188,6 +190,100 @@ describe("W-2159: stock and cost both held", () => {
       packReading: "box",
       costAnswer: "piece",
     });
+  });
+});
+
+describe("W-3356: what the bills say", () => {
+  const said = (bills: { cameIn: number; wentOut: number } | null) => ({
+    response: { status: 409, data: { ...required.response.data, ...bills } },
+  });
+  const NUMBERS = { cameIn: 100, wentOut: 8 };
+  const COUNTED = "If you bought 20 cases of 5, your bills already counted them as 100.";
+  const SHELF =
+    "If 100 single pieces came in and 8 boxes of 5 went out, the shelf holds 60. In that case save as Pieces, then count the shelf. If 100 boxes came in, not 20, save as Boxes.";
+
+  /** The question on a pack of 5 with 92 at $10.00, through the page's save or the list's. */
+  const open = async (bills: typeof NUMBERS | null, useAsync = false, cost: number | null = 10) => {
+    const user = userEvent.setup();
+    const mutation = {
+      mutate: jest.fn((_vars, opts) => opts.onError(said(bills))),
+      mutateAsync: jest.fn().mockRejectedValueOnce(said(bills)),
+    };
+    const held = { stock: 92, cost };
+    renderWithProviders(
+      <Harness mutation={mutation} useAsync={useAsync} held={held} unitsPerBox={5} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Pieces" });
+    mutation.mutate.mockImplementation(() => undefined);
+    mutation.mutateAsync.mockResolvedValue({});
+    return { user, sent: useAsync ? mutation.mutateAsync : mutation.mutate };
+  };
+  const words = () => screen.getByRole("dialog").textContent ?? "";
+
+  it.each([
+    ["the product page", false],
+    ["the products list", true],
+  ])(
+    "W1: both sentences on %s, and no cost for someone who may not see it",
+    async (_, useAsync) => {
+      await open(NUMBERS, useAsync, null);
+      expect(screen.getByText(`${COUNTED} ${SHELF}`)).toBeInTheDocument();
+      expect(
+        screen.getByText("Stock stays 92 pieces, and cost per piece stays as it is."),
+      ).toBeInTheDocument();
+      expect(words()).not.toContain("$");
+    },
+  );
+
+  it("W2 guard: the buttons, the steps and what they send are the same with and without the numbers", async () => {
+    for (const bills of [NUMBERS, null]) {
+      const { user, sent } = await open(bills);
+      expect(
+        screen.getByText("1 of 2 · Your stock shows 92. Boxes or pieces?"),
+      ).toBeInTheDocument();
+      expect(words()).toContain("Stock will be 460 pieces (92 × 5).");
+      await user.click(screen.getByRole("button", { name: "Pieces" }));
+      const piece = await screen.findByRole("button", { name: "One piece" });
+      expect(words()).not.toContain("your bills");
+      expect(words()).not.toContain("the shelf holds");
+      await waitFor(() => expect(piece).toBeEnabled());
+      await user.click(piece);
+      await waitFor(() => expect(sent).toHaveBeenCalledTimes(2));
+      expect(sent.mock.calls[1][0]).toEqual({
+        id: "p1",
+        name: "Acme",
+        unitsPerBox: 5,
+        packReading: "piece",
+        costAnswer: "piece",
+      });
+      cleanup();
+    }
+  });
+
+  it("W3 guard: without the numbers, today's words", async () => {
+    await open(null);
+    expect(words()).not.toContain("your bills");
+    expect(words()).not.toContain("the shelf holds");
+    expect(screen.getByText("Stock stays 92 pieces.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["nothing went out", { cameIn: 100, wentOut: 0 }],
+    ["boxes would leave less than zero", { cameIn: 100, wentOut: 21 }],
+  ])("W4: no second sentence when %s", async (_, bills) => {
+    await open(bills);
+    expect(screen.getByText(COUNTED)).toBeInTheDocument();
+    expect(words()).not.toContain("the shelf holds");
+  });
+
+  it("one case and one box read as one", async () => {
+    await open({ cameIn: 5, wentOut: 1 });
+    expect(
+      screen.getByText(
+        "If you bought 1 case of 5, your bills already counted it as 5. If 5 single pieces came in and 1 box of 5 went out, the shelf holds 0. In that case save as Pieces, then count the shelf. If 5 boxes came in, not 1, save as Boxes.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 

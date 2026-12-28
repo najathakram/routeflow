@@ -116,7 +116,7 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
         }
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
-        cancelsSale={invoice.voidCancelsSale}
+        sale={invoice}
       />
     </div>
   );

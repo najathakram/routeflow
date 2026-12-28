@@ -77,6 +77,8 @@ export function isMovableBillPayment(p: Pick<VendorBillPayment, "method" | "supp
 
 export interface VendorBill {
   id: string;
+  /** W-3320: put back to draft and not received since: its goods are out of stock. */
+  takenOutOfStock?: boolean;
   billNumber: string;
   supplierId: string;
   supplier?: { id: string; name: string; contactName?: string; address?: string };

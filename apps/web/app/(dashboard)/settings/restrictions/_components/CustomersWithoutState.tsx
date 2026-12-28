@@ -409,10 +409,13 @@ function BucketList({
 }) {
   const { toast } = useToast();
   const bulk = useBulkSetState();
-  const busyIds = React.useRef(new Set<string>());
+  // State, not a ref: the number in the bulk question follows a row whose save starts or fails.
+  const [busyIds, setBusyIds] = React.useState<ReadonlySet<string>>(new Set());
   const setBusy = React.useCallback((id: string, busy: boolean) => {
-    if (busy) busyIds.current.add(id);
-    else busyIds.current.delete(id);
+    setBusyIds((ids) => {
+      if (ids.has(id) === busy) return ids;
+      return new Set(busy ? [...ids, id] : [...ids].filter((x) => x !== id));
+    });
   }, []);
   const [extra, setExtra] = React.useState<UnknownStateRow[]>([]);
   const [cursor, setCursor] = React.useState<string | null>(first.nextCursor);
@@ -452,7 +455,7 @@ function BucketList({
     if (!bulkState || bucket === "needsDefault") return;
     setBulkError(false);
     const ids = rows
-      .filter((r) => !busyIds.current.has(r.customerId))
+      .filter((r) => !busyIds.has(r.customerId))
       .slice(0, BULK_MAX)
       .map((r) => r.customerId);
     bulk.mutate(
@@ -553,7 +556,7 @@ function BucketList({
           {bulkState && (
             <p className="text-sm text-navy">
               {bulkConfirmLine(
-                Math.min(rows.filter((r) => !busyIds.current.has(r.customerId)).length, BULK_MAX),
+                Math.min(rows.filter((r) => !busyIds.has(r.customerId)).length, BULK_MAX),
                 stateLabel(bulkState),
               )}
             </p>

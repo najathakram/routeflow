@@ -1,5 +1,6 @@
 import * as React from "react";
 import { act } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { RecordInlineReturnDialog } from "./RecordInlineReturnDialog";
 import type { InlineReturnQuoteResponse, InlineReturnRefundEligibility } from "@routeflow/types";
@@ -208,6 +209,14 @@ describe("choice block visibility", () => {
     await toQuote(quote({ customerIsWalkIn: true }));
     expect(screen.queryByText(/store credit for/i)).toBeNull();
     expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
+  });
+
+  it("the earlier returns scroll with the form, not in the fixed header; the other doors have none (W-3140)", async () => {
+    const past = "Already returned: 2 pcs on Dec 26, 2026, $20.00 refunded.";
+    await openAndAsk({ note: "This form shows the whole sale.", past });
+    const line = screen.getByText(past);
+    expect(screen.getByText("For Acme Foods. This form shows the whole sale.")).toBeInTheDocument();
+    expect(line.parentElement).toContainElement(screen.getByText(/what came back/i));
   });
 
   it("W21b: closing hands focus to onCloseAutoFocus (the opener restores it)", async () => {
@@ -902,6 +911,7 @@ describe("refund flow", () => {
       ...RECORD,
       creditNoteId: "cn-1",
       refundAmount: "12.4000",
+      creditLine: { used: 12.4, left: 0, on: ["INV-7"] },
     });
     const { onRecorded } = await refundFlow();
     fireEvent.click(confirmBtn(/^take back items and refund/i));
@@ -913,8 +923,10 @@ describe("refund flow", () => {
       expect(onRecorded).toHaveBeenCalledWith(expect.anything(), {
         resolution: "STORE_CREDIT",
         amount: 12.4,
+        creditLine: { used: 12.4, left: 0, on: ["INV-7"] },
       }),
     );
+    expect(screen.getByText("$12.40 came off INV-7.")).toBeInTheDocument();
     expect(captureMutate).toHaveBeenCalledTimes(1);
     expect(refundReturn).toHaveBeenCalledTimes(1);
   });
@@ -1282,12 +1294,58 @@ describe("SA-929: the words after submit come from the server's answer", () => {
     );
   });
 
+  // the price changed between the quote and the save: the answer's stored split is right, the quote is not
+  const FREE = { creditNoteId: null, creditSubtotal: "0", creditTax: "0", creditCategoryTax: "0" };
+  it("a return saved at 0.00 never names the quoted amount (W-3140)", async () => {
+    const { onRecorded } = await toQuote(quote({ total: 20, canRefund: false }));
+    fireEvent.click(confirmBtn(/^take back items/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk({ ...RECORD, ...FREE, status: "RECEIVED", refundAmount: null });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Return saved\. No credit memo\.$/,
+    );
+    expect(onRecorded.mock.calls[0][1]).toMatchObject({ amount: 0 });
+  });
+
+  it("a return worth 0.00 says there is no credit memo (W-3140)", async () => {
+    await toQuote(quote({ total: 0, canRefund: false }));
+    fireEvent.click(confirmBtn(/^take back items/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk({ ...RECORD, status: "RECEIVED", creditNoteId: null, refundAmount: null });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Return saved\. No credit memo\.$/,
+    );
+  });
+
+  // the order page and the invoice share one cached returns list: a refund is its own call, after the save's refresh
+  it.each([
+    ["paid", () => refundReturn.mockResolvedValue({ ...RECORD, refundAmount: "12.4000" })],
+    [
+      "already done (the first answer was lost)",
+      () => refundReturn.mockRejectedValue(apiErr(409, "RETURN_ALREADY_RESOLVED")),
+    ],
+  ])("the returns lists are read again after a refund that was %s", async (_what, arrange) => {
+    arrange();
+    const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+    await refundFlow();
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalled());
+    captureOk();
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["returns"] }));
+    spy.mockRestore();
+  });
+
   it("a store-credit answer reads 'given as store credit' with the server's figure", async () => {
     const { onRecorded } = await toQuote(quote());
     fireEvent.click(confirmBtn(/^take back items and give \$12\.40 store credit$/i));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
-    captureOk({ ...RECORD, creditNoteId: "cn-1", refundAmount: "10.0000" });
-    await screen.findByText("$10.00 given as store credit.");
+    captureOk({
+      ...RECORD,
+      creditNoteId: "cn-1",
+      refundAmount: "10.0000",
+      creditLine: { used: 4, left: 6, on: ["INV-7"] },
+    });
+    await screen.findByText("$4.00 came off INV-7. $6.00 given as store credit.");
     expect(onRecorded).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ resolution: "STORE_CREDIT", amount: 10 }),
