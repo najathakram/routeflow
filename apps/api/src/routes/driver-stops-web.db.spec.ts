@@ -435,6 +435,65 @@ describeDb("SA-1098 PR-2 driver stop on the web — real Postgres", () => {
     expect(Number(lines?.deliveredQty ?? 0)).toBe(10);
   });
 
+  it.each([true, false])(
+    "W-2900: one line short and one refused, the draft saved, then the next visit bills the rest once (invoice-first: %s)",
+    async (led) => {
+      const s = await seedRun(`w2900${led ? "1" : "0"}`, 2);
+      const [first, later] = s.stops;
+      const where = { orderId: first.orderId, status: { not: "VOID" as const } };
+      const now = async () => {
+        const [bill, ...more] = await prisma.invoice.findMany({ where, include: { items: true } });
+        const order = await prisma.order.findUniqueOrThrow({ where: { id: first.orderId } });
+        return { bill, figures: [Number(bill.total), more.length, Number(order.total)] };
+      };
+      const service = invoicesService as any;
+      const was = service.featureConfig;
+      service.featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
+      try {
+        await driverComplete(s, first, web(first, 3, 0), "k-w2900a");
+        await prisma.order.update({
+          where: { id: first.orderId },
+          data: { status: "PARTIALLY_DELIVERED" },
+        });
+        const { bill } = await now();
+        const kept = bill.items.map((it) => ({
+          id: it.id,
+          orderItemId: it.orderItemId,
+          productId: it.productId,
+          description: it.description,
+          qty: Number(it.qty),
+          unitPrice: 8,
+          taxRate: 0,
+        }));
+        const charge = { description: "Acme Charge", qty: 1, unitPrice: 15, taxRate: 0 };
+        await tenantCtx.run(s.tenantId, () =>
+          invoicesService.update(bill.id, { items: [...kept, charge] } as never),
+        );
+        // 3 at 8.00 and the charge; the order keeps 10 at 8.00 and 4 at 5.00
+        expect((await now()).figures).toEqual([39, 0, 100]);
+        await prisma.order.update({
+          where: { id: first.orderId },
+          data: { routeRunStopId: later.stopId, status: "OUT_FOR_DELIVERY" },
+        });
+        const came = (id: string, quantityDelivered: number) => ({
+          orderItemId: id,
+          type: "DELIVERED",
+          quantityDelivered,
+        });
+        const deliveries = [
+          came(first.line1.id, 7),
+          came(first.line2.id, 4),
+          came(later.line1.id, 10),
+          came(later.line2.id, 4),
+        ];
+        await driverComplete(s, later, { deliveries }, "k-w2900b");
+        expect((await now()).figures).toEqual([115, 0, 100]);
+      } finally {
+        service.featureConfig = was;
+      }
+    },
+  );
+
   it("D-16 (pin): a REFUSED line never bills, whichever answer the server gives", async () => {
     const s = await seedRun("d16", 2);
     const st = s.stops[0];

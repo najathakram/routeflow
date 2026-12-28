@@ -86,6 +86,8 @@ export async function recomputeOrderFromInvoices(
   );
 
   const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
+  // W-2900: another visit can bring what this one left, so a line billed short of its count stays on the order
+  const revisit = order.status === "REFUSED" || order.status === "PARTIALLY_DELIVERED";
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
   // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).
   const coverage = isWholeSaleRestatement(order.lineItems as any[], invoices as any[])
@@ -96,7 +98,7 @@ export async function recomputeOrderFromInvoices(
         order,
         byTarget,
         invoices,
-        deliveredBasis,
+        deliveredBasis: revisit ? { ...deliveredBasis, byLineId: new Map() } : deliveredBasis,
         ambiguousLineIds,
       });
   logSkippedMatches(host.logger, orderId, freeformSkipped, coverage);
@@ -108,7 +110,7 @@ export async function recomputeOrderFromInvoices(
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     // W-3234: where the invoice leads, the next order save rebuilds the invoices from the order, so what was typed beside a
     // line billed short must be on it. A line two order lines could mean: nothing is guessed, as today.
-    const follows = coverage.skippedAmbiguousLineIds.length === 0 && led;
+    const follows = coverage.skippedAmbiguousLineIds.length === 0 && (led || revisit);
     if (!follows) {
       await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
       return coverage.totals;

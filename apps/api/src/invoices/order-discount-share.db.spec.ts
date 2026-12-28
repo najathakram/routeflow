@@ -252,14 +252,15 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
             orderId: order.id,
             orderItemId: ids[i],
             productId: li.productId,
-            type: "DELIVERED",
+            type: qty ? "DELIVERED" : "REFUSED",
             quantityDelivered: qty - Number(li.deliveredQty ?? 0),
           };
           await p.deliveryMutation.create({ data });
           await p.orderItem.update({ where: { id: ids[i] }, data: { deliveredQty: qty } });
         }
         const short = spec.some(([qty], i) => (came[i] ?? 0) < qty);
-        const status = short ? "PARTIALLY_DELIVERED" : "DELIVERED";
+        const none = came.every((qty) => !qty);
+        const status = none ? "REFUSED" : short ? "PARTIALLY_DELIVERED" : "DELIVERED";
         await p.order.update({ where: { id: order.id }, data: { status } });
         await run(() =>
           p
@@ -2058,6 +2059,119 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       expect((await s.bills())[1]).toBe("50.00 (0.00)");
     }, 60_000);
   });
+
+  describe.each([true, false])(
+    "W-2900: goods a visit left behind stay on the order (invoice-first: %s)",
+    (led) => {
+      type World = Awaited<ReturnType<typeof world>>;
+      const CHARGE = { description: "Acme Charge", qty: 1, unitPrice: 15, taxRate: 0 };
+      const SHORT = [6, 5, 2];
+      const NONE = [0, 0, 0];
+      const out = async (s: World) => {
+        const { bills, order, stock } = await s.money();
+        return [bills.map((b) => b.split(" ")[1]).join(" + "), order, stock];
+      };
+      /** 76.00 on the order; `came` is what the visit delivered of A, B and C. */
+      const visited = async (came: number[], more: Opt = {}, before?: (s: World) => unknown) => {
+        const s = await world({ exempt: true, disc: 0, led, ...more });
+        await before?.(s);
+        await s.rest();
+        await s.book();
+        await s.deliver(...came);
+        return s;
+      };
+      it.each<[string, number[], (s: World) => Promise<unknown>, string, number]>([
+        ["1: short, A at 4.00", SHORT, (s) => s.typeA({ unitPrice: 4 }), "50.00", 66],
+        ["2: short, shipping 7.00", SHORT, (s) => s.save(0, { shippingFee: 7 }), "63.00", 83],
+        ["3: short, a charge", SHORT, (s) => s.typeA({}, CHARGE), "71.00", 76],
+        ["4: refused, a charge", NONE, (s) => s.typeA({}, CHARGE), "15.00", 76],
+        ["5: refused, shipping 7.00", NONE, (s) => s.save(0, { shippingFee: 7 }), "7.00", 83],
+        [
+          "7: short, A at 4.00, then A to 8",
+          SHORT,
+          async (s) => {
+            await s.typeA({ unitPrice: 4 });
+            await s.typeA({ qty: 8 });
+          },
+          "58.00",
+          66,
+        ],
+        ["6b: refused, a note", NONE, (s) => s.note("call first"), "0.00", 76],
+        [
+          "6b: refused, A to 5 on the order",
+          NONE,
+          (s) => s.edit({ id: s.ids[0], qty: 5 }),
+          "0.00",
+          51,
+        ],
+      ])(
+        "%s",
+        async (name, came, edit, bill, order) => {
+          const s = await visited(came);
+          await edit(s);
+          const right = [bill, order, name.endsWith("on the order") ? -12 : -17];
+          expect(await out(s)).toEqual(right);
+          await s.typeA({});
+          await s.note("call first");
+          expect(await out(s)).toEqual(right);
+        },
+        60_000,
+      );
+
+      it("9: two boxes of 12 with tax and a category tax: the box left behind keeps the invoice's price", async () => {
+        const s = await visited(
+          [12, 5],
+          {
+            exempt: false,
+            levy: "piece",
+            lines: [
+              [24, 5],
+              [5, 4],
+            ],
+          },
+          (w) =>
+            h.prisma.orderItem.update({
+              where: { id: w.ids[0] },
+              data: { boxes: 2, pieces: 0, unitsPerBox: 12, unitPrice: 60 },
+            }),
+        );
+        const [bill, order] = await out(s);
+        await s.typeA({ unitPrice: 48 });
+        // one box of the two is billed: 12.00 less on the bill, 24.00 on the order, and 8.25 % of each
+        const less = (was: unknown, by: number) => roundMoney(Number(was) - by * 1.0825);
+        expect(await out(s)).toEqual([less(bill, 12).toFixed(2), less(order, 24), -29]);
+      }, 60_000);
+
+      it("9: two invoices on the order: neither bills the other's goods", async () => {
+        const s = await world({ exempt: true, disc: 0, led });
+        await s.part([1, 5]);
+        await s.rest();
+        await s.book();
+        await s.deliver(...SHORT);
+        const was = await s.bills();
+        await s.save(0, { shippingFee: 7 });
+        const now = await s.bills();
+        expect(now.slice(1)).toEqual(was.slice(1));
+        expect((await out(s)).slice(1)).toEqual([83, -17]);
+        await s.note("call first");
+        expect(await s.bills()).toEqual(now);
+      }, 60_000);
+
+      it.each(["DELIVERED", "CONFIRMED", "CANCELLED"])(
+        "10: %s with a short count: as before",
+        async (status) => {
+          const s = await visited(SHORT);
+          await h.prisma.order.update({ where: { id: (await s.order()).id }, data: { status } });
+          const was = (await out(s)).slice(0, 2);
+          const typed = s.typeA({ unitPrice: 4 });
+          if (status === "DELIVERED") await typed;
+          else await expect(typed).rejects.toThrow("can't be sent or edited until the order is"); // as before
+          expect((await out(s)).slice(0, 2)).toEqual(status === "DELIVERED" ? ["50.00", 50] : was);
+        },
+        60_000,
+      );
+    },
+  );
 
   describe.each([true, false])(
     "W-2716: a delivered draft goes below what was paid on it (invoice-first: %s)",

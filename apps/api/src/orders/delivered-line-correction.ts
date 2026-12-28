@@ -691,6 +691,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             })
           : undefined;
       heldCounts = rebuilds ? placed?.held : undefined;
+      // W-2900: nobody received a refused order's goods, so a save of it bills none of them, a line it just wrote included
+      if (rebuilds && lockedStatus === "REFUSED") {
+        const where = { orderId: i.order.id };
+        const now: any[] = await tx.orderItem.findMany({ where, select: { id: true } });
+        heldCounts = new Map(now.map((l) => [l.id, 0]));
+      }
       laterHeld = rebuilds ? undefined : placed?.held;
       recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock

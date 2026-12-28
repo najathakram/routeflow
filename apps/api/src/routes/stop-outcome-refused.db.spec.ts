@@ -650,6 +650,52 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     },
   );
 
+  it.each([true, false])(
+    "W-2900: everything refused, a note and a charge, then Deliver again bills it once (invoice-first: %s)",
+    async (led) => {
+      const s = await seedStop(`w2900${led ? "1" : "0"}`, [
+        { key: "A", lines: [{ qty: SOLD, price: 10 }] },
+      ]);
+      const { id: orderId, lineIds } = s.orders.A;
+      const productId = await bookStock(s, lineIds[0]);
+      const { id: invoiceId } = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      const now = async () => [
+        await liveInvoiceTotal(orderId),
+        Number((await orderRow(orderId)).total),
+        await stockOf(productId),
+      ];
+      const service = invoicesService as any;
+      const was = service.featureConfig;
+      service.featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
+      try {
+        await refuseTheStop(s, lineIds[0]);
+        await staffEdit(
+          s,
+          orderId,
+          { replaceAll: false, items: [], orderNotes: "call first" },
+          led,
+        );
+        expect(await now()).toEqual([0, 100, START - SOLD]);
+        const extra = { name: "Acme Extra", qty: 1, unitPrice: 20 };
+        await staffEdit(s, orderId, { replaceAll: false, items: [extra] }, led);
+        expect(await now()).toEqual([0, 120, START - SOLD]);
+        const items = [{ description: "Acme Charge", qty: 1, unitPrice: 15, taxRate: 0 }];
+        await tenantCtx.run(s.tenantId, () =>
+          invoicesService.update(invoiceId, { items } as never),
+        );
+        expect(await now()).toEqual([15, 120, START - SOLD]);
+        const added = await prisma.orderItem.findFirstOrThrow({
+          where: { orderId, name: extra.name },
+        });
+        await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(added.id, 1)]);
+        expect(await now()).toEqual([135, 120, START - SOLD]);
+      } finally {
+        service.featureConfig = was;
+      }
+    },
+    120_000,
+  );
+
   // W-2757: a boxed line a credit memo cites, plus a typed charge: the short visit closes and the draft is left alone.
   it("W-2757: a cited boxed line beside a typed charge: the stop closes, the draft stays", async () => {
     const s = await seedStop("w2757c", [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);

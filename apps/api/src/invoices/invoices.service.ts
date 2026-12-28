@@ -1465,10 +1465,10 @@ export class InvoicesService {
       if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
-    // SA-113a/B785: "delivered" bills the evidence-keyed basis (DeliveryMutation rows); a line
-    // with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
-    const evidenceBasis =
-      opts.basis === "delivered" ? await deliveredBasisByLine(db, orderId) : null;
+    // SA-113a/B785: "delivered", and a REFUSED order (W-2900), bill the evidence-keyed basis (DeliveryMutation
+    // rows); a line with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
+    const delivered = opts.basis === "delivered" || order.status === "REFUSED";
+    const evidenceBasis = delivered ? await deliveredBasisByLine(db, orderId) : null;
     const billable = order.lineItems
       .map((li: any) => ({
         li,
