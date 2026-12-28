@@ -707,7 +707,17 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
       { returns: [36, 4], out: 0, cash: 12, gone: 1, owed: 8, credit: 4, was: "0.00 owed" },
       { returns: [4, 36], out: 1, cash: 4, gone: 1, owed: 4, credit: null, was: "refused" },
       // a driver's 40 raised to 50 on the invoice, then cut to 6
-      { returns: [4, 46], out: 1, cash: 4, gone: 1, owed: 4, credit: null, was: "refused", of: 50 },
+      {
+        returns: [4, 46],
+        out: 1,
+        cash: 12,
+        gone: 1,
+        owed: 12,
+        credit: null,
+        was: "12.00 owed",
+        of: 50,
+      },
+      { returns: [46, 4], out: 0, cash: 12, gone: 1, owed: 8, credit: 4, was: "0.00 owed", of: 50 },
     ])(
       "$returns back, the $cash.00 of #$out paid out, undo #$gone: $owed.00 owed on either invoice (was $was)",
       async (row) => {
@@ -733,9 +743,11 @@ describeDb("W-3361: an undo settles the other returns of the sale, real Postgres
           expect(fresh.status).toBe(onOlder ? "PAID" : "SENT");
           const still = await prisma.return.findUniqueOrThrow({
             where: { id: ids[1 - row.gone] },
-            include: { creditNote: true },
           });
-          expect(still.creditNote ? Number(still.creditNote.amount) : null).toBe(row.credit);
+          const memo =
+            still.creditNoteId &&
+            (await prisma.creditNote.findUniqueOrThrow({ where: { id: still.creditNoteId } }));
+          expect(memo && Number(memo.amount)).toBe(row.credit);
           const refunds = await prisma.customerRefund.findMany({ where: { tenantId: s.tenantId } });
           expect(refunds.map((r) => Number(r.amount))).toEqual([cash]); // the cash itself, once
         }

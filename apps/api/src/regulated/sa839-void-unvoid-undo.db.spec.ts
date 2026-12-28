@@ -610,6 +610,23 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
     expect(await lineSum(s.itemId)).toEqual(ZERO);
   });
 
+  it("W-3447: the customer presses Cancel on a received return: the tax stays reversed once; the office's cancel books it back", async () => {
+    const s = await seedSale();
+    const r1 = await seedReturn(s);
+    const { userId: sub } = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
+    const AFTER_RETURN: LineSum = { qty: 7, unitBasisQty: 7, net: 70, tax: 14 };
+    for (let press = 0; press < 2; press += 1) {
+      const res: any = await as(() =>
+        returns.cancel(r1, { sub, role: "CUSTOMER", tenantId } as any),
+      );
+      expect(res.status).toBe("RECEIVED");
+      expect(await lineSum(s.itemId)).toEqual(AFTER_RETURN);
+    }
+    await as(() => returns.cancel(r1, operator()));
+    expect(await lineSum(s.itemId)).toEqual(FULL);
+    expect(await lineSum(s.itemId, { returnId: r1 })).toEqual(ZERO);
+  });
+
   // ── R15: the race probe (two real connections; a third holds the lock that orders them) ──
   const url = () => process.env.DATABASE_URL as string;
   const settle = <T>(p: Promise<T>) =>

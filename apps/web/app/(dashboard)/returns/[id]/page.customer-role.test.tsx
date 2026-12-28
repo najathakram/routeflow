@@ -1,5 +1,6 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import userEvent from "@testing-library/user-event";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import ReturnDetailPage from "./page";
 import type { Return } from "@/lib/api/returns";
@@ -17,6 +18,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 let mockReturn: Return | undefined;
+let mockAnswer: string | undefined;
 jest.mock("@/lib/api/returns", () => ({
   useReturn: () => ({ data: mockReturn, isLoading: false, isError: false }),
   useApproveReturn: () => ({ mutate: jest.fn(), isPending: false }),
@@ -24,7 +26,11 @@ jest.mock("@/lib/api/returns", () => ({
   useMarkReturnInTransit: () => ({ mutate: jest.fn(), isPending: false }),
   useMarkReturnReceived: () => ({ mutate: jest.fn(), isPending: false }),
   useProcessRefund: () => ({ mutate: jest.fn(), isPending: false }),
-  useCancelReturn: () => ({ mutate: jest.fn(), isPending: false }),
+  useCancelReturn: () => ({
+    mutate: (id: string, o: { onSuccess: (res: unknown) => void }) =>
+      o.onSuccess({ id, status: mockAnswer }),
+    isPending: false,
+  }),
 }));
 
 const baseReturn = {
@@ -74,6 +80,53 @@ describe("REG-B1 return detail by role", () => {
       count: 1,
     });
   });
+
+  // W-3447: on a received return the customer's press asks the office; the answer decides what the page says.
+  const WILL_CANCEL = "Return R-100 will be marked as cancelled. This action cannot be undone.";
+  const ASK =
+    "The office has already received these goods, so only they can cancel this return. Ask them?";
+  const STOCK_GOES_OUT =
+    " What this return put into stock goes out again. If the goods stay with you, use Resolve Return.";
+  const ASKED = "Your return wasn't cancelled, because the office has already received the goods.";
+  it.each([
+    ["CUSTOMER", "PENDING", "CANCELLED", WILL_CANCEL, "Cancel Return", "Return cancelled"],
+    ["CUSTOMER", "IN_TRANSIT", "CANCELLED", WILL_CANCEL, "Cancel Return", "Return cancelled"],
+    ["CUSTOMER", "RECEIVED", "RECEIVED", ASK, "Ask the office", ASKED],
+    // The office received it after this page was opened.
+    ["CUSTOMER", "IN_TRANSIT", "RECEIVED", WILL_CANCEL, "Cancel Return", ASKED],
+    ["OPERATOR", "IN_TRANSIT", "CANCELLED", WILL_CANCEL, "Cancel Return", "Return cancelled"],
+    [
+      "OPERATOR",
+      "RECEIVED",
+      "CANCELLED",
+      WILL_CANCEL + STOCK_GOES_OUT,
+      "Cancel Return",
+      "Return cancelled",
+    ],
+  ] as const)(
+    "W-3447 %s cancels a return at %s, answer %s",
+    async (role, status, answer, words, button, said) => {
+      seedSession(role);
+      mockAnswer = answer;
+      mockReturn = { ...baseReturn, status } as Return;
+      const user = userEvent.setup();
+      renderWithProviders(<ReturnDetailPage />);
+      await user.click(await screen.findByRole("button", { name: "Cancel Return" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getAllByText(words).length).toBeGreaterThan(0);
+      const press = dialog.getByRole("button", { name: button });
+      const asks = button === "Ask the office";
+      expect(dialog.getByRole("button", { name: asks ? "Not now" : "Cancel" })).toBeVisible();
+      expect(press.className.includes("bg-danger")).toBe(!asks);
+      await user.click(press);
+      expect((await screen.findAllByText(said)).length).toBeGreaterThan(0);
+      if (said === ASKED) {
+        expect(screen.getAllByText("The office can see that you asked.").length).toBeGreaterThan(0);
+        expect(screen.queryByText("Return cancelled")).toBeNull();
+      }
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
 
   it.each(STAFF_ACTIONS)(
     "REG-B1 an OPERATOR twin sees $label on a $status return",

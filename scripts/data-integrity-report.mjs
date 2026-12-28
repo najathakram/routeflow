@@ -170,7 +170,7 @@ const CHECKS = [
     name: "invoice-unpaid-with-payments",
     severity: "high",
     explain:
-      "status SENT/VIEWED/OVERDUE yet carries confirmed payments (status never recomputed — B74/B76)",
+      "status SENT/VIEWED/OVERDUE yet carries confirmed payments (status never recomputed — B74/B76); paid over the total is SENT on purpose",
     sql: (t) => `
       SELECT i.id, i.status::text, p.paid::float8 AS paid
       FROM "Invoice" i
@@ -179,7 +179,7 @@ const CHECKS = [
         FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
       ) p ON p."invoiceId" = i.id
       WHERE i.status IN ('SENT','VIEWED','OVERDUE') ${t.replace(/x./g, "i.")}
-        AND p.paid > 0.01`,
+        AND p.paid > 0.01 AND p.paid <= i.total + 0.005`, // OVERPAID_EPSILON
   },
   {
     name: "payment-stuck-draft",
@@ -523,7 +523,7 @@ const CHECKS = [
     name: "advance-balance-drift",
     severity: "critical",
     explain:
-      "AdvancePayment.balance ≠ amount − Σ live applications − paid refunds (customer wallet corrupted — B81)",
+      "AdvancePayment.balance ≠ amount − Σ live applications − paid refunds (customer wallet corrupted — B81); a reversed one is emptied without a use",
     sql: (t) => `
       SELECT x.id, x.amount::float8, x.balance::float8,
              (x.amount - COALESCE(p.applied, 0))::float8 AS computed
@@ -540,7 +540,8 @@ const CHECKS = [
         WHERE "advancePaymentId" IS NOT NULL
         GROUP BY 1
       ) p ON p."advancePaymentId" = x.id
-      WHERE abs(x.balance - (x.amount - COALESCE(p.applied, 0))) > 0.01 ${t}`,
+      WHERE abs(x.balance - (x.amount - COALESCE(p.applied, 0))) > 0.01
+        AND NOT (x.balance = 0 AND COALESCE(x.reference, '') LIKE '%:REVERSED') ${t}`,
   },
   // ── W-1505 PR1: balance and payment-group conservation ─────────────────────
   {

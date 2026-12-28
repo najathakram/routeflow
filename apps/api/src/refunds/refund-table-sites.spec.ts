@@ -30,6 +30,7 @@ const TOUCH_ALLOWED = [
   "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
+  "invoices/nightly-checks.ts", // W-3300: sums the paid refund rows of a credit memo or an advance (a read)
 ];
 /** The reader's importers: the frozen figure (W-2034), the kept-credit set (W-1899) and, from R1, the four money-out readers. */
 const READER_IMPORTERS = [
@@ -43,10 +44,10 @@ const READER_IMPORTERS = [
   "invoices/lowered-after-payment.ts", // W-2590: cash paid back out of a cut's credit
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
   "orders/counter-sale/day-close/day-close-facts.ts", // SA-1552 R1: the close fold
+  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
   "returns/cash-refund-cap.ts", // W-3198: cash paid out for a sale uses up its cash
   "returns/inline-returns.service.ts", // W-3198: the same, by "Record return"
   "returns/returns.service.ts", // W-3198: the cash part of a return's refund
-  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
 ];
 /** What a file outside `refunds/` may take from the writer: the three carry helpers (W-3361: an undone return's payouts move). */
 const WRITER_CARRIES = [
