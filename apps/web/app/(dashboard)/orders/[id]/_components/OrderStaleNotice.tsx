@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { deliveredSince } from "./order-edit-rebase";
 import {
   serverHoldsWhatWasSent,
   type Baseline,
@@ -14,10 +15,10 @@ import {
 /** Fixed copy: what happened and the next step. The server's own sentence is never shown. */
 export const ORDER_STALE_COPY = "This order changed since you opened it. Reload to see the latest.";
 
-const isStale = (err: unknown): boolean => {
+const isStale = (err: unknown, code: string = API_ERROR_CODES.ORDER_REVISION_STALE): boolean => {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)
     ?.response;
-  return res?.status === 409 && res.data?.code === API_ERROR_CODES.ORDER_REVISION_STALE;
+  return res?.status === 409 && res.data?.code === code;
 };
 
 /** What an editor is based on: the revision, the lines and the shipping fee it saw. */
@@ -90,13 +91,27 @@ export function useOrderStaleRevision<L extends { id: string } = { id: string }>
   const feeChanged = (current: number, live: number | string | null | undefined): boolean =>
     Math.abs(current - (base?.fee ?? Number(live ?? 0))) > 0.0001;
 
+  /**
+   * W-3175: a line was delivered after this editor opened, so "can't be changed" would be untrue: Reload shows it as it is now.
+   * An order that was Delivered at opening keeps its own reason: an old one may hold no delivered count, and Reload would not help.
+   */
+  const deliveredMeanwhile = (err: unknown): boolean =>
+    isStale(err, API_ERROR_CODES.LINE_ALREADY_DELIVERED) &&
+    ((base?.status !== "DELIVERED" && !base?.lines?.some((l) => deliveredSince(undefined, l))) ||
+      !!order?.lineItems?.some((l) =>
+        deliveredSince(
+          base?.lines?.find((b) => b.id === l.id),
+          l,
+        ),
+      ));
+  const moved = (err: unknown): boolean => editing && (isStale(err) || deliveredMeanwhile(err));
   const capture = (err: unknown): boolean => {
-    if (!editing || !isStale(err)) return false;
+    if (!moved(err)) return false;
     setStale(true);
     return true;
   };
   /** `meta.localErrorToast` predicate: skip the global toast when the notice shows. */
-  const ownsToast = (err: unknown): boolean => editing && isStale(err);
+  const ownsToast = moved;
 
   /**
    * Row 698: a stale 409 on a Save may be the user's OWN earlier save (its reply was lost, it was applied).

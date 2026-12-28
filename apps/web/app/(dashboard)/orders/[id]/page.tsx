@@ -116,12 +116,7 @@ import { EditClosedChip } from "./_components/EditClosedChip";
 import { EditItemsLockedNote, InvoicedEditNotice } from "./_components/InvoicedEditNotice";
 import { StickyEditBar } from "./_components/StickyEditBar";
 import { DemoteReasonModal } from "./_components/DemoteReasonModal";
-import {
-  DeliveredLineRefusal,
-  deliveredRefusalOf,
-  deliveredRefusalToast,
-  type DeliveredRefusal,
-} from "./_components/DeliveredLineRefusal";
+import { DeliveredLineRefusal, useDeliveredRefusal } from "./_components/DeliveredLineRefusal";
 import { resolveRefusalToast, resolvedToastTitle } from "./_components/change-request-toasts";
 import { EditTaxLabel } from "./_components/EditTaxLabel";
 import { deleteUpdates, deliveredLockedLineIds, savedTitle } from "@/lib/order-line-lock";
@@ -416,7 +411,7 @@ export default function OrderDetailPage() {
 
   // Demotion modal
   const [demoteTarget, setDemoteTarget] = React.useState<ApiOrderStatus | null>(null);
-  const [deliveredRefused, setDeliveredRefused] = React.useState<DeliveredRefusal | null>(null); // W-1762: stays until the edit ends or the order reopens
+  const deliveredLine = useDeliveredRefusal(order, stale.ownsToast); // W-1762: stays until the edit ends or the order reopens
 
   // Cancel confirmation
   const [showCancelConfirm, setShowCancelConfirm] = React.useState(false);
@@ -558,7 +553,7 @@ export default function OrderDetailPage() {
   // ── Edit mode ──────────────────────────────────────────────────────────────
 
   function enterEditMode() {
-    setDeliveredRefused(null);
+    deliveredLine.clear();
     setEditItems(
       order!.lineItems.filter((li) => li.status !== "CANCELLED").map(buildEditItemFromLine),
     );
@@ -570,7 +565,7 @@ export default function OrderDetailPage() {
   }
 
   function cancelEditMode() {
-    setDeliveredRefused(null);
+    deliveredLine.clear();
     setIsEditing(false);
     setEditItems([]);
     setPendingDeletes([]);
@@ -658,7 +653,7 @@ export default function OrderDetailPage() {
     saveLatchRef.current = true;
     const onSaved = (res?: Parameters<typeof orderEditSavedToast>[1]) => {
       markLinesSaved(); // r5 N10: bring the saved lines into view once the editor closes
-      setDeliveredRefused(null);
+      deliveredLine.clear();
       setIsEditing(false);
       setEditItems([]);
       setEditCredits([]);
@@ -688,9 +683,7 @@ export default function OrderDetailPage() {
         },
         onSuccess: onSaved,
         onError: (err) => {
-          const refused = deliveredRefusalOf(err, order!, updates, !!inlineReturn);
-          setDeliveredRefused(refused);
-          if (refused) toast(deliveredRefusalToast(refused));
+          deliveredLine.refuse(err, updates, !!inlineReturn);
           const fail = returnSave.chainError(
             inlineReturn,
             guardError(() => handleSaveItems()),
@@ -853,7 +846,7 @@ export default function OrderDetailPage() {
         onSuccess: () => {
           setLocalStatus(demoteTarget);
           setDemoteTarget(null);
-          setDeliveredRefused(null);
+          deliveredLine.clear();
         },
         onError: (err) => {
           const text = demoteErrorText(err);
@@ -1442,8 +1435,8 @@ export default function OrderDetailPage() {
                 </p>
                 {overpay.node}
                 {stale.node}
-                {deliveredRefused && localStatus === "DELIVERED" && (
-                  <DeliveredLineRefusal refusal={deliveredRefused} />
+                {deliveredLine.refusal && localStatus === "DELIVERED" && (
+                  <DeliveredLineRefusal refusal={deliveredLine.refusal} />
                 )}
                 <InvoicedEditNotice invoices={order.invoices} />
                 <EditableLineItems
@@ -1620,6 +1613,7 @@ export default function OrderDetailPage() {
                                     onSuccess: () => (returnSave.onSuccess(), doPublish()),
                                     onError: (err: unknown) => {
                                       saveLatchRef.current = false;
+                                      deliveredLine.refuse(err, updates, !!inlineReturn);
                                       returnSave.chainError(
                                         inlineReturn,
                                         guardError(() => saveThenPublish()),

@@ -72,6 +72,35 @@ describe("order edit rebase (row 372 MF3)", () => {
     expect(sent).not.toHaveProperty("unitPrice");
   });
 
+  // T-21 (W-3175): the line was delivered after the editor opened
+  const gone = (more: object = {}) =>
+    line("a", 5, { deliveredQty: 5, lineEditMode: "CORRECT", ...more } as Partial<OrderItem>);
+
+  it("a removed line delivered since comes back and is counted, out of the queue; one nobody delivered stays queued", () => {
+    const fresh = [gone(), line("b", 3)];
+    const r = rebaseEditItems([], base, fresh, deps);
+    expect(r).toMatchObject({ items: [{ id: "a", qty: 5 }], conflicts: 1 });
+    expect(rebasePendingDeletes(["a", "b"], fresh, base)).toEqual(["b"]);
+  });
+
+  it('"Not available" on a line delivered since is taken back and counted', () => {
+    const edits = seedAll(base).map((e) => ({ ...e, cancelled: true }));
+    const r = rebaseEditItems(edits, base, [gone(), line("b", 3)], deps);
+    expect(r.items.map((i) => !!i.cancelled)).toEqual([false, true]);
+    expect(r.conflicts).toBe(1);
+  });
+
+  it("a line delivered since and now locked is as delivered and counted; one that may be corrected keeps the number typed", () => {
+    const edits = seedAll(base);
+    edits[0] = { ...edits[0], qty: 3 };
+    const after = (l: OrderItem) => rebaseEditItems(edits, base, [l, line("b", 3)], deps);
+    expect(after(gone({ lineEditMode: "LOCKED" }))).toMatchObject({
+      items: [{ qty: 5 }, { qty: 3 }],
+      conflicts: 1,
+    });
+    expect(after(gone())).toMatchObject({ items: [{ qty: 3 }, { qty: 3 }], conflicts: 0 });
+  });
+
   it("M1: another writer switched the line's UNIT: the user's qty is never mixed with the new unit", () => {
     const boxed = [line("a", 24, { unitsPerBox: 12, boxes: 2, pieces: 0 })];
     const edits = seedAll(boxed);

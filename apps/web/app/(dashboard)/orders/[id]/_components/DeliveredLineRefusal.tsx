@@ -1,7 +1,9 @@
 "use client";
 
+import * as React from "react";
 import { displayProductName } from "@/lib/product-display";
 import { Lock } from "lucide-react";
+import { useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type LineEditMode, type LineLockedReason } from "@routeflow/types";
 import { lockedLineHint } from "@/lib/order-line-lock";
 
@@ -60,6 +62,21 @@ export const deliveredRefusalToast = ({ message }: DeliveredRefusal) => ({
   description: `${message} Nothing was saved.`,
   variant: "error" as const,
 });
+
+/** Save and Publish say the same: Reload when the line was delivered after the editor opened (`moved`), else its own reason. */
+export function useDeliveredRefusal(
+  order: Parameters<typeof deliveredRefusalOf>[1] | undefined,
+  moved: (err: unknown) => boolean,
+) {
+  const { toast } = useToast();
+  const [refusal, setRefusal] = React.useState<DeliveredRefusal | null>(null);
+  const refuse = (err: unknown, sent: ReadonlyArray<{ id?: string }>, withReturn: boolean) => {
+    const r = !order || moved(err) ? null : deliveredRefusalOf(err, order, sent, withReturn);
+    setRefusal(r);
+    if (r) toast(deliveredRefusalToast(r));
+  };
+  return { refusal, refuse, clear: () => setRefusal(null) };
+}
 
 /**
  * W-1762: the save of an edit that touched a DELIVERED line was refused. A toast fades, so the refusal also stays here, above
