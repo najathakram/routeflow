@@ -69,8 +69,8 @@ export interface LineCredit {
   qty: number;
   /** how many prior credit items sit in `amount` (each carries <= half a cent of rounding drift) */
   items?: number;
-  /** W-3198: how much `amount` counts above what the refunds without lines gave (list price, although they were discounted) */
-  over?: number;
+  /** W-3198: what was really given on the line; `amount` counts refunds without lines at list price, although discounted */
+  net?: number;
 }
 export interface RefundItem {
   invoiceItemId: string;
@@ -243,7 +243,7 @@ export function addCredits(
       amount: prev.amount + it.amount,
       qty: prev.qty + it.qty,
       items: (prev.items ?? 0) + 1,
-      ...(prev.over ? { over: prev.over } : {}),
+      ...(prev.net != null ? { net: prev.net + it.amount } : {}),
     });
   }
   return out;
@@ -307,11 +307,11 @@ export function replayReturnedQty(
 }
 
 /**
- * W-3198: `counted` at list price decides what still fits; `over` says how much of that the refunds did not give, because they
- * were made after the discount, and the pricer takes it off. They are walked in the order they were made. A refund that gave
- * more than its goods cost at today's discount, or was made before the bill, adds none.
+ * W-3198: `counted` at list price decides what still fits; `net` says what the refunds gave, for the pricer. They are walked in
+ * the order they were made. A refund that gave more than its goods cost at today's discount, or was made before the bill,
+ * counts at list price here too.
  */
-function withOver(
+function withNet(
   lines: readonly HeadroomLine[],
   credited: ReadonlyMap<string, LineCredit>,
   counted: Map<string, LineCredit>,
@@ -331,27 +331,20 @@ function withOver(
     });
     return priced.refusal ? atListPrice(mine, before, productId, qty) : priced.items;
   };
-  const less = (m: ReadonlyMap<string, LineCredit>) =>
-    new Map([...m].map(([id, c]) => [id, { ...c, amount: c.amount - (c.over ?? 0), over: 0 }]));
-  const sum = (m: Map<string, LineCredit>) => [...m.values()].reduce((t, c) => t + c.amount, 0);
+  const sum = (m: ReadonlyMap<string, LineCredit>) =>
+    [...m.values()].reduce((t, c) => t + c.amount, 0);
   const made = (r?: RefundMade) => Number(r?.refundedAt ?? 0);
-  let before = new Map(credited);
+  let given = credited;
   for (const refund of [...new Set(returned.map((r) => r.refund))].sort(
     (a, b) => made(a) - made(b),
   )) {
     const own = returned.filter((r) => r.refund === refund);
-    const after = replayReturnedQty(lines, before, own);
-    const cost = replayReturnedQty(lines, less(before), own, asCharged);
-    const most = sum(cost) - sum(less(before)) + 0.01 * (own.length + 1); // a cent of rounding per item
-    if (refund?.creditSubtotal != null && Number(refund.creditSubtotal) <= most)
-      for (const [id, c] of cost) {
-        const listed = after.get(id)!;
-        after.set(id, { ...listed, over: Math.max(0, roundMoney(listed.amount - c.amount)) });
-      }
-    before = after;
+    const cost = replayReturnedQty(lines, given, own, asCharged);
+    const most = sum(cost) - sum(given) + 0.01 * (own.length + 1); // a cent of rounding per item
+    const discounted = refund?.creditSubtotal != null && Number(refund.creditSubtotal) <= most;
+    given = discounted ? cost : replayReturnedQty(lines, given, own);
   }
-  for (const [id, c] of counted)
-    counted.set(id, { ...c, over: Math.min(before.get(id)?.over ?? 0, c.amount) });
+  for (const [id, c] of counted) counted.set(id, { ...c, net: given.get(id)?.amount ?? 0 });
   return counted;
 }
 
@@ -745,7 +738,7 @@ export async function loadLineCredits(
     credited = replayReturnedQty(lines, credited, external);
     replayed.push(...external);
   }
-  return withOver(lines, base, credited, replayed, invoice ? [invoice] : []);
+  return withNet(lines, base, credited, replayed, invoice ? [invoice] : []);
 }
 
 /**
@@ -889,7 +882,7 @@ export async function loadOrderPool(
   pinnedReturned.push(...external.filter((r) => r.orderItemId));
   if (external.length > 0) credited = replayReturnedQty(lines, credited, external);
   const replayed = [...returnedOf(returns), ...external];
-  credited = withOver(lines, itemCredited, credited, replayed, invoices);
+  credited = withNet(lines, itemCredited, credited, replayed, invoices);
   // SA-1042 A-3: line groups are replayed FIRST and fill only their own line, so replaying just them on the item-credited base
   // gives exactly the pinned share of the full replay above.
   const pinned = new Map<string, LineCredit>();

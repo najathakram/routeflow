@@ -408,6 +408,30 @@ describeDb(
       },
     );
 
+    it("two prices on two discounted invoices, card and store credit in turns: all of it comes back", async () => {
+      const taxRate = 0.0825;
+      const s = await h.seed([
+        { lines: [{ p: "A", qty: 3, price: 4 }], discount: 1.32, taxRate, card: 999 },
+        {
+          lines: [
+            { p: "A", qty: 6, price: 3 },
+            { p: "B", qty: 6, price: 0.99 },
+          ],
+          discount: 5.03,
+          taxRate,
+          card: 999,
+        },
+      ]);
+      const got = [
+        await h.back(s, [["A", 4]], "CARD"),
+        await h.back(s, [["B", 6]]),
+        await h.back(s, [["A", 1]]),
+        await h.back(s, [["A", 2]]),
+        await h.back(s, [["A", 2]]),
+      ];
+      expect(sum(got.map((g) => g.amount))).toBe(32.03); // billed
+    });
+
     it("cash, store credit, then cash: the last return takes the cent of rounding", async () => {
       const a = { p: "A", qty: 7, price: 0.99, taxRate: 0.02 };
       const s = await h.seed([{ lines: [a], discount: 0.69, paid: 999 }]);

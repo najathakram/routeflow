@@ -178,8 +178,7 @@ export function priceProductSlice(args: {
         id: l.id,
         pieces: l.qty * factorOf(l),
         // regular tax is not stored on a CreditNoteItem: the slice telescopes on the credited QTY, so the net is the cap
-        // `over` (W-3198): counted at list price, but never given
-        prior: { qty: c.qty * factorOf(l), net: c.amount - (c.over ?? 0), tax: 0, categoryTax: 0 },
+        prior: { qty: c.qty * factorOf(l), net: c.net ?? c.amount, tax: 0, categoryTax: 0 },
       };
     });
     const takes = group.map((l) => takenPieces.get(l.id) ?? 0);
