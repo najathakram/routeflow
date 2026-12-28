@@ -369,6 +369,25 @@ describeDb("W-3356: a first pack when the bills prove what came in", () => {
     expect(await save(back)).toEqual({ code: ASKED, cameIn: 100, wentOut: 0 });
   });
 
+  // The rows can't tell these two from cases counted as pieces, so the question only says "If you bought ...".
+  it("a bill corrected from 1 at 50 to 5 boxes at 10: 5 and 0, and Boxes still gives 25 at 2", async () => {
+    // On screen: "If you bought 1 case of 5, your bills already counted it as 5."
+    const w = await world();
+    await rewritten(w, 5, 10);
+    expect(await save(w)).toEqual({ code: ASKED, cameIn: 5, wentOut: 0 });
+    expect(await save(w, "box", "box")).toBe("saved");
+    expect(await shelf(w)).toEqual([25, 2]);
+  });
+
+  it("free goods corrected from 20 to 100 boxes: 100 and 0, and Boxes still gives 500 at 0", async () => {
+    // On screen: "If you bought 20 cases of 5, your bills already counted them as 100."
+    const w = await world();
+    await rewritten(w, 100, 0);
+    expect(await save(w)).toEqual({ code: ASKED, cameIn: 100, wentOut: 0 });
+    expect(await save(w, "box")).toBe("saved");
+    expect(await shelf(w)).toEqual([500, 0]);
+  });
+
   describe("T5 guards: when the bills do not say it, the question is as it was, with no numbers", () => {
     const plain = (w: World, qty: number, unitCost: number) => receive(w, { qty, unitCost });
     const OFF: [string, (w: World) => Promise<unknown>][] = [

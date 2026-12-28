@@ -198,9 +198,9 @@ describe("W-3356: what the bills say", () => {
     response: { status: 409, data: { ...required.response.data, ...bills } },
   });
   const NUMBERS = { cameIn: 100, wentOut: 8 };
-  const COUNTED = "Your bills counted 20 cases of 5 as 100.";
+  const COUNTED = "If you bought 20 cases of 5, your bills already counted them as 100.";
   const SHELF =
-    "If 100 single pieces came in and 8 boxes of 5 went out, the shelf holds 60: save as Pieces, then count the shelf.";
+    "If 100 single pieces came in and 8 boxes of 5 went out, the shelf holds 60. Neither answer gives that, so count the shelf after saving.";
 
   /** The question on a pack of 5 with 92 at $10.00, through the page's save or the list's. */
   const open = async (bills: typeof NUMBERS | null, useAsync = false, cost: number | null = 10) => {
@@ -245,7 +245,7 @@ describe("W-3356: what the bills say", () => {
       expect(words()).toContain("Stock will be 460 pieces (92 × 5).");
       await user.click(screen.getByRole("button", { name: "Pieces" }));
       const piece = await screen.findByRole("button", { name: "One piece" });
-      expect(words()).not.toContain("Your bills");
+      expect(words()).not.toContain("your bills");
       expect(words()).not.toContain("the shelf holds");
       await waitFor(() => expect(piece).toBeEnabled());
       await user.click(piece);
@@ -263,7 +263,7 @@ describe("W-3356: what the bills say", () => {
 
   it("W3 guard: without the numbers, today's words", async () => {
     await open(null);
-    expect(words()).not.toContain("Your bills");
+    expect(words()).not.toContain("your bills");
     expect(words()).not.toContain("the shelf holds");
     expect(screen.getByText("Stock stays 92 pieces.")).toBeInTheDocument();
   });
@@ -279,9 +279,11 @@ describe("W-3356: what the bills say", () => {
 
   it("one case and one box read as one", async () => {
     await open({ cameIn: 5, wentOut: 1 });
-    expect(screen.getByText("Your bills counted 1 case of 5 as 5.")).toBeInTheDocument();
+    expect(
+      screen.getByText("If you bought 1 case of 5, your bills already counted it as 5."),
+    ).toBeInTheDocument();
     expect(words()).toContain(
-      "5 single pieces came in and 1 box of 5 went out, the shelf holds 0:",
+      "5 single pieces came in and 1 box of 5 went out, the shelf holds 0.",
     );
   });
 });

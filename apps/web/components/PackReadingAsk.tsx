@@ -20,14 +20,15 @@ export type PackHeld = { stock: number; cost: number | null };
 /** W-3356: what the bills say, when the server could tell: they already counted each case as pieces. */
 type PackBills = { cameIn: number; wentOut: number };
 
+/** Both say "if": a bill corrected from 1 to 12 boxes, or a case of 5 that holds boxes of 5, leaves the same rows. */
 function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
   const cases = cameIn / n;
   const left = Number((cameIn - wentOut * n).toFixed(3));
   return {
-    counted: `Your bills counted ${count(cases)} ${cases === 1 ? "case" : "cases"} of ${n} as ${count(cameIn)}.`,
+    counted: `If you bought ${count(cases)} ${cases === 1 ? "case" : "cases"} of ${n}, your bills already counted ${cases === 1 ? "it" : "them"} as ${count(cameIn)}.`,
     shelf:
       wentOut > 0 && left >= 0
-        ? ` If ${count(cameIn)} single pieces came in and ${boxes(wentOut)} of ${n} went out, the shelf holds ${count(left)}: save as Pieces, then count the shelf.`
+        ? ` If ${count(cameIn)} single pieces came in and ${boxes(wentOut)} of ${n} went out, the shelf holds ${count(left)}. Neither answer gives that, so count the shelf after saving.`
         : "",
   };
 }
