@@ -94,6 +94,16 @@ const KNOWN_DOORS: Record<string, Door> = {
     kind: "no-orphan",
     why: "tenant data wipe: credit memos are deleted in the same transaction",
   },
+  "returns/cash-left.ts": {
+    count: 1,
+    kind: "no-orphan",
+    why: "no delete: reads id, number and total off a loaded line's invoice (the alias pattern matches `= line.invoice;`)",
+  },
+  "returns/cash-on-older-invoice.ts": {
+    count: 1,
+    kind: "no-orphan",
+    why: "no delete: reads number, total and payments off a loaded payment's invoice (the alias pattern matches `= source.invoice;`)",
+  },
   "invoices/testing/issued-edit-db-harness.ts": {
     count: 1,
     kind: "no-orphan",

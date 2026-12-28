@@ -43,9 +43,14 @@ const READER_IMPORTERS = [
   "invoices/lowered-after-payment.ts", // W-2590: cash paid back out of a cut's credit
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
   "orders/counter-sale/day-close/day-close-facts.ts", // SA-1552 R1: the close fold
+  "returns/cash-left.ts", // W-3361: what was paid out of an undone return's credit
 ];
-/** What a file outside `refunds/` may take from the writer: the two carry helpers. */
-const WRITER_CARRIES = ["repointCustomerRefundsInTx", "deleteTenantRefundsInTx"];
+/** What a file outside `refunds/` may take from the writer: the three carry helpers (W-3361: an undone return's payouts move). */
+const WRITER_CARRIES = [
+  "repointCustomerRefundsInTx",
+  "deleteTenantRefundsInTx",
+  "movePaidPayoutsInTx",
+];
 
 describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
   it("the scan sees the sources, the writer and the reader (an empty scan must not read green)", () => {
@@ -91,7 +96,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(5); // + the credit memo read (PR5)
+    expect(readers).toHaveLength(6); // + the credit memo read (PR5), the undone return's cash (W-3361)
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);
@@ -99,7 +104,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     }
   });
 
-  it("nothing outside refunds/ calls a payout entry yet: only the two carry helpers are imported from the writer", () => {
+  it("nothing outside refunds/ calls a payout entry yet: only the three carry helpers are imported from the writer", () => {
     const taken: string[] = [];
     for (const f of files().filter((x) => !x.file.startsWith("refunds/"))) {
       const text = fs.readFileSync(path.join(API_SRC_ROOT, f.file), "utf8");
