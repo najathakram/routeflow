@@ -106,7 +106,7 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     expect(new Set(keys()).size).toBe(1);
   });
 
-  it("uses a new key after a refusal, after a 410 and for a new form", async () => {
+  it("keeps the kept bill's key through a refusal and Cancel, and takes a new one after a 410", async () => {
     answer(
       () => fail(400, { message: "no" }),
       () => fail(410, { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" }),
@@ -119,7 +119,12 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     dialog = await fill();
     await press(dialog, 4);
-    expect(new Set(keys()).size).toBe(4);
+    const [first, again, after410, reopened] = keys();
+    expect([again === first, after410 === first, reopened === after410]).toEqual([
+      true,
+      false,
+      true,
+    ]);
   });
 
   it("deleted since: one press saves it", async () => {

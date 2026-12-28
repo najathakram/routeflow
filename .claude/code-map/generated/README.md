@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4538 files in 139 modules.
+4545 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 47 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 227 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 228 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 28 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 703 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
+- web `apps/web/app/(dashboard)/`: 707 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 90 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -119,7 +119,7 @@
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
 - web `apps/web/lib/`: 359 files, [lib](web/lib.md)
 - web `apps/web/lib/api/`: 124 files, [lib-api](web/lib-api.md)
-- web `apps/web/lib/hooks/`: 15 files, [lib-hooks](web/lib-hooks.md)
+- web `apps/web/lib/hooks/`: 17 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)
 - web `apps/web/lib/order-draft/`: 8 files, [lib-order-draft](web/lib-order-draft.md)
 - web `apps/web/lib/platform-admin/`: 11 files, [lib-platform-admin](web/lib-platform-admin.md)

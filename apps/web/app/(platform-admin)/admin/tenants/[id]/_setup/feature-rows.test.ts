@@ -459,3 +459,61 @@ describe("a setting with no plan gate counts as On when a mode is set (W-2650)",
     expect(one("on", "RequirePlanFlag").served).toBe(false);
   });
 });
+
+describe("the two invoice switches are one row (W-3162)", () => {
+  const A = "invoice_edit_moves_stock";
+  const B = "invoice_edit_before_delivery";
+  const LA = "Invoice edits move stock";
+  const LB = "Edit an invoice before delivery";
+  const def = (key: string, label: string) =>
+    reg(key, label, {
+      config: {
+        fallbackMode: "off",
+        modes: [
+          { key: "off", label: "Off (today's behavior)" },
+          { key: "on", label: "On" },
+        ],
+      },
+    } as never);
+  const side = (key: string, mode: "on" | "off" | null) =>
+    eff(key, {
+      mode: {
+        value: mode ?? "off",
+        effective: mode ?? "off",
+        source: mode ? "TENANT" : "REGISTRY_DEFAULT",
+        allowed: ["off", "on"],
+        blocked: [],
+      },
+    });
+  const built = (a: "on" | "off" | null, b: "on" | "off" | null) =>
+    buildRows({
+      ...SNAPSHOT,
+      registry: [...SNAPSHOT.registry, def(A, LA), def(B, LB)],
+      effective: [...SNAPSHOT.effective, side(A, a), side(B, b)],
+    });
+  const one = (a: "on" | "off" | null, b: "on" | "off" | null) =>
+    built(a, b).find((r) => r.key === A)!;
+
+  it("the second switch has no row; the first carries both, so counts and Find see one", () => {
+    const list = built("off", "off");
+    expect(list.map((r) => r.key)).toContain(A);
+    expect(list.map((r) => r.key)).not.toContain(B);
+    expect(one("off", "off").mode!.pair).toEqual([
+      { label: LA, on: false },
+      { label: LB, on: false },
+    ]);
+  });
+
+  it.each([
+    ["on", "on", true, "On · Set for this business"],
+    ["off", "off", false, "Off (today's behavior) · Set for this business"],
+    [null, null, false, "Not set: works as today"],
+    ["on", null, true, `Half on: "${LA}" is on, "${LB}" is off`],
+    ["off", "on", true, `Half on: "${LB}" is on, "${LA}" is off`],
+    [null, "on", true, `Half on: "${LB}" is on, "${LA}" is off`],
+  ] as const)("A %s, B %s: served %s, status %s", (a, b, served, status) => {
+    expect(one(a, b)).toMatchObject({ served, status });
+    const on = filterRows(built(a, b), "on").current.map((r) => r.key);
+    expect(on.includes(A)).toBe(served);
+  });
+});

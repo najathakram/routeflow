@@ -77,6 +77,23 @@ describe("FeatureConfigController", () => {
     expect(featureConfig.set.mock.calls[0].slice(5)).toEqual([undefined, true]);
   });
 
+  it("W-3162: the answer says when the history entry was not written", async () => {
+    const { controller, featureConfig } = make();
+    featureConfig.getState.mockResolvedValue({ value: "on" });
+    const put = () =>
+      controller.setState(
+        "tenant-a",
+        "invoice_edit_moves_stock",
+        { mode: "on", reason: "r" },
+        admin,
+      );
+
+    featureConfig.set.mockResolvedValue(false);
+    expect(await put()).toEqual({ value: "on", historyNotSaved: true });
+    featureConfig.set.mockResolvedValue(undefined);
+    expect(await put()).toEqual({ value: "on" });
+  });
+
   it("PUT propagates a 409/400 from the service untouched (never swallowed)", async () => {
     const { controller, featureConfig } = make();
     const conflict = Object.assign(new Error("conflict"), { status: 409 });

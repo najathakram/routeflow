@@ -43,6 +43,8 @@ export interface RowModel {
     refused: boolean;
     /** Feature key to label, so a greyed option names what to turn on, never a key. */
     labels: Readonly<Record<string, string>>;
+    /** W-3162: the invoice row only: the two switches its one choice writes, and which is on now. */
+    pair?: readonly { label: string; on: boolean }[];
   } | null;
   /** What else a person must do for this feature to work as intended, said on the row (null: nothing to say). */
   follow: { text: string; goTo: string | null } | null;
@@ -67,6 +69,9 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
       : `Was ${what}, ended early on ${day}`;
   return e.reason ? `${how} · ${quoted(e.reason)}` : how;
 }
+
+/** W-3162: one row asks for both invoice switches; the server writes both under the first key. */
+const PAIR_KEYS = ["invoice_edit_moves_stock", "invoice_edit_before_delivery"];
 
 /** The one wording for a setting nobody has set, on every mode row and radio. */
 export const NOT_SET = "Not set: works as today";
@@ -169,7 +174,15 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
       }
     }
   }
+  const sides = PAIR_KEYS.map((key) => snapshot.effective.find((f) => f.key === key));
+  const pair = sides.every((f) => f?.mode && defs.has(f.key))
+    ? sides.map((f) => ({ label: labels[f!.key], on: f!.mode!.effective === "on" }))
+    : undefined;
   return snapshot.effective.flatMap((f): RowModel[] => {
+    if (pair && f.key === PAIR_KEYS[1]) return [];
+    const both = f.key === PAIR_KEYS[0] ? pair : undefined;
+    const onSide = both?.find((s) => s.on);
+    const offSide = both?.find((s) => !s.on);
     const def = defs.get(f.key);
     // of the release rows only the per-business units switches are listed, and only to be read
     const rollout = def?.release?.stage === "per_tenant_legacy";
@@ -182,7 +195,7 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
       !!def.config &&
       !!f.mode &&
       ![fallback, "off", "unset"].includes(f.mode.effective);
-    const served = moded || (f.served ?? f.serving);
+    const served = both ? !!onSide : moded || (f.served ?? f.serving);
     const stored =
       f.mode?.source === "TENANT" && f.mode.value !== fallback ? f.mode.value : undefined;
     const notReady = def.incomplete;
@@ -219,7 +232,9 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
               ? chosen
                 ? "On, but not ready yet"
                 : "Not ready yet"
-              : statusOf(f, def, served),
+              : onSide && offSide
+                ? `Half on: "${onSide.label}" is on, "${offSide.label}" is off`
+                : statusOf(f, def, served),
         note: rollout
           ? null
           : notReady
@@ -258,6 +273,7 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
                 fallback: def.config.fallbackMode,
                 refused,
                 labels,
+                pair: both,
               }
             : null,
         follow:

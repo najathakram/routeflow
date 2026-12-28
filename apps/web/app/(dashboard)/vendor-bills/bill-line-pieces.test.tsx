@@ -172,7 +172,7 @@ describe("qa- New supplier bill: the line says what it books (W-3180)", () => {
       const input = within(d).getByPlaceholderText(/Scan barcode/);
       fireEvent.change(input, { target: { value: levels[0] } });
       fireEvent.keyDown(input, { key: "Enter" });
-      await waitFor(() => expect(input).toHaveValue(""));
+      await waitFor(() => expect(within(d).queryByText("Looking up…")).toBeNull());
     };
     await scan(["BOX"]);
     await tap(d, "1 piece");

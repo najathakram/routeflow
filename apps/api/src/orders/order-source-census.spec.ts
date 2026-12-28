@@ -111,6 +111,7 @@ describe("Order create-site census (Order.source + sourceRecorded)", () => {
         "apps/api/scripts/e2e-seed.js:3",
         "apps/api/scripts/e2e-seed.js:4",
         "apps/api/scripts/e2e-seed.js:5",
+        "apps/api/scripts/e2e-seed.js:6",
         "apps/api/scripts/reset-and-seed.ts:1",
         "apps/api/scripts/reset-seed.js:1",
         "apps/api/scripts/sales-facts-timing.ts:1",

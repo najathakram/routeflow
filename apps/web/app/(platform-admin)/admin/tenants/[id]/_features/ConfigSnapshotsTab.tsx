@@ -26,7 +26,8 @@ const SKIP_REASON_LABELS: Record<ConfigSnapshotSkipReason, string> = {
   // BO-13 compile-only labels (P-WEB owns the final wording): the row is held, the snapshot stays restorable.
   CARRIER_IN_TRANSIT: "Orders are with the carrier",
   FULFILMENT_MODE_NEEDS_FLEET: "Own delivery needs a fleet module",
-  INVOICE_SWITCH_OPEN_WORK: "Open orders or repeating invoices. Turn it on in the Setup tab.",
+  INVOICE_SWITCH_OPEN_WORK:
+    "Open orders or repeating invoices. To turn it on, choose On for Invoice edits move stock in the Setup tab.",
   // Row 640: a restored grant that nothing pays for, or whose prerequisite is missing.
   ADDON_NOT_PAID:
     "Add-on isn't paid for or included in the plan. Restore again once the add-on is billed.",
@@ -40,7 +41,8 @@ const HELD_FEATURE_LABELS: Record<string, string> = { fulfilment_model: "Deliver
 const HELD_REASON_TEXT: Record<ConfigSnapshotHeld["reason"], string> = {
   CARRIER_IN_TRANSIT: "orders are with the carrier",
   FULFILMENT_MODE_NEEDS_FLEET: "own delivery needs a fleet module",
-  INVOICE_SWITCH_OPEN_WORK: "there are open orders or repeating invoices",
+  INVOICE_SWITCH_OPEN_WORK:
+    "there are open orders or repeating invoices; to turn this on, choose On for Invoice edits move stock in the Setup tab",
   ADDON_NOT_PAID:
     "the add-on isn't paid for or included in the plan; restore again once it is billed",
   REQUIRES_UNMET: "a required feature is missing",
@@ -133,15 +135,21 @@ export function ConfigSnapshotsTab({ tenantId }: { tenantId: string }) {
         `${res.report.keptNewer} kept (changed since), ${res.report.skipped} skipped.`;
       // BO-13: a held row was NOT restored (and the snapshot stays restorable); say which and why.
       const held = res.held ?? [];
+      // one clause per reason, naming every setting it held
+      const byReason = new Map<ConfigSnapshotHeld["reason"], string[]>();
+      for (const h of held) {
+        const name = HELD_FEATURE_LABELS[h.featureKey] ?? labels[h.featureKey] ?? h.featureKey;
+        byReason.set(h.reason, [...(byReason.get(h.reason) ?? []), name]);
+      }
+      const clauses = Array.from(
+        byReason,
+        ([reason, names]) =>
+          `${new Intl.ListFormat("en-GB").format(names)}: held while ${HELD_REASON_TEXT[reason]}`,
+      );
       setNotice(
         held.length === 0
           ? `Restored the ${fmt(res.takenAt)} snapshot: ${report}`
-          : `Restored, except ${held
-              .map(
-                (h) =>
-                  `${HELD_FEATURE_LABELS[h.featureKey] ?? labels[h.featureKey] ?? h.featureKey}: held while ${HELD_REASON_TEXT[h.reason]}`,
-              )
-              .join("; ")}. The ${fmt(res.takenAt)} snapshot: ${report}`,
+          : `Restored, except ${clauses.join("; ")}. The ${fmt(res.takenAt)} snapshot: ${report}`,
       );
       closeRestore();
       load();

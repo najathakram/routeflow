@@ -16,6 +16,8 @@ import {
 let mockDefaultSelling = false;
 jest.mock("@/lib/api/product-units", () => ({
   useUnitsEnabled: () => true,
+  productUnitsKey: (id: string) => ["product-units", id],
+  fetchProductUnits: () => new Promise(() => {}),
   useProductUnits: () => ({
     data: [
       {
