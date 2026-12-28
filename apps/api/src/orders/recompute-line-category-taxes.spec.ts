@@ -208,11 +208,11 @@ describe("recomputeLineCategoryTaxes (order side)", () => {
     ).resolves.toBe(4.2);
   });
 
-  it.each<[string, number | null, number | null, number, number?]>([
-    ["sold at 24, pack now 12", 24, 12, 24],
-    ["sold at 24, pack removed", 24, null, 24],
-    ["not known: today's pack, as before", null, 12, 12],
-    ["singles, pack of 24 set later (W-3068)", 1, 24, 1],
+  it.each<[string, number | null, number | null, number, number | undefined]>([
+    ["sold at 24, pack now 12", 24, 12, 24, undefined],
+    ["sold at 24, pack removed", 24, null, 24, undefined],
+    ["not known: today's pack, as before", null, 12, 12, undefined],
+    ["singles, pack of 24 set later (W-3068)", 1, 24, 1, undefined],
     ["singles, the line took a 24 from its bill (W-3068)", 1, 24, 1, 24],
     ["sold at 24, its bill typed at 12", 24, 24, 12, 12],
   ])(

@@ -54,9 +54,9 @@ describe("W-3345: an edit moves the shelf by the pack the line was sold in", () 
     ["10 to 7, sold at 24, pack now 12", [line("a", 10, 24)], [line("a", 7, 24)], 12, 72],
     ["10 to 7, sold at 24, pack removed", [line("a", 10, 24)], [line("a", 7, 24)], null, 72],
     ["taken off, sold at 24, pack now 12", [line("a", 10, 24)], [], 12, 240],
-    // as before: nothing known, no pack at the sale, or one line of the product not known
+    // as before: nothing known, or one line of the product not known
     ["not known", [line("a", 10, null)], [line("a", 7, null)], 12, 36],
-    ["sold with no pack", [line("a", 10, 1)], [line("a", 7, 1)], 12, 36],
+    ["sold with no pack: singles (W-3407)", [line("a", 10, 1)], [line("a", 7, 1)], 12, 3],
     [
       "beside a line not known",
       [line("a", 10, 24)],

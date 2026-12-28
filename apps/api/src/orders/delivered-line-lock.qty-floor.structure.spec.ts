@@ -138,7 +138,8 @@ describe("replace-all refusal and line-delete pins (SA-1149 P-a..P-e)", () => {
     const unit = text("orders/unit-line-edit.ts");
     expect(uses(svc, "heldAtBookedFloor(")).toBe(1);
     // the each-unit floor and the unit-line floor: the delivered argument is the floored row
-    expect(svc).toMatch(/assertQtyNotBelowDelivered\(\s*flooredDelivered\.get\(li\.id\)/);
+    expect(svc).toMatch(/const delivered = flooredDelivered\.get\(li\.id\) \?\? li\.deliveredQty;/);
+    expect(svc).toMatch(/assertQtyNotBelowDelivered\(\s*delivered,/);
     expect(unit).toMatch(/assertQtyNotBelowDelivered\(\s*ctx\.flooredDelivered\.get\(lineId\)/);
     // the two edit sites; the carry net in delivered-stamp.ts is outside the count
     expect(

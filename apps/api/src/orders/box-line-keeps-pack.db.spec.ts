@@ -19,6 +19,7 @@ import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { VariantResolutionService } from "../import/variant-resolution.service";
 import { OrderTemplatesService } from "../order-templates/order-templates.service";
 import { ProductsService } from "../products/products.service";
+import { attachLineEditModes } from "./delivered-line-facts";
 import { OrdersController } from "./orders.controller";
 
 /**
@@ -1338,6 +1339,41 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       expect(await b.read()).toEqual([13.2, 13.2, 252]);
     });
 
+    // Expected fault of today: a bill's save writes its size on the order line, also after the goods left at another one, and
+    // the order's save writes the bill only after its own commit. Right is 264 and 26.40, the line at 24, then 288 and 28.80. It
+    // ends with step 3 of the stock design (line, stock and bill in one transaction). Nothing on record acts as on master.
+    it.each([
+      ["on record", 24, [26.4, 26.4, 264], [14.4, 14.4, 276]],
+      ["as on master", null, [13.2, 13.2, 252], [14.4, 14.4, 264]],
+    ] as const)(
+      "EXPECTED FAULT, size %s: a bill typed at 7 of 12 while the office makes it 11, then 12",
+      async (_name, packAtSale, raced, next) => {
+        const b = await billed(10, 24, 12);
+        const where = { id: b.orderItemId! };
+        await w.prisma.orderItem.update({ where, data: { packAtSale } });
+        if (!packAtSale)
+          // master bills it at today's size
+          await w.prisma.invoiceItem.updateMany({
+            where: { invoiceId: b.id },
+            data: { unitsPerBox: 12 },
+          });
+        const orders = w.orders as any;
+        const real = orders.reconcileOrderAfterEdit.bind(orders);
+        orders.reconcileOrderAfterEdit = async (...args: unknown[]) => {
+          delete orders.reconcileOrderAfterEdit;
+          await dying(false, () => b.edit(sevenOf(12))); // the bill's own commit lands here
+          return real(...args);
+        };
+        await b.office(11);
+        await w.inTenant(() => w.invoices.recomputeOrderFromInvoices(b.order.id)); // the bill save's second half
+        expect(await b.read()).toEqual(raced);
+        const line = await w.prisma.orderItem.findUniqueOrThrow({ where });
+        expect(line.unitsPerBox).toBe(12);
+        await b.office(12);
+        expect(await b.read()).toEqual(next);
+      },
+    );
+
     it("the bill typed at 7 of 48, then the office makes it 11", async () => {
       const b = await billed(10, 24, 12);
       await b.edit(sevenOf(48));
@@ -1399,6 +1435,16 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       (to: number | null): Do =>
       (x) =>
         w.prisma.product.update({ where: { id: x.p }, data: { unitsPerBox: to } });
+    /** The page's opt-in on a changed quantity, where the server's own read says an admin may correct the line. */
+    const optIn = async (x: Sold, qty: number) => {
+      const include = { lineItems: { where: { status: { not: "CANCELLED" as const } } } };
+      const o: any = await w.prisma.order.findUniqueOrThrow({ where: { id: x.id }, include });
+      await w.inTenant(() => attachLineEditModes(w.orders as any, o, admin()));
+      const [l] = o.lineItems;
+      return l.lineEditMode === "CORRECT" && Number(l.qty) !== qty
+        ? { correctDelivered: true as const }
+        : {};
+    };
     /** `n` typed on the order page, as `buildItemUpdates` sends it; `at` = the size a page opened earlier still shows. */
     const page =
       (n: number, o: { at?: number; loose?: number } = {}): Do =>
@@ -1409,7 +1455,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         const upb = o.at ?? Number(l.unitsPerBox ?? today);
         const loose = o.loose ?? 0;
         const typed = upb > 1 ? { qty: n * upb + loose, boxes: n, pieces: loose } : { qty: n };
-        return w.office(x, [{ id: l.id, ...typed }], admin());
+        return w.office(x, [{ id: l.id, ...typed, ...(await optIn(x, typed.qty)) }], admin());
       };
     const field =
       (over: object): Do =>
@@ -1548,11 +1594,12 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       ["the size gone again: 7", [size(null), page(7)], [open(s7)]],
       ["the driver closes with 7", [(x) => w.drive(x, { ids: true, qtys: [7] })], [open(s7)]],
       ["the customer makes it 7", [(x) => w.page(x, [7])], [open(s7)]],
-      ["one more at the stop", [(x) => w.atStop(x, { qty: 1 })], [is(11, "11", 550, 1.1, false)]],
+      // one box of 10 more: the joined line's size is unknown from here, as on master (the ruling's own limit)
+      ["one more at the stop", [(x) => w.atStop(x, { qty: 1 })], [is(20, "11", 550, 11, false)]],
       [
-        "one more from the cart",
+        "one more from the cart: a line of its own, 10 pieces",
         [(x) => w.cart(x, [{ productId: x.p, qty: 1 }])],
-        [is(11, "11", 550, 1.1, false)],
+        [is(20, "10", 500, 1, false)],
       ],
     ])("10 singles, size 10 set after, %s", async (_name, steps, want) => {
       const x = await sale(null, 50);
@@ -1564,7 +1611,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await size(10)(x);
       await w.cancel(x);
       expect(await off(x)).toBe(0);
-      await w.inTenant(() => w.orders.changeStatus(x.id, { status: "PENDING" } as any, w.jwt));
+      await w.inTenant(() => w.orders.reopenOrder(x.id, admin()));
       expect(await look(x)).toBe(is(10, "10", 500, 1, false));
     });
 
@@ -1619,7 +1666,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       it.each<[string, Do, number | null, string, number]>([
         ["Pieces", first(10, "piece"), 1, "7", 4993],
         ["Boxes", first(10, "box"), 10, "7+0/10", 49_930],
-        ["the import's setup", imported, null, "7+0/10", 4930],
+        ["the import's setup, as on master", imported, null, "7+0/10", 5020],
       ])("%s: the line's size, then 7 typed", async (_name, answer, want, shape, left) => {
         const x = await sale(null, 50);
         await answer(x);

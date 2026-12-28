@@ -29,12 +29,13 @@ const BASELINE: Record<string, number> = {
   // SA-1097: updateOrderItems' stored-line pack comes from resolveStoredLinePack, the live pack a candidate read
   // through live-pack-map.ts (a listed non-writer); the at-door CHANGE_QTY took the same helper — two direct reads fewer.
   // SA-1162: the customer merge pair moved verbatim to order-merge-fold.ts and took two of these reads with it (13 -> 11).
-  "orders/orders.service.ts": 11,
+  // W-3345: the held line's own sold size replaced one live read here, two in the full-list build and the price one below.
+  "orders/orders.service.ts": 10,
   "orders/order-merge-fold.ts": 2,
   // Round-4 prefactor (SA-124h): buildReplaceAllLineData, moved verbatim out of
   // orders.service.ts's replaceAll rebuild (see that file's own comment above) — same 5 reads,
   // same behavior, only relocated.
-  "orders/replace-all-line-build.ts": 5,
+  "orders/replace-all-line-build.ts": 3,
   // B297 stack (PR3 / rows 355 / 373): the recompute and free-unit-settle bodies moved out of orders.service.ts
   // (which fell 16 -> 15), and the per-line pack / pairing helpers read the live pack ONLY to mirror the write
   // path's own denomination gate (a paired line is judged in the unit its write path would use). Reads, never
@@ -74,7 +75,7 @@ const BASELINE: Record<string, number> = {
   "invoices/invoice-restriction-lines.ts": 1, // F-05: a READ-ONLY piece count for the sell check on an edit; never derives or stores a line pack
   // B662: `applyPriceAdjustment`'s `unitsPerBoxByProduct` lookup (item 3 above) moved here with its
   // extraction (loadPriceAdjustmentReference): still a regulated BASIS lookup, never a line factor.
-  "invoices/price-adjustment-ledger.ts": 1,
+  "invoices/price-adjustment-ledger.ts": 0,
   "estimates/estimates.service.ts": 1,
   "order-templates/order-templates.service.ts": 1,
   // B646: generation is a NEW sale, so the recurring generator reads the LIVE pack at generation time (the
@@ -116,6 +117,9 @@ const BASELINE: Record<string, number> = {
 
 // Files that legitimately read a product's pack and are not line writers.
 const NON_WRITERS = new Set([
+  // W-3407: reads the locked product's size ONLY to see that its first size landed while a sale was being written; the
+  // line's sold size is then emptied. It derives no line factor, quantity or price.
+  "orders/order-stock.ts",
   // B562 D2 (row 635, SA-902 MUST 4): reads `p.unitsPerBox` only as order-stock's `toPieces` live-pack fallback for a
   // LEGACY line with no own snapshot (and marks the product APPROX); it writes no line.
   "inventory/b562-repair/d2-repair.ts",

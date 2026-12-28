@@ -7,7 +7,7 @@ describe("orderLineShape (SA-203c)", () => {
     ["a bill at 24 over a plain line sold at 24", 24, 24, null],
     ["a bill at 12 over a plain line sold at 24", 24, 12, 12],
     ["as before when the line's pack is not known", null, 24, 24],
-    ["as before when the product had no pack", 1, 24, 24],
+    ["a bill at 24 over a line sold as singles (W-3068)", 1, 24, null],
   ])("W-3345: %s", (_name, packAtSale, billed, unitsPerBox) => {
     const sold = { boxes: null, pieces: null, unitsPerBox: null, packAtSale };
     const bill = { qty: 10, sample: { ...sold, unitsPerBox: billed } };

@@ -165,6 +165,18 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-1187: display position only (the caller's arrangement); never a quantity, price or unit",
   },
+  "orders/order-stock.ts::sizeLandedMeanwhile": {
+    kind: "not-a-lock-column",
+    reason: "W-3407: packAtSale only, emptied on a line this same save adds",
+  },
+  "products/pack-intro-apply.ts::sizeUnsizedLines": {
+    kind: "not-a-lock-column",
+    reason: "W-3407: packAtSale only (the product's first size); no qty, price or unit",
+  },
+  "invoices/invoice-edit-plan.ts::auditAttestedPacks": {
+    kind: "not-a-lock-column",
+    reason: "W-3068: packAtSale only, emptied when a size is typed on the bill of singles",
+  },
   "orders/order-edit-composition.ts::restoreCarriedComposition": {
     kind: "not-a-lock-column",
     reason: "stamps the composition on a line re-created inside the same (guarded) edit",
