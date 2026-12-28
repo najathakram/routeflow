@@ -1160,6 +1160,12 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         (x) => w.page(x, [7]),
         [7, 12, 210, 84],
       ],
+      [
+        "10 raised to 11 by the office (was 252)",
+        [10, 12, 60],
+        async (x) => w.office(x, [{ id: (await w.boxLines(x))[0].id, qty: 11 }]),
+        [11, 24, 660, 264],
+      ],
       ["10, a save that changes nothing", [10, 12, 60], (x) => w.page(x), [10, 24, 600, 240]],
       ["10 cut to 7 (put back 36)", [10, 12, 60], (x) => w.page(x, [7]), [7, 24, 420, 168]],
       [
@@ -1223,6 +1229,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         },
         edit: (over: object) =>
           w.inTenant(() => w.invoices.update(id, { items: [{ ...line, ...over }] }, w.jwt)),
+        office: (count: number) => w.office(y, [{ id: orderItemId, qty: count }]),
         /** The tax on the bill, the tax on the order, and what the sale holds off the shelf. */
         read: async () => [
           Number((await bill()).items[0].categoryTaxAmount),
@@ -1249,6 +1256,8 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await b.price(6);
       await expect(b.edit({ qty: 6, unitPrice: 6, unitsPerBox: 24 })).rejects.toThrow(/disagrees/);
       expect(await b.read()).toEqual([8.4, 8.4, 240]);
+      await b.office(9);
+      expect((await b.read()).slice(1)).toEqual([10.8, 240]);
     });
   });
 });
