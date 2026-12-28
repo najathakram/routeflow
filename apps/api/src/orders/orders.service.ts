@@ -287,6 +287,7 @@ import { updateStatusWithShipMarker } from "./order-ship-state";
 import { reopenCreditHold } from "./reopen-credit";
 import { assertStopDoneForOfficeDelivered } from "./office-delivered-route-stop";
 import {
+  type DatedHeldLine,
   heldAtBookedFloor,
   markLinesRecreated,
   markSaleDelivered,
@@ -2232,7 +2233,7 @@ export class OrdersService implements OnApplicationBootstrap {
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
         // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
         // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
-        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
+        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems as DatedHeldLine[]);
         const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
         // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.

@@ -52,6 +52,8 @@ export type HeldLine = {
   deliveredQty?: unknown;
   status?: string;
 };
+/** A held line with its date: the stock settle sizes an old plain line by it (W-3357). */
+export type DatedHeldLine = HeldLine & { createdAt: Date };
 
 /**
  * What a replace-all ("recreated") edit must remember from BEFORE its deleteMany. Only an order with NO evidence
