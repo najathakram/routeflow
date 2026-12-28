@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
+import { countUnitOptions, stockWithWord } from "@/lib/product-count";
 import { CountAdjustModal } from "./CountAdjustModal";
 
 /** W-3332: Save pressed again after a lost answer must send the same Idempotency-Key, so an adjustment counts once. */
@@ -22,7 +23,8 @@ jest.mock("@/lib/api/product-units", () => ({
 const product = { id: "p-1", name: "Acme Cola", unit: "each", currentStock: 100 };
 const UNSAVED =
   "We couldn't confirm that this adjustment was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.";
-const ALREADY = "This adjustment is saved. It was counted once.";
+const ALREADY = /already saved/;
+const options = countUnitOptions(product, null);
 const lost = Object.assign(new Error("Network Error"), { isAxiosError: true, code: "ERR_NETWORK" });
 const refused = Object.assign(new Error("Request failed"), {
   response: { status: 400, data: { message: "no" } },
@@ -71,16 +73,37 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it("W-2: a repeat says it was counted once, not the new stock, and closes", async () => {
-    mockPost.mockRejectedValueOnce(lost);
-    mockPost.mockResolvedValueOnce({ data: { stockAfter: 90, replayed: true } });
-    const { onClose } = openWindow();
-    await press(1);
-    await press(2);
-    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
-    expect(screen.queryByText(/stock updated/i)).toBeNull();
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
+  it.each([
+    [90, 100],
+    [90, 90],
+  ])(
+    "W-2: saved before, stock %i then and %i now: the window stays and says so, the next press counts",
+    async (stockAfter, stockNow) => {
+      mockPost.mockRejectedValueOnce(lost);
+      mockPost.mockResolvedValueOnce({ data: { stockAfter, stockNow, replayed: true } });
+      const { onClose } = openWindow();
+      await press(1);
+      await press(2);
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, press Save again to make it. Otherwise, close this window.`,
+      );
+      expect(screen.queryByText(/stock updated|counted once/i)).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(amount()).toHaveValue("10");
+      expect(screen.getByTestId("count-preview")).toHaveTextContent(String(stockNow - 10));
+      expect(screen.queryByText("Cancel")).toBeNull();
+      expect(screen.getByText("Close")).toBeInTheDocument();
+      pick("Set count"); // not the text of a count
+      expect(screen.queryByText(ALREADY)).toBeNull();
+      expect(screen.getByText("Cancel")).toBeInTheDocument();
+      pick("Adjust");
+      await press(3);
+      expect(keyOf(1)).toBe(keyOf(0));
+      expect(keyOf(2)).toEqual(expect.any(String));
+      expect(keyOf(2)).not.toBe(keyOf(1));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    },
+  );
 
   it("W-3: the new stock shows, what was typed and the sentence stay while typing, and 12 is sent", async () => {
     mockPost.mockRejectedValueOnce(lost);
@@ -123,7 +146,7 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("W-5: a lost Set count reads as before, and a first save never says counted once", async () => {
+  it("W-5: a lost Set count reads as before, and a first save never says already saved", async () => {
     mockPost.mockRejectedValueOnce(lost);
     const { onClose } = openWindow("Set count");
     await press(1);

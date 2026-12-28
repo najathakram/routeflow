@@ -781,7 +781,14 @@ export class InventoryService {
             "stock.count",
             tx,
           );
-          if (hit) return { ...hit, replayed: true };
+          if (hit) {
+            // Read after the key lock: a first press that was still running is in this figure.
+            const { currentStock } = await tx.product.findUniqueOrThrow({
+              where: { id: productId },
+              select: { currentStock: true },
+            });
+            return { ...hit, replayed: true, stockNow: Number(currentStock) };
+          }
         }
         const effectiveDate = earlyDate ?? (await dated(tx));
         // SA-828a (the SA-826 order): the tenant-units SHARED lock FIRST, then the ladder on the tx,

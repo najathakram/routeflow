@@ -512,6 +512,7 @@ describe("InventoryService reasons and countProduct (SA-828 / SA-804(3))", () =>
       prisma.product.findUnique.mockResolvedValue(empty);
       prisma.product.findMany.mockResolvedValue([empty]);
       prisma.product.update.mockResolvedValue({ currentStock: D(12) });
+      prisma.product.findUniqueOrThrow.mockResolvedValue({ currentStock: D(12) });
       const alerts = jest.spyOn(service, "fireStockAlerts").mockImplementation(() => undefined);
       const again = () =>
         (service.countProduct as (...a: unknown[]) => Promise<unknown>).call(
@@ -522,7 +523,7 @@ describe("InventoryService reasons and countProduct (SA-828 / SA-804(3))", () =>
           "key-1",
         );
       await again();
-      await expect(again()).resolves.toMatchObject({ replayed: true });
+      await expect(again()).resolves.toMatchObject({ replayed: true, stockNow: 12 });
       expect(prisma.stockMovement.create).toHaveBeenCalledTimes(1);
       expect(alerts.mock.calls).toEqual([[["prod-1"]], [[]]]);
     });

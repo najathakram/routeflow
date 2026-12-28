@@ -164,7 +164,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const first = await count(w, {}, key);
     const second = await count(w, {}, key);
     expect(await booked(w)).toEqual(ONCE);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true });
+    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 90 });
     expect(Object.keys(asJson(second)).sort()).toEqual([
       "deltaPieces",
       "mode",
@@ -173,6 +173,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       "replayed",
       "stockAfter",
       "stockBefore",
+      "stockNow",
     ]);
   }, 60_000);
 
@@ -189,7 +190,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const saved = await answers();
     expect(await booked(w)).toEqual(ONCE);
     const [first, repeat] = asJson(saved).sort((a: any) => (a.replayed ? 1 : -1));
-    expect(repeat).toEqual({ ...first, replayed: true });
+    expect(repeat).toEqual({ ...first, replayed: true, stockNow: 90 }); // never the 100 of before the wait
   }, 60_000);
 
   it("A-3: 1 Case of 12 added twice is one lot of 12; a new factor in between still gives the first answer", async () => {
@@ -203,7 +204,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     await prisma.productUnit.update({ where: { id: unit.id }, data: { factorToBase: 24 } });
     const second = await count(w, add, key);
     expect(await booked(w)).toEqual({ movements: 1, lots: [12], stock: 112 });
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true });
+    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 112 });
   }, 60_000);
 
   it("A-4: a failed write saves nothing and no key; the same key then saves, once", async () => {
@@ -280,6 +281,29 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     expect(await booked(w)).toMatchObject({ movements: 3, stock: 90 });
   }, 60_000);
 
+  it.each([
+    ["Add 10, counted 112 without it", "+", 110, 112, 122],
+    ["Add 10, counted 110 without it", "+", 110, 110, 120],
+    ["Remove 10, set back to 100", "-", 90, 100, 90],
+  ])(
+    "A-10: %s: the repeat says both figures and changes nothing, a new key makes the change",
+    async (_name, sign, after, shelf, right) => {
+      const w = await seedWorld("a10");
+      const key = randomUUID();
+      await count(w, { sign }, key);
+      await count(w, { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: shelf }] });
+      expect(await count(w, { sign }, key)).toMatchObject({
+        replayed: true,
+        stockAfter: after,
+        stockNow: shelf,
+      });
+      expect((await booked(w)).stock).toBe(shelf);
+      await count(w, { sign }, randomUUID());
+      expect((await booked(w)).stock).toBe(right);
+    },
+    60_000,
+  );
+
   it("A-6: from 5, remove 10 twice is -5, one row, no refusal", async () => {
     const w = await seedWorld("a6", { currentStock: 5 });
     const key = randomUUID();
@@ -305,7 +329,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       } as never,
     });
     const second = await count(w, dated, key);
-    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true });
+    expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 90 });
     expect(await booked(w)).toEqual(ONCE);
     await expect(count(w, dated, randomUUID())).rejects.toMatchObject({
       response: { code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD },
@@ -319,7 +343,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const forty = { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: 40 }] };
     await count(set, forty, key);
     await prisma.product.update({ where: { id: set.productId }, data: { currentStock: 35 } });
-    await count(set, forty, key);
+    expect(await count(set, forty, key)).not.toHaveProperty("replayed");
     expect(await booked(set)).toMatchObject({ movements: 2, stock: 40 });
 
     const none = await seedWorld("a8-none");
