@@ -316,7 +316,7 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
       ? `${count(stock)} in stock: boxes or pieces?`
       : `Cost ${dollars(cost ?? 0)}: for a box or for one piece?`;
   const button = (first: FirstSize | null, note?: string) => (
-    <div className="mt-1 text-xs text-navy/70 empty:hidden">
+    <div className="col-span-full mt-1 text-xs text-navy/70 empty:hidden">
       {note ?? (first && ask(first.held))}
       {!note && first && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => press.mutate(first)}>
@@ -325,11 +325,16 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
       )}
     </div>
   );
-  return { button, dialog };
+  /** After a save that asked nothing: the server names the products it gave a first size, with their figures. */
+  const savedCopy = (saved: any[] = []) =>
+    unansweredCopy(
+      saved.flatMap((p) => firstSize({ ...p, unitsPerBox: 0 }, p.name, p.unitsPerBox) ?? []),
+    );
+  return { button, dialog, savedCopy };
 }
 
 /** After a save that left the question open: the numbers stay, and now count pieces. */
-export function unansweredCopy(rows: FirstSize[]) {
+function unansweredCopy(rows: FirstSize[]) {
   if (rows.length === 0) return undefined;
   const { name, n, held } = rows[0];
   const W = unitWords();

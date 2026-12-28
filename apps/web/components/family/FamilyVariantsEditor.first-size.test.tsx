@@ -1,5 +1,6 @@
 import * as React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useQuery } from "@tanstack/react-query";
 import { Providers } from "@/app/providers";
 import { apiClient } from "@/lib/api-client";
@@ -108,8 +109,15 @@ beforeEach(() => {
   productSave = asked;
   patch.mockImplementation(async (url: string, body: any) => {
     if (url !== "/products/fam1/variants") return productSave(url.split("/")[2], body);
+    // The server says which variants had no size until this save, and the stock they hold.
+    const firstSizes = (body.update ?? [])
+      .filter((u: any) => u.unitsPerBox > 1 && !(db[u.id].unitsPerBox > 1))
+      .map(({ id, unitsPerBox }: any) => {
+        const { variantName: name, currentStock } = db[id];
+        return { id, name, unitsPerBox, currentStock };
+      });
     for (const u of body.update ?? []) db[u.id] = { ...db[u.id], ...u };
-    return { data: {} };
+    return { data: { firstSizes } };
   });
 });
 
@@ -135,6 +143,21 @@ describe("the line in the row", () => {
   });
 });
 
+it("at the keyboard: 12, Tab, 15.50, Tab, 4.00 fills size, price and cost; the button comes after them", async () => {
+  await mount(variant("v1", "Cherry", { pricePerUnit: "", standardCost: "" }));
+  const user = userEvent.setup();
+  await user.click(screen.getByLabelText("Variant 1 pieces per box"));
+  await user.keyboard("12{Tab}15.50{Tab}4.00");
+  expect(button("Save box size")).toBeInTheDocument();
+  expect(["pieces per box", "price", "cost"].map((c) => cell(`Variant 1 ${c}`))).toEqual([
+    "12",
+    "15.50",
+    "4.00",
+  ]);
+  await user.tab();
+  expect(button("Save box size")).toHaveFocus();
+});
+
 describe("not pressed", () => {
   it("the same save as before, and the message says what the 5 now means", async () => {
     await mount(variant("v1", "Cherry"));
@@ -156,6 +179,23 @@ describe("not pressed", () => {
     expect(toast.mock.calls[0][0].description).toBe(
       "Cherry, Lime: stock and cost stay and now count as pieces. If those were boxes, open each one, clear Pieces per box, save, enter the size again and choose Boxes.",
     );
+  });
+
+  it("a colleague set 12 and answered Boxes meanwhile: nothing is said, 60 stay 60", async () => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "12");
+    db.v1 = { ...db.v1, unitsPerBox: 12, currentStock: "60" };
+    expect(await saveGrid()).toEqual([{ update: [{ id: "v1", unitsPerBox: 12 }] }]);
+    expect(db.v1.currentStock).toBe("60");
+    expect(toast.mock.calls.at(-1)[0].description).toBeUndefined();
+  });
+
+  it("one sold meanwhile: the message names the 4 the server holds", async () => {
+    await mount(variant("v1", "Cherry"));
+    size(1, "12");
+    db.v1 = { ...db.v1, currentStock: "4" };
+    await saveGrid();
+    expect(toast.mock.calls.at(-1)[0].description).toBe(UNANSWERED.replace("stays 5", "stays 4"));
   });
 
   it("a save without a first size says nothing about stock", async () => {

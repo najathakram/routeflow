@@ -49,13 +49,17 @@ const saveSize = async () => {
   fireEvent.click(await screen.findByTestId("pack-reading-box"));
   await screen.findByText("Box size 12 is saved.");
 };
+/** The server says whether this save set the first size, and the stock the product holds. */
+const complete = ({ unitsPerBox }: any) => ({
+  data: product.unitsPerBox ? {} : { firstSizes: [{ ...product, unitsPerBox }] },
+});
 const refusal = (code: string) =>
   Object.assign(new Error("Request failed"), { response: { status: 409, data: { code } } });
 
 beforeEach(() => {
   jest.clearAllMocks();
   patch.mockImplementation(async (url: string, body: any) => {
-    if (url !== "/products/p1") return { data: {} };
+    if (url !== "/products/p1") return complete(body);
     if (!body.packReading) throw refusal("PACK_READING_REQUIRED");
     // The price is another one by now: an untouched field must take it, or Confirm writes the old one back.
     product = { ...product, unitsPerBox: 12, currentStock: "60", pricePerUnit: "75.00" };
@@ -92,6 +96,21 @@ it("the button, then Confirm: the untouched price field sends the saved price, a
   await saveSize();
   expect(await confirm()).toEqual({ pricePerUnit: 75, unitsPerBox: 12 });
   expect(toast.mock.calls.at(-1)[0].description).toBeUndefined();
+});
+
+it("a colleague set 12 and answered Boxes meanwhile: Confirm says nothing about stock", async () => {
+  await mount();
+  product = { ...product, unitsPerBox: 12, currentStock: "60" };
+  expect(await confirm()).toEqual({ pricePerUnit: 15, unitsPerBox: 12 });
+  expect(toast.mock.calls.at(-1)[0].description).toBeUndefined();
+});
+
+it("the line takes the whole row, after Confirm: on a phone Confirm stays on the card", async () => {
+  await mount();
+  const line = button("Save box size").parentElement!;
+  expect(line).toHaveClass("col-span-full");
+  const after = button("Confirm").compareDocumentPosition(line);
+  expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it("a price somebody typed stays typed", async () => {

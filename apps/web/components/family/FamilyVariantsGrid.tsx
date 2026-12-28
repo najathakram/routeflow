@@ -216,7 +216,7 @@ export function FamilyVariantsGrid({
                           )}
                         />
                       )}
-                      {!readOnly && c.field === "unitsPerBox" && sizeNote?.(r)}
+                      {!readOnly && c === columns.at(-1) && sizeNote?.(r)}
                       {msg && (
                         <p id={`family-cell-${i}-${c.field}`} className="mt-1 text-xs text-danger">
                           {msg.message}

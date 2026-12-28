@@ -31,7 +31,7 @@ describeDb("W-3356 G2: a first box size without an answer", () => {
       { log: jest.fn().mockResolvedValue(undefined) } as any,
       { getEffectiveMode: jest.fn().mockResolvedValue("off") } as any,
     );
-    await w.inTenant(() =>
+    return w.inTenant(() =>
       service.updateVariants(parentProductId!, { update: [{ id, unitsPerBox: 12 }] } as any, null),
     );
   };
@@ -74,9 +74,13 @@ describeDb("W-3356 G2: a first box size without an answer", () => {
     const before = await figures(id);
     const after = { size: 12, stock: 5, cost: [15, 15], price: 5, rows: before.rows, answers: 0 };
 
-    await save(id);
+    // Only the save that set the first size says so, with the stock it found under the product's lock.
+    const first: any = await save(id);
+    expect(first.firstSizes).toHaveLength(1);
+    expect(first.firstSizes[0]).toMatchObject({ id, unitsPerBox: 12 });
+    expect(Number(first.firstSizes[0].currentStock)).toBe(5);
     expect(await figures(id)).toEqual(after);
-    await save(id);
+    expect(await save(id)).not.toHaveProperty("firstSizes");
     expect(await figures(id)).toEqual(after);
   });
 });

@@ -205,7 +205,9 @@ export class VariantResolutionService {
       if (labelNameKey(row.category) !== labelNameKey(product.category)) {
         await syncCategoryLabel(tx, { tenantId, productId: row.id, text: row.category });
       }
-      return row;
+      // W-3356 G2: names the product when this save gave it its first box size.
+      const first = (dto.unitsPerBox ?? 0) > 1 && !(product.unitsPerBox > 1);
+      return first ? { ...row, firstSizes: [row] } : row;
     });
   }
 }

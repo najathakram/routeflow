@@ -15,7 +15,7 @@ import {
   validateRows,
   type GridRow,
 } from "@/lib/family-grid";
-import { firstSize, unansweredCopy, useFirstSizeSave } from "@/components/PackReadingAsk";
+import { firstSize, useFirstSizeSave } from "@/components/PackReadingAsk";
 import { FamilyVariantsGrid, type CellMessage } from "./FamilyVariantsGrid";
 
 export interface FamilyVariantSource {
@@ -145,7 +145,7 @@ export function FamilyVariantsEditor({
     setBaseline((rs) => rs.map(take));
     setRows((rs) => rs.map(take));
   };
-  const { button, dialog } = useFirstSizeSave(takeSaved);
+  const { button, dialog, savedCopy } = useFirstSizeSave(takeSaved);
 
   const cancel = () => {
     setEditing(false);
@@ -167,12 +167,12 @@ export function FamilyVariantsEditor({
     }
     const sent = request;
     const sentRows = rows;
-    const description = unansweredCopy(rows.flatMap((r) => first(r) ?? []));
+    const read = (id: string) => variants.find((v) => v.id === id);
     update.mutate(sent, {
-      onSuccess: () => {
+      onSuccess: ({ firstSizes }) => {
         toast({
           title: `Variants saved (${sent.add?.length ?? 0} added, ${sent.update?.length ?? 0} changed)`,
-          description,
+          description: savedCopy(firstSizes?.map((p: any) => ({ ...read(p.id), ...p }))),
           variant: "success",
         });
         setEditing(false);

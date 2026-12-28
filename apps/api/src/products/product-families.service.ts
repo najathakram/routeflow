@@ -692,6 +692,18 @@ export class ProductFamiliesService {
             codes: claimed,
           });
         }
+        // W-3356 G2: the variants this save gives their first box size, read under their row locks. No cost:
+        // this answer isn't redacted.
+        const sized = new Map(update.filter((u) => (u.unitsPerBox ?? 0) > 1).map((u) => [u.id, u]));
+        const noSize = [{ unitsPerBox: null }, { unitsPerBox: { lte: 1 } }];
+        const where = { tenantId, id: { in: [...sized.keys()] }, OR: noSize };
+        const select = { id: true, variantName: true, currentStock: true };
+        const found = sized.size ? await tx.product.findMany({ where, select }) : [];
+        const firstSizes = found.map((p: any) => {
+          const u = sized.get(p.id)!;
+          const name = u.name ?? p.variantName ?? undefined;
+          return { ...p, name, unitsPerBox: u.unitsPerBox };
+        });
         // W-1504 R9: the costs a cost edit replaces, read under the variants' row locks taken above.
         const costEdits = update.filter((u) => u.standardCost !== undefined).map((u) => u.id);
         const oldCosts = new Map<string, Prisma.Decimal | null>(
@@ -830,7 +842,8 @@ export class ProductFamiliesService {
         await writePriceLines(tx, tenantId, priceChanges, {
           actor: priceActor(actorId, opts?.impersonatedBy),
         });
-        return { added, updated: update.map((u) => u.id), deactivated: deactivate };
+        const result = { added, updated: update.map((u) => u.id), deactivated: deactivate };
+        return firstSizes.length ? { ...result, firstSizes } : result;
       });
 
     let result;

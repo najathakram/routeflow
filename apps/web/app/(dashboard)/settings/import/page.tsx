@@ -36,7 +36,7 @@ import {
   useCompleteSetup,
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
-import { firstSize, unansweredCopy, useFirstSizeSave } from "@/components/PackReadingAsk";
+import { firstSize, useFirstSizeSave } from "@/components/PackReadingAsk";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import {
   PRODUCT_IMPORT_COLUMNS,
@@ -708,9 +708,8 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
   // The list reads one cost, whatever the method; the button's fresh read has both.
   const read = { ...product, averageCost: product.standardCost };
   const first = saved ? null : firstSize(read, product.name, parseInt(unitsPerBox, 10));
-  const description = unansweredCopy(first ? [first] : []);
   const note = saved && `Box size ${saved.unitsPerBox} is saved.`;
-  const { button, dialog } = useFirstSizeSave(setSaved);
+  const { button, dialog, savedCopy } = useFirstSizeSave(setSaved);
 
   const confirm = () => {
     const data: { pricePerUnit?: number; unitsPerBox?: number } = {};
@@ -722,8 +721,10 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
     completeSetup.mutate(
       { id: product.id, data },
       {
-        onSuccess: () =>
-          toast({ title: `${product.name} is set up`, description, variant: "success" }),
+        onSuccess: ({ firstSizes }: any) => {
+          const title = `${product.name} is set up`;
+          toast({ title, description: savedCopy(firstSizes), variant: "success" });
+        },
         onError: (e: any) =>
           toast({
             title: "Could not finish setup",
