@@ -108,6 +108,23 @@ describe("upsertStockCountLine - expectedQty stamp rule (SA-767 L-2.4 A)", () =>
     expect(w.prisma.stockCountLine.update.mock.calls[0][0].data).not.toHaveProperty("expectedQty");
   });
 
+  // W-3428: `updatedAt` is when the figure was typed; a rule reads it, so a cost typed an hour later must not move it.
+  it.each([
+    ["a cost typed later", { countedQty: 100, unitCostOverride: 3 }, true],
+    ["a mode toggle", { countedQty: 100, mode: "ADD" }, true],
+    ["the same figure sent again", { countedQty: 100 }, true],
+    ["another figure", { countedQty: 90 }, false],
+    ["a scan", { countedQty: 1, increment: true }, false],
+  ])("the time of the figure: %s", async (_name, dto, stays) => {
+    const typedAt = new Date("2026-12-28T10:00:00Z");
+    w.prisma.stockCountLine.findUnique.mockResolvedValue(existing({ updatedAt: typedAt }));
+
+    await save(dto);
+
+    const data = w.prisma.stockCountLine.update.mock.calls[0][0].data;
+    expect(data.updatedAt).toEqual(stays ? typedAt : undefined);
+  });
+
   describe("boxed product (12 per box)", () => {
     beforeEach(() => {
       w.prisma.product.findFirst.mockResolvedValue({

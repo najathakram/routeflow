@@ -454,7 +454,7 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
       await deliver(s, 10, 0);
       if (from === "saved") {
         await ship();
-        await tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+        await tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId, 0));
       }
       await tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[0]));
       await deliver(s, 10, 5);

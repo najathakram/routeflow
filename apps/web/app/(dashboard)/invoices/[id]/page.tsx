@@ -129,7 +129,7 @@ import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
 import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
-import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
+import { unvoidedNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
@@ -1398,7 +1398,7 @@ export default function InvoiceDetailPage() {
             onCcRetry={() => void invoiceCc.refetch()}
             onNotNow={() => router.replace(`/invoices/${id}`)}
           />
-          {isStaff && issuedEditOn && revisionRowAllowed && (
+          {isStaff && (issuedEditOn || status === "DRAFT") && revisionRowAllowed && (
             <InvoiceRevisionHistory invoiceId={invoice.id} count={invoice.revisionCount ?? 0} />
           )}
           <p className="mt-1 text-sm text-navy/70">
@@ -2571,12 +2571,11 @@ export default function InvoiceDetailPage() {
             unvoid.mutate(rw.attach({ id: invoice.id, ...(reason ? { reason } : {}) }), {
               onSuccess: (res: UnvoidInvoiceResult | undefined) => {
                 setIsUnvoidOpen(false);
-                // SA-839 §3: one more line when the void sat in an already-filed month.
-                const note = unvoidAmendedPeriodNote(res?.amendedPeriod);
+                const description = unvoidedNote(res, fmt);
                 toast({
                   title: "Invoice unvoided — now a draft",
                   variant: "success",
-                  ...(note ? { description: note } : {}),
+                  ...(description ? { description } : {}),
                 });
               },
               onError: (e: any) => {

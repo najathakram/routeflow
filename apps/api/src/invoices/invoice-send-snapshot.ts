@@ -7,6 +7,7 @@ import { retryCreditTx } from "../common/tx-retry";
 import type { PrismaService } from "../prisma/prisma.service";
 import { lockInvoiceRow, sendRefusal } from "./invoice-send-guard";
 import { assertInvoiceCurrent } from "./invoice-current";
+import type { InvoiceLedConfig } from "./invoice-led";
 import { assertSendInStep } from "./invoice-order-match";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
 import {
@@ -152,6 +153,7 @@ export async function readSendSnapshot(
   creditNotes: CreditNotesService,
   id: string,
   orderId: string | null,
+  featureConfig?: InvoiceLedConfig,
   expectedUpdatedAt?: string,
 ): Promise<{ snapshot: SendSnapshot; issuing: boolean }> {
   try {
@@ -163,7 +165,7 @@ export async function readSendSnapshot(
           const refusal = sendRefusal(locked.status);
           if (refusal) throw new BadRequestException(refusal);
           assertInvoiceCurrent(locked, expectedUpdatedAt); // W-3455
-          await assertSendInStep(tx, locked); // B1659: Email refuses an out-of-step DRAFT before any PDF, email or send record
+          await assertSendInStep(tx, locked, false, featureConfig); // B1659: Email refuses an out-of-step DRAFT before any PDF, email or send record
           const issuing = locked.status === InvoiceStatus.DRAFT;
           if (issuing) {
             await lockCreditsForSend(tx, prisma.getTenantId(), locked);

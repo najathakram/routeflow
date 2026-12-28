@@ -254,6 +254,13 @@ describe("B1134: invoice, fulfillment and shipment controls", () => {
   const addTracking = () => screen.queryByRole("button", { name: /^Add tracking$/ });
   const editShipment = () => screen.queryByRole("button", { name: /^Edit shipment$/ });
 
+  it("offers no split when nothing delivered is left to bill (W-2938)", async () => {
+    await open("TENANT_ADMIN", "DELIVERED", {
+      lineItems: [{ ...LINE, invoicedQty: 2, toBill: 0 }],
+    });
+    expect(split()).toBeNull();
+  });
+
   describe.each<[string, Role]>([
     ["a CUSTOMER", "CUSTOMER"],
     ["a DRIVER", "DRIVER"],

@@ -1,11 +1,13 @@
-import { UserRole } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
+import { InvoiceStatus, UserRole } from "@prisma/client";
+import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import { resolveZone } from "../common/tenant-time-zone";
 import { lockOrderCreditSettle } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import {
   moveInvoiceExcessToCreditInTx,
+  outsideRows,
+  planExcessMoveInTx,
   type ExcessMoves,
   type MovedMoney,
 } from "./excess-to-credit";
@@ -79,8 +81,7 @@ export async function settleRestatedMoneyInTx(
   }
 
   // The same people whose cut makes credit (`judgeTail`): signed-in staff, never a driver, a buyer or a job.
-  const staff = c.user?.role === UserRole.TENANT_ADMIN || c.user?.role === UserRole.OPERATOR;
-  if (!staff || !c.user?.sub) return;
+  if (!isOffice(c.user)) return;
   const raised = c.rebuilt.flatMap((row) => {
     const raise = row.restatedFrom ? roundMoney(Number(row.total) - row.restatedFrom.total) : 0;
     return raise >= 0.01 ? [{ row, raise }] : [];
@@ -98,6 +99,34 @@ export async function settleRestatedMoneyInTx(
     await c.deps.commissionEngine?.syncInvoiceCommissionSafe(row.id, tx);
   }
   if (memoPicked) await settle(await creditHeld(tx, c.rebuilt));
+}
+
+const isOffice = (user: { role?: string | null; sub?: string | null } | undefined): boolean =>
+  !!user?.sub && (user.role === UserRole.TENANT_ADMIN || user.role === UserRole.OPERATOR);
+
+/**
+ * W-2783: an office save that leaves the order's invoices as they are. One that went out can hold more than its total since
+ * an earlier save lowered it (a check that had not cleared then): what can move by now becomes credit, the rest waits.
+ */
+export async function settleLeftOverInTx(
+  tx: any,
+  live: ReadonlyArray<{ id: string; status: string; total: unknown }>,
+  c: Omit<Parameters<typeof settleRestatedMoneyInTx>[1], "rebuilt" | "sale">,
+): Promise<void> {
+  const { pending } = c.excess;
+  if (!isOffice(c.user) || pending.length > 0) return; // a move left over from the judge refuses the save
+  const rebuilt = live.filter((i) => i.status !== InvoiceStatus.DRAFT);
+  for (const { id: invoiceId, total } of rebuilt) {
+    const rows = await outsideRows(tx, invoiceId);
+    const paid = roundMoney(rows.reduce((n, r) => n + Number(r.amount), 0));
+    const projectedTotal = roundMoney(Number(total));
+    if (paid <= projectedTotal + OVERPAID_EPSILON) continue;
+    const plan = await planExcessMoveInTx(tx, { invoiceId, paid, projectedTotal });
+    if (!plan || "heldBy" in plan) continue;
+    const excess = roundMoney(paid - projectedTotal);
+    pending.push({ invoiceId, rowId: plan.rowId, excess, body: {} });
+  }
+  if (pending.length) await settleRestatedMoneyInTx(tx, { ...c, rebuilt });
 }
 
 /** Per invoice: the credit applied to it, and whether everything on it is past its total (the settle's own basis). */

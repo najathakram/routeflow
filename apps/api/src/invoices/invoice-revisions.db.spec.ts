@@ -253,7 +253,7 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
     });
     await prisma.order.update({ where: { id: s.orderId! }, data: { subtotal: 120, total: 120 } });
     await as(s, () =>
-      invoices.resyncOrderInvoicesForEdit(s.orderId!, undefined, undefined, s.adminId),
+      invoices.resyncOrderInvoicesForEdit(s.orderId!, 0, undefined, undefined, s.adminId),
     );
 
     const rows = await revisedRows(s);
@@ -354,7 +354,7 @@ describeDb("IF-2b: the invoice revision record (real Postgres)", () => {
     await prisma.order.update({ where: { id: s.orderId! }, data: { subtotal: 120, total: 120 } });
     await as(s, () =>
       runWithImpersonation("support-user-2", () =>
-        invoices.resyncOrderInvoicesForEdit(s.orderId!, undefined, undefined, s.adminId),
+        invoices.resyncOrderInvoicesForEdit(s.orderId!, 0, undefined, undefined, s.adminId),
       ),
     );
 

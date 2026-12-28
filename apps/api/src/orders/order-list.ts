@@ -3,6 +3,8 @@ import { ORDER_LINE_NAME_SELECT, dropForeignParents } from "../invoices/invoice-
 import { ChangeRequestStatus, OrderReviewFlagKind, OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtPayload } from "../auth/jwt-payload.interface";
+import type { InvoiceLedConfig } from "../invoices/invoice-led";
+import { attachToBill } from "../invoices/remaining-to-bill";
 import type { PrismaService } from "../prisma/prisma.service";
 import { ordersFor } from "../common/staff-only-fields";
 import { ACTIVE_ORDER_STATUSES } from "../common/terminal-order-statuses";
@@ -15,6 +17,7 @@ export async function findAllOrdersImpl(
   prisma: PrismaService,
   query: ListOrdersDto,
   user: JwtPayload,
+  featureConfig?: InvoiceLedConfig,
 ) {
   const {
     customerId,
@@ -97,6 +100,8 @@ export async function findAllOrdersImpl(
   ]);
 
   const rows = ordersFor(user, dropForeignParents(data)); // W-2424 / B1211: no other tenant's family name // customer-facing fields only for the customer
+  // W-3435: one customer's orders are what "Bill an order" offers, so they say what can be billed
+  if (customerId) await attachToBill(prisma.forTenant(), rows, user.role, featureConfig);
   const meta = { total, page, limit, totalPages: Math.ceil(total / limit) };
   // W-1963 C4: the review list also says how many standing orders the credit limit is holding as drafts (staff only).
   if (!where.reviewFlags) return { data: rows, meta };

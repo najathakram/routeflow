@@ -5013,7 +5013,7 @@ describe("InvoicesService", () => {
 
     it("no linked invoice — returns null, writes nothing", async () => {
       prisma.invoice.findMany.mockResolvedValue([] as any);
-      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
     });
@@ -5023,7 +5023,7 @@ describe("InvoicesService", () => {
       prisma.invoice.findMany.mockResolvedValue([
         inv({ id: "inv-wo", status: InvoiceStatus.WRITTEN_OFF, invoiceNumber: "INV-B1607-NUM" }),
       ] as any);
-      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledTimes(1);
@@ -5041,7 +5041,7 @@ describe("InvoicesService", () => {
       ] as any);
       prisma.order.findUnique.mockResolvedValue(mockOrder([line()]) as any);
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       const upd = updOf("inv-1");
       expect(upd.data.subtotal).toBe(50);
@@ -5058,7 +5058,7 @@ describe("InvoicesService", () => {
         mockOrder([line({ qty: 6, subtotal: 30 })], { subtotal: 30 }) as any,
       );
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       const upd = updOf("inv-1");
       expect(upd.data.subtotal).toBe(30);
@@ -5072,7 +5072,7 @@ describe("InvoicesService", () => {
       ] as any);
       prisma.order.findUnique.mockResolvedValue(mockOrder([line()]) as any);
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       // The only payment is VOID → paid 0 → SENT (not PAID/PARTIAL).
       expect(updOf("inv-1").data.status).toBe(InvoiceStatus.SENT);
@@ -5085,7 +5085,7 @@ describe("InvoicesService", () => {
         mockOrder([line(), line({ id: "oi-new", productId: "p-new" })], { subtotal: 100 }) as any,
       );
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       const upd = updOf("inv-1");
       expect(upd.data.subtotal).toBe(100);
@@ -5101,7 +5101,7 @@ describe("InvoicesService", () => {
       prisma.order.findUnique.mockResolvedValue(mockOrder([line()]) as any);
       const ledger = (service as any).ledger;
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       expect(ledger.settleRegulatedLedger).toHaveBeenCalledWith(
         expect.anything(),
@@ -5115,7 +5115,7 @@ describe("InvoicesService", () => {
         inv({ id: "inv-b", items: [{ orderItemId: "oi-std" }] }),
       ] as any);
 
-      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
@@ -5125,7 +5125,7 @@ describe("InvoicesService", () => {
     it("BAILS when an invoice line has no orderItemId provenance (manual/legacy)", async () => {
       prisma.invoice.findMany.mockResolvedValue([inv({ items: [{ orderItemId: null }] })] as any);
 
-      const res = await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      const res = await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
@@ -5154,7 +5154,7 @@ describe("InvoicesService", () => {
         }) as any,
       );
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       // Base keeps only its standard line; the NEW regulated line joins the cat-reg
       // sibling (inv-r1) instead of co-mingling onto the base.
@@ -5181,7 +5181,7 @@ describe("InvoicesService", () => {
       prisma.order.findUnique.mockResolvedValue(mockOrder([line()]) as any);
 
       const after = new AfterCommit(); // #2175: queued until the tx owner flushes
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, after);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, after);
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();
       after.flush();
       expect(mockGateway.emitInvoiceUpdated).toHaveBeenCalledTimes(1);
@@ -5216,7 +5216,7 @@ describe("InvoicesService", () => {
       );
 
       const after = new AfterCommit(); // #2175: queued until the tx owner flushes
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, after);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, after);
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();
       after.flush();
       expect(mockGateway.emitInvoiceUpdated).toHaveBeenCalledTimes(2);
@@ -5227,7 +5227,7 @@ describe("InvoicesService", () => {
     it("REG-INV-RESYNC-3 emits NOTHING when there is no linked invoice", async () => {
       prisma.invoice.findMany.mockResolvedValue([] as any);
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();
     });
@@ -5238,7 +5238,7 @@ describe("InvoicesService", () => {
         inv({ id: "inv-b", items: [{ orderItemId: "oi-std" }] }),
       ] as any);
 
-      await service.resyncOrderInvoicesForEdit("ord-1", prisma, q);
+      await service.resyncOrderInvoicesForEdit("ord-1", 0, prisma, q);
 
       expect(prisma.invoice.update).not.toHaveBeenCalled();
       expect(mockGateway.emitInvoiceUpdated).not.toHaveBeenCalled();

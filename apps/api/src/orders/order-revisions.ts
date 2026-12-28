@@ -167,11 +167,13 @@ export const SYSTEM_REOPEN_REVISION = "SYSTEM_REOPEN";
  * the stored totals themselves. A system revision is an EDIT revision (`EDIT_REVISIONS` only excludes
  * ship-state markers), so it moves `revisionNumber`.
  */
-async function appendSystemRevisionInTx(
+export async function appendStoredRevisionInTx(
   tx: Prisma.TransactionClient,
   tenantId: string | null,
   orderId: string,
   source: string,
+  user?: JwtPayload, // W-2783: a note saved on its own is still an operator's edit
+  reason?: string,
 ): Promise<void> {
   const o = await tx.order.findUniqueOrThrow({
     where: { id: orderId },
@@ -183,7 +185,7 @@ async function appendSystemRevisionInTx(
     total: Number(o.total),
     shippingFee: Number(o.shippingFee ?? 0),
   };
-  await appendOrderRevisionInTx(tx, tenantId, orderId, undefined, totals, source);
+  await appendOrderRevisionInTx(tx, tenantId, orderId, user, totals, source, reason);
 }
 
 /** A merge folded loser carts into the winner. */
@@ -191,21 +193,21 @@ export const appendMergeRevisionInTx = (
   tx: Prisma.TransactionClient,
   tenantId: string | null,
   winnerId: string,
-) => appendSystemRevisionInTx(tx, tenantId, winnerId, SYSTEM_MERGE_REVISION);
+) => appendStoredRevisionInTx(tx, tenantId, winnerId, SYSTEM_MERGE_REVISION);
 
 /** A reopen put every item-CANCELLED line back live (a new sale of the whole order). */
 export const appendReopenRevisionInTx = (
   tx: Prisma.TransactionClient,
   tenantId: string | null,
   orderId: string,
-) => appendSystemRevisionInTx(tx, tenantId, orderId, SYSTEM_REOPEN_REVISION);
+) => appendStoredRevisionInTx(tx, tenantId, orderId, SYSTEM_REOPEN_REVISION);
 
 /** An invoice edit back-synced the order's lines or fee (`recomputeOrderFromInvoices`). */
 export const appendInvoiceSyncRevisionInTx = (
   tx: Prisma.TransactionClient,
   tenantId: string | null,
   orderId: string,
-) => appendSystemRevisionInTx(tx, tenantId, orderId, SYSTEM_INVOICE_SYNC_REVISION);
+) => appendStoredRevisionInTx(tx, tenantId, orderId, SYSTEM_INVOICE_SYNC_REVISION);
 
 /** `GET /orders/:id`: `revisionNumber` from the EDIT revisions `findOne` already included (no extra read). */
 export function attachRevisionNumber(order: {

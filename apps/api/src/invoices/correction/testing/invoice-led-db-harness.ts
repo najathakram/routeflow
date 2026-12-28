@@ -24,6 +24,7 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../../invoice-led";
 import { applyStockMovements } from "../../../inventory/stock-movements";
 import { requireLocalDatabaseUrl } from "../../../common/testing/db-spec";
 import { OrdersService } from "../../../orders/orders.service";
+import { saveNotesAlone, type NotesEdit } from "../../../orders/note-alone";
 import { orderStockReference } from "../../../orders/order-stock";
 import { InvoiceSaleEditor } from "../invoice-line-to-order-edit";
 
@@ -141,6 +142,7 @@ export async function buildInvoiceLedHarness() {
     tenantCtx,
     invoicesService,
     logger: new Logger("if1s-pr3-orders"),
+    saveNotesAlone: (edit: NotesEdit) => saveNotesAlone(prisma, edit), // a field, so not on the prototype
     inlineReturns: {},
     creditNotes: {
       settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
@@ -155,6 +157,7 @@ export async function buildInvoiceLedHarness() {
     oversellReader: { read: async () => false },
     featureConfig,
   });
+  (invoicesService as any).featureConfig = featureConfig; // both services read the one switch, as in the app
   const editor = new InvoiceSaleEditor(prisma, invoicesService, orders, featureConfig as any);
   editor.onModuleInit(); // what Nest does at boot: InvoicesService routes an invoice-led line edit to it
 
@@ -181,4 +184,51 @@ export async function buildInvoiceLedHarness() {
     );
 
   return { prisma, tenantCtx, invoicesService, orders, switchOn, bookSale, module };
+}
+
+/** Deletes every row of the test businesses a run created, in FK order; one that stays behind is named, never thrown. */
+export async function deleteTestTenants(prisma: any, tenantIds: readonly string[]): Promise<void> {
+  for (const tenantId of tenantIds) {
+    const w = { where: { tenantId } };
+    try {
+      for (const model of [
+        "returnItem",
+        "return",
+        "orderCreditNote",
+        "creditNoteItem",
+        "creditNote",
+        "auditLog",
+        "changeRequest",
+        "regulatedFiling",
+        "regulatedSalesLedger",
+        "stockMovement",
+        "deliveryMutation",
+        "invoicePayment",
+        "invoiceItem",
+        "invoice",
+        "orderRevision",
+        "orderItem",
+        "order",
+        "routeRunStop",
+        "routeRun",
+        "routeStop",
+        "route",
+        "driver",
+        "advancePayment",
+        "customer",
+        "productUnit",
+        "product",
+        "trackedCategory",
+        "tenantFeatureConfig",
+        "systemConfig",
+        "user",
+      ])
+        // eslint-disable-next-line no-await-in-loop
+        await prisma[model].deleteMany(w);
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.tenant.delete({ where: { id: tenantId } });
+    } catch (e) {
+      console.warn(`left behind: ${tenantId}: ${String(e).slice(0, 400)}`);
+    }
+  }
 }

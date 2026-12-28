@@ -205,7 +205,7 @@ describe("order page: Complete at counter (I-120 PR-2)", () => {
     fireEvent.click(await screen.findByRole("button", { name: COMPLETE }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/^complete at counter ORD-1$/i)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Card" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Card" }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^complete$/i }));
     await waitFor(() => expect(post).toHaveBeenCalled());
     const [url, body, config] = post.mock.calls[0];
@@ -243,7 +243,7 @@ describe("order page: Complete at counter (I-120 PR-2)", () => {
     await open("CONFIRMED", { routeRun: { status: "SCHEDULED" } });
     fireEvent.click(await screen.findByRole("button", { name: COMPLETE }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Card" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Card" }));
     fireEvent.click(within(dialog).getByRole("button", { name: /^complete$/i }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "This order is on Sam's run. Completing it here takes it off the run.",

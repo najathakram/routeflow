@@ -139,7 +139,7 @@ describe("listAuditFacts", () => {
     const bare = sql.sql.replace(/meta\s*#>>\s*'[^']*'/g, "");
     expect(bare).not.toMatch(/\bmeta\b/i);
     expect(bare).not.toMatch(/SELECT\s+\*/i);
-    expect((sql.sql.match(/#>>/g) ?? []).length).toBe(4); // from, to, paidBy, undoOf: nothing else
+    expect((sql.sql.match(/#>>/g) ?? []).length).toBe(5); // from, to, paidBy, undoOf, and W-3086 the status: nothing else
     expect(h.customerFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t1" });
     expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
     expect(out.get("i2")).toEqual({ customerId: "a2", businessName: "Acme Deli" });

@@ -267,11 +267,12 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/goods-lines.ts`: `goodsLines(items, ...known)`, `goodsCount(goods)`, `ProductTotals({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
-- `apps/web/app/(dashboard)/invoices/new/invoice-create-answer.ts`: `useInvoiceCreateAnswer({…})`
+- `apps/web/app/(dashboard)/invoices/new/invoice-create-answer.ts`: `sendDraft(id, expectedUpdatedAt?)`, `sendFailedToast(err)`, `OPENED`, `StartOver`, `useOpeningRouter()`, `useInvoiceCreateAnswer({…}, opener)`, `staleCopy(err, lostSave)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-layer-correct.ts`: `correctLayerLevelLines(lines, lineFor)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-line-unit-adapter.ts`: `interface InvoiceUnitFields`, `toUnitLine(it, opts)`, `fromUnitLine(orig, v, tierOf)`, `chooseUnit(items, key, option, refresh, tierOf)`, `pickerLineOf(it, layer?)`, `hasPackSnapshot(it)`, `pickerLayerFor(it, rows)`, `withTypedPrice(it, unitPrice)`, `unitViews(items)`, `mergeResolvedInvoiceLines(cur, before, done, folds, tierOf)`, `updateViews(prev, fn, tierOf)`, `mergeIntoPackLine(it, scanLevel, dfltStart)`, `matchesPackLine(it, productId)`, `unitPayload(it)`, `saleUnitPriceField(it)`, `unitRefusalCopy(err)`, `unitProductIds(items)`
+- `apps/web/app/(dashboard)/invoices/new/layout.tsx`: `NewInvoiceLayout({…})`
 - `apps/web/app/(dashboard)/invoices/new/line-item.ts`: `createEmptyItem()`, `toTotalsLine(item)`, `lineTotal(item)`
 - `apps/web/app/(dashboard)/invoices/new/page.tsx`: `NewInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
@@ -661,5 +662,3 @@
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`
 - `apps/web/app/(dashboard)/settings/_components/settings-query-memory.ts`: `isSettingsHub(pathname)`, `recallSettingsQuery()`, `recallReturnedQuery()`, `rememberSettingsQuery(q)`
 - `apps/web/app/(dashboard)/settings/_components/settings-values.ts`: `timeZoneValue(s?)`, `invoicingValue(invoice?, numbering?)`, `oversellValue(inv?)`, `routeValue(r?)`, `stripeValue(s?)`, `counterValue(on?)`, `peopleValue(n?)`, `interface BusinessStatus`, `businessStatus(sub, role, now)`, `interface AttentionItem`, `attentionItems(o)`
-- `apps/web/app/(dashboard)/settings/_components/use-desktop-rail.ts`: `useDesktopRail()`
-- `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
