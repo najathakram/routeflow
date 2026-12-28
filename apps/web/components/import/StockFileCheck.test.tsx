@@ -26,6 +26,7 @@ jest.mock("@/lib/api/numbering", () => ({
   useUpdateNumbering: () => ({ mutate: jest.fn() }),
 }));
 
+jest.setTimeout(20_000); // a lost answer is checked twice, two seconds apart
 const post = apiClient.post as jest.Mock;
 const SAVED = 1_700_000_000_000;
 
@@ -288,65 +289,156 @@ describe("W-3418: the presses, and what Import sends", () => {
     );
   });
 
-  /** Import's answer never comes; the check after it finds these rows, or fails as well. */
-  const loseAnswer = (rows?: InventoryImportRow[]) =>
-    post.mockImplementation((url: string) =>
-      rows && url.includes("dryRun")
-        ? Promise.resolve({ data: { rows, errors: [], saved: { at: AT, clock: "8:14 AM" } } })
-        : Promise.reject(new Error("offline")),
-    );
-  const checkedAgain = async () => {
-    await waitFor(() =>
-      expect(calls().map((c) => c.url)).toEqual([
-        "/import/inventory?dryRun=true",
-        "/import/inventory",
-        "/import/inventory?dryRun=true",
-      ]),
-    );
-    await waitFor(() => expect(importButton()).toBeEnabled());
+  /** Import's answer never comes; the checks after it find these rows in turn, or fail. */
+  const failImport = (checks: (InventoryImportRow[] | "fails")[]) =>
+    post.mockImplementation((url: string) => {
+      if (!url.includes("dryRun")) return Promise.reject(new Error("offline"));
+      const rows = checks.length > 1 ? checks.shift()! : checks[0];
+      return rows === "fails"
+        ? Promise.reject(new Error("offline"))
+        : Promise.resolve({
+            data: { rows, errors: [], saved: { at: AT, clock: "8:14 AM" } },
+          });
+    });
+  const imports = () => calls().filter((c) => !c.url.includes("dryRun"));
+  const LINE = /The last import may have gone through/;
+  const checkAgain = () => screen.findByRole("button", { name: "Check the file again" }, SLOW);
+  /** Two checks with a pause between them. */
+  const SLOW = { timeout: 5000 };
+  const noFigure = () => {
+    expect(screen.getByText(LINE)).toBeInTheDocument();
+    expect(screen.queryByText(/Stock (will be|is) /)).not.toBeInTheDocument();
   };
+  const wrote = counted({
+    fromPieces: 1000,
+    status: "unchanged",
+    file: {
+      own: "counted",
+      figure: 1000,
+      says: [
+        "Counted at 9:00 AM: 880, now 1,000. The file is from 8:14 AM.",
+        "A stock file or a correction changed it after the count. If 1,000 isn't on the shelf, count it again.",
+      ],
+    },
+  });
 
-  it("the answer is lost after the server wrote: checked again, the row says what stock is now", async () => {
-    const says = [
-      "Counted at 9:00 AM: 880, now 1,000. The file is from 8:14 AM.",
-      "A stock file or a correction changed it after the count. If 1,000 isn't on the shelf, count it again.",
-    ];
-    const wrote = { own: "counted" as const, figure: 1000, says };
+  it("the answer is lost after the server wrote: two checks agree, the row says what stock is now", async () => {
     await choose([cherry, counted()]);
-    loseAnswer([cherry, counted({ fromPieces: 1000, status: "unchanged", file: wrote })]);
+    failImport([[cherry, wrote]]);
     await sent();
-    expect(await screen.findByText(/880, now 1,000\./)).toBeInTheDocument();
-    await checkedAgain();
+    expect(await screen.findByText(/880, now 1,000\./, {}, SLOW)).toBeInTheDocument();
+    expect(calls().map((c) => c.url)).toEqual([
+      "/import/inventory?dryRun=true",
+      "/import/inventory",
+      "/import/inventory?dryRun=true",
+      "/import/inventory?dryRun=true",
+    ]);
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
     await press(/Use the time/);
     expect(screen.queryByText("Stock will be 880.")).not.toBeInTheDocument();
     expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
   });
 
-  it.each([
-    ["works", [cherry, counted()]],
-    ["fails as well", undefined],
-  ])(
-    "the answer is lost and the check after it %s: the choices stay, the same is sent again",
-    async (_how, found) => {
-      await choose([cherry, counted()]);
-      await press(/Use the time/);
-      loseAnswer(found);
-      const first = await sent();
-      expect(first.page).toEqual({ saved: AT, leave: [6], time: [2] });
-      await checkedAgain();
-      expect(screen.getByText("Stock will be 985.")).toBeInTheDocument();
-      expect((await sent()).page).toEqual(first.page);
-    },
-  );
+  it("while the page only checks, the button says so and no row names a figure", async () => {
+    await choose([cherry, counted()]);
+    post.mockImplementation((url: string) =>
+      url.includes("dryRun") ? new Promise(() => {}) : Promise.reject(new Error("offline")),
+    );
+    await sent();
+    const button = await screen.findByRole("button", { name: "Checking the file…" });
+    expect(button).toBeDisabled();
+    expect(screen.queryByText("Importing…")).not.toBeInTheDocument();
+    noFigure();
+  });
+
+  it("the check fails too: the next press checks, and only a checked list can be imported", async () => {
+    await choose([cherry, counted()]);
+    await press(/Use the time/);
+    failImport(["fails"]);
+    const first = await sent();
+    expect(first.page).toEqual({ saved: AT, leave: [6], time: [2] });
+    await userEvent.click(await checkAgain()); // still offline
+    await userEvent.click(await checkAgain());
+    await checkAgain();
+    noFigure();
+    expect(imports()).toHaveLength(1);
+    failImport([[cherry, counted()]]);
+    await userEvent.click(await checkAgain());
+    expect(await screen.findByText("Stock will be 985.", {}, SLOW)).toBeInTheDocument();
+    expect(imports()).toHaveLength(1);
+    expect((await sent()).page).toEqual(first.page); // what was pressed stays pressed
+  });
+
+  it("the server is still writing: no figure until two checks agree", async () => {
+    await choose([cherry, counted()]);
+    failImport([
+      [cherry, counted()],
+      [cherry, wrote],
+    ]);
+    await sent();
+    const button = await checkAgain();
+    noFigure();
+    await userEvent.click(button);
+    expect(await screen.findByText(/880, now 1,000\./, {}, SLOW)).toBeInTheDocument();
+    expect(imports()).toHaveLength(1);
+  });
+
+  it("the server is still writing and the file is chosen again: no figure either", async () => {
+    await choose([cherry, counted()]);
+    failImport(["fails", [cherry, counted()], [cherry, wrote]]);
+    await sent();
+    await checkAgain();
+    await userEvent.upload(fileField(), new File(["SKU,Closing Stock\n"], "stock.csv"));
+    await waitFor(() => expect(calls()).toHaveLength(5), SLOW);
+    await userEvent.click(await checkAgain());
+    expect(await screen.findByText(/880, now 1,000\./, {}, SLOW)).toBeInTheDocument();
+  });
+
+  it("another file is chosen while Import runs: that file is checked again, and never left waiting", async () => {
+    await choose([cherry]);
+    let fail = () => {};
+    post.mockImplementation((url: string) =>
+      url.includes("dryRun")
+        ? Promise.resolve({
+            data: { rows: [grape], errors: [], saved: { at: AT, clock: "8:14 AM" } },
+          })
+        : new Promise((_, reject) => {
+            fail = () => reject(new Error("offline"));
+          }),
+    );
+    await sent();
+    await userEvent.upload(fileField(), new File(["SKU,Closing Stock\n"], "other.csv"));
+    await waitFor(() => expect(calls()).toHaveLength(3));
+    fail();
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    await waitFor(() => expect(importButton()).toBeEnabled(), SLOW);
+    expect(calls().map((c) => c.file)).toEqual([
+      "stock.csv",
+      "stock.csv",
+      "other.csv",
+      "other.csv",
+      "other.csv",
+    ]);
+    expect(screen.getByText(/40 → 30/)).toBeInTheDocument();
+  });
+
+  it("no list before a failed Import: Import works again at once, as always", async () => {
+    await choose("fails");
+    failImport(["fails"]);
+    await sent();
+    await waitFor(() => expect(importButton()).toBeEnabled());
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    expect((await sent()).url).toBe("/import/inventory");
+  });
 
   it("the answer to a second Import is lost: the list is the new check, not the first result", async () => {
     await choose([cherry], [row({ fromPieces: 985, status: "unchanged", file: cherry.file })]);
     await press(/Use the time/);
     await sent();
     expect(await screen.findByText("Stock is 985.")).toBeInTheDocument();
-    loseAnswer([cherry]);
+    failImport([[cherry]]);
     await sent();
-    expect(await screen.findByText("Stock will be 985.")).toBeInTheDocument();
+    expect(await screen.findByText("Stock will be 985.", {}, SLOW)).toBeInTheDocument();
   });
 
   it("a row whose write failed says so, and no figure", async () => {

@@ -285,7 +285,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
   const [showErrors, setShowErrors] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const check = useStockFileCheck(section.id === "inventory" ? file : null, result?.rows);
-  const seeList = check.list && !result;
+  const seeList = check.list && !result && !check.unsure;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -354,7 +354,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         description: err?.response?.data?.message ?? "Check your file format and try again.",
         variant: "error",
       });
-      if (await check.again()) setResult(null);
+      if (section.id === "inventory") setResult(null);
+      check.again();
     } finally {
       setLoading(false);
     }
@@ -404,7 +405,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
 
       {/* Import button */}
       <button
-        onClick={handleImport}
+        onClick={() => (check.unsure ? check.again() : handleImport())}
         disabled={!file || loading || check.checking}
         className="w-full rounded-lg bg-brand-500 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-40 transition-colors"
       >
@@ -415,6 +416,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
           </span>
         ) : check.checking ? (
           "Checking the file…"
+        ) : check.unsure ? (
+          "Check the file again"
         ) : check.replaces ? (
           `Import and replace ${check.replaces} newer ${check.replaces === 1 ? "count" : "counts"}`
         ) : (

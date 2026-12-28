@@ -18,6 +18,17 @@ const ask = (file: File) => {
   const sent = apiClient.post<InventoryImportResult>("/import/inventory?dryRun=true", form, how);
   return sent.then((r) => r.data).catch(() => undefined);
 };
+const stock = (d?: InventoryImportResult) => d?.rows.map((r) => r.fromPieces).join();
+/**
+ * After a failed Import the server may still be writing: two checks, two seconds apart, must then find the same stock.
+ * Nothing when they don't, or when one fails.
+ */
+const askTwice = async (file: File) => {
+  const first = await ask(file);
+  await new Promise((r) => setTimeout(r, 2000));
+  const next = first && (await ask(file));
+  return stock(next) === stock(first) ? next : undefined;
+};
 
 /**
  * W-3418: choosing a stock file runs the server's check (`dryRun`), so both figures and the sales behind them are on the
@@ -25,28 +36,31 @@ const ask = (file: File) => {
  * fails stops nobody: there is no list and Import works as before. After Import the list says what was done (`done`).
  */
 export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]) {
-  const [check, setCheck] = React.useState<{ file: File; data?: InventoryImportResult }>();
+  type Check = { file: File; data?: InventoryImportResult; unsure: boolean; asking?: boolean };
+  const [check, setCheck] = React.useState<Check>();
+  /** An Import failed and stock isn't known since: no row is shown and the next press checks. */
+  const unsure = !!check?.unsure;
+  const chosen = React.useRef(file);
+  chosen.current = file;
   /** Lines whose own button is pressed ("Keep 1,000", "Leave it at 880"). */
   const [pressed, setPressed] = React.useState<number[]>([]);
   const [useTime, setUseTime] = React.useState(false);
+  const run = async (of: File, after: boolean) => {
+    setCheck({ file: of, unsure: after, asking: true });
+    const data = await (after ? askTwice(of) : ask(of));
+    if (chosen.current === of) setCheck({ file: of, data, unsure: after && !data });
+  };
   React.useEffect(() => {
     setPressed([]);
     setUseTime(false);
-    if (!file) return;
-    let live = true;
-    void ask(file).then((data) => live && setCheck({ file, data }));
-    return () => {
-      live = false;
-    };
+    if (file) void run(file, unsure);
   }, [file]);
-  /** After a failed Import the server may have written all the same. The choices stay, and the old check if this one fails. */
-  const again = async () => {
-    const data = file && (await ask(file));
-    if (data) setCheck((was) => (was?.file === file ? { file, data } : was));
-    return !!data;
-  };
 
-  const mine = file && check?.file === file ? check : undefined;
+  const mine = file && check?.file === file && !check.asking ? check : undefined;
+  /** After a failed Import, for the file chosen by now. The choices stay. Without a list nothing is asked. */
+  const again = () => {
+    if (chosen.current && (mine?.data || unsure)) void run(chosen.current, true);
+  };
   const saved = mine?.data?.saved;
   const checked = mine?.data?.rows ?? [];
   const rows = done?.filter((r) => r.file) ?? checked;
@@ -72,7 +86,11 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
   told.sort((a, b) => +isCounted(b) - +isCounted(a));
   const rest = rows.filter((r) => !told.includes(r) && r.status !== "unchanged");
   const same = rows.length - told.length - rest.length;
-  const list = told.length + rest.length > 0 && (
+  const list = unsure ? (
+    <p role="status" className="text-xs font-medium text-navy">
+      The last import may have gone through. Check the file again to see today&apos;s stock.
+    </p>
+  ) : told.length + rest.length > 0 ? (
     <div
       data-testid="stock-file-check"
       className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-surface-border px-3 py-2 text-xs text-navy/70"
@@ -112,11 +130,9 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
         })}
       </ul>
       {!done && same > 0 && (
-        <p>
-          {qty(same)} {same === 1 ? "row stays as it is" : "rows stay as they are"}.
-        </p>
+        <p>{same === 1 ? "1 row stays as it is." : `${qty(same)} rows stay as they are.`}</p>
       )}
     </div>
-  );
-  return { checking: !!file && !mine, list, page, replaces, again };
+  ) : null;
+  return { checking: !!file && !mine, list, page, replaces, unsure, again };
 }
