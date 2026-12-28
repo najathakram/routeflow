@@ -78,6 +78,7 @@ describe("B548: cancelling an inline return emits creditNote.voided after commit
       events.push("tx-resolved");
       return out;
     });
+    prisma.customer.findUnique.mockResolvedValue({ id: "cust-1", tenantId: "t1" });
     prisma.return.updateMany.mockResolvedValue({ count: 1 });
     prisma.return.findUnique.mockResolvedValue({ id: "ret-1", status: "CANCELLED" });
     prisma.product.findFirst.mockResolvedValue({ currentStock: 20, averageCost: 5 });
@@ -97,7 +98,7 @@ describe("B548: cancelling an inline return emits creditNote.voided after commit
         { provide: NumberingService, useValue: {} },
         { provide: AddonService, useValue: { hasAddon: jest.fn().mockResolvedValue(true) } },
         { provide: InlineReturnsQuoteService, useValue: {} },
-        { provide: IdempotencyService, useValue: {} },
+        { provide: IdempotencyService, useValue: { acquireLock: jest.fn(), hashFor: jest.fn() } },
       ],
     }).compile();
     service = mod.get(InlineReturnsService);

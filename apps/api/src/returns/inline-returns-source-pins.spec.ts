@@ -102,7 +102,7 @@ describe("lockCustomerInTx is the transaction-scoped xact lock on the caller's o
 describe("SA-1090 (1): the standalone capture() composes the mint into its own transaction", () => {
   const code = read("returns/inline-returns.service.ts");
   const start = code.indexOf("async capture(");
-  const body = code.slice(start, code.indexOf("private async issueCreditInTx(", start));
+  const body = code.slice(start, code.indexOf("async issueCreditInTx(", start));
 
   it("a STORE_CREDIT capture goes through captureAndIssueInTx, with the standalone (uncapped) intent", () => {
     expect(start).toBeGreaterThan(-1);

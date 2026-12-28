@@ -110,7 +110,7 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
               priceInlineReturn: jest.fn(),
             },
           },
-          { provide: IdempotencyService, useValue: { acquireLock: jest.fn() } },
+          { provide: IdempotencyService, useValue: { acquireLock: jest.fn(), hashFor: jest.fn() } },
         ],
       }).compile()
     ).get(InlineReturnsService);

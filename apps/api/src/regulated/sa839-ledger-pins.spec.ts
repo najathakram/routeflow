@@ -142,8 +142,12 @@ const SETTLE_SITES: Record<string, LockRow> = {
     why: "B1660 PR-2a, moved out of cancel() line for line: caller-tx. Both callers hold Return, then the Orders and Invoices of the return's ledger rows, id order, and claim the row CANCELLED first (WRAPPER_CALLERS.undoReturnStockAndLedgerInTx)",
   },
   "returns/inline-returns.service.ts#cancel": {
-    locks: ['FROM "Return"', "lockLedgerDocumentRows("],
-    why: "SA-839 F3: Return, then the carrying + source Orders and their Invoices, id order",
+    locks: ["lockReturnsOfSale(", "lockLedgerDocumentRows("],
+    why: "SA-839 F3: Return, then the carrying + source Orders and their Invoices, id order; W-3361: every live return of its sales, id order",
+  },
+  "returns/sale-credit.ts#redo": {
+    locks: [],
+    why: "W-3361, caller-tx: InlineReturnsService.cancel holds the sale's live Returns, then the Orders, Invoices and memos `saleCreditTargets` names",
   },
   "credit-notes/credit-notes.service.ts#voidWithReversalInTx": {
     locks: ['FROM "Order"', 'FROM "Invoice"'],
@@ -206,8 +210,12 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
   },
   cancelStandaloneInTx: {
     "returns/inline-returns.service.ts#cancel": {
-      locks: ['FROM "Return"', "lockLedgerDocumentRows("],
+      locks: ["lockReturnsOfSale(", "lockLedgerDocumentRows("],
       why: "the inline cancel's lock set includes the note's ledger rows",
+    },
+    "returns/sale-credit.ts#redo": {
+      locks: [],
+      why: "W-3361, caller-tx: the inline cancel's lock set includes the memos of the sale's other returns and their ledger rows",
     },
     "returns/return-undo.ts#undo": {
       locks: ['FROM "Return"', "lockLedgerDocumentRows("],

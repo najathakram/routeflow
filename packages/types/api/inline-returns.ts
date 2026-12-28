@@ -329,6 +329,12 @@ export interface InlineReturnParkedReversals {
   pieces: number;
 }
 
+/** W-3361: a memo of another return of the sale that an undo replaced. No `from` = it had none; no `to` = nothing is left to credit. */
+export interface MemoReplaced {
+  from: { number: string; amount: number } | null;
+  to: { number: string; amount: number } | null;
+}
+
 export interface InlineReturnRecord {
   id: string;
   returnNumber: string | null;
@@ -345,6 +351,9 @@ export interface InlineReturnRecord {
   refundedAt?: string | null;
   /** W-3198: of a store-credit answer, the part paid out in cash. */
   cashPaid?: number;
+  /** W-3361: on an undo's answer: the memos of the sale's other returns it changed, and cash paid out for goods that aren't back. */
+  memosReplaced?: MemoReplaced[];
+  cashLeft?: number;
   kind: "INLINE";
   returnKey?: string | null;
   /** "DRIVER_CAP" while a driver-captured return awaits approval above the driver cap, or "ALREADY_RETURNED" (B961, wins over

@@ -360,6 +360,27 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
     expect(screen.queryByText(/Couldn't undo this return/)).not.toBeInTheDocument();
   });
 
+  it("W-3361: the toast names the sale's other memos it changed, and cash that is out", async () => {
+    mockReturn = inlineReturn();
+    post.mockResolvedValue({
+      data: {
+        id: "r1",
+        memosReplaced: [
+          { from: { number: "CM-12", amount: 12 }, to: { number: "CM-15", amount: 4 } },
+          { from: { number: "CM-13", amount: 5 }, to: null },
+        ],
+        cashLeft: 12,
+      },
+    });
+    openSheet();
+    await userEvent.click(await screen.findByRole("button", { name: "Undo return" }));
+    expect(
+      await screen.findByText(
+        "Credit memo CM-12 of $12.00 was replaced by CM-15 of $4.00. Credit memo CM-13 of $5.00 was taken back. $12.00 was paid out in cash for goods that aren't back.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("m4: no memo on the return: the success toast is just 'Undone.'", async () => {
     mockReturn = inlineReturn({ creditNote: undefined, creditNoteId: undefined });
     post.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });

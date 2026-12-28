@@ -45,6 +45,7 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { CreditNotesService } from "./credit-notes.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { NumberingService } from "../import/numbering.service";
+import { IdempotencyService } from "../common/idempotency.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -276,7 +277,7 @@ describeDb(
         new NumberingService(prisma),
         { hasAddon: jest.fn().mockResolvedValue(true) } as any,
         {} as any,
-        {} as any,
+        new IdempotencyService(), // W-3361: cancel() takes the customer's returns lock first
       );
     }, 120_000);
 

@@ -85,6 +85,10 @@ const UNAUDITED: Record<string, [number, string]> = {
     "orderCreditNote.create/deleteMany: inline return link; applyStockMovements (~:2126) restocks the return",
   ],
   "src/returns/return-undo.ts": [1, "orderCreditNote.deleteMany: return undo link"],
+  "src/returns/sale-credit.ts": [
+    1,
+    "orderCreditNote.deleteMany: the links of a memo that goes without a new one (its void writes the credit-note.cancelled row)",
+  ],
   "src/inventory/stock-movements.ts": [
     1,
     "applyStockMovements itself: the shared stock-movement writer (createManyAndReturn)",

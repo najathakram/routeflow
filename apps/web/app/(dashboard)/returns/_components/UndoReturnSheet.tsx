@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type InlineReturnRecord } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
@@ -73,6 +73,19 @@ const REFUSED_BY_CODE = new Map<unknown, Refused>([
   [API_ERROR_CODES.RETURN_UNDO_NOTHING_BILLED, "nothing"],
   [API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF, "written-off"],
 ]);
+
+/** W-3361: what the undo changed on the sale's other returns, one sentence each. */
+function undoAlsoChanged(done?: Pick<InlineReturnRecord, "memosReplaced" | "cashLeft">) {
+  const memo = (m: { number: string; amount: number }) => `${m.number} of ${fmt(m.amount)}`;
+  const lines = (done?.memosReplaced ?? []).map(({ from, to }) => {
+    if (!from) return `Credit memo ${memo(to!)} was issued.`;
+    const became = to ? `replaced by ${memo(to)}` : "taken back";
+    return `Credit memo ${memo(from)} was ${became}.`;
+  });
+  if (done?.cashLeft)
+    lines.push(`${fmt(done.cashLeft)} was paid out in cash for goods that aren't back.`);
+  return lines.join(" ") || undefined;
+}
 
 /** B1660 PR-1: the confirm before the EXISTING inline cancel; every refusal is fixed copy by code with one real exit. */
 export function UndoReturnSheet({
@@ -152,8 +165,9 @@ export function UndoReturnSheet({
     // mutateAsync, not mutate's per-call onSuccess: the hook waits for the refetches, and on the memo page the memo comes back
     // VOID meanwhile, which unmounts this sheet. A per-call callback dies with the sheet; the promise does not (r2-a #1).
     const creditTakenBack = hasCredit ? credit : null;
+    let done: InlineReturnRecord | undefined;
     try {
-      await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
+      done = await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
     } catch (err) {
       // The ref is released only after the re-read below: no re-post meanwhile.
       try {
@@ -176,6 +190,7 @@ export function UndoReturnSheet({
     toast({
       title:
         creditTakenBack !== null ? `Undone. ${fmt(creditTakenBack)} credit taken back.` : "Undone.",
+      description: undoAlsoChanged(done),
       variant: "success",
     });
   };

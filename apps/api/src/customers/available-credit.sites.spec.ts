@@ -65,6 +65,7 @@ const CENSUS: Record<string, string> = {
   "invoices/invoice-void-tx.ts": "credit-note payment edit headroom",
   "returns/inline-returns.service.ts":
     "W-3184: where one saved return's own credit went, not what the customer has",
+  "returns/sale-credit.ts": "W-3361: whether one return's own credit left in cash",
 };
 
 describe("SA-1208 D7 sites pin: available credit has one home", () => {

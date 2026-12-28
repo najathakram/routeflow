@@ -393,6 +393,9 @@ export class InlineReturnsQuoteService {
       defaultSourceOrderId?: string | null;
       editingOrderId?: string;
       lockGapOrders?: readonly string[];
+      // W-3361: a saved return priced again on its own sale (`sale-credit.ts`), with exactly these never-billed pieces per product:
+      // the sale is read at any age, a removed customer is no stop, and a typed price above today's is today's
+      settle?: Map<string, number>;
     } = {},
   ): Promise<QuoteBreakdown & { productBreakdown: Record<string, QuoteBreakdown> }> {
     // Q5/§7: buyers keep the post-delivery request flow — never captured at order-entry
@@ -455,7 +458,7 @@ export class InlineReturnsQuoteService {
     // refuses a soft-deleted (removed) customer, matching the B131 removed-customer convention
     // used elsewhere (orders.service.ts).
     const customer = await db.customer.findFirst({
-      where: { id: dto.customerId, deletedAt: null },
+      where: { id: dto.customerId, ...(opts.settle ? {} : { deletedAt: null }) },
       select: { id: true, pricingTier: true, isTaxExempt: true, isWalkIn: true },
     });
     if (!customer) throw new NotFoundException("Customer not found");
@@ -522,6 +525,7 @@ export class InlineReturnsQuoteService {
       excludeInvoiceIds,
       sourceOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
+      ...(opts.settle ? { soldWindowDays: null } : {}),
       seenOrderIds,
     });
     const gapOrderIds = [...new Set([...seenOrderIds, ...(sourceOrderId ? [sourceOrderId] : [])])];
@@ -838,8 +842,15 @@ export class InlineReturnsQuoteService {
         return want - left;
       };
       let allocated: AllocatedChunk[];
-      if (neverBilledFirst) {
-        const taken = await takeGap(requestedPieces);
+      const settled = opts.settle?.get(item.productId) ?? 0;
+      if (settled > 0)
+        neverBilledTaken.push({
+          sourceOrderId: sourceOrderId!,
+          pieces: settled,
+          overDelivery: false,
+        });
+      if (neverBilledFirst || opts.settle) {
+        const taken = opts.settle ? settled : await takeGap(requestedPieces);
         allocated = allocateReturnedPieces(
           matchingSet,
           remainingByKey,
@@ -870,7 +881,7 @@ export class InlineReturnsQuoteService {
         if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
-      if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
+      if (walkIn || opts.settle) assertWalkInCoveredBySale(item.productId, productName, allocated);
 
       const tierForProduct = pc.layered
         ? (pc.cpMap.get(item.productId) ?? pc.defaultTier)
@@ -960,7 +971,7 @@ export class InlineReturnsQuoteService {
                 taxExempt: customer.isTaxExempt,
               },
         );
-        if (result.overCap) {
+        if (result.overCap && !opts.settle) {
           throw new BadRequestException({
             code: RETURN_CREDIT_OVERRIDE_ERROR_CODES.OVER_CAP,
             productId: item.productId,
@@ -971,8 +982,9 @@ export class InlineReturnsQuoteService {
               `credit is $${roundMoney(result.defaultUnitPrice).toFixed(2)} per unit.`,
           });
         }
-        if (chunk.line) noteChunkTaken(chunk.line, result.chunk);
-        return flag(result.chunk);
+        const typed = result.overCap ? priced : result.chunk;
+        if (chunk.line) noteChunkTaken(chunk.line, typed);
+        return flag(typed);
       });
 
       // F8: the never-billed pieces, at 0.00 (no tax, no levy), restocked like any sold-before chunk. Sourced to the order whose

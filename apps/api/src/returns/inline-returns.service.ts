@@ -74,6 +74,7 @@ import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
 import { restockReturnItems } from "./returns-restock.util";
 import { billedPart } from "./never-billed-split";
+import { lockReturnsOfSale, saleCreditTargets, settleSaleCreditInTx } from "./sale-credit";
 
 /** F8: a stored INLINE row that is wholly never billed (frozen at capture, no invoice line behind it). */
 const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
@@ -195,11 +196,11 @@ export class InlineReturnsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateway: RouteFlowGateway,
-    private readonly ledger: RegulatedLedgerService,
-    private readonly creditNotes: CreditNotesService,
+    readonly ledger: RegulatedLedgerService,
+    readonly creditNotes: CreditNotesService,
     private readonly numbering: NumberingService,
     private readonly addonService: AddonService,
-    private readonly quoteService: InlineReturnsQuoteService,
+    readonly quoteService: InlineReturnsQuoteService,
     private readonly idempotency: IdempotencyService,
     @Optional() private readonly permissions?: OperatorPermissionsService,
   ) {}
@@ -236,7 +237,7 @@ export class InlineReturnsService {
     return uniqueViolationOn(err, "Return_tenantId_returnKey_key", { exact: true });
   }
 
-  private async reverseLedgerForReturn(tx: any, ret: { id: string; items: any[] }): Promise<void> {
+  async reverseLedgerForReturn(tx: any, ret: { id: string; items: any[] }): Promise<void> {
     // Regulated ledger reversal, grouped per SOURCE order — an inline return's goods can come
     // from MULTIPLE source orders, unlike a STANDARD return.
     const bySource = new Map<string, Map<string, number>>();
@@ -903,7 +904,7 @@ export class InlineReturnsService {
    * earlier inline returns). Lock order Order (already held) -> Invoice rows (id-sorted, tenant-scoped) -> credit reads (SA-214).
    * Chunks with no source line (unreferenced pricing) carry no line to cap.
    */
-  private async assertWithinLineHeadroom(
+  async assertWithinLineHeadroom(
     tx: any,
     chunks: HeadroomChunk[],
     opts: { readOnly?: boolean } = {},
@@ -1311,7 +1312,7 @@ export class InlineReturnsService {
    * it. Every entry: captureInTx (its first statement locks the Order), issueCredit() and
    * approve() (`lockCustomerInTx`, the Return, then `lockOrderRows` over the carrying and source orders; SA-1060 A-3).
    */
-  private async issueCreditInTx(
+  async issueCreditInTx(
     tx: any,
     fresh: { id: string; customerId: string; orderId: string; returnNumber: string | null },
     amount: number,
@@ -1325,6 +1326,10 @@ export class InlineReturnsService {
       keepForCash?: number;
       /** SA-980: a REDUCED hold approval re-freezes the Return's split pro rata, in the same guarded write. */
       refrozenSplit?: { creditSubtotal: number; creditTax: number; creditCategoryTax: number };
+      /** W-3361: the most a person approved for this return, kept on `heldAmount`. */
+      limit?: number | null;
+      /** W-3361: the memo this one replaces; it takes over that memo's order picks and payments. */
+      replaces?: Parameters<CreditNotesService["carryOverInTx"]>[1];
     },
   ): Promise<any> {
     if (!(amount > 0.001)) return null;
@@ -1370,7 +1375,7 @@ export class InlineReturnsService {
         refundAmount: amount,
         refundedAt: new Date(),
         holdReason: null,
-        heldAmount: null,
+        heldAmount: extra?.limit ?? null,
         ...(extra?.refrozenSplit ?? {}),
         ...(extra?.approvedById
           ? { approvedById: extra.approvedById, approvedAt: new Date() }
@@ -1385,6 +1390,10 @@ export class InlineReturnsService {
       });
     }
 
+    if (extra?.replaces) {
+      await this.creditNotes.carryOverInTx(tx, extra.replaces, minted, tenantId);
+      return minted;
+    }
     // §2.1/§6.3: the one explicit, SYSTEM-OWNED intent on the carrying order.
     // #2094 (SA-221 change 3): inside an order create/edit the intent is capped at the order's
     // balance, read under the Order lock the caller holds = the order total minus the credits
@@ -2129,11 +2138,21 @@ export class InlineReturnsService {
     const tenantId = this.prisma.getTenantId();
     await this.assertGranted(tenantId);
 
+    const pre = await this.prisma.forTenant().return.findFirst({
+      where: { id, kind: "INLINE" },
+      select: { customerId: true },
+    });
+    if (!pre) throw new NotFoundException("Return not found");
+
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
-    const result = await this.prisma.tenantTransaction(async (tx: any) => {
+    let settled: Array<Awaited<ReturnType<typeof settleSaleCreditInTx>>> = [];
+    const undo = async (tx: any) => {
       voidedNote = undefined; // a retried attempt starts clean
-      await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} FOR UPDATE`;
+      settled = [];
+      // W-3361: the other returns of its sales can change with it: no new one joins them meanwhile, and all are locked, in id order
+      await this.lockCustomerInTx(tx, pre.customerId);
+      const others = await lockReturnsOfSale(tx, id);
       const fresh = await tx.return.findFirst({
         where: { id, kind: "INLINE" },
         include: { items: true },
@@ -2173,25 +2192,33 @@ export class InlineReturnsService {
         fresh.status === "REFUNDED" && fresh.creditNoteId
           ? await creditPaymentTargets(tx, fresh.creditNoteId)
           : { orderIds: [], invoiceIds: [] };
-      const lockedOrders = [fresh.orderId, ...ret.orderIds, ...note.orderIds, ...paid.orderIds];
-      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds];
+      const sales = await saleCreditTargets(tx, others);
+      const targets = [ret, note, paid, sales];
+      const lockedOrders = [fresh.orderId, ...targets.flatMap((t) => t.orderIds)];
+      const lockedInvoices = targets.flatMap((t) => t.invoiceIds);
       await lockLedgerDocumentRows(tx, tenantId, {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
       });
-      if (fresh.status === "REFUNDED" && fresh.creditNoteId) {
+      const ownNote = fresh.status === "REFUNDED" ? fresh.creditNoteId : null;
+      if (ownNote || sales.noteIds.length > 0) {
         // SA-920: `paid` was read BEFORE the pass, so a send-time sweep could have applied this note to another order's
         // invoice in between. Take the note LAST (ROW_LOCK_ORDER; FOR NO KEY UPDATE, SA-706a, which every writer that
         // adds a payment of this note also holds), then re-read under it. A target outside the locked set aborts the
         // whole cancel with a retryable 409; a late lock on it would be CreditNote -> Invoice again. The retry re-reads
         // and locks the full set.
-        await lockCreditNotes(tx, tenantId, [fresh.creditNoteId]);
-        const now = await creditPaymentTargets(tx, fresh.creditNoteId);
+        await lockCreditNotes(tx, tenantId, [ownNote, ...sales.noteIds]);
+        const now = ownNote
+          ? await creditPaymentTargets(tx, ownNote)
+          : { orderIds: [], invoiceIds: [] };
+        const nowSales = await saleCreditTargets(tx, others);
         const orders = new Set(lockedOrders);
         const invoices = new Set(lockedInvoices);
+        const notes = new Set([ownNote, ...sales.noteIds]);
         if (
-          now.orderIds.some((o) => !orders.has(o)) ||
-          now.invoiceIds.some((i) => !invoices.has(i))
+          [...now.orderIds, ...nowSales.orderIds].some((o) => !orders.has(o)) ||
+          [...now.invoiceIds, ...nowSales.invoiceIds].some((i) => !invoices.has(i)) ||
+          nowSales.noteIds.some((n) => !notes.has(n))
         ) {
           throw new ConflictException({
             code: API_ERROR_CODES.RETURN_CANCEL_RETRY,
@@ -2258,11 +2285,39 @@ export class InlineReturnsService {
         });
       }
 
+      // W-3361: with this one gone, the sale's other returns credit what is right again
+      if (wasApplied && others.length > 0) {
+        const from = new Set((fresh.items as any[]).map((i) => i.sourceOrderId).filter(Boolean));
+        for (const sale of [...from].sort()) {
+          const one = await settleSaleCreditInTx(this, tx, sale, user);
+          amendedPeriod ??= one.amendedPeriod;
+          settled.push(one);
+        }
+      }
+
       // SA-839 §3: the undo corrected a row of a FILED month (the correction books now).
       const cancelled = await tx.return.findUnique({ where: { id } });
       return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
+    };
+    const result = await this.prisma.tenantTransaction(undo, {
+      timeout: INLINE_CAPTURE_TX_TIMEOUT_MS,
     });
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
-    return result;
+    const memosReplaced = settled
+      .flatMap((s) => s.changes)
+      .map(({ before, after }) => {
+        if (after) this.emitCreditNoteCreated(tenantId, after);
+        else if (before) this.gateway.emitCreditNoteVoided(tenantId, before);
+        return {
+          from: before ? { number: before.creditNoteNumber, amount: before.amount } : null,
+          to: after ? { number: after.creditNoteNumber, amount: Number(after.amount) } : null,
+        };
+      });
+    const cashLeft = roundMoney(settled.reduce((n, s) => n + s.cash, 0));
+    return {
+      ...result,
+      ...(memosReplaced.length > 0 ? { memosReplaced } : {}),
+      ...(cashLeft > 0 ? { cashLeft } : {}),
+    };
   }
 }
