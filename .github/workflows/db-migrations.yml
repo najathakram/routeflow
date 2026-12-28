@@ -44,6 +44,8 @@ on:
       - "apps/api/scripts/schema-drift.mjs"
       - "apps/api/scripts/lib/**"
       - "apps/api/jest.db.config.js"
+      - "apps/api/scripts/run-db-tests.mjs"
+      - "apps/api/test/db-lane-*.cjs"
       - "apps/api/package.json"
       # A dependency-only bump (the lockfile alone) can change what these specs prove; pinned by
       # scripts/ci-lanes.self-test.mjs ND3i (lockfilePathProblems).
@@ -120,8 +122,9 @@ env:
   NODE_VERSION: "24"
 
 jobs:
-  # W-2205, W-3450: the DB specs run as jest shards, each on its own runner and database, each under the 40 min
-  # cap. The matrix list is the only place that sets how many (three since #6076 passed the cap with two).
+  # W-2205, W-3450: the DB specs run as jest shards, each on its own runner, each under the 40 min cap. The matrix
+  # list is the only place that sets how many. In a shard, RF_DB_LANE_PROCS jest processes run side by side, each serial
+  # on its own database; apps/api/test/db-lane-sequencer.cjs shares the files out by measured seconds.
   # Every step (squawk, migrate deploy, drift, build) runs in every shard: each needs a fresh database
   # and a built api anyway, and the runs are parallel, so it costs runner minutes, not wall time.
   # The check named "Replay migrations on a fresh database" is the `replay` fan-in job below.
@@ -131,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     # 30, not 15: a schema PR runs the FULL DB-spec step, which alone takes over 13 min. #3626's
     # replay was cancelled twice at the 15-min mark mid-pass with every spec green so far
@@ -156,6 +159,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
       NODE_ENV: test
+      RF_DB_LANE_PROCS: 3
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,6 +219,14 @@ jobs:
         run: npm run build -w apps/api
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+
+      # Copies of the migrated database. The server dies with the job, so no commit has to wait for the disk.
+      - name: One database per test process
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET fsync = off" -c "SELECT pg_reload_conf()"
+          for k in $(seq "$RF_DB_LANE_PROCS"); do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE rf_dbspec_$k TEMPLATE routeflow_test"
+          done
 
       - name: DB-backed specs
         run: npm run test:db -w apps/api

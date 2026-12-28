@@ -9,7 +9,7 @@
 // argument (a path, `-t`, `--ci`, ...) passes through. test/db-lane-serial.cjs refuses a parallel
 // run that reaches jest some other way.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -278,6 +278,44 @@ export async function runDbTests({
   }
 }
 
+/**
+ * W-3450: RF_DB_LANE_PROCS=<p> (CI) runs p jest processes side by side. The lane is serial because its specs share ONE
+ * database (B592), so each process stays serial and gets its own, `rf_dbspec_<k>`, created by the caller. Process k of
+ * shard i/n runs shard ((i-1)*p+k)/(n*p). Each output is printed whole when its process ends.
+ */
+export async function runDbLane({ argv, env = process.env, run = runWithHardTimeout, ...rest }) {
+  const procs = Number(env.RF_DB_LANE_PROCS || 1);
+  if (procs === 1) return runDbTests({ argv, env, run, ...rest });
+  const shard = /^([1-9]\d*)\/([1-9]\d*)$/.exec(env.RF_DB_LANE_SHARD ?? "");
+  if (!shard || !(procs > 1 && procs < 10 && Number.isInteger(procs))) {
+    console.error("run-db-tests: RF_DB_LANE_PROCS must be 1 to 9 and needs RF_DB_LANE_SHARD=i/n");
+    return 2;
+  }
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "rf-db-lane-"));
+  const one = async (k) => {
+    const url = new URL(env.DATABASE_URL);
+    url.pathname = `/rf_dbspec_${k}`;
+    const slice = `${(shard[1] - 1) * procs + k}/${shard[2] * procs}`;
+    const log = path.join(tmpDir, `${k}.log`);
+    const fd = openSync(log, "w");
+    const code = await runDbTests({
+      ...rest,
+      argv,
+      env: { ...env, DATABASE_URL: url.href, RF_DB_LANE_SHARD: slice },
+      run: (cmd, args, opts) => run(cmd, args, { ...opts, stdio: ["ignore", fd, fd] }),
+    });
+    closeSync(fd);
+    console.log(`${readFileSync(log, "utf8")}\nrun-db-tests: slice ${slice}, exit ${code}`);
+    return code;
+  };
+  try {
+    const codes = await Promise.all(Array.from({ length: procs }, (_, i) => one(i + 1)));
+    return codes.find((c) => c !== 0) ?? 0;
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit(await runDbTests({ argv: process.argv.slice(2) }));
+  process.exit(await runDbLane({ argv: process.argv.slice(2) }));
 }
