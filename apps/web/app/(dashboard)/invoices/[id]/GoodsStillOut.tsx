@@ -157,6 +157,12 @@ export function GoodsStillOutSign({
       >
         <div className="space-y-2 text-sm text-navy">
           {added}
+          {goods.stock.some((s) => s.cameIn) ? (
+            <p>
+              Some of these goods came in since this sale on a supplier bill, purchase order or
+              return. If those are the same goods, don&apos;t put them back again.
+            </p>
+          ) : null}
           {[...goods.stock]
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((s, i) => (
@@ -167,9 +173,6 @@ export function GoodsStillOutSign({
                   : null}
               </p>
             ))}
-          {goods.stock.some((s) => s.cameIn) ? (
-            <p>If those are the same goods, don&apos;t put them back again.</p>
-          ) : null}
         </div>
       </ConfirmDialog>
     </div>

@@ -260,7 +260,7 @@ describe("GoodsStillOutSign", () => {
     ]);
   });
 
-  it("W-15 goods that came in on paper: named in the question only", async () => {
+  it("W-15 goods that came in on paper: named in the question only, the warning above the figures", async () => {
     sign({
       stock: [
         { ...stockOf(100), cameIn: 10 },
@@ -271,9 +271,9 @@ describe("GoodsStillOutSign", () => {
     expect(button()).not.toHaveClass(...secondary);
     const lines = [...(await open()).querySelectorAll("p")].map((p) => p.textContent);
     expect(lines.slice(-3)).toEqual([
+      "Some of these goods came in since this sale on a supplier bill, purchase order or return. If those are the same goods, don't put them back again.",
       "Acme Gadget: stock goes from 95 to 100.",
       "Acme Widget: stock goes from 100 to 110. Since this sale, 10 came in on a supplier bill, purchase order or return.",
-      "If those are the same goods, don't put them back again.",
     ]);
   });
 

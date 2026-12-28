@@ -45,6 +45,7 @@ import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
 import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
 import { paymentAuditActor } from "../payment-audit";
 import { createAdvanceInTx } from "../../customers/advance-balance-write";
+import { FULFILMENT_MODEL_KEY } from "../../billing/tenant-config-snapshot";
 import {
   cancelBlockers,
   lockOrderForCancel,
@@ -2510,6 +2511,34 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         expect(await refusal(press(delivered, its))).toEqual(NOT_A_SALE);
         await nothingOffered(delivered, 95);
       }, 120_000);
+
+      it("S-8 billed at shipment and with the carrier: every press is refused, so no sign, 90", async () => {
+        const config = (h.orders as any).featureConfig;
+        const real = config.getEffectiveMode;
+        const mode = jest
+          .spyOn(config, "getEffectiveMode")
+          .mockImplementation(async (t, key) =>
+            key === FULFILMENT_MODEL_KEY ? "ship" : real(t, key),
+          );
+        try {
+          const s = await setBack((o) =>
+            h.prisma.order.update({
+              where: { id: o.order.id },
+              data: { fulfillPath: "SHIP", shippedAt: new Date() },
+            }),
+          );
+          expect(await refusal(putBack(s))).toEqual({
+            status: 409,
+            code: "ORDER_WITH_CARRIER_NO_CANCEL",
+          });
+          expect({ sign: await field(s), shelf: await onHand(s.pA.id) }).toEqual({
+            sign: null,
+            shelf: 90,
+          });
+        } finally {
+          mode.mockRestore();
+        }
+      }, 90_000);
 
       it("S-7 goods still to deliver, or the invoice still live: no sign", async () => {
         const s = await setBack();

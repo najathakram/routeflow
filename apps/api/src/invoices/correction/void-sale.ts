@@ -245,8 +245,10 @@ export async function goodsStillOut(
   const orderId = inv.orderId;
   const { live, order, lines } = await readSale(db, orderId);
   // W-3346: an order set back keeps what it delivered. With goods left to deliver it is billed at that delivery instead.
+  // Shipped by a carrier: the cancel refuses it (`carrierCancelBlockedReason`), so nothing is offered.
   const setBack =
     NOT_SHIPPED.includes(order?.status) &&
+    !order.shippedAt &&
     lines.every((l) => !l.productId || Number(l.deliveredQty) >= Number(l.qty));
   if (live.length > 0 || !(setBack || order?.status === OrderStatus.DELIVERED)) return null;
   const shipped = lines.filter(isShippedLine);
