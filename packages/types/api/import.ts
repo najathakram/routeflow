@@ -239,9 +239,10 @@ export interface InventoryImportRow {
     says: string[];
     /**
      * The row repeats RouteFlow's own figure of the export's "Stock as of". `goods` = only goods moved since, so it stays;
-     * `corrected` = a count, a stock file or a correction came in between, so the file's figure counts, as always.
+     * `corrected` = a stock file or a correction came in between, so the file's figure counts, as always.
+     * `counted` = in any file: the product was counted after the file's time; with the time pressed its stock stays.
      */
-    own?: "goods" | "corrected";
+    own?: "goods" | "corrected" | "counted";
   };
 }
 

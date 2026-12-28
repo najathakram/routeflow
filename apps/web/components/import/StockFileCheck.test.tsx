@@ -57,7 +57,8 @@ const mystery = row({
   reason: "matched no product",
 });
 
-const importButton = () => screen.getByRole("button", { name: /Import Inventory stock levels/ });
+const importButton = () =>
+  screen.getByRole("button", { name: /^Import (Inventory stock levels|and replace)/ });
 /** The stock card's own body: its Import button stands beside its file field. */
 const fileField = () =>
   screen
@@ -232,12 +233,67 @@ describe("W-3418: the presses, and what Import sends", () => {
     expect(screen.queryByText(/newer stock/)).not.toBeInTheDocument();
   });
 
-  it("the result says which count stayed", async () => {
-    const says = ["Counted after 8:14 AM: stock stays 880."];
-    await choose([cherry], [row({ file: { figure: 880, says } })]);
+  /** A product counted after the file's time, in any file. */
+  const counted = (over: Partial<InventoryImportRow> = {}) =>
+    row({
+      row: 6,
+      productName: "Fig",
+      fromPieces: 880,
+      file: {
+        own: "counted",
+        figure: 880,
+        says: ["Counted at 9:00 AM: 880. The file is from 8:14 AM."],
+      },
+      ...over,
+    });
+  const same = counted({ row: 7, fromPieces: 1000, status: "unchanged" });
+
+  it("a counted product: first in the list, on the button, and its own button takes it back", async () => {
+    await choose([cherry, grape, counted(), same]);
+    const [first] = within(screen.getByTestId("stock-file-check")).getAllByRole("listitem");
+    expect(first).toHaveTextContent(
+      "Fig: file 1,000. Counted at 9:00 AM: 880. The file is from 8:14 AM. Stock will be 1,000. Leave it at 880",
+    );
+    expect(importButton()).toHaveTextContent(/^Import and replace 1 count$/);
+    await press(/Leave it at 880/);
+    expect(first).toHaveTextContent("Stock will be 880.");
+    expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [6], time: [] });
+  });
+
+  it("three counts on the button; the time leaves them all and is said on the row", async () => {
+    await choose([cherry, counted(), counted({ row: 8 }), counted({ row: 9 })]);
+    expect(importButton()).toHaveTextContent(/^Import and replace 3 counts$/);
+    await press(/Use the time/);
+    expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
+    expect(screen.getAllByText("Stock will be 880.")).toHaveLength(3);
+    await press(/Use the time/);
+    expect(importButton()).toHaveTextContent(/^Import and replace 3 counts$/);
+    await press(/Use the time/);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [6, 8, 9], time: [2] });
+  });
+
+  it("nothing pressed: a counted product is imported plainly, as always", async () => {
+    await choose([counted()]);
+    expect((await sent()).page).toBeUndefined();
+  });
+
+  it("a line above Import points to the list, until the result is there", async () => {
+    await choose([cherry]);
+    const line = screen.getByText(/Look at the list below/);
+    expect(line.compareDocumentPosition(importButton())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await sent();
+    await waitFor(() =>
+      expect(screen.queryByText(/Look at the list below/)).not.toBeInTheDocument(),
+    );
+  });
+
+  it("the result says which count stayed, and at what", async () => {
+    await choose([cherry], [counted({ status: "unchanged" })]);
     await press(/Use the time/);
     await sent();
-    expect(await screen.findByText(/stock stays 880\./)).toBeInTheDocument();
+    expect(await screen.findByText("Stock is 880.")).toBeInTheDocument();
+    expect(importButton()).toHaveTextContent(/^Import Inventory stock levels$/);
     expect(screen.queryByRole("button", { name: /Use the time/ })).not.toBeInTheDocument();
   });
 });

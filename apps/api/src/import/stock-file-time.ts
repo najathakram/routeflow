@@ -12,12 +12,11 @@ import { orderStockReference } from "../orders/order-stock";
 const ORDER = orderStockReference("");
 
 /**
- * goods = sold, received, returned; count = a typed count; file = a stock file; repair = a repair row; hand = any other
+ * goods = sold, received, returned; count = a typed count; file = a stock file or a repair row; hand = any other
  * correction. A count is known by its reference and note, never by its reason: a person picks the reason.
  */
 function kindOf(type: string, reference: string, notes: string) {
-  if (reference.startsWith("stock-import:")) return "file";
-  if (/^(UNIT-REPAIR|B562):/.test(reference)) return "repair";
+  if (/^(stock-import|UNIT-REPAIR|B562):/.test(reference)) return "file";
   if (["SALE", "PURCHASE", "RETURN"].includes(type)) return "goods";
   const counted =
     reference === "PRODUCT_COUNT" || reference.startsWith(STOCK_COUNT_REFERENCE_PREFIX);
@@ -56,6 +55,7 @@ export async function readMovesAfter(db: any, tenantId: string, products: string
       productId: r.productId as string,
       type: r.type as string,
       qty: Number(r.quantity),
+      stock: Number(r.stockAfter),
       kind: kindOf(r.type, r.reference ?? "", r.notes ?? ""),
       at: r.createdAt as Date,
       /** The paper behind it, when it was made, and the day it carries; a sale taken offline has its instant. */
@@ -117,9 +117,8 @@ function movedWords(moves: StockMove[], clock: string): string {
 
 /**
  * The file's figure with the time the file was saved: what was sold and received after it is added, a paper dated before it
- * is named and left out (the shelf already showed it), and a count typed after it stays, with
- * everything since but stock files: a count beats a file, a wrong one or this one a moment ago. Only the import (`done`) says that
- * it stays: before the press the row's own "Stock will be" is the one outcome.
+ * is named and left out (the shelf already showed it). After a count typed since, today's stock stays, whatever changed it:
+ * the log can't tell a correction that put a wrong file right from goods that were really lost.
  */
 export function withTime(
   closing: number,
@@ -127,20 +126,22 @@ export function withTime(
   moves: StockMove[],
   saved: Date,
   zone: string,
-  done = false,
-) {
+): NonNullable<InventoryImportRow["file"]> {
   const clock = clockWords(saved, zone);
   const day = (d: Date) => collectedDayOf(d, zone);
   const early = (m: StockMove) =>
     m.offline ? m.offline < saved : !!m.day && day(m.day) < day(saved);
   const later = moves.filter((m) => m.at > saved);
-  const counted = later.findLastIndex((m) => m.kind === "count" && !early(m));
-  if (counted >= 0) {
-    const files = later.slice(counted).filter((m) => m.kind === "file");
-    const figure = roundQty(now - total(files));
-    const stays = `Counted after ${clock}: stock ${figure === now ? "stays" : "goes back to"} ${pieces(figure)}.`;
-    const could = `With the time: ${pieces(figure)}, counted after ${clock}.`;
-    return { figure, says: [done ? stays : could] };
+  const count = later.findLast((m) => m.kind === "count" && !early(m));
+  if (count) {
+    const says = [
+      `Counted at ${clockWords(count.at, zone)}: ${pieces(count.stock)}${now === count.stock ? "" : `, now ${pieces(now)}`}. The file is from ${clock}.`,
+    ];
+    if (later.slice(later.indexOf(count) + 1).some((m) => m.kind !== "goods"))
+      says.push(
+        `A stock file or a correction changed it after the count. If ${pieces(now)} isn't on the shelf, count it again.`,
+      );
+    return { own: "counted", figure: now, says: says.length > 1 || now !== closing ? says : [] };
   }
 
   const goods = later.filter((m) => m.kind === "goods");
@@ -223,7 +224,10 @@ export async function describeRows(
       const since = at ? mine.filter((m) => m.at > at) : [];
       if (!at || roundQty(now - total(since)) !== closing) continue;
       const same = `The file says ${pieces(closing)}, the same as when it was exported.`;
-      if (since.some((m) => m.kind !== "goods")) {
+      const kept = withTime(closing, now, mine, at, zone);
+      if (kept.own) {
+        row.file = kept; // counted since the export, also when the file was saved again after the count
+      } else if (since.some((m) => m.kind !== "goods")) {
         row.file.own = "corrected";
         row.file.says.unshift(`${same} Stock was counted or corrected since: it's ${pieces(now)}.`);
       } else {

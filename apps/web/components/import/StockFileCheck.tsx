@@ -5,6 +5,7 @@ import type { InventoryImportResult, InventoryImportRow } from "@routeflow/types
 import { apiClient } from "@/lib/api-client";
 
 const qty = (n: number | null) => (n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 3 });
+const isCounted = (r: InventoryImportRow) => r.file?.own === "counted";
 const PRESS =
   "rounded-md border border-surface-border px-2 py-1 max-md:min-h-[44px] font-medium text-navy hover:bg-brand-50 aria-pressed:border-brand-500 aria-pressed:bg-brand-50";
 
@@ -43,6 +44,7 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
   const rows = done?.filter((r) => r.file) ?? checked;
   /** A row of an export that only goods moved stays by itself; its button, and every other row, is the person's press. */
   const choice = (r: InventoryImportRow) => {
+    if (useTime && isCounted(r)) return "leave";
     if (r.file?.own && (r.file.own === "goods") !== pressed.includes(r.row)) return "leave";
     return useTime && r.file && r.file.own !== "goods" ? "time" : "file";
   };
@@ -55,7 +57,11 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
       ? JSON.stringify({ saved: saved.at, leave: lines("leave"), time: lines("time") })
       : null;
 
+  /** Counts that Import would write over: the button says so, whether the list was seen or not. */
+  const over = checked.filter((r) => isCounted(r) && r.fromPieces !== r.toPieces);
+  const replaces = done ? 0 : over.filter((r) => choice(r) === "file").length;
   const told = rows.filter((r) => r.file?.says.length);
+  told.sort((a, b) => +isCounted(b) - +isCounted(a));
   const rest = rows.filter((r) => !told.includes(r) && r.status !== "unchanged");
   const same = rows.length - told.length - rest.length;
   const list = told.length + rest.length > 0 && (
@@ -72,21 +78,23 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
         {[...told, ...rest].map((r) => {
           const on = pressed.includes(r.row);
           const keep = r.file?.own === "goods";
+          const says = r.file?.says.join(" ");
+          const button = r.file?.own && r.fromPieces !== r.toPieces && !(useTime && isCounted(r));
           const will = { leave: r.fromPieces, time: r.file?.figure ?? 0, file: r.toPieces };
           return (
             <li key={r.row}>
               <span className="font-medium text-navy">{r.productName ?? r.label}</span>:{" "}
-              {!r.file?.says.length &&
+              {!says &&
                 (r.status === "set" ? `${qty(r.fromPieces)} → ${qty(r.toPieces)}` : r.reason)}
-              {!!r.file?.says.length && !r.file.own && `file ${qty(r.toPieces)}. `}
-              {!(keep && on) && r.file?.says.join(" ")}
-              {!done && !!r.file?.says.length && !(keep && !on) && (
+              {says && (!r.file?.own || isCounted(r)) && `file ${qty(r.toPieces)}. `}
+              {!(keep && on) && says}
+              {says && !(keep && !on) && (
                 <span className="font-medium text-navy">
                   {" "}
-                  Stock will be {qty(will[choice(r)])}.
+                  Stock {done ? "is" : "will be"} {qty(will[done ? "time" : choice(r)])}.
                 </span>
               )}{" "}
-              {!done && r.file?.own && (
+              {!done && button && (
                 <button className={PRESS} aria-pressed={on} onClick={() => toggle(r.row)}>
                   {keep ? `Keep ${qty(r.toPieces)}` : `Leave it at ${qty(r.fromPieces)}`}
                 </button>
@@ -102,5 +110,5 @@ export function useStockFileCheck(file: File | null, done?: InventoryImportRow[]
       )}
     </div>
   );
-  return { checking: !!file && !mine, list, page };
+  return { checking: !!file && !mine, list, page, replaces };
 }

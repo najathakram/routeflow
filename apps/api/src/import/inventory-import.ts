@@ -331,7 +331,7 @@ export async function importInventory(
               lockedFrom = Number(locked);
               if (page?.time.has(line)) {
                 const moves = await readMovesAfter(tx, tenantId as string, [productId], page.saved);
-                planRow.file = withTime(closing, lockedFrom, moves, page.saved, zone, true);
+                planRow.file = withTime(closing, lockedFrom, moves, page.saved, zone);
                 target = planRow.file.figure;
               }
               moveQty = new Prisma.Decimal(target).minus(locked);

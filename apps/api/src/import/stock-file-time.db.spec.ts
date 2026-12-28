@@ -42,6 +42,7 @@ type Press = { time?: boolean; own?: number[] };
 function imported({ rows, saved }: InventoryImportResult, { time = false, own = [] }: Press) {
   const leave = rows
     .filter((r) => r.file?.own && (r.file.own === "goods") !== own.includes(r.row))
+    .concat(rows.filter((r) => time && r.file?.own === "counted"))
     .map((r) => r.row);
   const timed = rows.filter(
     (r) => time && r.file && r.file.own !== "goods" && !leave.includes(r.row),
@@ -49,6 +50,12 @@ function imported({ rows, saved }: InventoryImportResult, { time = false, own = 
   if (leave.length + timed.length === 0) return undefined;
   return JSON.stringify({ saved: saved?.at, leave, time: timed.map((r) => r.row) });
 }
+
+/** "Counted at 9:00 AM: 880, now 865. The file is from 8:14 AM." */
+const counted = (figures: string) =>
+  expect.stringMatching(
+    new RegExp(`^Counted at [^:]+:\\d\\d .M: ${figures}\\. The file is from .+M\\.$`),
+  );
 
 describeDb("W-3418 the stock file and the time it was saved (real Postgres)", () => {
   let app: INestApplication;
@@ -328,14 +335,12 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       );
     });
 
-    it("counted 880 after the file: the check gives both figures and doesn't say yet that the count stays", async () => {
+    it("counted 880 after the file: the check says when, and both figures", async () => {
       const p = await product(1000);
       await count(p, 880);
       const { rows } = await check(plainFile(p, 1000), ago(MIN));
-      expect(rows[0].file?.figure).toBe(880);
-      expect(rows[0].file?.says).toEqual([
-        expect.stringMatching(/^With the time: 880, counted after .+\.$/),
-      ]);
+      expect(rows[0]).toMatchObject({ status: "set", fromPieces: 880, toPieces: 1000 });
+      expect(rows[0].file).toEqual({ own: "counted", figure: 880, says: [counted("880")] });
     });
   });
 
@@ -370,37 +375,97 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       await plainGives(plainFile(p, 990), p, 990);
     });
 
-    it("counted 880 after the file: 880, and the result says so", async () => {
-      const p = await product(1000);
-      await count(p, 880);
-      const res = await load(plainFile(p, 1000), ago(MIN), { time: true });
-      expect(await stockOf(p)).toBe(880);
-      expect(res.updated).toBe(0);
-      expect(res.rows[0].file?.says).toEqual([
-        expect.stringMatching(/^Counted after .+: stock stays 880\.$/),
-      ]);
-      await plainGives(plainFile(p, 1000), p, 1000);
-    });
-
-    it("counted 880, imported without the press, then with it: 880, also when the first answer was lost", async () => {
+    it("a count between the check and Import stays, and the result says so", async () => {
       const p = await product(1000);
       const csv = plainFile(p, 1000);
-      await count(p, 880);
       const seen = await check(csv, ago(MIN));
-      expect(seen.rows[0].file?.figure).toBe(880);
-      await send(csv, imported(seen, {}));
-      expect(await shelf(p)).toBe(1000);
-      await send(csv, imported(seen, { time: true })); // the page still holds its first check
+      await count(p, 880);
+      const res = await send(csv, imported(seen, { time: true }));
       expect(await shelf(p)).toBe(880);
-      await send(csv);
-      const res = await load(csv, ago(MIN), { time: true }); // the page opened again
-      expect(await shelf(p)).toBe(880);
-      expect(res.updated).toBe(1);
-      expect(res.rows[0].file?.says).toEqual([
-        expect.stringMatching(/^Counted after .+: stock goes back to 880\.$/),
-      ]);
+      expect(res.updated).toBe(0);
+      expect(res.rows[0].file).toEqual({ own: "counted", figure: 880, says: [counted("880")] });
       await plainGives(csv, p, 1000);
     });
+
+    it("counted at the file's own figure: nothing to say, nothing to replace", async () => {
+      const p = await product(1000);
+      await sell(p, 15, "1072");
+      await count(p, 1000);
+      const { rows } = await check(plainFile(p, 1000), ago(MIN));
+      expect(rows[0]).toMatchObject({ status: "unchanged", file: { own: "counted", says: [] } });
+    });
+
+    /** Decision record, "G4, amended": today's stock stays whatever changed it since; not pressed it's the file's figure. */
+    const wrong = (p: P) => send(plainFile(p, 100));
+    const changes: [string, ((p: P) => Promise<unknown>)[], number, string, boolean][] = [
+      ["nothing else", [], 880, "880", false],
+      ["15 sold", [(p) => sell(p, 15, "1070")], 865, "880, now 865", false],
+      ["counted again, 870", [(p) => count(p, 870)], 870, "870", false],
+      [
+        "this file, put right by hand",
+        [(p) => send(plainFile(p, 1000)), (p) => handFix(p, -120)],
+        880,
+        "880",
+        true,
+      ],
+      ["a wrong file, put right by hand", [wrong, (p) => handFix(p, 780)], 880, "880", true],
+      [
+        "the same with 15 sold",
+        [wrong, (p) => handFix(p, 780), (p) => sell(p, 15, "1071")],
+        865,
+        "880, now 865",
+        true,
+      ],
+      ["a newer right file, 870", [(p) => send(plainFile(p, 870))], 870, "880, now 870", true],
+      [
+        "this file without the press",
+        [(p) => send(plainFile(p, 1000))],
+        1000,
+        "880, now 1,000",
+        true,
+      ],
+      ["a wrong file of 100", [wrong], 100, "880, now 100", true],
+      [
+        "a wrong file, 15 sold, 200 received, 5 taken out by hand",
+        [
+          wrong,
+          (p) => sell(p, 15, "1073"),
+          (p) => move({ productId: p.id, type: "PURCHASE", quantity: 200, reference: "BILL-9" }),
+          (p) => handFix(p, -5),
+        ],
+        280,
+        "880, now 280",
+        true,
+      ],
+    ];
+    it.each(changes)(
+      "counted 880, then %s: today's stock stays, in any file and in an export",
+      async (_name, then, now, words, changed) => {
+        for (const own of [false, true]) {
+          /* eslint-disable no-await-in-loop -- one story after the other */
+          const p = await product(1000);
+          const csv = own ? await exportOf(p) : plainFile(p, 1000);
+          await count(p, 880);
+          for (const step of then) await step(p);
+          const seen = await check(csv, ago(MIN));
+          const later = `A stock file or a correction changed it after the count. If ${now.toLocaleString("en-US")} isn't on the shelf, count it again.`;
+          expect(seen.rows[0].file).toEqual({
+            own: "counted",
+            figure: now,
+            says: [counted(words), ...(changed ? [later] : [])],
+          });
+          const res = await send(csv, imported(seen, { time: true }));
+          expect(await shelf(p)).toBe(now);
+          expect(res.updated).toBe(0);
+          await send(csv, imported(seen, { own: [2] })); // "Leave it", for this row only
+          expect(await shelf(p)).toBe(now);
+          await send(csv, imported(seen, {}));
+          expect(await shelf(p)).toBe(1000);
+          await plainGives(csv, p, 1000);
+          /* eslint-enable no-await-in-loop */
+        }
+      },
+    );
 
     it("a sale that commits between the check and Import is taken off too", async () => {
       const p = await product(1000);
@@ -475,7 +540,6 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
 
     it.each([
       ["a wrong stock file", (p: P) => send(plainFile(p, 100)), 100],
-      ["a wrong count", (p: P) => count(p, 120), 120],
       ["a correction by hand", (p: P) => handFix(p, -120), 880],
     ])("after %s the old export is the way back; Leave it stays", async (_name, wrong, now) => {
       const p = await product(1000);
@@ -493,50 +557,18 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       await plainGives(csv, p, 1000);
     });
 
-    it("counted after the export and after the time: no row says that the count stays before a press", async () => {
+    it("counted 880 after the export, then saved again in Excel: the row nobody touched keeps the count", async () => {
       const p = await product(1000);
       const csv = await exportOf(p);
       await count(p, 880);
-      const seen = await check(csv, ago(MIN));
-      expect(seen.rows[0].file?.says).toEqual([
-        expect.stringMatching(/Stock was counted or corrected since: it's 880\.$/),
-        expect.stringMatching(/^With the time: 880, counted after .+\.$/),
-      ]);
-      await send(csv, imported(seen, {}));
-      expect(await stockOf(p)).toBe(1000);
+      const seen = await check(csv, ago(0));
+      expect(seen.rows[0].file).toEqual({ own: "counted", figure: 880, says: [counted("880")] });
       await send(csv, imported(seen, { time: true }));
-      expect(await stockOf(p)).toBe(880);
+      expect(await shelf(p)).toBe(880);
+      await send(csv, imported(seen, {}));
+      expect(await shelf(p)).toBe(1000);
       await plainGives(csv, p, 1000);
     });
-
-    it.each([
-      ["nothing else", stockOf, 880],
-      ["15 sold", (p: P) => sell(p, 15, "1070"), 865],
-      [
-        "15 sold, 200 received and 5 taken out by hand",
-        async (p: P) => {
-          await sell(p, 15, "1071");
-          await move({ productId: p.id, type: "PURCHASE", quantity: 200, reference: "BILL-9" });
-          await handFix(p, -5);
-        },
-        1060,
-      ],
-    ])(
-      "counted 880, a wrong file of 100, %s: the old export with its time is the way back to the count",
-      async (_name, then, now) => {
-        const p = await product(1000);
-        const csv = await exportOf(p);
-        await count(p, 880);
-        await send(plainFile(p, 100));
-        await then(p);
-        const seen = await check(csv, ago(MIN));
-        expect(seen.rows[0].file).toMatchObject({ own: "corrected", figure: now });
-        await send(csv, imported(seen, { time: true }));
-        expect(await shelf(p)).toBe(now);
-        await plainGives(csv, p, 1000);
-        expect(await shelf(p)).toBe(1000);
-      },
-    );
 
     it("saved again in Excel: the text stays; a changed or empty time cell gives today's result", async () => {
       const p = await product(1000);

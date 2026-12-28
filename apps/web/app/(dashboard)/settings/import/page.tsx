@@ -285,6 +285,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
   const [showErrors, setShowErrors] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const check = useStockFileCheck(section.id === "inventory" ? file : null, result?.rows);
+  const seeList = check.list && !result;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -385,8 +386,9 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         {file ? (
           <div className="text-center">
             <p className="text-sm font-medium text-brand-600">{file.name}</p>
-            <p className="text-xs text-navy/70">
-              {(file.size / 1024).toFixed(1)} KB · Click to change
+            <p className={cn("text-xs", seeList ? "font-medium text-navy" : "text-navy/70")}>
+              {(file.size / 1024).toFixed(1)} KB ·{" "}
+              {seeList ? "Look at the list below" : "Click to change"}
             </p>
           </div>
         ) : (
@@ -412,6 +414,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
           </span>
         ) : check.checking ? (
           "Checking the file…"
+        ) : check.replaces ? (
+          `Import and replace ${check.replaces} ${check.replaces === 1 ? "count" : "counts"}`
         ) : (
           `Import ${section.label}`
         )}
