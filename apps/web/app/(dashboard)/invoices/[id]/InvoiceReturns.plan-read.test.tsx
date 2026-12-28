@@ -10,13 +10,13 @@ import { InvoiceMoreMenu, InvoiceReturns } from "./InvoiceMoreMenu";
 jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
   RecordInlineReturnDialog: ({
     open,
-    note,
+    past,
     onCaptured,
     onClose,
     onRecorded,
   }: {
     open: boolean;
-    note: string;
+    past: string;
     onCaptured: (ret: unknown) => void;
     onClose: () => void;
     onRecorded: (ret: unknown, info: unknown) => void;
@@ -78,7 +78,7 @@ jest.mock("../../returns/_components/RecordInlineReturnDialog", () => ({
         >
           credit instead
         </button>
-        <p data-testid="note">{note}</p>
+        <p data-testid="note">{past}</p>
         <input aria-label="typed line" />
       </div>
     ) : null,

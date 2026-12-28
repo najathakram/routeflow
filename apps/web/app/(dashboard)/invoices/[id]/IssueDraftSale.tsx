@@ -81,7 +81,7 @@ export function useIssueDraftSale(
       const answer = await query.refetch({ cancelRefetch: false }); // joins the read already running
       setWaiting(false);
       if (answer.isError) {
-        // A toast, not the page line: a failed read turns the whole page into "Invoice not found".
+        // A toast: the loaded page stays, so nothing else says that the read failed.
         ownedErrorToast(toast, answer.error, () => ({
           title: "Couldn't read this invoice. Refresh and try again.",
           variant: "error",

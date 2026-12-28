@@ -88,6 +88,8 @@ export interface RecordInlineReturnDialogProps {
   customerName?: string;
   /** W-3140: one line after the customer's name (the invoice door says the form shows the whole sale). */
   note?: string;
+  /** W-3140: what already came back of this sale. It scrolls with the form: the header is fixed, and this can be long. */
+  past?: string;
   /** The return is saved (before any refund of it): the refreshed lists hold it from here on. */
   onCaptured?: (ret: InlineReturnRecord) => void;
   /** The order this dialog was opened FROM — pre-filters Step 1 to its line items and is
@@ -166,6 +168,7 @@ export function RecordInlineReturnDialog({
   customerId,
   customerName,
   note,
+  past,
   onCaptured,
   orderId,
   sourceOrderId,
@@ -540,6 +543,7 @@ export function RecordInlineReturnDialog({
           />
         </div>
       )}
+      {phase === "capture" && past && <p className="mb-4 text-sm text-navy/70">{past}</p>}
       <InlineReturnSection
         hidden={phase !== "capture"}
         actionsHost={phase === "capture" ? actionsHost : undefined}

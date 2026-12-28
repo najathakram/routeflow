@@ -10,7 +10,7 @@ import type { Invoice } from "@/lib/api/invoices";
 import { useReturns, type Return } from "@/lib/api/returns";
 import { planFlagVisible } from "@/lib/plan-gated-nav";
 import { orderLineName } from "@/lib/product-display";
-import { lineCountMode, returnedItemQtyText } from "@/lib/return-line-qty";
+import { returnedItemQtyText } from "@/lib/return-line-qty";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
 import { savedReturnAmount } from "../../returns/_components/refund-copy";
@@ -29,13 +29,18 @@ export function useSaleReturns(orderId?: string | null) {
 }
 
 const dead = (r: Return) => r.status === "CANCELLED" || r.status === "REJECTED";
+/** Only asked for: the goods are still with the customer. */
+const asked = (r: Return) => ["PENDING", "APPROVED", "IN_TRANSIT"].includes(r.status);
 /** As sold ("2 Cases", "25 pcs (…)"): a standard return counts in the order line's own unit, not in pieces. */
 const qtyOf = (r: Return) => {
-  // a return priced in parts stores a product twice: one count per product and unit
+  // a return priced in parts stores a product twice: one count per product and unit, as a big count is printed (a part
+  // never billed has no line and reads "pcs", as a plain line does)
   const sums = new Map<unknown, Return["items"][number]>();
   for (const i of r.items) {
-    const unit = [i.line?.unitLabel, i.line?.unitsPerBox, i.line && lineCountMode(i.line)];
-    const key = i.productId ? JSON.stringify([i.productId, ...unit]) : i;
+    const unit = returnedItemQtyText({ ...i, qty: 1e6, kind: r.kind });
+    // a standard return's old lines print a bare number in their own unit
+    const own = r.kind !== "INLINE" && [i.line?.unitLabel, i.line?.unitsPerBox];
+    const key = i.productId ? JSON.stringify([i.productId, unit, own]) : i;
     const had = sums.get(key);
     sums.set(key, had ? { ...had, qty: Number(had.qty) + Number(i.qty) } : i);
   }
@@ -64,7 +69,7 @@ function moneyOf(r: Return, withTender = true, fresh = true): string {
 }
 
 export function alreadyReturned(returns: Return[], fresh = true): string {
-  const past = returns.filter((r) => !dead(r));
+  const past = returns.filter((r) => !dead(r) && !asked(r));
   const each = past.map(
     (r) => `${qtyOf(r)} on ${fmtDate(r.createdAt)}, ${moneyOf(r, false, fresh)}`,
   );
@@ -83,6 +88,7 @@ function Money({ ret, invoiceId, memos, fresh }: Row) {
     (u) =>
       `${formatMoney(u.amount)} came off ${u.invoiceId === invoiceId ? "this invoice" : u.invoiceNumber}`,
   );
+  if (memo.paidOut) parts.push(`${formatMoney(memo.paidOut)} paid out`);
   if (left > 0) parts.push(`${formatMoney(left)} left as credit`);
   // old rows only: a live return whose memo was voided
   if (memo.status === "VOID" && !parts.length) return <>{`${moneyOf(ret)}, credit memo voided`}</>;

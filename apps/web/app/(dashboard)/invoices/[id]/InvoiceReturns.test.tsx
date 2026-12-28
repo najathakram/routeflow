@@ -102,6 +102,26 @@ it("unpaid, the credit came off this invoice", () => {
   expect(rows()).toEqual([line("$20.00 came off this invoice")]);
 });
 
+it.each([
+  [
+    "a part used here",
+    20,
+    [{ ...use, amount: 8 }],
+    12,
+    "$8.00 came off this invoice, $12.00 paid out",
+  ],
+  ["all of it", 20, [], 20, "$20.00 paid out"],
+  ["the rest still open", 5, [], 5, "$5.00 paid out, $15.00 left as credit"],
+])(
+  "a memo paid out in cash names that money too: %s",
+  (_name, amountUsed, uses, paidOut, words) => {
+    mockReturns = [credit()];
+    mockMemo = { ...memo(amountUsed, uses), paidOut };
+    card();
+    expect(rows()).toEqual([line(words)]);
+  },
+);
+
 it("undone: marked Cancelled, no money, and the form does not count it", () => {
   mockReturns = [credit({ status: "CANCELLED" })];
   card();
@@ -272,6 +292,45 @@ it("the card adds up one product's parts per unit", () => {
   card();
   expect(rows()[0]).toContain("· Cola 7 pcs, Cola 1 Case ·");
 });
+
+// as the server answers: the billed part names its order line, the never billed part has none
+const part = (qty: number, line: unknown) => ({
+  qty,
+  productId: "p1",
+  product: { name: "Cola" },
+  line,
+});
+const plain = { unitLabel: null, unitsPerBox: null, boxes: null, pieces: null, qty: 10 };
+const cases = { unitLabel: "Case", unitsPerBox: 10, boxes: 4, pieces: 0, qty: 40 };
+it.each([
+  ["the billed part first", [part(6, plain), part(4, null)], "Cola 10 pcs"],
+  ["the never billed part first", [part(4, null), part(6, plain)], "Cola 10 pcs"],
+  [
+    "sold in cases, a part in pieces stays its own count",
+    [part(20, cases), part(5, null)],
+    "Cola 20 pcs (2 Cases), Cola 5 pcs",
+  ],
+  [
+    "one line of cases in two parts",
+    [part(20, cases), part(5, cases)],
+    "Cola 25 pcs (2 Cases + 5 pcs)",
+  ],
+])("a bill cut before the return: %s", (_name, items, words) => {
+  mockReturns = [ret({ kind: "INLINE", items })];
+  card();
+  expect(rows()[0]).toContain(`· ${words} ·`);
+  expect(alreadyReturned(mockReturns as Return[])).toContain(` ${words} on `);
+});
+
+it.each(["PENDING", "APPROVED", "IN_TRANSIT"])(
+  "a return only asked for (%s) has not come back: on the card, not in the sentence",
+  (status) => {
+    mockReturns = [ret({ kind: "STANDARD", status, refundMethod: null, refundedAt: null })];
+    card();
+    expect(rows()).toHaveLength(1);
+    expect(alreadyReturned(mockReturns as Return[])).toBe("");
+  },
+);
 
 it("the sentence adds up one product's parts per unit", () => {
   expect(alreadyReturned(parts() as unknown as Return[])).toContain(" Cola 7 pcs, Cola 1 Case on ");

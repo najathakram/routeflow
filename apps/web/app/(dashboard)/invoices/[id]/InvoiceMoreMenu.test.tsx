@@ -113,9 +113,10 @@ describe("InvoiceMoreMenu: Record return (W-3140)", () => {
     await userEvent.click(item()!);
     expect(await screen.findByTestId("return-form")).toBeInTheDocument();
     await waitFor(() =>
-      expect(mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0].note).toBe(
-        `This form shows the whole sale, not only this invoice. Already returned: 2 pcs on ${fmtDate("2026-12-26T12:00:00.000Z")}, $20.00 refunded.`,
-      ),
+      expect(mockDialog.mock.calls[mockDialog.mock.calls.length - 1][0]).toMatchObject({
+        note: "This form shows the whole sale, not only this invoice.",
+        past: `Already returned: 2 pcs on ${fmtDate("2026-12-26T12:00:00.000Z")}, $20.00 refunded.`,
+      }),
     );
   });
 

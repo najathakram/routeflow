@@ -565,7 +565,7 @@ export default function InvoiceDetailPage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError } = useInvoice(id);
+  const { data: invoice, isLoading } = useInvoice(id);
   // Sourced from the invoice payload, NOT useInvoiceSettings(): /settings/invoice
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
@@ -688,9 +688,9 @@ export default function InvoiceDetailPage() {
   React.useEffect(() => {
     // W-1870 PR-8: the top bar's h1 steps aside only once this page's own h1 renders.
     setTitle(invoice?.invoiceNumber ?? "Invoice", {
-      pageHasH1: !isLoading && !isError && !!invoice,
+      pageHasH1: !isLoading && !!invoice,
     });
-  }, [invoice, isLoading, isError, setTitle]);
+  }, [invoice, isLoading, setTitle]);
 
   // Regulated SEPARATE_SECTION grouping (T1-16#1): lines whose tracked category is
   // treated as SEPARATE_SECTION are pulled out of the flat list and rendered under
@@ -744,7 +744,8 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  if (isError || !invoice) {
+  // a failed reload keeps the loaded invoice, and the form open on it
+  if (!invoice) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Invoice not found.</p>

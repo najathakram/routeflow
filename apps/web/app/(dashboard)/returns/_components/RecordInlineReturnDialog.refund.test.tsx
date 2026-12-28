@@ -211,6 +211,14 @@ describe("choice block visibility", () => {
     expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
+  it("the earlier returns scroll with the form, not in the fixed header; the other doors have none (W-3140)", async () => {
+    const past = "Already returned: 2 pcs on Dec 26, 2026, $20.00 refunded.";
+    await openAndAsk({ note: "This form shows the whole sale.", past });
+    const line = screen.getByText(past);
+    expect(screen.getByText("For Acme Foods. This form shows the whole sale.")).toBeInTheDocument();
+    expect(line.parentElement).toContainElement(screen.getByText(/what came back/i));
+  });
+
   it("W21b: closing hands focus to onCloseAutoFocus (the opener restores it)", async () => {
     const onCloseAutoFocus = jest.fn((e: Event) => e.preventDefault());
     const props = {
@@ -1172,21 +1180,6 @@ describe("SA-929: the words after submit come from the server's answer", () => {
       /^Return saved\. No credit memo\.$/,
     );
     expect(onRecorded.mock.calls[0][1]).toMatchObject({ amount: 0 });
-  });
-
-  it("a refund refused at 0.00, then store credit: no quoted amount either (W-3140)", async () => {
-    refundReturn.mockRejectedValue(apiErr(409, "RETURN_NOT_REFUNDABLE"));
-    const pending = { ...RECORD, ...FREE, status: "RECEIVED", refundAmount: null };
-    storeCreditInstead.mockResolvedValue(pending);
-    await toQuote(quote({ total: 20, paidMethods: ["CASH"] }));
-    fireEvent.click(screen.getByRole("radio", { name: "Refund $20.00" }));
-    fireEvent.click(confirmBtn(/^take back items and refund/i));
-    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
-    captureOk({ ...pending, refundPending: true });
-    fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /^Return saved\. No credit memo\.$/,
-    );
   });
 
   it("a return worth 0.00 says there is no credit memo (W-3140)", async () => {

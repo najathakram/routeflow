@@ -93,7 +93,8 @@ export function InvoiceMoreMenu({
             event.preventDefault();
             box.current?.querySelector("button")?.focus();
           }}
-          note={`This form shows the whole sale, not only this invoice.${past}`}
+          note="This form shows the whole sale, not only this invoice."
+          past={past.trim()}
           onCaptured={keep}
           // a refund or store credit chosen after the save changes money again
           onRecorded={(ret, info) => {
