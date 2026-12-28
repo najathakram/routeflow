@@ -322,8 +322,8 @@ type RefundBasis = {
   neverBilledOnly?: boolean;
   /** SA-840: net / tax / category tax of the refund, frozen on the Return in the claim; `amount` is their total. */
   split?: RefundSplit;
-  /** W-3198: the same refund with earlier refunds counted at list price, as it was worked out before */
-  atList?: RefundSplit;
+  /** W-3198: the live invoices it was priced on */
+  creditable?: readonly unknown[];
 };
 
 /** F08 B166/B75: options object for `findAll`/`findAllForUser` — `search` narrows by
