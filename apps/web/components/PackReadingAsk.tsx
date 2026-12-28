@@ -17,6 +17,21 @@ const dollars = (v: number) => `$${v.toFixed(2)}`;
 /** What a product holds that the pack question is about: stock (pieces) and the cost it is valued at (null: none, or hidden from this user). */
 export type PackHeld = { stock: number; cost: number | null };
 
+/** W-3356: what the bills say, when the server could tell: they already counted each case as pieces. */
+type PackBills = { cameIn: number; wentOut: number };
+
+function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
+  const cases = cameIn / n;
+  const left = Number((cameIn - wentOut * n).toFixed(3));
+  return {
+    counted: `Your bills counted ${count(cases)} ${cases === 1 ? "case" : "cases"} of ${n} as ${count(cameIn)}.`,
+    shelf:
+      wentOut > 0 && left >= 0
+        ? ` If ${count(cameIn)} single pieces came in and ${boxes(wentOut)} of ${n} went out, the shelf holds ${count(left)}: save as Pieces, then count the shelf.`
+        : "",
+  };
+}
+
 /** The held figures of a product row: its method's cost (STANDARD: standardCost, else averageCost), which the usePackReadingSave hook nulls for a user without PRICING. */
 export const packHeld = (p: {
   currentStock?: unknown;
@@ -83,9 +98,16 @@ const isPackReadingRequired = (e: unknown) =>
   (e as { response?: { data?: { code?: string } } })?.response?.data?.code ===
   API_ERROR_CODES.PACK_READING_REQUIRED;
 
+const billsIn = (e: unknown): PackBills | undefined => {
+  const d = (e as { response?: { data?: Partial<PackBills> } })?.response?.data;
+  return typeof d?.cameIn === "number" && typeof d.wentOut === "number"
+    ? { cameIn: d.cameIn, wentOut: d.wentOut }
+    : undefined;
+};
+
 /** What the person answered: the stock reading, and (both held) what the cost was entered for. */
 export type PackAnswer = { packReading: PackReading; costAnswer?: PackReading };
-type Asked = PackHeld & { n: number; answer: (a: PackAnswer | null) => void };
+type Asked = PackHeld & { bills?: PackBills; n: number; answer: (a: PackAnswer | null) => void };
 
 /** The question's own state lives here: a re-render of the products list remounts its table, and an open cell with it. */
 function PackReadingQuestion({
@@ -111,6 +133,7 @@ function PackReadingQuestion({
   if (!asked) return null;
   const full = packReadingCopy(asked.stock, asked.n, asked.cost);
   const copy = step === 2 && "cost" in full ? full.cost : full;
+  const bills = step === 1 && asked.bills ? billsCopy(asked.bills, asked.n) : null;
   const finish = (a: PackAnswer | null) => {
     asked.answer(a);
     setAsked(null);
@@ -169,6 +192,7 @@ function PackReadingQuestion({
         </>
       }
     >
+      {bills && <p className="mb-2 text-sm tabular-nums text-navy">{bills.counted}</p>}
       <dl className="space-y-2 text-sm text-navy/70">
         <div>
           <dt className="font-medium text-navy">{copy.box.label}</dt>
@@ -176,7 +200,10 @@ function PackReadingQuestion({
         </div>
         <div>
           <dt className="font-medium text-navy">{copy.piece.label}</dt>
-          <dd className="tabular-nums">{copy.piece.preview}</dd>
+          <dd className="tabular-nums">
+            {copy.piece.preview}
+            {bills?.shelf}
+          </dd>
         </div>
       </dl>
     </Modal>
@@ -197,11 +224,17 @@ export function usePackReadingSave(mutation: Mutation) {
   const opener = React.useRef<((asked: Asked) => void) | null>(null);
   // The cost step is never offered to a user the server would refuse it (PRICING off; the server still checks).
   const mayCost = usePriceGridEditAllowed();
-  const ask = (held: PackHeld, vars: Vars) =>
+  const ask = (held: PackHeld, vars: Vars, refusal: unknown) =>
     new Promise<PackAnswer | null>((answer) => {
       const open = opener.current;
       if (open)
-        open({ ...held, cost: mayCost ? held.cost : null, n: Number(vars.unitsPerBox), answer });
+        open({
+          ...held,
+          cost: mayCost ? held.cost : null,
+          bills: billsIn(refusal),
+          n: Number(vars.unitsPerBox),
+          answer,
+        });
       else answer(null);
     });
 
@@ -211,7 +244,7 @@ export function usePackReadingSave(mutation: Mutation) {
       ...options,
       onError: (e: unknown, ...rest: unknown[]) => {
         if (!isPackReadingRequired(e)) return options.onError?.(e, ...rest);
-        void ask(held, vars).then((answer) => {
+        void ask(held, vars, e).then((answer) => {
           if (answer) mutation.mutate({ ...vars, ...answer }, options);
         });
       },
@@ -222,13 +255,15 @@ export function usePackReadingSave(mutation: Mutation) {
     vars: Vars,
     held: PackHeld,
   ): Promise<{ answered: PackReading | null } | null> => {
+    let refusal: unknown;
     try {
       await mutation.mutateAsync(vars);
       return { answered: null };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
+      refusal = e;
     }
-    const answer = await ask(held, vars);
+    const answer = await ask(held, vars, refusal);
     if (!answer) return null;
     await mutation.mutateAsync({ ...vars, ...answer });
     return { answered: answer.packReading };
