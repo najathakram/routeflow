@@ -52,7 +52,7 @@ describe("W-2135 bulk Set costs", () => {
     ]);
   });
 
-  it("W-3298: doubtful rows are asked in the list, the rest are saved, each answer is sent as it is tapped", async () => {
+  it("W-3298: doubtful rows are asked in the list, the rest are saved, the last answer saves them", async () => {
     mutate.mockReset();
     const scrolled: (string | null)[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -107,22 +107,26 @@ describe("W-2135 bulk Set costs", () => {
     expect(
       screen.getByText("1 product updated. Not saved yet: Acme A and Acme C. Choose Box or Piece."),
     ).toBeInTheDocument();
+    expect(screen.getByText("Saved as $1.00 a piece")).toBeInTheDocument(); // the saved row stays, and says so
     expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "$47.00 per box ($3.9167 per piece)" }),
     );
-    expect(mutate.mock.calls[1][0].items).toEqual([
-      { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12, unitConfirmed: true },
-    ]);
+    expect(mutate).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/1 cost needs an answer above/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "$9.00 per piece ($18.00 per box)" }));
-    expect(mutate.mock.calls[2][0].items).toEqual([
+    expect(mutate.mock.calls[1][0].items).toEqual([
+      { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12, unitConfirmed: true },
       { productId: "c", unitCost: 9, per: "base", expectedFactor: 1, unitConfirmed: true },
     ]);
-    const saved = { updated: 1, movementIds: ["m"], rows: [], sizeChanged: [] };
-    await act(async () => mutate.mock.calls[1][1].onSuccess(saved));
-    expect(onClose).not.toHaveBeenCalled();
-    await act(async () => mutate.mock.calls[2][1].onSuccess(saved));
+    await act(async () =>
+      mutate.mock.calls[1][1].onSuccess({
+        updated: 2,
+        movementIds: ["m", "n"],
+        rows: [],
+        sizeChanged: [],
+      }),
+    );
     expect(onClose).toHaveBeenCalled();
   });
 

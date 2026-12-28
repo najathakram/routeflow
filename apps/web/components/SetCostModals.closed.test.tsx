@@ -115,6 +115,40 @@ describe("W-3298 Set cost, closed before it is saved", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
+  it("a lost reply is never called not saved, before or after the window closes", async () => {
+    const save = held(patch);
+    show((onClose) => <SetCostModal item={item} onClose={onClose} />);
+    await typeAndSave();
+    await save.fail(refusal(409, question));
+    const answer = held(patch);
+    const box = screen.getByRole("button", { name: /^\$5\.00 per case/ });
+    await userEvent.click(box);
+    expect(box).toHaveAttribute("aria-pressed", "true"); // the question keeps its place while it saves
+    await answer.fail(new Error("Network Error"));
+    await close.Cancel();
+    expect(
+      screen.getByText(
+        "We couldn't confirm that the cost of Acme Cola was saved. Check it before you set it again.",
+      ),
+    ).toBeInTheDocument();
+    expect(words()).not.toContain("not saved");
+    expect(global).not.toHaveBeenCalled();
+  });
+
+  it("answered and saved: the window closes and says only that", async () => {
+    const save = held(patch);
+    show((onClose) => <SetCostModal item={item} onClose={onClose} />);
+    await typeAndSave();
+    await save.fail(refusal(409, question));
+    const answer = held(patch);
+    await userEvent.dblClick(screen.getByRole("button", { name: /^\$5\.00 per case/ }));
+    expect(patch).toHaveBeenCalledTimes(2);
+    await answer.answer({ sizeChanged: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(words()).toContain("Cost basis set");
+    expect(words()).not.toContain("not saved");
+  });
+
   it("closed with nothing asked says nothing", async () => {
     show((onClose) => <SetCostModal item={item} onClose={onClose} />);
     await userEvent.type(screen.getByRole("spinbutton"), "5");
@@ -145,12 +179,37 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
   });
   const typeAndSave = async (n: number) => {
     for (const box of screen.getAllByRole("spinbutton")) await userEvent.type(box, "5");
-    await userEvent.click(screen.getByRole("button", { name: `Set ${n} Costs` }));
+    await userEvent.click(screen.getByRole("button", { name: `Set ${n} Cost${n > 1 ? "s" : ""}` }));
   };
-  const showList = (n: number) =>
-    show((onClose) => (
-      <BulkSetCostModal products={list(n)} fullName={(_id, name) => name} onClose={onClose} />
-    ));
+  /** The page's own list: `drop` takes a product out of it, as the refetch after a save does. */
+  let drop: (id: string) => void;
+  function List({ n, onClose }: { n: number; onClose: () => void }) {
+    const [gone, setGone] = React.useState<string[]>([]);
+    drop = (id) => act(() => setGone((ids) => [...ids, id]));
+    return (
+      <BulkSetCostModal
+        products={list(n).filter((p) => !gone.includes(p.id))}
+        fullName={(_id, name) => name}
+        onClose={onClose}
+      />
+    );
+  }
+  const showList = (n: number) => show((onClose) => <List n={n} onClose={onClose} />);
+  const reading = (words: string, row: number) =>
+    screen.getAllByRole("button", { name: new RegExp(`^\\$5\\.00 per ${words} `) })[row];
+  const rows = () => screen.getAllByText(/^Acme [A-Z]$/).map((el) => el.textContent);
+  /** n figures of 5, saved, and the server asks about `ids`. */
+  const askAbout = async (n: number, ...ids: string[]) => {
+    const save = held(post);
+    showList(n);
+    await typeAndSave(n);
+    await save.answer(
+      result(
+        n - ids.length,
+        ids.map((id) => asked(id)),
+      ),
+    );
+  };
 
   it.each(ways)("%s while it is saving: the products left out are named", async (way) => {
     const save = held(post);
@@ -180,66 +239,104 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
     expect(words()).toContain("Not saved: Acme A, Acme B, Acme C and 12 more.");
   }, 20_000);
 
-  it.each(ways)(
-    "one of two answered, then %s: the answer is saved, the other is named",
-    async (way) => {
-      const save = held(post);
-      showList(2);
-      await typeAndSave(2);
-      await save.answer(result(0, [asked("p0"), asked("p1")]));
-      const answer = held(post);
-      await userEvent.click(
-        screen.getAllByRole("button", { name: "$5.00 per box ($0.4167 per piece)" })[0],
-      );
-      expect(post.mock.calls[1][1].items).toEqual([
-        { productId: "p0", unitCost: 5, per: "pack", expectedFactor: 12, unitConfirmed: true },
-      ]);
-      // focus is on the next question, and a screen reader hears which product it is about
-      expect(
-        screen.getByRole("group", {
-          name: "Is this cost per box or per piece? Cost per box for Acme B",
-        }),
-      ).toHaveFocus();
-      await close[way]();
-      expect(words()).toContain("Not saved: Acme B. Open Set Costs again and choose Box or Piece.");
-      await answer.answer(result(1));
-      expect(words()).toContain("1 product updated.");
-      expect(words()).not.toContain("Not saved: Acme A");
-    },
-  );
-
-  it("two answers tapped one after the other are both sent; the window closes when both are in", async () => {
-    const save = held(post);
-    showList(2);
-    await typeAndSave(2);
-    await save.answer(result(0, [asked("p0"), asked("p1")]));
-    const [first, second] = [held(post), held(post)];
-    const tap = () =>
-      userEvent.click(
-        screen.getAllByRole("button", { name: "$5.00 per box ($0.4167 per piece)" })[0],
-      );
-    await tap();
-    await tap();
-    expect(post).toHaveBeenCalledTimes(3);
-    await second.answer(result(1));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    await first.answer(result(1));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(words()).not.toContain("Not saved");
+  it.each(ways)("one of two answered, then %s: both are named, nothing was sent", async (way) => {
+    await askAbout(2, "p0", "p1");
+    await userEvent.click(reading("box", 0));
+    expect(post).toHaveBeenCalledTimes(1);
+    // a screen reader hears which product a question is about
+    expect(
+      screen.getByRole("group", {
+        name: "Is this cost per box or per piece? Cost per box for Acme B",
+      }),
+    ).toBeInTheDocument();
+    await close[way]();
+    expect(words()).toContain(
+      "Not saved: Acme A and Acme B. Open Set Costs again and choose Box or Piece.",
+    );
   });
 
-  it("an answer that doesn't save asks again", async () => {
+  it("a choice can be changed; the last answer sends every last choice in one request", async () => {
+    await askAbout(2, "p0", "p1");
     const save = held(post);
-    showList(1);
-    await userEvent.type(screen.getByRole("spinbutton"), "5");
-    await userEvent.click(screen.getByRole("button", { name: "Set 1 Cost" }));
-    await save.answer(result(0, [asked("p0")]));
-    const answer = held(post);
-    await userEvent.click(screen.getByRole("button", { name: /^\$5\.00 per box/ }));
-    expect(screen.queryByRole("group")).toBeNull();
-    await answer.fail(refusal(500, {}));
-    expect(screen.getByRole("group")).toBeInTheDocument();
+    await userEvent.click(reading("box", 0));
+    expect(reading("box", 0)).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(reading("piece", 0));
+    expect(reading("box", 0)).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(reading("box", 1));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].items).toEqual([
+      { productId: "p0", unitCost: 5, per: "base", expectedFactor: 1, unitConfirmed: true },
+      { productId: "p1", unitCost: 5, per: "pack", expectedFactor: 12, unitConfirmed: true },
+    ]);
+    await save.answer(result(2));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(words()).toContain("2 products updated.");
+    expect(words()).not.toContain("Not saved: ");
+  });
+
+  it("a double click is one choice, and on the last question one request", async () => {
+    await askAbout(2, "p0", "p1");
+    held(post);
+    await userEvent.dblClick(reading("piece", 0));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(reading("piece", 1)).toHaveAttribute("aria-pressed", "false");
+    await userEvent.dblClick(reading("box", 1));
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("no row leaves or moves: saved, answered, or given a cost by someone else", async () => {
+    await askAbout(3, "p0", "p2");
+    drop("p1"); // saved, so the page's list no longer has it
+    drop("p2"); // a colleague set it
+    expect(rows()).toEqual(["Acme A", "Acme B", "Acme C"]);
+    expect(screen.getByText("Saved as $0.4167 a piece")).toBeInTheDocument();
+    await userEvent.click(reading("box", 0));
+    expect(screen.getAllByRole("group")).toHaveLength(2);
+    expect(rows()).toEqual(["Acme A", "Acme B", "Acme C"]);
     await close.Cancel();
-    expect(words()).toContain("Not saved: Acme A.");
+    expect(words()).toContain("Not saved: Acme A and Acme C.");
+  });
+
+  it("figures and choices are locked while it saves, and Set sends nothing twice", async () => {
+    await askAbout(2, "p0");
+    const save = held(post);
+    await userEvent.click(reading("box", 0));
+    await userEvent.type(screen.getAllByRole("spinbutton")[1], "6");
+    expect(screen.getAllByRole("spinbutton")[1]).toHaveValue(5);
+    expect(reading("piece", 0)).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post.mock.calls[1][1].items).toHaveLength(1); // the saved row isn't sent again
+    await save.answer(result(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a lost reply is never called not saved, before or after the window closes", async () => {
+    await askAbout(2, "p0", "p1");
+    const save = held(post);
+    await userEvent.click(reading("box", 0));
+    await userEvent.click(reading("box", 1));
+    await save.fail(refusal(502, {}));
+    await close.Cancel();
+    expect(
+      screen.getByText(
+        "We couldn't confirm that these costs were saved: Acme A and Acme B. Check them before you set them again.",
+      ),
+    ).toBeInTheDocument();
+    expect(words()).not.toContain("Not saved: ");
+    expect(global).not.toHaveBeenCalled();
+  });
+
+  it("a refused save keeps the choices; Set sends them again", async () => {
+    await askAbout(1, "p0");
+    const save = held(post);
+    await userEvent.click(reading("piece", 0));
+    await save.fail(refusal(400, {}));
+    expect(reading("piece", 0)).toHaveAttribute("aria-pressed", "true");
+    held(post);
+    await userEvent.click(screen.getByRole("button", { name: "Set 1 Cost" }));
+    expect(post.mock.calls[2][1].items).toEqual([
+      { productId: "p0", unitCost: 5, per: "base", expectedFactor: 1, unitConfirmed: true },
+    ]);
   });
 });

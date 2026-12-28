@@ -37,8 +37,12 @@ export interface CostEntry {
   /** An untouched field: the stored piece cost it shows, saved as it is. */
   stored?: number;
   confirmed?: boolean;
-  /** The server's open question about this figure. */
+  /** The server's question about this figure. */
   ask?: CostUnitCheckBody;
+  /** The reading the person chose, sent in place of the figure. */
+  answer?: CostEntry;
+  /** Stored by the server; the row stays where it is. */
+  saved?: boolean;
 }
 
 /** The product's own sizes. One entry (the piece) means there is nothing to choose. */

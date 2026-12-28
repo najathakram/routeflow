@@ -16,7 +16,8 @@ import {
   type CostEntry,
 } from "@/lib/cost-entry";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
-import { costNotSaved, useCostNotSaved } from "@/lib/use-cost-not-saved";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { costWarning, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 
 /**
@@ -76,7 +77,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
     title: "Cost not saved",
     description: `The cost of ${item.name} was not changed. Open Set cost again and choose per ${packWord} or per piece.`,
   };
-  const closed = useCostNotSaved(entry.ask ? notSaved : null);
+  const state = useCostSave(entry.ask ? notSaved : null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +88,10 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
     save(entry);
   };
 
-  const save = (e: CostEntry) => {
+  const save = (typed: CostEntry) => {
+    if (state.sending) return;
+    state.sending = true;
+    const e = typed.answer ?? typed;
     const perPiece = boxMode ? boxPerPiece : pieceCostOf(e, sizes);
     // The promise also answers once the window is closed; the callbacks of `mutate` don't.
     setCostBasis
@@ -108,11 +112,18 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             }`,
             variant: "success",
           });
-          if (!closed.current) onClose();
+          if (!state.closed) onClose(); // still `sending`: nothing is left to say
         },
         (err: unknown) => {
+          state.sending = false;
+          state.unsure ||= outcomeUnknown(err);
+          if (outcomeUnknown(err)) {
+            const description = `We couldn't confirm that the cost of ${item.name} was saved. Check it before you set it again.`;
+            return void toast(costWarning({ title: "Cost not confirmed", description }));
+          }
           const ask = costAskOf(err);
-          if (closed.current) return void (ask && toast(costNotSaved(notSaved))); // any other error is toasted app-wide
+          if (ask) state.unsure = false;
+          if (state.closed) return void (ask && toast(costWarning(notSaved))); // any other error is toasted app-wide
           if (ask) return setEntry({ ...e, ask, confirmed: undefined });
           toast({
             title: "Failed to set cost",
@@ -205,9 +216,9 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                       : next,
                   )
                 }
-                onAnswer={(next) => {
-                  setEntry(next);
-                  save(next);
+                onAnswer={(answer) => {
+                  setEntry({ ...entry, answer });
+                  save({ ...entry, answer });
                 }}
                 busy={setCostBasis.isPending}
               />

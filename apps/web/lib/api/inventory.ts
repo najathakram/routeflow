@@ -157,8 +157,8 @@ export function useInventoryValuation() {
   });
 }
 
-/** W-3298: a cost question is answered in the dialog, never toasted as a failure. */
-const askedInTheDialog = (err: unknown) => costAskOf(err) !== null;
+/** W-3298: the window itself shows a cost question, and says which costs a lost reply leaves unconfirmed. */
+const saidByTheCostWindow = (err: unknown) => costAskOf(err) !== null || outcomeUnknown(err);
 
 export function useSetCostBasis() {
   const qc = useQueryClient();
@@ -173,8 +173,8 @@ export function useSetCostBasis() {
       applyToLots?: boolean;
     } & CostUnitFields) =>
       apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
-    meta: { localErrorToast: askedInTheDialog },
-    onSuccess: () => {
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -189,7 +189,8 @@ export function useBulkSetCostBasis() {
       notes?: string;
       applyToLots?: boolean;
     }) => apiClient.post("/inventory/cost-basis/bulk", data).then((r) => r.data),
-    onSuccess: () => {
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

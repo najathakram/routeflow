@@ -37,7 +37,7 @@ export function UnitCostInput({
   sizes: readonly CostSize[];
   entry: CostEntry;
   onChange: (next: CostEntry) => void;
-  /** The person tapped one of the two readings. */
+  /** The person chose one of the two readings. The question stays where it is; nothing moves under the next tap. */
   onAnswer: (next: CostEntry) => void;
   busy?: boolean;
   className?: string;
@@ -45,8 +45,9 @@ export function UnitCostInput({
   const id = React.useId();
   const size = sizeOf(entry, sizes);
   const text = label(wordOf(size));
-  const { figure, ask } = entry;
-  const pieces = entry.factor ?? size.factor;
+  const { figure, ask, answer, saved } = entry;
+  const sent = answer ?? entry;
+  const pieces = sent.factor ?? size.factor;
   const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
   const reading = (e: CostEntry, pack: number) => {
     const piece = pieceCostOf(e, sizes);
@@ -74,6 +75,7 @@ export function UnitCostInput({
             min={0}
             step={0.0001}
             value={figure}
+            readOnly={busy}
             onChange={(e) => onChange(typedFor(e.target.value, size))}
             className="h-10 w-full rounded border border-surface-border pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             {...input}
@@ -84,6 +86,7 @@ export function UnitCostInput({
             <Select
               aria-label={`Size for ${text}`}
               value={size.ref}
+              disabled={busy}
               onChange={(e) =>
                 onChange(typedFor(figure, sizeOf({ figure, per: e.target.value }, sizes)))
               }
@@ -95,17 +98,20 @@ export function UnitCostInput({
           </div>
         )}
       </div>
-      {(sizes.length > 1 || pieces > 1) && (
-        <p className="mt-1 text-xs text-navy/70" data-testid="cost-per-piece" aria-live="polite">
+      {(sizes.length > 1 || pieces > 1 || hideLabel) && (
+        <p
+          className="mt-1 min-h-4 text-xs text-navy/70"
+          data-testid="cost-per-piece"
+          aria-live="polite"
+        >
           {figure !== "" &&
-            pieces > 1 &&
-            `Saves as ${pieceMoney(pieceCostOf(entry, sizes))} a piece`}
+            (pieces > 1 || saved) &&
+            `${saved ? "Saved" : "Saves"} as ${pieceMoney(pieceCostOf(sent, sizes))} a piece`}
         </p>
       )}
       {ask && (
         <div
           role="group"
-          tabIndex={-1}
           aria-labelledby={`${id}-ask`}
           className="mt-2 rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
         >
@@ -114,20 +120,28 @@ export function UnitCostInput({
             {hideLabel && <span className="sr-only"> {text}</span>}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {costReadings(entry, ask, sizes).map((next) => (
-              <button
-                key={`${next.per}-${next.figure}`}
-                type="button"
-                disabled={busy}
-                onClick={() => onAnswer(next)}
-                className={cn(
-                  "min-h-[44px] flex-1 basis-52 rounded-lg border border-brand-300 bg-white px-3 py-2 text-sm font-medium text-brand-600 transition-colors hover:bg-brand-50",
-                  busy && "opacity-50",
-                )}
-              >
-                {reading(next, ask.factor)}
-              </button>
-            ))}
+            {costReadings(entry, ask, sizes).map((next) => {
+              const chosen = answer?.per === next.per && answer.figure === next.figure;
+              return (
+                <button
+                  key={`${next.per}-${next.figure}`}
+                  type="button"
+                  aria-pressed={chosen}
+                  disabled={busy}
+                  // the second click of a double click never answers a question that just came up under it
+                  onClick={(e) => e.detail < 2 && onAnswer(next)}
+                  className={cn(
+                    "min-h-[44px] flex-1 basis-52 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
+                    chosen
+                      ? "border-brand-600 bg-brand-600 text-white"
+                      : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
+                    busy && "opacity-50",
+                  )}
+                >
+                  {reading(next, ask.factor)}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

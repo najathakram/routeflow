@@ -257,10 +257,10 @@ describe("W-3298 Set cost names the size its figure is for", () => {
     expect(mutate.mock.calls[0][0]).toMatchObject({ unitCost: 48, expectedFactor: 24 });
   });
 
-  it("any other failure is still the toast", async () => {
+  it("any other refusal is still the toast", async () => {
     open(boxed);
     await userEvent.type(cost(), "47");
-    mutate.mockImplementationOnce((_v, o) => o.onError({ response: { status: 500 } }));
+    mutate.mockImplementationOnce((_v, o) => o.onError({ response: { status: 400 } }));
     await setCost();
     expect(await screen.findByText("Failed to set cost")).toBeInTheDocument();
   });

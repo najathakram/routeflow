@@ -7,8 +7,9 @@ import { ownedErrorToast } from "@/lib/read-only-refusal";
 import type { BulkSetCostResult } from "@routeflow/types";
 import { costFields, costSizes, type CostEntry, type CostUnitProduct } from "@/lib/cost-entry";
 import { useUnitsEnabled } from "@/lib/api/product-units";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { shortNameList } from "@/lib/short-name-list";
-import { costNotSaved, useCostNotSaved } from "@/lib/use-cost-not-saved";
+import { costWarning, useCostSave } from "@/lib/use-cost-save";
 import { UnitCostInput } from "./UnitCostInput";
 
 type Costs = Record<string, CostEntry>;
@@ -16,7 +17,7 @@ type Costs = Record<string, CostEntry>;
 // ─── Bulk Set Costs Modal (products with no cost basis) ───────────────────────
 
 export function BulkSetCostModal({
-  products,
+  products: given,
   fullName,
   onClose,
 }: {
@@ -31,98 +32,99 @@ export function BulkSetCostModal({
   const bulkSet = useBulkSetCostBasis();
   const { toast } = useToast();
   const unitsEnabled = useUnitsEnabled();
+  // The list stays as it was when the window opened: a row that leaves would move the next one under a tap.
+  const [products] = React.useState(given);
   const [costs, setCosts] = React.useState<Costs>({});
-  const latest = React.useRef(costs);
-  const change = (fn: (now: Costs) => Costs) => setCosts((latest.current = fn(latest.current)));
   const listRef = React.useRef<HTMLDivElement>(null);
-  const answered = React.useRef(false);
+  const showQuestion = React.useRef(false);
 
-  const entryOf = (from: Costs, id: string): CostEntry => from[id] ?? { figure: "", per: "pack" };
+  const entryOf = (id: string): CostEntry => costs[id] ?? { figure: "", per: "pack" };
   const sizesOf = (p: (typeof products)[number]) => costSizes(p, (unitsEnabled && p.units) || []);
-  const filled = (from: Costs) => Object.values(from).filter((c) => c.figure.trim() !== "").length;
-  const namesOf = (ids: string[]) =>
-    shortNameList(products.filter((p) => ids.includes(p.id)).map((p) => fullName(p.id, p.name)));
-  const filledCount = filled(costs);
-  const askedIds = Object.keys(costs).filter((id) => costs[id].ask);
-  const asked = askedIds.length;
-  const AGAIN = "Open Set Costs again and choose Box or Piece.";
-  const closed = useCostNotSaved(
-    asked > 0
-      ? { title: "Costs not saved", description: `Not saved: ${namesOf(askedIds)}. ${AGAIN}` }
-      : null,
+  const toSend = (from: Costs) =>
+    products.filter((p) => from[p.id]?.figure.trim() && !from[p.id].saved);
+  const isOpen = (c?: CostEntry) => !!c?.ask && !c.answer;
+  const namesOf = (of: typeof products) => shortNameList(of.map((p) => fullName(p.id, p.name)));
+  const filledCount = toSend(costs).length;
+  const asked = Object.values(costs).filter(isOpen).length;
+  const left = toSend(costs).filter((p) => costs[p.id].ask);
+  const notSaved = (of: typeof products) =>
+    `Not saved: ${namesOf(of)}. Open Set Costs again and choose Box or Piece.`;
+  const state = useCostSave(
+    left.length > 0 ? { title: "Costs not saved", description: notSaved(left) } : null,
   );
 
-  // The list scrolls: bring the first question into view with its whole row, so the product's name shows. After an answer
-  // it also takes the focus: the question, not its button, so a second Enter answers nothing.
+  // The list scrolls: after a save, bring the first question into view with its whole row, so the product's name shows.
   React.useEffect(() => {
-    const row = Array.from(listRef.current?.children ?? []).find((r) =>
-      r.querySelector("[role=group]"),
-    );
-    row?.scrollIntoView?.({ block: "nearest" });
-    if (answered.current) row?.querySelector<HTMLElement>("[role=group]")?.focus();
-    answered.current = false;
-  }, [asked]);
+    if (!showQuestion.current) return;
+    showQuestion.current = false;
+    listRef.current?.children[products.findIndex((p) => isOpen(costs[p.id]))]?.scrollIntoView?.({
+      block: "nearest",
+    });
+  }, [costs, products]);
 
-  // The promise also answers once the window is closed, and for two answers at once; the callbacks of `mutate` don't.
-  const save = (sent: Costs, question?: CostEntry) => {
-    const items = products
-      .filter((p) => entryOf(sent, p.id).figure.trim() !== "")
-      .map((p) => ({ productId: p.id, ...costFields(sent[p.id], sizesOf(p)) }));
-    if (items.length === 0) return;
+  const save = (from: Costs) => {
+    const sent = toSend(from);
+    if (sent.length === 0 || state.sending) return;
+    state.sending = true;
+    const items = sent.map((p) => ({
+      productId: p.id,
+      ...costFields(from[p.id].answer ?? from[p.id], sizesOf(p)),
+    }));
+    // The promise also answers once the window is closed; the callbacks of `mutate` don't.
     bulkSet.mutateAsync({ items, notes: "Bulk cost basis entry" }).then(
       ({ updated, rows, sizeChanged }: BulkSetCostResult) => {
-        // Saved rows leave, rows that need an answer show their question; one typed again since keeps the new figure.
-        change((now) => {
-          const next = { ...now };
-          for (const { productId: id } of items) {
-            if (now[id] !== sent[id]) continue;
-            const row = rows.find((r) => r.productId === id);
-            if (row)
-              next[id] = {
-                ...sent[id],
-                ask: "asTyped" in row ? row : undefined,
-                confirmed: undefined,
-              };
-            else delete next[id];
-          }
-          return next;
-        });
-        const left = filled(latest.current);
-        const text = [
+        const out = products.filter((p) => rows.some((r) => r.productId === p.id));
+        const description = [
           updated > 0 && `${updated} product${updated === 1 ? "" : "s"} updated.`,
           sizeChanged.length > 0 &&
-            `Sizes changed while you were typing, so these were saved for the pieces you saw: ${namesOf(sizeChanged)}.`,
-          rows.length > 0 &&
-            `Not saved${closed.current ? "" : " yet"}: ${namesOf(rows.map((r) => r.productId))}. ${closed.current ? AGAIN : "Choose Box or Piece."}`,
-        ];
-        const description = text.filter(Boolean).join(" ");
-        if (closed.current && rows.length > 0) {
+            `Sizes changed while you were typing, so these were saved for the pieces you saw: ${namesOf(products.filter((p) => sizeChanged.includes(p.id)))}.`,
+          out.length > 0 &&
+            (state.closed ? notSaved(out) : `Not saved yet: ${namesOf(out)}. Choose Box or Piece.`),
+        ]
+          .filter(Boolean)
+          .join(" ");
+        if (state.closed && out.length > 0) {
           const title = updated > 0 ? "Some costs are not saved" : "Costs not saved";
-          toast(costNotSaved({ title, description }));
-        } else if (
-          updated > 0 &&
-          (closed.current || !question || left === 0 || sizeChanged.length)
-        ) {
-          // An answer with more to come only takes its row away: no message over the next question.
+          toast(costWarning({ title, description }));
+        } else if (updated > 0) {
           toast({ title: "Cost bases set", description, variant: "success" });
         }
-        if (!closed.current && left === 0) onClose();
+        if (state.closed) return;
+        if (rows.length === 0) return onClose(); // still `sending`: nothing is left to say
+        state.sending = false;
+        state.unsure = false;
+        showQuestion.current = true;
+        const next = { ...from };
+        for (const p of sent) {
+          const row = rows.find((r) => r.productId === p.id);
+          next[p.id] = row
+            ? { ...from[p.id], ask: "asTyped" in row ? row : undefined, answer: undefined }
+            : { ...from[p.id], saved: true };
+        }
+        setCosts(next);
       },
       (err: unknown) => {
-        if (closed.current) return; // toasted app-wide
-        // An answer that didn't save is asked again.
-        if (question)
-          change((now) => {
-            const id = items[0].productId;
-            return now[id] === sent[id] ? { ...now, [id]: question } : now;
-          });
-        ownedErrorToast(toast, err, () => ({
-          title: "Failed to set costs",
-          description: "Please try again.",
-          variant: "error",
-        }));
+        state.sending = false;
+        if (outcomeUnknown(err)) {
+          state.unsure = true;
+          const description = `We couldn't confirm that these costs were saved: ${namesOf(sent)}. Check them before you set them again.`;
+          toast(costWarning({ title: "Costs not confirmed", description }));
+        } else if (!state.closed) {
+          ownedErrorToast(toast, err, () => ({
+            title: "Failed to set costs",
+            description: "Please try again.",
+            variant: "error",
+          }));
+        }
       },
     );
+  };
+
+  // A choice only marks its row. The last one finishes the save the person already asked for.
+  const answer = (id: string, chosen: CostEntry) => {
+    const next = { ...costs, [id]: { ...costs[id], answer: chosen, saved: undefined } };
+    setCosts(next);
+    if (!Object.values(next).some(isOpen)) save(next);
   };
 
   return (
@@ -141,7 +143,7 @@ export function BulkSetCostModal({
       >
         <div ref={listRef} className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
           {products.map((p) => {
-            const entry = entryOf(costs, p.id);
+            const entry = entryOf(p.id);
             return (
               <div
                 key={p.id}
@@ -157,12 +159,9 @@ export function BulkSetCostModal({
                   placeholder="0.00"
                   sizes={sizesOf(p)}
                   entry={entry}
-                  onChange={(next) => change((now) => ({ ...now, [p.id]: next }))}
-                  onAnswer={(next) => {
-                    answered.current = true;
-                    change((now) => ({ ...now, [p.id]: next }));
-                    save({ [p.id]: next }, entry);
-                  }}
+                  onChange={(next) => setCosts((c) => ({ ...c, [p.id]: next }))}
+                  onAnswer={(next) => answer(p.id, next)}
+                  busy={bulkSet.isPending}
                 />
               </div>
             );
@@ -173,9 +172,11 @@ export function BulkSetCostModal({
             </p>
           )}
         </div>
-        {asked > 0 && (
-          <p className="text-sm text-navy">
-            {asked === 1 ? "1 cost needs" : `${asked} costs need`} an answer above.
+        {/* keeps its height after the last answer, so the buttons stay where they are */}
+        {Object.values(costs).some((c) => c.ask) && (
+          <p className="min-h-5 text-sm text-navy">
+            {asked > 0 &&
+              `${asked === 1 ? "1 cost needs" : `${asked} costs need`} an answer above.`}
           </p>
         )}
         <div className="flex justify-end gap-2 border-t border-surface-border pt-3">
