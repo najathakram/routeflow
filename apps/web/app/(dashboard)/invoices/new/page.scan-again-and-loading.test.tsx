@@ -1066,3 +1066,41 @@ describe("a late lookup after Change, and a kept draft's line scanned again", ()
     expect(await saved(user)).toEqual([["p-s", at, 48]]);
   });
 });
+
+describe("a late answer reads the page as it is now", () => {
+  it("asked while loading, Change, prices, then the line's own code: 2 x 7.00", async () => {
+    mockRole = "OPERATOR";
+    mockOverrides = { "cust-2": [{ productId: "p-b", pricingTier: 1, product: BETA }] };
+    const user = await open(B, "Beta");
+    await loading(true);
+    await pick(user, "Acme Two");
+    const release = held();
+    await wedge(user, B, field());
+    await user.click(screen.getByRole("button", { name: /^change$/i }));
+    await loading(false);
+    await release(BETA);
+    await user.click(await screen.findByRole("button", { name: FEE }));
+    expect(await saved(user)).toEqual([["p-b", 7, 2]]);
+  });
+
+  it("restored boxed line, last paid 50.00, the scan field first, then the line: 50.00", async () => {
+    mockRole = "OPERATOR";
+    const user = await open(SODA_PACK, "Soda");
+    mockMemory = SODA_AT_50;
+    expect(await leaveAndRestore(user)).toBe(true);
+    await settle();
+    await wedge(user, SODA_PACK, bar());
+    await settle();
+    await wedge(user, SODA_PACK, field());
+    expect(await saved(user)).toEqual([["p-s", 50, 72]]);
+  });
+
+  it("back to tier, then the line's own code: the tier price stays, not the last paid", async () => {
+    mockMemory = SODA_AT_50;
+    const user = await open(SODA_PACK, "Soda");
+    await settle();
+    await user.click(screen.getByRole("button", { name: /^back to \$/i }));
+    await wedge(user, SODA_PACK, field());
+    expect(await saved(user)).toEqual([["p-s", 60, 48]]);
+  });
+});

@@ -40,17 +40,20 @@ export function useScanLines(o: {
   ) => Partial<LineItemState>;
 }) {
   const { customer, blockPick, setItems, waiting } = o;
-  const live = React.useRef(o.items);
-  live.current = o.items;
+  // A late answer holds an old render: prices, gate and lines are read from the latest one.
+  const live = React.useRef(o);
+  live.current = o;
   function reprice(it: LineItemState, waited = false): LineItemState {
-    const product = it.productId ? o.picked.current!.get(it.productId) : undefined;
+    const now = live.current;
+    const { customer } = now;
+    const product = it.productId ? now.picked.current!.get(it.productId) : undefined;
     if (!customer || !product || it.priceEdited || it.unitLabel) return waited ? { ...it } : it;
     if (it.startedFrom?.customerId === customer.id) return it; // W-1870: this customer's own start stays
-    const layerLine = o.layerLineFor(product);
+    const layerLine = now.layerLineFor(product);
     const fresh = catalogPricing(product, {
       customerTier: customerTierFor(undefined, customer.pricingTier),
-      customerPrice: o.priceMap[product.id],
-      lineTier: o.tierFor(product.id),
+      customerPrice: now.priceMap[product.id],
+      lineTier: now.tierFor(product.id),
       layerLine,
     });
     if (!waited && fresh.effectivePrice === it.unitPrice && !it.startedFrom) return it;
@@ -66,7 +69,7 @@ export function useScanLines(o: {
       tierPrices: fresh.tierPrices,
       overrideReason: undefined,
       startedFrom: undefined, // a start never follows a customer switch, nor re-starts
-      ...(waited ? o.startOf(product.id, fresh, !!layerLine, it.unitsPerBox) : {}),
+      ...(waited ? now.startOf(product.id, fresh, !!layerLine, it.unitsPerBox) : {}),
     };
   }
   // A layout effect: a provisional price is never painted with Save enabled.
@@ -92,13 +95,15 @@ export function useScanLines(o: {
     putBack: (key = "") => change(key, lineHeld),
     typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
     cleared,
-    has: (key: string) => live.current.some((it) => it.key === key),
+    has: (key: string) => live.current.items.some((it) => it.key === key),
     /** A scan re-prices its own line; a kept draft's line also gets its last-price start. */
     meet: (key: string, product: any) => {
-      const known = o.picked.current!.has(product.id);
-      o.picked.current!.set(product.id, product);
-      const same = (it: LineItemState) => lineHeld(it).productId === product.id;
-      change(key, (it) => (same(it) ? reprice(lineHeld(it), !known && !blockPick) : it));
+      live.current.picked.current!.set(product.id, product);
+      change(key, (it) => {
+        const held = lineHeld(it);
+        if (held.productId !== product.id) return it;
+        return reprice(held, !live.current.blockPick && held.priceType !== "MANUAL");
+      });
     },
   };
 }
