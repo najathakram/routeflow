@@ -517,7 +517,7 @@ describe("refund flow", () => {
       expect(screen.queryByRole("option", { name: "Cash" })).toBeNull();
       expect(
         screen.getByText(
-          "$0.00 is the cash left from this sale. Choose card, check or store credit for the $12.40.",
+          "This sale has $0.00 of its cash left, so the $12.40 can't go back in cash.",
         ),
       ).toBeInTheDocument();
       await press();
@@ -533,7 +533,9 @@ describe("refund flow", () => {
       await toQuote(short(2.4, { customerIsWalkIn: true }));
       expect(refundBy().value).toBe("CHECK");
       expect(screen.queryByRole("option", { name: "Cash" })).toBeNull();
-      expect(screen.getByText(/Choose card or check for the \$12\.40\.$/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/\$2\.40 of its cash left, so the \$12\.40 can't go back in cash/),
+      ).toBeInTheDocument();
     });
 
     it("somebody else took the last cash meanwhile: Cash goes, and nothing says to hand it back", async () => {

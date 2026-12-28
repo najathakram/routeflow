@@ -193,7 +193,7 @@ function ResolveReturnModal({
         {estimateReasonLabel && <p className="text-xs text-navy/70">{estimateReasonLabel}</p>}
         {noCash && method === "EXTERNAL_REFUND" && (
           <p className="text-sm text-navy" role="status">
-            {noCashLine(cashLeft, amountLabel, walkIn ? undefined : "a credit memo")}
+            {noCashLine(cashLeft, amountLabel)}
           </p>
         )}
         {!walkIn && (

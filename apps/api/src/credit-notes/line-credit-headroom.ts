@@ -308,8 +308,8 @@ export function replayReturnedQty(
 
 /**
  * W-3198: `counted` at list price decides what still fits; `net` says what the refunds gave, for the pricer. They are walked in
- * the order they were made. A refund that gave more than its goods cost at today's discount, or was made before the bill,
- * counts at list price here too.
+ * the order they were made. A refund that gave more than its goods cost at today's discount counts at what it gave, spread by
+ * list price; one made before the bill counts at list price here too.
  */
 function withNet(
   lines: readonly HeadroomLine[],
@@ -334,15 +334,22 @@ function withNet(
   const sum = (m: ReadonlyMap<string, LineCredit>) =>
     [...m.values()].reduce((t, c) => t + c.amount, 0);
   const made = (r?: RefundMade) => Number(r?.refundedAt ?? 0);
-  let given = credited;
+  let given = new Map(credited);
   for (const refund of [...new Set(returned.map((r) => r.refund))].sort(
     (a, b) => made(a) - made(b),
   )) {
     const own = returned.filter((r) => r.refund === refund);
     const cost = replayReturnedQty(lines, given, own, asCharged);
     const most = sum(cost) - sum(given) + 0.01 * (own.length + 1); // a cent of rounding per item
-    const discounted = refund?.creditSubtotal != null && Number(refund.creditSubtotal) <= most;
-    given = discounted ? cost : replayReturnedQty(lines, given, own);
+    const gave = refund?.creditSubtotal == null ? null : Number(refund.creditSubtotal);
+    const before = given;
+    given = gave != null && gave <= most ? cost : replayReturnedQty(lines, before, own);
+    const atList = sum(given) - sum(before);
+    if (gave != null && gave > most && gave < atList)
+      for (const [id, c] of given) {
+        const had = before.get(id)?.amount ?? 0;
+        given.set(id, { ...c, amount: had + ((c.amount - had) * gave) / atList });
+      }
   }
   for (const [id, c] of counted) counted.set(id, { ...c, net: given.get(id)?.amount ?? 0 });
   return counted;
@@ -758,7 +765,7 @@ export interface OrderPool {
   invoiceCount: number;
   lines: HeadroomLine[];
   credited: Map<string, LineCredit>;
-  invoices?: StoredInvoice[]; // W-3198: they say what all the goods cost
+  invoices?: Array<StoredInvoice & { items: any[] }>; // W-3198: they say what all the goods cost
   /**
    * SA-1042 A-3: the PINNED part of `credited`: what the LINE-NAMED return lumps (a Return item with a `sourceOrderItemId`)
    * took from each invoice line, on the same axis as `credited`. A-2c attributes such a lump to its own line exactly, so a typed

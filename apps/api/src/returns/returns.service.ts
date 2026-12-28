@@ -1390,7 +1390,7 @@ export class ReturnsService {
     const given = await loadOrderRefundRoom(db, { orderId: order?.id });
     if (!given) return priced.split;
     const asked = splitTotal(priced.split);
-    const gives = priced.lastCents?.(asked, given) ?? asked;
+    const gives = (await priced.lastCents?.(db, asked, given)) ?? asked;
     return scaleFrozenSplit(priced.split, Math.max(0, Math.min(gives, given.room)));
   }
 
@@ -1615,7 +1615,11 @@ export class ReturnsService {
     atList?: RefundSplit;
     shares?: ReadonlyMap<string, number>;
     /** W-3198: `withLastCents` for this return's goods */
-    lastCents?: (asked: number, left: Parameters<typeof withLastCents>[1]) => number;
+    lastCents?: (
+      db: any,
+      asked: number,
+      left: Parameters<typeof withLastCents>[3],
+    ) => Promise<number>;
   } {
     // B1458: every pricer (list, detail, external refund, the mint) prices the BILLED part only (idempotent on billed items)
     items = billedItemsOf(items);
@@ -1742,7 +1746,8 @@ export class ReturnsService {
       split,
       atList,
       shares: touched,
-      lastCents: (asked, left) => withLastCents(asked, left, creditable, credited, taken),
+      lastCents: (db, asked, left) =>
+        withLastCents(db, order?.id, asked, left, creditable, credited, taken),
       ...why,
     };
   }

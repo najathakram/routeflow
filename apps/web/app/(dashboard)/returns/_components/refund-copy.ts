@@ -139,9 +139,9 @@ export function tenderFromPaidMethods(
   return noCash ? "CARD" : "CASH";
 }
 
-/** W-3198: why Cash isn't offered; `credit` names the other way out (a walk-in has none). */
-export const noCashLine = (cashLeft: number, amount: string, credit?: string): string =>
-  `${fmt(cashLeft)} is the cash left from this sale. Choose ${credit ? `card, check or ${credit}` : "card or check"} for the ${amount}.`;
+/** W-3198: why Cash isn't in the list. */
+export const noCashLine = (cashLeft: number, amount: string): string =>
+  `This sale has ${fmt(cashLeft)} of its cash left, so the ${amount} can't go back in cash.`;
 
 /** W-3198: what one press gave in cash and as store credit; `cash` 0 means none could be recorded. */
 export const mixedRefundLine = (cash: number, total: number): string =>

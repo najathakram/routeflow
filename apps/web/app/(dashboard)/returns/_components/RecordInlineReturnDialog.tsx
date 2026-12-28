@@ -293,7 +293,7 @@ export function RecordInlineReturnDialog({
   const shownAmount = serverAmount ?? quotedAmount;
   const noCash =
     cashLeft !== null && (cashLeft <= 0 || walkIn)
-      ? noCashLine(cashLeft, money(shownAmount), walkIn ? undefined : "store credit")
+      ? noCashLine(cashLeft, money(shownAmount))
       : undefined;
   const effTender: InlineRefundTender =
     (noCash && tender === "CASH" ? null : tender) ??

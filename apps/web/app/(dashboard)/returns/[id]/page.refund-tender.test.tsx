@@ -158,7 +158,7 @@ describe("Resolve Return: the cash left from the sale (W-3198)", () => {
     const { dialog } = await openRefund({ ...short, cashLeft: 0 });
     expect(within(dialog).queryByRole("option", { name: "Cash" })).toBeNull();
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "$0.00 is the cash left from this sale. Choose card, check or a credit memo for the $5.20.",
+      "This sale has $0.00 of its cash left, so the $5.20 can't go back in cash.",
     );
   });
 
@@ -171,7 +171,7 @@ describe("Resolve Return: the cash left from the sale (W-3198)", () => {
     const { dialog, select } = await openRefund(short, true);
     expect(select.value).toBe("CARD");
     expect(within(dialog).getByRole("status")).toHaveTextContent(
-      "Choose card or check for the $5.20.",
+      "This sale has $1.38 of its cash left, so the $5.20 can't go back in cash.",
     );
     expect(resolve(dialog)).toMatchObject({ tender: "CARD", amountShown: 5.2 });
   });

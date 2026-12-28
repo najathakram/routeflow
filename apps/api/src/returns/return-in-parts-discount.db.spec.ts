@@ -330,13 +330,19 @@ async function buildHarness() {
     return Math.round(amounts.reduce((t, a) => t + Number(a) * 100, 0)) / 100;
   }
   /** "Record return": the goods taken back for a refund, not refunded yet. */
-  const capture = (s: Seed, step: Step) =>
+  const capture = (s: Seed, step: Step, more = {}) =>
     inTenant(s, () =>
       inline.capture(
         {
           customerId: s.customerId,
           orderId: s.orderId,
-          items: step.map(([p, n]) => ({ productId: s.products[p], qty: n, boxes: 0, pieces: n })),
+          items: step.map(([p, n]) => ({
+            productId: s.products[p],
+            qty: n,
+            boxes: 0,
+            pieces: n,
+            ...more,
+          })),
           returnKey: randomUUID(),
           resolution: "REFUND",
         } as any,
@@ -1240,6 +1246,80 @@ describeDb(
         const data = { discount: 14, total: 56 };
         await h.prisma.invoice.update({ where: { id: s.invIds[1] }, data });
         expect(await inParts(s, [[["A", 5]], [["A", 3]]])).toEqual([20, 10]); // 90.00 in all
+      });
+    });
+
+    describe("the discount changes after 4 of 10 A came back: the sale still gives exactly its bill", () => {
+      const TEN = { p: "A", qty: 10, price: 5 };
+      type Seed = Awaited<ReturnType<typeof h.seed>>;
+      const bill = (discount: number, taxRate: number) => {
+        const tax = r2((50 - discount) * taxRate);
+        return { discount, taxAmount: tax, total: r2(50 - discount + tax) };
+      };
+      const giveBack = async (s: Seed, n: number, door: string, tender?: Tender) => {
+        if (door === "Create Return") return (await h.back(s, [["A", n]], tender)).amount;
+        const { total, cashLeft } = await h.quoteInline(s, [["A", n]]);
+        const ret = await h.capture(s, [["A", n]]);
+        expect(inlineReturnAmount(ret)).toBe(total);
+        if (!tender) await h.creditInline(s, ret.id);
+        else if (tender === "CASH" && cashLeft) await h.creditInline(s, ret.id, cashLeft);
+        else await h.refundInline(s, ret.id, tender, total);
+        return h.given(ret.id);
+      };
+      const cases = (["Create Return", "Record return"] as const).flatMap((door) =>
+        (["CARD", "CASH", undefined] as const).flatMap((tender) =>
+          [0, 0.0825].map((taxRate) => ({ door, tender, taxRate })),
+        ),
+      );
+      const start = (discount: number, taxRate: number) =>
+        h.seed([{ lines: [TEN], discount, taxRate, paid: 999, card: 99 }]);
+      const change = (s: Seed, data: ReturnType<typeof bill>) =>
+        h.prisma.invoice.update({ where: { id: s.invIds[0] }, data });
+
+      it.each(cases)("5.00 to 10.00: $door, $tender, tax $taxRate", async (c) => {
+        const s = await start(5, c.taxRate);
+        const first = await giveBack(s, 4, c.door, c.tender);
+        const now = bill(10, c.taxRate);
+        await change(s, now);
+        const last = await giveBack(s, 6, c.door, c.tender);
+        expect(r2(first + last)).toBe(now.total);
+        if (!c.taxRate) expect([first, last]).toEqual([18, 22]);
+      });
+
+      it.each(cases)("10.00 to 5.00: $door, $tender, tax $taxRate", async (c) => {
+        const s = await start(10, c.taxRate);
+        const first = await giveBack(s, 4, c.door, c.tender);
+        const now = bill(5, c.taxRate);
+        await change(s, now);
+        const last = await giveBack(s, 6, c.door, c.tender);
+        expect(r2(first + last)).toBe(now.total);
+        if (!c.taxRate) expect([first, last]).toEqual([16, 29]);
+      });
+
+      it("raised, then the rest in two returns: 18.00, 12.00 and 10.00", async () => {
+        for (const door of ["Create Return", "Record return"]) {
+          const s = await start(5, 0);
+          const got = [await giveBack(s, 4, door, "CARD")];
+          await change(s, bill(10, 0));
+          got.push(await giveBack(s, 3, door, "CARD"), await giveBack(s, 3, door, "CARD"));
+          expect(got).toEqual([18, 12, 10]);
+        }
+      });
+
+      it("another product still out: the refund counts at the 18.00 it gave, so 6 A give 22.00", async () => {
+        const s = await h.seed([{ lines: [TEN, B], discount: 7, card: 999 }]); // 70.00, 10% off
+        expect(await giveBack(s, 4, "Create Return", "CARD")).toBe(18);
+        await change(s, { discount: 14, taxAmount: 0, total: 56 });
+        expect(await giveBack(s, 6, "Create Return", "CARD")).toBe(22);
+      });
+
+      it("a price lowered by hand stays lowered", async () => {
+        const s = await start(5, 0);
+        const low = { creditUnitPrice: 1, overrideReason: "worn" };
+        const ret = await h.capture(s, [["A", 4]], low);
+        await h.refundInline(s, ret.id, "CARD", 4);
+        await change(s, bill(0, 0));
+        expect(await giveBack(s, 6, "Create Return", "CARD")).toBe(30);
       });
     });
 
