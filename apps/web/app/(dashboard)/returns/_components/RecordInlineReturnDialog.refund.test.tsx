@@ -180,7 +180,7 @@ describe("choice block visibility", () => {
   it("W21b: the quote note follows the choice (credit note vs refund; no choice block = unchanged)", async () => {
     await toQuote(quote());
     expect(
-      screen.getByText(/it first pays what no payment covers yet on this sale/i),
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Refund $12.40" }));
     expect(screen.queryByText(/it first pays/i)).toBeNull();
@@ -189,7 +189,7 @@ describe("choice block visibility", () => {
     expect(screen.queryByText(/goes back to the customer/i)).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Store credit" }));
     expect(
-      screen.getByText(/it first pays what no payment covers yet on this sale/i),
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/hand \$12\.40 back/i)).toBeNull();
   });
@@ -198,7 +198,7 @@ describe("choice block visibility", () => {
     await toQuote(quote());
     expect(
       screen.getByText(
-        "$12.40 credit for Acme Foods. It first pays what no payment covers yet on this sale, and the rest stays as store credit.",
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
       ),
     ).toBeInTheDocument();
     expect(confirmBtn(/^take back items and give \$12\.40 credit$/i)).toBeInTheDocument();
@@ -211,7 +211,7 @@ describe("choice block visibility", () => {
   it("W21b: with no choice block the credit line is today's", async () => {
     await toQuote(quote({ canRefund: false, paidInFull: false }));
     expect(
-      screen.getByText(/it first pays what no payment covers yet on this sale/i),
+      screen.getByText(/it first pays what is still open on this sale and no payment covers yet/i),
     ).toBeInTheDocument();
   });
 
@@ -1085,7 +1085,7 @@ describe("W-712 credit words per host (SA-929)", () => {
     await toQuote(quote());
     expect(
       screen.getByText(
-        "$12.40 credit for Acme Foods. It first pays what no payment covers yet on this sale, and the rest stays as store credit.",
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/next order/i)).toBeNull();
@@ -1095,7 +1095,7 @@ describe("W-712 credit words per host (SA-929)", () => {
     await toQuote(quote(), { sourceOrderId: "order-1" });
     expect(
       screen.getByText(
-        "$12.40 credit for Acme Foods. It first pays what no payment covers yet on this sale, and the rest stays as store credit.",
+        "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
       ),
     ).toBeInTheDocument();
   });
@@ -1104,7 +1104,7 @@ describe("W-712 credit words per host (SA-929)", () => {
     await toQuote(quote(), { customerName: "Acme Foods Inc" });
     expect(
       screen.getByText(
-        "$12.40 credit for Acme Foods Inc. It first pays what no payment covers yet on this sale, and the rest stays as store credit.",
+        "$12.40 credit for Acme Foods Inc. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.",
       ),
     ).toBeInTheDocument();
   });
@@ -1149,7 +1149,7 @@ describe("W-712 credit words per host (SA-929)", () => {
   it("mm-ux 93.8%: the named case's credit sentence sits with the radio, not under the Total", async () => {
     await toQuote(quote());
     const sentence =
-      "$12.40 credit for Acme Foods. It first pays what no payment covers yet on this sale, and the rest stays as store credit.";
+      "$12.40 credit for Acme Foods. It first pays what is still open on this sale and no payment covers yet, and the rest stays as store credit.";
     const choice = screen.getByRole("group", { name: REFUND_COPY.heading });
     expect(within(choice).getByText(sentence)).toBeInTheDocument();
     const total = screen.getByText("Total").closest("div.rounded-lg") as HTMLElement;

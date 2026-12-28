@@ -68,7 +68,9 @@ describe("the picker (W-2861)", () => {
       screen.getByRole("option", { name: "INV-7 · Oct 2, 2026 · $45.00" }),
     ).toBeInTheDocument();
     expect(mockSection?.waitingFor).toBe("Choose which invoice this credit applies to.");
-    expect(mockSection?.quoteNote).toContain("no payment covers yet on the sale you chose"); // W-3430
+    expect(mockSection?.quoteNote).toContain(
+      "still open on the sale you chose and no payment covers yet",
+    ); // W-3430
   });
 
   it("elsewhere: asks which order, and names its invoice", () => {
