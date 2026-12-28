@@ -30,7 +30,7 @@ const result = (costQuestion?: ImportCostQuestion, dryRun = true) => ({
 const ask: ImportCostQuestion = {
   doubtful: 510,
   boxed: 510,
-  example: { cost: 47, pack: 12, price: 48 },
+  example: { cost: 47, pack: 12, price: 48, turns: true },
   rows: [
     {
       row: 1,
@@ -78,7 +78,7 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
   it("asks with the file's figures; Import stays enabled and sends no answer", async () => {
     await preview(ask);
     expect(question()).toHaveTextContent(
-      "This file says $47.00. The product has 12 in a box, and a box sells for $48.00. Your answer applies to the Cost column for the boxed products in this file.",
+      "This file says $47.00. The product has 12 in a box, and a box sells for $48.00. “For a box” changes only products whose stored cost fits it. Below, you can choose for each product.",
     );
     expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "false");
     expect(button(FOR_PIECE)).toHaveAttribute("aria-pressed", "false");
@@ -122,19 +122,6 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
     fireEvent.click(button(FOR_BOX));
     await waitFor(() => expect(screen.getByTestId("p-import-button")).toBeEnabled());
     expect(button(FOR_BOX)).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("a mixed file offers only the ones that look wrong", async () => {
-    await preview({ ...ask, doubtful: 380 });
-    post.mockResolvedValueOnce(result({ ...ask, doubtful: 380, answer: "box-doubtful" }));
-    fireEvent.click(button("For a box, only the 380 that look wrong"));
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(urls()[1]).toBe("/import/products?dryRun=true&costIsPer=box-doubtful");
-  });
-
-  it("one that looks wrong reads as one", async () => {
-    await preview({ ...ask, doubtful: 1 });
-    button("For a box, only the 1 that looks wrong");
   });
 
   it("the line that takes the focus after Preview says there is a question, until it is answered", async () => {
@@ -253,6 +240,53 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
       await waitFor(() => expect(question()).not.toHaveTextContent(/different/));
     });
 
+    it("for a box: says how many stay as written, and what to do", async () => {
+      const loss = { ...cheap, name: "acme-loss", per: "piece", piece: 6, box: 72 };
+      await preview({ ...two, rows: [loss, grape] } as never);
+      expect(question()).toHaveTextContent(
+        "1 product stays as written, because its cost may not be for a box. If it is, choose Box on the product, or put the cost in the file's Cost per box column and import again.",
+      );
+      post.mockResolvedValueOnce(
+        result({ ...two, rows: [loss, { ...loss, row: 9, name: "acme-9" }] } as never),
+      );
+      fireEvent.click(button(FOR_BOX));
+      await waitFor(() =>
+        expect(question()).toHaveTextContent(
+          "2 products stay as written, because their costs may not be for a box. If they are, choose Box on each product, or put the costs in the file's Cost per box column and import again.",
+        ),
+      );
+      const rows = [{ ...loss, chosen: true }];
+      post.mockResolvedValueOnce(result({ ...two, rows } as never));
+      fireEvent.click(button("Piece: acme-loss"));
+      await waitFor(() => expect(question()).not.toHaveTextContent(/as written/));
+    });
+
+    it("a line about one product has that product in sight, wherever it is in the list", async () => {
+      const rows = Array.from({ length: 128 }, (_, i) => ({ ...grape, row: i, name: `acme-${i}` }));
+      Object.assign(rows[90], { per: "piece" });
+      Object.assign(rows[100], { different: true });
+      await preview({ ...two, rows } as ImportCostQuestion);
+      expect(question()).toHaveTextContent("1 product looks different. Check it first.");
+      expect(question()).toHaveTextContent("1 product stays as written");
+      expect(within(question()!).getAllByRole("listitem")).toHaveLength(7);
+      line("acme-100");
+
+      const boxed = rows.map((r) =>
+        r.name === "acme-90" ? { ...r, per: "box", chosen: true } : r,
+      );
+      post.mockResolvedValueOnce(result({ ...two, rows: boxed } as ImportCostQuestion));
+      fireEvent.click(button("Box: acme-90"));
+      await waitFor(() => expect(question()).not.toHaveTextContent("as written"));
+      expect(button("Box: acme-90")).toHaveAttribute("aria-pressed", "true"); // still in sight
+    });
+
+    it("no product the big button turns: it shows no figure", async () => {
+      const example = { cost: 33, pack: 2, price: 48, turns: false };
+      await preview({ ...two, answer: undefined, example } as never);
+      button("For a box");
+      button("For one piece: $66.00 a box");
+    });
+
     it("the new figure of a tapped product is read out, and only that one", async () => {
       await preview(two);
       let land!: (r: unknown) => void;
@@ -266,7 +300,11 @@ describe("ImportCsvPanel: is the cost for a box or for one piece?", () => {
 
     it("a cost under one cent shows what is saved, not $0.00", async () => {
       const tiny = { ...grape, name: "acme-straw", piece: 0.0021, box: 1 };
-      await preview({ ...two, example: { cost: 1, pack: 480, price: 1.2 }, rows: [tiny] } as never);
+      await preview({
+        ...two,
+        example: { cost: 1, pack: 480, price: 1.2, turns: true },
+        rows: [tiny],
+      } as never);
       expect(line("acme-straw")).toHaveTextContent("$1.00 a box = $0.0021 a piece");
       button("For a box: about $0.0021 a piece");
     });

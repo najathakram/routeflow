@@ -105,6 +105,11 @@ export const pieceCostTooHighNote = (cost: number, n: number, price: number): Im
   next: `If ${cost} is the cost of a box, put it in Cost per box. If one piece really costs ${cost}, put it in Cost and answer "For one piece", or use Set cost on the product.`,
 });
 
+export const pieceCostKeptNote = (cost: number, before: number): ImportNote => ({
+  text: `The cost of one piece, ${cost}, was not saved: it is far from the stored cost, ${money(before)}.`,
+  next: `If one piece really costs ${cost}, put it in Cost, or use Set cost on the product.`,
+});
+
 export const pieceCostNotReadNote: ImportNote = {
   text: "The cost of one piece was not read: it is not a plain amount.",
   next: "Put an amount such as 3.92 in the file and import again, or leave the cell empty.",

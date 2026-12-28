@@ -10,6 +10,7 @@ import { MAX_STANDARD_COST } from "./import-columns";
 import {
   boxCostDividedNote,
   boxCostSavedAsNote,
+  pieceCostKeptNote,
   pieceCostNotReadNote,
   pieceCostNotUsedNote,
   pieceCostTooHighNote,
@@ -57,7 +58,6 @@ export interface PackSource {
 /** The answers a caller may send, for the controller's check (the API can't value-import @routeflow/types). */
 export const COST_IS_PER: { [K in ImportCostIsPer]: K } = {
   box: "box",
-  "box-doubtful": "box-doubtful",
   piece: "piece",
 };
 
@@ -126,10 +126,12 @@ export class CostQuestion {
           })
         : null;
     const doubtful = ask !== null && ask.alt < ask.asTyped;
-    const file = all === "box" || (all === "box-doubtful" && doubtful) ? "box" : "piece";
-    const per = costRows?.[row] ?? file;
-    this.seen.push({ row, cost, pack, price, per, file, doubtful });
-    return { box: per === "box", asked: doubtful && !!(dryRun || all || costRows?.[row]) };
+    const turns = fitsAsBox(cost, pack, price, stored);
+    const file = all === "box" && turns ? "box" : "piece";
+    const own = costRows?.[row];
+    const per = own ?? file;
+    this.seen.push({ row, cost, pack, price, per, file, doubtful, turns });
+    return { box: per === "box", asked: doubtful && !!(dryRun || own || all === file) };
   }
 
   /** The result's `costQuestion`, or nothing. A row the import leaves out isn't counted. */
@@ -140,14 +142,14 @@ export class CostQuestion {
     const names = new Map(plans.filter((p) => p.action !== "skip").map((p) => [p.row, p.label]));
     const boxed = this.seen.filter((r) => names.has(r.row));
     const doubtful = boxed.filter((r) => r.doubtful);
-    const first = doubtful[0] ?? (answer && boxed[0]);
+    const first = doubtful.find((r) => r.turns) ?? doubtful[0] ?? (answer && boxed[0]);
     if (!first) return {};
     return {
       costQuestion: {
         ...(answer ? { answer } : {}),
         doubtful: doubtful.length,
         boxed: boxed.length,
-        example: { cost: first.cost, pack: first.pack, price: first.price },
+        example: { cost: first.cost, pack: first.pack, price: first.price, turns: first.turns },
         // judged on the answer for the file, so choosing one product moves no row
         rows: boxed
           .map((r) => ({ r, ...judge(r) }))
@@ -167,6 +169,19 @@ export class CostQuestion {
   }
 }
 
+/**
+ * May the answer for the file read this Cost as a box cost? Only when every stored cost says so (the figure is within
+ * UNIT_ASK_TOLERANCE of it times the pack) and it is too high for the price of one piece, now and in the file. The price
+ * alone can't tell a box cost from a piece sold at a loss, so a product with no stored cost waits for its own answer; so
+ * does a box of 2 or 3, where the two are too close.
+ */
+function fitsAsBox(cost: number, pack: number, price: number, stored?: Row): boolean {
+  const costs = [stored?.standardCost, stored?.averageCost].map(Number).filter((c) => c > 0);
+  const top = Math.max(price, Number(stored?.pricePerUnit) || 0);
+  if (!costs.length || pack <= 3 || !(top > 0) || cost <= top / Math.sqrt(pack)) return false;
+  return costs.every((c) => Math.abs(cost - c * pack) <= UNIT_ASK_TOLERANCE * c * pack);
+}
+
 /** The one division: the figure a box cost is saved as. */
 const boxToPiece = (cell: string, pack: number) =>
   roundUnitCost(pieceCostFromSellingUnit(cell, pack));
@@ -174,16 +189,15 @@ const savedPiece = (r: SeenCost, per = r.per) =>
   per === "box" ? boxToPiece(String(r.cost), r.pack) : roundUnitCost(r.cost);
 
 /**
- * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: too high is
- * the import's own warning, too low is a box reading of a figure that also fits one piece.
+ * How many times the cost the file's answer saves is off the price of one piece, and whether to check it: a figure the
+ * answer turned that is still too high, the import's own warning.
  */
 function judge(r: SeenCost): { off: number; check: boolean } {
   const price = r.price / r.pack;
   if (!(price > 0)) return { off: 0, check: false };
   const cost = savedPiece(r, r.file);
   const high = costAbovePiecePrice({ pricePerUnit: r.price, averageCost: cost }, r.pack);
-  const other = r.file === "box" ? r.cost <= price * (1 + UNIT_ASK_TOLERANCE) : r.doubtful;
-  return { off: Math.max(cost / price, price / cost), check: high || other };
+  return { off: Math.max(cost / price, price / cost), check: high && r.file === "box" };
 }
 
 /**
@@ -192,8 +206,8 @@ function judge(r: SeenCost): { off: number; check: boolean } {
  * `n` is the pack the row leaves with: its own Units Per Box cell, else the stored pack (update), else the family's
  * (variant create). No pack, 0 or below 1: the row is refused, never divided and never stored as the box figure.
  * `pieceCost` is a fallback, read only when the row has neither of the others. It names its unit, so the question and its
- * answer never touch it. A figure above the selling price of one piece isn't saved (master never read the column); the
- * stored average is no judge of it, because that is often the mistake being corrected.
+ * answer never touch it. A figure above the selling price of one piece, or far from the stored cost, isn't saved: both
+ * units can fit the price of a small pack (master never read the column).
  */
 export async function applyBoxCost(
   values: Row,
@@ -223,6 +237,11 @@ export async function applyBoxCost(
   if (fallback) {
     if (costUnitAsk({ pieceCost: spare!, factor: n, levelPrice: price })) {
       return { refused: false, notes: [pieceCostTooHighNote(spare!, n, price)] };
+    }
+    const before = Number(stored?.standardCost) || Number(stored?.averageCost) || 0;
+    const far = before > 0 && Math.abs(spare! - before) > UNIT_ASK_TOLERANCE * before;
+    if (far) {
+      return { refused: false, notes: [pieceCostKeptNote(spare!, before)] };
     }
     values.standardCost = spare;
     return { refused: false, notes: [] };

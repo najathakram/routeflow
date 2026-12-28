@@ -335,7 +335,11 @@ describeDb(
         data: { ...row, tenantId: other.id, standardCost: 36.25 },
       });
       createdProductIds.push(theirs.id);
-      const run = (opts: { dryRun?: boolean; costIsPer?: "box" }) =>
+      const run = (opts: {
+        dryRun?: boolean;
+        costIsPer?: "box";
+        costRows?: Record<number, "box">;
+      }) =>
         tenantCtx.run(tenantId, () =>
           importService.importProducts(Buffer.from(`SKU,Cost\n${sku},36.25\n`), "user-1", opts),
         );
@@ -353,7 +357,9 @@ describeDb(
 
         await run({}); // no answer: as before, the figure lands as written
         expect(await costOf(mine.id)).toBe(36.25);
-        await run({ costIsPer: "box" }); // and the answer repairs it
+        await run({ costIsPer: "box" }); // the stored figure is repeated, so the answer for the file leaves it
+        expect(await costOf(mine.id)).toBe(36.25);
+        await run({ costRows: { 1: "box" } }); // Box on its own row repairs it
         expect(await costOf(mine.id)).toBe(7.25);
         expect(await costOf(theirs.id)).toBe(36.25);
       } finally {
