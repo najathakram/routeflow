@@ -30,9 +30,9 @@ const result = (costRows?: ImportCostRow[], dryRun = true) => ({
 const grape: ImportCostRow = { row: 2, name: "acme-grape", per: "piece", piece: 47, box: 564 };
 const grapeBox: ImportCostRow = { ...grape, per: "box", piece: 3.9167, box: 47 };
 const cheap: ImportCostRow = { row: 3, name: "acme-cheap", per: "piece", piece: 3.5, box: 42 };
-const RENAME =
-  "If the costs in this file are for a box, rename the Cost column to Cost per box and import it again.";
-const list = () => screen.queryByRole("list", { name: RENAME });
+const ADVICE =
+  "If the costs in this file are for a box, put them in a column named Cost per box, leave the column they are in now empty, and import the file again. Or choose Box for one product.";
+const list = () => screen.queryByRole("list", { name: ADVICE });
 const line = (name: string) => within(list()!).getByText(name).closest("li")!;
 const button = (name: string) => screen.getByRole("button", { name });
 
@@ -71,7 +71,7 @@ beforeEach(() => jest.clearAllMocks());
 describe("ImportCsvPanel: products whose cost is too high for one piece", () => {
   it("one line for the whole file, and what is saved per product, from the server's figures", async () => {
     await preview([grapeBox, cheap]);
-    expect(screen.getByText(RENAME)).toBeVisible();
+    expect(screen.getByText(ADVICE)).toBeVisible();
     expect(line("acme-grape")).toHaveTextContent("$47.00 a box = $3.92 a piece");
     expect(line("acme-cheap")).toHaveTextContent("$3.50 a piece = $42.00 a box");
     expect(button("Box: acme-grape")).toHaveAttribute("aria-pressed", "true");
@@ -185,6 +185,6 @@ describe("ImportCsvPanel: products whose cost is too high for one piece", () => 
   it("no such product: no line and no list", async () => {
     await preview();
     expect(list()).toBeNull();
-    expect(screen.queryByText(RENAME)).toBeNull();
+    expect(screen.queryByText(ADVICE)).toBeNull();
   });
 });

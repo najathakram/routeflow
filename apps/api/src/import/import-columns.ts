@@ -1,4 +1,3 @@
-import type { Options } from "csv-parse/sync";
 import {
   PRODUCT_IMPORT_COLUMNS,
   CUSTOMER_IMPORT_COLUMNS,
@@ -600,24 +599,6 @@ export interface ParsedRow {
   /** SA-305 (1): a cell that dropped its value (never fails the row) but still needs a signal. */
   notes: ImportNote[];
 }
-
-const BOX_COST_HEADERS = aliasesFor(PRODUCT_IMPORT_COLUMNS, "costPerBox").map(normalizeHeader);
-
-/**
- * Products import: a header that is in the file twice. The last cell counts, as the parser does on its own; but an empty
- * Cost per box cell doesn't hide a filled one (W-3297: a Cost column renamed beside the template's empty Cost per box).
- */
-export const SAME_HEADER_TWICE: Options<Record<string, string | string[]>> = {
-  group_columns_by_name: true,
-  on_record: (row) => {
-    for (const [header, cells] of Object.entries(row)) {
-      if (!Array.isArray(cells)) continue;
-      const filled = BOX_COST_HEADERS.includes(normalizeHeader(header)) && cells.filter(Boolean);
-      row[header] = (filled || cells).at(-1) ?? "";
-    }
-    return row;
-  },
-};
 
 /**
  * For each resolved field, run its parser on the row's raw cell value. A `gate` field is parsed
