@@ -65,7 +65,16 @@ function drift(
 
 // Keys a plain qty/price/note UPDATE or a CANCEL/DELETE carries; any other key (productId, boxes, unitLabel,
 // substituteProductId, name ...) means a shape this check does not model.
-const PLAIN = new Set(["id", "action", "qty", "unitPrice", "overrideReason", "notes"]);
+const PLAIN = new Set([
+  "id",
+  "action",
+  "qty",
+  "unitPrice",
+  "overrideReason",
+  "notes",
+  "correctDelivered", // W-3175: the opt-in beside a delivered line's new quantity
+  "deliveredTo", // W-3175: 0 on a take-off only (checked below)
+]);
 // Derived by the server from a SENT price: skipped only when the edit sent unitPrice. boxes / pieces are always
 // compared: a plain qty edit never splits a loose line, so a box split there is another user's change.
 const PRICE_DERIVED = ["priceType", "originalPrice"];
@@ -83,6 +92,7 @@ export function serverHoldsWhatWasSent(
     unitPrice?: number;
     overrideReason?: string;
     notes?: string;
+    deliveredTo?: number;
   }>;
   if (!server?.lineItems || !base?.lines || opts.unverifiable || sent.length === 0) return false;
 
@@ -112,13 +122,15 @@ export function serverHoldsWhatWasSent(
       continue;
     }
     if (u.action === "DELETE") {
-      if (live) return false;
+      // W-3175: a delivered line taken off stays on the order as CANCELLED.
+      if (live && !(u.deliveredTo === 0 && text(live.status) === "CANCELLED")) return false;
     } else if (u.action === "CANCEL") {
       if (live && text(live.status) !== "CANCELLED") return false;
     } else if (u.action === "UPDATE") {
-      // W-2854: a reason-only entry names no quantity; drift below then holds the line to its opened count.
-      const textOnly = u.qty == null && u.unitPrice == null && u.overrideReason != null;
-      if (!live || (!textOnly && (u.qty == null || qty4(live.qty) !== qty4(u.qty)))) return false;
+      if (!live || u.deliveredTo != null) return false;
+      // W-2854, W-3175: a reason, price or note alone names no quantity; drift below then holds the line to its opened count.
+      if ((u.qty ?? u.unitPrice ?? u.overrideReason ?? u.notes) == null) return false;
+      if (u.qty != null && qty4(live.qty) !== qty4(u.qty)) return false;
       if (u.overrideReason != null && text(live.overrideReason) !== text(u.overrideReason))
         return false;
       if (u.unitPrice != null && !eq("money", live.unitPrice, u.unitPrice)) return false;

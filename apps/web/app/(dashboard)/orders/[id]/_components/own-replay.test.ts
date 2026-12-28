@@ -168,3 +168,57 @@ describe("W-2854: a lost answer after a reason-only save", () => {
     ).toBe(false);
   });
 });
+
+describe("W-3175: a lost answer after a change of a delivered line", () => {
+  const D = (id: string, qty: number, unitPrice = 2, extra: object = {}) =>
+    L(id, qty, unitPrice, { status: "DELIVERED", ...extra });
+  const opened = base([D("a", 10), D("b", 3)]);
+  const holds = (sent: object, ...lines: object[]) =>
+    serverHoldsWhatWasSent([{ id: "a", ...sent }], server(lines), opened);
+
+  it("a corrected quantity is ours; another count, price or line beside it is not", () => {
+    const sent = { action: "UPDATE", qty: 7, correctDelivered: true };
+    expect(holds(sent, D("a", 7), D("b", 3))).toBe(true);
+    expect(holds(sent, D("a", 6), D("b", 3))).toBe(false);
+    expect(holds(sent, D("a", 7, 3), D("b", 3))).toBe(false);
+    expect(holds(sent, D("a", 7), D("b", 9))).toBe(false);
+  });
+
+  it.each([
+    ["a price alone", { unitPrice: 3 }, { unitPrice: 3 }, { unitPrice: 4 }],
+    ["a note alone", { notes: "mine" }, { notes: "mine" }, { notes: "theirs" }],
+  ])(
+    "%s, sent without a quantity, is ours; another value or count is not",
+    (_name, patch, mine, theirs) => {
+      const sent = { action: "UPDATE", ...patch };
+      expect(holds(sent, D("a", 10, 2, mine), D("b", 3))).toBe(true);
+      expect(holds(sent, D("a", 10, 2, theirs), D("b", 3))).toBe(false);
+      expect(holds(sent, D("a", 9, 2, mine), D("b", 3))).toBe(false);
+      expect(holds(sent, D("a", 10, 2, mine), D("b", 9))).toBe(false);
+    },
+  );
+
+  it.each(["DELETE", "CANCEL"])(
+    "a take-off (%s) keeps the line as CANCELLED and is ours; a live line or another change is not",
+    (action) => {
+      const sent = { action, deliveredTo: 0 };
+      const off = D("a", 0, 2, { status: "CANCELLED" });
+      expect(holds(sent, off, D("b", 3))).toBe(true);
+      expect(holds(sent, D("a", 10), D("b", 3))).toBe(false);
+      expect(holds(sent, off, D("b", 9))).toBe(false);
+    },
+  );
+
+  it("still a conflict: a plain DELETE of a line found CANCELLED, a delivered figure on an UPDATE, an entry naming nothing", () => {
+    const off = D("a", 0, 2, { status: "CANCELLED" });
+    expect(holds({ action: "DELETE" }, off, D("b", 3))).toBe(false);
+    expect(
+      holds(
+        { action: "UPDATE", notes: "n", deliveredTo: 8 },
+        D("a", 10, 2, { notes: "n" }),
+        D("b", 3),
+      ),
+    ).toBe(false);
+    expect(holds({ action: "UPDATE" }, D("a", 10), D("b", 3))).toBe(false);
+  });
+});
