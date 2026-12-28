@@ -42,7 +42,7 @@ export function BulkSetCostModal({
   const sizesOf = (p: (typeof products)[number]) => costSizes(p, (unitsEnabled && p.units) || []);
   const toSend = (from: Costs) =>
     products.filter((p) => from[p.id]?.figure.trim() && !from[p.id].saved);
-  const isOpen = (c?: CostEntry) => !!c?.ask && !c.answer;
+  const isOpen = (c?: CostEntry) => !!c?.ask && !c.answer && !c.saved;
   const namesOf = (of: typeof products) => shortNameList(of.map((p) => fullName(p.id, p.name)));
   const filledCount = toSend(costs).length;
   const asked = Object.values(costs).filter(isOpen).length;
@@ -122,6 +122,8 @@ export function BulkSetCostModal({
 
   // A choice only marks its row. The last one finishes the save the person already asked for.
   const answer = (id: string, chosen: CostEntry) => {
+    const { answer: before, saved } = costs[id];
+    if (saved && before?.per === chosen.per && before.figure === chosen.figure) return; // stored as chosen
     const next = { ...costs, [id]: { ...costs[id], answer: chosen, saved: undefined } };
     setCosts(next);
     if (!Object.values(next).some(isOpen)) save(next);

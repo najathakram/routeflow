@@ -327,6 +327,19 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
     expect(global).not.toHaveBeenCalled();
   });
 
+  it("a saved row is never called not saved: its choice tapped again, or saved with no answer", async () => {
+    await askAbout(3, "p0", "p1", "p2");
+    await userEvent.click(reading("box", 0));
+    const save = held(post);
+    await userEvent.click(screen.getByRole("button", { name: "Set 3 Costs" }));
+    // The first has its answer. The second isn't doubtful any more: a colleague entered a bill meanwhile.
+    await save.answer(result(2, [asked("p2")]));
+    expect(screen.getByText("1 cost needs an answer above.")).toBeInTheDocument();
+    await userEvent.click(reading("box", 0));
+    await close.Cancel();
+    expect(words()).toContain("Not saved: Acme C.");
+  });
+
   it("a refused save keeps the choices; Set sends them again", async () => {
     await askAbout(1, "p0");
     const save = held(post);
