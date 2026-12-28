@@ -660,7 +660,8 @@ describe("W-2977: a draft's save answer is lost", () => {
       const { user, send } = await previewed(() => Promise.reject(stale()));
       await user.click(send);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
-      expect(sends()).toEqual([["/invoices/inv-1/send", { expectedUpdatedAt: "T1" }]]);
+      const limit = { timeout: 60_000 };
+      expect(sends()).toEqual([["/invoices/inv-1/send", { expectedUpdatedAt: "T1" }, limit]]);
       expect(toasts().map((t) => t.title)).toEqual([UNSENT]);
       expect(window.localStorage.getItem(KEY)).toBeNull();
     });
@@ -677,9 +678,20 @@ describe("W-2977: a draft's save answer is lost", () => {
       const { user, send } = await previewed(() => new Promise((_r, no) => (drop = no)));
       await user.dblClick(send);
       expect(sends()).toHaveLength(1);
-      await act(async () => drop(fail(500)));
+      await act(async () => drop(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })));
       await waitFor(() => expect(said("Send failed")).toHaveLength(1));
       expect(send).toBeEnabled();
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("no answer: it may have gone out, so the invoice opens and nothing says 'failed'", async () => {
+      const { user, send } = await previewed(() => Promise.reject(fail()));
+      await user.click(send);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      expect(toasts().map((t) => t.title)).toEqual([
+        "We couldn't confirm that your invoice was sent",
+      ]);
+      expect(window.localStorage.getItem(KEY)).toBeNull();
     });
   });
 
@@ -688,7 +700,8 @@ describe("W-2977: a draft's save answer is lost", () => {
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
     await press(user, /save and send/i);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
-    expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", { expectedUpdatedAt: "T2" });
+    const seen = { expectedUpdatedAt: "T2" };
+    expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", seen, { timeout: 60_000 });
     expect(said("Invoice sent")).toHaveLength(1);
   });
 

@@ -50,12 +50,8 @@ describe("/invoices/new draft token (H4)", () => {
 
   it("W-3358: no save on this page says Reload (a reload empties the form), and both sends name a version", () => {
     expect(src).not.toMatch(/INVOICE_STALE_COPY/);
-    const sends = [
-      ...src.matchAll(
-        /const seen = \{ expectedUpdatedAt: ([^}]+) \};\s+await apiClient\.post\(`[^`]+\/send`, seen\);/g,
-      ),
-    ].map((m) => m[1]);
+    const sends = [...src.matchAll(/await sendDraft\(\w+, ([^)]+)\);/g)].map((m) => m[1]);
     expect(sends).toEqual(["draftToken.current", "saved?.updatedAt"]);
-    expect(src.match(/\/send`/g)).toHaveLength(2);
+    expect(src).not.toMatch(/\/send`/); // no send past sendDraft
   });
 });

@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /**
@@ -27,10 +27,14 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 
 let mockSendResult: "ok" | "fail" = "ok";
+let mockSendAnswer: Promise<unknown> | undefined;
+let mockSendConfig: unknown;
 const mockPost = jest.fn((url: string) =>
-  url.endsWith("/send") && mockSendResult === "fail"
-    ? Promise.reject(new Error("SMTP exploded: secret-server-detail"))
-    : Promise.resolve({ data: {} }),
+  url.endsWith("/send") && mockSendAnswer
+    ? mockSendAnswer
+    : url.endsWith("/send") && mockSendResult === "fail"
+      ? Promise.reject(new Error("SMTP exploded: secret-server-detail"))
+      : Promise.resolve({ data: {} }),
 );
 const mockGet = jest.fn((url: string) => {
   if (url.startsWith("/products/barcode/")) {
@@ -44,7 +48,10 @@ const mockGet = jest.fn((url: string) => {
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => mockGet(url),
-    post: (url: string) => mockPost(url),
+    post: (url: string, _body?: unknown, config?: unknown) => {
+      if (url.endsWith("/send")) mockSendConfig = config;
+      return mockPost(url);
+    },
     patch: jest.fn(),
     delete: jest.fn(),
   },
@@ -120,7 +127,33 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     jest.clearAllMocks();
     capturedOnScan = undefined;
     mockSendResult = "ok";
+    mockSendAnswer = undefined;
   });
+
+  it.each(["sent", "failed"])(
+    "W-3358: while the mail is on its way nothing saves again, and it is %s once",
+    async (end) => {
+      let answer!: (ok: boolean) => void;
+      mockSendAnswer = new Promise((ok, no) => {
+        answer = (sent) => (sent ? ok({ data: {} }) : no(new Error("Network Error")));
+      });
+      await previewThenSaveAndSend();
+      const names = [/save and send/i, /^save as draft$/i, /^preview$/i, /^download$/i];
+      for (const name of names) {
+        const button = screen.getByRole("button", { name });
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+      }
+      expect(updateInvoiceMutate).toHaveBeenCalledTimes(1);
+      expect(mockPush).not.toHaveBeenCalled();
+
+      await act(async () => answer(end === "sent"));
+      await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
+      expect(mockPost.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
+      // a failed mail gives the buttons back, also should the invoice not open
+      if (end === "failed") expect(screen.getByRole("button", { name: names[0] })).toBeEnabled();
+    },
+  );
 
   it("REPRO: a failed /send never toasts 'Invoice sent'; says saved-not-sent and still opens the invoice", async () => {
     mockSendResult = "fail";
@@ -133,6 +166,16 @@ describe("row 448 — Save and Send on an existing preview draft", () => {
     expect(notSent).toBeDefined();
     expect(notSent.variant).not.toBe("success");
     expect(JSON.stringify(notSent)).not.toMatch(/SMTP|secret-server-detail/);
+  });
+
+  it("W-3358: a send without an answer in a minute is never called 'not sent', and the buttons are back", async () => {
+    mockSendAnswer = Promise.reject(Object.assign(new Error("timeout"), { code: "ECONNABORTED" }));
+    await previewThenSaveAndSend();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/draft-1"));
+    expect(mockSendConfig).toEqual({ timeout: 60_000 });
+    const titles = mockToast.mock.calls.map((c) => c[0].title);
+    expect(titles).toEqual(["We couldn't confirm that your invoice was sent"]);
+    expect(screen.getByRole("button", { name: /save and send/i })).toBeEnabled();
   });
 
   it("control: a successful /send toasts 'Invoice sent' and opens the invoice", async () => {

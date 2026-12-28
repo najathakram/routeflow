@@ -6,6 +6,20 @@ import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { isDraftChanged } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
+import { keptDraftToast } from "@/lib/kept-draft-invoice";
+import { apiClient } from "@/lib/api-client";
+
+/** W-3358: a send without an answer ends after a minute (the mail server's own limits are 10 to 15 s), never a busy button. */
+export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
+  apiClient.post(`/invoices/${id}/send`, { expectedUpdatedAt }, { timeout: 60_000 });
+/** A lost answer is never "not sent": the invoice may have gone out. */
+export const sendFailedToast = (err: unknown) =>
+  outcomeUnknown(err)
+    ? {
+        title: "We couldn't confirm that your invoice was sent",
+        description: "Here it is. Check it before you send it again.",
+      }
+    : keptDraftToast(err);
 
 /** W-2762 / W-2754: what the composer says about a create whose answer was lost, or that was answered by a replay. */
 const UNCONFIRMED_COPY =

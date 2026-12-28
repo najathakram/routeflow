@@ -143,7 +143,13 @@ import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
-import { OPENED, staleCopy, useInvoiceCreateAnswer } from "./invoice-create-answer";
+import {
+  OPENED,
+  sendDraft,
+  sendFailedToast,
+  staleCopy,
+  useInvoiceCreateAnswer,
+} from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
@@ -504,7 +510,9 @@ export default function NewInvoicePage() {
   const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  const saveBlocked = priceBlocked || termsInvalid;
+  // W-3358: from the save until the mail has its answer a second press belongs to the same send
+  const [sending, setSending] = React.useState(false);
+  const saveBlocked = priceBlocked || termsInvalid || sending;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
   const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
@@ -1453,13 +1461,11 @@ export default function NewInvoicePage() {
     }
   }
 
-  const [sending, setSending] = React.useState(false);
   async function handleSendFromPreview() {
     if (!currentDraftId || priceBlocked) return;
     setSending(true);
     try {
-      const seen = { expectedUpdatedAt: draftToken.current };
-      await apiClient.post(`/invoices/${currentDraftId}/send`, seen);
+      await sendDraft(currentDraftId, draftToken.current);
       draft.clear();
       toast({
         title: "Invoice sent",
@@ -1468,14 +1474,16 @@ export default function NewInvoicePage() {
       });
       router.push(`/invoices/${currentDraftId}`);
     } catch (err) {
-      if (isInvoiceStale(err)) {
+      setSending(false);
+      const lost = outcomeUnknown(err);
+      if (lost || isInvoiceStale(err)) {
         draft.clear();
         const title =
           "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
-        toast({ title, variant: "info", duration: LONG_TOAST_MS });
+        const said = lost ? sendFailedToast(err) : { title };
+        toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
         return router.push(`/invoices/${currentDraftId}`);
       }
-      setSending(false);
       toast({
         title: "Send failed",
         description: "Please try again from the invoice detail page.",
@@ -1511,15 +1519,16 @@ export default function NewInvoicePage() {
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
+              setSending(true);
               try {
-                const seen = { expectedUpdatedAt: saved?.updatedAt };
-                await apiClient.post(`/invoices/${live}/send`, seen);
+                await sendDraft(live, saved?.updatedAt);
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
+                setSending(false);
               }
             }
-            if (sendFailed) toast({ ...keptDraftToast(sendFailed.err), variant: "warning" });
+            if (sendFailed) toast({ ...sendFailedToast(sendFailed.err), variant: "warning" });
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
@@ -1647,7 +1656,7 @@ export default function NewInvoicePage() {
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),
-      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+      disabled: previewLoading || createInvoice.isPending || priceBlocked || sending,
     },
     download: {
       run: () => withResolvedItems((l) => handleDownload(l)),
@@ -2704,7 +2713,7 @@ export default function NewInvoicePage() {
                   leftIcon={<Eye className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handlePreview(l))}
                   loading={previewLoading}
-                  disabled={previewLoading || createInvoice.isPending || priceBlocked}
+                  disabled={previewLoading || createInvoice.isPending || priceBlocked || sending}
                 >
                   Preview
                 </Button>
