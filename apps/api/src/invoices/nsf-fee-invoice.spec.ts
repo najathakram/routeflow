@@ -295,10 +295,11 @@ describe("one writer of the link columns and of the NSF line (L-406, test 13)", 
   it("the NSF line's systemKind is stamped in nsf-fee-invoice.ts only", () => {
     expect(found.line).toEqual({ "invoices/nsf-fee-invoice.ts": 1 });
   });
-  it("both placements build the line through nsfFeeLineData: the in-invoice writer and the fee-invoice writer", () => {
+  it("every placement builds the line through nsfFeeLineData: the in-invoice writer, the fee-invoice writer and a return's paid-out credit", () => {
     expect(found.calls).toEqual({
       "invoices/invoice-payments.ts": 1,
       "invoices/nsf-fee-invoice.ts": 1,
+      "returns/cash-left.ts": 1, // W-3361
     });
   });
   it("probes (L-377): the scan goes red on a second writer, and sees a select as a read", () => {

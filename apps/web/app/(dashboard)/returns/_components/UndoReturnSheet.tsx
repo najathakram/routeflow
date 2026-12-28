@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
+import { roundMoney } from "@routeflow/pricing";
 import { fmt } from "@/lib/formatting";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
@@ -109,6 +110,11 @@ export function UndoReturnSheet({
   const credit = standard
     ? (up.data?.creditRemoved ?? 0)
     : Number(ret?.creditNote?.amount ?? ret?.refundAmount ?? 0);
+  // W-3361: what was paid out of the credit goes on a new invoice; nobody to bill is the "consumed" refusal, with the amount.
+  const cash = (standard ? up.data?.cash : preview.data?.cash) ?? null;
+  const paidOut = `paid out${cash?.inCash ? " in cash" : ""}`;
+  const nobodyToBill = !!cash && !cash.canBill;
+  const stillCredit = roundMoney(credit - (cash?.amount ?? 0));
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
   const invoices = standard ? (up.data?.invoices ?? []) : (preview.data?.invoices ?? []);
   const writtenOff = invoices.find(
@@ -131,7 +137,7 @@ export function UndoReturnSheet({
           (up.error as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
         ) ?? null)
       : null;
-  const shown = refused ?? previewRefusal;
+  const shown = refused ?? previewRefusal ?? (nobodyToBill ? "consumed" : null);
   // L1: the guards below read the preview, so an errored preview must not leave the primary enabled.
   const previewFailed = standard
     ? up.isError && !previewRefusal
@@ -152,8 +158,10 @@ export function UndoReturnSheet({
     // mutateAsync, not mutate's per-call onSuccess: the hook waits for the refetches, and on the memo page the memo comes back
     // VOID meanwhile, which unmounts this sheet. A per-call callback dies with the sheet; the promise does not (r2-a #1).
     const creditTakenBack = hasCredit ? credit : null;
+    let billed;
     try {
-      await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
+      const done = await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
+      billed = done?.cashInvoice;
     } catch (err) {
       // The ref is released only after the re-read below: no re-post meanwhile.
       try {
@@ -174,8 +182,11 @@ export function UndoReturnSheet({
     sent.current = false;
     onClose();
     toast({
-      title:
-        creditTakenBack !== null ? `Undone. ${fmt(creditTakenBack)} credit taken back.` : "Undone.",
+      title: billed
+        ? `Undone. The ${fmt(billed.amount)} ${paidOut} is on invoice ${billed.invoiceNumber}.`
+        : creditTakenBack !== null
+          ? `Undone. ${fmt(creditTakenBack)} credit taken back.`
+          : "Undone.",
       variant: "success",
     });
   };
@@ -237,14 +248,22 @@ export function UndoReturnSheet({
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : previewRefusal ? null : writtenOff ? (
+        ) : previewRefusal || nobodyToBill ? null : writtenOff ? (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
             support to undo this return.
           </p>
         ) : (
           <>
-            {hasCredit && <p>The {fmt(credit)} credit is taken back.</p>}
+            {hasCredit && stillCredit > 0 && <p>The {fmt(stillCredit)} credit is taken back.</p>}
+            {cash?.canBill && (
+              <p>
+                {stillCredit > 0
+                  ? `${fmt(cash.amount)} of this return's credit was ${paidOut}.`
+                  : `The ${fmt(cash.amount)} credit of this return was ${paidOut}.`}{" "}
+                Undo puts {fmt(cash.amount)} back on the customer&apos;s balance, on a new invoice.
+              </p>
+            )}
             {stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
             ) : (
@@ -271,7 +290,9 @@ export function UndoReturnSheet({
         )}
         {shown && (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
-            {REFUSED_COPY[shown]}
+            {shown === "consumed" && nobodyToBill
+              ? `${fmt(cash.amount)} of this credit was ${paidOut} and this customer can't be billed, so the return can't be undone.`
+              : REFUSED_COPY[shown]}
           </p>
         )}
       </div>

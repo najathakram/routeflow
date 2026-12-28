@@ -237,7 +237,7 @@ describe("invoice edit page — the NSF fee line's tax rate is locked at 0 (#265
   it("disables the NSF line's rate input at 0; the goods line's stays editable at its rate", () => {
     mockInvoice = draft([goodsLine, nsfLine]);
     renderWithProviders(<EditInvoicePage />);
-    const nsfInput = screen.getByRole("textbox", { name: /NSF fee: never taxed/i });
+    const nsfInput = screen.getByRole("textbox", { name: /this line is never taxed/i });
     expect(nsfInput).toBeDisabled();
     expect((nsfInput as HTMLInputElement).value).toMatch(/^0(\.0*)?$/);
     const rateInputs = screen.getAllByPlaceholderText("8.25");

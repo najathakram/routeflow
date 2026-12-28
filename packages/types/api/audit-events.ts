@@ -278,6 +278,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["refund.decided", "optional", "Refund decided"],
     ["refund.paid", "optional", "Refund paid"],
     ["refund.cancelled", "optional", "Refund cancelled"],
+    ["refund.moved", "optional", "Refund moved to its own credit memo"],
     ["refund.voided", "optional", "Refund voided", RESERVED],
   ]),
   ...area("PEOPLE", "StaffRole", TENANT_ADMIN, [

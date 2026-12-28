@@ -29,7 +29,10 @@ const CALLERS: Record<string, string[]> = {
     "credit-notes/credit-notes.service.ts::CreditNotesService.create",
     "credit-notes/credit-note-reissue.service.ts::CreditNoteReissueService.reissue",
   ],
-  mintStandaloneInTx: ["returns/inline-returns.service.ts::InlineReturnsService.issueCreditInTx"],
+  mintStandaloneInTx: [
+    "returns/inline-returns.service.ts::InlineReturnsService.issueCreditInTx",
+    "returns/cash-left.ts::takeCashOffMemoInTx", // W-3361: the paid-out part of an undone return's memo
+  ],
 };
 
 const WRITE_OPS = new Set(["create", "createMany", "createManyAndReturn", "upsert"]);

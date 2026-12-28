@@ -78,6 +78,8 @@ import { billedPart } from "./never-billed-split";
 const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQty?: unknown }) =>
   !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
+import { withAfterCommit } from "../common/after-commit";
+import { billCashLeftInTx, takeCashOffMemoInTx } from "./cash-left";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { creditOverrideAuditItems } from "./inline-returns-pricing";
@@ -2049,7 +2051,7 @@ export class InlineReturnsService {
 
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
-    const result = await this.prisma.tenantTransaction(async (tx: any) => {
+    const result = await withAfterCommit(this.prisma, async (tx: any, after) => {
       voidedNote = undefined; // a retried attempt starts clean
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} FOR UPDATE`;
       const fresh = await tx.return.findFirst({
@@ -2127,6 +2129,7 @@ export class InlineReturnsService {
       const wasApplied =
         fresh.status === "REFUNDED" || (fresh.status === "RECEIVED" && !fresh.holdReason);
       let amendedPeriod: FiledPeriod | null = null;
+      let cashInvoice: Awaited<ReturnType<typeof billCashLeftInTx>> | null = null; // W-3361
       if (wasApplied) {
         // LOW: a COMPENSATING movement (negative qty) rather than deleting the original
         // RETURN movement by a fragile 8-char reference-prefix match — preserves the full
@@ -2167,8 +2170,18 @@ export class InlineReturnsService {
         // Pull back every non-VOID payment this ONE credit note made, then void it — never
         // sweeps a DIFFERENT credit note that happens to sit on the same order/invoice.
         // Throws RETURN_CREDIT_CONSUMED if some of its `amountUsed` can't be traced back to a
-        // restorable payment (m-5: "restore < amountUsed").
+        // restorable payment (m-5: "restore < amountUsed"). W-3361: what was paid out moves off it first and is billed.
+        const cash = await takeCashOffMemoInTx(this.creditNotes, tx, tenantId, fresh);
         const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, fresh.creditNoteId);
+        if (cash)
+          cashInvoice = await billCashLeftInTx(
+            this.creditNotes,
+            this.gateway,
+            tx,
+            after,
+            cash.tenantId,
+            [cash],
+          );
         amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
         voidedNote = cancelledNote?.voided;
         await tx.orderCreditNote.deleteMany({
@@ -2178,7 +2191,7 @@ export class InlineReturnsService {
 
       // SA-839 §3: the undo corrected a row of a FILED month (the correction books now).
       const cancelled = await tx.return.findUnique({ where: { id } });
-      return cancelled ? { ...cancelled, amendedPeriod } : cancelled;
+      return cancelled && { ...cancelled, amendedPeriod, ...(cashInvoice && { cashInvoice }) };
     });
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
     return result;

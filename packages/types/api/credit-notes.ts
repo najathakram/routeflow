@@ -5,6 +5,14 @@ import type { CreditNoteErrorCode } from "./error-codes";
  * apps/api/src/credit-notes (credit-notes.controller.ts, credit-note-reissue.service.ts).
  */
 
+/** W-3361: what was paid out of a return's credit memo. Undoing the return bills it on a new invoice when `canBill`. */
+export interface ReturnCashLeft {
+  amount: number;
+  /** Every pay-out was in cash (not a check, card or transfer). */
+  inCash: boolean;
+  canBill: boolean;
+}
+
 /** GET /credit-notes/:id/void-preview: what a void-with-reversal would un-apply, and any refusal. */
 export interface CreditNoteVoidPreview {
   /** Server text for logs only: the UI never renders it (#2418); it maps `refusalCode` to fixed copy. */
@@ -28,6 +36,8 @@ export interface CreditNoteVoidPreview {
     kind: "STANDARD" | "INLINE";
     status: string;
   } | null;
+  /** W-3361: null when nothing was paid out, or some use of the memo is unexplained (its undo is then refused). */
+  cash?: ReturnCashLeft | null;
 }
 
 /**

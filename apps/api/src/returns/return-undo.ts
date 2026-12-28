@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { PaymentMethod } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import type { ReturnCashLeft } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
@@ -14,6 +15,8 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { creditPaymentTargets, lockCreditNotes } from "../credit-notes/credit-note-locks";
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { withAfterCommit } from "../common/after-commit";
+import { billCashLeftInTx, readCashLeft, takeCashOffMemoInTx } from "./cash-left";
 import { ReturnsService } from "./returns.service";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
 
@@ -38,6 +41,7 @@ const UNDO_ROW = {
   refundMethod: true,
   refundAmount: true,
   creditNoteId: true,
+  returnNumber: true,
 } as const;
 type UndoRow = {
   id: string;
@@ -47,6 +51,7 @@ type UndoRow = {
   refundMethod: string | null;
   refundAmount: unknown;
   creditNoteId: string | null;
+  returnNumber: string | null;
 };
 
 const refuse = (code: string, message: string) => new ConflictException({ code, message });
@@ -153,17 +158,21 @@ export class ReturnUndoService {
     private readonly gateway: RouteFlowGateway,
   ) {}
 
-  async preview(id: string): Promise<ReturnUndoPlan> {
+  async preview(id: string): Promise<ReturnUndoPlan & { cash: ReturnCashLeft | null }> {
     const db = this.prisma.forTenant();
     const row = await db.return.findFirst({ where: { id }, select: UNDO_ROW });
     if (!row) throw new NotFoundException("Return not found");
-    return planReturnUndo(db, row as UndoRow, this.returns);
+    const plan = await planReturnUndo(db, row as UndoRow, this.returns);
+    return {
+      ...plan,
+      cash: await readCashLeft(db, this.prisma.getTenantId(), plan.creditNoteId),
+    };
   }
 
   async undo(id: string, user: JwtPayload) {
     const tenantId = this.prisma.getTenantId();
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
-    const result = await this.prisma.tenantTransaction(async (tx: any) => {
+    const result = await withAfterCommit(this.prisma, async (tx: any, after) => {
       voidedNote = undefined; // a retried attempt starts clean
       // The lock sequence is copied from InlineReturnsService.cancel (inline-returns.service.ts, SA-839 F3, W-757,
       // SA-920): Return, then in one sorted pass the Orders and Invoices of the return's and the memo's ledger rows
@@ -206,14 +215,22 @@ export class ReturnUndoService {
       const moved = await this.returns.undoReturnStockAndLedgerInTx(tx, fresh, user);
       let amendedPeriod: FiledPeriod | null = moved.amendedPeriod;
       // Pulls back every live payment of this ONE memo and voids it; RETURN_CREDIT_CONSUMED if some use can't be traced.
+      // W-3361: what was paid out of it moves off first and is billed.
+      const cash = await takeCashOffMemoInTx(this.creditNotes, tx, tenantId, {
+        ...fresh,
+        creditNoteId,
+      });
       const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
+      const cashInvoice = cash
+        ? await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, cash.tenantId, [cash])
+        : null;
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
       voidedNote = cancelledNote?.voided;
       await tx.orderCreditNote.deleteMany({ where: { creditNoteId } });
       const cancelled = await tx.return.findUnique({ where: { id } });
       // the stock answer is what the moved block WROTE (its scan runs after the parked delete, under the stock lock)
       const undo = { ...plan, stock: stockLines(moved.undo), restored: cancelledNote.restored };
-      return { ...cancelled, amendedPeriod, undo };
+      return { ...cancelled, amendedPeriod, ...(cashInvoice && { cashInvoice }), undo };
     });
     // B548: announced once the transaction has committed, never from inside it.
     if (voidedNote) this.gateway.emitCreditNoteVoided(tenantId, voidedNote);
