@@ -1188,4 +1188,59 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       else expect(await state(x)).toEqual(want);
     });
   });
+
+  it("10 singles stay taxed as 10 pieces after a pack of 24 is set (W-3068, was 24.00)", async () => {
+    const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
+    const category = await w.prisma.trackedCategory.create({
+      data: { ...w.T, name: "per piece", ...perPiece } as any,
+    });
+    const x = await w.sell([]);
+    await w.prisma.order.update({ where: { id: x.id }, data: { status: "CANCELLED" } });
+    await w.prisma.product.update({
+      where: { id: x.p },
+      data: { unitsPerBox: null, pricePerUnit: 5, trackedCategoryId: category.id },
+    });
+    const o: any = await w.inTenant(() =>
+      w.orders.create(
+        { customerId: w.customerId, items: [{ productId: x.p, qty: 10 }] } as any,
+        w.jwt,
+        { skipAutoMerge: true } as any,
+      ),
+    );
+    const y = { ...x, id: o.id };
+    await w.repack(y, 24, 5);
+    await w.page(y);
+    expect(Number((await w.boxLines(y))[0].categoryTaxAmount)).toBe(1);
+
+    await w.inTenant(() => w.invoices.createInvoiceFromOrder(y.id));
+    const bill = () =>
+      w.prisma.invoice.findFirstOrThrow({ where: { orderId: y.id }, include: { items: true } });
+    const { id, items } = await bill();
+    const line = items[0];
+    const steps: Array<[string, () => Promise<unknown>]> = [
+      ["billed", async () => undefined],
+      ["sent", () => w.prisma.invoice.update({ where: { id }, data: { status: "SENT" } })],
+      [
+        "price changed",
+        () =>
+          w.invoices.applyPriceAdjustment(id, {
+            items: [{ itemId: line.id, newUnitPrice: 6 }],
+            scope: "SINGLE",
+          }),
+      ],
+      [
+        "bill edited",
+        () => {
+          const { id: itemId, productId, description, orderItemId } = line;
+          const edited = { id: itemId, productId, description, orderItemId, qty: 10, unitPrice: 7 };
+          return w.invoices.update(id, { items: [edited] }, w.jwt);
+        },
+      ],
+    ];
+    for (const [step, run] of steps) {
+      await w.inTenant(run);
+      const tax = (await bill()).items.map((i) => Number(i.categoryTaxAmount));
+      expect([step, ...tax]).toEqual([step, 1]);
+    }
+  });
 });
