@@ -24,11 +24,12 @@ jest.mock("@/components/BarcodeScannerButton", () => ({
 const mockProduct: React.ComponentProps<typeof QuickRestockModal>["products"][number] & {
   sku: string;
 } = { id: "p-1", name: "Acme Cola", sku: "AC-1", unit: "each", currentStock: 7 };
+let mockScanned = mockProduct;
 jest.mock("@/lib/barcode-resolve", () => ({
   resolveProductByCode: async () => ({
-    product: mockProduct,
+    product: mockScanned,
     source: "barcode",
-    matches: [mockProduct],
+    matches: [mockScanned],
   }),
   archivedMessage: () => "archived",
 }));
@@ -62,6 +63,7 @@ const lost = Object.assign(new Error("Network Error"), { isAxiosError: true, cod
 
 beforeEach(() => {
   mockPost.mockReset();
+  mockScanned = mockProduct;
   mockPost.mockResolvedValue({ data: { id: "m-1" } });
 });
 
@@ -138,9 +140,12 @@ describe("W-3289 Quick restock after a lost answer", () => {
 
 const UNSAVED =
   "We couldn't confirm that this restock was saved. Press Record restock again: the same entry counts only once. If you change it first, check the stock before you save.";
-const ALREADY = "This restock is saved. It was counted once.";
-const TAKEN_OUT =
-  "This restock was saved. Since then, someone took stock of this product out by hand. If your goods aren't in the current stock, press Record restock again to add them.";
+const ALREADY = /already saved/;
+const said = (after: number, now: number) =>
+  `This restock was already saved, so this press added nothing. Stock after it: ${after} each. Stock now: ${now} each. If someone took your goods out by mistake or counted without them, or if this is a second delivery, press Record restock again to add them. Otherwise, close this window.`;
+const repeat = (stockAfter: number, stockNow: number) => ({
+  data: { id: "m-1", productId: "p-1", replayed: true, stockAfter: String(stockAfter), stockNow },
+});
 const refused = Object.assign(new Error("Request failed"), {
   response: { status: 400, data: { message: "no" } },
 });
@@ -166,31 +171,60 @@ describe("W-3289 Quick restock: what the person reads", () => {
     expect(screen.queryByText(ALREADY)).toBeNull();
   });
 
-  it("W-6 somebody took stock out since: the window stays, says it, and the next press counts", async () => {
-    mockPost.mockRejectedValueOnce(lost);
-    mockPost.mockResolvedValueOnce({ data: { id: "m-1", replayed: true, takenOut: true } });
+  it.each([
+    [10, 12],
+    [10, 10],
+  ])(
+    "W-6 saved before, stock %i then and %i now: the window stays and says so, the next press counts",
+    async (after, now) => {
+      mockPost.mockRejectedValueOnce(lost).mockResolvedValueOnce(repeat(after, now));
+      const { onClose, qty } = await openWindow();
+      await press(1);
+      await press(2);
+      expect((await screen.findByRole("alert")).textContent).toBe(said(after, now));
+      expect(screen.queryByText(/counted once/i)).toBeNull();
+      expect(screen.getByText(/current stock/i)).toHaveTextContent(`Current stock: ${now} each`);
+      expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(qty).toHaveValue(3);
+      await press(3);
+      expect(keyOf(1)).toBe(keyOf(0));
+      expect(keyOf(2)).toEqual(expect.any(String));
+      expect(keyOf(2)).not.toBe(keyOf(1));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    },
+  );
+
+  it("W-7: 3 lost, 5 lost, 3 again: the window says 10 and 15, and the fourth press sends 3 with a new key", async () => {
+    mockPost.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost);
+    mockPost.mockResolvedValueOnce(repeat(10, 15));
     const { onClose, qty } = await openWindow();
     await press(1);
+    fireEvent.change(qty, { target: { value: "5" } });
     await press(2);
-    expect(await screen.findByRole("alert")).toHaveTextContent(TAKEN_OUT);
-    expect(screen.queryByText(ALREADY)).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    expect(qty).toHaveValue(3);
+    fireEvent.change(qty, { target: { value: "3" } });
     await press(3);
-    expect(keyOf(1)).toBe(keyOf(0));
-    expect(keyOf(2)).toEqual(expect.any(String));
-    expect(keyOf(2)).not.toBe(keyOf(1));
+    expect((await screen.findByRole("alert")).textContent).toBe(said(10, 15));
+    expect(onClose).not.toHaveBeenCalled();
+    await press(4);
+    expect(mockPost.mock.calls.map((c) => c[1].quantity)).toEqual([3, 5, 3, 3]);
+    expect(keyOf(3)).not.toBe(keyOf(2));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(TAKEN_OUT)).toBeNull();
   });
 
-  it("a repeat says the earlier restock was saved and closes the window", async () => {
-    mockPost.mockRejectedValueOnce(lost);
-    mockPost.mockResolvedValueOnce({ data: { id: "m-1", replayed: true } });
-    const { onClose } = await openWindow();
+  it("W-8: another product picked after a repeat: the text is gone, its own stock shows", async () => {
+    mockPost.mockResolvedValueOnce(repeat(10, 12));
+    const { rerender, onClose } = await openWindow();
     await press(1);
-    await press(2);
     expect(await screen.findByText(ALREADY)).toBeInTheDocument();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    mockScanned = { ...mockProduct, id: "p-2", name: "Acme Tea", currentStock: 40 };
+    rerender(
+      <QuickRestockModal suppliers={[]} products={[mockProduct, mockScanned]} onClose={onClose} />,
+    );
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /scan/i })));
+    await waitFor(() => expect(screen.queryByText(ALREADY)).toBeNull());
+    expect(screen.getByText(/current stock/i)).toHaveTextContent("Current stock: 40 each");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
   });
 });

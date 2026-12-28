@@ -77,9 +77,9 @@ export function useRecordPurchase() {
       apiClient
         .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
         .then((r) => r.data),
-    // saved, but somebody took stock out since: the next press adds the goods again
+    // saved before, and the window says so: the next press is a new restock
     onSuccess: (saved) => {
-      if (saved?.takenOut) setKey(mintSaleKey());
+      if (saved?.replayed) setKey(mintSaleKey());
     },
     // after a lost answer too: the window then asks to check the stock
     onSettled: () => {

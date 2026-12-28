@@ -39,6 +39,7 @@ describe("W-3289 InventoryService.recordPurchase: Idempotency-Key", () => {
       unitsPerBox: null,
     };
     prisma.product.findUnique.mockResolvedValue(row);
+    prisma.product.findUniqueOrThrow.mockResolvedValue({ currentStock: D(110) });
     prisma.product.findMany.mockResolvedValue([row]);
     prisma.stockMovement.count.mockResolvedValue(0);
     // the first stock write is the movement insert (the counter update and the lot follow it)
@@ -83,6 +84,7 @@ describe("W-3289 InventoryService.recordPurchase: Idempotency-Key", () => {
     mockOrder.length = 0;
     await expect(service.recordPurchase(body, "user-1", " key-1 ")).resolves.toMatchObject({
       replayed: true,
+      stockNow: 110,
     });
     expect(mockOrder).toEqual(["timeout", "lock", "check"]);
     expect(stock.written()).toHaveLength(1);

@@ -53,8 +53,8 @@ describe("W-3289 useRecordPurchase: one Idempotency-Key per open window", () => 
     expect(keyOf(5)).not.toBe(keyOf(0));
   });
 
-  it("W-2: a new key only after the answer that somebody took stock out since", async () => {
-    post.mockResolvedValueOnce({ data: { id: "m1", replayed: true, takenOut: true } });
+  it("W-2: a new key only after the answer that the entry was saved before", async () => {
+    post.mockResolvedValueOnce({ data: { id: "m1", replayed: true } });
     post.mockResolvedValue({ data: { id: "m2" } });
     const { result } = renderHook(() => useRecordPurchase(), { wrapper });
     for (let i = 0; i < 3; i++)

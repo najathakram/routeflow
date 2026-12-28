@@ -64,6 +64,10 @@ export function QuickRestockModal({
   // an operator typing a box count into a field the server read as pieces.
   const unitsPerBox = Number(selectedProduct?.unitsPerBox ?? 0);
   const isBoxed = unitsPerBox > 1;
+  // The answer that this product's restock was saved before; another product picked: not its text.
+  const repeat =
+    restock.data?.replayed && restock.data.productId === form.productId ? restock.data : null;
+  const inStock = (n: unknown) => unitsLabel(Number(n), unitsPerBox, selectedProduct?.unit);
 
   // Scan-to-pick: USB wedge (listens on the picker's search input) or webcam.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -140,14 +144,7 @@ export function QuickRestockModal({
   const save = (data: RecordPurchaseInput) =>
     restock.mutate(data, {
       onSuccess: (saved) => {
-        if (saved?.takenOut) return; // the window stays open and says it
-        if (saved?.replayed) {
-          scanToast({
-            title: "This restock is saved. It was counted once.",
-            variant: "info",
-          });
-        }
-        onClose();
+        if (!saved?.replayed) onClose(); // a repeat added nothing: the window stays open and says so
       },
     });
 
@@ -259,12 +256,7 @@ export function QuickRestockModal({
               )}
               {selectedProduct && (
                 <p className="mt-1 text-xs text-navy/70">
-                  Current stock:{" "}
-                  {unitsLabel(
-                    Number(selectedProduct.currentStock),
-                    unitsPerBox,
-                    selectedProduct.unit,
-                  )}
+                  Current stock: {inStock(repeat ? repeat.stockNow : selectedProduct.currentStock)}
                   {!decimalQty && !isBoxed && (
                     <span className="ml-2 text-navy/70">(whole numbers only)</span>
                   )}
@@ -442,15 +434,17 @@ export function QuickRestockModal({
               same entry counts only once. If you change it first, check the stock before you save.
             </p>
           )}
-          {restock.data?.takenOut && (
+          {repeat && (
             <p role="alert" className="mx-6 mb-3 rounded bg-red-50 px-3 py-2 text-xs text-red-700">
-              This restock was saved. Since then, someone took stock of this product out by hand. If
-              your goods aren&apos;t in the current stock, press Record restock again to add them.
+              This restock was already saved, so this press added nothing. Stock after it:{" "}
+              {inStock(repeat.stockAfter)}. Stock now: {inStock(repeat.stockNow)}. If someone took
+              your goods out by mistake or counted without them, or if this is a second delivery,
+              press Record restock again to add them. Otherwise, close this window.
             </p>
           )}
           <div className={MODAL_FOOTER}>
             <Button variant="secondary" onClick={onClose} type="button">
-              Cancel
+              {repeat ? "Close" : "Cancel"}
             </Button>
             <Button type="submit" loading={restock.isPending}>
               Record restock
