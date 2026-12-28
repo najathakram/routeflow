@@ -668,6 +668,27 @@ describeDb(
         expect(await h.cashOut(s)).toBe(62);
       });
 
+      it('the last goods by "Record return" come to a cent more than is left: that cent less, not refused', async () => {
+        const lines = [
+          { p: "A", qty: 7, price: 5 },
+          { p: "B", qty: 2, price: 4 },
+        ];
+        const s = await h.seed([{ lines, discount: 12.47, taxRate: 0.0825, card: 33.05 }]);
+        const record = async (step: Step) => {
+          const ret = await h.capture(s, step);
+          const parts = [ret.creditSubtotal, ret.creditTax, ret.creditCategoryTax];
+          const amount = r2(parts.reduce((t, n) => t + Number(n), 0));
+          await h.refundInline(s, ret.id, "CARD", amount);
+          return h.given(ret.id);
+        };
+        const given = [await record([["B", 2]]), await record([["A", 1]])];
+        given.push((await h.back(s, [["A", 3]], "CARD")).amount);
+        given.push((await h.back(s, [["A", 2]], "CARD")).amount);
+        given.push(await record([["A", 1]]));
+        expect(given.slice(1)).toEqual([3.84, 11.53, 7.69, 3.84]);
+        expect(r2(given.reduce((t, n) => t + n, 0))).toBe(33.05);
+      });
+
       it("only staff read the new figures", async () => {
         const { s, id } = await last();
         const customer = await h.seenBy(s, id, "CUSTOMER");

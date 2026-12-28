@@ -60,6 +60,7 @@ import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
   loadLineCredits,
+  loadOrderRefundRoom,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
@@ -984,6 +985,16 @@ export class InlineReturnsQuoteService {
       allChunks.push(...chunks);
     }
 
+    // W-3198: refunds of parts round on their own, so the last goods may come to a cent more than is left: they give that cent less
+    for (const orderId of new Set(allChunks.map((c) => c.sourceInvoiceItemId && c.sourceOrderId))) {
+      const mine = allChunks.filter((c) => c.sourceInvoiceItemId && c.sourceOrderId === orderId);
+      const room = (await loadOrderRefundRoom(db, { orderId }))?.room ?? Infinity;
+      const over = roundMoney(totalChunks(mine).total - room);
+      const c = mine.find((m) => m.subtotal > over);
+      if (!c || over <= 0 || over > 0.01 * mine.length) continue;
+      c.subtotal = roundMoney(c.subtotal - over);
+      productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);
+    }
     return { ...totalChunks(allChunks), productBreakdown };
   }
 
