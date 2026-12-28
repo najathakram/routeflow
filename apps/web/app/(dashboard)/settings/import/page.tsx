@@ -36,7 +36,7 @@ import {
   useCompleteSetup,
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
-import { FirstSizeSave, firstSize, unansweredCopy } from "@/components/PackReadingAsk";
+import { firstSize, unansweredCopy, useFirstSizeSave } from "@/components/PackReadingAsk";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import {
   PRODUCT_IMPORT_COLUMNS,
@@ -710,6 +710,7 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
   const first = saved ? null : firstSize(read, product.name, parseInt(unitsPerBox, 10));
   const description = unansweredCopy(first ? [first] : []);
   const note = saved && `Box size ${saved.unitsPerBox} is saved.`;
+  const { button, dialog } = useFirstSizeSave(setSaved);
 
   const confirm = () => {
     const data: { pricePerUnit?: number; unitsPerBox?: number } = {};
@@ -769,7 +770,8 @@ function FinishSetupRow({ product }: { product: IncompleteProduct }) {
       >
         {saving ? "Saving…" : "Confirm"}
       </button>
-      <FirstSizeSave id={product.id} first={first} note={note} onSaved={setSaved} />
+      {button(first, note)}
+      {dialog}
     </div>
   );
 }

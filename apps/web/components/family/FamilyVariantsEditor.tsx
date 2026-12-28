@@ -15,7 +15,7 @@ import {
   validateRows,
   type GridRow,
 } from "@/lib/family-grid";
-import { FirstSizeSave, firstSize, unansweredCopy } from "@/components/PackReadingAsk";
+import { firstSize, unansweredCopy, useFirstSizeSave } from "@/components/PackReadingAsk";
 import { FamilyVariantsGrid, type CellMessage } from "./FamilyVariantsGrid";
 
 export interface FamilyVariantSource {
@@ -145,8 +145,7 @@ export function FamilyVariantsEditor({
     setBaseline((rs) => rs.map(take));
     setRows((rs) => rs.map(take));
   };
-  const sizeNote = (r: GridRow) =>
-    r.id && <FirstSizeSave id={r.id} first={first(r)} note={r.sizeNote} onSaved={takeSaved} />;
+  const { button, dialog } = useFirstSizeSave(takeSaved);
 
   const cancel = () => {
     setEditing(false);
@@ -257,8 +256,9 @@ export function FamilyVariantsEditor({
         cellMessages={editing ? cellMessages : {}}
         readOnly={!editing}
         disabled={update.isPending}
-        sizeNote={sizeNote}
+        sizeNote={(r) => button(first(r), r.sizeNote)}
       />
+      {dialog}
     </div>
   );
 }

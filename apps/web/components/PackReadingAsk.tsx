@@ -280,31 +280,28 @@ export function usePackReadingSave(mutation: Mutation) {
   return { mutate, mutateAsync, dialog: <PackReadingQuestion opener={opener} /> };
 }
 
-type FirstSize = { name: string; n: number; held: PackHeld };
+type FirstSize = { id: string; name: string; n: number; held: PackHeld };
 
 /** W-3356 G2: `n` typed on a product that had no box size when last read, and has stock or a cost to ask about. */
 export function firstSize(p: any, name: string, n: number): FirstSize | null {
   const held = packHeld(p);
   const first = Number.isInteger(n) && n > 1 && !(p.unitsPerBox > 1);
-  return first && (held.stock !== 0 || held.cost) ? { name, n, held } : null;
+  return first && (held.stock !== 0 || held.cost) ? { id: p.id, name, n, held } : null;
 }
 
-/** Saves a row's first box size at once, through the product's own save and its question. Nobody has to press it. */
-export function FirstSizeSave(props: {
-  id: string;
-  first: FirstSize | null;
-  note?: string;
-  onSaved: (product: any) => void;
-}) {
-  const { id, first, note, onSaved } = props;
+/**
+ * A row's button that saves its first box size at once, through the product's own save and its question. Nobody has to
+ * press it. One save and one question serve every row of a grid.
+ */
+export function useFirstSizeSave(onSaved: (product: any) => void) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const { mutate, dialog } = usePackReadingSave(useUpdateProduct());
   const reread = () => void qc.invalidateQueries(); // after an error too: the size may be saved
   const press = useMutation({
-    mutationFn: (_: FirstSize) => apiClient.get(`/products/${id}`),
+    mutationFn: ({ id }: FirstSize) => apiClient.get(`/products/${id}`),
     onError: reread,
-    onSuccess: ({ data: p }, { name, n }) => {
+    onSuccess: ({ data: p }, { id, name, n }) => {
       const size = { unitsPerBox: n, ...expectedPackFor({ unitsPerBox: n }, p) };
       if (!(p.unitsPerBox > 1))
         return mutate({ id, ...size }, { onSuccess: onSaved, onSettled: reread }, packHeld(p));
@@ -314,20 +311,21 @@ export function FirstSizeSave(props: {
     },
   });
   const busy = useIsMutating() > 0;
-  const ask = first?.held.stock
-    ? `${count(first.held.stock)} in stock: boxes or pieces?`
-    : `Cost ${dollars(first?.held.cost ?? 0)}: for a box or for one piece?`;
-  return (
+  const ask = ({ stock, cost }: PackHeld) =>
+    stock
+      ? `${count(stock)} in stock: boxes or pieces?`
+      : `Cost ${dollars(cost ?? 0)}: for a box or for one piece?`;
+  const button = (first: FirstSize | null, note?: string) => (
     <div className="mt-1 text-xs text-navy/70 empty:hidden">
-      {note ?? (first && ask)}
+      {note ?? (first && ask(first.held))}
       {!note && first && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => press.mutate(first)}>
           Save box size
         </Button>
       )}
-      {dialog}
     </div>
   );
+  return { button, dialog };
 }
 
 /** After a save that left the question open: the numbers stay, and now count pieces. */
