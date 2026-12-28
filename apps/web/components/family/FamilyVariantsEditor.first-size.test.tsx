@@ -174,6 +174,44 @@ describe("a flavor made in New family: no stock, and only the standard cost is f
   });
 });
 
+describe("a size and a cost of 1.00 typed together, then Save variants", () => {
+  const TYPED =
+    "Doing that also changes the cost you just typed. If it was for one piece, enter it again afterwards.";
+  const saveBoth = async (over: object) => {
+    await mount(variant("v1", "Cherry", over));
+    size(1, "12");
+    type("Variant 1 cost", "1.00");
+    expect(await saveGrid()).toEqual([
+      { update: [{ id: "v1", unitsPerBox: 12, standardCost: "1.00" }] },
+    ]);
+    return toast.mock.calls.at(-1)[0].description;
+  };
+
+  it("only a standard cost held: the 12.00 is gone, so nobody is sent to A box, which makes it $0.08", async () => {
+    expect(await saveBoth({ currentStock: "0", standardCost: "12.00" })).toBe(PRICE);
+  });
+
+  it("5 in stock: Boxes divides the 1.00 too, and the message says so", async () => {
+    expect(await saveBoth({ standardCost: "12.00" })).toBe(`${UNANSWERED}\n${TYPED}\n${PRICE}`);
+  });
+
+  it("an average cost held: that one stays and is named, and the 1.00 has to be entered again", async () => {
+    const said = await saveBoth({ currentStock: "0", averageCost: "12", standardCost: "12.00" });
+    expect(said).toContain("stock and cost stay and now count as pieces.");
+    expect(said).toContain(`choose A box.\n${TYPED}\n`);
+  });
+
+  it("the row's button with A box, then Save variants: the typed 1.00 is what is saved", async () => {
+    await mount(variant("v1", "Cherry", { currentStock: "0", standardCost: "12.00" }));
+    size(1, "12");
+    type("Variant 1 cost", "1.00");
+    press();
+    await answer("box");
+    await screen.findByText(/Box size 12 is saved/);
+    expect(await saveGrid()).toEqual([{ update: [{ id: "v1", standardCost: "1.00" }] }]);
+  });
+});
+
 it("at the keyboard: 12, Tab, 15.50, Tab, 4.00 fills size, price and cost; the button comes after them", async () => {
   await mount(variant("v1", "Cherry", { pricePerUnit: "", standardCost: "" }));
   const user = userEvent.setup();

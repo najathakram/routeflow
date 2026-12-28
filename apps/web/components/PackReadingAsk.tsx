@@ -369,7 +369,10 @@ export function useFirstSizeSave(onSaved: (product: any) => void) {
       (p) => firstSize({ ...p, unitsPerBox: 0 }, p.name, p.unitsPerBox) ?? [],
     );
     const price = priceCopy(saved, mayPrice).join(" ");
-    return [unansweredCopy(open), price].filter(Boolean).join("\n") || undefined;
+    const typed =
+      saved.some((p) => p.costTyped && open.some((f) => f.id === p.id)) &&
+      "Doing that also changes the cost you just typed. If it was for one piece, enter it again afterwards.";
+    return [unansweredCopy(open), typed, price].filter(Boolean).join("\n") || undefined;
   };
   return { button, dialog, savedCopy, sizing: press.isPending || update.isPending };
 }

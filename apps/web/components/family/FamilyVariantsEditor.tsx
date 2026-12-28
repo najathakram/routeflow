@@ -169,7 +169,14 @@ export function FamilyVariantsEditor({
     }
     const sent = request;
     const sentRows = rows;
-    const read = (id: string) => variants.find((v) => v.id === id);
+    // The standard cost last read is gone when this save typed another one.
+    const read = (id: string) => {
+      const costTyped = sent.update?.some((u) => u.id === id && u.standardCost !== undefined);
+      return {
+        ...variants.find((v) => v.id === id),
+        ...(costTyped && { costTyped, standardCost: null }),
+      };
+    };
     update.mutate(sent, {
       onSuccess: ({ firstSizes }) => {
         toast({
