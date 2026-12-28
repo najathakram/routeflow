@@ -22,6 +22,8 @@ export const IMPORT_LOST_CONTACT_COPY =
 export const IMPORT_REFUSAL_COPY: Readonly<Record<string, string>> = {
   [API_ERROR_CODES.IMPORT_FAMILY_PRICING_ON]: IMPORT_FAMILY_PRICING_ON_COPY,
   [API_ERROR_CODES.IMPORT_FAMILY_TOO_MANY_ROWS]: IMPORT_FAMILY_TOO_MANY_ROWS_COPY,
+  [API_ERROR_CODES.IMPORT_COST_ROWS_INVALID]:
+    "The box or piece choices didn't come through. Reload the page and import the file again.",
 };
 
 const JOB_ERROR_COPY: Readonly<Record<string, string>> = {

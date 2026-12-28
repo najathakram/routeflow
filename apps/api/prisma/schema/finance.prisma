@@ -543,7 +543,7 @@ model InvoicePayment {
   createdAt        DateTime      @default(now())
   creditNoteId     String?
   advancePaymentId String?
-  paymentNumber    String?       @unique
+  paymentNumber    String?
   bankCharges      Decimal?      @db.Decimal(10, 2)
   status           PaymentStatus @default(PAID)
   // SA-436 (#2401): this CREDIT_NOTE payment was written by the send-time sweep, not by a person.
@@ -607,6 +607,7 @@ model InvoicePayment {
   advancePayment AdvancePayment? @relation(fields: [advancePaymentId], references: [id])
   reviewDismissals PaymentReviewDismissal[]
 
+  @@unique([tenantId, paymentNumber])
   @@index([invoiceId])
   @@index([paymentGroupId])
   @@index([status])

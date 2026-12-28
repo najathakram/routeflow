@@ -15,6 +15,7 @@ import {
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
 import type {
+  ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
@@ -53,7 +54,7 @@ import {
 import { DEDUPE_STATUSES, roundMoney, roundUnitCost } from "@routeflow/pricing";
 import { stripParentPrefix } from "../products/product-variant-name";
 import { ProductImportJobService } from "./product-import-job.service";
-import { IMPORT_FAMILY_SYNC_MAX_ROWS } from "./product-import-job";
+import { IMPORT_FAMILY_SYNC_MAX_ROWS, type ProductImportOptions } from "./product-import-job";
 import {
   ImportRowRefused,
   importPaymentRefusal,
@@ -71,7 +72,7 @@ import {
 } from "./product-export-round-trip";
 import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
 import * as ladder from "./import-price-ladder";
-import { applyBoxCost } from "./import-cost-per-box";
+import { applyBoxCost, BoxCostRows } from "./import-cost-per-box";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -2559,20 +2560,7 @@ export class ImportService {
   async importProducts(
     buffer: Buffer,
     userId: string,
-    opts?: {
-      dryRun?: boolean;
-      fileName?: string;
-      /** The HTTP apply sets this: a regrouping apply over IMPORT_FAMILY_SYNC_MAX_ROWS is queued instead of run inline. */
-      allowBackground?: boolean;
-      /** W-1504 R9: the platform admin running the import under impersonation; carried onto its audit rows. */
-      impersonatedBy?: string | null;
-      /** Rows walked so far / total (the background job reports it as progress). */
-      onProgress?: (
-        done: number,
-        total: number,
-        counts: { created: number; updated: number; unchanged: number; skipped: number },
-      ) => void;
-    },
+    opts?: ProductImportOptions,
   ): Promise<{
     imported: number;
     created: number;
@@ -2592,8 +2580,11 @@ export class ImportService {
     families?: ImportFamilySummary;
     /** SA-823 section 5: set INSTEAD of a result when the apply was queued; poll GET /import/products/jobs/:id. */
     queued?: { jobId: string; rows: number };
+    /** W-3297: the products whose Cost looks like the cost of a whole box. */
+    costRows?: ImportCostRow[];
   }> {
     const dryRun = !!opts?.dryRun;
+    const boxCosts = new BoxCostRows(opts?.costRows);
     const impersonatedBy = opts?.impersonatedBy ?? null;
     const rawRows = this.parseCsv(buffer);
     const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
@@ -2696,6 +2687,7 @@ export class ImportService {
         userId,
         impersonatedBy,
         fileName: opts.fileName,
+        costRows: opts.costRows,
         buffer,
       });
       return {
@@ -2953,7 +2945,8 @@ export class ImportService {
             });
           }
           // ── Update: diff only fields with a DEFINED, DIFFERING parsed value ──────────────────
-          const box = await applyBoxCost(parsed.values, { stored: existing.unitsPerBox }, skipRow);
+          const from = { row: rowNumber, stored: existing };
+          const box = await applyBoxCost(parsed.values, from, skipRow, boxCosts);
           if (box.refused) continue;
           const changes: Record<string, unknown> = {};
           const rowNotes: ImportNote[] = [];
@@ -3193,7 +3186,8 @@ export class ImportService {
           continue;
         }
         const family = () => ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers);
-        const box = await applyBoxCost(parsed.values, { family }, skipRow);
+        const from = { row: rowNumber, family };
+        const box = await applyBoxCost(parsed.values, from, skipRow, boxCosts);
         if (box.refused) continue;
         const dto: Record<string, unknown> = {
           name: createName,
@@ -3303,6 +3297,7 @@ export class ImportService {
       skippedColumns,
       dryRun,
       ...(families ? { families } : {}),
+      ...boxCosts.result(rowPlans),
     };
   }
 

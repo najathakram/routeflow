@@ -347,10 +347,10 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(await screen.findByRole("dialog", { name: /INV-0014/ })).toHaveTextContent("$40.00");
   });
 
-  it("a failed read does not open, and says so once though the page turns to not found", async () => {
+  it("a failed read does not open, and says so once, and the loaded page stays (W-3140)", async () => {
     mockFetching = true;
     mockRefetch.mockImplementation(async () => {
-      mockReadError = true; // the joined read is this page's own query: its failure flips the page too
+      mockReadError = true; // the joined read is this page's own query: it fails for the page too
       return { data: DRAFT, isError: true, error: refusal(500, {}) };
     });
     const { user } = mount();
@@ -360,7 +360,8 @@ describe("W-2627: a saved invoice-first draft", () => {
       title: "Couldn't read this invoice. Refresh and try again.",
       variant: "error",
     });
-    expect(screen.getByText("Invoice not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Invoice not found.")).toBeNull();
+    expect(issueButton()).toBeInTheDocument();
     expect(confirm()).toBeNull();
     expect(mockPost).not.toHaveBeenCalled();
   });

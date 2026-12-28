@@ -1,12 +1,15 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
+import { costAskOf } from "@/lib/cost-entry";
 import * as React from "react";
 import { apiClient } from "../api-client";
 import { singleFlight } from "./single-flight";
-import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
+import { createAttemptKeyHolder, mintSaleKey } from "@routeflow/types/sale-attempt";
+import { outcomeUnknown } from "../credit-note-error-copy";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
+  CostUnitFields,
   InventoryValuation,
   ChargeRow,
   ProductCountRequest,
@@ -68,10 +71,16 @@ export interface RecordPurchaseInput {
 
 export function useRecordPurchase() {
   const qc = useQueryClient();
+  // W-3289: one key per open window, sent with every press. The server adds the contents, so a changed entry still saves.
+  const [key] = React.useState(mintSaleKey);
   return useMutation({
+    meta: { localErrorToast: outcomeUnknown }, // the window says this one itself
     mutationFn: (data: RecordPurchaseInput) =>
-      apiClient.post("/inventory/movements/purchase", data).then((r) => r.data),
-    onSuccess: () => {
+      apiClient
+        .post("/inventory/movements/purchase", data, { headers: { "Idempotency-Key": key } })
+        .then((r) => r.data),
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -118,13 +127,21 @@ export function useRecordAdjustment() {
  */
 export function useProductCount(productId: string) {
   const qc = useQueryClient();
+  // W-3332: a key lasts only while the same contents are re-sent: after another send, an old entry counts anew.
+  const sent = React.useRef<{ body: string; key: string } | null>(null);
   return useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (body: ProductCountRequest) =>
-      apiClient
-        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body)
-        .then((r) => r.data),
-    onSuccess: () => {
+    mutationFn: (body: ProductCountRequest) => {
+      const text = JSON.stringify(body);
+      if (sent.current?.body !== text) sent.current = { body: text, key: mintSaleKey() };
+      return apiClient
+        .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
+          headers: { "Idempotency-Key": sent.current.key },
+        })
+        .then((r) => r.data);
+    },
+    // after a lost answer too: the window then asks to check the stock
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -140,6 +157,9 @@ export function useInventoryValuation() {
   });
 }
 
+/** W-3298: the window itself shows a cost question, and says which costs a lost reply leaves unconfirmed. */
+const saidByTheCostWindow = (err: unknown) => costAskOf(err) !== null || outcomeUnknown(err);
+
 export function useSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
@@ -151,8 +171,10 @@ export function useSetCostBasis() {
       unitCost: number;
       notes?: string;
       applyToLots?: boolean;
-    }) => apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
-    onSuccess: () => {
+    } & CostUnitFields) =>
+      apiClient.patch(`/inventory/products/${productId}/cost-basis`, data).then((r) => r.data),
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },
@@ -163,11 +185,12 @@ export function useBulkSetCostBasis() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: {
-      items: { productId: string; unitCost: number }[];
+      items: ({ productId: string; unitCost: number } & CostUnitFields)[];
       notes?: string;
       applyToLots?: boolean;
     }) => apiClient.post("/inventory/cost-basis/bulk", data).then((r) => r.data),
-    onSuccess: () => {
+    meta: { localErrorToast: saidByTheCostWindow },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["inventory"] });
       qc.invalidateQueries({ queryKey: ["products"] });
     },

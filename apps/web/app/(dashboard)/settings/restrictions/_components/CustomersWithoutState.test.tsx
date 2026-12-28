@@ -260,6 +260,26 @@ describe("CustomersWithoutState (Addendum D)", () => {
     );
   });
 
+  it("a row's save refused while the bulk question is open: the question counts that customer again", async () => {
+    const user = userEvent.setup();
+    const rows = ["a", "b", "c", "d", "e"].map((id) => row(id));
+    mockGet.mockResolvedValue({ data: data({ noAddress: bucket(rows) }) });
+    let refuse!: () => void;
+    mockPost.mockReturnValueOnce(
+      new Promise((_, reject) => (refuse = () => reject({ response: { status: 500, data: {} } }))),
+    );
+    renderWithProviders(<CustomersWithoutState canFix staffOrdersChecked={false} />);
+    await openBucket(user, /5 have no address/);
+    const first = screen.getByTestId("state-row-c-a");
+    await user.selectOptions(within(first).getByLabelText(/state for customer a/i), "TX");
+    await user.click(within(first).getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: /set state for all shown/i }));
+    await user.selectOptions(within(screen.getByRole("dialog")).getByLabelText("State"), "TX");
+    expect(screen.getByText(/ for 4 customers\?$/)).toBeInTheDocument();
+    refuse();
+    expect(await screen.findByText(/ for 5 customers\?$/)).toBeInTheDocument();
+  });
+
   it("after a bulk Undo the bucket is back (the card re-reads; the list that raised it is gone)", async () => {
     const user = userEvent.setup();
     mockPost.mockResolvedValueOnce({

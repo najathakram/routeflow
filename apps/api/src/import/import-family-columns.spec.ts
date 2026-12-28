@@ -1247,6 +1247,11 @@ describe("ImportService.importProducts: Family / Variant name columns (SA-823 PR
       });
     });
 
+    it("W-3297: a queued apply carries the rows chosen as a box cost", async () => {
+      await apply(regroupFile(IMPORT_FAMILY_SYNC_MAX_ROWS + 1), { costRows: [3] });
+      expect(jobs.enqueue.mock.calls[0][0]).toMatchObject({ costRows: [3] });
+    });
+
     it("the preview of the same file stays synchronous", async () => {
       const r: any = await apply(regroupFile(IMPORT_FAMILY_SYNC_MAX_ROWS + 1), { dryRun: true });
       expect(r.queued).toBeUndefined();

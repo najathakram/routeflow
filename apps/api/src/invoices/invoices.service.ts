@@ -3793,8 +3793,8 @@ export class InvoicesService {
    * The one tenant policy every PAY site shares (D3): a payment number is only
    * ever minted from a counter row keyed on a NON-NULL tenantId — never from the
    * shared `"singleton"` row, which two tenants in that state would both mint
-   * `PAY-SINGLE-0001` from and collide on the GLOBAL `InvoicePayment.paymentNumber`
-   * unique. Reservation LIFETIME still differs by site: sites 1/2 mint on the
+   * `PAY-SINGLE-0001` from. The number is unique per business (W-3329), like every
+   * other document number. Reservation LIFETIME still differs by site: sites 1/2 mint on the
    * caller's transaction (hoisting would take a second pooled connection inside an
    * open tx — F16b — and would burn a number on every validation failure), site 3
    * reserves standalone before its tx.
