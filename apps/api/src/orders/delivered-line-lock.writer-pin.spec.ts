@@ -115,6 +115,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on lines with no delivery evidence",
   },
+  "invoices/backsync-stock-settle.ts::settleBackSyncStock": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-2783: lowers deliveredQty only, by what went back on the shelf; its one caller, recomputeOrderFromInvoices, holds the order row lock",
+  },
   "orders/delivered-stamp.ts::stampAddedCharges": {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on the product-less lines the same sale edit just added",
@@ -122,6 +127,11 @@ const REGISTRY: Record<string, Entry> = {
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "not-a-lock-column",
     reason: "resets deliveredQty to 0 only",
+  },
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "not-a-lock-column",
+    reason:
+      "W-2783: writes notes only, under the order row lock (lockEditedOrder first), so it can't race a quantity",
   },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "not-a-lock-column",

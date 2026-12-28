@@ -123,6 +123,16 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "W-2653: writes only OrderItem.deliveredQty, on product-less charge lines, which have no components",
   },
+  "invoices/backsync-stock-settle.ts::settleBackSyncStock": {
+    kind: "exempt",
+    reason:
+      "W-2783: lowers deliveredQty only, by what went back on the shelf; its one caller, recomputeOrderFromInvoices, holds the order row lock",
+  },
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "exempt",
+    reason:
+      "W-2783: writes notes only, under the order row lock (lockEditedOrder first), so it can't race a quantity",
+  },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "exempt",
     reason: "W-2846: invoicedQty only",

@@ -24,6 +24,7 @@ import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../../invoice-led";
 import { applyStockMovements } from "../../../inventory/stock-movements";
 import { requireLocalDatabaseUrl } from "../../../common/testing/db-spec";
 import { OrdersService } from "../../../orders/orders.service";
+import { saveNotesAlone, type NotesEdit } from "../../../orders/note-alone";
 import { orderStockReference } from "../../../orders/order-stock";
 import { InvoiceSaleEditor } from "../invoice-line-to-order-edit";
 
@@ -141,6 +142,7 @@ export async function buildInvoiceLedHarness() {
     tenantCtx,
     invoicesService,
     logger: new Logger("if1s-pr3-orders"),
+    saveNotesAlone: (edit: NotesEdit) => saveNotesAlone(prisma, edit), // a field, so not on the prototype
     inlineReturns: {},
     creditNotes: {
       settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),

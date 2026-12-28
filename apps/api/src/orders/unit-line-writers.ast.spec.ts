@@ -164,6 +164,10 @@ const INVENTORY: Record<string, Row> = {
     why: "deliveredQty = qty on the product-less lines a sale edit just added; never factor or price",
   },
   // W-2846: a full-list save that keeps its invoices puts each line's billed count on the line that replaced it.
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "FIELD_ONLY",
+    why: "a line's notes only, under the order row lock (lockEditedOrder); never factor or price",
+  },
   "orders/held-short-counts.ts::carryBilledCounts": {
     kind: "FIELD_ONLY",
     why: "invoicedQty carried onto a re-created line; never factor or price",
@@ -460,6 +464,7 @@ const FREE_WRITER_FILES = [
   "orders/order-line-order.ts",
   "orders/delivered-stamp.ts",
   "orders/held-short-counts.ts",
+  "orders/note-alone.ts",
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
@@ -564,6 +569,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/held-short-counts.ts::carryBilledCounts": ["invoicedQty"],
+  "orders/note-alone.ts::saveNotesAlone": ["notes"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
@@ -1137,6 +1143,7 @@ interface RevisionRow {
 }
 const REVISION_CALLS = [
   "appendOrderRevisionInTx",
+  "appendStoredRevisionInTx",
   "appendMergeRevisionInTx",
   "appendReopenRevisionInTx",
   "bumpRevisionIfSaleMoved",
@@ -1260,6 +1267,13 @@ const REVISIONS: Record<string, RevisionRow> = {
   ),
   "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
     "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",
+  ),
+  "orders/note-alone.ts::saveNotesAlone": {
+    kind: "BUMPS",
+    why: "a line's notes, under the order row lock (lockEditedOrder): its own EDIT revision in tx",
+  },
+  "invoices/backsync-stock-settle.ts::settleBackSyncStock": statusOnly(
+    "delivery evidence (deliveredQty) lowered with goods put back; its caller recomputeOrderFromInvoices holds the order row lock and moves the revision when the sale moved",
   ),
   "orders/held-short-counts.ts::carryBilledCounts": statusOnly(
     "the billed count (invoicedQty) of a re-created line; the edit's own EDIT revision covers the sale",

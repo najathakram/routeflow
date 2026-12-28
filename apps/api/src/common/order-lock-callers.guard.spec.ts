@@ -665,6 +665,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
     "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write
     "orders/edit-overpay-judge.ts#judgeOrKeepInvoices": "Order > Invoice", // W-2846: withOrderBillingLock before the relink
+    "orders/note-alone.ts#saveNotesAlone": "Order > Invoice", // W-2783: lockEditedOrder first; writes notes only, no quantity
     "orders/edit-overpay-judge.ts#relinkFullList": "Order > Invoice", // W-2667: withOrderBillingLock first
     "orders/edit-overpay-judge.ts#judgeCreditFloor": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first (W-2667: the body of assertNoCutBelowCredit)
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",

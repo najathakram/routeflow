@@ -222,6 +222,7 @@ import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
 import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
+import { saveNotesAlone, type NotesEdit } from "./note-alone";
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -428,8 +429,10 @@ export class OrdersService implements OnApplicationBootstrap {
     return reorderOrderLines({ prisma: this.prisma, closedMessage }, orderId, dto, user);
   }
 
+  saveNotesAlone = (edit: NotesEdit) => saveNotesAlone(this.prisma, edit);
+
   async findAll(query: ListOrdersDto, user: JwtPayload) {
-    return findAllOrdersImpl(this.prisma, query, user);
+    return findAllOrdersImpl(this.prisma, query, user, this.featureConfig);
   }
 
   /** Extracted verbatim to order-find-one.ts (size-ratchet move, SA-1160); thin delegator. */
