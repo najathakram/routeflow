@@ -126,7 +126,10 @@ const readerOf = (c: Case) =>
           : liveOf(c),
       ),
     },
-    order: { findUnique: jest.fn(async () => ({ status: "PENDING", ...c.order })) },
+    order: {
+      findUnique: jest.fn(async () => ({ status: "PENDING", ...c.order })),
+      findFirst: jest.fn(async () => null), // W-3319: the sign for goods still out
+    },
     orderItem: {
       findMany: jest.fn(async () => c.lines ?? [{ id: "l1", qty: 5, deliveredQty: 0 }]),
     },

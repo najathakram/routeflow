@@ -113,10 +113,12 @@ describe("W-2135 PR-A2 box-cost guard", () => {
 });
 
 describe("W-2135 PR-A2 one home for box-to-piece cost", () => {
-  it("both cost modals import pieceCostFromSellingUnit from @routeflow/pricing", () => {
+  it("both cost modals divide through @routeflow/pricing (W-3298: by the one shared cost entry)", () => {
+    const entry = readFileSync(`${__dirname}/cost-entry.ts`, "utf8");
+    expect(entry).toMatch(/costFromLevel[\s\S]*?from "@routeflow\/pricing"/);
     for (const f of ["SetCostModal.tsx", "BulkSetCostModal.tsx"]) {
       const src = readFileSync(`${__dirname}/../components/${f}`, "utf8");
-      expect(src).toMatch(/pieceCostFromSellingUnit[\s\S]*?from "@routeflow\/pricing"/);
+      expect(src).toMatch(/costFields[\s\S]*?from "@\/lib\/cost-entry"/);
       expect(src).not.toMatch(/function pieceCostFromEntered/);
     }
   });

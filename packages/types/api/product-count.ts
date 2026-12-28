@@ -34,6 +34,10 @@ export interface ProductCountResult {
   stockAfter: number;
   /** Null when nothing was written (a SET equal to the current stock). */
   movementId: string | null;
+  /** Set when this is the first answer to an entry already saved under the same `Idempotency-Key`. */
+  replayed?: true;
+  /** With `replayed`: the stock at this answer; `stockAfter` is the first one's. */
+  stockNow?: number;
 }
 
 /** OTHER needs a note of this length (SA-804(3)). */

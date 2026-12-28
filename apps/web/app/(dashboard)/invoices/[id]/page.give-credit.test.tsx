@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
@@ -19,6 +20,10 @@ jest.mock("../../credit-notes/_components/CreditMemoForm", () => ({
 const mockWriteOff = jest.fn();
 let mockStatus = "SENT";
 let mockReadOnly = false;
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useHasAddon: () => true,
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useParams: () => ({ id: "inv-1" }),
@@ -86,9 +91,6 @@ jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
 }));
-jest.mock("@/lib/use-duplicate-invoice-action", () => ({
-  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
-}));
 
 describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
   beforeEach(() => {
@@ -99,6 +101,14 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
+
+  it("the page's two warning dialogs do not share a key (W-3185)", () => {
+    const errors = jest.spyOn(console, "error").mockImplementation(() => {});
+    renderWithProviders(<InvoiceDetailPage />);
+    const said = errors.mock.calls.map((c) => String(c[0]));
+    errors.mockRestore();
+    expect(said.filter((e) => e.includes("same key"))).toEqual([]);
+  });
 
   it("opens the form with the customer and this invoice set", () => {
     renderWithProviders(<InvoiceDetailPage />);
@@ -114,6 +124,15 @@ describe("invoices/[id]: Give credit (B1660 PR-3c)", () => {
       orderId: "o1",
       status: "SENT",
     });
+  });
+
+  it("offers Record return in the first menu, off while read-only (W-3140)", async () => {
+    mockReadOnly = true;
+    seedSession("TENANT_ADMIN"); // no permissions read; the plan read is what it waits for
+    renderWithProviders(<InvoiceDetailPage />);
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const item = await screen.findByRole("menuitem", { name: /Record return/ });
+    expect(item).toHaveAttribute("data-disabled");
   });
 
   it("is disabled while the workspace is read-only", () => {

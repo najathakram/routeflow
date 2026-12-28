@@ -143,7 +143,7 @@ describe("R-345 F6: a create or edit form holds submit while the custom box show
       "orders/_components/SplitInvoiceModal.tsx",
       "disabled={billable.length === 0 || termsInvalid}",
     ],
-    ["invoices/new/page.tsx", "const saveBlocked = priceBlocked || termsInvalid;"],
+    ["invoices/new/page.tsx", "const saveBlocked = priceBlocked || termsInvalid"],
     [
       "invoices/[id]/edit/page.tsx",
       "updateInvoice.isPending || previewEdit.isPending || !!checking || priceBlocked || termsInvalid", // IF-2.13: review step

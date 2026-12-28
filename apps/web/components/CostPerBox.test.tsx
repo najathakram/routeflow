@@ -6,7 +6,16 @@ import { SetCostModal } from "./SetCostModal";
 
 const mutate = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
-  useSetCostBasis: () => ({ mutate, isPending: false }),
+  useSetCostBasis: () => ({
+    mutateAsync: (sent: object) =>
+      new Promise((onSuccess, onError) => mutate(sent, { onSuccess, onError })),
+    isPending: false,
+  }),
+}));
+
+jest.mock("@/lib/api/product-units", () => ({
+  useUnitsEnabled: () => false,
+  useProductUnits: () => ({ data: undefined }),
 }));
 
 describe("W-2135 cost per box", () => {
@@ -22,7 +31,7 @@ describe("W-2135 cost per box", () => {
     expect(screen.queryByText(/\/ pc/)).toBeNull();
   });
 
-  it("Set cost on a 5-per-box product: 41.25 per box is sent as 8.25 per piece", async () => {
+  it("Set cost on a 5-per-box product: 41.25 per box is sent as 41.25 per box of 5 (W-3298: the server divides)", async () => {
     mutate.mockClear();
     const user = userEvent.setup();
     renderWithProviders(
@@ -39,9 +48,13 @@ describe("W-2135 cost per box", () => {
       />,
     );
     await user.type(screen.getByRole("spinbutton"), "41.25");
-    expect(screen.getByTestId("cost-per-piece")).toHaveTextContent("$8.2500 per piece");
+    expect(screen.getByTestId("cost-per-piece")).toHaveTextContent("Saves as $8.25 a piece");
     await user.click(screen.getByRole("button", { name: "Set cost" }));
-    expect(mutate.mock.calls[0][0].unitCost).toBe(8.25);
+    expect(mutate.mock.calls[0][0]).toMatchObject({
+      unitCost: 41.25,
+      per: "pack",
+      expectedFactor: 5,
+    });
   });
 
   it("Set cost on a 1-per-box product: 8 is sent as 8", async () => {
@@ -87,6 +100,7 @@ describe("W-2135 cost per box", () => {
     expect(screen.getByTestId("cost-per-piece")).toHaveAttribute("aria-live", "polite");
     await user.click(screen.getByRole("button", { name: "Set cost" }));
     expect(mutate.mock.calls[0][0].unitCost).toBe(0.8333);
+    expect(mutate.mock.calls[0][0]).not.toHaveProperty("per");
   });
 
   it("one-line text: boxed shows the box then the piece, short shows the piece, no cost shows a dash", () => {
