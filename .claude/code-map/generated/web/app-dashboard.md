@@ -180,6 +180,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/FailedReloadNotice.tsx`: `FailedReloadNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/GoodsStillOut.tsx`: `GoodsStillOutSign({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceMoreMenu.tsx`: `{InvoiceReturns} from ./InvoiceReturns`, `InvoiceMoreMenu({…})`
@@ -281,6 +282,7 @@
 - `apps/web/app/(dashboard)/invoices/new/use-family-price.tsx`: `useFamilyPrice({…})`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `interface DraftKind`, `useInvoiceDraft(key, form, kind)`
+- `apps/web/app/(dashboard)/invoices/new/use-scan-slip.tsx`: `useScanSlip(items)`
 - `apps/web/app/(dashboard)/invoices/new/use-sell-again.ts`: `useSellAgain(d)`
 - `apps/web/app/(dashboard)/invoices/page.tsx`: `InvoicesPage()`
 - `apps/web/app/(dashboard)/invoices/payments/page.tsx`: `InvoicePaymentsRedirect()`
@@ -661,4 +663,3 @@
 - `apps/web/app/(dashboard)/settings/_components/settings-values.ts`: `timeZoneValue(s?)`, `invoicingValue(invoice?, numbering?)`, `oversellValue(inv?)`, `routeValue(r?)`, `stripeValue(s?)`, `counterValue(on?)`, `peopleValue(n?)`, `interface BusinessStatus`, `businessStatus(sub, role, now)`, `interface AttentionItem`, `attentionItems(o)`
 - `apps/web/app/(dashboard)/settings/_components/use-desktop-rail.ts`: `useDesktopRail()`
 - `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
-- `apps/web/app/(dashboard)/settings/_components/use-settings-nav.ts`: `useSettingsNav({…})`, `type SettingsNav`
