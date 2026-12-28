@@ -1341,6 +1341,7 @@ describe("InlineReturnsQuoteService.quote: the additive refund fields (SA-727)",
     priced([chunk("ii-1")]);
     const paidInCash = (amount: number) =>
       prisma.invoicePayment.findMany.mockResolvedValue([{ amount, invoice: { orderId: "o1" } }]);
+    prisma.invoice.count.mockResolvedValue(1);
     paidInCash(4);
     expect(await quote.quote(dto, OPERATOR)).toMatchObject({ canRefund: true, cashLeft: 4 });
     expect(await quote.quote({ ...dto, routeRunStopId: "s" }, DRIVER)).not.toHaveProperty(
