@@ -39,6 +39,7 @@ import {
   packFromOwnSplit,
   refundableInvoiceOf,
   roundMoney,
+  scaleFrozenSplit,
 } from "@routeflow/pricing";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
@@ -60,10 +61,12 @@ import { NO_RESTOCK_REASONS } from "./returns.service";
 import {
   lineTakeRefusal,
   loadLineCredits,
+  loadOrderPool,
   loadOrderRefundRoom,
   toHeadroomLine,
   type HeadroomLine,
 } from "../credit-notes/line-credit-headroom";
+import { withLastCents } from "./standard-refund-pricing";
 import {
   allocateReturnedPieces,
   applyCreditOverride,
@@ -985,15 +988,28 @@ export class InlineReturnsQuoteService {
       allChunks.push(...chunks);
     }
 
-    // W-3198: refunds of parts round on their own, so the last goods may come to a cent more than their sale has left: they give that cent less
+    // W-3198: goods worth a cent more than their sale has left give that cent less; its last goods take the cents left (`withLastCents`)
     for (const orderId of new Set(allChunks.map((c) => c.sourceInvoiceItemId && c.sourceOrderId))) {
       const mine = allChunks.filter((c) => c.sourceInvoiceItemId && c.sourceOrderId === orderId);
-      const room = (await loadOrderRefundRoom(db, { orderId }))?.room ?? Infinity;
-      const over = roundMoney(totalChunks(mine).total - room);
-      const c = mine.find((m) => m.subtotal > over && m.priceSource !== "MANUAL");
-      if (!c || over !== 0.01) continue;
-      c.subtotal = roundMoney(c.subtotal - over);
-      c.unitPrice = roundMoney(c.subtotal / c.pieces);
+      const left = await loadOrderRefundRoom(db, { orderId });
+      const c = mine.find((m) => m.subtotal > 0.01 && m.priceSource !== "MANUAL");
+      if (!orderId || !left || !c) continue;
+      const asked = totalChunks(mine).total;
+      let gives = roundMoney(asked - left.room) === 0.01 ? left.room : asked;
+      if (left.room > asked) {
+        const { lines, invoices, credited } = await loadOrderPool(db, orderId);
+        const unit = new Map(lines.map((l) => [l.id, l.piecesPerQty ?? 1]));
+        const taken = new Map<string, number>();
+        for (const { sourceInvoiceItemId: id, pieces } of mine)
+          taken.set(id!, (taken.get(id!) ?? 0) + pieces / (unit.get(id!) ?? 1));
+        gives = withLastCents(asked, left, invoices!, credited, taken);
+      }
+      if (gives === asked) continue;
+      const own = { net: c.subtotal, tax: c.taxAmount, categoryTax: c.categoryTax };
+      const gets = totalChunks([c]).total + gives - asked;
+      const { net, tax, categoryTax } = scaleFrozenSplit(own, gets);
+      const unitPrice = roundMoney(net / c.pieces);
+      Object.assign(c, { subtotal: net, taxAmount: tax, categoryTax, unitPrice });
       productBreakdown[c.productId] = totalChunks(productBreakdown[c.productId].chunks);
     }
     return { ...totalChunks(allChunks), productBreakdown };

@@ -8,6 +8,10 @@ import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { ReturnUndoService } from "./return-undo";
 import { loadOrderRefundRoom } from "../credit-notes/line-credit-headroom";
 import { loadAvailableCredit } from "../customers/available-credit";
+import { readWindowFacts } from "../orders/counter-sale/day-close/day-close-facts";
+import { foldDayClose } from "../orders/counter-sale/day-close/day-close-fold";
+import { tillRegisterOfSale } from "./counter-close-lock";
+import type { InlineReturnDoor } from "./inline-returns-doors";
 import { inlineReturnAmount } from "./inline-return-refund";
 import { InlineReturnsService } from "./inline-returns.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
@@ -340,16 +344,17 @@ async function buildHarness() {
       ),
     ) as Promise<any>;
   /** What the window shows before the save, with the refusal the credit memo form reads. */
-  const quoteInline = (s: Seed, step: Step) =>
+  const quoteInline = (s: Seed, step: Step, more = {}, door: InlineReturnDoor = "credit-memo") =>
     inTenant(s, () =>
       inline.quote(
         {
           customerId: s.customerId,
           preferOrderId: s.orderId,
           items: step.map(([p, n]) => ({ productId: s.products[p], qty: n, boxes: 0, pieces: n })),
+          ...more,
         } as any,
         actor(s),
-        "credit-memo",
+        door,
       ),
     ) as Promise<any>;
   const refundInline = (s: Seed, id: string, tender: Tender, expectedAmount: number) =>
@@ -783,6 +788,87 @@ describeDb(
           const all = await sales([0.01, 0.01, 0.01]);
           await lastAsCredit(all[0], [["A", 6]], 29.97);
           await nothingLeft(all);
+        });
+
+        describe("the last goods, worth a cent less than their sale has left, take it", () => {
+          const taxed = { taxRate: 0.0825, card: 999 };
+          const lines = [
+            { p: "A", qty: 5, price: 5 },
+            { p: "B", qty: 1, price: 0.99 },
+          ];
+          const one = { ...taxed, lines, discount: 7.28 }; // 20.25
+
+          it("goods of two sales in four returns: 32.44 of 32.44, not 32.43", async () => {
+            const s = await h.seed([one]);
+            const more = [
+              { p: "A", qty: 2, price: 5 },
+              { p: "B", qty: 3, price: 0.99 },
+            ];
+            const other = await h.seed([{ lines: more, discount: 0.78, card: 999 }], s);
+            await record(s, [["A", 5]]);
+            await record(s, [["B", 4]]);
+            expect((await h.back(s, [["A", 1]], "CARD")).amount).toBe(3.89);
+            await lastAsCredit(s, [["A", 1]], 3.9);
+            await nothingLeft([s, other]);
+          });
+
+          it("in cash: the drawer gave 20.25", async () => {
+            const s = await h.seed([{ ...one, card: 0, paid: 20.25 }]);
+            const till = { counterSale: true, registerKey: "COUNTER" };
+            const order = await h.prisma.order.update({ where: { id: s.orderId }, data: till });
+            const inCash = async (step: Step) => {
+              const ret = await h.capture(s, step);
+              await h.refundInline(s, ret.id, "CASH", inlineReturnAmount(ret));
+              return h.given(ret.id);
+            };
+            await inCash([["A", 3]]);
+            await inCash([["B", 1]]);
+            await h.back(s, [["A", 1]], "CASH");
+            expect(await inCash([["A", 1]])).toBe(3.9);
+            const day = {
+              start: new Date(Date.now() - 86_400_000),
+              end: new Date(Date.now() + 60_000),
+            };
+            const facts = await readWindowFacts(
+              h.prisma as any,
+              s.tenantId,
+              tillRegisterOfSale(order)!,
+              day as any,
+            );
+            expect(foldDayClose(facts).cashRefunds).toBe(20.25);
+            await nothingLeft([s]);
+          });
+
+          it("a walk-in: the quote says 3.90 and the card gives it", async () => {
+            const s = await h.seed([one]);
+            const walkIn = { isWalkIn: true };
+            await h.prisma.customer.update({ where: { id: s.customerId }, data: walkIn });
+            await record(s, [["A", 3]]);
+            await record(s, [["B", 1]]);
+            await h.back(s, [["A", 1]], "CARD");
+            const quote = await h.quoteInline(
+              s,
+              [["A", 1]],
+              { sourceOrderId: s.orderId },
+              "inline",
+            );
+            expect(quote.total).toBe(3.9);
+            await record(s, [["A", 1]]);
+            await nothingLeft([s]);
+          });
+
+          it("the last goods of two sales in one press: a cent for each", async () => {
+            const all: Seed[] = [];
+            for (let n = 0; n < 2; n++) {
+              const s = await h.seed([{ lines: [{ p: "A", qty: 2, price: 5 }], card: 10 }], all[0]);
+              const { id } = await h.back(s, [["A", 1]], "CARD");
+              const less = { refundAmount: 4.99, creditSubtotal: 4.99 };
+              await h.prisma.return.update({ where: { id }, data: less });
+              all.push(s);
+            }
+            await lastAsCredit(all[0], [["A", 2]], 10.02);
+            await nothingLeft(all);
+          });
         });
 
         it("no sale gives a second cent: two cents short is refused, as on master", async () => {

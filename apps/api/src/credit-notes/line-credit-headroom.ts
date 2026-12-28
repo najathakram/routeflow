@@ -758,6 +758,7 @@ export interface OrderPool {
   invoiceCount: number;
   lines: HeadroomLine[];
   credited: Map<string, LineCredit>;
+  invoices?: StoredInvoice[]; // W-3198: they say what all the goods cost
   /**
    * SA-1042 A-3: the PINNED part of `credited`: what the LINE-NAMED return lumps (a Return item with a `sourceOrderItemId`)
    * took from each invoice line, on the same axis as `credited`. A-2c attributes such a lump to its own line exactly, so a typed
@@ -893,7 +894,7 @@ export async function loadOrderPool(
       if (take.amount > 0 || take.qty > 0) pinned.set(id, take);
     }
   }
-  return { invoiceCount: invoices.length, lines, credited, pinned };
+  return { invoiceCount: invoices.length, invoices, lines, credited, pinned };
 }
 
 /**

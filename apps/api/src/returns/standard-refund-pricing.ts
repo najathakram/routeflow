@@ -7,6 +7,7 @@
  */
 import {
   refundableInvoiceOf,
+  refundableLineShare,
   refundableProductPoolShare,
   roundMoney,
   type RefundableInvoice,
@@ -15,6 +16,7 @@ import {
 } from "@routeflow/pricing";
 import {
   compareInvoiceFillOrder,
+  creditDriftTol,
   planProductRefund,
   toHeadroomLine,
   type HeadroomLine,
@@ -75,6 +77,32 @@ export type CreditableInvoice = Omit<StoredInvoice, "items"> & {
   createdAt?: Date | string | null;
   items?: readonly CreditableItem[] | null;
 };
+
+/**
+ * W-3198: what a return worth `asked` gives: the one that brings back the last billed goods also takes the cents rounding left.
+ * `taken`: its qty per line. A charge with no goods (a delivery fee) never comes back, so it stays in the room.
+ */
+export function withLastCents(
+  asked: number,
+  left: { billed: number; room: number },
+  creditable: readonly CreditableInvoice[],
+  credited: ReadonlyMap<string, LineCredit>,
+  taken: ReadonlyMap<string, number>,
+): number {
+  let goods = 0;
+  for (const inv of creditable)
+    for (const it of (inv.items ?? []).filter((l) => l.productId)) {
+      const [lineId, returnedQty] = [it.id!, Number(it.qty)];
+      const out = returnedQty - (credited.get(lineId)?.qty ?? 0) - (taken.get(lineId) ?? 0);
+      if (Number(it.subtotal) > 0 && out > 0.002) return asked;
+      const prior = { qty: 0, net: 0, tax: 0, categoryTax: 0 };
+      const invoice = toRefundableInvoice(inv);
+      goods += refundableLineShare({ invoice, lineId, returnedQty, prior }).total;
+    }
+  const cents = creditDriftTol([...credited.values()].reduce((t, c) => t + (c.items ?? 0), 0));
+  const due = roundMoney(left.room - left.billed + goods);
+  return asked > 0 && due > asked && roundMoney(due - asked) <= cents ? due : asked;
+}
 
 /**
  * Every billed line of `productId` across the creditable invoices, oldest invoice first (the fill order), with the invoice
