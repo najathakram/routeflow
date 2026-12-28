@@ -31,9 +31,10 @@ const ALLOW: Record<string, number> = {
   "lib/cancel-impact.ts": 1,
   "lib/counter-void-copy.ts": 1,
   "lib/counter-week.ts": 2,
-  "lib/credit-note-error-copy.ts": 7,
+  "lib/credit-note-error-copy.ts": 6,
   "lib/day-closed-copy.ts": 1,
   "lib/refund-slip.ts": 2,
+  "lib/refund-toast.ts": 1, // W-3198: "$16.13 in cash, $10.78 as store credit", the tender's own name (one site fewer in credit-note-error-copy)
 };
 
 const ROOT = path.join(__dirname, "..");

@@ -41,7 +41,7 @@ describe("refundSuccessToast (B959)", () => {
   });
 
   describe("W-3198: less cash than the refund", () => {
-    const res = { creditNoteId: "cn-1", refundAmount: "26.91" };
+    const res = { creditNoteId: "cn-1", refundAmount: "26.91", unbilledItems: [] };
 
     it("names both parts", () => {
       const t = refundSuccessToast("EXTERNAL_REFUND", { ...res, cashPaid: 16.13 });
