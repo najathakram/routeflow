@@ -33,6 +33,7 @@ import * as carrierGuard from "./order-carrier-guard";
 import { creditedOrderLineIdsOf } from "../invoices/invoice-edit-policy";
 import { editRevertedInvoicesFor, seesSentRevertConfirm } from "../invoices/order-edit-revert-set";
 import { attachLineEditModes } from "./delivered-line-facts";
+import { putBackLines } from "./put-back";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { OrdersService } from "./orders.service";
 
@@ -186,6 +187,9 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
     Object.assign(order, { creditedLineIds }); // W-3138 (staff only)
   }
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
+
+  const putBack = await putBackLines(self.prisma.forTenant(), [order.id], user);
+  if (putBack.length > 0) Object.assign(order, { putBack }); // W-3365 (staff only)
 
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here
   return orderFor(user, order); // customer-facing fields only for the customer

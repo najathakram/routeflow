@@ -51,6 +51,16 @@ export interface ReturnableProduct {
 }
 
 /**
+ * W-3365: one change that took delivered pieces of a product off a sale and put stock back, and when (staff reads: the order,
+ * the return's quote and the return). Never how many: no record says which pieces came back.
+ */
+export interface PutBackLine {
+  orderId: string;
+  productId: string;
+  cutAt: string;
+}
+
+/**
  * SA-1042 B9c: a LINE item as the web form sends it: the order line and the count in that line's own unit, either `qty` (a
  * box-unaware line) or `boxes` and `pieces` (a split or factor-1 unit line), never both. The server converts, caps and prices.
  */

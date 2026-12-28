@@ -24,6 +24,7 @@ import type {
   UpdateFromOrderInvoiceBlock,
   InvoiceOutOfStep,
   InvoiceRestated,
+  PutBackLine,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import type {
@@ -73,6 +74,8 @@ export interface Order {
   linesRearranged?: { by: "CUSTOMER" | "STAFF"; at: string };
   /** W-3138: the lines something was credited or returned on (staff only): never offered a family price. */
   creditedLineIds?: string[];
+  /** W-3365: the changes that already put goods of this sale back in stock (staff reads only; absent = none). */
+  putBack?: PutBackLine[];
   customerId: string;
   customer?: {
     id: string;

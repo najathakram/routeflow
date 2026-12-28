@@ -25,6 +25,7 @@ import { refundSuccessToast } from "@/lib/refund-toast";
 import { TENDER_OPTIONS } from "../_components/refund-copy";
 import { RefundSlipAction } from "../_components/RefundSlipAction";
 import { HeldReturnActions } from "../_components/HeldReturnActions";
+import { PutBackNote } from "../_components/PutBackNote";
 import {
   REFUSED_COPY,
   UNDO_ACCESS_COPY,
@@ -788,10 +789,21 @@ export default function ReturnDetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-border">
-                  {ret.items.map((item) => (
+                  {ret.items.map((item, i) => (
                     <tr key={item.id} className="hover:bg-surface-raised">
                       <td className="px-6 py-3 font-medium text-navy">
                         {orderLineName(item) ?? item.productId}
+                        {/* W-3365: once per product, while the return can still be rejected or cancelled */}
+                        {(canCancel || (status === "RECEIVED" && ret.holdReason)) &&
+                          ret.items.findIndex((r) => r.productId === item.productId) === i && (
+                            <PutBackNote
+                              lines={(ret.putBack ?? []).filter(
+                                (l) => l.productId === item.productId,
+                              )}
+                              orderId={ret.orderId}
+                              last="If they are in this return, reject or cancel it and record only the others."
+                            />
+                          )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-center font-semibold text-navy">
                         {returnedItemQtyText(item)}
