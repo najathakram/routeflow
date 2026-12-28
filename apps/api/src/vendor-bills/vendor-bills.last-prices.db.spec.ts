@@ -123,6 +123,27 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
     expect(await short(w)).toEqual([[12, 12, "2025-12-15"]]);
   });
 
+  it("received in the evening: the business's day, not the UTC one", async () => {
+    const w = await rig.seedWorld("evening");
+    const made = await bill(w, [{ unitCost: 8, packSize: 12 }], "2062-01-05");
+    const at = async (receivedDate: string, timezone: string) => {
+      await rig.prisma.tenantConfig.upsert({
+        where: { tenantId: w.tenantId },
+        create: { tenantId: w.tenantId, timezone },
+        update: { timezone },
+      });
+      await rig.prisma.vendorBill.update({
+        where: { id: made.id },
+        data: { receivedDate: new Date(receivedDate) },
+      });
+      return (await lastPrices(w))[0].billedOn;
+    };
+    const evening = "2025-12-28T02:30:00.000Z";
+    expect(await at(evening, "America/Chicago")).toBe("2025-12-27T00:00:00.000Z");
+    expect(await at(evening, "UTC")).toBe("2025-12-28T00:00:00.000Z");
+    expect(await at("2025-12-27T20:00:00.000Z", "Asia/Tokyo")).toBe("2025-12-28T00:00:00.000Z");
+  });
+
   it("no supplier, or more than 200 products, is refused", async () => {
     const w = await rig.seedWorld("cap");
     await expect(lastPrices(w, "")).rejects.toMatchObject({ status: 400 });

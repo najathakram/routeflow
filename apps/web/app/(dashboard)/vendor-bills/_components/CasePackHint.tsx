@@ -16,6 +16,8 @@ export interface CaseRow {
   touched?: boolean;
   /** `unitCost` is what supplier `by` last charged, on a bill of `on`; `was`: the fill it replaced (W-3053). */
   lastCost?: { was: string; on: string; by: string };
+  /** Supplier and product this line went out with on Create: a last price that comes later is not laid on it. */
+  sentFor?: string;
   /** Pcs/case came from a tap, not from typing: it leaves with its product (W-2347). */
   packTapped?: boolean;
   /** Typed in the cost box, or saved on the bill: a tap never changes it (W-3180). */

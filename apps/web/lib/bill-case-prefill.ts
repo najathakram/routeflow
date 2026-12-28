@@ -163,8 +163,8 @@ export function fillLastPrices<T extends CaseRow>(
     // An order was linked or the supplier changed: that price goes at once, whatever else is on the line.
     const gone = row.lastCost && row.lastCost.by !== last.supplierId;
     const line = gone ? { ...row, unitCost: row.lastCost!.was, lastCost: undefined } : row;
-    // Laid once: what was shown, or kept with a closed bill, does not move by itself.
-    if (line.lastCost) return line;
+    // What was laid, kept with a closed bill or sent with Create does not move by itself.
+    if (line.lastCost || row.sentFor === last.supplierId + row.productId) return line;
     const prices = last.prices.get(row.productId);
     const product = products.find((p) => p.id === row.productId);
     if (!prices || !product) return line;
@@ -292,4 +292,12 @@ export function scanTarget(
     ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
+}
+
+/** Create was pressed: these lines go out as they are. Rows already marked come back untouched: that is no edit. */
+export function markSent<T extends CaseRow>(rows: T[], supplierId: string): T[] {
+  const sent = (r: T) => supplierId + r.productId;
+  return rows.every((r) => r.sentFor === sent(r))
+    ? rows
+    : rows.map((r) => ({ ...r, sentFor: sent(r) }));
 }

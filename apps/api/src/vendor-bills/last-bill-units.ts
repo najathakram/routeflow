@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { billLinePieceView } from "@routeflow/pricing";
 import type { LastBilledPrice, LastBilledUnit } from "@routeflow/types";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { PrismaService } from "../prisma/prisma.service";
 
 export const LAST_UNITS_MAX_PRODUCTS = 200;
@@ -46,8 +47,8 @@ export async function lastBilledUnits(
 
 /**
  * W-3053: what this supplier last charged per product and case size, exactly as billed. "Last" is by the bill's date,
- * never later than its receipt, so an old paper entered late or a wrong year does not win; on one bill, the larger
- * quantity. Free, discount and lot lines do not count.
+ * never later than the business's day of its receipt, so an old paper entered late or a wrong year does not win; on
+ * one bill, the larger quantity. Free, discount and lot lines do not count.
  */
 export async function lastBilledPrices(
   prisma: PrismaService,
@@ -55,11 +56,12 @@ export async function lastBilledPrices(
   productIds: string[],
 ): Promise<LastBilledPrice[]> {
   const received = receivedLines(prisma, supplierId, productIds);
+  const zone = (await tenantTimeZone(prisma)) ?? "UTC";
   const rows = await prisma.$queryRaw<
     { productId: string; packSize: number | null; unitCost: unknown; billedOn: Date }[]
   >(Prisma.sql`
     SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost",
-      LEAST(b."billDate", b."receivedDate") AS "billedOn"
+      LEAST(b."billDate", date_trunc('day', b."receivedDate" AT TIME ZONE 'UTC' AT TIME ZONE ${zone}::text)) AS "billedOn"
     FROM "VendorBillItem" i
     JOIN "VendorBill" b ON b."id" = i."vendorBillId"
     CROSS JOIN LATERAL (

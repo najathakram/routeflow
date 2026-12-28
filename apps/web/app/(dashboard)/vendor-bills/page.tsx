@@ -53,7 +53,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate } from "@/lib/bill-case-prefill";
+import { markSent, pickLineUpdate } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -412,6 +412,7 @@ function CreateBillModal({
 
   function postBill(allowDuplicate: boolean) {
     const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
+    setLineItems((rows) => markSent(rows, supplierId));
     const holders = fromPo ? keys.current : kept.keys;
     const repriced = lineItems.some(
       (r) => r.lastCost && Number(r.unitCost) !== Number(r.lastCost.was),

@@ -243,6 +243,60 @@ describe("the price a scanned line fills in", () => {
   });
 });
 
+describe("a last price that arrives after Create was pressed", () => {
+  const answer = (status: number) =>
+    Object.assign(new Error("x"), { response: { status, data: { message: "m" } } });
+  it.each([
+    ["was lost", new Error("timeout")],
+    ["was a refusal", answer(400)],
+    ["was a failure", answer(500)],
+  ])("the answer %s: the line stays as it was sent", async (_name, error) => {
+    let arrive = () => {};
+    prices.s1 = () => new Promise((done) => (arrive = () => done({ data: [last(10)] })));
+    const dialog = await scanned();
+    mockPost.mockImplementationOnce(() => Promise.reject(error));
+    await create(dialog);
+    arrive();
+    await settled();
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
+    prices.s2 = giving(last(12));
+    await pickSupplier(dialog, "s2");
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(12);
+    await pickSupplier(dialog, "s1");
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(9.9996);
+    await create(dialog);
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]).toEqual(saves()[0]);
+  });
+
+  it("a purchase order refusal on the first press stays on screen", async () => {
+    prices.s1 = giving(last(10));
+    const dialog = await scanned();
+    const data = { code: "BILL_EXCEEDS_PO", poNumber: "PO-1", violations: [] };
+    mockPost.mockImplementationOnce(() =>
+      Promise.reject(Object.assign(new Error("x"), { response: { status: 400, data } })),
+    );
+    await create(dialog);
+    expect(within(dialog).getByText(/more than PO-1 authorised/)).toBeInTheDocument();
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
+  });
+
+  it("another product picked on that line takes its own last price", async () => {
+    let arrive = () => {};
+    prices.s1 = () => new Promise((done) => (arrive = () => done({ data: [last(10)] })));
+    const dialog = await scanned();
+    mockPost.mockImplementationOnce(() => Promise.reject(answer(400)));
+    await create(dialog);
+    arrive();
+    prices.s1 = giving({ ...last(7), productId: "p13" });
+    product = { ...COLA, id: "p13", name: "Acme Lime" };
+    set(within(dialog).getByPlaceholderText(/Search product/), "Acme Lime");
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Acme Lime/ }));
+    await settled();
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(7);
+  });
+});
+
 /** W-2995 keeps a closed bill; its price is the one it was closed with. */
 describe("a kept bill opened again", () => {
   it.each([
@@ -367,6 +421,7 @@ describe("same lines answer", () => {
     expect(second).not.toBe(first);
     expect([again, conflicted]).toEqual([second, second]);
     expect(fresh).toBe(second);
+    expect(field(dialog, "Case Cost ($)")).toHaveValue(10);
     expect(dialog).toBeInTheDocument();
   });
 });
