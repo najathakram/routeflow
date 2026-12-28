@@ -79,7 +79,7 @@ const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQ
   !i.sourceInvoiceItemId && Number(i.neverBilledQty ?? 0) > 0;
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { withAfterCommit } from "../common/after-commit";
-import { billCashLeftInTx, takeCashOffMemoInTx } from "./cash-left";
+import { alreadyUndone, billCashLeftInTx, shownCash, type CashInvoice } from "./cash-left";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { creditOverrideAuditItems } from "./inline-returns-pricing";
@@ -2045,9 +2045,10 @@ export class InlineReturnsService {
    * DRIVER_CAP row was never restocked at all) → pull back this CN's payments and void it →
    * delete the system-owned intent.
    */
-  async cancel(id: string, user: JwtPayload): Promise<any> {
+  async cancel(id: string, user: JwtPayload, expectedCash?: number): Promise<any> {
     const tenantId = this.prisma.getTenantId();
     await this.assertGranted(tenantId);
+    const shown = await shownCash(this.prisma, user, expectedCash); // W-3361
 
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
@@ -2074,7 +2075,9 @@ export class InlineReturnsService {
         data: { status: "CANCELLED", holdReason: null, heldAmount: null },
       });
       if (claimed.count === 0) {
-        throw new BadRequestException("Return is already cancelled");
+        throw new BadRequestException(
+          await alreadyUndone(tx, fresh, "Return is already cancelled"),
+        );
       }
 
       // m-5 order: the carrying order is locked before any credit pull-back below touches
@@ -2129,7 +2132,7 @@ export class InlineReturnsService {
       const wasApplied =
         fresh.status === "REFUNDED" || (fresh.status === "RECEIVED" && !fresh.holdReason);
       let amendedPeriod: FiledPeriod | null = null;
-      let cashInvoice: Awaited<ReturnType<typeof billCashLeftInTx>> | null = null; // W-3361
+      let cashInvoice: CashInvoice | null = null; // W-3361
       if (wasApplied) {
         // LOW: a COMPENSATING movement (negative qty) rather than deleting the original
         // RETURN movement by a fragile 8-char reference-prefix match — preserves the full
@@ -2171,17 +2174,12 @@ export class InlineReturnsService {
         // sweeps a DIFFERENT credit note that happens to sit on the same order/invoice.
         // Throws RETURN_CREDIT_CONSUMED if some of its `amountUsed` can't be traced back to a
         // restorable payment (m-5: "restore < amountUsed"). W-3361: what was paid out moves off it first and is billed.
-        const cash = await takeCashOffMemoInTx(this.creditNotes, tx, tenantId, fresh);
+        cashInvoice = await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, {
+          ...fresh,
+          tenantId,
+          shown,
+        });
         const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, fresh.creditNoteId);
-        if (cash)
-          cashInvoice = await billCashLeftInTx(
-            this.creditNotes,
-            this.gateway,
-            tx,
-            after,
-            cash.tenantId,
-            [cash],
-          );
         amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
         voidedNote = cancelledNote?.voided;
         await tx.orderCreditNote.deleteMany({

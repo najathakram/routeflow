@@ -423,6 +423,85 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       ).toBeInTheDocument();
     });
 
+    it("sends the amount it showed: 708.00, 0 for none, nothing when the server doesn't say", async () => {
+      const user = userEvent.setup();
+      post.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });
+      for (const [said, sent] of [
+        [cash, { expectedCash: 708 }],
+        [null, { expectedCash: 0 }],
+        [undefined, {}],
+      ] as const) {
+        post.mockClear();
+        mockPreview = { ...mockPreview, cash: said };
+        const view = openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        await user.click(sheet.getByRole("button", { name: "Undo return" }));
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+        expect(post.mock.calls[0]).toEqual(["/returns/inline/r1/cancel", sent]);
+        view.unmount();
+      }
+    });
+
+    it("paid out meanwhile: reads the preview again, says the amount, then the next press sends it", async () => {
+      const user = userEvent.setup();
+      mockPreview = { ...mockPreview, cash: null };
+      mockRefetchPreview.mockImplementation(async () => {
+        mockPreview = { ...mockPreview, cash };
+      });
+      post.mockRejectedValueOnce(coded(409, API_ERROR_CODES.RETURN_CANCEL_RETRY));
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(sheet.queryByText(BACK)).not.toBeInTheDocument();
+      await user.click(sheet.getByRole("button", { name: "Undo return" }));
+      expect(await sheet.findByText(BACK)).toBeInTheDocument();
+      expect(mockRefetchPreview).toHaveBeenCalledTimes(1);
+      post.mockResolvedValueOnce({ data: { id: "r1", status: "CANCELLED" } });
+      await user.click(sheet.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[1][1]).toEqual({ expectedCash: 708 });
+      mockRefetchPreview.mockReset();
+    });
+
+    it("another return keeps too much credit: refused before any press", async () => {
+      mockPreview = { ...mockPreview, cash: { ...cash, overCredited: true } };
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(sheet.getByRole("alert")).toHaveTextContent(
+        "Some of this credit was already used, so it can't be taken back.",
+      );
+      expect(sheet.queryByRole("button", { name: "Undo return" })).not.toBeInTheDocument();
+    });
+
+    it("says that voiding the invoice waives the amount", async () => {
+      mockPreview = { ...mockPreview, cash };
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(sheet.getByText(BACK)).toHaveTextContent(
+        "Voiding that invoice waives the amount, and the return stays undone.",
+      );
+    });
+
+    it("undone before, the answer lost: the second press names the invoice", async () => {
+      const user = userEvent.setup();
+      mockPreview = { ...mockPreview, cash };
+      post.mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            message: "RAW SERVER TEXT",
+            cashInvoice: { id: "inv-90", invoiceNumber: "INV-90", amount: 708 },
+          },
+        },
+      });
+      mockRefetchReturn.mockResolvedValueOnce({ data: { status: "CANCELLED" } });
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      await user.click(sheet.getByRole("button", { name: "Undo return" }));
+      expect(await sheet.findByRole("alert")).toHaveTextContent(
+        "This return was already undone. The $708.00 paid out is on invoice INV-90.",
+      );
+    });
+
     it("a part by check: the rest is taken back, and nothing says cash", async () => {
       mockPreview = { ...mockPreview, cash: { amount: 8, inCash: false, canBill: true } };
       openSheet();

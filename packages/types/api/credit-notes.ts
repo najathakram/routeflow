@@ -11,6 +11,8 @@ export interface ReturnCashLeft {
   /** Every pay-out was in cash (not a check, card or transfer). */
   inCash: boolean;
   canBill: boolean;
+  /** Another return of the same sale keeps too much credit, so this undo is refused (RETURN_CREDIT_CONSUMED). */
+  overCredited?: boolean;
 }
 
 /** GET /credit-notes/:id/void-preview: what a void-with-reversal would un-apply, and any refusal. */

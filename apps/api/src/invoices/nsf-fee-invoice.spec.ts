@@ -9,6 +9,7 @@ import { InvoiceStatus } from "@prisma/client";
 import {
   assertNotFeeInvoice,
   feeBillsSeparately,
+  feeLinePriceLocked,
   nsfFeeLineData,
   shownNsfFee,
   withNsfFeeVisible,
@@ -247,6 +248,18 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
       const f = facts({});
       expect(customerMoveRefusal({ ...f, target: { ...f.target, ...bad } })).toBe("TARGET_INVALID");
     }
+  });
+});
+
+describe("why the line can't be re-priced", () => {
+  it("a returned-check fee keeps its words; credit paid out of an undone return speaks of neither fee nor bounce (W-3361)", () => {
+    expect(feeLinePriceLocked(nsfFeeLineData({}, 25))).toBe(
+      "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
+    );
+    const said = feeLinePriceLocked({ description: "Cash paid out on Dec 22 for RET-12." });
+    expect(said).toBe(
+      "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.",
+    );
   });
 });
 

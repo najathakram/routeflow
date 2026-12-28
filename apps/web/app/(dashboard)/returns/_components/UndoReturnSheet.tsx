@@ -15,7 +15,8 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useReturn, type Return } from "@/lib/api/returns";
 import { useVoidPreview } from "@/lib/api/credit-notes";
-import { useUndoPreview, useUndoReturn, type UndoKind } from "@/lib/api/inline-returns";
+import { useUndoPreview, useUndoReturn } from "@/lib/api/inline-returns";
+import type { UndoKind, UndoSaid } from "@/lib/api/inline-returns";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 
 /**
@@ -103,6 +104,7 @@ export function UndoReturnSheet({
   const canAdjustStock = !useDeniedGroups().includes("CATALOG");
   const sent = React.useRef(false);
   const [refused, setRefused] = React.useState<Refused | null>(null);
+  const [undoneOn, setUndoneOn] = React.useState<UndoSaid["cashInvoice"]>(null);
   React.useEffect(() => {
     if (open) setRefused(null);
   }, [open]);
@@ -111,9 +113,10 @@ export function UndoReturnSheet({
     ? (up.data?.creditRemoved ?? 0)
     : Number(ret?.creditNote?.amount ?? ret?.refundAmount ?? 0);
   // W-3361: what was paid out of the credit goes on a new invoice; nobody to bill is the "consumed" refusal, with the amount.
-  const cash = (standard ? up.data?.cash : preview.data?.cash) ?? null;
+  const cash = standard ? up.data?.cash : preview.data?.cash;
   const paidOut = `paid out${cash?.inCash ? " in cash" : ""}`;
   const nobodyToBill = !!cash && !cash.canBill;
+  const blocked = nobodyToBill || !!cash?.overCredited;
   const stillCredit = roundMoney(credit - (cash?.amount ?? 0));
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
   const invoices = standard ? (up.data?.invoices ?? []) : (preview.data?.invoices ?? []);
@@ -137,7 +140,8 @@ export function UndoReturnSheet({
           (up.error as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
         ) ?? null)
       : null;
-  const shown = refused ?? previewRefusal ?? (nobodyToBill ? "consumed" : null);
+  // After a "retry" the preview was read again, so what it says now wins over the last answer.
+  const shown = previewRefusal ?? (blocked ? "consumed" : refused);
   // L1: the guards below read the preview, so an errored preview must not leave the primary enabled.
   const previewFailed = standard
     ? up.isError && !previewRefusal
@@ -160,15 +164,22 @@ export function UndoReturnSheet({
     const creditTakenBack = hasCredit ? credit : null;
     let billed;
     try {
-      const done = await undo.mutateAsync({ id: ret.id, kind: standard ? "STANDARD" : "INLINE" });
+      const done = await undo.mutateAsync({
+        id: ret.id,
+        kind: standard ? "STANDARD" : "INLINE",
+        // the server bills only what this page showed; an older server never says, so nothing is sent
+        expectedCash: cash === undefined ? undefined : (cash?.amount ?? 0),
+      });
       billed = done?.cashInvoice;
     } catch (err) {
       // The ref is released only after the re-read below: no re-post meanwhile.
       try {
-        const why = REFUSED_BY_CODE.get(
-          (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code,
-        );
+        const said = (err as { response?: { data?: UndoSaid } })?.response?.data;
+        const why = REFUSED_BY_CODE.get(said?.code);
+        // Read again before the next press can post: it must agree to what is true now.
+        if (why === "retry") await (standard ? up.refetch() : preview.refetch());
         if (why) return setRefused(why);
+        setUndoneOn(said?.cashInvoice ?? null);
         // M2: an uncoded refusal may be "already cancelled": refresh the memo page, then re-read the return.
         void queryClient.invalidateQueries({ queryKey: ["credit-notes"] });
         const fresh = await refetch();
@@ -248,7 +259,7 @@ export function UndoReturnSheet({
       <div className="space-y-2 text-sm text-navy">
         {loading ? (
           <p>Checking what this changes…</p>
-        ) : previewRefusal || nobodyToBill ? null : writtenOff ? (
+        ) : previewRefusal || blocked ? null : writtenOff ? (
           <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-danger">
             This credit was used on a written-off invoice ({writtenOff.invoiceNumber}). Contact
             support to undo this return.
@@ -262,6 +273,7 @@ export function UndoReturnSheet({
                   ? `${fmt(cash.amount)} of this return's credit was ${paidOut}.`
                   : `The ${fmt(cash.amount)} credit of this return was ${paidOut}.`}{" "}
                 Undo puts {fmt(cash.amount)} back on the customer&apos;s balance, on a new invoice.
+                Voiding that invoice waives the amount, and the return stays undone.
               </p>
             )}
             {stock.length ? (
@@ -293,6 +305,9 @@ export function UndoReturnSheet({
             {shown === "consumed" && nobodyToBill
               ? `${fmt(cash.amount)} of this credit was ${paidOut} and this customer can't be billed, so the return can't be undone.`
               : REFUSED_COPY[shown]}
+            {shown === "gone" &&
+              undoneOn &&
+              ` The ${fmt(undoneOn.amount)} paid out is on invoice ${undoneOn.invoiceNumber}.`}
           </p>
         )}
       </div>

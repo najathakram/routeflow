@@ -507,7 +507,7 @@ export async function movePaidPayoutsInTx(
     amount: number;
     from: string;
     to: string;
-    returnId: string;
+    refs: AuditRef[];
     reason: string;
   },
 ): Promise<void> {
@@ -527,7 +527,7 @@ export async function movePaidPayoutsInTx(
       before: { creditNoteId: i.from },
       after: { creditNoteId: i.to },
       reason: i.reason,
-      refs: [before, after, { type: "Return", id: i.returnId }],
+      refs: [before, after, ...i.refs],
     });
 }
 

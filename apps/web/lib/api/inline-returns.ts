@@ -174,15 +174,18 @@ export function useUndoPreview(returnId: string, enabled: boolean) {
 }
 
 /** W-3361: `cashInvoice` is the invoice that bills what was paid out of the return's credit. */
-type UndoneReturn = InlineReturnRecord & {
+export interface UndoSaid {
+  code?: unknown;
   cashInvoice?: { id: string; invoiceNumber: string; amount: number } | null;
-};
+}
+type UndoneReturn = InlineReturnRecord & UndoSaid;
 
 /** B1660 PR-1: undo a return; the server re-decides under its locks, a success refreshes all it touched. */
 export function useUndoReturn() {
   const qc = useQueryClient();
-  return useMutation<UndoneReturn, Error, { id: string; kind: UndoKind }>({
-    mutationFn: (ret) => apiClient.post(undoReturnUrl(ret), {}).then((r) => r.data),
+  return useMutation<UndoneReturn, Error, { id: string; kind: UndoKind; expectedCash?: number }>({
+    mutationFn: (ret) =>
+      apiClient.post(undoReturnUrl(ret), { expectedCash: ret.expectedCash }).then((r) => r.data),
     // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
     meta: { localErrorToast: true },
     // Smooth-it 3: the call's own onSuccess (close the sheet, toast) runs only after the refetches settle, so the toast

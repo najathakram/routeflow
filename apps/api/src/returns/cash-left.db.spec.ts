@@ -35,7 +35,13 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 
 const RUN = randomUUID().slice(0, 8);
 type Kind = "INLINE" | "STANDARD";
-type SeedOpts = { walkIn?: boolean; other?: number; taxRate?: number };
+type SeedOpts = {
+  walkIn?: boolean;
+  other?: number;
+  taxRate?: number;
+  delivered?: number;
+  boxed?: boolean;
+};
 const ALL_TIME = { gte: new Date("2000-01-01"), lte: new Date("2100-01-01") };
 
 describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres", () => {
@@ -148,19 +154,28 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
     await prisma.agentAssignment.create({
       data: { tenantId, agentId: agent.id, customerId: customer.id, effectiveFrom },
     });
-    const product = await prisma.product.create({
-      data: { tenantId, name: `Acme widget ${slug}`, unit: "each", pricePerUnit: 2 },
-    });
     const rate = opts.taxRate ?? 0;
-    const tax = 12 * rate;
+    // Boxed: 2 boxes of 12 and 6 pieces at $24.00 a box, as the order page saves such a line.
+    const pack = opts.boxed ? { boxes: 2, pieces: 6, unitsPerBox: 12 } : {};
+    const [sold, price, goods] = opts.boxed ? [30, 24, 60] : [6, 2, 12];
+    const tax = goods * rate;
+    const product = await prisma.product.create({
+      data: {
+        tenantId,
+        name: `Acme widget ${slug}`,
+        unit: opts.boxed ? "Box" : "each",
+        pricePerUnit: price,
+        ...(opts.boxed ? { unitsPerBox: 12 } : {}),
+      },
+    });
     const order = await prisma.order.create({
       data: {
         tenantId,
         customerId: customer.id,
         orderNumber: `ORD-${slug}`,
-        subtotal: 12,
+        subtotal: goods,
         tax,
-        total: 12 + tax,
+        total: goods + tax,
         status: "DELIVERED",
       },
     });
@@ -171,10 +186,11 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         productId: product.id,
         name: product.name,
         position: 0,
-        qty: 6,
-        deliveredQty: 6,
-        unitPrice: 2,
-        subtotal: 12,
+        qty: opts.delivered ?? sold,
+        deliveredQty: opts.delivered ?? sold,
+        unitPrice: price,
+        subtotal: goods,
+        ...pack,
       },
     });
     const bill = (tag: string, amount: number, orderId: string | null) =>
@@ -190,7 +206,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
           total: amount + (orderId ? tax : 0),
         },
       });
-    const invoice = await bill("I", 12, order.id);
+    const invoice = await bill("I", goods, order.id);
     await prisma.invoiceItem.create({
       data: {
         tenantId,
@@ -198,17 +214,18 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         orderItemId: line.id,
         productId: product.id,
         description: "Acme widget",
-        qty: 6,
-        unitPrice: 2,
-        subtotal: 12,
+        qty: sold,
+        unitPrice: price,
+        subtotal: goods,
         taxRate: rate,
+        ...pack,
       },
     });
     await prisma.invoicePayment.create({
       data: {
         tenantId,
         invoiceId: invoice.id,
-        amount: 12 + tax,
+        amount: goods + tax,
         method: "CASH",
         status: "PAID",
         paidAt: new Date(),
@@ -217,13 +234,17 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
     await prisma.invoice.update({ where: { id: invoice.id }, data: { status: "PAID" } });
     const other = opts.other ? await bill("O", opts.other, null) : null;
     const admin: any = { sub: adminId, username: "a", role: "TENANT_ADMIN", tenantId };
-    return { tenantId, admin, customer, product, order, invoice, other };
+    return { tenantId, admin, customer, product, order, line, invoice, other };
   }
   type Seed = Awaited<ReturnType<typeof seed>>;
   const as = <T>(s: Seed, fn: () => Promise<T>) => ctx.run(s.tenantId, fn);
 
-  /** All 6 come back for store credit. */
-  const giveBack = (s: Seed, kind: Kind): Promise<string> =>
+  /**
+   * Goods come back for store credit (all 6 pieces unless said), each form's own request: "Record return" always sends boxes
+   * and pieces, with a placeholder qty of 1 (`buildCaptureRequest`); "Create return" sends the line and its count, a bare qty
+   * only for a line without boxes (`lineCountFields`).
+   */
+  const giveBack = (s: Seed, kind: Kind, qty = 6, boxes?: number): Promise<string> =>
     as(s, async () => {
       if (kind === "INLINE")
         return (
@@ -232,7 +253,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
               customerId: s.customer.id,
               orderId: s.order.id,
               preferOrderId: s.order.id,
-              items: [{ productId: s.product.id, qty: 6, boxes: 0, pieces: 6 }],
+              items: [{ productId: s.product.id, qty: 1, boxes: boxes ?? 0, pieces: qty }],
               returnKey: randomUUID(),
               resolution: "STORE_CREDIT",
               reason: "EXCESS_ORDER",
@@ -243,9 +264,16 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       const returns: any = mod.get(ReturnsService);
       const r = await returns.create(
         {
+          customerId: s.customer.id,
           orderId: s.order.id,
           reason: "EXCESS_ORDER",
-          items: [{ productId: s.product.id, qty: 6 }],
+          items: [
+            {
+              productId: s.product.id,
+              orderItemId: s.line.id,
+              ...(boxes === undefined ? { qty } : { boxes, pieces: qty }),
+            },
+          ],
         },
         s.admin.sub,
         "TENANT_ADMIN",
@@ -279,10 +307,16 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       }),
     );
   };
-  const undo = (s: Seed, kind: Kind, id: string): Promise<any> =>
-    as(s, () =>
-      kind === "INLINE" ? inline.cancel(id, s.admin) : mod.get(ReturnUndoService).undo(id, s.admin),
+  /** The press itself: `shown` is the paid-out amount the page had on screen (undefined = an old page). */
+  const press = (s: Seed, kind: Kind, id: string, shown?: number, user: any = s.admin) =>
+    as<any>(s, () =>
+      kind === "INLINE"
+        ? inline.cancel(id, user, shown)
+        : mod.get(ReturnUndoService).undo(id, user, shown),
     );
+  /** What a person does: the page reads the preview, then sends what it showed. */
+  const undo = async (s: Seed, kind: Kind, id: string): Promise<any> =>
+    press(s, kind, id, (await previewCash(s, kind, id))?.amount ?? 0);
   const previewCash = async (s: Seed, kind: Kind, id: string) => {
     const noteId = (await memoOf(id)).id;
     return as(s, async () =>
@@ -362,7 +396,134 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         where: { tenantId: s.tenantId, action: "refund.moved" },
       });
       expect(audits).toHaveLength(1);
-      for (const ref of [old.id, own.id, id]) expect(JSON.stringify(audits[0])).toContain(ref);
+      for (const ref of [old.id, own.id, id, bill.id, bill.invoiceNumber])
+        expect(JSON.stringify(audits[0])).toContain(ref);
+    });
+
+    /** Refused, and nothing written: no invoice, the return and the shelf as they were. */
+    const refusedClean = async (s: Seed, id: string, p: Promise<unknown>, code: string) => {
+      const at = [await owes(s), await shelf(s)];
+      expect(await refusal(p)).toMatchObject({
+        status: code === "RETURN_CANCEL_RETRY" ? 409 : 400,
+        code,
+      });
+      expect(await cashInvoices(s)).toEqual([]);
+      expect([await owes(s), await shelf(s)]).toEqual(at);
+      expect((await prisma.return.findUniqueOrThrow({ where: { id } })).status).toBe("REFUNDED");
+    };
+
+    it("a: paid out after the page was read: asks to try again, and the next press says 12.00", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      const shown = (await previewCash(s, kind, id))?.amount ?? 0;
+      await payOut(s, id, 12);
+      await refusedClean(s, id, press(s, kind, id, shown), "RETURN_CANCEL_RETRY");
+      expect((await undo(s, kind, id)).cashInvoice.amount).toBe(12);
+      expect(await owes(s)).toBe("12.00");
+    });
+
+    it("b: 5.00 shown, then the other 7.00 leaves too: asks to try again", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      await payOut(s, id, 5);
+      const shown = (await previewCash(s, kind, id))!.amount;
+      await payOut(s, id, 7);
+      await refusedClean(s, id, press(s, kind, id, shown), "RETURN_CANCEL_RETRY");
+      expect((await undo(s, kind, id)).cashInvoice.amount).toBe(12);
+    });
+
+    it("c: an old page sends nothing: refused as before while cash left, saved as before when none did", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      await payOut(s, id, 12);
+      await refusedClean(s, id, press(s, kind, id), "RETURN_CREDIT_CONSUMED");
+      const plain = await seed();
+      const other = await giveBack(plain, kind);
+      expect(await press(plain, kind, other)).toMatchObject({ status: "CANCELLED" });
+      expect(await owes(plain)).toBe("0.00");
+    });
+
+    it("an operator with ORDERS only", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      const slug = `op-${randomUUID().slice(0, 8)}`;
+      const row = await prisma.user.create({
+        data: {
+          email: `${slug}@example.invalid`,
+          username: slug,
+          role: "OPERATOR",
+          tenantId: s.tenantId,
+          deniedPermissionGroups: ["FINANCE"],
+        },
+      });
+      const user = { ...s.admin, sub: row.id, role: "OPERATOR" };
+      await payOut(s, id, 12);
+      for (const shown of [12, 0, undefined])
+        await refusedClean(s, id, press(s, kind, id, shown, user), "RETURN_CREDIT_CONSUMED");
+      await prisma.user.update({ where: { id: row.id }, data: { deniedPermissionGroups: [] } });
+      expect((await press(s, kind, id, 12, user)).cashInvoice.amount).toBe(12);
+    });
+
+    it("two pay-outs on two days: a line for each, with its own day and amount", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      await payOut(s, id, 5);
+      await payOut(s, id, 7);
+      for (const [amount, day] of [
+        [5, "20"],
+        [7, "22"],
+      ] as const)
+        await prisma.customerRefund.updateMany({
+          where: { tenantId: s.tenantId, amount },
+          data: { refundedAt: new Date(`2026-12-${day}T18:00:00Z`) },
+        });
+      await undo(s, kind, id);
+      const [bill, ...more] = await cashInvoices(s);
+      expect(more).toEqual([]);
+      const lines = [...bill.items].sort((a, b) => a.position! - b.position!);
+      expect(lines.map((l) => [l.description.slice(0, 23), Number(l.subtotal)])).toEqual([
+        ["Cash paid out on Dec 20", 5],
+        ["Cash paid out on Dec 22", 7],
+      ]);
+      expect(Number(bill.total)).toBe(12);
+    });
+
+    it("pressed again after a lost answer: already undone, and it names the invoice", async () => {
+      const s = await seed();
+      const id = await giveBack(s, kind);
+      await payOut(s, id, 12);
+      const { cashInvoice } = await undo(s, kind, id);
+      const again: any = await press(s, kind, id, 12).catch((e) => e.getResponse());
+      expect(again).toMatchObject({
+        message: expect.stringMatching(/already cancelled/),
+        cashInvoice, // its own: other businesses have the same return number
+      });
+      expect(await cashInvoices(s)).toHaveLength(1);
+    });
+
+    it.each([
+      { said: "1 box", boxes: 1, pieces: 0, back: 12, credit: 24 },
+      { said: "1 box and 6 pieces", boxes: 1, pieces: 6, back: 18, credit: 36 },
+    ])("a line sold in boxes, $said back, paid out, undone: $credit owed", async (c) => {
+      const s = await seed({ boxed: true });
+      const before = await shelf(s);
+      const id = await giveBack(s, kind, c.pieces, c.boxes);
+      expect([Number((await memoOf(id)).amount), await shelf(s)]).toEqual([
+        c.credit,
+        before + c.back,
+      ]);
+      await payOut(s, id, c.credit);
+      expect(await previewCash(s, kind, id)).toMatchObject({
+        amount: c.credit,
+        overCredited: false,
+      });
+      expect((await undo(s, kind, id)).cashInvoice.amount).toBe(c.credit);
+      expect([await owes(s), await shelf(s)]).toEqual([c.credit.toFixed(2), before]);
+      // The same goods come back a second time, and that return is undone too.
+      const again = await giveBack(s, kind, c.pieces, c.boxes);
+      expect(await owes(s)).toBe("0.00");
+      await undo(s, kind, again);
+      expect([await owes(s), await shelf(s)]).toEqual([c.credit.toFixed(2), before]);
     });
 
     it("the page is told before the press", async () => {
@@ -430,7 +591,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       const s = await seed();
       const id = await giveBack(s, kind);
       await payOut(s, id, 12);
-      await Promise.all([refusal(undo(s, kind, id)), refusal(undo(s, kind, id))]);
+      await Promise.all([refusal(press(s, kind, id, 12)), refusal(press(s, kind, id, 12))]);
       expect(await cashInvoices(s)).toHaveLength(1);
       expect(await owes(s)).toBe("12.00");
     });
@@ -439,7 +600,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       for (let i = 0; i < 5; i++) {
         const s = await seed();
         const id = await giveBack(s, kind);
-        await Promise.all([refusal(undo(s, kind, id)), refusal(payOut(s, id, 12))]);
+        await Promise.all([refusal(press(s, kind, id, 12 * (i % 2))), refusal(payOut(s, id, 12))]);
         const out = await prisma.customerRefund.count({
           where: { tenantId: s.tenantId, status: "PAID" },
         });
@@ -583,6 +744,56 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       const plain = await figures(false);
       expect(plain).toEqual({ net: 12, tax: 1.2, commission: 1.2, owes: "0.00" });
       expect(await figures(true)).toEqual({ ...plain, owes: "13.20" });
+    });
+  });
+
+  /**
+   * 40 handed over, the bill cut to 6 ($12.00). `back`: pieces per return; `paid`: what left of each return's credit (null =
+   * all of it); `undo`: which return. `owed`: the right balance, or null where master's stop stays because another return of the
+   * sale keeps credit for pieces nobody was billed for.
+   */
+  describe("40 delivered, 6 billed", () => {
+    type Row = {
+      back: number[];
+      paid: Record<number, number | null>;
+      undo: number;
+      owed: string | null;
+    };
+    const rows: Row[] = [
+      { back: [4, 36], paid: { 1: null }, undo: 1, owed: null },
+      { back: [4, 36], paid: { 1: 1 }, undo: 1, owed: null },
+      { back: [5, 35], paid: { 1: null }, undo: 1, owed: null },
+      { back: [3, 8], paid: { 1: null }, undo: 1, owed: null },
+      { back: [2, 2, 36], paid: { 2: null }, undo: 2, owed: null },
+      { back: [4, 36], paid: { 0: null, 1: null }, undo: 1, owed: null },
+      { back: [4, 36], paid: { 0: null }, undo: 0, owed: "4.00" },
+      { back: [34, 6], paid: { 0: null }, undo: 0, owed: "12.00" },
+      { back: [6, 34], paid: { 0: null }, undo: 0, owed: "12.00" },
+    ];
+    it.each(rows)("$back back, paid out $paid, undo #$undo: $owed", async (row) => {
+      const s = await seed({ delivered: 40 });
+      await prisma.orderItem.updateMany({ where: { orderId: s.order.id }, data: { qty: 6 } });
+      const ids: string[] = [];
+      for (const [n, qty] of row.back.entries()) {
+        ids.push(await giveBack(s, "INLINE", qty));
+        if (n in row.paid)
+          await payOut(s, ids[n], row.paid[n] ?? Number((await memoOf(ids[n])).amount));
+      }
+      const id = ids[row.undo];
+      const cash = await previewCash(s, "INLINE", id);
+      expect(cash).toMatchObject({ canBill: true, overCredited: row.owed === null });
+      const at = await owes(s);
+      if (row.owed !== null) {
+        await undo(s, "INLINE", id);
+        return expect(await owes(s)).toBe(row.owed);
+      }
+      for (const shown of [undefined, cash!.amount])
+        expect(await refusal(press(s, "INLINE", id, shown))).toMatchObject({
+          status: 400,
+          code: "RETURN_CREDIT_CONSUMED",
+        });
+      expect(await cashInvoices(s)).toEqual([]);
+      expect(await owes(s)).toBe(at);
     });
   });
 });

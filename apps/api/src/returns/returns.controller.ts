@@ -32,6 +32,7 @@ import { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
 import { CaptureInlineReturnDto } from "./dto/capture-inline-return.dto";
 import { ApproveInlineReturnDto } from "./dto/approve-inline-return.dto";
 import { RefundInlineReturnDto } from "./dto/refund-inline-return.dto";
+import { UndoReturnDto } from "./dto/undo-return.dto";
 import { CreateReturnBodyDto } from "./dto/create-return.dto";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
@@ -174,8 +175,12 @@ export class ReturnsController {
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   @UseGuards(AddonGuard)
   @RequireAddon("orders_inline_returns")
-  cancelInline(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.inlineReturns.cancel(id, user);
+  cancelInline(
+    @Param("id") id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto?: UndoReturnDto,
+  ) {
+    return this.inlineReturns.cancel(id, user, dto?.expectedCash);
   }
 
   // Parked restocks (B665 follow-up): a STANDARD return's restock whose sold-line pack was unknown. Declared
@@ -307,7 +312,7 @@ export class ReturnsController {
   @RequirePermission("ORDERS", "FINANCE")
   @Post(":id/undo")
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
-  undo(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.returnUndo.undo(id, user);
+  undo(@Param("id") id: string, @CurrentUser() user: JwtPayload, @Body() dto?: UndoReturnDto) {
+    return this.returnUndo.undo(id, user, dto?.expectedCash);
   }
 }

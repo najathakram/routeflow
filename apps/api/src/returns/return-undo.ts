@@ -16,7 +16,7 @@ import { creditPaymentTargets, lockCreditNotes } from "../credit-notes/credit-no
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { withAfterCommit } from "../common/after-commit";
-import { billCashLeftInTx, readCashLeft, takeCashOffMemoInTx } from "./cash-left";
+import { alreadyUndone, billCashLeftInTx, readCashLeft, shownCash } from "./cash-left";
 import { ReturnsService } from "./returns.service";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
 
@@ -169,8 +169,9 @@ export class ReturnUndoService {
     };
   }
 
-  async undo(id: string, user: JwtPayload) {
+  async undo(id: string, user: JwtPayload, expectedCash?: number) {
     const tenantId = this.prisma.getTenantId();
+    const shown = await shownCash(this.prisma, user, expectedCash);
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
     const result = await withAfterCommit(this.prisma, async (tx: any, after) => {
       voidedNote = undefined; // a retried attempt starts clean
@@ -181,6 +182,10 @@ export class ReturnUndoService {
       await tx.$executeRaw`SELECT id FROM "Return" WHERE id = ${id} FOR UPDATE`;
       const fresh: UndoRow | null = await tx.return.findFirst({ where: { id }, select: UNDO_ROW });
       if (!fresh) throw new NotFoundException("Return not found");
+      if (fresh.status === "CANCELLED")
+        throw new ConflictException(
+          await alreadyUndone(tx, fresh, "This return is already cancelled."),
+        );
       const creditNoteId = undoableNote(fresh);
       const ret = await ledgerDocumentTargets(tx, { returnId: id });
       const note = await ledgerDocumentTargets(tx, { creditNoteId });
@@ -216,14 +221,13 @@ export class ReturnUndoService {
       let amendedPeriod: FiledPeriod | null = moved.amendedPeriod;
       // Pulls back every live payment of this ONE memo and voids it; RETURN_CREDIT_CONSUMED if some use can't be traced.
       // W-3361: what was paid out of it moves off first and is billed.
-      const cash = await takeCashOffMemoInTx(this.creditNotes, tx, tenantId, {
+      const cashInvoice = await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, {
         ...fresh,
         creditNoteId,
+        tenantId,
+        shown,
       });
       const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
-      const cashInvoice = cash
-        ? await billCashLeftInTx(this.creditNotes, this.gateway, tx, after, cash.tenantId, [cash])
-        : null;
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;
       voidedNote = cancelledNote?.voided;
       await tx.orderCreditNote.deleteMany({ where: { creditNoteId } });

@@ -234,7 +234,7 @@ import {
 import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock"; // W-2009
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
-import { assertNotFeeInvoice } from "./nsf-fee-invoice";
+import { assertNotFeeInvoice, feeLinePriceLocked } from "./nsf-fee-invoice";
 import {
   orderInvoiceDue,
   orderInvoiceText,
@@ -4037,12 +4037,10 @@ export class InvoicesService {
       unitAware.assertNoUnitAwareLines(invoice.items, "re-priced across invoices");
     }
     // #2392 (d) / SA-478: the NSF bounce-fee line is a system charge, never re-priced by hand.
-    const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
-    if (dto.items.some((i) => nsfIds.has(i.itemId))) {
-      throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
-      );
-    }
+    const fee = invoice.items.find(
+      (li) => isNsfLine(li) && dto.items.some((i) => i.itemId === li.id),
+    );
+    if (fee) throw new BadRequestException(feeLinePriceLocked(fee));
 
     // F03/R3: category (excise) tax follows the customer's exemption exactly like
     // the regular sales tax — foldCategoryTax zeroes every line's snapshot at creation
