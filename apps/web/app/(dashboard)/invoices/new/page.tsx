@@ -46,7 +46,7 @@ import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
-import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
+import { draftSaveStop, isInvoiceStale } from "@/lib/invoice-stale";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
@@ -143,7 +143,7 @@ import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
-import { useInvoiceCreateAnswer } from "./invoice-create-answer";
+import { OPENED, staleCopy, useInvoiceCreateAnswer } from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
@@ -167,10 +167,6 @@ import {
 } from "./_components/use-sale-submit";
 
 // ─── Line item row ────────────────────────────────────────────────────────────
-
-const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
-const STALE_AFTER_LOST_COPY =
-  "This save didn't go through. An earlier one may have. Open the invoice to check.";
 
 /**
  * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
@@ -199,7 +195,9 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const updateInvoice = useUpdateInvoice({ muted: useMutedWhileOpen(outcomeUnknown) }); // W-2977: this page words it
+  const updateInvoice = useUpdateInvoice({
+    muted: useMutedWhileOpen((e) => outcomeUnknown(e) || draftSaveStop(e) === "gone"), // W-2977: this page words it
+  });
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
@@ -257,21 +255,21 @@ export default function NewInvoicePage() {
   /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
   const lostSave = React.useRef(false);
   /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
-  async function upsertDraft(dto: unknown): Promise<string> {
-    const liveId = await alignDraft(dto, currentDraftId);
+  async function upsertDraft(dto: unknown, live = currentDraftId): Promise<string> {
+    const liveId = await alignDraft(dto, live);
     if (liveId) {
+      const acked = rw.attach(dto as object); // row 510: the ack rides one request, so a new invoice takes it along
       let saved: any;
       try {
-        saved = await updateInvoice.mutateAsync(
-          rw.attach({
-            id: liveId,
-            ...(dto as object),
-            expectedUpdatedAt: draftToken.current,
-          }) as any, // row 510: the ack, after a restriction warning
-        );
+        saved = await updateInvoice.mutateAsync({
+          id: liveId,
+          ...acked,
+          expectedUpdatedAt: draftToken.current,
+        } as any);
       } catch (e) {
+        if (draftSaveStop(e) === "gone") return upsertDraft(acked, null); // W-3358: a new one, same press
         lostSave.current ||= outcomeUnknown(e);
-        throw e;
+        throw sayLost(e, liveId) ? OPENED : e;
       }
       lostSave.current = false;
       draftToken.current = saved?.updatedAt;
@@ -282,24 +280,18 @@ export default function NewInvoicePage() {
         rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
       ),
       draft.clear,
+      !!currentDraftId,
     );
+    lostSave.current = false;
     draftToken.current = created?.updatedAt;
     draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
     return created.id;
   }
-  /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
-  const staleCopy = (err: unknown) => {
-    const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
-    if (!lostSave.current) return copy;
-    if (copy) return STALE_AFTER_LOST_COPY;
-    // A preview or download saves first, so its lost answer lands here too.
-    return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
-  };
-  /** After a lost answer, says so with the way to check; false when there is nothing of that kind to say. */
+  /** After a lost answer or a stopped save, says so with the way to check; false when it is neither. */
   const sayLost = (err: unknown, id: string) => {
-    const title = lostSave.current ? staleCopy(err) : undefined;
+    const title = staleCopy(err, lostSave.current);
     if (!title) return false;
     // A new tab: this page has no leave question, and what was typed stays here.
     const open = () => window.open(`/invoices/${id}`, "_blank", "noopener");
@@ -1406,7 +1398,6 @@ export default function NewInvoicePage() {
         title: "Couldn't build preview",
         description:
           invoiceCreateKeyCopy(err) ??
-          staleCopy(err) ??
           unitRefusal(err, lines) ??
           codedToastCopy(err) ??
           "Check your inputs and try again.",
@@ -1456,7 +1447,6 @@ export default function NewInvoicePage() {
         title: "Couldn't generate PDF",
         description:
           invoiceCreateKeyCopy(err) ??
-          staleCopy(err) ??
           unitRefusal(err, lines) ??
           codedToastCopy(err) ??
           "Please try again.",
@@ -1467,10 +1457,13 @@ export default function NewInvoicePage() {
     }
   }
 
+  const [sending, setSending] = React.useState(false);
   async function handleSendFromPreview() {
     if (!currentDraftId || priceBlocked) return;
+    setSending(true);
     try {
-      await apiClient.post(`/invoices/${currentDraftId}/send`);
+      const seen = { expectedUpdatedAt: draftToken.current };
+      await apiClient.post(`/invoices/${currentDraftId}/send`, seen);
       draft.clear();
       toast({
         title: "Invoice sent",
@@ -1478,7 +1471,15 @@ export default function NewInvoicePage() {
         variant: "success",
       });
       router.push(`/invoices/${currentDraftId}`);
-    } catch {
+    } catch (err) {
+      if (isInvoiceStale(err)) {
+        draft.clear();
+        const title =
+          "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+        toast({ title, variant: "info", duration: LONG_TOAST_MS });
+        return router.push(`/invoices/${currentDraftId}`);
+      }
+      setSending(false);
       toast({
         title: "Send failed",
         description: "Please try again from the invoice detail page.",
@@ -1510,12 +1511,13 @@ export default function NewInvoicePage() {
       updateInvoice.mutate(
         rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
-          onSuccess: async () => {
+          onSuccess: async (saved) => {
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
               try {
-                await apiClient.post(`/invoices/${live}/send`);
+                const seen = { expectedUpdatedAt: saved?.updatedAt };
+                await apiClient.post(`/invoices/${live}/send`, seen);
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
@@ -1533,12 +1535,12 @@ export default function NewInvoicePage() {
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
             if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
+            if (draftSaveStop(err) === "gone") return handleSubmit(sendNow, lines, null); // W-3358
             lostSave.current ||= outcomeUnknown(err);
             if (sayLost(err, live)) return;
             toast({
               title: "Failed to save invoice",
               description:
-                staleCopy(err) ??
                 unitRefusal(err, lines) ??
                 codedToastCopy(err) ??
                 "Please check your inputs and try again.",
@@ -1555,7 +1557,7 @@ export default function NewInvoicePage() {
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
         draft.clear();
-        if (!answer.replayed(invoice))
+        if (!answer.replayed(invoice, !!currentDraftId, sendNow))
           toast({
             title: sendNow ? "Invoice sent" : "Draft saved",
             description: sendNow
@@ -1566,7 +1568,7 @@ export default function NewInvoicePage() {
         router.push(`/invoices/${invoice.id}`);
       },
       onError: (err: unknown) => {
-        if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
+        if (rw.handle(err, () => handleSubmit(sendNow, lines, live))) return; // row 510
         if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
         // Row 466: the draft was committed and only the send failed. Open it; never offer a
         // second create (a retry here would duplicate the invoice).
@@ -2821,7 +2823,7 @@ export default function NewInvoicePage() {
                 <Button
                   className="shrink-0 max-sm:h-11"
                   onClick={handleSendFromPreview}
-                  disabled={previewLoading || priceBlocked}
+                  disabled={previewLoading || priceBlocked || sending}
                 >
                   Send invoice
                 </Button>

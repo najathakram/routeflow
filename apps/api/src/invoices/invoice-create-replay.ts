@@ -133,16 +133,19 @@ export function invoiceCreateReplay(
     deliver<T extends { id: string; status?: string; updatedAt?: Date }, R>(
       invoice: T,
       send: boolean | undefined,
-      sendInvoice: (id: string) => Promise<R>,
+      sendInvoice: (id: string, seen?: { expectedUpdatedAt?: string }) => Promise<R>,
     ): Promise<R> | T {
-      const go = send && (!replayed || (committedReplay && invoice.status === "DRAFT"));
+      const unsent = committedReplay && invoice.status === "DRAFT";
+      const moved = !!madeAt && +new Date(madeAt) !== +invoice.updatedAt!;
+      const go = send && (!replayed || (unsent && !moved));
+      const seen = { expectedUpdatedAt: madeAt };
       const out = go
-        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id))
+        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id, seen))
         : invoice;
       // W-2754: the client says "already saved" instead of claiming a new invoice.
       if (!replayed) return out;
       // W-3358: saved again since its create, so the page opens it instead of saving its older form over it.
-      const changedSince = !send && !!madeAt && +new Date(madeAt) !== +invoice.updatedAt!;
+      const changedSince = moved && (!send || unsent); // a sent one was moved by its own send
       return Promise.resolve(out as R).then((answer) => ({
         ...answer,
         replayed: true,

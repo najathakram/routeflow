@@ -310,6 +310,64 @@ describeDb(
       };
     }
 
+    describe("W-3358: a send that names the version it was shown", () => {
+      const read = (id: string) => prisma.invoice.findUniqueOrThrow({ where: { id } });
+      const sendAs = (s: { tenantId: string; invoiceId: string }, version?: Date) =>
+        tenantCtx.run(s.tenantId, () =>
+          invoicesService.send(s.invoiceId, {
+            allowPreDelivery: true,
+            expectedUpdatedAt: version?.toISOString(),
+          } as any),
+        );
+      const change = `UPDATE "Invoice" SET total=20, "updatedAt"="updatedAt" + interval '1 second' WHERE id=$1`;
+      const expectNothingSent = async (id: string, e: any) => {
+        expect(e?.getResponse?.()).toMatchObject({ code: "INVOICE_STALE" });
+        const now = await read(id);
+        expect(now).toMatchObject({ status: "DRAFT", sentAt: null });
+        expect(Number(now.total)).toBe(20);
+        expect(mockCreditNotes.autoApplyOldestCreditsInTx).not.toHaveBeenCalled();
+        return now;
+      };
+      beforeEach(() => mockCreditNotes.autoApplyOldestCreditsInTx.mockClear());
+
+      it("changed since: 409 INVOICE_STALE, still DRAFT, no credit used, its time not moved", async () => {
+        const s = await seed("v1", "DRAFT");
+        const seen = (await read(s.invoiceId)).updatedAt;
+        await prisma.$executeRawUnsafe(change, s.invoiceId);
+        const changed = await read(s.invoiceId);
+        const e = await sendAs(s, seen).catch((x) => x);
+        const now = await expectNothingSent(s.invoiceId, e);
+        expect(now.updatedAt).toEqual(changed.updatedAt);
+      });
+
+      it("changed between the first check and the lock: 409 INVOICE_STALE too", async () => {
+        const s = await seed("v2", "DRAFT");
+        const seen = (await read(s.invoiceId)).updatedAt;
+        const r = await interleave(
+          s.invoiceId,
+          () => sendAs(s, seen),
+          async (c) => {
+            await c.query(change, [s.invoiceId]);
+          },
+        );
+        expect(r.notBlocked).toBeUndefined();
+        expect(r.ok).toBe(false);
+        await expectNothingSent(s.invoiceId, r.e);
+      });
+
+      it.each([
+        ["no version sends it as it is now", false],
+        ["the right version sends it", true],
+      ])("%s", async (label, named) => {
+        const s = await seed(named ? "v4" : "v3", "DRAFT");
+        if (!named) await prisma.$executeRawUnsafe(change, s.invoiceId);
+        const seen = (await read(s.invoiceId)).updatedAt;
+        const sent: any = await sendAs(s, named ? seen : undefined);
+        expect(label && sent.status).toBe("SENT");
+        expect(Number(sent.total)).toBe(named ? 50 : 20);
+      });
+    });
+
     it("(a1) send(): VOID committed between the pre-read and the lock ⇒ 400, status stays VOID, no sentAt, no email", async () => {
       const s = await seed("a1", "DRAFT");
       const e0 = emails();

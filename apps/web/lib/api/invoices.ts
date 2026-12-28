@@ -552,15 +552,16 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
         });
         keys.renew(key);
         // W-3296: set here, never by the server: a post after a 410 made a new invoice in place of the removed one.
-        const after410 = tries || key.endsWith("~1");
+        const after410 = tries || key.includes("~");
         return after410 && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
       } catch (err) {
         const removed = isInvoiceReplayTargetRemoved(err);
         if (!removed && !isInvoiceCreateKeyReused(err)) throw err;
-        // The next key is made from the removed one, so a second tab with the same draft lands on the same invoice.
-        keys.renew(key, removed && !key.endsWith("~1") ? key + "~1" : undefined);
-        // 410: post again by itself. A 409 is told when the person pressed, and posted again when they did not.
-        if (tries > 1 || (!removed && !tries)) throw err;
+        // The next key counts on from the removed one, so the same draft opened twice lands on the same invoice.
+        const [first, n = 0] = key.split("~");
+        keys.renew(key, removed ? `${first}~${Number(n) + 1}` : undefined);
+        // 410: post again by itself, ten posts at most. A 409 is told when the person pressed, posted again when not.
+        if (tries >= 9 || (!removed && !tries)) throw err;
         return send(dto, _ctx, tries + 1);
       }
     },

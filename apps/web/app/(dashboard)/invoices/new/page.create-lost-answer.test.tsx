@@ -12,12 +12,19 @@ import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast
  */
 
 window.HTMLElement.prototype.scrollIntoView = jest.fn();
+URL.createObjectURL = jest.fn(() => "blob:preview");
+URL.revokeObjectURL = jest.fn();
+jest.mock("@/lib/fetch-pdf-blob", () => ({ fetchPdfBlob: async () => new Blob() }));
 
 const UNCONFIRMED =
   "We couldn't confirm that your invoice was saved. Press Save again. It won't be made twice.";
 const REPLAYED = "Your earlier invoice had already been saved. No second invoice was made.";
 const CHANGED =
   "Your earlier invoice was already saved and has been updated since. Here is the latest.";
+const CHANGED_UNSENT =
+  "Your earlier invoice was already saved and has been updated since, so nothing was sent. Here is the latest.";
+const ELSEWHERE =
+  "This invoice was changed somewhere else after you last saved it, so this save didn't go through. Open it to see the latest. What you typed stays here.";
 const REPLACED = "Your earlier invoice was voided or deleted, so this is a new one.";
 
 const mockPush = jest.fn();
@@ -403,15 +410,16 @@ describe("W-2762: the create key survives a lost answer", () => {
     expect(keyOf(1)).not.toBe(keyOf(0));
   });
 
-  // Save and send never gets the flag: the send itself moves the time.
-  it.each(BUTTONS.filter(([n]) => n !== "Save and send"))(
+  it.each(BUTTONS)(
     "W-3358: %s answered by an invoice saved again since: it is opened, never saved over",
-    async (_n, b) => {
+    async (n, b) => {
       mockPost.mockResolvedValue({ data: { id: "inv-1", replayed: true, changedSince: true } });
       const { user } = await open();
       await press(user, b);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
-      expect(toasts().map((t) => t.title)).toEqual([CHANGED]);
+      expect(toasts().map((t) => t.title)).toEqual([
+        n === "Save and send" ? CHANGED_UNSENT : CHANGED,
+      ]);
       expect(mockGet).not.toHaveBeenCalledWith("/invoices/inv-1/pdf");
       expect(window.localStorage.getItem(KEY)).toBeNull(); // else a restore would make a second one
     },
@@ -545,11 +553,11 @@ describe("W-2977: a draft's save answer is lost", () => {
     const user = await draftOpen();
     mockPatch.mockRejectedValueOnce(fail()).mockRejectedValueOnce(stale());
     await press(user, button);
-    await waitFor(() => expect(said(title)).toHaveLength(1));
-    expect(said(title)[0].description).toBe(LOST);
+    await waitFor(() => expect(said(LOST)).toHaveLength(1));
     await press(user, button);
-    await waitFor(() => expect(said(title)).toHaveLength(2));
-    expect(said(title)[1].description).toBe(STALE);
+    await waitFor(() => expect(said(STALE)).toHaveLength(1));
+    expect(said(STALE)[0].action.label).toBe("Open invoice");
+    expect(said(title)).toHaveLength(0); // one message
     expect(app).not.toHaveBeenCalled();
   });
 
@@ -564,17 +572,198 @@ describe("W-2977: a draft's save answer is lost", () => {
     await press(user, SAVE);
     await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
     await press(user, SAVE);
-    await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(2));
-    expect(said("Failed to save invoice")[1].description).toMatch(/^Someone else saved/);
+    await waitFor(() => expect(said(ELSEWHERE)).toHaveLength(1));
   });
 
-  it("stale with no lost save before it still says someone else", async () => {
+  const refused = (body: object) => fail(409, { code: "INVOICE_EDIT_REFUSED", ...body });
+  /** One message with a way to the invoice; what was typed is still on the form. */
+  async function expectStopped(title = ELSEWHERE, id = "inv-1") {
+    await waitFor(() => expect(said(title)).toHaveLength(1));
+    expect(toasts()).toHaveLength(1);
+    expect(JSON.stringify(toasts())).not.toMatch(/reload|connection/i);
+    expect(app).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Widget two")).toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
+    const opened = jest.spyOn(window, "open").mockReturnValue(null);
+    said(title)[0].action.onClick();
+    expect(opened).toHaveBeenCalledWith(`/invoices/${id}`, "_blank", "noopener");
+    opened.mockRestore();
+  }
+  it.each(
+    BUTTONS.flatMap(([n, b]) => [
+      [n, "changed", b, stale],
+      [n, "sent by somebody else", b, () => refused({ reason: "NOT_ADMIN" })],
+    ]) as Array<[string, string, RegExp, () => unknown]>,
+  )("W-3358: %s on an invoice %s since: says so, with a way to it", async (_n, _w, b, answer) => {
     const user = await draftOpen();
-    mockPatch.mockRejectedValueOnce(stale());
+    await user.type(screen.getByDisplayValue("Widget"), " two");
+    mockPatch.mockRejectedValue(answer());
+    await press(user, b);
+    await expectStopped();
+    expect(creates()).toHaveLength(1);
+  });
+
+  it("W-3358: Save after a customer change on an invoice changed since: one new draft for that customer, inv-1 left alone", async () => {
+    const user = await draftOpen();
+    await pickBeta(user);
+    moves(movedStale());
+    mockPatch.mockResolvedValue({ data: { updatedAt: "N2" } });
+    await press(user, SAVE);
+    await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-2"]]));
+    expect(creates()).toHaveLength(2);
+    expect(bodyOf(1)).toMatchObject({ customerId: "cust-2" });
+    expect(mockPatch.mock.calls.map((c) => c[0])).toEqual(["/invoices/inv-2"]);
+  });
+
+  it("W-3358: a refusal that is about the amounts on an unsent draft keeps its own words", async () => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValue(refused({ reason: "CREDIT", draft: true }));
     await press(user, SAVE);
     await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
-    expect(said("Failed to save invoice")[0].description).toMatch(/^Someone else saved/);
+    expect(said(ELSEWHERE)).toHaveLength(0);
   });
+
+  const GONE: Array<[string, () => unknown]> = [
+    ["voided", () => refused({ reason: "VOID" })],
+    ["deleted", () => fail(404, { message: "Invoice not found" })],
+  ];
+  it.each(
+    BUTTONS.flatMap(([n, b]) => GONE.map(([w, e]) => [n, w, b, e])) as Array<
+      [string, string, RegExp, () => unknown]
+    >,
+  )("W-3358: %s after the invoice was %s: one press makes a new one", async (n, _w, b, gone) => {
+    const user = await draftOpen();
+    mockPost.mockResolvedValue({ data: { id: "inv-2", invoiceNumber: "INV-2", updatedAt: "N1" } });
+    mockPatch.mockImplementation((url: string) =>
+      url === "/invoices/inv-1" ? Promise.reject(gone()) : Promise.resolve({ data: {} }),
+    );
+    await press(user, b);
+    await waitFor(() => expect(creates()).toHaveLength(2));
+    expect(bodyOf(1)).toMatchObject({ items: [{ unitPrice: 9.99 }] });
+    if (n === "Save and send") expect(bodyOf(1)).toMatchObject({ send: true });
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    await waitFor(() => expect(said(REPLACED)).toHaveLength(1));
+    expect(app).not.toHaveBeenCalled();
+    if (n === "Preview" || n === "Download") {
+      await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/inv-2/pdf"));
+      await waitFor(() => expect(screen.getByRole("button", { name: SAVE })).toBeEnabled());
+      await press(user, SAVE); // and the form now belongs to the new one
+      await waitFor(() => expect(mockPatch.mock.calls.at(-1)?.[0]).toBe("/invoices/inv-2"));
+      expect(mockPatch.mock.calls.at(-1)?.[1]).toMatchObject({ expectedUpdatedAt: "N1" });
+      expect(creates()).toHaveLength(2);
+    } else await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-2"]]));
+  });
+
+  it("W-3358: deleted, then Save for another customer: one new invoice for that customer", async () => {
+    const user = await draftOpen();
+    await pickBeta(user);
+    moves(fail(404, { message: "Invoice not found" }));
+    mockPatch.mockResolvedValue({ data: { updatedAt: "N2" } });
+    await press(user, SAVE);
+    await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-2"]]));
+    expect(creates()).toHaveLength(2);
+    expect(bodyOf(1)).toMatchObject({ customerId: "cust-2" });
+    expect(said(REPLACED)).toHaveLength(1);
+  });
+
+  it("W-3358: a 404 for a line's product: one message, no new invoice, and the next Save is still the old draft's", async () => {
+    const user = await draftOpen();
+    const gone = fail(404, { message: "Product not found" });
+    mockPatch.mockRejectedValueOnce(gone).mockResolvedValue({ data: { updatedAt: "T9" } });
+    mockPost.mockRejectedValueOnce(gone);
+    await press(user, SAVE);
+    await waitFor(() => expect(creates()).toHaveLength(2)); // the refused one
+    await waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(said(REPLACED)).toHaveLength(0);
+    await press(user, SAVE);
+    await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+    expect(mockPatch.mock.calls.map((c) => c[0])).toEqual(["/invoices/inv-1", "/invoices/inv-1"]);
+    expect(creates()).toHaveLength(2);
+  });
+
+  describe("W-3358: Send invoice in the preview window", () => {
+    const UNSENT =
+      "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+    const sends = () => mockPost.mock.calls.filter((c) => String(c[0]).endsWith("/send"));
+    /** The window open on an invoice of 9.99, made as version T1. */
+    async function previewed(answer: () => Promise<unknown>) {
+      const { user } = await open(undefined, "Acme Co", app);
+      mockGet.mockResolvedValue({ data: { url: "/pdf" } });
+      mockPost.mockImplementation((url: string) =>
+        url.endsWith("/send")
+          ? answer()
+          : Promise.resolve({ data: { id: "inv-1", updatedAt: "T1" } }),
+      );
+      await press(user, /^preview$/i);
+      const send = await screen.findByRole("button", { name: /send invoice/i });
+      await waitFor(() => expect(send).toBeEnabled());
+      return { user, send };
+    }
+
+    it("changed since: nothing is sent, the latest opens, and it says so", async () => {
+      const { user, send } = await previewed(() => Promise.reject(stale()));
+      await user.click(send);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      expect(sends()).toEqual([["/invoices/inv-1/send", { expectedUpdatedAt: "T1" }]]);
+      expect(toasts().map((t) => t.title)).toEqual([UNSENT]);
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it("not changed: one press sends it", async () => {
+      const { user, send } = await previewed(() => Promise.resolve({ data: {} }));
+      await user.click(send);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      expect(toasts().map((t) => t.title)).toEqual(["Invoice sent"]);
+    });
+
+    it("two quick presses are one send; a failed one can be pressed again", async () => {
+      let drop!: (e: unknown) => void;
+      const { user, send } = await previewed(() => new Promise((_r, no) => (drop = no)));
+      await user.dblClick(send);
+      expect(sends()).toHaveLength(1);
+      await act(async () => drop(fail(500)));
+      await waitFor(() => expect(said("Send failed")).toHaveLength(1));
+      expect(send).toBeEnabled();
+    });
+  });
+
+  it("W-3358: Save and send on a previewed draft sends the version its own save made", async () => {
+    const user = await draftOpen();
+    mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
+    await press(user, /save and send/i);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", { expectedUpdatedAt: "T2" });
+    expect(said("Invoice sent")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Save as draft", SAVE],
+    ["Preview", /^preview$/i],
+  ])(
+    "W-3358: %s, a restriction warning on the new invoice: Sell anyway makes it",
+    async (_n, b) => {
+      const user = await draftOpen();
+      mockPatch.mockRejectedValue(refused({ reason: "VOID" }));
+      const line = { lineKey: "n:0", productId: "prod-1", displayName: "Widget", outcome: "BLOCK" };
+      const rules = [{ id: "r1", states: ["CA"], legal: true, reasonText: "Restricted in CA." }];
+      mockPost.mockImplementation((_url: string, body: { warningHash?: string }) =>
+        body.warningHash
+          ? Promise.resolve({ data: { id: "inv-2" } })
+          : Promise.reject(
+              fail(409, {
+                ...{ code: "RESTRICTION_WARNING", message: "Restricted.", warningHash: "rw1:abc" },
+                lines: [{ ...line, rules }],
+              }),
+            ),
+      );
+      await press(user, b);
+      await user.type(await screen.findByPlaceholderText("Why is this sale OK?"), "Owner approved");
+      await user.click(screen.getByRole("button", { name: "Sell anyway" }));
+      await waitFor(() => expect(said(REPLACED)).toHaveLength(1));
+      expect(creates().filter((c) => (c[1] as any).warningHash)).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: "Sell anyway" })).not.toBeInTheDocument();
+    },
+  );
 
   it.each(BUTTONS.slice(0, 2))(
     "W-3358: %s, changed to 20.00 while the PDF was made: 20.00 stays and nothing is sent",
@@ -598,9 +787,8 @@ describe("W-2977: a draft's save answer is lost", () => {
       await press(user, button);
       await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
       expect(db.price).toBe(20);
-      expect(mockPost).not.toHaveBeenCalledWith("/invoices/inv-1/send");
-      await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
-      expect(said("Failed to save invoice")[0].description).toMatch(/^Someone else saved/);
+      expect(mockPost.mock.calls.filter((c) => c[0] === "/invoices/inv-1/send")).toEqual([]);
+      await waitFor(() => expect(said(ELSEWHERE)).toHaveLength(1));
     },
   );
 
@@ -612,8 +800,7 @@ describe("W-2977: a draft's save answer is lost", () => {
     await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
     expect(said(LOST)).toHaveLength(0);
     await press(user, SAVE);
-    await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(2));
-    expect(said("Failed to save invoice")[1].description).toMatch(/^Someone else saved/);
+    await waitFor(() => expect(said(ELSEWHERE)).toHaveLength(1));
   });
 
   it("the page is left while the save is out: the app says the answer was lost", async () => {

@@ -3,6 +3,8 @@ import { useRouter } from "next/navigation";
 import type { useToast } from "@routeflow/ui/web";
 import { isInvoiceCreateKeyReused } from "@routeflow/types/sale-attempt";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { draftSaveStop } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 
 /** W-2762 / W-2754: what the composer says about a create whose answer was lost, or that was answered by a replay. */
@@ -11,11 +13,17 @@ const UNCONFIRMED_COPY =
 const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
-const CHANGED_COPY =
-  "Your earlier invoice was already saved and has been updated since. Here is the latest.";
-/** Thrown by `create` once it has opened that invoice; the caller stops without a word. */
-const OPENED = new Error("opened");
+const changedCopy = (send: boolean) =>
+  `Your earlier invoice was already saved and has been updated since${send ? ", so nothing was sent" : ""}. Here is the latest.`;
+/** Thrown once an invoice was opened, or offered in a message; the caller stops without a word. */
+export const OPENED = new Error("opened");
 const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";
+
+const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
+const CHANGED_ELSEWHERE_COPY =
+  "This invoice was changed somewhere else after you last saved it, so this save didn't go through. Open it to see the latest. What you typed stays here.";
+const STALE_AFTER_LOST_COPY =
+  "This save didn't go through. An earlier one may have. Open the invoice to check.";
 
 type CreateAnswer = { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean };
 
@@ -31,11 +39,11 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       shown = undefined;
     };
     /** True when the answer is a replay, and then it was said. A new invoice for a removed one is said too. */
-    const replayed = (invoice: CreateAnswer | undefined) => {
-      if (invoice?.replacedRemoved)
+    const replayed = (invoice: CreateAnswer | undefined, gone = false, send = false) => {
+      if (invoice?.replacedRemoved || (gone && !invoice?.replayed))
         api.current.toast({ title: REPLACED_COPY, variant: "info", duration: LONG_TOAST_MS });
       if (!invoice?.replayed) return false;
-      const title = invoice.changedSince ? CHANGED_COPY : REPLAYED_COPY;
+      const title = invoice.changedSince ? changedCopy(send) : REPLAYED_COPY;
       api.current.toast({ title, variant: "info", duration: LONG_TOAST_MS });
       return true;
     };
@@ -79,10 +87,11 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       async create<T extends CreateAnswer & { id: string }>(
         call: Promise<T>,
         saved?: () => void,
+        gone?: boolean, // the invoice this form had was voided or deleted
       ): Promise<T> {
         try {
           const invoice = await call;
-          replayed(invoice);
+          replayed(invoice, gone);
           if (!invoice.changedSince) return invoice;
           saved?.();
           router.current.push(`/invoices/${invoice.id}`);
@@ -98,3 +107,12 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
   React.useEffect(() => answer.close, [answer]);
   return answer;
 }
+
+/** H4: this draft was changed since the composer last saw it: fixed copy, never the server's. */
+export const staleCopy = (err: unknown, lostSave: boolean) => {
+  const copy = draftSaveStop(err) ? CHANGED_ELSEWHERE_COPY : undefined;
+  if (!lostSave) return copy;
+  if (copy) return STALE_AFTER_LOST_COPY;
+  // A preview or download saves first, so its lost answer lands here too.
+  return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
+};
