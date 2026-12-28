@@ -6,7 +6,6 @@ import { PriceReason } from "@/components/PriceReason";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -46,7 +45,7 @@ import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
-import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
+import { isInvoiceStale } from "@/lib/invoice-stale";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
@@ -143,11 +142,19 @@ import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
-import { useInvoiceCreateAnswer } from "./invoice-create-answer";
+import {
+  OPENED,
+  sendDraft,
+  sendFailedToast,
+  staleCopy,
+  useInvoiceCreateAnswer,
+  useOpeningRouter,
+} from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
+import { useScanSlip } from "./use-scan-slip";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -167,10 +174,6 @@ import {
 } from "./_components/use-sale-submit";
 
 // ─── Line item row ────────────────────────────────────────────────────────────
-
-const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
-const STALE_AFTER_LOST_COPY =
-  "This save didn't go through. An earlier one may have. Open the invoice to check.";
 
 /**
  * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
@@ -195,7 +198,7 @@ const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const router = useRouter();
+  const router = useOpeningRouter();
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
@@ -217,7 +220,7 @@ export default function NewInvoicePage() {
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
-  const answer = useInvoiceCreateAnswer(toaster);
+  const answer = useInvoiceCreateAnswer(toaster, router);
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const [moreMenuH, setMoreMenuH] = React.useState(0);
@@ -251,7 +254,7 @@ export default function NewInvoicePage() {
   // Track the draft id we've previewed so subsequent "Preview" clicks update
   // the same draft instead of creating a new one each time.
   const [currentDraftId, setCurrentDraftId] = React.useState<string | null>(null);
-  // H4: the composer's own draft token: the updatedAt of the last create / update / read of THAT draft, sent as
+  // H4: the composer's own draft token: the updatedAt of the last create / update of THAT draft, sent as
   // expectedUpdatedAt on the next PATCH (a 409 INVOICE_STALE then means someone else changed it).
   const draftToken = React.useRef<string | undefined>(undefined);
   /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
@@ -271,7 +274,7 @@ export default function NewInvoicePage() {
         );
       } catch (e) {
         lostSave.current ||= outcomeUnknown(e);
-        throw e;
+        throw sayLost(e, liveId) ? OPENED : e;
       }
       lostSave.current = false;
       draftToken.current = saved?.updatedAt;
@@ -281,6 +284,7 @@ export default function NewInvoicePage() {
       createInvoice.mutateAsync(
         rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
       ),
+      draft.clear,
     );
     draftToken.current = created?.updatedAt;
     draftCustomer.current = (dto as { customerId?: string }).customerId;
@@ -288,17 +292,9 @@ export default function NewInvoicePage() {
     draft.clear(); // the invoice now exists as a server draft (ROW 447)
     return created.id;
   }
-  /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
-  const staleCopy = (err: unknown) => {
-    const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
-    if (!lostSave.current) return copy;
-    if (copy) return STALE_AFTER_LOST_COPY;
-    // A preview or download saves first, so its lost answer lands here too.
-    return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
-  };
-  /** After a lost answer, says so with the way to check; false when there is nothing of that kind to say. */
+  /** After a lost answer or a stopped save, says so with the way to check; false when it is neither. */
   const sayLost = (err: unknown, id: string) => {
-    const title = lostSave.current ? staleCopy(err) : undefined;
+    const title = staleCopy(err, lostSave.current);
     if (!title) return false;
     // A new tab: this page has no leave question, and what was typed stays here.
     const open = () => window.open(`/invoices/${id}`, "_blank", "noopener");
@@ -310,11 +306,6 @@ export default function NewInvoicePage() {
     });
     return true;
   };
-  /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
-  async function refreshDraftToken(id: string) {
-    const fresh = await apiClient.get<{ updatedAt?: string }>(`/invoices/${id}`);
-    draftToken.current = fresh.data?.updatedAt;
-  }
   const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
   const previewBlobRef = React.useRef<Blob | null>(null);
   const [previewLoading, setPreviewLoading] = React.useState(false);
@@ -517,10 +508,12 @@ export default function NewInvoicePage() {
   });
   const priceBlocked = pricingGate.blockSave;
   const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
-  const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  const saveBlocked = priceBlocked || termsInvalid;
+  const [mailing, setMailing] = React.useState(false);
+  const sending = mailing || router.opening; // W-3358: a second press is the same send, or a second invoice
+  const saveBlocked = priceBlocked || termsInvalid || sending;
+  const saleBlocked = priceBlocked || !!firstBadLine || sending;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
   const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
@@ -1146,6 +1139,7 @@ export default function NewInvoicePage() {
     idPrefix: "invoice-scan",
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
+  const slip = useScanSlip(items);
 
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
@@ -1304,18 +1298,10 @@ export default function NewInvoicePage() {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
       issueDate: issueDate || undefined,
-      // The form has two separate fields:
-      //   - `terms` = the Payment Terms dropdown ("Net 30" / "Due on Receipt"
-      //      etc.) which is used purely to drive the due-date calculator.
-      //   - `termsText` = the Terms & Conditions long-form textarea, which
-      //     is what the tenant configures in Settings → Invoicing → "Terms
-      //     & Conditions" and what gets pre-filled on this page.
-      // The invoice schema has a single `terms` column that we render under
-      // the "Terms & Conditions" section of the invoice and PDF — so we
-      // need to send the LONG text, not the dropdown selection. Sending the
-      // dropdown value here was overwriting tenant defaults with "Net 30",
-      // making the configured Terms & Conditions invisible on every new
-      // invoice. The dropdown's effect is preserved via dueDate above.
+      // Two form fields: `terms` is the Payment Terms dropdown ("Net 30") and only drives the due date (dueDate above).
+      // `termsText` is the Terms & Conditions text, pre-filled from Settings → Invoicing. The invoice's one `terms`
+      // column is printed as "Terms & Conditions", so the LONG text is sent. Sending the dropdown value here
+      // overwrote the business's own text with "Net 30" on every new invoice.
       terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
@@ -1391,7 +1377,6 @@ export default function NewInvoicePage() {
       const meta = await apiClient.get<{ url: string }>(`/invoices/${invoiceId}/pdf`, {
         params: { refresh: 1 },
       });
-      await refreshDraftToken(invoiceId);
       if (!meta.data?.url) {
         setPreviewUrl(null);
       } else {
@@ -1411,7 +1396,6 @@ export default function NewInvoicePage() {
         title: "Couldn't build preview",
         description:
           invoiceCreateKeyCopy(err) ??
-          staleCopy(err) ??
           unitRefusal(err, lines) ??
           codedToastCopy(err) ??
           "Check your inputs and try again.",
@@ -1441,7 +1425,6 @@ export default function NewInvoicePage() {
         `/invoices/${invoiceId}/pdf`,
         { params: { refresh: 1 } },
       );
-      await refreshDraftToken(invoiceId);
       if (!meta.data?.url) throw new Error("No PDF URL returned");
       const blob = await fetchPdfBlob(meta.data.url, apiClient);
       const blobUrl = URL.createObjectURL(blob);
@@ -1462,7 +1445,6 @@ export default function NewInvoicePage() {
         title: "Couldn't generate PDF",
         description:
           invoiceCreateKeyCopy(err) ??
-          staleCopy(err) ??
           unitRefusal(err, lines) ??
           codedToastCopy(err) ??
           "Please try again.",
@@ -1475,8 +1457,9 @@ export default function NewInvoicePage() {
 
   async function handleSendFromPreview() {
     if (!currentDraftId || priceBlocked) return;
+    setMailing(true);
     try {
-      await apiClient.post(`/invoices/${currentDraftId}/send`);
+      await sendDraft(currentDraftId, draftToken.current);
       draft.clear();
       toast({
         title: "Invoice sent",
@@ -1484,12 +1467,23 @@ export default function NewInvoicePage() {
         variant: "success",
       });
       router.push(`/invoices/${currentDraftId}`);
-    } catch {
+    } catch (err) {
+      const lost = outcomeUnknown(err);
+      if (lost || isInvoiceStale(err)) {
+        draft.clear();
+        const title =
+          "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
+        const said = lost ? sendFailedToast(err) : { title };
+        toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
+        return router.push(`/invoices/${currentDraftId}`);
+      }
       toast({
         title: "Send failed",
         description: "Please try again from the invoice detail page.",
         variant: "error",
       });
+    } finally {
+      setMailing(false);
     }
   }
 
@@ -1516,18 +1510,19 @@ export default function NewInvoicePage() {
       updateInvoice.mutate(
         rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
-          onSuccess: async () => {
+          onSuccess: async (saved) => {
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
+              setMailing(true);
               try {
-                await apiClient.post(`/invoices/${live}/send`);
+                await sendDraft(live, saved?.updatedAt);
               } catch (err) {
                 // Row 466: never say "sent" when it was not. The draft is kept; open it.
                 sendFailed = { err };
               }
             }
-            if (sendFailed) toast({ ...keptDraftToast(sendFailed.err), variant: "warning" });
+            if (sendFailed) toast({ ...sendFailedToast(sendFailed.err), variant: "warning" });
             else
               toast({
                 title: sendNow ? "Invoice sent" : "Draft saved",
@@ -1535,6 +1530,7 @@ export default function NewInvoicePage() {
                 variant: "success",
               });
             router.push(`/invoices/${live}`);
+            setMailing(false);
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
@@ -1544,7 +1540,6 @@ export default function NewInvoicePage() {
             toast({
               title: "Failed to save invoice",
               description:
-                staleCopy(err) ??
                 unitRefusal(err, lines) ??
                 codedToastCopy(err) ??
                 "Please check your inputs and try again.",
@@ -1561,7 +1556,7 @@ export default function NewInvoicePage() {
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
         draft.clear();
-        if (!answer.replayed(invoice))
+        if (!answer.replayed(invoice, sendNow))
           toast({
             title: sendNow ? "Invoice sent" : "Draft saved",
             description: sendNow
@@ -1645,8 +1640,7 @@ export default function NewInvoicePage() {
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
   const noProducts = ledOn && !isSale;
-  const saleBusy =
-    createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked || settingsLoading;
+  const saleBusy = createSale.isPending || saleLocked || saleBlocked || settingsLoading;
   // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
   const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
   const draftBlocked = offersSaleDraft
@@ -1656,7 +1650,7 @@ export default function NewInvoicePage() {
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),
-      disabled: previewLoading || createInvoice.isPending || priceBlocked,
+      disabled: previewLoading || createInvoice.isPending || priceBlocked || sending,
     },
     download: {
       run: () => withResolvedItems((l) => handleDownload(l)),
@@ -2067,6 +2061,7 @@ export default function NewInvoicePage() {
                         if (el) rowRefs.current.set(item.key, el);
                         else rowRefs.current.delete(item.key);
                       }}
+                      {...slip.watch(item.key)}
                       className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
                     >
                       {/* Description / product search */}
@@ -2491,6 +2486,7 @@ export default function NewInvoicePage() {
                           {saleLineMessage(item, priceEditAllowed)}
                         </p>
                       )}
+                      {isSale && !saleLocked && slip.note(item.key)}
                     </div>
                   ),
                 )}
@@ -2713,7 +2709,7 @@ export default function NewInvoicePage() {
                   leftIcon={<Eye className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handlePreview(l))}
                   loading={previewLoading}
-                  disabled={previewLoading || createInvoice.isPending || priceBlocked}
+                  disabled={previewLoading || createInvoice.isPending || priceBlocked || sending}
                 >
                   Preview
                 </Button>
@@ -2723,12 +2719,7 @@ export default function NewInvoicePage() {
                   leftIcon={<Download className="h-4 w-4" />}
                   onClick={() => withResolvedItems((l) => handleDownload(l))}
                   loading={downloadLoading}
-                  disabled={
-                    downloadLoading ||
-                    createInvoice.isPending ||
-                    updateInvoice.isPending ||
-                    saveBlocked
-                  }
+                  disabled={createInvoice.isPending || updateInvoice.isPending || saveBlocked}
                   title="Save as draft and download the PDF without sending"
                 >
                   Download
@@ -2804,7 +2795,7 @@ export default function NewInvoicePage() {
       {previewUrl ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 sm:p-6"
-          onClick={() => setPreviewUrl(null)}
+          onClick={() => !sending && setPreviewUrl(null)}
         >
           <div
             data-testid="invoice-preview-modal"
@@ -2820,16 +2811,16 @@ export default function NewInvoicePage() {
                   variant="secondary"
                   className="shrink-0 max-sm:h-11"
                   onClick={() => setPreviewUrl(null)}
-                  disabled={previewLoading}
+                  disabled={previewLoading || sending}
                 >
                   Close
                 </Button>
                 <Button
                   className="shrink-0 max-sm:h-11"
                   onClick={handleSendFromPreview}
-                  disabled={previewLoading || priceBlocked}
+                  disabled={previewLoading || priceBlocked || sending || downloadLoading}
                 >
-                  Send invoice
+                  {sending ? "Sending…" : "Send invoice"}
                 </Button>
               </div>
             </div>
@@ -2844,7 +2835,11 @@ export default function NewInvoicePage() {
               fallback={
                 <div className="space-y-3 text-center">
                   <p className="text-sm text-navy/70">{PDF_PREVIEW_UNAVAILABLE}</p>
-                  <Button variant="secondary" onClick={() => void handleDownload()}>
+                  <Button
+                    variant="secondary"
+                    disabled={sending || downloadLoading}
+                    onClick={() => void handleDownload()}
+                  >
                     Download
                   </Button>
                 </div>

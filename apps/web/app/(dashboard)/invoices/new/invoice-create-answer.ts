@@ -3,7 +3,23 @@ import { useRouter } from "next/navigation";
 import type { useToast } from "@routeflow/ui/web";
 import { isInvoiceCreateKeyReused } from "@routeflow/types/sale-attempt";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { isDraftChanged } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
+import { keptDraftToast } from "@/lib/kept-draft-invoice";
+import { apiClient } from "@/lib/api-client";
+
+/** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
+export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
+  apiClient.post(`/invoices/${id}/send`, { expectedUpdatedAt }, { timeout: 60_000 });
+/** A lost answer is never "not sent": the invoice may have gone out. */
+export const sendFailedToast = (err: unknown) =>
+  outcomeUnknown(err)
+    ? {
+        title: "We couldn't confirm that your invoice was sent",
+        description: "Here it is. Check it before you send it again.",
+      }
+    : keptDraftToast(err);
 
 /** W-2762 / W-2754: what the composer says about a create whose answer was lost, or that was answered by a replay. */
 const UNCONFIRMED_COPY =
@@ -11,12 +27,51 @@ const UNCONFIRMED_COPY =
 const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
+const changedCopy = (send: boolean) =>
+  `Your earlier invoice was already saved and has been updated since${send ? ", so nothing was sent" : ""}. Here is the latest.`;
+/** Thrown once an invoice was opened, or offered in a message; the caller stops without a word. */
+export const OPENED = new Error("opened");
 const REPLACED_COPY = "Your earlier invoice was voided or deleted, so this is a new one.";
 
-export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
+const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
+const CHANGED_ELSEWHERE_COPY =
+  "This invoice was changed somewhere else after you last saved it, so this save didn't go through. Open it to see the latest. What you typed stays here.";
+const STALE_AFTER_LOST_COPY =
+  "This save didn't go through. An earlier one may have. Open the invoice to check.";
+
+type CreateAnswer = { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean };
+
+/** A new, empty form in this page's place (`layout.tsx`); the messages on screen stay. */
+export const StartOver = React.createContext<() => void>(() => undefined);
+
+/**
+ * The page's router. From the press that opens an invoice until it is on screen `opening` is true, and the form is done:
+ * its lines are saved and its key is a new one, so another press would make a second invoice. New Invoice pressed
+ * meanwhile cancels the opening without leaving this page, whichever door it came from: then the form starts over.
+ */
+export function useOpeningRouter() {
+  const router = useRouter();
+  const startOver = React.useContext(StartOver);
+  const [opening, setOpening] = React.useState(false);
+  const [moving, move] = React.useTransition();
+  React.useEffect(() => {
+    if (opening && !moving) startOver(); // an invoice that opened took this page away before
+  }, [opening, moving, startOver]);
+  const push = (to: string) => {
+    if (to.startsWith("/invoices/")) setOpening(true);
+    move(() => router.push(to));
+  };
+  return { ...router, push, opening };
+}
+
+export function useInvoiceCreateAnswer(
+  { toast, dismiss }: ReturnType<typeof useToast>,
+  opener: Pick<ReturnType<typeof useRouter>, "push">,
+) {
   const api = React.useRef({ toast, dismiss });
   api.current = { toast, dismiss };
-  const router = React.useRef(useRouter());
+  const router = React.useRef(opener);
+  router.current = opener;
   const [answer] = React.useState(() => {
     let shown: string | undefined;
     let failed: unknown;
@@ -25,11 +80,12 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       shown = undefined;
     };
     /** True when the answer is a replay, and then it was said. A new invoice for a removed one is said too. */
-    const replayed = (invoice: { replayed?: boolean; replacedRemoved?: boolean } | undefined) => {
+    const replayed = (invoice: CreateAnswer | undefined, send = false) => {
       if (invoice?.replacedRemoved)
         api.current.toast({ title: REPLACED_COPY, variant: "info", duration: LONG_TOAST_MS });
       if (!invoice?.replayed) return false;
-      api.current.toast({ title: REPLAYED_COPY, variant: "info", duration: LONG_TOAST_MS });
+      const title = invoice.changedSince ? changedCopy(send) : REPLAYED_COPY;
+      api.current.toast({ title, variant: "info", duration: LONG_TOAST_MS });
       return true;
     };
     /** Closed by the next press. */
@@ -65,22 +121,38 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       close,
       replayed,
       unconfirmed,
-      /** Wraps an awaited create, remembering its error so a later catch knows where it came from. */
-      async create<T extends { replayed?: boolean; replacedRemoved?: boolean }>(
+      /**
+       * Wraps an awaited create, remembering its error so a later catch knows where it came from. W-3358: an invoice
+       * saved again since is opened (`saved` first drops the kept form), never taken over by this older form.
+       */
+      async create<T extends CreateAnswer & { id: string }>(
         call: Promise<T>,
+        saved?: () => void,
       ): Promise<T> {
         try {
           const invoice = await call;
           replayed(invoice);
-          return invoice;
+          if (!invoice.changedSince) return invoice;
+          saved?.();
+          router.current.push(`/invoices/${invoice.id}`);
+          throw OPENED;
         } catch (err) {
           failed = err;
           throw err;
         }
       },
-      unconfirmedCreate: (err: unknown) => err === failed && unconfirmed(err),
+      unconfirmedCreate: (err: unknown) => err === OPENED || (err === failed && unconfirmed(err)),
     };
   });
   React.useEffect(() => answer.close, [answer]);
   return answer;
 }
+
+/** H4: this draft was changed since the composer last saw it: fixed copy, never the server's. */
+export const staleCopy = (err: unknown, lostSave: boolean) => {
+  const copy = isDraftChanged(err) ? CHANGED_ELSEWHERE_COPY : undefined;
+  if (!lostSave) return copy;
+  if (copy) return STALE_AFTER_LOST_COPY;
+  // A preview or download saves first, so its lost answer lands here too.
+  return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
+};

@@ -69,11 +69,14 @@ import {
 } from "@/lib/import-skipped-columns-copy";
 import type { ImportColumnAlias } from "@routeflow/types";
 import type {
+  ImportCostRow,
   ImportFamilyRowInfo,
   ImportFamilySummary,
   ImportNote,
   ImportSkippedColumn,
 } from "@routeflow/types";
+import { basePriceText } from "@routeflow/pricing";
+import { formatMoney } from "@/lib/format";
 import { apiClient } from "@/lib/api-client";
 
 interface ImportRowPlan {
@@ -155,6 +158,8 @@ export interface ImportCsvResult {
   families?: ImportFamilySummary;
   /** SA-823: set INSTEAD of a result when the server queued a large apply. */
   queued?: { jobId: string; rows: number };
+  /** W-3297: the products whose Cost looks like the cost of a whole box (products only). */
+  costRows?: ImportCostRow[];
 }
 
 export interface ImportCsvPanelProps {
@@ -231,20 +236,37 @@ function formatCell(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** A piece cost in cents; under one cent, the figure that is saved. */
+const pieceCostText = (n: number) => (n > 0 && n < 0.01 ? basePriceText(n) : formatMoney(n));
+
+/** The saved piece cost in money; at full precision only when cents would show no change. */
+function costChange(from: unknown, to: unknown): string {
+  const money = (v: unknown) => (v == null || v === "" ? "none" : pieceCostText(Number(v)));
+  const cells = [money(from), money(to)];
+  if (cells[0] !== cells[1]) return cells.join(" → ");
+  return [from, to].map((v) => basePriceText(Number(v))).join(" → ");
+}
+
 function ChangesCell({ changes }: { changes?: Record<string, { from: unknown; to: unknown }> }) {
   if (!changes || Object.keys(changes).length === 0) {
     return <span className="text-navy/40">—</span>;
   }
   return (
     <ul className="space-y-0.5">
-      {Object.entries(changes).map(([field, { from, to }]) => (
-        <li key={field} className="whitespace-nowrap">
-          <span className="font-medium text-navy/70">{field}</span>{" "}
-          <span className="font-mono text-navy/50">{formatCell(from)}</span>
-          <span className="text-navy/40"> → </span>
-          <span className="font-mono text-navy">{formatCell(to)}</span>
-        </li>
-      ))}
+      {Object.entries(changes).map(([field, { from, to }]) =>
+        field === "standardCost" ? (
+          <li key={field} className="whitespace-nowrap">
+            <span className="font-medium text-navy/70">Cost:</span> {costChange(from, to)}
+          </li>
+        ) : (
+          <li key={field} className="whitespace-nowrap">
+            <span className="font-medium text-navy/70">{field}</span>{" "}
+            <span className="font-mono text-navy/50">{formatCell(from)}</span>
+            <span className="text-navy/40"> → </span>
+            <span className="font-mono text-navy">{formatCell(to)}</span>
+          </li>
+        ),
+      )}
     </ul>
   );
 }
@@ -497,6 +519,103 @@ function SkippedColumnsNotice({
   );
 }
 
+/** W-3297: the rows a preview read as a box cost, so the next request sends the same ones. */
+const boxRows = (rows: ImportCostRow[] = []) =>
+  rows.filter((r) => r.per === "box").map((r) => r.row);
+
+/** How many products the list shows before "Show all". */
+const COST_ROWS_SHOWN = 5;
+
+const costButton = (on: boolean) =>
+  cn(
+    "min-h-[44px] rounded-lg border px-3 py-2 text-sm font-medium transition-colors aria-disabled:opacity-60",
+    on
+      ? "border-brand-500 bg-brand-500 text-white"
+      : "border-brand-300 bg-white text-brand-600 hover:bg-brand-50",
+  );
+
+/** What the import saves for one product, with its Box / Piece choice. The figures come from the server. */
+function CostRow({
+  row: { name, per, piece, box },
+  busy,
+  onPick,
+}: {
+  row: ImportCostRow;
+  busy: boolean;
+  onPick: (per: ImportCostRow["per"]) => void;
+}) {
+  const figures = [`${formatMoney(box)} a box`, `${pieceCostText(piece)} a piece`];
+  if (per === "piece") figures.reverse();
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <div className="min-w-0 flex-1 basis-40">
+        <p className="break-words font-medium">{name}</p>
+        <p aria-live="polite">{figures.join(" = ")}</p>
+      </div>
+      <div className="flex gap-2">
+        {(["box", "piece"] as const).map((value) => {
+          const word = value === "box" ? "Box" : "Piece";
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-label={`${word}: ${name}`}
+              aria-pressed={per === value}
+              aria-disabled={busy}
+              onClick={() => onPick(value)}
+              className={cn(costButton(per === value), "min-w-[64px]")}
+            >
+              {word}
+            </button>
+          );
+        })}
+      </div>
+    </li>
+  );
+}
+
+/** W-3297: the products whose Cost is too high for one piece. A tap previews again; Import never waits for one. */
+function CostRows({
+  rows,
+  busy,
+  onChoose,
+}: {
+  rows: ImportCostRow[];
+  busy: boolean;
+  onChoose: (boxRows: number[]) => void;
+}) {
+  const lineId = React.useId();
+  const [showAll, setShowAll] = React.useState(false);
+  return (
+    <div className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy">
+      <p id={lineId}>
+        If the costs in this file are for a box, put them in a column named Cost per box, leave the
+        column they are in now empty, and import the file again. Or choose Box for one product.
+      </p>
+      <ul aria-labelledby={lineId} className="divide-y divide-surface-border">
+        {(showAll ? rows : rows.slice(0, COST_ROWS_SHOWN)).map((r) => (
+          <CostRow
+            key={r.row}
+            row={r}
+            busy={busy}
+            onPick={(per) => onChoose(boxRows(rows.map((x) => (x === r ? { ...x, per } : x))))}
+          />
+        ))}
+      </ul>
+      {rows.length > COST_ROWS_SHOWN && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+          className={costButton(false)}
+        >
+          {showAll ? `Show the first ${COST_ROWS_SHOWN}` : `Show all ${rows.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ImportCsvPanel({
   endpoint,
   title,
@@ -529,6 +648,10 @@ export function ImportCsvPanel({
   latest.current = { onImported, toast, title, endpoint };
   const inputRef = React.useRef<HTMLInputElement>(null);
 
+  // A choice made for one file must never reach the next one, so a late preview of a replaced file is dropped.
+  const fileRef = React.useRef<File | null>(null);
+  fileRef.current = file;
+
   const pickFile = (f: File | null | undefined) => {
     if (!f) return;
     setFile(f);
@@ -556,7 +679,8 @@ export function ImportCsvPanel({
     if (inputRef.current) inputRef.current.value = "";
   };
 
-  const run = async (dryRun: boolean) => {
+  // The choices live in the preview they made, so Import always sends the ones behind the figures on the page.
+  const run = async (dryRun: boolean, costRows = boxRows(preview?.costRows)) => {
     if (!file) return;
     setLoading(dryRun ? "preview" : "import");
     if (dryRun) {
@@ -566,13 +690,14 @@ export function ImportCsvPanel({
     try {
       const formData = new FormData();
       formData.append("file", file);
+      if (costRows.length > 0) formData.append("costRows", costRows.join());
       const res = await apiClient.post(`${endpoint}?dryRun=${dryRun}`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 300_000, // 5 min for large files
       });
       const data = res.data as ImportCsvResult;
       if (dryRun) {
-        setPreview(data);
+        if (fileRef.current === file) setPreview(data);
       } else if (data.queued) {
         // a large apply: the server queued it; the polling effect below follows it to the end
         setJob({ jobId: data.queued.jobId, rows: data.queued.rows, state: "queued", progress: 0 });
@@ -696,6 +821,7 @@ export function ImportCsvPanel({
   }, [focusKey]);
 
   const active = final ?? preview;
+  const costRows = !final && !job && !gateError ? preview?.costRows : undefined;
 
   return (
     <div className="space-y-3">
@@ -796,6 +922,16 @@ export function ImportCsvPanel({
           </div>
         )}
       </div>
+
+      {costRows && (
+        <CostRows
+          rows={costRows}
+          busy={loading !== null}
+          onChoose={(chosen) => {
+            if (loading === null) void run(true, chosen);
+          }}
+        />
+      )}
 
       {/* Actions */}
       <div data-testid={`${prefix}-actions`} className="flex flex-wrap gap-2">

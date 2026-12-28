@@ -7,7 +7,7 @@ export type UnitRef = string;
 /** Optional on every cost write. Absent `per` keeps the per-piece contract (stale tabs, the paused mobile app). */
 export interface CostUnitFields {
   per?: UnitRef;
-  /** Pieces in `per` as the client saw them. A different size on the server answers 409 COST_UNIT_STALE. */
+  /** Pieces in `per` as the person saw them. The figure is saved for that many, also when the size has changed since. */
   expectedFactor?: number;
   /** The person confirmed the figure after a 409 COST_UNIT_CHECK; the ask is skipped. */
   unitConfirmed?: boolean;
@@ -24,4 +24,13 @@ export interface CostUnitCheckBody {
   asTyped: number;
   alt: number;
   factor: number;
+}
+
+/** What bulk Set cost answers: `rows` need the person and were not written; every other row is saved. */
+export interface BulkSetCostResult {
+  updated: number;
+  movementIds: string[];
+  rows: ({ productId: string } & (CostUnitCheckBody | { message: string }))[];
+  /** Products whose size changed while the cost was typed; saved for the pieces the person saw. */
+  sizeChanged: string[];
 }

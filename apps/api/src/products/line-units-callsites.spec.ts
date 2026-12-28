@@ -135,6 +135,9 @@ const NON_WRITERS = new Set([
   // B661: packAtSaleByProduct's `p.unitsPerBox` read is a write-time SNAPSHOT for the ledger's
   // regulatedUnitBasis, not a line-factor decision — never re-read later to reclassify an old row.
   "invoices/pack-at-sale.ts",
+  // W-3319: the voided sale's sign reads the live pack ONLY to tell whether a product's figure is known, and to show it.
+  // Read-only: no line, no pack, no stock write.
+  "invoices/correction/goods-still-out.ts",
   // B665: the shared pack resolver reads the live pack ONLY to notice that a boxed product's line is
   // ambiguous (no split); the pieces-per-unit itself comes from legacyLinePieces, never from this read.
   "common/line-pack-factors.ts",

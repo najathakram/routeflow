@@ -897,7 +897,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
 
       const result = await service.importProducts(Buffer.from(csv), "user-1");
 
-      expect(result.warnings.filter((w) => /price (per|of one) piece/.test(w))).toHaveLength(2);
+      expect(result.warnings.filter((w) => /cost (is )?above the price/i.test(w))).toHaveLength(2);
       expect(result.warnings).toContain(packCostAbovePieceCount(1));
       expect(productsService.update).toHaveBeenCalledTimes(2);
     });
@@ -926,7 +926,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
         "user-1",
         { dryRun: true },
       );
-      expect(sane.warnings.filter((w) => /price (per|of one) piece/.test(w))).toHaveLength(0);
+      expect(sane.warnings.filter((w) => /cost (is )?above the price/i.test(w))).toHaveLength(0);
     });
 
     it.each([

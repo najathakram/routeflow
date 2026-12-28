@@ -35,3 +35,18 @@ describe("InventoryController GET overview: the caller decides the cost figures"
     expect(getStockOverview).toHaveBeenCalledWith(user);
   });
 });
+
+describe("InventoryController POST products/:id/count: the Idempotency-Key header (W-3332)", () => {
+  it("hands the header to the service as the fourth argument", async () => {
+    const countProduct = jest.fn().mockResolvedValue({});
+    const ctrl = new InventoryController(
+      { countProduct } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const dto = { mode: "ADJUST" };
+    await (ctrl.countProduct as (...a: unknown[]) => unknown)("p1", dto, { id: "u1" }, "key-1");
+    expect(countProduct).toHaveBeenCalledWith("p1", dto, "u1", "key-1");
+  });
+});

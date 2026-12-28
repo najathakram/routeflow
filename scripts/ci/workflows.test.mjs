@@ -435,6 +435,26 @@ test("db-migrations.yml: the replay job's api build sets a 4096 MB heap (OOM at 
   assert.match(step, /NODE_OPTIONS:\s*--max-old-space-size=4096\b/);
 });
 
+// W-3450: a gap in the shard list, or a closing job that forgives a shard, would skip DB specs with a green check.
+test("db-migrations.yml: the shards are 1..n, and the required check fails unless every shard succeeded", () => {
+  const wf = workflows.find((w) => w.file === "db-migrations.yml").text.replace(/\r\n/g, "\n");
+  const shards = JSON.parse(/^ {8}shard: (\[.*\])$/m.exec(wf)[1]);
+  assert.deepEqual(
+    shards,
+    shards.map((_, i) => i + 1),
+  );
+  assert.match(wf, /RF_DB_LANE_SHARD: \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}/);
+  assert.doesNotMatch(wf, /continue-on-error/);
+  const closing = wf.slice(wf.indexOf("\n  replay:\n"));
+  assert.match(
+    closing,
+    /name: Replay migrations on a fresh database\n {4}needs: \[replay-shard\]\n/,
+  );
+  assert.match(closing, /if: "!cancelled\(\) && /); // runs after a failed shard too
+  assert.match(closing, /RESULT: \$\{\{ needs\.replay-shard\.result \}\}/);
+  assert.match(closing, /test "\$RESULT" = success\s*$/);
+});
+
 // D0 (hygiene panel 2026-12-02, step 1): GitHub's refs/pull/N/merge can be stale when a run starts (run
 // 46827444109 tested 62ee771a50, 47 commits behind master), so CI builds the PR tree itself: resolve merges
 // the head into the base branch as fetched at run start and every other job rebuilds that one commit.

@@ -24,6 +24,7 @@ import {
   packReadingRequiredError,
   type PackReading,
 } from "./pack-intro";
+import { billsCountedPieces } from "./pack-went-out";
 
 const TYPED_WINS = ["reorderPoint", "reorderQty", "standardCost"] as const;
 
@@ -123,7 +124,10 @@ export async function applyPackIntroduction(
     select: { id: true, qty: true, remainingQty: true, unitCost: true },
   });
   const held = { ...stored, unitsPerBox: from, stockLots };
-  if (!input.reading && holdsStockOrCost(held)) throw packReadingRequiredError();
+  if (!input.reading && holdsStockOrCost(held))
+    throw packReadingRequiredError(
+      await billsCountedPieces(tx, { tenantId, productId, to, stock: stored.currentStock }),
+    );
 
   const reading = input.reading ?? "piece";
   const changes = packIntroChanges(held, to, reading);

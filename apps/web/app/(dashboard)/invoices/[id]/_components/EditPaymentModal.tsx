@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Eye, Paperclip, Trash2, Upload } from "lucide-react";
+import { roundMoney } from "@routeflow/pricing";
 import { Button, Modal, cn, useToast } from "@routeflow/ui/web";
 import {
   useDeletePaymentImage,
@@ -28,6 +29,7 @@ export function EditPaymentModal({
   payment,
   maxAmount,
   isPending,
+  notice,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -35,6 +37,8 @@ export function EditPaymentModal({
   payment: InvoicePayment | null;
   maxAmount: number;
   isPending: boolean;
+  /** W-3140: said before anything is saved: the payment below may be old. */
+  notice?: React.ReactNode;
 }) {
   const { toast } = useToast();
   const zone = useTenantTimeZone(); // SA-943: the edit box shows the stored instant's TENANT-local day
@@ -65,18 +69,28 @@ export function EditPaymentModal({
   const deletePaymentImage = useDeletePaymentImage();
   const getPaymentImageUrl = useGetPaymentImageUrl();
 
+  const seen = React.useRef<{ id: string; form: PaymentFormState } | null>(null);
   React.useEffect(() => {
-    if (isOpen && payment) {
-      setForm({
-        method: payment.method as PaymentFormState["method"],
-        amount: Number(payment.amount).toFixed(2),
-        paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
-        settledAt: tenantDateOf(payment.settledAt, zone),
-        reference: payment.reference ?? "",
-        notes: payment.notes ?? "",
-      });
-      setAmountError("");
+    if (!isOpen || !payment) {
+      seen.current = null;
+      return;
     }
+    const next: PaymentFormState = {
+      method: payment.method as PaymentFormState["method"],
+      amount: roundMoney(Number(payment.amount)).toFixed(2),
+      paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
+      settledAt: tenantDateOf(payment.settledAt, zone),
+      reference: payment.reference ?? "",
+      notes: payment.notes ?? "",
+    };
+    const was = seen.current?.id === payment.id ? seen.current.form : null;
+    seen.current = { id: payment.id, form: next };
+    // W-3140: the payment changed under the open form: only the fields nobody touched follow it
+    const typed = ([k, v]: [string, unknown]) => v !== was?.[k as keyof PaymentFormState];
+    setForm((f) =>
+      was ? { ...next, ...Object.fromEntries(Object.entries(f).filter(typed)) } : next,
+    );
+    if (!was) setAmountError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
   }, [isOpen, payment]);
 
@@ -139,6 +153,7 @@ export function EditPaymentModal({
       }
     >
       <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        {notice}
         <PaymentMethodPicker
           method={form.method}
           onMethodChange={(method) => setForm((f) => ({ ...f, method }))}

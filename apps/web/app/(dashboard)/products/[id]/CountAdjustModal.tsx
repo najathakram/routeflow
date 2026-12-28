@@ -24,6 +24,7 @@ import {
   type CountMode,
 } from "@/lib/product-count";
 import { countErrorText } from "@/lib/product-count-error";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 
 export interface CountTarget {
   id: string;
@@ -35,6 +36,9 @@ export interface CountTarget {
   /** PIECES (system-wide stock unit). */
   currentStock: number;
 }
+
+const UNSAVED =
+  "We couldn't confirm that this adjustment was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.";
 
 // Every control is at least 44 px tall below `sm` (staff use the web at 390 px).
 const TALL = "min-h-[44px] sm:min-h-0";
@@ -110,22 +114,33 @@ export function CountAdjustModal({
   });
   const [showDate, setShowDate] = React.useState(false);
   const [serverError, setServerError] = React.useState<string | null>(null);
+  // The request whose answer was lost, until another one is sent.
+  const [lost, setLost] = React.useState<string | null>(null);
   const errorRef = React.useRef<HTMLParagraphElement>(null);
+  // The answer that this adjustment was saved before. A Set has no key, so it never gets one.
+  const repeat = form.mode === "ADJUST" && count.data?.replayed ? count.data : null;
+  const stockNow = repeat?.stockNow ?? product.currentStock;
+  const notice = repeat
+    ? `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
+    : serverError;
   // The body scrolls under the pinned footer on a short screen: bring a refusal into view.
   React.useEffect(() => {
-    if (serverError) errorRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [serverError]);
+    if (notice) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [notice]);
 
   const patch = (p: Partial<CountForm>) => {
-    setServerError(null);
+    // the advice to check the stock stays while the entry is changed; the next press clears it
+    setServerError((e) => (e === UNSAVED ? e : null));
     setForm((prev) => ({ ...prev, ...p }));
   };
   const setRow = (value: string, text: string) =>
     patch({ quantities: { ...form.quantities, [value]: text } });
 
   const problem = validateCount(form, options);
-  const lines = previewLines(form, options, product.currentStock);
-  const belowZero = belowZeroWarning(form, options, product.currentStock);
+  // the stock may already hold that entry: previewing it again would count it twice
+  const unsure = lost !== null && lost === JSON.stringify(buildCountRequest(form, options));
+  const lines = unsure ? [] : previewLines(form, options, stockNow);
+  const belowZero = unsure ? null : belowZeroWarning(form, options, stockNow);
   const typed = Object.values(form.quantities).some((t) => t.trim() !== "");
   const reasonProblem = typed ? reasonHint(form) : null;
   const noteProblem = typed ? noteHint(form) : null;
@@ -134,15 +149,23 @@ export function CountAdjustModal({
     e.preventDefault();
     if (problem || count.isPending) return;
     setServerError(null);
-    count.mutate(buildCountRequest(form, options), {
+    const body = buildCountRequest(form, options);
+    const text = JSON.stringify(body);
+    if (text !== lost) setLost(null);
+    count.mutate(body, {
       onSuccess: (res) => {
+        if (res.replayed) return setLost(text); // it changed nothing: the window stays open and says so
         toast({
           title: `Stock updated to ${stockWithWord(res.stockAfter, options)}`,
           variant: "success",
         });
         onClose();
       },
-      onError: (err) => setServerError(countErrorText(err)),
+      onError: (err) => {
+        const unknown = form.mode === "ADJUST" && outcomeUnknown(err);
+        if (unknown) setLost(text);
+        setServerError(unknown ? UNSAVED : countErrorText(err));
+      },
     });
   };
 
@@ -156,12 +179,14 @@ export function CountAdjustModal({
       open
       onClose={onClose}
       anchor="top"
+      // a pressed Save takes the lost-answer text away and the window shrinks: a second click then lands outside
+      onInteractOutside={(e) => (lost || count.isPending) && e.preventDefault()}
       closeClassName="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
       title={`Count / Adjust — ${product.name}`}
       footer={
         <>
           <Button variant="secondary" type="button" onClick={onClose} className={TALL}>
-            Cancel
+            {repeat ? "Close" : "Cancel"}
           </Button>
           <Button
             type="submit"
@@ -340,13 +365,13 @@ export function CountAdjustModal({
           </button>
         )}
 
-        {serverError && (
+        {notice && !(notice === UNSAVED && form.mode === "SET") && (
           <p
             ref={errorRef}
             role="alert"
             className="rounded bg-red-50 px-3 py-2 text-sm text-red-700"
           >
-            {serverError}
+            {notice}
           </p>
         )}
       </form>

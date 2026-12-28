@@ -8,7 +8,9 @@
  */
 import {
   buildLadderView,
+  isPackUnitWord,
   ladderPrice,
+  pricedPerLabel,
   round4,
   roundMoney,
   type PriceTier,
@@ -23,6 +25,7 @@ import {
   boxCostAboveRateNote,
   money,
   packCostAboveRateNote,
+  rateKeptNote,
   stockKeptNote,
   tierAboveRateNote,
 } from "./import-notes";
@@ -200,6 +203,11 @@ export function packIntroWarnings(
   }
   const cost = changes.standardCost ?? existing.averageCost ?? existing.standardCost;
   const price = changes.pricePerUnit ?? existing.pricePerUnit;
+  const perPiece = !(Number(existing.unitsPerBox) > 1) && !isPackUnitWord(existing.unit as string);
+  if (n > 1 && perPiece && changes.pricePerUnit === undefined && Number(price) > 0) {
+    const unit = (changes.unit ?? existing.unit) as string;
+    notes.push(rateKeptNote(Number(price), n, pricedPerLabel({ unit, unitsPerBox: n }).word));
+  }
   return {
     notes,
     costAbove: costAbovePiecePrice({ pricePerUnit: price, averageCost: cost }, n),
