@@ -79,7 +79,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   };
   const state = useCostSave(entry.ask ? notSaved : null);
   React.useLayoutEffect(() => {
-    if (entry.ask) state.askedAt = Date.now();
+    if (entry.ask) state.askedAt = performance.now();
   }, [entry.ask, state]);
 
   const handleSubmit = (e: React.FormEvent) => {

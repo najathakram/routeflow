@@ -59,7 +59,7 @@ export function BulkSetCostModal({
     const first = products.findIndex((p) => p.id === showQuestion.current);
     if (first < 0) return;
     showQuestion.current = undefined;
-    state.askedAt = Date.now();
+    state.askedAt = performance.now();
     listRef.current?.children[first]?.scrollIntoView?.({ block: "nearest" });
   }, [costs, products, state]);
 
@@ -127,7 +127,7 @@ export function BulkSetCostModal({
   const answer = (id: string, chosen: CostEntry) => {
     const next = { ...costs, [id]: { ...costs[id], answer: chosen } };
     setCosts(next);
-    if (openIn(next).length === 0) save(next);
+    if (openIn(next).length === 0 && toSend(next).some((p) => p.id === id)) save(next);
   };
 
   return (

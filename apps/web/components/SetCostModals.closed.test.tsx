@@ -406,6 +406,21 @@ describe("W-3298 bulk Set cost, closed before it is saved", () => {
     },
   );
 
+  it("a stored choice tapped again doesn't send another row's new figure", async () => {
+    await askAbout(2, "p0", "p1");
+    await userEvent.click(reading("box", 0));
+    const save = held(post);
+    await userEvent.click(screen.getByRole("button", { name: "Set 2 Costs" }));
+    await save.answer(result(1, [asked("p1")]));
+    aMomentLater();
+    await userEvent.type(screen.getAllByRole("spinbutton")[1], "0"); // its question goes away
+    await userEvent.click(reading("box", 0));
+    expect(post).toHaveBeenCalledTimes(2);
+    held(post);
+    await userEvent.click(screen.getByRole("button", { name: "Set 1 Cost" }));
+    expect(post.mock.calls[2][1].items).toMatchObject([{ productId: "p1", unitCost: 50 }]);
+  });
+
   it("a changed choice whose reply was lost is sent again when it is tapped back", async () => {
     await askAbout(2, "p0", "p1");
     await userEvent.click(reading("box", 0));
