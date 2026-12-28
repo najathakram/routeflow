@@ -1004,3 +1004,65 @@ describe("late answers, the new-product window, and a restored line", () => {
     expect(await saved(user)).toEqual([["p-s", 30, 2]]);
   });
 });
+
+describe("a late lookup after Change, and a kept draft's line scanned again", () => {
+  it("Beta sent while loading, answered on the chooser after the prices: the override, 7.00", async () => {
+    mockRole = "OPERATOR";
+    mockOverrides = { "cust-2": [{ productId: "p-b", pricingTier: 1, product: BETA }] };
+    const user = await open();
+    await loading(true);
+    await pick(user, "Acme Two");
+    const release = held();
+    await wedge(user, B, field());
+    await user.click(screen.getByRole("button", { name: /^change$/i }));
+    await loading(false);
+    await release(BETA);
+    await user.click(await screen.findByRole("button", { name: FEE }));
+    // never Acme Two's tier price (6.00) over their own price for Beta, and the kept draft has it
+    expect(await saved(user)).toEqual([["p-b", 7, 1]]);
+  });
+
+  /** A draft of Soda or Alpha, kept and restored. */
+  async function restored(code: string, name: string, customer: string, typed?: string) {
+    mockRole = "OPERATOR";
+    const user = await open(code, name, FEE, customer);
+    if (typed) await type(user, price(), typed);
+    return user;
+  }
+
+  it("restored, new customer, scan field then the line's field: 5 x 4.00", async () => {
+    const user = await restored(A, "Alpha", "Acme Two");
+    await type(user, screen.getByLabelText("Qty"), "3");
+    expect(await leaveAndRestore(user)).toBe(true);
+    await pick(user, "Acme Co");
+    await settle();
+    await wedge(user, A, bar());
+    await settle();
+    await wedge(user, A, field());
+    expect(await saved(user)).toEqual([["p-a", 4, 5]]);
+  });
+
+  it.each([
+    ["the last price, 50.00", undefined, 50],
+    ["a typed price stays", "5", 5],
+  ])("restored boxed line whose customer last paid 50.00: %s", async (_, typed, at) => {
+    const user = await restored(SODA_PACK, "Soda", "Acme Co", typed);
+    mockMemory = SODA_AT_50;
+    expect(await leaveAndRestore(user)).toBe(true);
+    await settle();
+    await wedge(user, SODA_PACK, field());
+    expect(await saved(user)).toEqual([["p-s", at, 48]]);
+  });
+
+  it.each([
+    ["started at the last price", undefined, 50],
+    ["typed", "5", 5],
+  ])("a line picked here, %s, keeps its price through a second scan", async (_, typed, at) => {
+    mockMemory = SODA_AT_50;
+    const user = await open(SODA_PACK, "Soda");
+    await settle();
+    if (typed) await type(user, price(), typed);
+    await wedge(user, SODA_PACK, field());
+    expect(await saved(user)).toEqual([["p-s", at, 48]]);
+  });
+});

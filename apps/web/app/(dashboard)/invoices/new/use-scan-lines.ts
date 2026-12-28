@@ -84,7 +84,7 @@ export function useScanLines(o: {
       return next.some((it, i) => it !== prev[i]) ? next : prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a customer switch, or its prices arriving (blockPick flips open)
-  }, [customer?.id, blockPick]);
+  }, [customer?.id, blockPick, o.items.some((it) => waiting.current!.has(it.key))]);
   const change = (key: string, fn: (it: LineItemState) => LineItemState) =>
     setItems((prev) => prev.map((it) => (it.key === key ? fn(it) : it)));
   return {
@@ -93,12 +93,12 @@ export function useScanLines(o: {
     typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
     cleared,
     has: (key: string) => live.current.some((it) => it.key === key),
-    /** A product not priced here before (a kept draft's line) takes this customer's price. */
+    /** A scan re-prices its own line; a kept draft's line also gets its last-price start. */
     meet: (key: string, product: any) => {
       const known = o.picked.current!.has(product.id);
       o.picked.current!.set(product.id, product);
       const same = (it: LineItemState) => lineHeld(it).productId === product.id;
-      if (!known) change(key, (it) => (same(it) ? reprice(lineHeld(it)) : it));
+      change(key, (it) => (same(it) ? reprice(lineHeld(it), !known && !blockPick) : it));
     },
   };
 }
