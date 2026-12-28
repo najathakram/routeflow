@@ -478,6 +478,8 @@ describe("InvoicesService — B652 unit-line partial billing", () => {
       expect(billPackOf({ unitLabel: "Case", unitsPerBox: 12 }, 120)).toBe(12);
       expect(billPackOf({ unitLabel: "  ", unitsPerBox: 12 }, 120)).toBe(120);
       expect(billPackOf({ unitLabel: null, unitsPerBox: 12 })).toBe(12);
+      expect(billPackOf({ boxes: 7, unitsPerBox: 12, packAtSale: 12 }, 24)).toBe(12); // W-3345
+      expect(billPackOf({ boxes: 7, unitsPerBox: 12 }, 24)).toBe(24);
       expect(billPackOf({ unitLabel: null, unitsPerBox: null }, null, 6)).toBe(6);
     });
   });

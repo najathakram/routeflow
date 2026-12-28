@@ -470,8 +470,20 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     // Exact count: the one in-tx site is fromOrderDeps. The standalone apply AND C1b's combined write reach it through
     // the same builder (no second call site); the edit-tx caller is pinned by name in the next test.
     expect(inTx).toHaveLength(1);
+    // W-3345: a bill line saved at another size takes its order along. Pinned by name and count: `update` calls it once on
+    // the edit's own `tx`, after the locked load (Order, then Invoice), and once with no tx after the commit.
+    const EDIT_TX_CALL = /^recomputeOrderFromInvoices\(inv\.orderId, tx, actor\?\.sub\)$/;
+    const isEditTx = (c: { site: string; args: string }) =>
+      c.site === `${IS}#update` && EDIT_TX_CALL.test(c.args);
+    expect(callPrefixes("recomputeOrderFromInvoices").filter(isEditTx)).toHaveLength(1);
+    const update = bodyOf(src, "update");
+    expect(update.indexOf("recomputeOrderFromInvoices(inv.orderId, tx, ")).toBeGreaterThan(
+      update.indexOf("loadLockedInvoiceForEdit("),
+    );
+    expect(update.split("recomputeOrderFromInvoices(inv.orderId, undefined, ")).toHaveLength(2);
     const calls = callPrefixes("recomputeOrderFromInvoices").filter(
       (c) =>
+        !isEditTx(c) &&
         c.site !== `${IS}#recomputeOrderFromInvoices` && // the delegate
         c.site !== "invoices/order-backsync.ts#recomputeOrderFromInvoices" && // R-1711 PR-1: its own advisory re-entry
         c.site !== `${IS}#fromOrderDeps`,

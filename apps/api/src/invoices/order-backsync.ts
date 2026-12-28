@@ -112,7 +112,7 @@ export async function recomputeOrderFromInvoices(
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
     const shape = orderLineShape(existing, agg);
-    // W-3345: a plain line that takes another size from its bill was not sold in one known pack any more.
+    // W-3345: a plain line that takes another size from its bill was sold in that one, as the bill now says.
     const size = shape.boxes == null ? shape.unitsPerBox : null;
     const resized = size != null && existing?.packAtSale > 1 && size !== existing.packAtSale;
     if (existing) {
@@ -127,7 +127,7 @@ export async function recomputeOrderFromInvoices(
             boxes: shape.boxes,
             pieces: shape.pieces,
             unitsPerBox: shape.unitsPerBox,
-            ...(resized ? { packAtSale: null } : {}),
+            ...(resized ? { packAtSale: size } : {}),
             ...(shape.unitLabel !== undefined ? { unitLabel: shape.unitLabel } : {}),
             unitPrice: agg.unitPrice,
             subtotal: lineSubtotal,

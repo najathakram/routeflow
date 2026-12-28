@@ -1197,7 +1197,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
 
   describe("tax by the piece, 0.10 each (W-3068)", () => {
     /** `qty` of a product at `pack`, sold through the real create; the pack is `later` before it is delivered, which bills it. */
-    async function billed(qty: number, pack: number | null, later: number) {
+    async function billed(qty: number, pack: number | null, later: number | null, part = 0) {
       const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
       const x = await w.sell([]);
       const category = await w.prisma.trackedCategory.create({
@@ -1215,20 +1215,41 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       const y = { ...x, id: o.id };
       await w.repack(y, later, 5);
       await w.page(y);
+      if (part) {
+        const items = [{ orderItemId: (await w.boxLines(y))[0].id, qty: part }];
+        await w.inTenant(() => w.invoices.createPartialFromOrder(y.id, { items } as any));
+      }
       await w.deliver(y);
       const where = { orderId: y.id };
-      const bill = () => w.prisma.invoice.findFirstOrThrow({ where, include: { items: true } });
+      const orderBy = { createdAt: "asc" } as const;
+      const bill = () =>
+        w.prisma.invoice.findFirstOrThrow({ where, orderBy, include: { items: true } });
       const { id, items } = await bill();
-      const { id: itemId, productId, description, orderItemId } = items[0];
-      const line = { id: itemId, productId, description, orderItemId, qty, unitPrice: 5 };
+      const { productId, description, orderItemId } = items[0];
+      const line = { productId, description, orderItemId, qty, unitPrice: 5 };
       return {
+        id,
+        order: y,
+        orderItemId,
+        row: async () => (await bill()).items[0],
+        total: async () => Number((await bill()).total),
+        /** The bill saved as it stands. */
+        save: async () => {
+          const it = (await bill()).items[0];
+          const now = { id: it.id, qty: Number(it.qty), unitPrice: Number(it.unitPrice) };
+          const items = [{ ...line, ...now, unitsPerBox: it.unitsPerBox ?? undefined }];
+          await w.inTenant(() => w.invoices.update(id, { items } as any, w.jwt));
+        },
         send: () => w.prisma.invoice.update({ where: { id }, data: { status: "SENT" } }),
-        price: (newUnitPrice: number) => {
+        price: async (newUnitPrice: number) => {
+          const itemId = (await bill()).items[0].id; // an order save writes the bill's rows again
           const dto = { items: [{ itemId, newUnitPrice }], scope: "SINGLE" };
           return w.inTenant(() => w.invoices.applyPriceAdjustment(id, dto));
         },
-        edit: (over: object) =>
-          w.inTenant(() => w.invoices.update(id, { items: [{ ...line, ...over }] }, w.jwt)),
+        edit: async (over: object) => {
+          const items = [{ ...line, id: (await bill()).items[0].id, ...over }];
+          return w.inTenant(() => w.invoices.update(id, { items }, w.jwt));
+        },
         office: (count: number) => w.office(y, [{ id: orderItemId, qty: count }]),
         /** The tax on the bill, the tax on the order, and what the sale holds off the shelf. */
         read: async () => [
@@ -1259,5 +1280,84 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await b.office(9);
       expect((await b.read()).slice(1)).toEqual([10.8, 240]);
     });
+
+    /** `step` while the order's half of a bill save fails: `inside` the bill's transaction, or after it. */
+    async function dying(inside: boolean, step: () => Promise<unknown>) {
+      const invoices = w.invoices as any;
+      const real = invoices.recomputeOrderFromInvoices.bind(invoices);
+      invoices.recomputeOrderFromInvoices = async (orderId: string, tx?: any, actor?: string) => {
+        if (!!tx === inside) throw new Error("stopped");
+        return real(orderId, tx, actor);
+      };
+      try {
+        await expect(step()).rejects.toThrow("stopped");
+      } finally {
+        delete invoices.recomputeOrderFromInvoices;
+      }
+    }
+    const sevenOf = (unitsPerBox: number) => ({ qty: 7, unitsPerBox });
+
+    it.each([12, 24, 48, null].flatMap((now) => [true, false].map((dies) => ({ now, dies }))))(
+      "pack now $now, the bill typed at 7 of 12 (save dies: $dies), the office makes it 11",
+      async ({ now, dies }) => {
+        const b = await billed(10, 24, now);
+        const typed = () => b.edit(sevenOf(12));
+        await (dies ? dying(false, typed) : typed());
+        for (const step of [() => b.office(11), b.save, b.save]) {
+          await step();
+          expect([...(await b.read()), await b.total()]).toEqual([13.2, 13.2, 252, 68.2]);
+        }
+      },
+    );
+
+    it("the same, with the pack set to 36 in between", async () => {
+      const b = await billed(10, 24, 12);
+      await b.edit(sevenOf(12));
+      await w.repack(b.order, 36, 5);
+      await b.office(11);
+      expect(await b.read()).toEqual([13.2, 13.2, 252]);
+    });
+
+    it("the order's half fails inside the bill's save: nothing is saved", async () => {
+      const b = await billed(10, 24, 12);
+      await dying(true, () => b.edit(sevenOf(12)));
+      expect([...(await b.read()), await b.total()]).toEqual([24, 24, 240, 74]);
+    });
+
+    it("part billed 7, typed at 6 of 12, the other bill void, raised to 10, dies, office 11", async () => {
+      const b = await billed(10, 24, 12, 7);
+      await b.edit({ qty: 6, unitsPerBox: 12 });
+      const other = { orderId: b.order.id, id: { not: b.id } };
+      const { id } = await w.prisma.invoice.findFirstOrThrow({ where: other });
+      await w.inTenant(() => w.invoices.voidInvoice(id, w.jwt as any));
+      await dying(false, () => b.edit({ qty: 10, unitsPerBox: 12 }));
+      await b.office(11);
+      expect(await b.read()).toEqual([13.2, 13.2, 252]);
+    });
+
+    it("the bill typed at 7 of 48, then the office makes it 11", async () => {
+      const b = await billed(10, 24, 12);
+      await b.edit(sevenOf(48));
+      expect(await b.read()).toEqual([33.6, 33.6, 336]);
+      await b.office(11);
+      expect(await b.read()).toEqual([52.8, 52.8, 384]);
+    });
+
+    it.each([
+      [12, "on the bill", 50.4],
+      [12, "for many bills", 50.4],
+      [48, "on the bill", 75.6],
+      [48, "for many bills", 75.6],
+    ] as const)(
+      "the order page sends 7 boxes of %s, then a new price %s",
+      async (now, door, total) => {
+        const b = await billed(10, 24, now);
+        await w.office(b.order, [{ id: b.orderItemId, qty: 7 * now, boxes: 7, pieces: 0 }]);
+        const { boxes, pieces, qty, unitsPerBox } = await b.row();
+        const split = { boxes, pieces, qty: Number(qty), unitsPerBox };
+        await (door === "on the bill" ? b.edit({ ...split, unitPrice: 6 }) : b.price(6));
+        expect(await b.total()).toBe(total);
+      },
+    );
   });
 });

@@ -37,6 +37,7 @@ import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows
 import * as advWrite from "../customers/advance-balance-write"; // the one advance writer (W-1556)
 import { TENANT_ZONE_SELECT, configuredZone, tenantTimeZone } from "../common/tenant-time-zone";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
+import { STOCK_TX_OPTIONS } from "../common/product-locks";
 import { StorageService } from "../storage/storage.service";
 import {
   deletePaymentImage,
@@ -75,7 +76,7 @@ import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predi
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
 import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
 import { regulatedContentChanged } from "./regulated-content-change";
-import { assertIntegerPieces, billPackOf } from "./unit-line-bill-guard";
+import { assertIntegerPieces, billPackOf, holdsAnotherSize } from "./unit-line-bill-guard";
 import { resolveRecipientEmail, sendReminder as sendReminderEmail } from "./invoice-reminder-email";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 import { configuredTaxRateFraction } from "../common/tax-rate";
@@ -2824,10 +2825,8 @@ export class InvoicesService {
           newTax: taxTotal,
           lines: editLines,
         }); // SA-1508
-        // Rebuild the items AND re-sync the W5 ledger atomically: the delete-and-recreate
-        // rotates invoiceItemIds and can change qty/price or add/remove a regulated line,
-        // so the invoice's prior SALE rows must be reversed and re-written from the new
-        // items (a no-op when neither the old nor new invoice carries a regulated line).
+        // Rebuild the items AND re-sync the W5 ledger atomically: the invoice's prior SALE rows are reversed
+        // and re-written from the new items (a no-op when neither invoice carries a regulated line).
         // Matched rows stay IN PLACE (ledger, credit notes and returns reference their ids); only
         // rows the payload dropped are deleted and only changed rows are written.
         const keptIds = editLines.flatMap((l) => (l.rowId ? [l.rowId] : []));
@@ -2882,11 +2881,12 @@ export class InvoicesService {
         // A save that changed no line leaves the ledger alone too (no reverse-and-rewrite churn).
         if (syncLines?.length)
           await this.resyncInvoiceLedger(id, inv.orderId ?? null, u.items ?? [], tx);
+        if (inv.orderId && (await holdsAnotherSize(tx, u.items ?? [])))
+          await this.recomputeOrderFromInvoices(inv.orderId, tx, actor?.sub); // W-3345: both or neither
         const deps = { commissionEngine: this.commissionEngine };
         return { updated: await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }) }; // SA-1508
-      });
-      // Backward sync: keep the linked order in step with the edited invoice.
-      // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
+      }, STOCK_TX_OPTIONS);
+      // Backward sync, SA-233/235: ALWAYS the full coverage recompute; identical rows are skipped inside it.
       if (inv.orderId) await this.recomputeOrderFromInvoices(inv.orderId, undefined, actor?.sub);
       return updated;
     }

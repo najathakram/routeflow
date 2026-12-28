@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
-import { packSoldIn, type SoldPackLine } from "../common/line-pack-factors";
+import { isPlainLine, packSoldIn, type SoldPackLine } from "../common/line-pack-factors";
+import { soldPacksByOrderLine } from "./pack-at-sale";
 
 /**
  * B652 / SA-178: billing a PARTIAL unit is legitimate (44 of a 96-piece, 12-per-Case line bills as
@@ -21,7 +22,18 @@ export function billPackOf(
   lines: readonly SoldPackLine[] = [li],
 ): number {
   if ((li.unitLabel ?? "").trim() !== "") return Number(li.unitsPerBox ?? 0);
+  const own = Number(li.unitsPerBox);
+  if (li.boxes != null && Number(li.packAtSale) > 1 && own > 1) return own; // W-3345: the box the order page sent
   return Number(priorPack ?? li.unitsPerBox ?? packSoldIn(li, lines) ?? livePack ?? 0);
+}
+
+/** W-3345: a plain bill line at another size than its order line was sold in: the order must follow in the same transaction. */
+export async function holdsAnotherSize(db: any, items: any[]): Promise<boolean> {
+  const plain = items.filter((i) => isPlainLine(i) && Number(i.unitsPerBox) > 1);
+  const sold = await soldPacksByOrderLine(db, plain);
+  return plain.some(
+    (i) => ![undefined, 1, Number(i.unitsPerBox)].includes(sold.get(i.orderItemId)),
+  );
 }
 
 export function assertIntegerPieces(
