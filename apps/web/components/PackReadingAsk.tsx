@@ -28,7 +28,7 @@ function billsCopy({ cameIn, wentOut }: PackBills, n: number) {
     counted: `If you bought ${count(cases)} ${cases === 1 ? "case" : "cases"} of ${n}, your bills already counted ${cases === 1 ? "it" : "them"} as ${count(cameIn)}.`,
     shelf:
       wentOut > 0 && left >= 0
-        ? ` If ${count(cameIn)} single pieces came in and ${boxes(wentOut)} of ${n} went out, the shelf holds ${count(left)}. Neither answer gives that, so count the shelf after saving.`
+        ? ` If ${count(cameIn)} single pieces came in and ${boxes(wentOut)} of ${n} went out, the shelf holds ${count(left)}. In that case save as Pieces, then count the shelf. If ${boxes(cameIn)} came in, not ${count(cases)}, save as Boxes.`
         : "",
   };
 }
@@ -193,7 +193,12 @@ function PackReadingQuestion({
         </>
       }
     >
-      {bills && <p className="mb-2 text-sm tabular-nums text-navy">{bills.counted}</p>}
+      {bills && (
+        <p className="mb-2 text-sm tabular-nums text-navy">
+          {bills.counted}
+          {bills.shelf}
+        </p>
+      )}
       <dl className="space-y-2 text-sm text-navy/70">
         <div>
           <dt className="font-medium text-navy">{copy.box.label}</dt>
@@ -201,10 +206,7 @@ function PackReadingQuestion({
         </div>
         <div>
           <dt className="font-medium text-navy">{copy.piece.label}</dt>
-          <dd className="tabular-nums">
-            {copy.piece.preview}
-            {bills?.shelf}
-          </dd>
+          <dd className="tabular-nums">{copy.piece.preview}</dd>
         </div>
       </dl>
     </Modal>

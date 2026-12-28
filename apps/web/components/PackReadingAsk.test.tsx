@@ -200,7 +200,7 @@ describe("W-3356: what the bills say", () => {
   const NUMBERS = { cameIn: 100, wentOut: 8 };
   const COUNTED = "If you bought 20 cases of 5, your bills already counted them as 100.";
   const SHELF =
-    "If 100 single pieces came in and 8 boxes of 5 went out, the shelf holds 60. Neither answer gives that, so count the shelf after saving.";
+    "If 100 single pieces came in and 8 boxes of 5 went out, the shelf holds 60. In that case save as Pieces, then count the shelf. If 100 boxes came in, not 20, save as Boxes.";
 
   /** The question on a pack of 5 with 92 at $10.00, through the page's save or the list's. */
   const open = async (bills: typeof NUMBERS | null, useAsync = false, cost: number | null = 10) => {
@@ -228,10 +228,10 @@ describe("W-3356: what the bills say", () => {
     "W1: both sentences on %s, and no cost for someone who may not see it",
     async (_, useAsync) => {
       await open(NUMBERS, useAsync, null);
-      expect(screen.getByText(COUNTED)).toBeInTheDocument();
-      expect(words()).toContain(
-        `Stock stays 92 pieces, and cost per piece stays as it is. ${SHELF}`,
-      );
+      expect(screen.getByText(`${COUNTED} ${SHELF}`)).toBeInTheDocument();
+      expect(
+        screen.getByText("Stock stays 92 pieces, and cost per piece stays as it is."),
+      ).toBeInTheDocument();
       expect(words()).not.toContain("$");
     },
   );
@@ -280,11 +280,10 @@ describe("W-3356: what the bills say", () => {
   it("one case and one box read as one", async () => {
     await open({ cameIn: 5, wentOut: 1 });
     expect(
-      screen.getByText("If you bought 1 case of 5, your bills already counted it as 5."),
+      screen.getByText(
+        "If you bought 1 case of 5, your bills already counted it as 5. If 5 single pieces came in and 1 box of 5 went out, the shelf holds 0. In that case save as Pieces, then count the shelf. If 5 boxes came in, not 1, save as Boxes.",
+      ),
     ).toBeInTheDocument();
-    expect(words()).toContain(
-      "5 single pieces came in and 1 box of 5 went out, the shelf holds 0.",
-    );
   });
 });
 
