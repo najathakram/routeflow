@@ -502,6 +502,135 @@ describe("UndoReturnSheet (B1660 PR-1)", () => {
       );
     });
 
+    it("the first answer lost: it asks once more, and the line names both invoices", async () => {
+      const user = userEvent.setup();
+      mockPreview = { ...mockPreview, cash };
+      post.mockRejectedValueOnce(new Error("Network Error"));
+      const paidFrom = { invoiceNumber: "INV-10", owes: 708 };
+      post.mockRejectedValueOnce({
+        response: {
+          status: 400,
+          data: {
+            cashInvoice: { id: "inv-90", invoiceNumber: "INV-90", amount: 708, paidFrom },
+          },
+        },
+      });
+      mockRefetchReturn.mockResolvedValueOnce({ data: { status: "CANCELLED" } });
+      openSheet();
+      const sheet = within(await screen.findByRole("dialog"));
+      await user.click(sheet.getByRole("button", { name: "Undo return" }));
+      expect(await sheet.findByRole("alert")).toHaveTextContent(
+        "This return was already undone. The $708.00 paid out is on invoice INV-90, paid from INV-10, which owes $708.00.",
+      );
+    });
+
+    describe("where it goes (1a2)", () => {
+      const older = {
+        invoiceId: "inv-10",
+        invoiceNumber: "INV-10",
+        owes: 708,
+        dueDate: "2026-01-12T00:00:00.000Z",
+        opensAgain: true,
+      };
+
+      it("asks where, set to the new invoice, which sends no choice", async () => {
+        const user = userEvent.setup();
+        mockPreview = { ...mockPreview, cash: { ...cash, older } };
+        post.mockResolvedValue({ data: { id: "r1", status: "CANCELLED" } });
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(sheet.getByRole("group", { name: "Where should it go?" })).toBeInTheDocument();
+        expect(
+          sheet.getByRole("radio", {
+            name: "On a new invoice. It says what the $708.00 is for. Voiding it waives the amount, and the return stays undone.",
+          }),
+        ).toBeChecked();
+        expect(
+          sheet.getByRole("radio", {
+            name: "On INV-10. It opens again and owes $708.00, late since Jan 12, 2026. The cash gets its own invoice, already paid.",
+          }),
+        ).not.toBeChecked();
+        await user.click(sheet.getByRole("button", { name: "Undo return" }));
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+        expect(post.mock.calls[0][1]).toEqual({ expectedCash: 708 });
+      });
+
+      it("the older one picked: sends it with its figure, and the toast names both", async () => {
+        const user = userEvent.setup();
+        mockPreview = { ...mockPreview, cash: { ...cash, older } };
+        const paidFrom = { invoiceNumber: "INV-10", owes: 708 };
+        post.mockResolvedValue({
+          data: {
+            id: "r1",
+            status: "CANCELLED",
+            cashInvoice: { id: "inv-90", invoiceNumber: "INV-90", amount: 708, paidFrom },
+          },
+        });
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        await user.click(sheet.getByRole("radio", { name: /^On INV-10\./ }));
+        await user.click(sheet.getByRole("button", { name: "Undo return" }));
+        expect(
+          await screen.findByText(
+            "Undone. INV-10 now owes $708.00. The cash is on invoice INV-90, already paid.",
+          ),
+        ).toBeInTheDocument();
+        expect(post.mock.calls[0][1]).toEqual({
+          expectedCash: 708,
+          olderInvoiceId: "inv-10",
+          olderOwes: 708,
+        });
+      });
+
+      it("something changed: read again, and set to the new invoice again", async () => {
+        const user = userEvent.setup();
+        mockPreview = { ...mockPreview, cash: { ...cash, older } };
+        mockRefetchPreview.mockImplementation(async () => {
+          mockPreview = { ...mockPreview, cash: { ...cash, older: { ...older, owes: 711 } } };
+        });
+        post.mockRejectedValueOnce(coded(409, API_ERROR_CODES.RETURN_CANCEL_RETRY));
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        await user.click(sheet.getByRole("radio", { name: /^On INV-10\./ }));
+        await user.click(sheet.getByRole("button", { name: "Undo return" }));
+        expect(await sheet.findByRole("radio", { name: /owes \$711\.00/ })).not.toBeChecked();
+        expect(sheet.getByRole("radio", { name: /^On a new invoice\./ })).toBeChecked();
+        mockRefetchPreview.mockReset();
+      });
+
+      it.each([
+        ["SEVERAL", null, "The goods aren't all on one invoice, so those stay as they are."],
+        [
+          "CLOSED",
+          "INV-10",
+          "INV-10 stays as it is: it was voided, written off or moved to another customer.",
+        ],
+        [
+          "TILL",
+          "INV-10",
+          "INV-10 stays as it is: it was paid at the till, and that day's count includes it.",
+        ],
+        ["SHORT", "INV-10", "INV-10 stays as it is: less than $708.00 was paid on it in money."],
+      ])("%s: the reason, and no choice", async (why, invoiceNumber, line) => {
+        mockPreview = { ...mockPreview, cash: { ...cash, older: { invoiceNumber, why } } };
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(sheet.getByText(line)).toBeInTheDocument();
+        expect(sheet.getByText(BACK)).toBeInTheDocument();
+        expect(sheet.queryByRole("radio")).not.toBeInTheDocument();
+      });
+
+      it("an operator with ORDERS only", async () => {
+        mockDenied = ["FINANCE"];
+        mockPreview = { ...mockPreview, cash: { ...cash, older } };
+        openSheet();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(sheet.getByText(BACK)).toBeInTheDocument();
+        expect(sheet.queryByRole("radio")).not.toBeInTheDocument();
+        mockDenied = [];
+      });
+    });
+
     it("a part by check: the rest is taken back, and nothing says cash", async () => {
       mockPreview = { ...mockPreview, cash: { amount: 8, inCash: false, canBill: true } };
       openSheet();

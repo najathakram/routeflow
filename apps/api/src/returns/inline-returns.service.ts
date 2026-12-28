@@ -80,6 +80,7 @@ const isNeverBilledRow = (i: { sourceInvoiceItemId?: string | null; neverBilledQ
 import { inlineRestockFactors } from "../products/pack-intro-undo";
 import { withAfterCommit } from "../common/after-commit";
 import { alreadyUndone, billCashLeftInTx, shownCash, type CashInvoice } from "./cash-left";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { sumInlineReturnCredit } from "./inline-return-credit.util";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { creditOverrideAuditItems } from "./inline-returns-pricing";
@@ -2045,10 +2046,10 @@ export class InlineReturnsService {
    * DRIVER_CAP row was never restocked at all) → pull back this CN's payments and void it →
    * delete the system-owned intent.
    */
-  async cancel(id: string, user: JwtPayload, expectedCash?: number): Promise<any> {
+  async cancel(id: string, user: JwtPayload, dto?: UndoReturnDto): Promise<any> {
     const tenantId = this.prisma.getTenantId();
     await this.assertGranted(tenantId);
-    const shown = await shownCash(this.prisma, user, expectedCash); // W-3361
+    const shown = await shownCash(this.prisma, user, dto); // W-3361
 
     // B548: the note this cancel voids, announced once the transaction has committed (never from inside it).
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
@@ -2097,7 +2098,8 @@ export class InlineReturnsService {
           ? await creditPaymentTargets(tx, fresh.creditNoteId)
           : { orderIds: [], invoiceIds: [] };
       const lockedOrders = [fresh.orderId, ...ret.orderIds, ...note.orderIds, ...paid.orderIds];
-      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds];
+      const older = shown?.older ? [shown.older.id] : []; // W-3361: it may pay the new invoice
+      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds, ...older];
       await lockLedgerDocumentRows(tx, tenantId, {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
@@ -2178,6 +2180,7 @@ export class InlineReturnsService {
           ...fresh,
           tenantId,
           shown,
+          user,
         });
         const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, fresh.creditNoteId);
         amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;

@@ -256,7 +256,11 @@ describe("why the line can't be re-priced", () => {
     expect(feeLinePriceLocked(nsfFeeLineData({}, 25))).toBe(
       "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
     );
-    const said = feeLinePriceLocked({ description: "Cash paid out on Dec 22 for RET-12." });
+    // staff retyped the fee's text
+    expect(feeLinePriceLocked({ description: "Bank charge, check 1042" })).toMatch(/^The NSF fee/);
+    const said = feeLinePriceLocked({
+      description: "Cash paid out on Dec 22 for RET-12. The goods are not back.",
+    });
     expect(said).toBe(
       "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.",
     );

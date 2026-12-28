@@ -6,6 +6,7 @@
  * Runs only under `npm run local:test:db`. Throwaway `qa-w3361-*` tenants (assertTestTenant); acme placeholders.
  */
 import { randomUUID } from "crypto";
+import { Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -18,16 +19,20 @@ import { buildAccountStatement } from "../customers/account-statement";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NumberingService } from "../import/numbering.service";
 import { voidInvoiceAndAuditInTx } from "../invoices/invoice-void-tx";
+import { InvoicesService } from "../invoices/invoices.service";
 import { COUNTER_DEFAULT_REGISTER } from "@routeflow/pricing";
+import { OrdersService } from "../orders/orders.service";
 import { readWindowFacts } from "../orders/counter-sale/day-close/day-close-facts";
 import { PrismaService } from "../prisma/prisma.service";
 import { decideRefund, recordRefund } from "../refunds/refund-writer";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { RoutesService } from "../routes/routes.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { InlineReturnsQuoteService } from "./inline-returns-quote.service";
 import { InlineReturnsService } from "./inline-returns.service";
 import { ReturnUndoService } from "./return-undo";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { ReturnsService } from "./returns.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -41,6 +46,8 @@ type SeedOpts = {
   taxRate?: number;
   delivered?: number;
   boxed?: boolean;
+  /** Pieces on the invoice, 6 unless said. */
+  sold?: number;
 };
 const ALL_TIME = { gte: new Date("2000-01-01"), lte: new Date("2100-01-01") };
 
@@ -49,6 +56,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
   let ctx: TenantContextService;
   let mod: any;
   let inline: any;
+  let invoices: any;
   let seq = 0;
   const emitInvoiceUpdated = jest.fn();
   const tenantIds: string[] = [];
@@ -86,6 +94,16 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       quoteService: new InlineReturnsQuoteService(prisma, config),
       idempotency: new IdempotencyService(),
     });
+    invoices = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+      gateway,
+      creditNotes: mod.get(CreditNotesService),
+      ledger: mod.get(RegulatedLedgerService),
+      commissionEngine: mod.get(CommissionEngineService),
+      numbering: mod.get(NumberingService),
+      authority: { can: async () => false },
+      logger: new Logger("w3361"),
+    });
   }, 120_000);
 
   afterAll(async () => {
@@ -99,6 +117,7 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         "customerRefund",
         "stockMovement",
         "invoicePayment",
+        "advancePayment",
         "returnParkedRestock",
         "orderCreditNote",
         "returnItem",
@@ -108,8 +127,13 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         "invoiceItem",
         "invoice",
         "orderReviewFlag",
+        "orderRevision",
         "orderItem",
         "order",
+        "routeRunStop",
+        "routeRun",
+        "routeStop",
+        "route",
         "product",
         "customer",
         "auditLog",
@@ -157,7 +181,9 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
     const rate = opts.taxRate ?? 0;
     // Boxed: 2 boxes of 12 and 6 pieces at $24.00 a box, as the order page saves such a line.
     const pack = opts.boxed ? { boxes: 2, pieces: 6, unitsPerBox: 12 } : {};
-    const [sold, price, goods] = opts.boxed ? [30, 24, 60] : [6, 2, 12];
+    const [sold, price, goods] = opts.boxed
+      ? [30, 24, 60]
+      : [opts.sold ?? 6, 2, 2 * (opts.sold ?? 6)];
     const tax = goods * rate;
     const product = await prisma.product.create({
       data: {
@@ -307,13 +333,21 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       }),
     );
   };
-  /** The press itself: `shown` is the paid-out amount the page had on screen (undefined = an old page). */
-  const press = (s: Seed, kind: Kind, id: string, shown?: number, user: any = s.admin) =>
-    as<any>(s, () =>
+  /** The press itself: `shown` is what the page sends, or the paid-out amount it had on screen (undefined = an old page). */
+  const press = (
+    s: Seed,
+    kind: Kind,
+    id: string,
+    shown?: number | UndoReturnDto,
+    user: any = s.admin,
+  ) => {
+    const dto = typeof shown === "object" ? shown : { expectedCash: shown };
+    return as<any>(s, () =>
       kind === "INLINE"
-        ? inline.cancel(id, user, shown)
-        : mod.get(ReturnUndoService).undo(id, user, shown),
+        ? inline.cancel(id, user, dto)
+        : mod.get(ReturnUndoService).undo(id, user, dto),
     );
+  };
   /** What a person does: the page reads the preview, then sends what it showed. */
   const undo = async (s: Seed, kind: Kind, id: string): Promise<any> =>
     press(s, kind, id, (await previewCash(s, kind, id))?.amount ?? 0);
@@ -325,6 +359,12 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         : (await mod.get(ReturnUndoService).preview(id)).cash,
     );
   };
+  const voidDeps = (): any => ({
+    creditNotes: mod.get(CreditNotesService),
+    commissionEngine: mod.get(CommissionEngineService),
+    ledger: mod.get(RegulatedLedgerService),
+    rederiveInvoicedQty: async () => undefined,
+  });
   const refusal = (p: Promise<unknown>) =>
     p.then(
       () => null,
@@ -697,15 +737,9 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
       const id = await giveBack(s, kind);
       await payOut(s, id, 12);
       const { cashInvoice } = await undo(s, kind, id);
-      const deps: any = {
-        creditNotes: mod.get(CreditNotesService),
-        commissionEngine: mod.get(CommissionEngineService),
-        ledger: mod.get(RegulatedLedgerService),
-        rederiveInvoicedQty: async () => undefined,
-      };
       await as(s, () =>
         prisma.tenantTransaction((tx: any) =>
-          voidInvoiceAndAuditInTx(deps, tx, cashInvoice.id, null, {
+          voidInvoiceAndAuditInTx(voidDeps(), tx, cashInvoice.id, null, {
             actor: { userId: s.admin.sub, impersonatedBy: null, via: "STAFF" },
             door: "invoice-void",
           }),
@@ -817,5 +851,600 @@ describeDb("W-3361 PR 1a: undo after the credit was paid out — real Postgres",
         expect(await owes(s)).toBe(at);
       },
     );
+  });
+
+  /**
+   * PR 1a2, "Where should it go?": the person puts the balance on the invoice the goods were sold on. 12 sold at $2.00 on INV-10
+   * ($24.00); 6 come back and the $12.00 credit is paid out. The new invoice is still written; INV-10 pays it.
+   */
+  describe.each<Kind>(["INLINE", "STANDARD"])("%s, the older invoice (1a2)", (kind) => {
+    type Pay = {
+      amount: number;
+      method?: "CASH" | "CHECK" | "ADVANCE";
+      status?: "PAID" | "PENDING";
+      day?: string;
+      groupId?: string;
+    };
+    /** The invoice's payments, as if they had been entered so. */
+    const pay = async (s: Seed, pays: Pay[]) => {
+      await prisma.invoicePayment.deleteMany({
+        where: { invoiceId: s.invoice.id, method: { not: "CREDIT_NOTE" } },
+      });
+      for (const [n, p] of pays.entries())
+        await prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: s.invoice.id,
+            amount: p.amount,
+            method: p.method ?? "CASH",
+            status: p.status ?? "PAID",
+            reference: p.method === "CHECK" ? `10${n}` : null,
+            paidAt: new Date(p.day ?? `2026-12-${20 - n}T18:00:00Z`),
+            ...(p.method === "CHECK" && { checkStatus: "RECORDED" as const }),
+            ...(p.groupId && { paymentGroupId: p.groupId }),
+          },
+        });
+      const { total, paid } = await inv10(s);
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { status: paid >= total ? "PAID" : paid > 0 ? "PARTIAL" : "SENT" },
+      });
+    };
+    const statusOf = async (id: string) => {
+      const i = await prisma.invoice.findUniqueOrThrow({
+        where: { id },
+        include: { payments: { orderBy: [{ paidAt: "desc" }, { id: "desc" }] } },
+      });
+      const live = i.payments.filter((p) => p.status === "PAID");
+      const paid = live.reduce((n, p) => n + Math.round(Number(p.amount) * 100), 0) / 100;
+      const due = Math.round((Number(i.total) - paid) * 100) / 100;
+      return { status: i.status, total: Number(i.total), paid, due, payments: i.payments };
+    };
+    const inv10 = (s: Seed) => statusOf(s.invoice.id);
+    /** 6 of the 12 back, the whole credit paid out, then INV-10's payments as given. */
+    const paidOut = async (pays: Pay[] = [{ amount: 24 }], opts: SeedOpts = {}) => {
+      const s = await seed({ sold: 12, ...opts });
+      const id = await giveBack(s, kind);
+      await payOut(s, id, Number((await memoOf(id)).amount));
+      await pay(s, pays);
+      return { s, id };
+    };
+    /** What the page sends when the older invoice is picked. */
+    const picked = async (s: Seed, id: string) => {
+      const cash: any = await previewCash(s, kind, id);
+      expect(cash.older).toMatchObject({ invoiceId: s.invoice.id });
+      return {
+        expectedCash: cash.amount,
+        olderInvoiceId: cash.older.invoiceId,
+        olderOwes: cash.older.owes,
+      };
+    };
+    const undoOlder = async (s: Seed, id: string) => press(s, kind, id, await picked(s, id));
+    const lines = (s: Seed) => prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } });
+    const advances = (s: Seed) =>
+      prisma.advancePayment.findMany({
+        where: { tenantId: s.tenantId },
+        orderBy: { receivedAt: "desc" },
+      });
+    const bounce = (s: Seed, invoiceId: string, paymentId: string) =>
+      as(s, () =>
+        invoices.setCheckStatus(
+          invoiceId,
+          paymentId,
+          { status: "BOUNCED", nsfFeeAmount: 0 },
+          s.admin,
+        ),
+      );
+    const voidPay = (s: Seed, invoiceId: string, paymentId: string, reason: string) =>
+      as(s, () => invoices.voidPayment(invoiceId, paymentId, s.admin, { reason }));
+    /** Everybody's open balance: invoices less money, less credit still to spend. */
+    const customerOwes = async (s: Seed) =>
+      (
+        Number(await owes(s)) - (await advances(s)).reduce((n, a) => n + Number(a.balance), 0)
+      ).toFixed(2);
+
+    it("24.00 paid: INV-10 opens again and owes 12.00, the cash is on a paid invoice", async () => {
+      const { s, id } = await paidOut();
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { dueDate: new Date("2026-12-12") },
+      });
+      expect(await previewCash(s, kind, id)).toMatchObject({
+        older: {
+          invoiceNumber: s.invoice.invoiceNumber,
+          owes: 12,
+          opensAgain: true,
+          dueDate: new Date("2026-12-12"),
+        },
+      });
+      const at = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      const items = await lines(s);
+      emitInvoiceUpdated.mockClear();
+      const said = await undoOlder(s, id);
+      expect(said.cashInvoice).toMatchObject({
+        amount: 12,
+        paidFrom: { invoiceNumber: s.invoice.invoiceNumber, owes: 12 },
+      });
+      const now = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      expect(now).toEqual({ ...at, status: "PARTIAL", paidAt: null, updatedAt: expect.any(Date) });
+      expect(await lines(s)).toEqual(items);
+      expect(await inv10(s)).toMatchObject({ due: 12, paid: 12 });
+      expect(await statusOf(said.cashInvoice.id)).toMatchObject({ status: "PAID", due: 0 });
+      expect(await customerOwes(s)).toBe("12.00");
+      const [credit, ...more] = await advances(s);
+      expect(more).toEqual([]);
+      expect([credit.amount, credit.balance].map(Number)).toEqual([12, 0]);
+      expect(credit.receivedAt).toEqual((await inv10(s)).payments[0].paidAt);
+      const [made] = await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action: "customer-credit.created" },
+      });
+      const text = JSON.stringify(made);
+      for (const ref of [credit.sourcePaymentId!, s.invoice.id, said.cashInvoice.id])
+        expect(text).toContain(ref);
+      expect(text).toContain("paid out for RET-");
+      expect(text).not.toContain(s.order.id); // else a raise of the order would spend it
+      const told = emitInvoiceUpdated.mock.calls.map(([, e]) => [e.invoiceId, e.status]);
+      expect(told).toEqual(
+        expect.arrayContaining([
+          [s.invoice.id, "PARTIAL"],
+          [said.cashInvoice.id, "PAID"],
+        ]),
+      );
+    });
+
+    it("no choice sent: 1a, INV-10 stays paid", async () => {
+      const { s, id } = await paidOut();
+      const { cashInvoice } = await undo(s, kind, id);
+      expect(cashInvoice).not.toHaveProperty("paidFrom");
+      expect(await inv10(s)).toMatchObject({ status: "PAID", paid: 24 });
+      expect(await statusOf(cashInvoice.id)).toMatchObject({ status: "SENT", due: 12 });
+    });
+
+    it.each<{ name: string; pays: Pay[]; owed: number; left: number[] }>([
+      { name: "15.00 of 24.00", pays: [{ amount: 15 }], owed: 21, left: [3] },
+      { name: "8.00, then 16.00", pays: [{ amount: 8 }, { amount: 16 }], owed: 12, left: [8, 4] },
+      {
+        name: "three times 8.00",
+        pays: [{ amount: 8 }, { amount: 8 }, { amount: 8 }],
+        owed: 12,
+        left: [0, 4, 8],
+      },
+      { name: "exactly 12.00", pays: [{ amount: 12 }], owed: 24, left: [0] },
+    ])("$name paid: INV-10 owes $owed", async (c) => {
+      const { s, id } = await paidOut(c.pays);
+      expect((await picked(s, id)).olderOwes).toBe(c.owed);
+      await undoOlder(s, id);
+      const now = await inv10(s);
+      expect(now.due).toBe(c.owed);
+      expect(now.payments.map((p) => Number(p.amount))).toEqual(c.left);
+      expect(await customerOwes(s)).toBe(c.owed.toFixed(2));
+    });
+
+    it.each<{ name: string; why: string; set: (s: Seed, id: string) => Promise<unknown> }>([
+      { name: "10.00 paid", why: "SHORT", set: (s) => pay(s, [{ amount: 10 }]) },
+      { name: "nothing paid", why: "SHORT", set: (s) => pay(s, []) },
+      {
+        name: "paid with credit",
+        why: "SHORT",
+        set: (s) => pay(s, [{ amount: 24, method: "ADVANCE" }]),
+      },
+      {
+        name: "a check not cleared",
+        why: "SHORT",
+        set: (s) => pay(s, [{ amount: 24, method: "CHECK", status: "PENDING" }]),
+      },
+      {
+        name: "paid at the till",
+        why: "TILL",
+        set: (s) => prisma.order.update({ where: { id: s.order.id }, data: { counterSale: true } }),
+      },
+      ...(["VOID", "WRITTEN_OFF"] as const).map((status) => ({
+        name: status,
+        why: "CLOSED",
+        set: (s: Seed) => prisma.invoice.update({ where: { id: s.invoice.id }, data: { status } }),
+      })),
+      {
+        name: "moved to another customer",
+        why: "CLOSED",
+        set: async (s) => {
+          const user = await prisma.user.create({
+            data: {
+              email: `${randomUUID()}@example.invalid`,
+              username: randomUUID(),
+              role: "CUSTOMER",
+              tenantId: s.tenantId,
+            },
+          });
+          const { id: customerId } = await prisma.customer.create({
+            data: {
+              tenantId: s.tenantId,
+              userId: user.id,
+              businessName: "Acme Two",
+              contactName: "Acme",
+            },
+          });
+          await prisma.invoice.update({ where: { id: s.invoice.id }, data: { customerId } });
+        },
+      },
+      {
+        name: "goods of two invoices",
+        why: "SEVERAL",
+        set: async (s, id) => {
+          const { id: invoiceId } = await prisma.invoice.create({
+            data: {
+              tenantId: s.tenantId,
+              customerId: s.customer.id,
+              orderId: s.order.id,
+              invoiceNumber: `T-${randomUUID().slice(0, 8)}`,
+              status: "SENT",
+              subtotal: 2,
+              total: 2,
+            },
+          });
+          const line = await prisma.invoiceItem.create({
+            data: {
+              tenantId: s.tenantId,
+              invoiceId,
+              description: "Acme widget",
+              qty: 1,
+              unitPrice: 2,
+              subtotal: 2,
+            },
+          });
+          if (kind === "INLINE")
+            await prisma.returnItem.create({
+              data: {
+                tenantId: s.tenantId,
+                returnId: id,
+                productId: s.product.id,
+                qty: 0,
+                sourceInvoiceItemId: line.id,
+              },
+            });
+        },
+      },
+    ])("$name: only the new invoice, with the reason, and it saves", async (c) => {
+      const { s, id } = await paidOut();
+      await c.set(s, id);
+      const cash: any = await previewCash(s, kind, id);
+      expect(cash).toMatchObject({ amount: 12, canBill: true });
+      expect(cash.older).toEqual({
+        invoiceNumber: c.why === "SEVERAL" ? null : s.invoice.invoiceNumber,
+        why: c.why,
+      });
+      const before = await inv10(s);
+      expect((await undo(s, kind, id)).cashInvoice.amount).toBe(12);
+      expect(await inv10(s)).toEqual(before);
+    });
+
+    it.each(["CASH", "CHECK"] as const)(
+      "%s paid to the driver, run closed: the run counts 24.00 before and after",
+      async (method) => {
+        const { s, id } = await paidOut([{ amount: 24, method }]);
+        const { tenantId } = s;
+        const route = await prisma.route.create({ data: { tenantId, name: "Acme route" } });
+        const run = await prisma.routeRun.create({
+          data: {
+            tenantId,
+            routeId: route.id,
+            status: "COMPLETED",
+            scheduledDate: new Date("2026-12-20"),
+            startedAt: new Date("2026-12-20T12:00:00Z"),
+          },
+        });
+        const at = await prisma.routeStop.create({
+          data: { tenantId, routeId: route.id, customerId: s.customer.id, stopNumber: 1 },
+        });
+        const stop = await prisma.routeRunStop.create({
+          data: { tenantId, routeRunId: run.id, routeStopId: at.id, stopNumber: 1 },
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { routeRunId: run.id, routeRunStopId: stop.id },
+        });
+        const routes: any = Object.assign(Object.create(RoutesService.prototype), { prisma });
+        const counted = () =>
+          as(s, async () => {
+            const one = await routes.getRunCashCollections(run.id, run.startedAt);
+            const [many] = await routes.enrichRunsWithCollectedPayments([run]);
+            return [one, many.collectedPayments].map((c: any) => [c.cashTotal, c.checkTotal]);
+          });
+        const before = await counted();
+        const full = method === "CASH" ? [24, 0] : [0, 24];
+        expect(before).toEqual([full, full]);
+        const { cashInvoice } = await undoOlder(s, id);
+        expect(await counted()).toEqual(before);
+        expect((await inv10(s)).due).toBe(12);
+        if (method === "CASH") return;
+        // The driver's check comes back unpaid: nothing of it is left anywhere.
+        await bounce(s, s.invoice.id, (await inv10(s)).payments[0].id);
+        expect([(await inv10(s)).due, (await statusOf(cashInvoice.id)).due]).toEqual([24, 12]);
+        expect(await customerOwes(s)).toBe("36.00");
+      },
+    );
+
+    const applyTo = async (s: Seed, id: string, invoiceId: string) => {
+      const memo = await memoOf(id);
+      await as(s, () =>
+        mod
+          .get(CreditNotesService)
+          .applyToInvoice(memo.id, invoiceId, { via: "STAFF", userId: s.admin.sub }, 5),
+      );
+    };
+
+    it("5.00 of the credit had paid INV-10 itself: the page says 12.00, and 12.00 it is", async () => {
+      const s = await seed({ sold: 12 });
+      const id = await giveBack(s, kind);
+      await payOut(s, id, 7);
+      await pay(s, [{ amount: 19 }]);
+      await applyTo(s, id, s.invoice.id);
+      expect(await picked(s, id)).toMatchObject({ expectedCash: 7, olderOwes: 12 });
+      await undoOlder(s, id);
+      expect((await inv10(s)).due).toBe(12);
+      expect(await customerOwes(s)).toBe("12.00");
+    });
+
+    it.each([true, false])(
+      "5.00 had paid INV-77 (older picked: %s): it opens by 5.00",
+      async (o) => {
+        const s = await seed({ sold: 12, other: 5 });
+        const id = await giveBack(s, kind);
+        const used = Number((await memoOf(id)).amountUsed); // the inline return's credit pays INV-77 by itself
+        await payOut(s, id, 7);
+        if (used === 0) await applyTo(s, id, s.other!.id);
+        await (o ? undoOlder(s, id) : undo(s, kind, id));
+        expect((await statusOf(s.other!.id)).due).toBe(5);
+        expect((await inv10(s)).due).toBe(o ? 7 : 0);
+        expect(await customerOwes(s)).toBe("12.00");
+      },
+    );
+
+    it.each<{ name: string; pays: Pay[]; set: (s: Seed) => Promise<unknown>; next: number }>([
+      {
+        name: "INV-10's payment is voided",
+        pays: [{ amount: 24 }],
+        set: async (s) => voidPay(s, s.invoice.id, (await inv10(s)).payments[0].id, "STAFF_VOID"),
+        next: 36,
+      },
+      {
+        name: "another 3.00 is paid on it",
+        pays: [{ amount: 15 }],
+        set: (s) => pay(s, [{ amount: 3 }, { amount: 15 }]),
+        next: 18,
+      },
+    ])("$name while the page is open: retry, nothing written, the next press saves", async (c) => {
+      const { s, id } = await paidOut(c.pays);
+      const sent = await picked(s, id);
+      await c.set(s);
+      const at = [await customerOwes(s), await shelf(s), await inv10(s)];
+      for (const old of [sent, { ...sent, olderInvoiceId: randomUUID() }])
+        expect(await refusal(press(s, kind, id, old))).toMatchObject({
+          status: 409,
+          code: "RETURN_CANCEL_RETRY",
+        });
+      expect([await customerOwes(s), await shelf(s), await inv10(s)]).toEqual(at);
+      expect([await cashInvoices(s), await advances(s)]).toEqual([[], []]);
+      const cash: any = await previewCash(s, kind, id);
+      if (cash.older.why) await undo(s, kind, id);
+      else await undoOlder(s, id);
+      expect(await customerOwes(s)).toBe(c.next.toFixed(2));
+    });
+
+    it("the check bounces in the same moment: one of the two comes second and is right", async () => {
+      for (let i = 0; i < 4; i++) {
+        const { s, id } = await paidOut([{ amount: 24, method: "CHECK" }]);
+        const sent = await picked(s, id);
+        const check = (await inv10(s)).payments[0].id;
+        const [undone, back] = await Promise.all([
+          refusal(press(s, kind, id, sent)),
+          refusal(bounce(s, s.invoice.id, check)),
+        ]);
+        if (back) {
+          // As for any credit made in that moment: nothing written, and the second mark is right.
+          expect(back).toMatchObject({ status: 409, code: "ADVANCE_BALANCE_CHANGED" });
+          await bounce(s, s.invoice.id, check);
+        }
+        if (undone) {
+          expect(undone).toMatchObject({ status: 409, code: "RETURN_CANCEL_RETRY" });
+          await undo(s, kind, id);
+        }
+        expect(await customerOwes(s)).toBe("36.00");
+        expect((await inv10(s)).due).toBe(24);
+      }
+    });
+
+    it("twice at once, and once more after a lost answer: one invoice, lowered once, both named", async () => {
+      const { s, id } = await paidOut();
+      const sent = await picked(s, id);
+      await Promise.all([refusal(press(s, kind, id, sent)), refusal(press(s, kind, id, sent))]);
+      const again: any = await press(s, kind, id, sent).catch((e) => e.getResponse());
+      const [bill, ...more] = await cashInvoices(s);
+      expect(more).toEqual([]);
+      expect(again.cashInvoice).toEqual({
+        id: bill.id,
+        invoiceNumber: bill.invoiceNumber,
+        amount: 12,
+        paidFrom: { invoiceNumber: s.invoice.invoiceNumber, owes: 12 },
+      });
+      expect((await inv10(s)).payments.map((p) => Number(p.amount))).toEqual([12]);
+      expect(await customerOwes(s)).toBe("12.00");
+    });
+
+    describe("afterwards", () => {
+      it("INV-10's check bounces: 24.00 and 12.00 are owed", async () => {
+        const { s, id } = await paidOut([{ amount: 24, method: "CHECK" }]);
+        const { cashInvoice } = await undoOlder(s, id);
+        await bounce(s, s.invoice.id, (await inv10(s)).payments[0].id);
+        expect([(await inv10(s)).due, (await statusOf(cashInvoice.id)).due]).toEqual([24, 12]);
+        expect(await customerOwes(s)).toBe("36.00");
+      });
+
+      it("one check over INV-10 and INV-11, marked on both: all three are owed in full", async () => {
+        const groupId = randomUUID();
+        const { s, id } = await paidOut([{ amount: 24, method: "CHECK", groupId }], { other: 5 });
+        const second = await prisma.invoicePayment.create({
+          data: {
+            tenantId: s.tenantId,
+            invoiceId: s.other!.id,
+            amount: 5,
+            method: "CHECK",
+            status: "PAID",
+            checkStatus: "RECORDED",
+            paymentGroupId: groupId,
+          },
+        });
+        await prisma.invoice.update({ where: { id: s.other!.id }, data: { status: "PAID" } });
+        const { cashInvoice } = await undoOlder(s, id);
+        await bounce(s, s.invoice.id, (await inv10(s)).payments[0].id);
+        expect((await statusOf(cashInvoice.id)).due).toBe(12);
+        if ((await statusOf(s.other!.id)).due === 0) await bounce(s, s.other!.id, second.id);
+        expect([(await inv10(s)).due, (await statusOf(s.other!.id)).due]).toEqual([24, 5]);
+        expect(await customerOwes(s)).toBe("41.00");
+      });
+
+      it("INV-10's payment went on the wrong invoice: the new invoice stays paid", async () => {
+        const { s, id } = await paidOut();
+        const { cashInvoice } = await undoOlder(s, id);
+        await voidPay(s, s.invoice.id, (await inv10(s)).payments[0].id, "MISAPPLIED");
+        expect((await statusOf(cashInvoice.id)).due).toBe(0);
+        expect((await inv10(s)).due).toBe(24);
+      });
+
+      it("the goods come back again: nothing is owed after the 12.00 credit", async () => {
+        const { s, id } = await paidOut();
+        await undoOlder(s, id);
+        const again = await giveBack(s, kind);
+        expect(Number((await memoOf(again)).amount)).toBe(12);
+        expect(await customerOwes(s)).toBe("0.00");
+      });
+
+      it("the new invoice is voided: its 12.00 is the customer's credit", async () => {
+        const { s, id } = await paidOut();
+        const { cashInvoice } = await undoOlder(s, id);
+        await as(s, () =>
+          prisma.tenantTransaction((tx: any) =>
+            voidInvoiceAndAuditInTx(voidDeps(), tx, cashInvoice.id, null, {
+              actor: { userId: s.admin.sub, impersonatedBy: null, via: "STAFF" },
+              door: "invoice-void",
+            }),
+          ),
+        );
+        expect((await advances(s)).map((a) => Number(a.balance))).toEqual([12]);
+        expect([(await inv10(s)).due, await customerOwes(s)]).toEqual([12, "0.00"]);
+      });
+
+      it.each([
+        [9, 6],
+        [15, 18],
+      ])("INV-10's order goes from 12 to %s pieces: %s.00 is owed", async (qty, due) => {
+        const { s, id } = await paidOut();
+        await undoOlder(s, id);
+        await prisma.orderItem.update({ where: { id: s.line.id }, data: { invoicedQty: 12 } });
+        // delivered pieces are lowered on a reopened order only
+        await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+        const orders: any = Object.assign(Object.create(OrdersService.prototype), {
+          prisma,
+          gateway: invoices.gateway,
+          systemConfig: { get: async () => null, getAll: async () => ({}) },
+          featureConfig: { getEffectiveMode: async () => "off" },
+          entitlements: { hasFlag: async () => true },
+          sellingRestrictions: {
+            getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+            assertLinesSellable: async () => undefined,
+          },
+          authGuard: { assertAuthorizedOrThrow: async () => undefined },
+          promotionsService: { activeForCatalog: async () => [] },
+          tenantCtx: ctx,
+          invoicesService: invoices,
+          creditNotes: mod.get(CreditNotesService),
+          inlineReturns: {},
+          notifications: { sendToCustomer: async () => undefined, sendToUser: async () => 1 },
+          messaging: { notifyEvent: async () => undefined },
+          oversellReader: { read: async () => false },
+          logger: new Logger("w3361-orders"),
+        });
+        const items = [{ id: s.line.id, qty, correctDelivered: true }];
+        await as(s, () =>
+          orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.admin),
+        );
+        expect(await inv10(s)).toMatchObject({ total: qty * 2, paid: 12, due });
+        expect(await customerOwes(s)).toBe(due.toFixed(2));
+      });
+
+      it("a second return of INV-10, paid out and undone: offered again", async () => {
+        const s = await seed({ sold: 12 });
+        const [a, b] = [await giveBack(s, kind, 3), await giveBack(s, kind, 3)];
+        for (const id of [a, b]) await payOut(s, id, 6);
+        await undoOlder(s, a);
+        expect((await picked(s, b)).olderOwes).toBe(12);
+        await undoOlder(s, b);
+        expect((await inv10(s)).payments.map((p) => Number(p.amount))).toEqual([12]);
+        expect(await customerOwes(s)).toBe("12.00");
+        expect(await cashInvoices(s)).toHaveLength(2);
+      });
+    });
+
+    it("money received, cash flow, refunds, sales, tax and commission: as with the new invoice", async () => {
+      const books: any = Object.assign(Object.create(BookkeepingService.prototype), {
+        prisma,
+        requireTenantId: () => prisma.getTenantId(),
+      });
+      const figures = async (older: boolean) => {
+        const { s, id } = await paidOut([{ amount: 26.4 }], { taxRate: 0.1 });
+        await as(s, () => mod.get(CommissionEngineService).syncInvoiceCommission(s.invoice.id));
+        const range = ["2026-12-01", "2027-12-31"] as const;
+        const money = () =>
+          as(s, async () => {
+            const { totalIn, totalOut } = await books.getCashFlow(...range);
+            const got: any = await books.getPaymentsReceivedReport(...range);
+            const refunds = (await books.getRefundHistory()).data.map((r: any) => r.amount);
+            return {
+              totalIn,
+              totalOut,
+              refunds,
+              got: got.total,
+            };
+          });
+        const before = await money();
+        expect(before.totalIn).toBe(26.4);
+        await (older ? undoOlder(s, id) : undo(s, kind, id));
+        expect(await money()).toEqual(before);
+        const net: any = await as(s, () =>
+          fetchAccrualNetSales(prisma as any, s.tenantId, ALL_TIME as any),
+        );
+        const accruals = await prisma.commissionAccrual.findMany({
+          where: { tenantId: s.tenantId },
+        });
+        return {
+          before,
+          monthly: await as(s, async () => (await books.getFinanceDashboard()).monthlySales),
+          net: net.net,
+          accrued: accruals.reduce((n, a) => n + Number(a.accruedAmount), 0),
+          owes: await customerOwes(s),
+        };
+      };
+      expect(await figures(true)).toEqual(await figures(false));
+    });
+
+    it("packs, tax by the piece and an invoice discount: INV-10's lines aren't touched", async () => {
+      const s = await seed({ boxed: true, taxRate: 0.1 });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { discount: 6, total: 60 },
+      });
+      await prisma.invoicePayment.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { amount: 60 },
+      });
+      const id = await giveBack(s, kind, 0, 1);
+      const credit = Number((await memoOf(id)).amount);
+      await payOut(s, id, credit);
+      const items = await lines(s);
+      const { cashInvoice } = await undoOlder(s, id);
+      expect(await lines(s)).toEqual(items);
+      expect((await inv10(s)).due).toBe(credit);
+      expect(await statusOf(cashInvoice.id)).toMatchObject({ due: 0, total: credit });
+      expect(await customerOwes(s)).toBe(credit.toFixed(2));
+    });
   });
 });

@@ -23,7 +23,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
 import { paidOutOf, refundHistoryOf } from "../refunds/refund-reader";
-import { readCashLeft } from "../returns/cash-left";
+import { previewCashLeft } from "../returns/cash-left";
 import { creditUsesOf, toCreditUseLines } from "../customers/credit-uses";
 import { roundMoney, sumConfirmed, remainingCapacity, uncreditedExcess } from "@routeflow/pricing";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
@@ -1740,7 +1740,7 @@ export class CreditNotesService {
       restoresTotal: roundMoney(invoices.reduce((s, i) => s + i.amount, 0)),
       invoices,
       ...(await this.previewRefusal(db, cn, payments)),
-      cash: await readCashLeft(db, this.prisma.getTenantId(), cn.id),
+      cash: await previewCashLeft(db, this.prisma.getTenantId(), cn.id),
       // B1660: the live return this note backs (the void's own filter), so the screen can offer its undo. Read-only.
       backingReturn:
         (await db.return.findFirst({

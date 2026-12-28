@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
-import type { ReturnCashLeft } from "@routeflow/types";
+import type { OlderInvoiceNow, ReturnCashLeft } from "@routeflow/types";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import type { AfterCommit } from "../common/after-commit";
@@ -14,12 +14,19 @@ import { lockCreditNotes } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { newInvoiceText, resolveDefaultTermsFor } from "../invoices/default-terms";
 import { BILLABLE_CUSTOMER_SELECT, isBillableCustomer } from "../invoices/invoice-customer-move";
-import { nsfFeeLineData, writeFeeInvoiceInTx } from "../invoices/nsf-fee-invoice";
+import {
+  PAID_OUT_LINE_END,
+  nsfFeeLineData,
+  writeFeeInvoiceInTx,
+} from "../invoices/nsf-fee-invoice";
 import { orderInvoiceDue } from "../invoices/order-invoice-text";
+import type { RecorderUser } from "../invoices/payment-row-writer";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { PrismaService } from "../prisma/prisma.service";
 import { paidPayoutsOfNotes, payoutTotal } from "../refunds/refund-reader";
 import { movePaidPayoutsInTx } from "../refunds/refund-writer";
+import * as olderInvoice from "./cash-on-older-invoice";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import {
   gapFactorOf,
   readNeverBilledGap,
@@ -36,11 +43,19 @@ type Cash = ReturnCashLeft & {
   customerId: string;
   outs: Array<{ id: string; amount: number; refundedAt: Date }>;
 };
-export type CashInvoice = { id: string; invoiceNumber: string; amount: number };
+/** `paidFrom`: the older invoice, when the person put the balance there. */
+export type CashInvoice = {
+  id: string;
+  invoiceNumber: string;
+  amount: number;
+  paidFrom?: OlderInvoiceNow;
+};
+/** What the page showed, as sent with the undo. */
+type Shown = { cash: number; older?: { id: string; owes?: number } };
 
 type Undone = { id: string; returnNumber: string | null };
 const numberOf = (ret: Undone) => ret.returnNumber ?? `RET-${ret.id.slice(0, 8)}`;
-const lineEnd = (returnNumber: string) => ` for ${returnNumber}. The goods are not back.`;
+const lineEnd = (returnNumber: string) => ` for ${returnNumber}. ${PAID_OUT_LINE_END}`;
 
 /**
  * True when another live return of the same sale keeps credit for pieces nobody was billed for: its credited pieces would still
@@ -114,14 +129,27 @@ export async function readCashLeft(
   };
 }
 
-/** The paid-out amount the page showed, as sent with the undo. Somebody without FINANCE never agrees to a bill: as not sent. */
+/** For the previews: what was paid out, and the older invoice as the other place for it. */
+export async function previewCashLeft(
+  db: any,
+  tenantId: string | null,
+  creditNoteId: string,
+): Promise<ReturnCashLeft | null> {
+  const cash = await readCashLeft(db, tenantId, creditNoteId);
+  if (!cash?.canBill || cash.overCredited) return cash;
+  return { ...cash, older: await olderInvoice.readOlderInvoice(db, creditNoteId, cash.amount) };
+}
+
+/** What the page showed, as sent with the undo. Somebody without FINANCE never agrees to a bill: as not sent. */
 export async function shownCash(
   prisma: PrismaService,
   user: PermissionPrincipal,
-  expectedCash?: number,
-): Promise<number | undefined> {
-  if (expectedCash === undefined) return undefined;
-  return (await operatorDeniedGroups(prisma, user)).includes("FINANCE") ? undefined : expectedCash;
+  dto?: UndoReturnDto,
+): Promise<Shown | undefined> {
+  if (dto?.expectedCash === undefined) return undefined;
+  if ((await operatorDeniedGroups(prisma, user)).includes("FINANCE")) return undefined;
+  const { expectedCash: cash, olderInvoiceId: id, olderOwes: owes } = dto;
+  return { cash, ...(id && { older: { id, owes } }) };
 }
 
 const consumed = (message: string = API_ERROR_CODES.RETURN_CREDIT_CONSUMED) =>
@@ -137,13 +165,18 @@ export async function billCashLeftInTx(
   gateway: RouteFlowGateway,
   tx: any,
   after: AfterCommit,
-  ret: Undone & { creditNoteId: string; tenantId: string | null; shown?: number },
+  ret: Undone & {
+    creditNoteId: string;
+    tenantId: string | null;
+    shown?: Shown;
+    user: RecorderUser;
+  },
 ): Promise<CashInvoice | null> {
   const { tenantId, shown } = ret;
   await lockCreditNotes(tx, tenantId, [ret.creditNoteId]);
   const cash = await readCashLeft(tx, tenantId, ret.creditNoteId);
   if (cash && (cash.overCredited || shown === undefined)) throw consumed();
-  if (shown !== undefined && shown !== (cash?.amount ?? 0))
+  if (shown !== undefined && shown.cash !== (cash?.amount ?? 0))
     throw new ConflictException({
       code: API_ERROR_CODES.RETURN_CANCEL_RETRY,
       message: "What was paid out of this credit changed. Check it and try again.",
@@ -211,7 +244,17 @@ export async function billCashLeftInTx(
     ],
     reason,
   });
-  return { ...invoice, amount };
+  if (!shown?.older) return { ...invoice, amount };
+  const paidFrom = await olderInvoice.payFromOlderInvoiceInTx(
+    creditNotes,
+    gateway,
+    tx,
+    after,
+    { ...ret, tenantId },
+    shown.older,
+    { invoiceId: invoice.id, amount, reason, timeZone: zone },
+  );
+  return { ...invoice, amount, paidFrom };
 }
 
 /** The refusal of a second undo: when the first one billed a pay-out, it names that invoice (the first answer may be lost). */
@@ -226,5 +269,7 @@ export async function alreadyUndone(
   });
   if (!line) return message;
   const { id, invoiceNumber, total } = line.invoice;
-  return { message, cashInvoice: { id, invoiceNumber, amount: Number(total) } };
+  const paidFrom = await olderInvoice.olderInvoiceBehind(tx, id);
+  const cashInvoice = { id, invoiceNumber, amount: Number(total), ...(paidFrom && { paidFrom }) };
+  return { message, cashInvoice };
 }

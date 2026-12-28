@@ -80,6 +80,12 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
       "W-2591: a raised invoice uses the credit its own cut made, refused (409 ADVANCE_BALANCE_CHANGED) when it was spent meanwhile",
   },
   {
+    id: "returns/cash-on-older-invoice.ts#payFromOlderInvoiceInTx",
+    calls: 1,
+    reason:
+      "W-3361: pays the invoice for paid-out credit with the advance the same transaction just made",
+  },
+  {
     id: "refunds/refund-writer.ts#payOutInTx",
     calls: 1,
     reason:

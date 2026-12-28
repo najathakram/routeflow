@@ -13,6 +13,25 @@ export interface ReturnCashLeft {
   canBill: boolean;
   /** Another return of the same sale keeps too much credit, so this undo is refused (RETURN_CREDIT_CONSUMED). */
   overCredited?: boolean;
+  /** The invoice the goods were sold on, as the other place for the balance (previews only). */
+  older?: OlderInvoiceChoice | null;
+}
+
+/** W-3361: `owes` is what the older invoice owes after the undo. With `why` only the new invoice is offered. */
+export type OlderInvoiceChoice =
+  | {
+      invoiceId: string;
+      invoiceNumber: string;
+      owes: number;
+      dueDate: string | Date | null;
+      opensAgain: boolean;
+    }
+  | { invoiceNumber: string | null; why: "SEVERAL" | "CLOSED" | "TILL" | "SHORT" };
+
+/** The older invoice after the undo, or as a second undo finds it. */
+export interface OlderInvoiceNow {
+  invoiceNumber: string;
+  owes: number;
 }
 
 /** GET /credit-notes/:id/void-preview: what a void-with-reversal would un-apply, and any refusal. */

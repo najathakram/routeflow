@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
-import { fmt } from "@/lib/formatting";
+import { calendarDaysUntil, fmt, fmtCalendarDate } from "@/lib/formatting";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { seesStaffControls } from "@/lib/default-unit-line";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
@@ -76,6 +76,21 @@ const REFUSED_BY_CODE = new Map<unknown, Refused>([
   [API_ERROR_CODES.RETURN_UNDO_WRITTEN_OFF, "written-off"],
 ]);
 
+/** ", late since Dec 12, 2026" or ", due Jan 27, 2027"; nothing without a due day. */
+const dueWords = (due: string | Date | null) => {
+  const day = due ? new Date(due).toISOString() : null;
+  if (!day) return "";
+  return `, ${(calendarDaysUntil(day) ?? 0) < 0 ? "late since" : "due"} ${fmtCalendarDate(day)}`;
+};
+
+/** W-3361: why the older invoice isn't offered. */
+const olderStays = (n: string | null, amount: number) => ({
+  SEVERAL: "The goods aren't all on one invoice, so those stay as they are.",
+  CLOSED: `${n} stays as it is: it was voided, written off or moved to another customer.`,
+  TILL: `${n} stays as it is: it was paid at the till, and that day's count includes it.`,
+  SHORT: `${n} stays as it is: less than ${fmt(amount)} was paid on it in money.`,
+});
+
 /** B1660 PR-1: the confirm before the EXISTING inline cancel; every refusal is fixed copy by code with one real exit. */
 export function UndoReturnSheet({
   open,
@@ -101,7 +116,8 @@ export function UndoReturnSheet({
   const undo = useUndoReturn();
   const queryClient = useQueryClient();
   // "Adjust stock" opens the inventory page: an operator without the catalog group gets Close instead of a link to a wall.
-  const canAdjustStock = !useDeniedGroups().includes("CATALOG");
+  const denied = useDeniedGroups();
+  const canAdjustStock = !denied.includes("CATALOG");
   const sent = React.useRef(false);
   const [refused, setRefused] = React.useState<Refused | null>(null);
   const [undoneOn, setUndoneOn] = React.useState<UndoSaid["cashInvoice"]>(null);
@@ -117,6 +133,12 @@ export function UndoReturnSheet({
   const paidOut = `paid out${cash?.inCash ? " in cash" : ""}`;
   const nobodyToBill = !!cash && !cash.canBill;
   const blocked = nobodyToBill || !!cash?.overCredited;
+  // The other place for the balance; set to the new invoice again whenever something new was read.
+  const older = cash?.canBill && !denied.includes("FINANCE") ? cash.older : null;
+  const pick = older && "invoiceId" in older ? older : null;
+  const [onOlder, setOnOlder] = React.useState(false);
+  React.useEffect(() => setOnOlder(false), [open, cash]);
+  const theCash = cash?.inCash ? "cash" : "paid-out credit";
   const stillCredit = roundMoney(credit - (cash?.amount ?? 0));
   const hasCredit = standard ? credit > 0 : !!ret?.creditNote;
   const invoices = standard ? (up.data?.invoices ?? []) : (preview.data?.invoices ?? []);
@@ -162,14 +184,16 @@ export function UndoReturnSheet({
     // mutateAsync, not mutate's per-call onSuccess: the hook waits for the refetches, and on the memo page the memo comes back
     // VOID meanwhile, which unmounts this sheet. A per-call callback dies with the sheet; the promise does not (r2-a #1).
     const creditTakenBack = hasCredit ? credit : null;
+    const press = {
+      id: ret.id,
+      kind: standard ? ("STANDARD" as const) : ("INLINE" as const),
+      // the server bills only what this page showed; an older server never says, so nothing is sent
+      expectedCash: cash === undefined ? undefined : (cash?.amount ?? 0),
+      ...(onOlder && pick && { olderInvoiceId: pick.invoiceId, olderOwes: pick.owes }),
+    };
     let billed;
     try {
-      const done = await undo.mutateAsync({
-        id: ret.id,
-        kind: standard ? "STANDARD" : "INLINE",
-        // the server bills only what this page showed; an older server never says, so nothing is sent
-        expectedCash: cash === undefined ? undefined : (cash?.amount ?? 0),
-      });
+      const done = await undo.mutateAsync(press);
       billed = done?.cashInvoice;
     } catch (err) {
       // The ref is released only after the re-read below: no re-post meanwhile.
@@ -177,13 +201,25 @@ export function UndoReturnSheet({
         const said = (err as { response?: { data?: UndoSaid } })?.response?.data;
         const why = REFUSED_BY_CODE.get(said?.code);
         // Read again before the next press can post: it must agree to what is true now.
-        if (why === "retry") await (standard ? up.refetch() : preview.refetch());
+        if (why === "retry") {
+          setOnOlder(false);
+          await (standard ? up.refetch() : preview.refetch());
+        }
         if (why) return setRefused(why);
-        setUndoneOn(said?.cashInvoice ?? null);
         // M2: an uncoded refusal may be "already cancelled": refresh the memo page, then re-read the return.
         void queryClient.invalidateQueries({ queryKey: ["credit-notes"] });
         const fresh = await refetch();
-        if (fresh?.data?.status === "CANCELLED") return setRefused("gone");
+        if (fresh?.data?.status === "CANCELLED") {
+          // The first answer was lost. Asked again, the server refuses and names the invoice.
+          const again =
+            cash && !said
+              ? await undo
+                  .mutateAsync(press)
+                  .catch((e) => e?.response?.data as UndoSaid | undefined)
+              : said;
+          setUndoneOn(again?.cashInvoice ?? null);
+          return setRefused("gone");
+        }
         toast({ title: "Couldn't undo this return. Nothing was changed.", variant: "error" });
       } finally {
         sent.current = false;
@@ -194,7 +230,9 @@ export function UndoReturnSheet({
     onClose();
     toast({
       title: billed
-        ? `Undone. The ${fmt(billed.amount)} ${paidOut} is on invoice ${billed.invoiceNumber}.`
+        ? billed.paidFrom
+          ? `Undone. ${billed.paidFrom.invoiceNumber} now owes ${fmt(billed.paidFrom.owes)}. The ${theCash} is on invoice ${billed.invoiceNumber}, already paid.`
+          : `Undone. The ${fmt(billed.amount)} ${paidOut} is on invoice ${billed.invoiceNumber}.`
         : creditTakenBack !== null
           ? `Undone. ${fmt(creditTakenBack)} credit taken back.`
           : "Undone.",
@@ -272,9 +310,38 @@ export function UndoReturnSheet({
                 {stillCredit > 0
                   ? `${fmt(cash.amount)} of this return's credit was ${paidOut}.`
                   : `The ${fmt(cash.amount)} credit of this return was ${paidOut}.`}{" "}
-                Undo puts {fmt(cash.amount)} back on the customer&apos;s balance, on a new invoice.
-                Voiding that invoice waives the amount, and the return stays undone.
+                {pick
+                  ? `Undo puts ${fmt(cash.amount)} back on the customer's balance.`
+                  : `Undo puts ${fmt(cash.amount)} back on the customer's balance, on a new invoice. Voiding that invoice waives the amount, and the return stays undone.`}
               </p>
+            )}
+            {cash && older && "why" in older && (
+              <p>{olderStays(older.invoiceNumber, cash.amount)[older.why]}</p>
+            )}
+            {cash && pick && (
+              <fieldset className="space-y-1">
+                <legend className="mb-1 font-medium">Where should it go?</legend>
+                {[false, true].map((o) => (
+                  <label key={String(o)} className="flex min-h-11 items-start gap-2 py-1">
+                    <input
+                      type="radio"
+                      name="undo-cash-goes"
+                      className="mt-1"
+                      checked={onOlder === o}
+                      disabled={undo.isPending}
+                      onChange={() => setOnOlder(o)}
+                    />
+                    <span>
+                      <span className="font-medium">
+                        {o ? `On ${pick.invoiceNumber}.` : "On a new invoice."}
+                      </span>{" "}
+                      {o
+                        ? `It ${pick.opensAgain ? "opens again and " : ""}owes ${fmt(pick.owes)}${dueWords(pick.dueDate)}. The ${theCash} gets its own invoice, already paid.`
+                        : `It says what the ${fmt(cash.amount)} is for. Voiding it waives the amount, and the return stays undone.`}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
             )}
             {stock.length ? (
               stock.map((s) => <p key={s}>{s}</p>)
@@ -307,7 +374,7 @@ export function UndoReturnSheet({
               : REFUSED_COPY[shown]}
             {shown === "gone" &&
               undoneOn &&
-              ` The ${fmt(undoneOn.amount)} paid out is on invoice ${undoneOn.invoiceNumber}.`}
+              ` The ${fmt(undoneOn.amount)} paid out is on invoice ${undoneOn.invoiceNumber}${undoneOn.paidFrom ? `, paid from ${undoneOn.paidFrom.invoiceNumber}, which owes ${fmt(undoneOn.paidFrom.owes)}` : ""}.`}
           </p>
         )}
       </div>

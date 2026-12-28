@@ -16,7 +16,8 @@ import { creditPaymentTargets, lockCreditNotes } from "../credit-notes/credit-no
 import { ledgerDocumentTargets, lockLedgerDocumentRows } from "../regulated/ledger-locks";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { withAfterCommit } from "../common/after-commit";
-import { alreadyUndone, billCashLeftInTx, readCashLeft, shownCash } from "./cash-left";
+import { alreadyUndone, billCashLeftInTx, previewCashLeft, shownCash } from "./cash-left";
+import type { UndoReturnDto } from "./dto/undo-return.dto";
 import { ReturnsService } from "./returns.service";
 import { EXTERNAL_REFUND_METHOD } from "./inline-return-refund";
 
@@ -165,13 +166,13 @@ export class ReturnUndoService {
     const plan = await planReturnUndo(db, row as UndoRow, this.returns);
     return {
       ...plan,
-      cash: await readCashLeft(db, this.prisma.getTenantId(), plan.creditNoteId),
+      cash: await previewCashLeft(db, this.prisma.getTenantId(), plan.creditNoteId),
     };
   }
 
-  async undo(id: string, user: JwtPayload, expectedCash?: number) {
+  async undo(id: string, user: JwtPayload, dto?: UndoReturnDto) {
     const tenantId = this.prisma.getTenantId();
-    const shown = await shownCash(this.prisma, user, expectedCash);
+    const shown = await shownCash(this.prisma, user, dto);
     let voidedNote: Awaited<ReturnType<CreditNotesService["cancelStandaloneInTx"]>>["voided"];
     const result = await withAfterCommit(this.prisma, async (tx: any, after) => {
       voidedNote = undefined; // a retried attempt starts clean
@@ -196,7 +197,8 @@ export class ReturnUndoService {
         ...note.orderIds,
         ...paid.orderIds,
       ];
-      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds];
+      const older = shown?.older ? [shown.older.id] : []; // W-3361: it may pay the new invoice
+      const lockedInvoices = [...ret.invoiceIds, ...note.invoiceIds, ...paid.invoiceIds, ...older];
       await lockLedgerDocumentRows(tx, tenantId, {
         orderIds: lockedOrders,
         invoiceIds: lockedInvoices,
@@ -226,6 +228,7 @@ export class ReturnUndoService {
         creditNoteId,
         tenantId,
         shown,
+        user,
       });
       const cancelledNote = await this.creditNotes.cancelStandaloneInTx(tx, creditNoteId);
       amendedPeriod ??= cancelledNote?.amendedPeriod ?? null;

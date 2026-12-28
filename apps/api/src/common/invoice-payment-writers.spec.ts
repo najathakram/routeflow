@@ -121,6 +121,18 @@ const TABLE: Row[] = [
     ],
   },
   {
+    file: "returns/cash-on-older-invoice.ts",
+    count: 1,
+    writers: [
+      {
+        where:
+          "payFromOlderInvoiceInTx (W-3361: the older invoice pays the one that bills paid-out credit)",
+        class: "non-till",
+        reason: "method is always ADVANCE, never CASH (the cash was banked with the first payment)",
+      },
+    ],
+  },
+  {
     file: "credit-notes/credit-notes.service.ts",
     count: 1,
     writers: [

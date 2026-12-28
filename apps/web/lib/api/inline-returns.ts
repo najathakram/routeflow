@@ -12,6 +12,7 @@ import type {
   InlineReturnQuoteResponse,
   InlineReturnRecord,
   InlineReturnRefundResponse,
+  OlderInvoiceNow,
   QuoteInlineReturnRequest,
   RefundInlineReturnRequest,
   ReturnCashLeft,
@@ -176,16 +177,29 @@ export function useUndoPreview(returnId: string, enabled: boolean) {
 /** W-3361: `cashInvoice` is the invoice that bills what was paid out of the return's credit. */
 export interface UndoSaid {
   code?: unknown;
-  cashInvoice?: { id: string; invoiceNumber: string; amount: number } | null;
+  cashInvoice?: {
+    id: string;
+    invoiceNumber: string;
+    amount: number;
+    /** The older invoice that paid it, and what that one owes now. */
+    paidFrom?: OlderInvoiceNow;
+  } | null;
 }
 type UndoneReturn = InlineReturnRecord & UndoSaid;
+
+/** What the sheet showed, and the older invoice when the person chose it. */
+export interface UndoRequest {
+  expectedCash?: number;
+  olderInvoiceId?: string;
+  olderOwes?: number;
+}
 
 /** B1660 PR-1: undo a return; the server re-decides under its locks, a success refreshes all it touched. */
 export function useUndoReturn() {
   const qc = useQueryClient();
-  return useMutation<UndoneReturn, Error, { id: string; kind: UndoKind; expectedCash?: number }>({
-    mutationFn: (ret) =>
-      apiClient.post(undoReturnUrl(ret), { expectedCash: ret.expectedCash }).then((r) => r.data),
+  return useMutation<UndoneReturn, Error, { id: string; kind: UndoKind } & UndoRequest>({
+    mutationFn: ({ id, kind, ...shown }) =>
+      apiClient.post(undoReturnUrl({ id, kind }), shown).then((r) => r.data),
     // the sheet shows fixed copy by code; the global toast would stack a second message on top of it
     meta: { localErrorToast: true },
     // Smooth-it 3: the call's own onSuccess (close the sheet, toast) runs only after the refetches settle, so the toast

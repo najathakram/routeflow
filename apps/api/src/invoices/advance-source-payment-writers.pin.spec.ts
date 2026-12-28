@@ -39,6 +39,12 @@ export const SOURCE_PAYMENT_WRITERS: readonly { id: string; calls: number; reaso
     reason:
       "W-1900, W-2591: an order cut's excess of a PAID row, one advance per row lowered, linked to that row (the same meaning as the group's own excess: it matches at row plus advance)",
   },
+  {
+    id: "returns/cash-on-older-invoice.ts#payFromOlderInvoiceInTx",
+    calls: 1,
+    reason:
+      "W-3361: the part of the older invoice's PAID row that pays the invoice for paid-out credit, one advance per row lowered, linked to that row and used at once",
+  },
 ];
 
 const siteId = (s: Pick<CallSite, "file" | "fn">) => `${s.file}#${s.fn}`;

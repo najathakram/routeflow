@@ -180,7 +180,7 @@ export class ReturnsController {
     @CurrentUser() user: JwtPayload,
     @Body() dto?: UndoReturnDto,
   ) {
-    return this.inlineReturns.cancel(id, user, dto?.expectedCash);
+    return this.inlineReturns.cancel(id, user, dto);
   }
 
   // Parked restocks (B665 follow-up): a STANDARD return's restock whose sold-line pack was unknown. Declared
@@ -313,6 +313,6 @@ export class ReturnsController {
   @Post(":id/undo")
   @Roles(UserRole.OPERATOR, UserRole.TENANT_ADMIN)
   undo(@Param("id") id: string, @CurrentUser() user: JwtPayload, @Body() dto?: UndoReturnDto) {
-    return this.returnUndo.undo(id, user, dto?.expectedCash);
+    return this.returnUndo.undo(id, user, dto);
   }
 }

@@ -288,11 +288,14 @@ export async function writeFeeInvoiceInTx(
   return { id: created.id, invoiceNumber: created.invoiceNumber };
 }
 
-/** Why such a line can't be re-priced: a returned-check fee, or credit paid out of an undone return (W-3361). */
+/** How the line ends that bills credit paid out of an undone return (W-3361, `returns/cash-left.ts`). */
+export const PAID_OUT_LINE_END = "The goods are not back.";
+
+/** Why such a line can't be re-priced: a returned-check fee unless it is the paid-out credit's own line. */
 export const feeLinePriceLocked = (line: { description: string }): string =>
-  line.description.startsWith(NSF_FEE_DESCRIPTION_PREFIX)
-    ? "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead."
-    : "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice.";
+  line.description.endsWith(PAID_OUT_LINE_END)
+    ? "This line bills credit that was already paid out, so its price can't change. To waive the amount, void this invoice."
+    : "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.";
 
 /** R7: an invoice that bills a returned-check fee is voided, never deleted (its payment's link would dangle). */
 export function assertNotFeeInvoice(inv: { feeForPaymentId?: string | null }): void {
