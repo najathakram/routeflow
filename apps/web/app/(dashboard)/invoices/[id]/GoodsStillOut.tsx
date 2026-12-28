@@ -40,7 +40,10 @@ export function GoodsStillOutSign({ goods }: { goods: GoodsStillOut }) {
           ? "Open a product to see its stock and history."
           : "Someone who can change stock can check this."}
       </p>
-      <p>Goods you bill again with {number ? `order${number}` : "the order"} stay out of stock.</p>
+      <p>
+        Billing {number ? `order${number}` : "the order"} again doesn&apos;t put goods back in
+        stock.
+      </p>
       {!denied.includes("ORDERS") && (
         <Link href={`/orders/${goods.orderId}`} className={LINK}>
           Open order{number}

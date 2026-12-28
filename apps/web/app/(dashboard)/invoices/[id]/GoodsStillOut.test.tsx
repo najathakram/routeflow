@@ -43,7 +43,7 @@ const TITLE = [
 const DELIVERED = [
   ...TITLE,
   "Open a product to see its stock and history.",
-  "Goods you bill again with order ORD-00001 stay out of stock.",
+  "Billing order ORD-00001 again doesn't put goods back in stock.",
 ];
 describe("GoodsStillOutSign", () => {
   it("the exact words, a link per product and to the order, no button", () => {
@@ -70,7 +70,7 @@ describe("GoodsStillOutSign", () => {
 
   it("an order without a number reads as a sentence", () => {
     show({ orderNumber: null, othersUnknown: false });
-    expect(lines().at(-1)).toBe("Goods you bill again with the order stay out of stock.");
+    expect(lines().at(-1)).toBe("Billing the order again doesn't put goods back in stock.");
   });
 
   it("no right to stock: plain names, and who can check", () => {
