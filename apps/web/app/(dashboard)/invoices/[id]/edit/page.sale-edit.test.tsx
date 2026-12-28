@@ -1146,6 +1146,24 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(previewMutate.mock.calls.at(-1)![0].items[0]).toMatchObject({ description: sent });
   });
 
+  it("W-3288: Save completes a unit line's bare name while the field still has the focus", () => {
+    const parent = { name: "Orange juice" };
+    const product = { id: "p-oj", name: "Classic", parentProductId: "p-fam", parent };
+    mockInvoice = invoice({ items: [{ ...caseLine, description: "Old name", product }] });
+    renderWithProviders(<EditInvoicePage />);
+    const field = screen.getByLabelText("Name on this invoice");
+    const left = jest.fn();
+    field.addEventListener("focusout", left);
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "Classic" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(left).not.toHaveBeenCalled();
+    expect(previewMutate.mock.calls.at(-1)![0].items[0]).toMatchObject({
+      description: "Orange juice - Classic",
+    });
+    expect(field).toHaveValue("Orange juice - Classic");
+  });
+
   it("W-3288: an emptied name is asked for, and nothing is sent", async () => {
     renderWithProviders(<EditInvoicePage />);
     fireEvent.change(screen.getByLabelText("Name on this invoice"), { target: { value: " " } });

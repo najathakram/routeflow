@@ -166,6 +166,13 @@ interface TierPriceableProduct {
 
 // ─── Product search dropdown (inline) ────────────────────────────────────────
 
+/** W-3288, the server's rule (`displayLineDescription`): a variant's bare name shows as "Family - Classic". */
+function named(name: string, product?: DisplayProductLike): string {
+  const bare = product?.parentProductId ? [product.name, product.variantName] : [];
+  const isBare = bare.some((n) => n?.trim().toLowerCase() === name.trim().toLowerCase());
+  return isBare ? displayProductName(product!) : name;
+}
+
 function ProductSearchInput({
   value,
   onChange,
@@ -245,15 +252,9 @@ function ProductSearchInput({
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
-  const bare = product?.parentProductId ? [product.name, product.variantName] : [];
-  /** The server's rule (`displayLineDescription`): a variant's bare name shows as "Family - Classic". */
-  const shown = (name: string) =>
-    bare.some((n) => n?.trim().toLowerCase() === name.trim().toLowerCase())
-      ? displayProductName(product!)
-      : name;
   if (fixedText && onWords)
     return (
-      <div onBlur={() => onWords(shown(value))}>
+      <div onBlur={() => onWords(named(value, product))}>
         <ChargeNameField
           label="Name on this invoice"
           autoFocus={false}
@@ -344,7 +345,7 @@ function ProductSearchInput({
             className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg"
           >
             <ul className="max-h-36 overflow-y-auto">
-              {onWords && words && words !== value.trim() && words === shown(words) && (
+              {onWords && words && words !== value.trim() && words === named(words, product) && (
                 <li className="border-b border-surface-border">
                   <button
                     type="button"
@@ -979,6 +980,8 @@ export default function EditInvoicePage() {
     return !row?.unitLabel?.trim() || !!it.unitLabel; // back on the plain pack is a new line
   };
 
+  const productOf = (rowId?: string) => invoice?.items?.find((r) => r.id === rowId)?.product;
+
   // ── Validation ────────────────────────────────────────────────────────────────
 
   function validate() {
@@ -1100,6 +1103,11 @@ export default function EditInvoicePage() {
   /** `again`: this Review follows a re-read, so a refusal does not read once more. */
   function handleSubmit(again = false) {
     if (priceBlocked || termsInvalid) return;
+    // W-3288: a tap on Save doesn't always leave the name field (iPhone), so the names are completed here too
+    const lines = items.map((it) =>
+      saleEdit ? { ...it, description: named(it.description, productOf(it.id)) } : it,
+    );
+    if (saleEdit) setItems(lines);
     // W-3149: what the row shows is what is saved: a default unit that arrives from here on changes nothing.
     if (items.some((it) => it.startOnDefaultUnit))
       setItems((prev) =>
@@ -1111,7 +1119,7 @@ export default function EditInvoicePage() {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       header: formValue,
-      lines: items,
+      lines,
       current: invoice,
       saleEdit,
       orderLines,
@@ -1836,7 +1844,7 @@ export default function EditInvoicePage() {
                         onWords={
                           ownWords(item) && ((description) => updateItem(item.key, { description }))
                         }
-                        product={invoice?.items?.find((r) => r.id === item.id)?.product}
+                        product={productOf(item.id)}
                         value={item.description}
                         tierPriceFor={tierPriceFor}
                         pricingPending={tierPricingPending}
