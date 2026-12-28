@@ -95,7 +95,8 @@ export function useScanLines(o: {
     putBack: (key = "") => change(key, lineHeld),
     typeIn: (key: string, text: string) => change(key, (it) => typeOver(it, text)),
     cleared,
-    has: (key: string) => live.current.items.some((it) => it.key === key),
+    /** The line as it is now, also while the form isn't drawn; undefined once it is gone. */
+    now: (key: string) => live.current.items.filter((it) => it.key === key).map(lineHeld)[0],
     /** A scan re-prices its own line; a kept draft's line also gets its last-price start. */
     meet: (key: string, product: any) => {
       live.current.picked.current!.set(product.id, product);
@@ -149,7 +150,15 @@ export function scanAgainWith(o: {
   setItems: (change: (lines: LineItemState[]) => LineItemState[]) => void;
   add: (product: any, level: SellLevel, opts: { startOnDefaultUnit: boolean }) => unknown;
 }) {
-  return (was: LineItemState, product: any, level: SellLevel, dflt: boolean) => {
+  const add = (product: any, level: SellLevel, dflt: boolean) => {
+    if (o.add(product, level, { startOnDefaultUnit: dflt }) === false)
+      o.toast({ title: PRICE_LAYER_FAILED_COPY, variant: "error" });
+  };
+  /** W-3444: a line that was empty is gone once another takes its place: its scan is kept. One removed with its product stays away. */
+  const late = (was: LineItemState, product: any, level?: SellLevel, dflt = false) => {
+    if (level && !lineHeld(was).productId) add(product, level, dflt);
+  };
+  const again = (was: LineItemState, product: any, level: SellLevel, dflt: boolean) => {
     const shape = { startOnDefaultUnit: was.startOnDefaultUnit, shaped: isShapedLine(was) };
     const refused = o.unitsOn && pendingScanDecision(shape, { mapsToDefault: dflt }) === "refuse";
     if (refused) o.toast({ title: UNITS_LOADING_SCAN_MESSAGE, variant: "info" });
@@ -163,7 +172,7 @@ export function scanAgainWith(o: {
         return it.key === was.key && base.productId === product.id ? oneMore(base) : it;
       }),
     );
-    if (o.unitsOn && was.unitLabel && o.add(product, level, { startOnDefaultUnit: dflt }) === false)
-      o.toast({ title: PRICE_LAYER_FAILED_COPY, variant: "error" });
+    if (o.unitsOn && was.unitLabel) add(product, level, dflt);
   };
+  return { again, late };
 }

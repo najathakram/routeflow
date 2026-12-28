@@ -1104,3 +1104,63 @@ describe("a late answer reads the page as it is now", () => {
     expect(await saved(user)).toEqual([["p-s", 60, 48]]);
   });
 });
+
+describe("W-3444: a slow scan on an empty line is kept when that line is gone", () => {
+  /** A camera leaves the line empty while its code is looked up; a wedge scanner's digits stand in it. */
+  const ask = (code: string) => {
+    const [[, onScan]] = [...mockCameras].filter(
+      ([ref]) => (ref as React.RefObject<HTMLElement>)?.current === field(),
+    );
+    act(() => void onScan(code));
+  };
+  const asked = async () => {
+    const user = await form();
+    const release = held();
+    ask(B);
+    return { user, release };
+  };
+
+  it.each(["the scan field filled it", "another line with the same product"])("%s", async (how) => {
+    const { user, release } = await asked();
+    mockAnswer = undefined;
+    const same = how.startsWith("another");
+    await wedge(user, same ? B : A, bar());
+    await screen.findByDisplayValue(same ? "Beta" : "Alpha");
+    await release(BETA);
+    await settle();
+    expect(await saved(user)).toEqual(
+      same
+        ? [["p-b", 7, 2]]
+        : [
+            ["p-a", 4, 1],
+            ["p-b", 7, 1],
+          ],
+    );
+  });
+
+  it("Change pressed first, answered on the chooser", async () => {
+    const { user, release } = await asked();
+    await user.click(screen.getByRole("button", { name: /^change$/i }));
+    await release(BETA);
+    await user.click(await screen.findByRole("button", { name: FEE }));
+    expect(await saved(user)).toEqual([["p-b", 7, 1]]);
+  });
+
+  it("the empty line was removed: the scan was meant", async () => {
+    const { user, release } = await asked();
+    await removeFirstLine(user);
+    await release(BETA);
+    await settle();
+    expect(await saved(user)).toEqual([["p-b", 7, 1]]);
+  });
+
+  it("two scans of one code answered before a redraw count 2", async () => {
+    const user = await form();
+    const answers: Array<() => void> = [];
+    mockAnswer = () => new Promise((ok) => answers.push(() => ok({ data: BETA })));
+    ask(B);
+    ask(B);
+    await act(async () => answers.forEach((answer) => answer()));
+    expect(await saved(user)).toEqual([["p-b", 7, 2]]);
+  });
+});

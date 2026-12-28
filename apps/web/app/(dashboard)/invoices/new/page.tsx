@@ -144,7 +144,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useInvoiceCreateAnswer } from "./invoice-create-answer";
-import { draftLines, failedPick, lineHeld, scanAgainWith, useScanLines } from "./use-scan-lines";
+import { draftLines, failedPick, scanAgainWith, useScanLines } from "./use-scan-lines";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
@@ -598,7 +598,7 @@ export default function NewInvoicePage() {
   const { startOf, stockNote } = useInvoiceLineStart(items, customer?.id);
   const priced = { priceMap, tierFor, layerLineFor, startOf, picked: pickedProducts, waiting };
   const scans = { customer, blockPick: pricingGate.blockPick, items, setItems, ...priced };
-  const { latest, putBack, typeIn, cleared, has, meet } = useScanLines(scans);
+  const { latest, putBack, typeIn, cleared, now, meet } = useScanLines(scans);
   /** The row's pending-unit state: qty locked, the tap count, loading / failed + Retry. */
   const pendingUnitOf = (it: LineItemState) => {
     const status = statusFor(toUnitLine(it));
@@ -1126,7 +1126,7 @@ export default function NewInvoicePage() {
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
 
-  const scanAgain = scanAgainWith({ unitsOn, toast, setItems, add: addProductFromCatalog });
+  const { again, late } = scanAgainWith({ unitsOn, toast, setItems, add: addProductFromCatalog });
   /**
    * Resolve a scanned/typed code to a product and add it to the invoice.
    * Mirrors the order modal's flow: barcode endpoint → product search by
@@ -2099,11 +2099,11 @@ export default function NewInvoicePage() {
                                 // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
                                 // server's own baseline) — list for a tier customer would be refused.
                                 if (!pid) return typeIn(item.key, desc);
-                                if (!has(item.key)) return; // removed meanwhile
+                                const held = now(item.key);
+                                if (!held) return late(item, product, scanLevel, shared);
                                 if (product) meet(item.key, product);
-                                const held = lineHeld(item);
                                 if (scanLevel && held.productId === pid)
-                                  return scanAgain(held, product, scanLevel, !!shared);
+                                  return again(held, product, scanLevel, !!shared);
                                 const waits = !!pid && pricingGate.blockPick;
                                 waiting.current[waits ? "add" : "delete"](item.key);
                                 const layerLine =

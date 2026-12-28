@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { ChevronRight, Plus } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
@@ -195,11 +196,9 @@ export function ProductSearchInput({
               .get(`/products/barcode/${encodeURIComponent(code)}`)
               .then((r) => r.data);
             if (product) {
-              selectProduct(
-                product,
-                scanLevelForHit(code, product),
-                scanCodeIsShared(code, product),
-              );
+              const level = scanLevelForHit(code, product);
+              // on the page before the next answer reads it
+              flushSync(() => selectProduct(product, level, scanCodeIsShared(code, product)));
               return;
             }
           } catch {
