@@ -473,6 +473,37 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       });
     }, 60_000);
 
+    it.each([
+      ["3 boxes of 12", 12, [{ unit: null, quantity: 3 }], 36],
+      [
+        "39 boxes of 24 and 4 pieces",
+        24,
+        [
+          { unit: null, quantity: 39 },
+          { unit: "Piece", quantity: 4 },
+        ],
+        940,
+      ],
+    ])(
+      "S-8: %s, 4 sold, sent again: once; counted again: that figure",
+      async (_name, unitsPerBox, parts, pieces) => {
+        const w = await seedWorld("s8", { unitsPerBox });
+        const key = marked();
+        const boxes = { ...set940, parts };
+        expect(await count(w, boxes, key)).toMatchObject({ stockAfter: pieces });
+        await stockTo(w, pieces - 4);
+        expect(await count(w, boxes, key)).toMatchObject({
+          stockAfter: pieces,
+          replayed: true,
+          stockNow: pieces - 4,
+        });
+        expect(await booked(w)).toMatchObject({ movements: 1, stock: pieces - 4 });
+        await count(w, boxes, marked());
+        expect(await booked(w)).toMatchObject({ movements: 2, stock: pieces });
+      },
+      60_000,
+    );
+
     it("S-7: a count of what is there writes no row, and sent again after a sale it stays out of the way", async () => {
       const w = await seedWorld("s7", { currentStock: 940 });
       const key = marked();

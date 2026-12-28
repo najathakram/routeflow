@@ -6,6 +6,7 @@ import {
   ADJUSTMENT_REASON_LABELS,
   ADJUSTMENT_REASON_NOTE_MAX,
   type AdjustmentReason,
+  type ProductCountResult,
 } from "@routeflow/types";
 import { useProductCount } from "@/lib/api/inventory";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
@@ -16,6 +17,7 @@ import {
   formatStockQty,
   noteHint,
   previewLines,
+  resultingStock,
   reasonHint,
   rowProblem,
   stockWithWord,
@@ -39,8 +41,8 @@ export interface CountTarget {
   currentStock: number;
 }
 
-const UNSAVED =
-  "We couldn't confirm that this adjustment was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.";
+const unsavedText = (mode: CountMode) =>
+  `We couldn't confirm that this ${mode === "SET" ? "count" : "adjustment"} was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.`;
 
 // Every control is at least 44 px tall below `sm` (staff use the web at 390 px).
 const TALL = "min-h-[44px] sm:min-h-0";
@@ -86,8 +88,12 @@ function Segmented<T extends string>({
   );
 }
 
+/** A repeat keeps the window open to say so, unless it is a count and the stock is still what was counted. */
+const staysOpen = (r: ProductCountResult) =>
+  r.replayed && (r.mode !== "SET" || r.stockNow !== r.stockAfter);
+
 /** Dead for its first second, so the second half of a double press on Save can't hit it. One key per message. */
-function CountedAgain({ count, onPress }: { count: number; onPress: (key: string) => void }) {
+function CountedAgain({ count, onPress }: { count: string; onPress: (key: string) => void }) {
   const [key] = React.useState(mintSaleKey);
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => {
@@ -100,9 +106,9 @@ function CountedAgain({ count, onPress }: { count: number; onPress: (key: string
       variant="secondary"
       disabled={!ready}
       onClick={() => onPress(key)}
-      className={TALL}
+      className={`${TALL} whitespace-normal`}
     >
-      I counted again: set to {formatStockQty(count)}
+      I counted a second time: set to {count}
     </Button>
   );
 }
@@ -140,29 +146,31 @@ export function CountAdjustModal({
   // The request whose answer was lost, until another one is sent.
   const [lost, setLost] = React.useState<string | null>(null);
   const errorRef = React.useRef<HTMLDivElement>(null);
-  // The answer that this entry was saved before; on the other tab it isn't about what stands there.
-  const repeat = count.data?.replayed && count.data.mode === form.mode ? count.data : null;
+  // The answer that this entry was saved before, and the lost answer: on the other tab neither is about what stands there.
+  const saved = count.data;
+  const repeat = saved && staysOpen(saved) && saved.mode === form.mode ? saved : null;
+  const unsaved = outcomeUnknown(count.error) && count.variables?.mode === form.mode;
   const stockNow = repeat?.stockNow ?? product.currentStock;
   const gone = repeat ? repeat.stockAfter - stockNow : 0;
-  const than =
-    gone && `, ${formatStockQty(Math.abs(gone))} ${gone > 0 ? "less" : "more"} than your count`;
+  const than = `${formatStockQty(Math.abs(gone))} ${gone > 0 ? "less, for example because goods were sold since" : "more"}`;
   const at = new Date(repeat?.savedAt ?? 0).toLocaleTimeString([], {
     hour: "numeric",
     minute: "2-digit",
   });
   const notice = repeat
     ? repeat.mode === "SET"
-      ? `Your count of ${formatStockQty(repeat.stockAfter)} was saved at ${at}. Stock is ${formatStockQty(stockNow)} now${than || ""}.`
+      ? `Your count of ${stockWithWord(repeat.stockAfter, options)} was saved at ${at}, so this press changed nothing. When you pressed again, stock was ${stockWithWord(stockNow, options)}, ${than}. If that fits, close this window.`
       : `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
-    : serverError;
+    : unsaved
+      ? unsavedText(form.mode)
+      : serverError;
   // The body scrolls under the pinned footer on a short screen: bring a refusal into view.
   React.useEffect(() => {
     if (notice) errorRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [notice]);
 
   const patch = (p: Partial<CountForm>) => {
-    // the advice to check the stock stays while the entry is changed; the next press clears it
-    setServerError((e) => (e === UNSAVED ? e : null));
+    setServerError(null);
     setForm((prev) => ({ ...prev, ...p }));
   };
   const setRow = (value: string, text: string) =>
@@ -186,7 +194,7 @@ export function CountAdjustModal({
     if (text !== lost) setLost(null);
     count.mutate(key ? { ...body, key } : body, {
       onSuccess: (res) => {
-        if (res.replayed) return setLost(text); // it changed nothing: the window stays open and says so
+        if (staysOpen(res)) return setLost(text); // it changed nothing: the window stays open and says so
         toast({
           title: `Stock updated to ${stockWithWord(res.stockAfter, options)}`,
           variant: "success",
@@ -194,9 +202,8 @@ export function CountAdjustModal({
         onClose();
       },
       onError: (err) => {
-        const unknown = outcomeUnknown(err);
-        if (unknown) setLost(text);
-        setServerError(unknown ? UNSAVED : countErrorText(err));
+        if (outcomeUnknown(err)) setLost(text);
+        else setServerError(countErrorText(err));
       },
     });
   };
@@ -402,8 +409,11 @@ export function CountAdjustModal({
             <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">
               {notice}
             </p>
-            {repeat?.mode === "SET" && gone !== 0 && unsure && (
-              <CountedAgain count={repeat.stockAfter} onPress={(key) => handleSubmit(null, key)} />
+            {repeat?.mode === "SET" && unsure && (
+              <CountedAgain
+                count={stockWithWord(resultingStock(form, options, stockNow) ?? 0, options)}
+                onPress={(key) => handleSubmit(null, key)}
+              />
             )}
           </div>
         )}

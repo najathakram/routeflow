@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { renderWithProviders } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 import { countUnitOptions, stockWithWord } from "@/lib/product-count";
-import { CountAdjustModal } from "./CountAdjustModal";
+import { CountAdjustModal, type CountTarget } from "./CountAdjustModal";
 
 /** W-3332: Save pressed again after a lost answer must send the same Idempotency-Key, so an adjustment counts once. */
 
@@ -23,6 +23,7 @@ jest.mock("@/lib/api/product-units", () => ({
 const product = { id: "p-1", name: "Acme Cola", unit: "each", currentStock: 100 };
 const UNSAVED =
   "We couldn't confirm that this adjustment was saved. Press Save again: the same entry counts only once. If you change it first, check the stock before you save.";
+const UNSAVED_COUNT = UNSAVED.replace("this adjustment", "this count");
 const ALREADY = /already saved/;
 const options = countUnitOptions(product, null);
 const lost = Object.assign(new Error("Network Error"), { isAxiosError: true, code: "ERR_NETWORK" });
@@ -40,13 +41,17 @@ const type = (v: string) => fireEvent.change(amount(), { target: { value: v } })
 const pick = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
 /** Opens the window, on Adjust / Remove 10 (or Set count 10), reason chosen. */
-function openWindow(mode: "Adjust" | "Set count" = "Adjust", queryClient?: QueryClient) {
+function openWindow(
+  mode: "Adjust" | "Set count" = "Adjust",
+  queryClient?: QueryClient,
+  counted: CountTarget = product,
+) {
   const onClose = jest.fn();
-  const view = renderWithProviders(<CountAdjustModal product={product} onClose={onClose} />, {
+  const view = renderWithProviders(<CountAdjustModal product={counted} onClose={onClose} />, {
     queryClient,
   });
   fireEvent.click(screen.getByRole("radio", { name: mode }));
-  type("10");
+  fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: "10" } });
   fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "DAMAGED" } });
   return { ...view, onClose };
 }
@@ -209,7 +214,7 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     mockPost.mockRejectedValueOnce(lost);
     const { onClose } = openWindow("Set count");
     await press(1);
-    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED_COUNT);
     expect(screen.queryByTestId("count-preview")).toBeNull();
     type("12");
     await press(2);
@@ -277,13 +282,24 @@ describe("W-3332 one key per contents last sent", () => {
 });
 
 describe("W-3332 what the window shows after a lost answer", () => {
-  it("the sentence stays on the other tab: both have a key now", async () => {
-    mockPost.mockRejectedValueOnce(lost);
-    openWindow();
-    await press(1);
-    pick("Set count");
-    expect(screen.getByRole("alert")).toHaveTextContent(UNSAVED);
-  });
+  it.each([
+    ["Adjust", "Set count", UNSAVED],
+    ["Set count", "Adjust", UNSAVED_COUNT],
+  ] as const)(
+    "the sentence shows on %s, whose entry was lost, not on %s, and is back there",
+    async (tab, other, sentence) => {
+      mockPost.mockRejectedValueOnce(lost);
+      openWindow(tab);
+      await press(1);
+      expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
+      pick(other);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByTestId("count-preview")).toBeInTheDocument();
+      pick(tab);
+      expect(screen.getByRole("alert")).toHaveTextContent(sentence);
+      expect(screen.queryByTestId("count-preview")).toBeNull();
+    },
+  );
 
   it("the unchanged entry is not previewed again; a changed one is", async () => {
     mockPost.mockRejectedValueOnce(lost);
@@ -324,18 +340,19 @@ describe("W-3332 what the window shows after a lost answer", () => {
 });
 
 describe("W-3420 Set count sent again after a lost answer", () => {
-  const AGAIN = /^I counted again: set to 940$/;
+  const AGAIN = `I counted a second time: set to ${stockWithWord(940, options)}`;
   const savedAt = new Date(2026, 11, 28, 8, 14).toISOString();
   const at = new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const repeated = (stockNow: number) => ({
     data: { mode: "SET", stockAfter: 940, stockNow, savedAt, replayed: true },
   });
-  const said = (rest: string) =>
+  const said = (stockNow: number, rest: string) =>
     waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
-        `Your count of 940 was saved at ${at}. Stock is ${rest}.`,
+        `Your count of ${stockWithWord(940, options)} was saved at ${at}, so this press changed nothing. When you pressed again, stock was ${stockWithWord(stockNow, options)}, ${rest}. If that fits, close this window.`,
       ),
     );
+  const SOLD = "4 less, for example because goods were sold since";
   /** Set count 940, its answer lost. */
   const lostSet = async () => {
     mockPost.mockRejectedValueOnce(lost);
@@ -353,7 +370,7 @@ describe("W-3420 Set count sent again after a lost answer", () => {
     mockPost.mockResolvedValue(repeated(936));
     for (const sent of [2, 3, 4]) {
       await press(sent);
-      await said("936 now, 4 less than your count");
+      await said(936, SOLD);
     }
     expect(keyOf(0)).toMatch(/^set:.{36}$/);
     expect(new Set(keys()).size).toBe(1);
@@ -365,7 +382,7 @@ describe("W-3420 Set count sent again after a lost answer", () => {
     const { onClose } = await lostSet();
     mockPost.mockResolvedValueOnce(repeated(936));
     await press(2);
-    await said("936 now, 4 less than your count");
+    await said(936, SOLD);
     fireEvent.pointerDown(document.body); // the second half of a double click, outside
     expect(onClose).not.toHaveBeenCalled();
     const button = again() as HTMLElement;
@@ -396,22 +413,28 @@ describe("W-3420 Set count sent again after a lost answer", () => {
     await act(async () => void fireEvent.click(again() as HTMLElement));
     await waitFor(() => expect(again()).toBeNull());
     await act(async () => fail(lost));
-    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
-    mockPost.mockResolvedValueOnce(repeated(940));
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED_COUNT);
+    mockPost.mockResolvedValueOnce(repeated(936));
     await press(4);
-    await said("940 now");
+    await said(936, SOLD);
     expect(keyOf(3)).toBe(keyOf(2));
     expect(keyOf(2)).not.toBe(keyOf(1));
   });
 
-  it("S-4: stock still 940: no button; a colleague counted 1,000: 60 more, with it", async () => {
-    await lostSet();
-    mockPost.mockResolvedValueOnce(repeated(940)).mockResolvedValueOnce(repeated(1000));
+  it("S-4: stock still 940: the window closes with today's message", async () => {
+    const { onClose } = await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(940));
     await press(2);
-    await said("940 now");
-    expect(again()).toBeNull();
-    await press(3);
-    await said("1,000 now, 60 more than your count");
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(`Stock updated to ${stockWithWord(940, options)}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /second time/ })).toBeNull();
+  });
+
+  it("S-4: a colleague counted 1,000: 60 more, no word about sales, with the button", async () => {
+    await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(1000));
+    await press(2);
+    await said(1000, "60 more");
     expect(again()).toBeInTheDocument();
   });
 
@@ -427,6 +450,49 @@ describe("W-3420 Set count sent again after a lost answer", () => {
     expect(keyOf(2)).not.toBe(keyOf(0));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it.each<[string, CountTarget, string[], number, CountTarget, string]>([
+    ["36, then 12 in a box", product, ["36"], 36, { ...product, unitsPerBox: 12 }, "432 Pieces"],
+    [
+      "3 boxes of 12, then 10 in a box",
+      { ...product, unitsPerBox: 12 },
+      ["3"],
+      36,
+      { ...product, unitsPerBox: 10 },
+      "30 Pieces",
+    ],
+    [
+      "39 boxes of 24 and 4 pieces",
+      { ...product, unitsPerBox: 24 },
+      ["39", "4"],
+      940,
+      { ...product, unitsPerBox: 24 },
+      "940 Pieces",
+    ],
+  ])(
+    "S-7: %s: the button names the figure that its press would set",
+    async (_name, before, typed, stockAfter, after, figure) => {
+      const { onClose, rerender } = openWindow("Set count", undefined, before);
+      typed.forEach((value, i) =>
+        fireEvent.change(screen.getAllByRole("textbox")[i], { target: { value } }),
+      );
+      mockPost.mockRejectedValueOnce(lost);
+      await press(1);
+      rerender(<CountAdjustModal product={after} onClose={onClose} />);
+      mockPost.mockResolvedValueOnce({
+        data: { mode: "SET", stockAfter, stockNow: stockAfter - 1, savedAt, replayed: true },
+      });
+      await press(2);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        `Your count of ${stockAfter} Pieces was saved`,
+      );
+      expect(screen.getByRole("button", { name: /second time/ })).toHaveTextContent(
+        new RegExp(`set to ${figure}$`),
+      );
+      expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+      expect(keyOf(1)).toBe(keyOf(0));
+    },
+  );
 
   it("S-6: closed and opened again, the same number has another key; Adjust's key has no mark", async () => {
     const { unmount } = await lostSet();
