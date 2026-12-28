@@ -232,9 +232,9 @@ export class SalesFactsService {
       packIntrosOf(db, productId),
     ]);
     const productFacts = facts.get(productId);
-    return ({ issueDate, lineCreatedAt, unitsPerBox }) => {
-      const cost = knownPieceCostAt(index, productId, issueDate, productFacts);
-      const line = { createdAt: lineCreatedAt, unitsPerBox };
+    return (f) => {
+      const cost = knownPieceCostAt(index, productId, f.issueDate, productFacts);
+      const line = { ...f, createdAt: f.lineCreatedAt };
       return cost && cost * lineCostFactor(answers, line, todaysPack);
     };
   }

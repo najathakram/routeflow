@@ -116,24 +116,38 @@ export function introsAfterLine(
   return after.slice(after.map((i) => i.to).lastIndexOf(snapshot) + 1);
 }
 
+/** A line that says nothing of its own unit: no split and no unit label. */
+export const isPlainLine = (l: StockLineUnits): boolean =>
+  l.boxes == null &&
+  l.pieces == null &&
+  !(typeof l.unitLabel === "string" && l.unitLabel.trim() !== "");
+
 /** The notes of the cost rows an answer writes itself, a moment before its own record: already in the new unit. */
 export const introCostNotes = (to: unknown) => [
   `Units per box set to ${to}`,
   `Cost per box entered at pack of ${to}`,
 ];
 
-export type SoldLine = { createdAt: Date; unitsPerBox?: number | null };
+export type SoldLine = StockLineUnits & { createdAt: Date; unitsPerBox?: number | null };
 
-/** W-3321: today's pieces in one piece of a sold line's own day. */
-export const lineCostFactor = (
+/**
+ * W-3321: what one piece of a sold line cost on its own day, in pieces of today's cost. A line with its own split or unit
+ * label is in pieces already, so only the cost cuts after it count. Any other line's units grew with the Boxes answers.
+ */
+export function lineCostFactor(
   answers: readonly PackIntroRow[] | undefined,
   line: SoldLine,
   todaysPack: number | null | undefined,
-): number => packFactor(introsAfterLine(boxIntrosIn(answers ?? []), line, todaysPack));
+): number {
+  const boxes = boxIntrosIn(answers ?? []);
+  if (!isPlainLine(line) && (line.unitsPerBox ?? 1) > 1)
+    return costFactor((answers ?? []).filter((a) => a.at > line.createdAt));
+  return packFactor(introsAfterLine(boxes, line, todaysPack));
+}
 
 /** W-3321: a sold line's count in today's pieces, for its cost. No stored size: as stored, never by today's. */
 export const soldPieces = (
-  line: StockLineUnits & SoldLine & { qty: unknown },
+  line: SoldLine & { qty: unknown },
   answers: readonly PackIntroRow[] | undefined,
   todaysPack: number | null | undefined,
 ): number => toPieces(line, line.qty, 1) * lineCostFactor(answers, line, todaysPack);
@@ -241,7 +255,7 @@ export interface TodaysPart {
 }
 
 /** W-3360: how many times smaller these answers made the cost: not at all when it was typed for a piece. */
-export const costFactor = (intros: readonly BoxIntro[]): number =>
+export const costFactor = (intros: readonly { costFactor: number }[]): number =>
   intros.reduce((f, i) => f * i.costFactor, 1);
 
 /** A row's quantity and cost in today's terms, the cost unrounded, so its whole value comes out. */

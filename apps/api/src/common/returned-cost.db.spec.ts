@@ -141,6 +141,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     boxes?: number;
     pieces?: number;
     unitsPerBox?: number;
+    unitLabel?: string;
   };
 
   /** One business, one named customer, and an OLDER sale of the product in February (the "second sale"). */
@@ -685,6 +686,41 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
         },
       ],
     ];
+    cases.push(
+      [
+        "Boxes, 4 boxes, size removed, Boxes at 5 again",
+        200,
+        200,
+        async (b) => {
+          await b.costFrom("2026-01-01", 50);
+          await b.answerPack("box", 5);
+          await sell(b, FOUR_BOXES);
+          await b.clearPack();
+          await b.answerPack("box", 5);
+        },
+      ],
+      [
+        "a size from the start, 4 boxes, size removed, then Boxes at 5",
+        200,
+        200,
+        async (b) => {
+          await b.costFrom("2026-01-01", 10);
+          await sell(b, FOUR_BOXES);
+          await b.answerPack("box", 5);
+        },
+        10,
+      ],
+      [
+        "a dozen by its label at 50 each, then Boxes at 12",
+        600,
+        null,
+        async (b) => {
+          await b.costFrom("2026-01-01", 50);
+          await sell(b, { qty: 12, unitsPerBox: 12, unitLabel: "Dozen" });
+          await b.answerPack("box", 12);
+        },
+      ],
+    );
     it.each(cases)(
       "%s: %d on the profit report and the margin card, %s on the product page",
       async (_name, right, page, story, cost) => {

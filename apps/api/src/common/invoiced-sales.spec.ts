@@ -728,6 +728,9 @@ describe("W-3321: a sale's cost around a pack answer", () => {
     ["4 boxes typed as boxes", { qty: 20, boxes: 4, pieces: 0, unitsPerBox: 5 }, "12", 20],
     ["a plain line sold before Boxes", { qty: 4 }, "05", 20],
     ["a line with no stored size on a product with one", { qty: 4 }, "12", 4],
+    // already in pieces, so an answer after it moves only its cost: 20 x 50 again, from today's 10
+    ["boxes typed before Boxes", { qty: 20, boxes: 4, pieces: 0, unitsPerBox: 5 }, "05", 100],
+    ["a dozen by its label before Boxes", { qty: 12, unitsPerBox: 12, unitLabel: "Dz" }, "05", 60],
   ])("counts %s in today's pieces", async (_name, units, day, right) => {
     const item = {
       productId: "p1",

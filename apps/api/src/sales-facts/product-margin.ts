@@ -5,7 +5,10 @@ import type { ProductSaleFact } from "./sales-facts.types";
 
 /** Cost of one piece as the line counted it, on its sale day; null when unknown (see `knownPieceCostAt`). */
 export type PieceCostLookup = (
-  line: Pick<ProductSaleFact, "issueDate" | "lineCreatedAt" | "unitsPerBox">,
+  line: Pick<
+    ProductSaleFact,
+    "issueDate" | "lineCreatedAt" | "boxes" | "pieces" | "unitsPerBox" | "unitLabel"
+  >,
 ) => number | null;
 
 /**
