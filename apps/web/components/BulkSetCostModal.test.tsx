@@ -1,11 +1,15 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { act, renderWithProviders, screen } from "@/test-utils/render";
 import { BulkSetCostModal } from "./BulkSetCostModal";
 
 const mutate = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
-  useBulkSetCostBasis: () => ({ mutate, isPending: false }),
+  useBulkSetCostBasis: () => ({
+    mutateAsync: (sent: object) =>
+      new Promise((onSuccess, onError) => mutate(sent, { onSuccess, onError })),
+    isPending: false,
+  }),
 }));
 
 jest.mock("@/lib/api/product-units", () => ({ useUnitsEnabled: () => true }));
@@ -48,7 +52,7 @@ describe("W-2135 bulk Set costs", () => {
     ]);
   });
 
-  it("W-3298: doubtful rows are asked in the list, the rest are saved, the last answer saves them", async () => {
+  it("W-3298: doubtful rows are asked in the list, the rest are saved, each answer is sent as it is tapped", async () => {
     mutate.mockReset();
     const scrolled: (string | null)[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -100,24 +104,25 @@ describe("W-2135 bulk Set costs", () => {
     expect(screen.getByText(/2 costs need an answer above/)).toBeInTheDocument();
     // the whole row comes into view: a question without its product's name reads as the next product's
     expect(scrolled.at(-1)).toMatch(/^Acme A.*per box or per piece\?/);
-    expect(screen.getByText("1 product updated.")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 product updated. Not saved yet: Acme A and Acme C. Choose Box or Piece."),
+    ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     await userEvent.click(
       screen.getByRole("button", { name: "$47.00 per box ($3.9167 per piece)" }),
     );
-    expect(mutate).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/1 cost needs an answer above/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "$9.00 per piece ($18.00 per box)" }));
     expect(mutate.mock.calls[1][0].items).toEqual([
       { productId: "a", unitCost: 47, per: "pack", expectedFactor: 12, unitConfirmed: true },
+    ]);
+    expect(screen.getByText(/1 cost needs an answer above/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "$9.00 per piece ($18.00 per box)" }));
+    expect(mutate.mock.calls[2][0].items).toEqual([
       { productId: "c", unitCost: 9, per: "base", expectedFactor: 1, unitConfirmed: true },
     ]);
-    mutate.mock.calls[1][1].onSuccess({
-      updated: 2,
-      movementIds: ["m", "n"],
-      rows: [],
-      sizeChanged: [],
-    });
+    const saved = { updated: 1, movementIds: ["m"], rows: [], sizeChanged: [] };
+    await act(async () => mutate.mock.calls[1][1].onSuccess(saved));
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => mutate.mock.calls[2][1].onSuccess(saved));
     expect(onClose).toHaveBeenCalled();
   });
 

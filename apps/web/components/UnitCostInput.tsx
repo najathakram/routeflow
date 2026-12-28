@@ -105,11 +105,13 @@ export function UnitCostInput({
       {ask && (
         <div
           role="group"
+          tabIndex={-1}
           aria-labelledby={`${id}-ask`}
           className="mt-2 rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2.5 text-sm text-navy"
         >
           <p id={`${id}-ask`} role="alert" className="font-medium">
             Is this cost per {packWord} or per piece?
+            {hideLabel && <span className="sr-only"> {text}</span>}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {costReadings(entry, ask, sizes).map((next) => (

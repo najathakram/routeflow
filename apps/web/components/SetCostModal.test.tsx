@@ -5,7 +5,11 @@ import { SetCostModal } from "./SetCostModal";
 
 const mutate = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
-  useSetCostBasis: () => ({ mutate, isPending: false }),
+  useSetCostBasis: () => ({
+    mutateAsync: (sent: object) =>
+      new Promise((onSuccess, onError) => mutate(sent, { onSuccess, onError })),
+    isPending: false,
+  }),
 }));
 
 let mockLevels: { id: string; label: string; factorToBase: number }[] = [];

@@ -16,6 +16,7 @@ import {
   type CostEntry,
 } from "@/lib/cost-entry";
 import { useProductUnits, useUnitsEnabled } from "@/lib/api/product-units";
+import { costNotSaved, useCostNotSaved } from "@/lib/use-cost-not-saved";
 import { UnitCostInput } from "./UnitCostInput";
 
 /**
@@ -70,6 +71,13 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
 
+  const packWord = sizes.find((s) => s.ref === "pack")?.label.toLowerCase() ?? "box";
+  const notSaved = {
+    title: "Cost not saved",
+    description: `The cost of ${item.name} was not changed. Open Set cost again and choose per ${packWord} or per piece.`,
+  };
+  const closed = useCostNotSaved(entry.ask ? notSaved : null);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (boxMode && (!countOk || boxCost === "")) {
@@ -81,15 +89,16 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
 
   const save = (e: CostEntry) => {
     const perPiece = boxMode ? boxPerPiece : pieceCostOf(e, sizes);
-    setCostBasis.mutate(
-      {
+    // The promise also answers once the window is closed; the callbacks of `mutate` don't.
+    setCostBasis
+      .mutateAsync({
         productId: item.id,
         ...(boxMode ? { unitCost: perPiece } : costFields(e, sizes)),
         notes: notes || undefined,
         applyToLots: applyToLots || undefined,
-      },
-      {
-        onSuccess: (saved: { sizeChanged?: boolean }) => {
+      })
+      .then(
+        (saved: { sizeChanged?: boolean }) => {
           toast({
             title: "Cost basis set",
             description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.${
@@ -99,10 +108,11 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             }`,
             variant: "success",
           });
-          onClose();
+          if (!closed.current) onClose();
         },
-        onError: (err: unknown) => {
+        (err: unknown) => {
           const ask = costAskOf(err);
+          if (closed.current) return void (ask && toast(costNotSaved(notSaved))); // any other error is toasted app-wide
           if (ask) return setEntry({ ...e, ask, confirmed: undefined });
           toast({
             title: "Failed to set cost",
@@ -110,8 +120,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             variant: "error",
           });
         },
-      },
-    );
+      );
   };
 
   return (
