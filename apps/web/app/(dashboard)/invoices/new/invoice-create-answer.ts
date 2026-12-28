@@ -9,7 +9,7 @@ import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { keptDraftToast } from "@/lib/kept-draft-invoice";
 import { apiClient } from "@/lib/api-client";
 
-/** W-3358: a send without an answer ends after a minute (the mail server's own limits are 10 to 15 s), never a busy button. */
+/** W-3358: marks the invoice as sent; the server waits for no mail here, so a minute without an answer is a lost one. */
 export const sendDraft = (id: string, expectedUpdatedAt?: string) =>
   apiClient.post(`/invoices/${id}/send`, { expectedUpdatedAt }, { timeout: 60_000 });
 /** A lost answer is never "not sent": the invoice may have gone out. */

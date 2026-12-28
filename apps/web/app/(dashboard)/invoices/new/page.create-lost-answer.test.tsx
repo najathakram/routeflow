@@ -684,6 +684,27 @@ describe("W-2977: a draft's save answer is lost", () => {
       expect(mockPush).not.toHaveBeenCalled();
     });
 
+    it("while it runs the window says so and stays: nothing can be typed that the answer then drops", async () => {
+      let drop!: (e: unknown) => void;
+      const { user, send } = await previewed(() => new Promise((_r, no) => (drop = no)));
+      await user.click(send);
+      const shown = () => screen.queryByTestId("invoice-preview-modal");
+      const close = screen.getByRole("button", { name: /^close$/i });
+      const tryAll = async () => {
+        await user.click(close);
+        await user.keyboard("{Escape}");
+        if (shown()) await user.click(shown()!.parentElement!);
+      };
+      expect(send).toHaveTextContent("Sending…");
+      expect(close).toBeDisabled();
+      await tryAll();
+      expect(shown()).toBeInTheDocument();
+      await act(async () => drop(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" })));
+      await waitFor(() => expect(send).toHaveTextContent("Send invoice"));
+      await tryAll();
+      expect(shown()).toBeNull();
+    });
+
     it("no answer: it may have gone out, so the invoice opens and nothing says 'failed'", async () => {
       const { user, send } = await previewed(() => Promise.reject(fail()));
       await user.click(send);
@@ -703,6 +724,17 @@ describe("W-2977: a draft's save answer is lost", () => {
     const seen = { expectedUpdatedAt: "T2" };
     expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", seen, { timeout: 60_000 });
     expect(said("Invoice sent")).toHaveLength(1);
+  });
+
+  it("W-3358: after a failed send, a press while the invoice opens saves on top of its own save", async () => {
+    const user = await draftOpen();
+    mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
+    mockPost.mockRejectedValue(fail(409, { code: "CREDIT_LIMIT_EXCEEDED" }));
+    await press(user, /save and send/i);
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
+    await press(user, SAVE);
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(mockPatch.mock.calls[1][1]).toMatchObject({ expectedUpdatedAt: "T2" });
   });
 
   it.each(BUTTONS.slice(0, 2))(

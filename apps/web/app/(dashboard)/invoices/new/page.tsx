@@ -510,8 +510,7 @@ export default function NewInvoicePage() {
   const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  // W-3358: from the save until the mail has its answer a second press belongs to the same send
-  const [sending, setSending] = React.useState(false);
+  const [sending, setSending] = React.useState(false); // W-3358: a second press is the same send
   const saveBlocked = priceBlocked || termsInvalid || sending;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
@@ -1516,6 +1515,7 @@ export default function NewInvoicePage() {
         rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
           onSuccess: async (saved) => {
+            draftToken.current = saved?.updatedAt;
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
@@ -2804,7 +2804,7 @@ export default function NewInvoicePage() {
       {previewUrl ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 sm:p-6"
-          onClick={() => setPreviewUrl(null)}
+          onClick={() => !sending && setPreviewUrl(null)}
         >
           <div
             data-testid="invoice-preview-modal"
@@ -2820,7 +2820,7 @@ export default function NewInvoicePage() {
                   variant="secondary"
                   className="shrink-0 max-sm:h-11"
                   onClick={() => setPreviewUrl(null)}
-                  disabled={previewLoading}
+                  disabled={previewLoading || sending}
                 >
                   Close
                 </Button>
@@ -2829,7 +2829,7 @@ export default function NewInvoicePage() {
                   onClick={handleSendFromPreview}
                   disabled={previewLoading || priceBlocked || sending}
                 >
-                  Send invoice
+                  {sending ? "Sending…" : "Send invoice"}
                 </Button>
               </div>
             </div>
