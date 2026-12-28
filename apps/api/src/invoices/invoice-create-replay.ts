@@ -139,8 +139,14 @@ export function invoiceCreateReplay(
       const moved = !!madeAt && +new Date(madeAt) !== +invoice.updatedAt!;
       const go = send && (!replayed || (unsent && !moved));
       const seen = { expectedUpdatedAt: madeAt };
+      // W-3358: the first press, still running, sent it meanwhile: answer as for an invoice already sent.
+      const won = async (e: any): Promise<R> => {
+        const now = e.response?.code === API_ERROR_CODES.INVOICE_STALE && (await live(invoice.id));
+        if (now && now.status !== "DRAFT") return now as R;
+        throw e;
+      };
       const out = go
-        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id, seen))
+        ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id, seen).catch(won))
         : invoice;
       // W-2754: the client says "already saved" instead of claiming a new invoice.
       if (!replayed) return out;

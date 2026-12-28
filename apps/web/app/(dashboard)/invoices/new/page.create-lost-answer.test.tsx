@@ -593,6 +593,7 @@ describe("W-2977: a draft's save answer is lost", () => {
     BUTTONS.flatMap(([n, b]) => [
       [n, "changed", b, stale],
       [n, "sent by somebody else", b, () => refused({ reason: "NOT_ADMIN" })],
+      [n, "voided", b, () => refused({ reason: "VOID" })],
     ]) as Array<[string, string, RegExp, () => unknown]>,
   )("W-3358: %s on an invoice %s since: says so, with a way to it", async (_n, _w, b, answer) => {
     const user = await draftOpen();
@@ -623,62 +624,17 @@ describe("W-2977: a draft's save answer is lost", () => {
     expect(said(ELSEWHERE)).toHaveLength(0);
   });
 
-  const GONE: Array<[string, () => unknown]> = [
-    ["voided", () => refused({ reason: "VOID" })],
-    ["deleted", () => fail(404, { message: "Invoice not found" })],
-  ];
-  it.each(
-    BUTTONS.flatMap(([n, b]) => GONE.map(([w, e]) => [n, w, b, e])) as Array<
-      [string, string, RegExp, () => unknown]
-    >,
-  )("W-3358: %s after the invoice was %s: one press makes a new one", async (n, _w, b, gone) => {
-    const user = await draftOpen();
-    mockPost.mockResolvedValue({ data: { id: "inv-2", invoiceNumber: "INV-2", updatedAt: "N1" } });
-    mockPatch.mockImplementation((url: string) =>
-      url === "/invoices/inv-1" ? Promise.reject(gone()) : Promise.resolve({ data: {} }),
-    );
-    await press(user, b);
-    await waitFor(() => expect(creates()).toHaveLength(2));
-    expect(bodyOf(1)).toMatchObject({ items: [{ unitPrice: 9.99 }] });
-    if (n === "Save and send") expect(bodyOf(1)).toMatchObject({ send: true });
-    expect(keyOf(1)).not.toBe(keyOf(0));
-    await waitFor(() => expect(said(REPLACED)).toHaveLength(1));
-    expect(app).not.toHaveBeenCalled();
-    if (n === "Preview" || n === "Download") {
-      await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/inv-2/pdf"));
-      await waitFor(() => expect(screen.getByRole("button", { name: SAVE })).toBeEnabled());
-      await press(user, SAVE); // and the form now belongs to the new one
-      await waitFor(() => expect(mockPatch.mock.calls.at(-1)?.[0]).toBe("/invoices/inv-2"));
-      expect(mockPatch.mock.calls.at(-1)?.[1]).toMatchObject({ expectedUpdatedAt: "N1" });
-      expect(creates()).toHaveLength(2);
-    } else await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-2"]]));
-  });
-
-  it("W-3358: deleted, then Save for another customer: one new invoice for that customer", async () => {
-    const user = await draftOpen();
-    await pickBeta(user);
-    moves(fail(404, { message: "Invoice not found" }));
-    mockPatch.mockResolvedValue({ data: { updatedAt: "N2" } });
-    await press(user, SAVE);
-    await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-2"]]));
-    expect(creates()).toHaveLength(2);
-    expect(bodyOf(1)).toMatchObject({ customerId: "cust-2" });
-    expect(said(REPLACED)).toHaveLength(1);
-  });
-
-  it("W-3358: a 404 for a line's product: one message, no new invoice, and the next Save is still the old draft's", async () => {
+  it("W-3358: a 404 for a line's product: one message, no new invoice, and the next Save still goes to inv-1", async () => {
     const user = await draftOpen();
     const gone = fail(404, { message: "Product not found" });
     mockPatch.mockRejectedValueOnce(gone).mockResolvedValue({ data: { updatedAt: "T9" } });
-    mockPost.mockRejectedValueOnce(gone);
     await press(user, SAVE);
-    await waitFor(() => expect(creates()).toHaveLength(2)); // the refused one
     await waitFor(() => expect(toasts()).toHaveLength(1));
-    expect(said(REPLACED)).toHaveLength(0);
+    expect(creates()).toHaveLength(1);
     await press(user, SAVE);
     await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
     expect(mockPatch.mock.calls.map((c) => c[0])).toEqual(["/invoices/inv-1", "/invoices/inv-1"]);
-    expect(creates()).toHaveLength(2);
+    expect(creates()).toHaveLength(1);
   });
 
   describe("W-3358: Send invoice in the preview window", () => {
@@ -735,35 +691,6 @@ describe("W-2977: a draft's save answer is lost", () => {
     expect(mockPost).toHaveBeenLastCalledWith("/invoices/inv-1/send", { expectedUpdatedAt: "T2" });
     expect(said("Invoice sent")).toHaveLength(1);
   });
-
-  it.each([
-    ["Save as draft", SAVE],
-    ["Preview", /^preview$/i],
-  ])(
-    "W-3358: %s, a restriction warning on the new invoice: Sell anyway makes it",
-    async (_n, b) => {
-      const user = await draftOpen();
-      mockPatch.mockRejectedValue(refused({ reason: "VOID" }));
-      const line = { lineKey: "n:0", productId: "prod-1", displayName: "Widget", outcome: "BLOCK" };
-      const rules = [{ id: "r1", states: ["CA"], legal: true, reasonText: "Restricted in CA." }];
-      mockPost.mockImplementation((_url: string, body: { warningHash?: string }) =>
-        body.warningHash
-          ? Promise.resolve({ data: { id: "inv-2" } })
-          : Promise.reject(
-              fail(409, {
-                ...{ code: "RESTRICTION_WARNING", message: "Restricted.", warningHash: "rw1:abc" },
-                lines: [{ ...line, rules }],
-              }),
-            ),
-      );
-      await press(user, b);
-      await user.type(await screen.findByPlaceholderText("Why is this sale OK?"), "Owner approved");
-      await user.click(screen.getByRole("button", { name: "Sell anyway" }));
-      await waitFor(() => expect(said(REPLACED)).toHaveLength(1));
-      expect(creates().filter((c) => (c[1] as any).warningHash)).toHaveLength(1);
-      expect(screen.queryByRole("button", { name: "Sell anyway" })).not.toBeInTheDocument();
-    },
-  );
 
   it.each(BUTTONS.slice(0, 2))(
     "W-3358: %s, changed to 20.00 while the PDF was made: 20.00 stays and nothing is sent",

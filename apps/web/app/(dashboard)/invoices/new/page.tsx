@@ -46,7 +46,7 @@ import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
-import { draftSaveStop, isInvoiceStale } from "@/lib/invoice-stale";
+import { isInvoiceStale } from "@/lib/invoice-stale";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
@@ -195,9 +195,7 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const updateInvoice = useUpdateInvoice({
-    muted: useMutedWhileOpen((e) => outcomeUnknown(e) || draftSaveStop(e) === "gone"), // W-2977: this page words it
-  });
+  const updateInvoice = useUpdateInvoice({ muted: useMutedWhileOpen(outcomeUnknown) }); // W-2977: this page words it
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
@@ -255,19 +253,19 @@ export default function NewInvoicePage() {
   /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
   const lostSave = React.useRef(false);
   /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
-  async function upsertDraft(dto: unknown, live = currentDraftId): Promise<string> {
-    const liveId = await alignDraft(dto, live);
+  async function upsertDraft(dto: unknown): Promise<string> {
+    const liveId = await alignDraft(dto, currentDraftId);
     if (liveId) {
-      const acked = rw.attach(dto as object); // row 510: the ack rides one request, so a new invoice takes it along
       let saved: any;
       try {
-        saved = await updateInvoice.mutateAsync({
-          id: liveId,
-          ...acked,
-          expectedUpdatedAt: draftToken.current,
-        } as any);
+        saved = await updateInvoice.mutateAsync(
+          rw.attach({
+            id: liveId,
+            ...(dto as object),
+            expectedUpdatedAt: draftToken.current,
+          }) as any, // row 510: the ack, after a restriction warning
+        );
       } catch (e) {
-        if (draftSaveStop(e) === "gone") return upsertDraft(acked, null); // W-3358: a new one, same press
         lostSave.current ||= outcomeUnknown(e);
         throw sayLost(e, liveId) ? OPENED : e;
       }
@@ -280,9 +278,7 @@ export default function NewInvoicePage() {
         rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
       ),
       draft.clear,
-      !!currentDraftId,
     );
-    lostSave.current = false;
     draftToken.current = created?.updatedAt;
     draftCustomer.current = (dto as { customerId?: string }).customerId;
     setCurrentDraftId(created.id);
@@ -1535,7 +1531,6 @@ export default function NewInvoicePage() {
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
             if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
-            if (draftSaveStop(err) === "gone") return handleSubmit(sendNow, lines, null); // W-3358
             lostSave.current ||= outcomeUnknown(err);
             if (sayLost(err, live)) return;
             toast({
@@ -1557,7 +1552,7 @@ export default function NewInvoicePage() {
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
         draft.clear();
-        if (!answer.replayed(invoice, !!currentDraftId, sendNow))
+        if (!answer.replayed(invoice, sendNow))
           toast({
             title: sendNow ? "Invoice sent" : "Draft saved",
             description: sendNow
@@ -1568,7 +1563,7 @@ export default function NewInvoicePage() {
         router.push(`/invoices/${invoice.id}`);
       },
       onError: (err: unknown) => {
-        if (rw.handle(err, () => handleSubmit(sendNow, lines, live))) return; // row 510
+        if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
         if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
         // Row 466: the draft was committed and only the send failed. Open it; never offer a
         // second create (a retry here would duplicate the invoice).

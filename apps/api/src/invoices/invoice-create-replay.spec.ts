@@ -189,6 +189,37 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(again.changedSince).toBe(flag);
   });
 
+  it.each([
+    ["sent it first: answered as an invoice already sent", "SENT"],
+    ["did not send it: the stop is told, with the kept draft", "DRAFT"],
+  ])(
+    "W-3358: Save and send pressed again while the first one still runs, which %s",
+    async (_n, status) => {
+      let done!: () => void;
+      const slow = new Promise<void>((r) => (done = r));
+      send.mockImplementationOnce(async (id: string) => {
+        await slow; // the first press is still sending
+        return rows.get(id);
+      });
+      const first = service.create(body(10, true), undefined, keyed("k-twice"));
+      await new Promise((r) => setImmediate(r));
+      send.mockImplementationOnce(async (id: string) => {
+        rows.get(id).status = status; // committed while this one waited for the lock
+        throw new ConflictException({ code: "INVOICE_STALE", message: "changed" });
+      });
+      const again: any = await service
+        .create(body(10, true), undefined, keyed("k-twice"))
+        .catch((e: any) => e.getResponse());
+      done();
+      await first;
+      expect(send).toHaveBeenCalledTimes(2);
+      if (status === "SENT") {
+        expect(again).toMatchObject({ id: "inv-1", status: "SENT", replayed: true });
+        expect(again).not.toHaveProperty("changedSince");
+      } else expect(again).toMatchObject({ code: "INVOICE_STALE", invoiceId: "inv-1" });
+    },
+  );
+
   it("1b. the lock and the check run inside the create transaction, before the write", async () => {
     await service.create(body(), undefined, keyed("k-tx"));
     const lock = idem.acquireLock.mock.invocationCallOrder[0];

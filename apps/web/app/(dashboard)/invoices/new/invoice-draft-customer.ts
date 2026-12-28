@@ -1,6 +1,5 @@
 import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { draftSaveStop } from "@/lib/invoice-stale";
 
 /**
  * W-1850 F5: the composer's preview draft belongs to the customer it was created for. When the picked customer differs
@@ -61,10 +60,7 @@ export function useDraftCustomerAlign(deps: {
       pickedId: d.pickedId,
       move: (b) => d.api.post(`/invoices/${id}/change-customer`, b).then((r) => r.data),
       fresh: () => d.fresh(dto),
-    }).catch((err) => {
-      if (draftSaveStop(err) !== "gone") throw err;
     });
-    if (!next) return null; // W-3358: deleted meanwhile, so the caller makes a new one
     d.token.current = next.token;
     draftCustomer.current = d.pickedId;
     if (next.id !== id) d.setDraftId(next.id);

@@ -38,8 +38,8 @@ import type {
 import { useEffect, useRef, useState } from "react";
 import {
   createAttemptKeyHolder,
+  invoiceCreateKeyCopy,
   isInvoiceCreateKeyReused,
-  isInvoiceReplayTargetRemoved,
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -544,25 +544,21 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
     meta: {
       localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
     },
-    mutationFn: async function send(dto, _ctx, tries = 0): Promise<Invoice> {
+    mutationFn: async function send(dto, _ctx, again = false): Promise<Invoice> {
       const key = keys.current();
       try {
         const res = await apiClient.post("/invoices", dto, {
           headers: { "Idempotency-Key": key },
         });
         keys.renew(key);
-        // W-3296: set here, never by the server: a post after a 410 made a new invoice in place of the removed one.
-        const after410 = tries || key.includes("~");
-        return after410 && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
+        // W-3296: set here, never by the server: the post after a 410 made a new invoice in place of the removed one.
+        return again && !res.data.replayed ? { ...res.data, replacedRemoved: true } : res.data;
       } catch (err) {
-        const removed = isInvoiceReplayTargetRemoved(err);
-        if (!removed && !isInvoiceCreateKeyReused(err)) throw err;
-        // The next key counts on from the removed one, so the same draft opened twice lands on the same invoice.
-        const [first, n = 0] = key.split("~");
-        keys.renew(key, removed ? `${first}~${Number(n) + 1}` : undefined);
-        // 410: post again by itself, ten posts at most. A 409 is told when the person pressed, posted again when not.
-        if (tries >= 9 || (!removed && !tries)) throw err;
-        return send(dto, _ctx, tries + 1);
+        if (!invoiceCreateKeyCopy(err)) throw err;
+        keys.renew(key); // 409: the person is told, and the next press saves
+        // 410: the earlier invoice is gone, so nothing can be made twice; post once more instead of asking for a press
+        if (again || isInvoiceCreateKeyReused(err)) throw err;
+        return send(dto, _ctx, true);
       }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),

@@ -4,7 +4,7 @@ import type { useToast } from "@routeflow/ui/web";
 import { isInvoiceCreateKeyReused } from "@routeflow/types/sale-attempt";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
-import { draftSaveStop } from "@/lib/invoice-stale";
+import { isDraftChanged } from "@/lib/invoice-stale";
 import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 
 /** W-2762 / W-2754: what the composer says about a create whose answer was lost, or that was answered by a replay. */
@@ -39,8 +39,8 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       shown = undefined;
     };
     /** True when the answer is a replay, and then it was said. A new invoice for a removed one is said too. */
-    const replayed = (invoice: CreateAnswer | undefined, gone = false, send = false) => {
-      if (invoice?.replacedRemoved || (gone && !invoice?.replayed))
+    const replayed = (invoice: CreateAnswer | undefined, send = false) => {
+      if (invoice?.replacedRemoved)
         api.current.toast({ title: REPLACED_COPY, variant: "info", duration: LONG_TOAST_MS });
       if (!invoice?.replayed) return false;
       const title = invoice.changedSince ? changedCopy(send) : REPLAYED_COPY;
@@ -87,11 +87,10 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
       async create<T extends CreateAnswer & { id: string }>(
         call: Promise<T>,
         saved?: () => void,
-        gone?: boolean, // the invoice this form had was voided or deleted
       ): Promise<T> {
         try {
           const invoice = await call;
-          replayed(invoice, gone);
+          replayed(invoice);
           if (!invoice.changedSince) return invoice;
           saved?.();
           router.current.push(`/invoices/${invoice.id}`);
@@ -110,7 +109,7 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
 
 /** H4: this draft was changed since the composer last saw it: fixed copy, never the server's. */
 export const staleCopy = (err: unknown, lostSave: boolean) => {
-  const copy = draftSaveStop(err) ? CHANGED_ELSEWHERE_COPY : undefined;
+  const copy = isDraftChanged(err) ? CHANGED_ELSEWHERE_COPY : undefined;
   if (!lostSave) return copy;
   if (copy) return STALE_AFTER_LOST_COPY;
   // A preview or download saves first, so its lost answer lands here too.

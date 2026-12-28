@@ -8,7 +8,6 @@ import {
   INVOICE_REPLAY_TARGET_REMOVED_COPY,
 } from "@routeflow/types/sale-attempt";
 import { API_ERROR_CODES } from "@routeflow/types";
-import { createSubmitKey } from "@/lib/invoice-draft-storage";
 import { useCreateInvoice } from "./invoices";
 
 /**
@@ -100,81 +99,11 @@ it("W-3296: the same contents typed again on a new form make a second invoice: i
   expect(keyOf(1)).not.toBe(keyOf(0));
 });
 
-it("W-3296: two tabs with the same draft, pressed after its invoice was voided, make one new invoice", async () => {
-  const live = new Map<string, string>(); // what the server holds: one invoice per key
-  post.mockImplementation(async (_url: string, _body: unknown, cfg: any) => {
-    const key = cfg.headers["Idempotency-Key"];
-    if (key === "k-draft") throw removed();
-    if (!live.has(key)) live.set(key, `inv-${live.size + 2}`);
-    return { data: { id: live.get(key) } };
-  });
-  const tab = () => {
-    const submitKey = createSubmitKey();
-    submitKey.adopt("k-draft"); // both tabs restored the one stored draft
-    return renderHook(() => useCreateInvoice(submitKey), { wrapper }).result;
-  };
-  const [one, two] = [tab(), tab()];
-  await act(() => one.current.mutateAsync(dto() as any));
-  await act(() => two.current.mutateAsync(dto() as any));
-  expect(live.size).toBe(1);
-  await act(() => two.current.mutateAsync(dto() as any)); // a second one on purpose still saves
-  expect(live.size).toBe(2);
-});
-
-const conflict = () => ({
-  response: { status: 409, data: { code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT } },
-});
-
-it.each([
-  ["K and its next key both voided", removed, /^[^~]+~2$/],
-  ["an automatic post answered 409", conflict, /^[^~]+$/], // a random one
-])("W-3296: %s: one press still saves", async (_n, second, third) => {
-  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
-  post.mockRejectedValueOnce(removed()).mockRejectedValueOnce(second());
-  post.mockResolvedValue({ data: { id: "inv-4" } });
-  const saved = await act(() => result.current.mutateAsync(dto() as any));
-  expect(saved).toEqual({ id: "inv-4", replacedRemoved: true });
-  expect(post).toHaveBeenCalledTimes(3);
-  expect(keyOf(1)).toBe(`${keyOf(0)}~1`);
-  expect(keyOf(2)).toMatch(third);
-  expect(keyOf(2)).not.toBe(keyOf(0));
-});
-
-it("W-3358: voided twice, the page left before the answer, opened again: one new invoice", async () => {
-  const live = new Set<string>(); // what the server holds: one invoice per key
-  post.mockImplementation(async (_url: string, _body: unknown, cfg: any) => {
-    const key = cfg.headers["Idempotency-Key"];
-    if (key === "k-draft" || key === "k-draft~1") throw removed();
-    live.add(key);
-    return { data: { id: key } };
-  });
-  for (let opened = 0; opened < 2; opened++) {
-    const submitKey = createSubmitKey();
-    submitKey.adopt("k-draft"); // the kept form still names the first key
-    const { result } = renderHook(() => useCreateInvoice(submitKey), { wrapper });
-    await act(() => result.current.mutateAsync(dto() as any));
-  }
-  expect([...live]).toEqual(["k-draft~2"]);
-});
-
-it("W-3296: the second post's answer is lost: the next press resends its key", async () => {
-  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
-  post.mockRejectedValueOnce(removed()).mockRejectedValueOnce(new Error("Network Error"));
-  post.mockResolvedValue({ data: { id: "inv-5" } });
-  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto() as any));
-  expect(keyOf(2)).toBe(keyOf(1));
-});
-
-it("W-2762: after ten posts in one press the 410 is told, never a loop; the next press counts on", async () => {
+it("W-2762: a second 410 is told, never a loop", async () => {
   const { result } = renderHook(() => useCreateInvoice(), { wrapper });
   post.mockRejectedValue(removed());
   await act(() => expect(result.current.mutateAsync(dto() as any)).rejects.toEqual(removed()));
-  expect(post).toHaveBeenCalledTimes(10);
-  expect(keyOf(9)).toBe(`${keyOf(0)}~9`);
-  post.mockResolvedValue({ data: { id: "inv-6" } });
-  await act(() => result.current.mutateAsync(dto() as any));
-  expect(keyOf(10)).toBe(`${keyOf(0)}~10`);
+  expect(post).toHaveBeenCalledTimes(2);
 });
 
 it("R-633d: the 410 reads as 'that invoice was voided or deleted', never 'your earlier invoice was saved'", () => {
