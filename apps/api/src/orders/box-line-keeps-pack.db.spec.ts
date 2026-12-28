@@ -1127,4 +1127,65 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await settled(x, each("4+0/12 @30 STANDARD =120", "2+0/24 @60 STANDARD =120"), 240);
     });
   });
+
+  describe("packs typed as a plain count (W-3345)", () => {
+    /** `qty` packs of 24 at 60.00, sold through the real create; then the pack or the price changes. */
+    async function packs(qty: number, pack: number | null, price: number, old = false) {
+      const x = await w.sell([]);
+      await w.prisma.order.update({ where: { id: x.id }, data: { status: "CANCELLED" } });
+      const sold = { customerId: w.customerId, items: [{ productId: x.p, qty }] };
+      const o = await w.inTenant(() =>
+        w.orders.create(sold as any, w.jwt, { skipAutoMerge: true } as any),
+      );
+      const y = { ...x, id: (o as any).id };
+      expect(await off(y)).toBe(qty * 24);
+      if (old)
+        await w.prisma.orderItem.updateMany({
+          where: { orderId: y.id },
+          data: { packAtSale: null },
+        });
+      await w.repack(y, pack, price);
+      return y;
+    }
+    const off = async (x: Sold) => OPENING - (await w.stockOf(x.p));
+    const state = async (x: Sold) => {
+      const [l] = await w.boxLines(x);
+      return [Number(l.qty), l.packAtSale, await w.totalOf(x), await off(x)];
+    };
+
+    it.each<[string, [number, number | null, number, boolean?], (x: Sold) => unknown, unknown[]]>([
+      [
+        "6 raised to 7, pack and price now 12's",
+        [6, 12, 30],
+        (x) => w.page(x, [7]),
+        [7, 12, 210, 84],
+      ],
+      ["10, a save that changes nothing", [10, 12, 60], (x) => w.page(x), [10, 24, 600, 240]],
+      ["10 cut to 7 (put back 36)", [10, 12, 60], (x) => w.page(x, [7]), [7, 24, 420, 168]],
+      [
+        "10 cut to 7, pack removed (put back 3)",
+        [10, null, 60],
+        (x) => w.page(x, [7]),
+        [7, 24, 420, 168],
+      ],
+      ["cancelled (put back 120)", [10, 12, 60], (x) => w.cancel(x), [10, 24, 600, 0]],
+      [
+        "old line cut to 7: as before",
+        [10, 12, 60, true],
+        (x) => w.page(x, [7]),
+        [7, null, 420, 204],
+      ],
+      [
+        "2 of today's packs added at the door: as before",
+        [6, 12, 60],
+        (x) => w.atStop(x, { qty: 2 }),
+        [8, null, 480, 168],
+      ],
+    ])("%s", async (_name, [qty, pack, price, old], door, want) => {
+      const x = await packs(qty, pack, price, old);
+      await door(x);
+      if (want[3] === 0) expect(await off(x)).toBe(0);
+      else expect(await state(x)).toEqual(want);
+    });
+  });
 });
