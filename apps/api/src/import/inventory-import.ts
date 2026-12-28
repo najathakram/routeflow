@@ -22,6 +22,8 @@ import {
   resolveProduct,
   type MatchCandidate,
 } from "./import-product-match";
+import { describeRows, type StockFilePage } from "./stock-file-time";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** What the inventory import needs from ImportService: the tenant Prisma client and its CSV and row-error helpers. */
 export interface InventoryImportDeps {
@@ -35,6 +37,8 @@ export interface InventoryImportOptions {
   dryRun?: boolean;
   /** The preview's per-row expectations, carried back by the commit (drift rule). */
   expect?: InventoryImportRowExpectation[];
+  /** W-3418: what the stock file page sent along. Absent (an old page, the API) = every figure as before. */
+  page?: StockFilePage;
 }
 
 /**
@@ -344,5 +348,10 @@ export async function importInventory(
     }
   }
 
+  if (dryRun && opts.page) {
+    const zone = (await tenantTimeZone(deps.prisma)) ?? "UTC";
+    const tenantId = deps.prisma.getTenantId() as string;
+    await describeRows(deps.prisma.forTenant(), tenantId, result.rows, opts.page, zone);
+  }
   return result;
 }

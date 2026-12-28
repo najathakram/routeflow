@@ -36,6 +36,7 @@ import {
   type IncompleteProduct,
 } from "@/lib/api/import-resolution";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
+import { useStockFileCheck } from "@/components/import/StockFileCheck";
 import {
   PRODUCT_IMPORT_COLUMNS,
   CUSTOMER_IMPORT_COLUMNS,
@@ -280,6 +281,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
   const [loading, setLoading] = React.useState(false);
   const [showErrors, setShowErrors] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const check = useStockFileCheck(section.id === "inventory" ? file : null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -384,10 +386,12 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         )}
       </div>
 
+      {!result && check.list}
+
       {/* Import button */}
       <button
         onClick={handleImport}
-        disabled={!file || loading}
+        disabled={!file || loading || check.checking}
         className="w-full rounded-lg bg-brand-500 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-40 transition-colors"
       >
         {loading ? (
@@ -395,6 +399,8 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
             Importing…
           </span>
+        ) : check.checking ? (
+          "Checking the file…"
         ) : (
           `Import ${section.label}`
         )}

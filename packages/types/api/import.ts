@@ -233,6 +233,8 @@ export interface InventoryImportRow {
   largeChange: boolean;
   /** Commit only: the stock moved between the preview and the commit (the file's figure was still written). */
   drift: string | null;
+  /** W-3418: only when the page asked. The figure with the time the file was saved, and the sentences behind it. */
+  file?: { figure: number; says: string[] };
 }
 
 /** What a commit carries back from its preview for one row; a changed product, kind or pack refuses that row. */
