@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 import { countUnitOptions, stockWithWord } from "@/lib/product-count";
@@ -80,7 +80,9 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     "W-2: saved before, stock %i then and %i now: the window stays and says so, however often it is pressed; the same again needs a new window",
     async (stockAfter, stockNow) => {
       mockPost.mockRejectedValueOnce(lost);
-      mockPost.mockResolvedValue({ data: { stockAfter, stockNow, replayed: true } });
+      mockPost.mockResolvedValue({
+        data: { mode: "ADJUST", stockAfter, stockNow, replayed: true },
+      });
       const { onClose, unmount } = openWindow();
       const said = () =>
         expect(screen.getByRole("alert").textContent).toBe(
@@ -113,7 +115,9 @@ describe("W-3332 Count or adjust after a lost answer", () => {
   );
 
   it("W-2: after the message a changed number is previewed from the stock now, sent, and the window closes", async () => {
-    mockPost.mockResolvedValueOnce({ data: { stockAfter: 90, stockNow: 95, replayed: true } });
+    mockPost.mockResolvedValueOnce({
+      data: { mode: "ADJUST", stockAfter: 90, stockNow: 95, replayed: true },
+    });
     const { onClose } = openWindow();
     await press(1);
     expect(screen.queryByTestId("count-preview")).toBeNull();
@@ -166,13 +170,13 @@ describe("W-3332 Count or adjust after a lost answer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("W-5: a lost Set count reads as before, and a first save never says already saved", async () => {
+  it("W-5: a lost Set count says that the same entry counts only once, and a first save never says already saved", async () => {
     mockPost.mockRejectedValueOnce(lost);
     const { onClose } = openWindow("Set count");
     await press(1);
-    expect(await screen.findByRole("alert")).not.toHaveTextContent(UNSAVED);
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
+    expect(screen.queryByTestId("count-preview")).toBeNull();
     type("12");
-    expect(screen.queryByRole("alert")).toBeNull();
     await press(2);
     expect(screen.queryByText(ALREADY)).toBeNull();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -238,13 +242,11 @@ describe("W-3332 one key per contents last sent", () => {
 });
 
 describe("W-3332 what the window shows after a lost answer", () => {
-  it("the sentence is not shown on Set count, and is back on Adjust", async () => {
+  it("the sentence stays on the other tab: both have a key now", async () => {
     mockPost.mockRejectedValueOnce(lost);
     openWindow();
     await press(1);
     pick("Set count");
-    expect(screen.queryByText(UNSAVED)).toBeNull();
-    pick("Adjust");
     expect(screen.getByRole("alert")).toHaveTextContent(UNSAVED);
   });
 
@@ -283,5 +285,125 @@ describe("W-3332 what the window shows after a lost answer", () => {
     await press(1);
     expect(await screen.findByRole("alert")).toHaveTextContent("This is busy right now.");
     expect(screen.queryByText(UNSAVED)).toBeNull();
+  });
+});
+
+describe("W-3420 Set count sent again after a lost answer", () => {
+  const AGAIN = /^I counted again: set to 940$/;
+  const savedAt = new Date(2026, 11, 28, 8, 14).toISOString();
+  const at = new Date(savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const repeated = (stockNow: number) => ({
+    data: { mode: "SET", stockAfter: 940, stockNow, savedAt, replayed: true },
+  });
+  const said = (rest: string) =>
+    waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        `Your count of 940 was saved at ${at}. Stock is ${rest}.`,
+      ),
+    );
+  /** Set count 940, its answer lost. */
+  const lostSet = async () => {
+    mockPost.mockRejectedValueOnce(lost);
+    const view = openWindow("Set count");
+    type("940");
+    await press(1);
+    return view;
+  };
+  const again = () => screen.queryByRole("button", { name: AGAIN });
+  const waitReady = () => waitFor(() => expect(again()).toBeEnabled(), { timeout: 3000 });
+  const keys = () => mockPost.mock.calls.map((_, n) => keyOf(n));
+
+  it("S-1: Save three more times: one marked key, the count, the stock now, and the window stays", async () => {
+    const { onClose } = await lostSet();
+    mockPost.mockResolvedValue(repeated(936));
+    for (const sent of [2, 3, 4]) {
+      await press(sent);
+      await said("936 now, 4 less than your count");
+    }
+    expect(keyOf(0)).toMatch(/^set:.{36}$/);
+    expect(new Set(keys()).size).toBe(1);
+    expect(screen.queryByTestId("count-preview")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("S-2: the button is dead for its first second, then sends the same count with its own key", async () => {
+    const { onClose } = await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(936));
+    await press(2);
+    await said("936 now, 4 less than your count");
+    fireEvent.pointerDown(document.body); // the second half of a double click, outside
+    expect(onClose).not.toHaveBeenCalled();
+    const button = again() as HTMLElement;
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).not.toHaveFocus();
+    fireEvent.click(button);
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    await waitReady();
+    mockPost.mockResolvedValueOnce({ data: { mode: "SET", stockAfter: 940 } });
+    await act(async () => {
+      fireEvent.click(again() as HTMLElement);
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledTimes(3);
+    expect(mockPost.mock.calls[2][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(2)).toMatch(/^set:.{36}$/);
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("S-3: the button's own answer lost: gone while it runs, and Save sends that key again", async () => {
+    await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(936));
+    await press(2);
+    await waitReady();
+    let fail: (e: unknown) => void = () => undefined;
+    mockPost.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    await act(async () => void fireEvent.click(again() as HTMLElement));
+    await waitFor(() => expect(again()).toBeNull());
+    await act(async () => fail(lost));
+    expect(await screen.findByRole("alert")).toHaveTextContent(UNSAVED);
+    mockPost.mockResolvedValueOnce(repeated(940));
+    await press(4);
+    await said("940 now");
+    expect(keyOf(3)).toBe(keyOf(2));
+    expect(keyOf(2)).not.toBe(keyOf(1));
+  });
+
+  it("S-4: stock still 940: no button; a colleague counted 1,000: 60 more, with it", async () => {
+    await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(940)).mockResolvedValueOnce(repeated(1000));
+    await press(2);
+    await said("940 now");
+    expect(again()).toBeNull();
+    await press(3);
+    await said("1,000 now, 60 more than your count");
+    expect(again()).toBeInTheDocument();
+  });
+
+  it("S-5: another number after the message: no button, it is sent with a new key and the window closes", async () => {
+    const { onClose } = await lostSet();
+    mockPost.mockResolvedValueOnce(repeated(936));
+    await press(2);
+    type("930");
+    expect(again()).toBeNull();
+    expect(screen.getByTestId("count-preview")).toHaveTextContent("930");
+    await press(3);
+    expect(mockPost.mock.calls[2][1]).toMatchObject({ parts: [{ unit: null, quantity: 930 }] });
+    expect(keyOf(2)).not.toBe(keyOf(0));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("S-6: closed and opened again, the same number has another key; Adjust's key has no mark", async () => {
+    const { unmount } = await lostSet();
+    unmount();
+    openWindow("Set count");
+    type("940");
+    await press(2);
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    cleanup();
+    openWindow();
+    await press(3);
+    expect(keyOf(2)).not.toMatch(/^set:/);
   });
 });

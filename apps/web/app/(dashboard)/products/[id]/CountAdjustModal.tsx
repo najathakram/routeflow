@@ -13,6 +13,7 @@ import {
   belowZeroWarning,
   buildCountRequest,
   countUnitOptions,
+  formatStockQty,
   noteHint,
   previewLines,
   reasonHint,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/product-count";
 import { countErrorText } from "@/lib/product-count-error";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { mintSaleKey } from "@routeflow/types/sale-attempt";
 
 export interface CountTarget {
   id: string;
@@ -84,6 +86,27 @@ function Segmented<T extends string>({
   );
 }
 
+/** Dead for its first second, so the second half of a double press on Save can't hit it. One key per message. */
+function CountedAgain({ count, onPress }: { count: number; onPress: (key: string) => void }) {
+  const [key] = React.useState(mintSaleKey);
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      disabled={!ready}
+      onClick={() => onPress(key)}
+      className={TALL}
+    >
+      I counted again: set to {formatStockQty(count)}
+    </Button>
+  );
+}
+
 /**
  * SA-828 (row 657) + SA-957 M1 / SA-958: count the stock, or adjust it, as one quantity row per unit the
  * product offers ("3 Case + 4 Box"; blank = 0). The preview shows the RESULTING stock before anything is
@@ -116,12 +139,21 @@ export function CountAdjustModal({
   const [serverError, setServerError] = React.useState<string | null>(null);
   // The request whose answer was lost, until another one is sent.
   const [lost, setLost] = React.useState<string | null>(null);
-  const errorRef = React.useRef<HTMLParagraphElement>(null);
-  // The answer that this adjustment was saved before. A Set has no key, so it never gets one.
-  const repeat = form.mode === "ADJUST" && count.data?.replayed ? count.data : null;
+  const errorRef = React.useRef<HTMLDivElement>(null);
+  // The answer that this entry was saved before; on the other tab it isn't about what stands there.
+  const repeat = count.data?.replayed && count.data.mode === form.mode ? count.data : null;
   const stockNow = repeat?.stockNow ?? product.currentStock;
+  const gone = repeat ? repeat.stockAfter - stockNow : 0;
+  const than =
+    gone && `, ${formatStockQty(Math.abs(gone))} ${gone > 0 ? "less" : "more"} than your count`;
+  const at = new Date(repeat?.savedAt ?? 0).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
   const notice = repeat
-    ? `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
+    ? repeat.mode === "SET"
+      ? `Your count of ${formatStockQty(repeat.stockAfter)} was saved at ${at}. Stock is ${formatStockQty(stockNow)} now${than || ""}.`
+      : `This adjustment was already saved, so this press changed nothing. Stock after it: ${stockWithWord(repeat.stockAfter, options)}. Stock when you pressed again: ${stockWithWord(stockNow, options)}. If someone undid your change by mistake or counted without it, or if this is a second one, close this window, open it again and enter it once more. Otherwise, just close it.`
     : serverError;
   // The body scrolls under the pinned footer on a short screen: bring a refusal into view.
   React.useEffect(() => {
@@ -145,14 +177,14 @@ export function CountAdjustModal({
   const reasonProblem = typed ? reasonHint(form) : null;
   const noteProblem = typed ? noteHint(form) : null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (e: React.FormEvent | null, key?: string) => {
+    e?.preventDefault();
     if (problem || count.isPending) return;
     setServerError(null);
     const body = buildCountRequest(form, options);
     const text = JSON.stringify(body);
     if (text !== lost) setLost(null);
-    count.mutate(body, {
+    count.mutate(key ? { ...body, key } : body, {
       onSuccess: (res) => {
         if (res.replayed) return setLost(text); // it changed nothing: the window stays open and says so
         toast({
@@ -162,7 +194,7 @@ export function CountAdjustModal({
         onClose();
       },
       onError: (err) => {
-        const unknown = form.mode === "ADJUST" && outcomeUnknown(err);
+        const unknown = outcomeUnknown(err);
         if (unknown) setLost(text);
         setServerError(unknown ? UNSAVED : countErrorText(err));
       },
@@ -363,14 +395,15 @@ export function CountAdjustModal({
           </button>
         )}
 
-        {notice && !(notice === UNSAVED && form.mode === "SET") && (
-          <p
-            ref={errorRef}
-            role="alert"
-            className="rounded bg-red-50 px-3 py-2 text-sm text-red-700"
-          >
-            {notice}
-          </p>
+        {notice && (
+          <div ref={errorRef} className="space-y-2">
+            <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">
+              {notice}
+            </p>
+            {repeat?.mode === "SET" && gone !== 0 && unsure && (
+              <CountedAgain count={repeat.stockAfter} onPress={(key) => handleSubmit(null, key)} />
+            )}
+          </div>
         )}
       </form>
     </Modal>

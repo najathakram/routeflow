@@ -1,7 +1,7 @@
 /**
  * W-3332: Count or adjust, mode Adjust (POST /inventory/products/:id/count), pressed again after a lost answer, on a
  * REAL Postgres. The window sends one Idempotency-Key per opening; the server looks up key and contents together, so the
- * same entry counts once and a changed one saves (never a refusal). Set count ignores the key.
+ * same entry counts once and a changed one saves (never a refusal). Set count repeats only under a "set:" key (W-3420).
  *
  * Collected only by `jest.db.config.js` (`.db.spec.ts). Throwaway `qa-count-*` tenants, acme data.
  */
@@ -154,6 +154,19 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       stock: Number(p.currentStock),
     };
   };
+  const fileMonth = async (w: World) => {
+    await prisma.tobaccoReport.create({
+      data: {
+        tenantId: w.tenantId,
+        periodYear: FILED_START.getUTCFullYear(),
+        periodMonth: FILED_START.getUTCMonth() + 1,
+        periodStart: FILED_START,
+        periodEnd: new Date(FILED_END_EXCL.getTime() - 1),
+        status: "GENERATED",
+        rows: [],
+      } as never,
+    });
+  };
   const ONCE = { movements: 1, lots: [], stock: 90 };
   // the key table has no tenant column and the run is in band, so a count before and after is this case's own
   const keyRows = () => prisma.idempotencyKey.count();
@@ -171,6 +184,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
       "movementId",
       "productId",
       "replayed",
+      "savedAt",
       "stockAfter",
       "stockBefore",
       "stockNow",
@@ -338,17 +352,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     const key = randomUUID();
     const dated = { effectiveDate: IN_FILED_MONTH.toISOString() };
     const first = await count(w, dated, key);
-    await prisma.tobaccoReport.create({
-      data: {
-        tenantId: w.tenantId,
-        periodYear: FILED_START.getUTCFullYear(),
-        periodMonth: FILED_START.getUTCMonth() + 1,
-        periodStart: FILED_START,
-        periodEnd: new Date(FILED_END_EXCL.getTime() - 1),
-        status: "GENERATED",
-        rows: [],
-      } as never,
-    });
+    await fileMonth(w);
     const second = await count(w, dated, key);
     expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 90 });
     expect(await booked(w)).toEqual(ONCE);
@@ -357,8 +361,7 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     });
   }, 60_000);
 
-  it("A-8: Set count ignores the key; no key, a long key and another product each save", async () => {
-    // a named limit: SET 40, 5 sold, SET 40 again is 40, as before
+  it("A-8: Set count ignores a key without the mark (a page from before W-3420); no key, a long key and another product each save", async () => {
     const set = await seedWorld("a8-set");
     const key = randomUUID();
     const forty = { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: 40 }] };
@@ -380,4 +383,103 @@ describeDb("W-3332 Count or adjust Idempotency-Key: real Postgres", () => {
     await count(other, {}, "k".repeat(300));
     expect(await booked(other)).toEqual(ONCE);
   }, 60_000);
+
+  describe("W-3420 Set count", () => {
+    const set940 = { mode: "SET", sign: undefined, parts: [{ unit: null, quantity: 940 }] };
+    const marked = () => `set:${randomUUID()}`;
+    const stockTo = (w: World, currentStock: number) =>
+      prisma.product.update({ where: { id: w.productId }, data: { currentStock } });
+
+    it("S-1: 940, 4 sold, the same sent three more times: 936; the answer names 940, 936 and the time", async () => {
+      const w = await seedWorld("s1");
+      const key = marked();
+      const from = Date.now();
+      const first = await count(w, set940, key);
+      expect(first).toMatchObject({ stockAfter: 940 });
+      expect(first).not.toHaveProperty("replayed");
+      const savedAt = Date.parse(asJson(first).savedAt);
+      expect(savedAt).toBeGreaterThanOrEqual(from);
+      await stockTo(w, 936);
+      for (let i = 0; i < 3; i++) {
+        // eslint-disable-next-line no-await-in-loop -- one press after the other
+        const second = await count(w, set940, key);
+        expect(asJson(second)).toEqual({ ...asJson(first), replayed: true, stockNow: 936 });
+      }
+      expect(await booked(w)).toMatchObject({ movements: 1, stock: 936 });
+    }, 60_000);
+
+    it("S-2: really counted again (another marked key): 940, and that key sent again counts once", async () => {
+      const w = await seedWorld("s2");
+      const [key, again] = [marked(), marked()];
+      await count(w, set940, key);
+      await stockTo(w, 936);
+      expect(await count(w, set940, again)).not.toHaveProperty("replayed");
+      expect(await booked(w)).toMatchObject({ movements: 2, stock: 940 });
+      await stockTo(w, 930);
+      expect(await count(w, set940, again)).toMatchObject({ replayed: true, stockNow: 930 });
+      expect(await booked(w)).toMatchObject({ movements: 2, stock: 930 });
+    }, 60_000);
+
+    it.each([
+      ["a key without the mark, as W-3332's page sends it", () => randomUUID()],
+      ["no key", () => undefined],
+    ])(
+      "S-3: %s: counted again is 940, as today",
+      async (_name, keyOf) => {
+        const w = await seedWorld("s3");
+        const key = keyOf();
+        await count(w, set940, key);
+        await stockTo(w, 936);
+        const second = await count(w, set940, key);
+        expect(second).not.toHaveProperty("replayed");
+        expect(second).not.toHaveProperty("savedAt");
+        expect(await booked(w)).toMatchObject({ movements: 2, stock: 940 });
+      },
+      60_000,
+    );
+
+    it("S-4: the same press on two connections at once counts once", async () => {
+      const w = await seedWorld("s4");
+      const key = marked();
+      const both = await Promise.all([count(w, set940, key), count(w, set940, key)]);
+      expect(both.filter((r) => asJson(r).replayed)).toHaveLength(1);
+      expect(await booked(w)).toMatchObject({ movements: 1, stock: 940 });
+    }, 60_000);
+
+    it("S-5: a colleague counts 900 in their own window: the repeat says 900 and changes nothing", async () => {
+      const w = await seedWorld("s5");
+      const key = marked();
+      await count(w, set940, key);
+      await count(w, { ...set940, parts: [{ unit: null, quantity: 900 }] }, marked());
+      expect(await count(w, set940, key)).toMatchObject({ stockAfter: 940, stockNow: 900 });
+      expect(await booked(w)).toMatchObject({ movements: 2, stock: 900 });
+      await count(w, set940, marked());
+      expect((await booked(w)).stock).toBe(940);
+    }, 60_000);
+
+    it("S-6: a backdated count sent again after its month was filed gets its first answer", async () => {
+      const w = await seedWorld("s6", { isTobacco: true });
+      const key = marked();
+      const dated = { ...set940, effectiveDate: IN_FILED_MONTH.toISOString() };
+      const first = await count(w, dated, key);
+      await fileMonth(w);
+      expect(asJson(await count(w, dated, key))).toEqual({
+        ...asJson(first),
+        replayed: true,
+        stockNow: 940,
+      });
+      await expect(count(w, dated, marked())).rejects.toMatchObject({
+        response: { code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD },
+      });
+    }, 60_000);
+
+    it("S-7: a count of what is there writes no row, and sent again after a sale it stays out of the way", async () => {
+      const w = await seedWorld("s7", { currentStock: 940 });
+      const key = marked();
+      await count(w, set940, key);
+      await stockTo(w, 936);
+      expect(await count(w, set940, key)).toMatchObject({ replayed: true, stockNow: 936 });
+      expect(await booked(w)).toMatchObject({ movements: 0, stock: 936 });
+    }, 60_000);
+  });
 });

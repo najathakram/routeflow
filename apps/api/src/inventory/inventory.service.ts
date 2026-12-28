@@ -753,8 +753,9 @@ export class InventoryService {
     }
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("Tenant context is required");
-    // W-3332: ADJUST only (a key can't tell a repeated SET from a real recount). The contents are part of the key.
-    const header = dto.mode === "ADJUST" ? idempotencyKey?.trim() : undefined;
+    // W-3420: a SET repeats only under a "set:" key: a page from before it has no words for a repeated count.
+    const sent = idempotencyKey?.trim();
+    const header = dto.mode === "ADJUST" || sent?.startsWith("set:") ? sent : undefined; // W-3332: the contents are part of the key
     const key = header ? `${header}:${poCreateFingerprint({ productId, ...dto })}` : undefined;
     // Row 563: a person-chosen date before a filed period's close is refused (409), never clamped.
     const dated = (reader: Parameters<typeof stockWriteDate>[0]) =>
@@ -853,6 +854,7 @@ export class InventoryService {
           stockBefore: Number(stockBefore),
           stockAfter: Number(line ? line.stockAfter : stockBefore),
           movementId: line?.movementId ?? null,
+          ...(key ? { savedAt: new Date().toISOString() } : {}),
         };
         if (key && this.idempotency) {
           await this.idempotency.save(key, tenantId, "stock.count", saved, tx);

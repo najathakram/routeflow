@@ -38,6 +38,8 @@ export interface ProductCountResult {
   replayed?: true;
   /** With `replayed`: the stock at this answer; `stockAfter` is the first one's. */
   stockNow?: number;
+  /** When it was saved (ISO); only on an entry sent with a key. */
+  savedAt?: string;
 }
 
 /** OTHER needs a note of this length (SA-804(3)). */

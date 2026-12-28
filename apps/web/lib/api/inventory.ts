@@ -129,12 +129,15 @@ export function useProductCount(productId: string) {
   const sent = React.useRef<{ body: string; key: string } | null>(null);
   return useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (body: ProductCountRequest) => {
+    // `key`: "I counted again" sends the same contents as a new count, and keeps that key for its own re-sends
+    mutationFn: ({ key, ...body }: ProductCountRequest & { key?: string }) => {
       const text = JSON.stringify(body);
-      if (sent.current?.body !== text) sent.current = { body: text, key: mintSaleKey() };
+      if (key || sent.current?.body !== text)
+        sent.current = { body: text, key: key ?? mintSaleKey() };
+      const mark = body.mode === "SET" ? "set:" : ""; // W-3420: tells the server that this page can show a repeated count
       return apiClient
         .post<ProductCountResult>(`/inventory/products/${productId}/count`, body, {
-          headers: { "Idempotency-Key": sent.current.key },
+          headers: { "Idempotency-Key": mark + sent.current.key },
         })
         .then((r) => r.data);
     },
