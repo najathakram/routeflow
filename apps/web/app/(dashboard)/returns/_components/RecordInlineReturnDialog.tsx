@@ -18,6 +18,7 @@
 import { RefundSlipAction } from "./RefundSlipAction";
 import { readAutoPrint } from "@/lib/counter-sale";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
+import { savedReturnAmount } from "@/lib/saved-return-amount";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -60,7 +61,6 @@ import {
   TENDER_OPTIONS,
   creditOutcomeLine,
   NO_CREDIT_MEMO_SAVED,
-  savedReturnAmount,
   returnCreditLine,
   storeCreditAddedLine,
   handBackLine,

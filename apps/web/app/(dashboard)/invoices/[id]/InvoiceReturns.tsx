@@ -13,7 +13,7 @@ import { orderLineName } from "@/lib/product-display";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
-import { savedReturnAmount } from "../../returns/_components/refund-copy";
+import { savedReturnAmount } from "@/lib/saved-return-amount";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
 
 /** W-3140: the returns of this invoice's sale, so a paid invoice shows that goods already came back. Reads only. */

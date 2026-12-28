@@ -1,9 +1,6 @@
 // POS-4b: fixed copy + error classification for the refund-vs-credit choice. Never render
 // server text for these errors (apps/web/lib/raw-message-allowlist.json must not grow).
-import { roundMoney } from "@routeflow/pricing";
-import { refundAmountOf } from "@routeflow/returns";
 import { fmt } from "@/lib/formatting";
-import type { InlineReturnRecord } from "@routeflow/types";
 import { API_ERROR_CODES, type InlineRefundTender } from "@routeflow/types";
 import { isReadOnlyRefusal, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 
@@ -162,14 +159,6 @@ export function creditOutcomeLine(
   if (context === "thisOrder") return `${base} and goes toward this order when you save.`;
   return `${base}.`;
 }
-/** A return's amount as the server saved it: paid or credited, else the split stored with it; null: it sent neither. */
-export const savedReturnAmount = (r: Partial<InlineReturnRecord>) =>
-  refundAmountOf(r.refundAmount) ??
-  (r.creditSubtotal == null
-    ? null
-    : roundMoney(
-        Number(r.creditSubtotal) + Number(r.creditTax ?? 0) + Number(r.creditCategoryTax ?? 0),
-      ));
 export const NO_CREDIT_MEMO_SAVED = "Return saved. No credit memo.";
 /** W-712: the confirm button names the action and the amount. */
 export function takeBackCreditLabel(amount: string): string {
