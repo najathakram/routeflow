@@ -5,7 +5,6 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal } from "@routeflow/ui/web";
 import { usePriceGridEditAllowed } from "@/lib/api/my-permissions";
 import { DIALOG_FIT, DIALOG_FOOTER_BUTTON } from "@/components/dialog-mobile-fit";
-import type { ApiProduct } from "@/lib/api/products";
 
 export type PackReading = "box" | "piece";
 
@@ -187,7 +186,7 @@ function PackReadingQuestion({
 type Vars = { id: string; unitsPerBox?: unknown; [k: string]: unknown };
 type Mutation = {
   mutate: (vars: Vars, options?: any) => void;
-  mutateAsync: (vars: Vars) => Promise<ApiProduct>;
+  mutateAsync: (vars: Vars) => Promise<unknown>;
 };
 
 /**
@@ -218,20 +217,21 @@ export function usePackReadingSave(mutation: Mutation) {
       },
     });
 
-  /** Resolves with the answer given (null when none was needed) and the saved product, or null when it was closed. */
+  /** Resolves with the answer given (null when none was needed), or null in place of a result when it was closed. */
   const mutateAsync = async (
     vars: Vars,
     held: PackHeld,
-  ): Promise<{ answered: PackReading | null; saved: ApiProduct } | null> => {
+  ): Promise<{ answered: PackReading | null } | null> => {
     try {
-      return { saved: await mutation.mutateAsync(vars), answered: null };
+      await mutation.mutateAsync(vars);
+      return { answered: null };
     } catch (e) {
       if (!isPackReadingRequired(e)) throw e;
     }
     const answer = await ask(held, vars);
     if (!answer) return null;
-    const saved = await mutation.mutateAsync({ ...vars, ...answer });
-    return { saved, answered: answer.packReading };
+    await mutation.mutateAsync({ ...vars, ...answer });
+    return { answered: answer.packReading };
   };
 
   return { mutate, mutateAsync, dialog: <PackReadingQuestion opener={opener} /> };

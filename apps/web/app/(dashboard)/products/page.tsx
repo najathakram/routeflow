@@ -76,7 +76,6 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
-import { packPriceWords } from "@/lib/pack-price-words";
 import { CostPerBox } from "@/components/CostPerBox";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
@@ -943,11 +942,7 @@ export default function ProductsPage() {
           packHeld(product),
         );
         if (!saved) return false;
-        toast({
-          title: `${field} updated`,
-          ...packPriceWords(displayProductName(product), product, saved.saved, tierLabels),
-          variant: "success",
-        });
+        toast({ title: `${field} updated`, variant: "success" });
         if (saved.answered) return;
         setUndoStack((prev) => [
           ...prev.slice(-19),

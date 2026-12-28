@@ -181,7 +181,7 @@ describe("W-2159: stock and cost both held", () => {
     const piece = await screen.findByRole("button", { name: "One piece" });
     await waitFor(() => expect(piece).toBeEnabled());
     await user.click(piece);
-    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box", saved: {} }));
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
     expect(mutation.mutateAsync).toHaveBeenCalledTimes(2);
     expect(mutation.mutateAsync.mock.calls[1][0]).toEqual({
       ...harnessVars,
@@ -294,16 +294,12 @@ describe("usePackReadingSave", () => {
 
     it("PI-W8: no question needed: says nothing was answered", async () => {
       const { onResult } = await run(async () => ({ ok: true }));
-      await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({ answered: null, saved: { ok: true } }),
-      );
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: null }));
     });
 
     it("PI-W9: the answer re-sends and is reported, so the list keeps no Undo for it", async () => {
       const { mutation, onResult } = await run(() => Promise.reject(required), "Boxes");
-      await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({ answered: "box", saved: { ok: true } }),
-      );
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
       expect((mutation.mutateAsync.mock.calls as unknown[][])[1][0]).toMatchObject({
         packReading: "box",
       });

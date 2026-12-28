@@ -1,9 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
 import type { SavePricesRequest, SavePricesResponse, UndoPricesRequest } from "@routeflow/types";
-import { useOptionalToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
-import { PACK_PRICE_WORDS } from "../pack-price-words";
 import { auditHistoryKey } from "./audit";
 import { priceGridKey } from "./usePriceGrid";
 import { productUnitsKey } from "./product-units";
@@ -80,7 +78,6 @@ function usePriceWrite<Req>(
   writesCustomers: (body: Req) => boolean,
 ) {
   const qc = useQueryClient();
-  const toasts = useOptionalToast();
   return useMutation<SavePricesResponse, unknown, Req>({
     // The edit bar (Save) and the status line (Undo) say every failure themselves: no second, app-wide toast.
     meta: { localErrorToast: true },
@@ -107,7 +104,6 @@ function usePriceWrite<Req>(
         void qc.invalidateQueries({ queryKey: productCustomerPricesKey(productId) });
       }
     },
-    onSettled: () => toasts?.dismiss(PACK_PRICE_WORDS), // W-3404: a price may have moved
   });
 }
 

@@ -2,7 +2,7 @@ import * as React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { ToastProvider, useToast } from "@routeflow/ui/web";
 
-/** W-3404 W2: a message must not redraw the screens that use messages: a redraw can close a cell someone is typing in. */
+/** W-3404: a message must not redraw the screens that use messages: a redraw can close a cell someone is typing in. */
 let draws = 0;
 function Screen() {
   const { toast } = useToast();

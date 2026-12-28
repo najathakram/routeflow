@@ -54,8 +54,6 @@ import { productTierLabel, tierOneLabel } from "@/lib/tier-one-label";
 import { unitsLabel } from "@/lib/stock-label";
 import { PiecesPerBoxValue } from "./PiecesPerBoxValue";
 import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
-import { packPriceWords } from "@/lib/pack-price-words";
-import { displayProductName } from "@/lib/product-display";
 import { MoneyFigure } from "./MoneyFigure";
 import { FamilyPriceSection } from "./FamilyPriceSection";
 import { FamilySalesCards } from "./FamilySalesCards";
@@ -570,16 +568,12 @@ export default function ProductDetailPage() {
       {
         // Close edit mode ONLY once the PATCH lands. A 409/500 keeps the form open with the typed draft
         // (startEdit re-seeds the draft, so closing early threw the operator's edits away).
-        onSuccess: (data: ApiProduct & { keptLabels?: string[]; movedVariants?: number }) => {
+        onSuccess: (data: { keptLabels?: string[]; movedVariants?: number }) => {
           const kept = keptLabelsNote(data?.keptLabels);
-          const pack = data && packWhenEditStartedRef.current;
-          const priceTyped = Object.values(pricePatch).some((v) => v !== undefined);
-          const name = displayProductName(data ?? product, allProducts);
-          const words = pack && !priceTyped && packPriceWords(name, pack, data, tierLabels);
           toast(
             kept
               ? { title: "Product moved", description: kept, variant: "success" }
-              : { title: "Saved", ...familyMoveToast(priced, data), ...words, variant: "success" },
+              : { title: "Saved", ...familyMoveToast(priced, data), variant: "success" },
           );
           setEditDraft({});
           setIsEditing(false);
