@@ -164,25 +164,36 @@ export function withTime(
 }
 
 /**
- * The page's `page` field: `{ clock, saved }`, both read off the person's computer in ms, so a wrong clock there shifts
- * nothing. Missing or unreadable = a plain import, exactly as without it: never a refusal.
+ * The page's `page` field. The check: `{ clock, saved }`, both read off the person's computer in ms, so a wrong clock there
+ * shifts nothing. The import: `{ saved, leave, time }`: the time the check answered, the lines the page showed as staying at
+ * RouteFlow's own figure, and the lines the time counts for; a line in neither is set as in the file. Missing or
+ * unreadable = a plain import, exactly as without it: never a refusal.
  */
 export function parseStockFilePage(raw: string | undefined) {
   try {
-    const { clock, saved } = JSON.parse(raw ?? "");
-    const at = new Date(Date.now() - Math.max(0, clock - saved));
-    return Number.isNaN(at.getTime()) ? undefined : { saved: at };
+    const { clock, saved, leave, time } = JSON.parse(raw ?? "");
+    const at = new Date(
+      typeof saved === "string" ? saved : Date.now() - Math.max(0, clock - saved),
+    );
+    if (Number.isNaN(at.getTime())) return undefined;
+    return { saved: at, leave: new Set<number>(leave), time: new Set<number>(time) };
   } catch {
     return undefined;
   }
 }
 export type StockFilePage = NonNullable<ReturnType<typeof parseStockFilePage>>;
 
+/** The products export's last column: when its Stock was read. ISO text, which a spreadsheet leaves alone. */
+export const STOCK_AS_OF_HEADER = "Stock as of";
+const STOCK_AS_OF = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
 /** The check before Import: fills `file` on every matched row (both figures and what is behind them). Writes nothing. */
 export async function describeRows(
   db: any,
   tenantId: string,
   rows: InventoryImportRow[],
+  /** Each line's "Stock as of" cell. Anything a spreadsheet made of it, or none, makes the row an ordinary one. */
+  asOf: Map<number, string>,
   { saved }: StockFilePage,
   zone: string,
 ): Promise<void> {
@@ -190,12 +201,26 @@ export async function describeRows(
   for (let i = 0; i < matched.length; i += 200) {
     const chunk = matched.slice(i, i + 200); // 200 products at a time keep a large file's read small
     const ids = chunk.map((r) => r.productId as string);
+    const exported = chunk.map((r) => asOf.get(r.row) ?? "").map((t) => STOCK_AS_OF.test(t) && t);
+    const first = Math.min(+saved, ...exported.flatMap((t) => (t ? Date.parse(t) : [])));
     // eslint-disable-next-line no-await-in-loop -- one read at a time
-    const moves = await readMovesAfter(db, tenantId, ids, saved);
-    for (const row of chunk) {
+    const moves = await readMovesAfter(db, tenantId, ids, new Date(first));
+    for (const [n, row] of chunk.entries()) {
       const [now, closing] = [row.fromPieces as number, row.toPieces as number];
       const mine = moves.filter((m) => m.productId === row.productId);
       row.file = withTime(closing, now, mine, saved, zone);
+      const at = exported[n] && new Date(exported[n]);
+      const since = at ? mine.filter((m) => m.at > at) : [];
+      if (!at || roundQty(now - total(since)) !== closing) continue;
+      const same = `The file says ${pieces(closing)}, the same as when it was exported.`;
+      if (since.some((m) => m.kind !== "goods")) {
+        row.file.own = "corrected";
+        row.file.says.unshift(`${same} Stock was counted or corrected since: it's ${pieces(now)}.`);
+      } else {
+        const moved = movedWords(since, clockWords(at, zone));
+        const says = `${same} Stock will be ${pieces(now)}: ${moved}. Are ${pieces(closing)} on the shelf now?`;
+        row.file = { own: "goods", figure: now, says: now === closing ? [] : [says] };
+      }
     }
   }
 }

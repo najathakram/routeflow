@@ -234,7 +234,15 @@ export interface InventoryImportRow {
   /** Commit only: the stock moved between the preview and the commit (the file's figure was still written). */
   drift: string | null;
   /** W-3418: only when the page asked. The figure with the time the file was saved, and the sentences behind it. */
-  file?: { figure: number; says: string[] };
+  file?: {
+    figure: number;
+    says: string[];
+    /**
+     * The row repeats RouteFlow's own figure of the export's "Stock as of". `goods` = only goods moved since, so it stays;
+     * `corrected` = a count, a stock file or a correction came in between, so the file's figure counts, as always.
+     */
+    own?: "goods" | "corrected";
+  };
 }
 
 /** What a commit carries back from its preview for one row; a changed product, kind or pack refuses that row. */
@@ -259,6 +267,8 @@ export interface InventoryImportResult {
   rows: InventoryImportRow[];
   /** Rows that matched no product, for the download. */
   unmatched: { row: number; label: string; reason: string }[];
+  /** Check only, when the page asked: the time the file was saved on RouteFlow's clock, and how to say it. */
+  saved?: { at: string; clock: string };
 }
 
 /** Key columns the invoices, payments and expenses importers read by exact name (shown on those cards). */

@@ -71,13 +71,16 @@ const calls = () =>
     page: form.has("page") ? JSON.parse(form.get("page") as string) : undefined,
   }));
 
-async function choose(rows: InventoryImportRow[] | "fails") {
+const AT = "2026-12-28T13:14:00.000Z";
+async function choose(rows: InventoryImportRow[] | "fails", after: InventoryImportRow[] = []) {
   post.mockImplementation((url: string) =>
     url.includes("dryRun")
       ? rows === "fails"
         ? Promise.reject(new Error("offline"))
-        : Promise.resolve({ data: { dryRun: true, rows, errors: [] } })
-      : Promise.resolve({ data: { updated: 1, created: 0, skipped: 0, errors: [], rows: [] } }),
+        : Promise.resolve({
+            data: { dryRun: true, rows, errors: [], saved: { at: AT, clock: "8:14 AM" } },
+          })
+      : Promise.resolve({ data: { updated: 1, created: 0, skipped: 0, errors: [], rows: after } }),
   );
   renderWithProviders(<SettingsImportPage />);
   await userEvent.upload(
@@ -100,8 +103,8 @@ describe("W-3418: the stock file, before Import", () => {
       },
     ]);
     const items = within(screen.getByTestId("stock-file-check")).getAllByRole("listitem");
-    expect(items.map((i) => i.textContent)).toEqual([
-      "Cherry: file 1,000. With the time: 985, 15 sold since 8:14 AM on invoices 1040 and 1041.",
+    expect(items.map((i) => i.textContent?.trim())).toEqual([
+      "Cherry: file 1,000. With the time: 985, 15 sold since 8:14 AM on invoices 1040 and 1041. Stock will be 1,000.",
       "Grape: 40 → 30",
       "Mystery: matched no product",
     ]);
@@ -114,5 +117,89 @@ describe("W-3418: the stock file, before Import", () => {
     await userEvent.click(importButton());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(calls()[1]).toEqual({ url: "/import/inventory", file: "stock.csv", page: undefined });
+  });
+});
+
+/** Three rows of an export: goods moved, nothing moved, a wrong count in between. */
+const same = "The file says 1,000, the same as when it was exported.";
+const sold = row({
+  file: {
+    own: "goods",
+    figure: 985,
+    says: [`${same} Stock will be 985: 15 sold since 8:14 AM. Are 1,000 on the shelf now?`],
+  },
+});
+const still = row({
+  row: 3,
+  status: "unchanged",
+  fromPieces: 40,
+  toPieces: 40,
+  file: { own: "goods", figure: 40, says: [] },
+});
+const wrong = row({
+  row: 4,
+  label: "Plum",
+  productName: "Plum",
+  fromPieces: 880,
+  file: {
+    own: "corrected",
+    figure: 1000,
+    says: [`${same} Stock was counted or corrected since: it's 880.`],
+  },
+});
+
+describe("W-3418: the presses, and what Import sends", () => {
+  beforeEach(() => post.mockReset());
+  const press = (name: RegExp) => userEvent.click(screen.getByRole("button", { name }));
+  const sent = async () => {
+    const before = post.mock.calls.length;
+    await userEvent.click(importButton());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(before + 1));
+    return calls()[before];
+  };
+
+  it("another file, nothing pressed: the plain request; pressed: that row with the time", async () => {
+    await choose([cherry, grape]);
+    expect((await sent()).page).toBeUndefined();
+  });
+
+  it("the time button: pressed sends the rows, a second press takes it back", async () => {
+    await choose([cherry, grape]);
+    const time = /Use the time this file was saved, 8:14 AM/;
+    await press(time);
+    expect(screen.getByText("Stock will be 985.")).toBeInTheDocument();
+    await press(time);
+    expect(screen.getByText("Stock will be 1,000.")).toBeInTheDocument();
+    await press(time);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [], time: [2] });
+  });
+
+  it("an export: rows stay by themselves, a corrected row is set as in the file, and again", async () => {
+    await choose([sold, still, wrong]);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [2, 3], time: [] });
+    // pressed again after the result is shown: the same choices, never a plain import that sets the 15 back
+    await screen.findAllByText(/1 updated/);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [2, 3], time: [] });
+  });
+
+  it("Keep 1,000 and Leave it at 880, each for its own row; a second press takes Keep back", async () => {
+    await choose([sold, still, wrong]);
+    await press(/Keep 1,000/);
+    await press(/Leave it at 880/);
+    expect(screen.getByText("Stock will be 1,000.")).toBeInTheDocument();
+    expect(screen.getByText("Stock will be 880.")).toBeInTheDocument();
+    await press(/Keep 1,000/);
+    expect(screen.getByText(/Are 1,000 on the shelf now\?/)).toBeInTheDocument();
+    await press(/Keep 1,000/);
+    expect((await sent()).page).toEqual({ saved: AT, leave: [3, 4], time: [] });
+  });
+
+  it("the result says which count stayed", async () => {
+    const says = ["Counted after 8:14 AM: stock stays 880."];
+    await choose([cherry], [row({ file: { figure: 880, says } })]);
+    await press(/Use the time/);
+    await sent();
+    expect(await screen.findByText(/stock stays 880\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Use the time/ })).not.toBeInTheDocument();
   });
 });

@@ -43,6 +43,7 @@ import {
   PRODUCT_IMPORT_TEMPLATE_HEADERS,
   CUSTOMER_IMPORT_TEMPLATE_HEADERS,
   LEGACY_IMPORT_KEY_COLUMNS,
+  type InventoryImportRow,
 } from "@routeflow/types";
 import { validateDocumentPrefix } from "@/lib/document-prefix";
 
@@ -58,6 +59,8 @@ interface ImportResult {
   errors: string[];
   suppliersCreated?: number;
   suppliersUpdated?: number;
+  /** The stock file only: what was done with each row. */
+  rows?: InventoryImportRow[];
 }
 
 interface ImportSection {
@@ -281,7 +284,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
   const [loading, setLoading] = React.useState(false);
   const [showErrors, setShowErrors] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const check = useStockFileCheck(section.id === "inventory" ? file : null);
+  const check = useStockFileCheck(section.id === "inventory" ? file : null, result?.rows);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -307,6 +310,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      if (check.page) formData.append("page", check.page);
       const res = await apiClient.post(section.endpoint, formData, {
         headers: { "Content-Type": "multipart/form-data" },
         timeout: 300_000, // 5 min for large files
@@ -386,7 +390,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
         )}
       </div>
 
-      {!result && check.list}
+      {check.list}
 
       {/* Import button */}
       <button

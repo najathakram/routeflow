@@ -360,6 +360,7 @@ export const PRODUCT_EXPORT_READ_ONLY_HEADERS: readonly string[] = [
   "Units sold",
   "Net sales",
   "Last sold date",
+  "Stock as of",
 ];
 
 // ── Customer identity/address aliases — read EXACTLY as `importContacts` reads them today ──────

@@ -22,7 +22,14 @@ import {
   resolveProduct,
   type MatchCandidate,
 } from "./import-product-match";
-import { describeRows, type StockFilePage } from "./stock-file-time";
+import {
+  clockWords,
+  describeRows,
+  readMovesAfter,
+  STOCK_AS_OF_HEADER,
+  withTime,
+  type StockFilePage,
+} from "./stock-file-time";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** What the inventory import needs from ImportService: the tenant Prisma client and its CSV and row-error helpers. */
@@ -150,6 +157,12 @@ export async function importInventory(
   const index = buildMatchIndex(await prefetchMatchCandidates(deps.prisma));
   const expectations = new Map((opts.expect ?? []).map((e) => [e.row, e]));
   const reference = result.importId ? `stock-import:${result.importId}` : null;
+  const page = opts.page;
+  const zone = (page && (await tenantTimeZone(deps.prisma))) ?? "UTC";
+  const asOfHeader = headers.find(
+    (h) => normalizeHeader(h) === normalizeHeader(STOCK_AS_OF_HEADER),
+  );
+  const asOf = new Map<number, string>();
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i] as Record<string, string | undefined>;
@@ -273,6 +286,7 @@ export async function importInventory(
     planRow.largeChange = previewFrom > 0 && closing > previewFrom * 10;
 
     if (dryRun) {
+      asOf.set(line, cell(row, asOfHeader));
       planRow.status = closing === previewFrom ? "unchanged" : "set";
       continue;
     }
@@ -292,6 +306,12 @@ export async function importInventory(
       continue;
     }
 
+    // W-3418: the page showed this row as staying at RouteFlow's own figure, or the person said to leave it.
+    if (page?.leave.has(line)) {
+      planRow.status = "unchanged";
+      continue;
+    }
+
     try {
       // B568 / SA-927: the counter move and its ADJUSTMENT row are ONE stock transaction, under the Product row lock,
       // from the LOCKED stock (a sale that committed after the reads above survives: the delta is `closing - locked`).
@@ -300,15 +320,21 @@ export async function importInventory(
       const tenantId = deps.prisma.getTenantId();
       let lockedFrom = previewFrom;
       let moveQty = new Prisma.Decimal(0);
+      let target = closing;
       await retryStockTx("import.importInventory", () =>
         deps.prisma.tenantTransaction(async (tx: any) => {
           const applied = await applyStockMovements(
             tx,
             tenantId as string,
-            (lockedRows) => {
+            async (lockedRows) => {
               const locked = (lockedRows.get(productId) as LockedStock).currentStock;
               lockedFrom = Number(locked);
-              moveQty = new Prisma.Decimal(closing).minus(locked);
+              if (page?.time.has(line)) {
+                const moves = await readMovesAfter(tx, tenantId as string, [productId], page.saved);
+                planRow.file = withTime(closing, lockedFrom, moves, page.saved, zone);
+                target = planRow.file.figure;
+              }
+              moveQty = new Prisma.Decimal(target).minus(locked);
               return [
                 {
                   productId,
@@ -334,10 +360,10 @@ export async function importInventory(
         }, STOCK_TX_OPTIONS),
       );
       planRow.fromPieces = lockedFrom;
-      planRow.largeChange = lockedFrom > 0 && closing > lockedFrom * 10;
-      planRow.status = closing === lockedFrom ? "unchanged" : "set";
+      planRow.largeChange = lockedFrom > 0 && target > lockedFrom * 10;
+      planRow.status = target === lockedFrom ? "unchanged" : "set";
       if (expected && expected.fromPieces !== lockedFrom) {
-        planRow.drift = `was ${expected.fromPieces} at preview, ${lockedFrom} at commit, set to ${closing}`;
+        planRow.drift = `was ${expected.fromPieces} at preview, ${lockedFrom} at commit, set to ${target}`;
       }
       result.updated++;
     } catch (e: unknown) {
@@ -348,10 +374,10 @@ export async function importInventory(
     }
   }
 
-  if (dryRun && opts.page) {
-    const zone = (await tenantTimeZone(deps.prisma)) ?? "UTC";
+  if (dryRun && page) {
     const tenantId = deps.prisma.getTenantId() as string;
-    await describeRows(deps.prisma.forTenant(), tenantId, result.rows, opts.page, zone);
+    await describeRows(deps.prisma.forTenant(), tenantId, result.rows, asOf, page, zone);
+    result.saved = { at: page.saved.toISOString(), clock: clockWords(page.saved, zone) };
   }
   return result;
 }

@@ -14,6 +14,9 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { CustomersService } from "../customers/customers.service";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { PrismaService } from "../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
+import { ProductsExportService, PRODUCTS_EXPORT_BATCH } from "../products/products-export.service";
+import { SalesFactsService } from "../sales-facts/sales-facts.service";
 import { ProductsService } from "../products/products.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -32,8 +35,20 @@ const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const ZONE = "America/New_York";
 
-/** What the page puts in `page`: when the file is chosen. */
+/** What the page puts in `page`: when the file is chosen, and when Import is pressed. */
 const chosen = (saved: Date) => JSON.stringify({ clock: Date.now(), saved: saved.getTime() });
+type Press = { time?: boolean; own?: number[] };
+/** The page's choices (`useStockFileCheck`): export rows stay unless pressed, the time counts only when pressed. */
+function imported({ rows, saved }: InventoryImportResult, { time = false, own = [] }: Press) {
+  const leave = rows
+    .filter((r) => r.file?.own && (r.file.own === "goods") !== own.includes(r.row))
+    .map((r) => r.row);
+  const timed = rows.filter(
+    (r) => time && r.file && r.file.own !== "goods" && !leave.includes(r.row),
+  );
+  if (leave.length + timed.length === 0) return undefined;
+  return JSON.stringify({ saved: saved?.at, leave, time: timed.map((r) => r.row) });
+}
 
 describeDb("W-3418 the stock file and the time it was saved (real Postgres)", () => {
   let app: INestApplication;
@@ -75,6 +90,10 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
         ImportService,
         NumberingService,
         ExternalRefService,
+        ProductsExportService,
+        SalesFactsService,
+        AuditService,
+        { provide: PRODUCTS_EXPORT_BATCH, useValue: 2 },
         { provide: PrismaService, useValue: prisma },
         { provide: VendorBillsService, useValue: {} },
         { provide: ProductImportJobService, useValue: {} },
@@ -196,6 +215,25 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
     expect(res.rows[0]).not.toHaveProperty("file");
     expect(await stockOf(p)).toBe(figure);
   }
+  /** The page end to end: choose the file, press, Import. */
+  async function load(csv: string, saved: Date, press: Press = {}) {
+    const seen = await check(csv, saved);
+    return send(csv, imported(seen, press));
+  }
+  /** RouteFlow's own export of these products, downloaded now. */
+  async function exportOf(...ps: P[]) {
+    const { csv } = await ctx.run(tenantId, () =>
+      app.get(ProductsExportService).prepare({}, { userId }),
+    );
+    let out = "";
+    await ctx.run(tenantId, async () => {
+      for await (const chunk of csv) out += chunk;
+    });
+    const [head, ...lines] = out.split("\r\n");
+    return [head, ...lines.filter((l) => ps.some((p) => l.includes(p.id)))].join("\r\n");
+  }
+  const handFix = (p: P, quantity: number) =>
+    move({ productId: p.id, type: "ADJUSTMENT", quantity, notes: "fixed by hand" });
   const ago = (ms: number) => new Date(Date.now() - ms);
   const clockOf = (d: Date) =>
     d
@@ -283,6 +321,151 @@ describeDb("W-3418 the stock file and the time it was saved (real Postgres)", ()
       const { rows } = await check(plainFile(p, 1000), ago(MIN));
       expect(rows[0].file?.figure).toBe(880);
       expect(rows[0].file?.says[0]).toMatch(/^Counted after .+: stock stays 880\.$/);
+    });
+  });
+
+  describe("the time the file was saved, pressed", () => {
+    it("1,000 with 15 sold since: 985; loaded twice: 985; not pressed: 1,000", async () => {
+      const p = await product(1000);
+      const saved = ago(10 * MIN);
+      await sell(p, 15, "1050");
+      const csv = plainFile(p, 1000);
+      const first = await load(csv, saved, { time: true });
+      expect(first.rows[0]).toMatchObject({ status: "unchanged", fromPieces: 985 });
+      await load(csv, saved, { time: true });
+      expect(await stockOf(p)).toBe(985);
+      await load(csv, saved);
+      expect(await stockOf(p)).toBe(1000);
+      await load(csv, saved, { time: true }); // the stock file in between is not goods that moved
+      expect(await stockOf(p)).toBe(985);
+      await plainGives(csv, p, 1000);
+    });
+
+    it("another figure, 990, with goods sold, received and returned since", async () => {
+      const p = await product(1000);
+      const saved = ago(10 * MIN);
+      await sell(p, 15, "1051");
+      await move({ productId: p.id, type: "PURCHASE", quantity: 200, reference: "BILL-8" });
+      await move({ productId: p.id, type: "RETURN", quantity: 2, reference: "RET-1" });
+      const res = await load(plainFile(p, 990), saved, { time: true });
+      expect(await stockOf(p)).toBe(1177);
+      expect(res.rows[0].file?.says[0]).toMatch(/200 received on BILL-8, 2 returned\.$/);
+      await plainGives(plainFile(p, 990), p, 990);
+    });
+
+    it("counted 880 after the file: 880, and the result says so", async () => {
+      const p = await product(1000);
+      await count(p, 880);
+      const res = await load(plainFile(p, 1000), ago(MIN), { time: true });
+      expect(await stockOf(p)).toBe(880);
+      expect(res.rows[0].file?.says).toEqual([
+        expect.stringMatching(/^Counted after .+: stock stays 880\.$/),
+      ]);
+      await plainGives(plainFile(p, 1000), p, 1000);
+    });
+
+    it("a sale that commits between the check and Import is taken off too", async () => {
+      const p = await product(1000);
+      const seen = await check(plainFile(p, 1000), ago(MIN));
+      await sell(p, 15, "1052");
+      await send(plainFile(p, 1000), imported(seen, { time: true }));
+      expect(await stockOf(p)).toBe(985);
+    });
+
+    it("a sale and a receipt dated yesterday move nothing; one dated today is taken off", async () => {
+      const p = await product(1000);
+      const saved = ago(MIN);
+      await sell(p, 5, "1053", dayIn(ago(DAY)));
+      const at = ago(DAY);
+      await move({ productId: p.id, type: "PURCHASE", quantity: 200, effectiveAt: at });
+      await sell(p, 7, "1054", dayIn(new Date()));
+      await load(plainFile(p, 1000), saved, { time: true });
+      expect(await stockOf(p)).toBe(993);
+      await plainGives(plainFile(p, 1000), p, 1000);
+    });
+
+    it("a correction by hand isn't in the figure, and the row says so", async () => {
+      const p = await product(1000);
+      await handFix(p, -2);
+      const { rows } = await check(plainFile(p, 1000), ago(MIN));
+      expect(rows[0].file?.figure).toBe(1000);
+      expect(rows[0].file?.says.join(" ")).toMatch(
+        /A correction of -2 by hand after .+ isn't in this figure\./,
+      );
+    });
+  });
+
+  describe("RouteFlow's own export", () => {
+    it("loaded back unchanged changes nothing; Keep 1,000 sets that row only", async () => {
+      const [p, q, still] = [await product(1000), await product(1000), await product(40)];
+      const csv = await exportOf(p, q, still);
+      await sell(p, 15, "1060");
+      await sell(q, 15, "1061");
+      const seen = await check(csv, ago(0));
+      expect(seen.rows.map((r) => r.file?.own)).toEqual(["goods", "goods", "goods"]);
+      const row = seen.rows.find((r) => r.productId === p.id)!;
+      expect(row.file?.says).toEqual([
+        expect.stringMatching(
+          /^The file says 1,000, the same as when it was exported\. Stock will be 985: 15 sold since .+ on invoice 1060-\d+\. Are 1,000 on the shelf now\?$/,
+        ),
+      ]);
+      await load(csv, ago(0), { time: true });
+      await load(csv, ago(0));
+      expect([await stockOf(p), await stockOf(q), await stockOf(still)]).toEqual([985, 985, 40]);
+      await load(csv, ago(0), { own: [row.row] });
+      expect([await stockOf(p), await stockOf(q), await stockOf(still)]).toEqual([1000, 985, 40]);
+      await plainGives(csv, q, 1000);
+    });
+
+    it("a sale between the check and Import stays off as well", async () => {
+      const p = await product(1000);
+      const csv = await exportOf(p);
+      const seen = await check(csv, ago(0));
+      await sell(p, 15, "1062");
+      await send(csv, imported(seen, {}));
+      expect(await stockOf(p)).toBe(985);
+    });
+
+    it("a figure typed into the export, not pressed: the figure", async () => {
+      const p = await product(1000);
+      const csv = (await exportOf(p)).replace(",1000,", ",970,");
+      await sell(p, 15, "1063");
+      await load(csv, ago(0));
+      expect(await stockOf(p)).toBe(970);
+      await plainGives(csv, p, 970);
+    });
+
+    it.each([
+      ["a wrong stock file", (p: P) => send(plainFile(p, 100)), 100],
+      ["a wrong count", (p: P) => count(p, 120), 120],
+      ["a correction by hand", (p: P) => handFix(p, -120), 880],
+    ])("after %s the old export is the way back; Leave it stays", async (_name, wrong, now) => {
+      const p = await product(1000);
+      const csv = await exportOf(p);
+      await wrong(p);
+      const seen = await check(csv, ago(0));
+      expect(seen.rows[0].file?.own).toBe("corrected");
+      expect(seen.rows[0].file?.says[0]).toContain(
+        `Stock was counted or corrected since: it's ${now}.`,
+      );
+      await load(csv, ago(0), { own: [2] });
+      expect(await stockOf(p)).toBe(now);
+      await load(csv, ago(0));
+      expect(await stockOf(p)).toBe(1000);
+      await plainGives(csv, p, 1000);
+    });
+
+    it("saved again in Excel: the text stays; a changed or empty time cell gives today's result", async () => {
+      const p = await product(1000);
+      const csv = await exportOf(p);
+      await sell(p, 15, "1064");
+      const cut = csv.trimEnd().lastIndexOf(",");
+      for (const cellText of ["12/28/2026 8:14", ""]) {
+        // eslint-disable-next-line no-await-in-loop
+        await load(`${csv.slice(0, cut)},${cellText}\r\n`, ago(0));
+        // eslint-disable-next-line no-await-in-loop
+        expect(await stockOf(p)).toBe(1000);
+      }
     });
   });
 });
