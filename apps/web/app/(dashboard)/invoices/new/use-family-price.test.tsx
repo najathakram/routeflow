@@ -87,6 +87,25 @@ it("leaves a line that is waiting for its unit", () => {
   expect(offer()).toBeNull();
 });
 
+it("names a line that is waiting for its unit, and one with no box size", () => {
+  const start = [
+    line("Lime"),
+    line("Mango"),
+    line("Kiwi", 13, { startOnDefaultUnit: true }),
+    line("Plum", 13, { unitLabel: "Case" }), // an old draft without the size of its Case
+  ];
+  render(<Harness start={start} />);
+  type("Lime", 12);
+  const said = () => screen.getAllByRole("status").map((el) => el.textContent);
+  const why =
+    " Kiwi is waiting for its unit, so it isn't included yet." +
+    " Plum has no box size here, so it stays at $13.00.";
+  expect(said()).toContain(`One other flavor is still $13.00.${why}`);
+  tap(/^Make it/);
+  expect(prices()).toEqual([12, 12, 13, 13]);
+  expect(said()).toContain(`You set 1 Cola flavor to $12.00.${why}`);
+});
+
 it("leaves a flavor with the customer's own price row, not one with a plain row", () => {
   props = { customerPricesData: [{ productId: "p-Mango", pricingTier: 2 }] };
   const start = [line("Lime"), line("Mango", 11), line("Peach")];

@@ -1,5 +1,6 @@
 import { countPieces, roundMoney, type HeldSplitLine } from "@routeflow/pricing";
 import { keptLooseSplit, requestsUnit } from "../orders/unit-line-build";
+import { displayLineDescription, type LooseLineProduct } from "./invoice-line-name";
 
 /**
  * IF-1S.R PR 1: the ONE list of figures an order line cannot carry, moved out of the sale-edit translator
@@ -20,7 +21,7 @@ export interface CarriableLine {
 }
 
 /** What the order line (or the stored invoice row) holds for the same figures. */
-export type CarriableReference = CarriableLine;
+export type CarriableReference = CarriableLine & { product?: LooseLineProduct | null };
 
 const num = (v: unknown) => Number(v ?? 0);
 const money = (v: unknown) => roundMoney(num(v));
@@ -47,7 +48,10 @@ export function uncarriedFigures(
   if (
     reference &&
     line.description != null &&
-    text(line.description) !== text(reference.description)
+    text(line.description) !== text(reference.description) &&
+    // W-3294: the page shows a bare variant name composed with its family
+    text(line.description) !==
+      text(displayLineDescription(reference.description, reference.product))
   )
     changed.push("description");
   return changed;

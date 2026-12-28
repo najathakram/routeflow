@@ -1,16 +1,17 @@
 import type * as React from "react";
-import type { useToast } from "@routeflow/ui/web";
+import { useToast } from "@routeflow/ui/web";
 import { useRouter } from "next/navigation";
 import type { CreateSaleDto } from "@/lib/api/orders";
 import type { Customer } from "@/lib/api/customers";
 import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import type { UnknownSale } from "@routeflow/types/sale-attempt";
+import { isSaleVoided, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { roundMoney } from "@routeflow/pricing";
 import { buildSaleDto } from "@/lib/sale-dto";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { codedToastCopy, LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
+import { useInvoiceCreateAnswer } from "../invoice-create-answer";
 import { saleUndoAction } from "../sale-undo";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import {
@@ -151,6 +152,7 @@ export function useSaleSubmit({
   router,
   unitRefusal,
 }: SaleSubmitDeps) {
+  const answer = useInvoiceCreateAnswer(useToast()); // W-3296: its message closes on the next press
   // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
   const invoiceLed = useInvoiceLedSwitch() === true;
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
@@ -236,6 +238,7 @@ export function useSaleSubmit({
     saleLines: LineItemState[],
     send: boolean,
   ) {
+    answer.close();
     // Row 510: a resubmit after the restriction warning carries the ack, so it is a new payload (a new key).
     const body = rw.attach(saleDto) as CreateSaleDto & { paymentTermsLabel?: string };
     // Try again after an unknown outcome must resend exactly what was sent (the ack included), under the held key.
@@ -272,6 +275,16 @@ export function useSaleSubmit({
             // would mint a new key and could duplicate a committed sale.
             draft.clear();
             return; // locked: the panel offers Try again / Open / Start a new sale
+          }
+          if (isSaleVoided(err)) {
+            answer.ask({
+              title: "Your earlier sale was voided, cancelled or written off",
+              description:
+                "Nothing new was saved, and everything you entered is still here. Check recent orders in another tab first. Saving again makes a new sale.",
+              variant: "warning",
+              duration: LONG_TOAST_MS,
+            });
+            return;
           }
           if (rw.handle(err, () => postSale(saleDto, saleLines, send))) return; // row 510
           toast({

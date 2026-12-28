@@ -8,7 +8,7 @@
 - `apps/web/lib/hooks/useBuyerNotifications.ts`: `BUYER_CREDIT_VIEW_KEYS`, `type BuyerNotificationType`, `interface BuyerNotification`, `useBuyerNotifications(sellerTenantId?, live)`
 - `apps/web/lib/hooks/useDebounce.ts`: `useDebounce(value, delay)`
 - `apps/web/lib/hooks/useDefaultUnitResolver.ts`: `useDefaultUnitResolver(lines, setLines, tierFor, isStaff, rememberedOf)`
-- `apps/web/lib/hooks/useFamilyPriceOffer.tsx`: `type FamilyLine`, `familySizeWord(unitLabel, product, pack)`, `storedFamilyLine(l)`, `useFamilyPriceOffer({…})`
+- `apps/web/lib/hooks/useFamilyPriceOffer.tsx`: `type StayReason`, `STAYS`, `type FamilyLine`, `familySizeWord(unitLabel, product, pack)`, `storedFamilyLine(l)`, `useFamilyPriceOffer({…})`
 - `apps/web/lib/hooks/useFocusReturn.ts`: `useFocusReturn(fallback?, options?)`
 - `apps/web/lib/hooks/useNotifications.ts`: `type NotificationType`, `interface AppNotification`, `useNotifications()`
 - `apps/web/lib/hooks/usePortalPresence.ts`: `interface PortalPresence`, `usePortalPresence()`

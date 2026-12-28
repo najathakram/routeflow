@@ -519,6 +519,52 @@ describeDb("W-3149: a unit line added to a sent sale, real Postgres", () => {
     120_000,
   );
 
+  it.each(["unit", "product"] as const)(
+    "W-3286: a sent line changes its %s on the invoice page: the other line keeps its wording",
+    async (what) => {
+      const s = await caseSale();
+      const prisma: any = h.prisma;
+      // as if both products were renamed after the send: the stored text is no longer the product's name
+      for (const r of (await s.invoice()).items)
+        await prisma.invoiceItem.update({
+          where: { id: r.id },
+          data: { description: r.productId === s.cased.id ? "Cased as sent" : "Plain as sent" },
+        });
+      const other = await prisma.product.create({
+        data: {
+          name: "Acme Other",
+          unit: "ea",
+          pricePerUnit: 10,
+          currentStock: 50,
+          tenantId: s.tenantId,
+        },
+      });
+      const dto =
+        what === "unit"
+          ? await sold(s, "Box", 2, 13)
+          : await s.bodyOf([], {
+              change: (r: any) =>
+                r.productId === s.cased.id
+                  ? r
+                  : { ...r, productId: other.id, description: undefined },
+            });
+      await s.save(await answered(s, dto, "CAME_BACK"));
+      const lines = (await s.invoice()).items.map((r: any) => [r.description, r.unitLabel]).sort();
+      expect(lines).toEqual(
+        what === "unit"
+          ? [
+              ["Cased as sent", "Box"],
+              ["Plain as sent", null],
+            ]
+          : [
+              ["Acme Other", null],
+              ["Cased as sent", "Case"],
+            ],
+      );
+    },
+    120_000,
+  );
+
   it("1 Case to 3 Boxes: 39.00, 6 more pieces leave; back to 1 Case; the first save again is stale", async () => {
     const s = await caseSale();
     const dto = await sold(s, "Box", 3, 13);

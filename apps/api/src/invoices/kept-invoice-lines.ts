@@ -142,12 +142,33 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
 export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
   piecesPerQtyOf(a) === piecesPerQtyOf({ ...b, product: b.product ?? a.product });
 
+/** An issued invoice keeps the text and suggested price it was sent with, on a line that is still the same order line and product. */
+export function keepSentWording<T extends Record<string, any>>(
+  lines: T[],
+  stored: ReadonlyArray<Record<string, any>>,
+): T[] {
+  for (const line of lines as Array<Record<string, any>>) {
+    if (!line.orderItemId || !line.productId) continue;
+    const [was, second] = stored.filter(
+      (r) => r.orderItemId === line.orderItemId && r.productId === line.productId,
+    );
+    // two rows for one line: no telling which text is this line's, so the order's stands
+    if (second || !was?.invoice || was.invoice.status === "DRAFT") continue;
+    line.description = displayLineDescription(was.description, was.product);
+    if (same(was.unitLabel, line.unitLabel)) line.msrp = was.msrp ?? null;
+  }
+  return lines;
+}
+
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */
 interface KeptItemsDb {
   invoiceItem: {
     findMany: (args: {
       where: { invoiceId: string };
-      include: { product: { select: typeof LINE_NAME_PRODUCT_SELECT & { unitsPerBox: true } } };
+      include: {
+        invoice: { select: { status: true } };
+        product: { select: typeof LINE_NAME_PRODUCT_SELECT & { unitsPerBox: true } };
+      };
     }) => Promise<Array<Record<string, any>>>;
     deleteMany: (args: { where: Record<string, any> }) => Promise<unknown>;
     update: (args: { where: { id: string }; data: Record<string, any> }) => Promise<unknown>;
@@ -185,10 +206,16 @@ export async function rebuildKeptItems(
 ): Promise<Array<Record<string, any>>> {
   const existing = await db.invoiceItem.findMany({
     where: { invoiceId },
-    include: { product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } } }, // unitsPerBox: the axis fallback (sameAxis)
+    include: {
+      invoice: { select: { status: true } },
+      product: { select: { ...LINE_NAME_PRODUCT_SELECT, unitsPerBox: true } }, // unitsPerBox: the axis fallback (sameAxis)
+    },
   });
   // W-1485: a rebuilt line keeps the heading it was created under (the carry mutates and returns the same array)
-  const kept = splitKeptItems(existing, carryProductCategoryLabels(itemsData, existing));
+  const kept = splitKeptItems(
+    existing,
+    keepSentWording(carryProductCategoryLabels(itemsData, existing), existing),
+  );
   const gone = existing.filter((e) => !nsfKeepIds.includes(e.id) && !kept.keepIds.includes(e.id));
   const heirOf = (g: Record<string, any>) =>
     g.orderItemId ? kept.create.filter((c) => c.orderItemId === g.orderItemId) : [];
