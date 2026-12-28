@@ -18,8 +18,9 @@ export function refundCreditAppliedLine(
   money: (amount: number) => string,
 ): string | null {
   if (!creditApplied || !(creditApplied.applied > 0)) return null;
-  const { invoiceNumber, applied, balanceDue, kept } = creditApplied;
+  const { invoiceNumber, applied, balanceDue, kept, several } = creditApplied;
+  const to = `${several ? "invoices" : "invoice"} ${invoiceNumber}`;
   if (kept > 0)
-    return `${money(applied)} applied to invoice ${invoiceNumber}. ${money(kept)} ${CREDIT_WORDS.kept.toLowerCase()}.`;
-  return `Applied to invoice ${invoiceNumber}. It now owes ${money(balanceDue)}.`;
+    return `${money(applied)} applied to ${to}. ${money(kept)} ${CREDIT_WORDS.kept.toLowerCase()}.`;
+  return `Applied to ${to}. ${several ? "They now owe" : "It now owes"} ${money(balanceDue)}.`;
 }

@@ -100,6 +100,15 @@ describe("SA-740 DTO fields through the app's ValidationPipe", () => {
     await expect(run(ProcessRefundDto, { restock: true })).resolves.toBeDefined();
   });
 
+  it("ProcessRefundDto accepts the amount the page showed (W-3198), as a number only", async () => {
+    const sent = { method: "EXTERNAL_REFUND", tender: "CASH" };
+    const out: any = await run(ProcessRefundDto, { ...sent, amountShown: 24.68 });
+    expect(out.amountShown).toBe(24.68);
+    await expect(run(ProcessRefundDto, { ...sent, amountShown: "24.68" })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
   it.each(["ACH", "CREDIT_NOTE", "CREDIT_CARD", "cash", "", 1])(
     "ProcessRefundDto rejects tender %p with a 400",
     async (tender) => {

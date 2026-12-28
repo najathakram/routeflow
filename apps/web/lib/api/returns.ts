@@ -110,6 +110,9 @@ export interface Return {
    * `refundEstimateReason` on both GET /returns and GET /returns/:id.
    */
   refundEstimateReason?: string | null;
+  /** W-3198, staff, a RECEIVED return: what it gives back now, and the cash its sale has left. */
+  refundable?: number;
+  cashLeft?: number;
 }
 
 interface PaginatedResponse<T> {
@@ -238,6 +241,8 @@ export interface ProcessRefundDto {
   method?: RefundMethod;
   /** SA-740r2: how a recorded refund (EXTERNAL_REFUND) was paid out. Optional; never sent with store credit (the server 400s). */
   tender?: InlineRefundTender;
+  /** W-3198: the amount the window showed (EXTERNAL_REFUND only). */
+  amountShown?: number;
 }
 
 /** SA-1553 r1: `creditApplied` is what a store-credit refund applied to its own source invoice (null when nothing was). */
@@ -251,6 +256,8 @@ export function useProcessRefund() {
   return useMutation<ProcessRefundResult, Error, ProcessRefundDto>({
     mutationFn: ({ id, ...data }) =>
       apiClient.post(`/returns/${id}/refund`, data).then((r) => r.data),
+    // a refusal can mean another refund took the cash: read what is left again
+    onError: (_err, { id }) => qc.invalidateQueries({ queryKey: ["returns", id] }),
     // SA-750r3: the return page answers a closed-day refusal with its own fixed copy (refundErrorMessage): no second toast.
     meta: { localErrorToast: isDayClosedRefusal },
     onSuccess: (res, { id }) => {

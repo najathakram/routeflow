@@ -24,6 +24,18 @@ import {
   type RefundRefusal,
 } from "../credit-notes/line-credit-headroom";
 
+/**
+ * SA-840: the invoice columns the slices are priced from, spread into EVERY read that feeds the pricer (processRefund, findAll,
+ * findOne, and the replay of earlier refunds) so a refund and its estimates can never disagree.
+ */
+export const INVOICE_TAX_SELECT = { taxAmount: true, discount: true } as const;
+export const INVOICE_ITEM_TAX_SELECT = {
+  taxRate: true,
+  categoryTaxAmount: true,
+  systemKind: true,
+  description: true,
+} as const;
+
 /** The frozen split of a refund (what `Return.creditSubtotal / creditTax / creditCategoryTax` store). */
 export interface RefundSplit {
   net: number;
@@ -100,7 +112,7 @@ export function billedLinesOf(creditable: readonly CreditableInvoice[], productI
  */
 export function refundSourceInvoice(
   creditable: readonly Pick<CreditableInvoice, "id" | "createdAt">[],
-  touched: ReadonlySet<string>,
+  touched: Pick<ReadonlySet<string>, "has">,
 ): string {
   const ordered = [...creditable].sort(compareInvoiceFillOrder);
   if (ordered.length === 0) throw new Error("refundSourceInvoice: no creditable invoice");
@@ -161,12 +173,13 @@ export function priceProductSlice(args: {
   const items: RefundItem[] = [];
   for (const [invoice, group] of byInvoice) {
     const poolLines = group.map((l) => {
-      const c = credited.get(l.id) ?? { amount: 0, qty: 0 };
+      const c: LineCredit = credited.get(l.id) ?? { amount: 0, qty: 0 };
       return {
         id: l.id,
         pieces: l.qty * factorOf(l),
         // regular tax is not stored on a CreditNoteItem: the slice telescopes on the credited QTY, so the net is the cap
-        prior: { qty: c.qty * factorOf(l), net: c.amount, tax: 0, categoryTax: 0 },
+        // `over` (W-3198): counted at list price, but never given
+        prior: { qty: c.qty * factorOf(l), net: c.amount - (c.over ?? 0), tax: 0, categoryTax: 0 },
       };
     });
     const takes = group.map((l) => takenPieces.get(l.id) ?? 0);

@@ -57,6 +57,29 @@ const run = async (
   return { out, ...f };
 };
 
+describe("W-3198: more than the cash left, although the old figure fitted it", () => {
+  const ask = (listAmount: number | undefined, cash: number) =>
+    assertCashRefundWithinCap(
+      fakeTx({ pay: [{ amount: cash, invoice: { orderId: "o1" } }] }).tx,
+      { returnId: "ret-now", tender: "CASH", perOrder: new Map([["o1", 25.98]]), listAmount },
+    );
+  const refused = { response: { code: "REFUND_EXCEEDS_CASH_PAID" } };
+
+  it("21.98 before, 25.98 now, 24.68 of cash: the 24.68 is given back", async () => {
+    expect(await ask(21.98, 24.68)).toBe(24.68);
+  });
+  it("it all fits: nothing to cut", async () => {
+    expect(await ask(21.98, 25.98)).toBeUndefined();
+  });
+  it.each([
+    ["the old figure didn't fit either", 21.98, 20],
+    ["no figure was shown", undefined, 24.68],
+    ["no cash left", 0, 0],
+  ])("%s: refused as before", async (_, listAmount, cash) => {
+    await expect(ask(listAmount, cash)).rejects.toMatchObject(refused);
+  });
+});
+
 describe("assertCashRefundWithinCap", () => {
   it("a split sale (cash 40 of 100): refunding 40.00 in cash is fine, 40.01 is 409 REFUND_EXCEEDS_CASH_PAID with the maximum", async () => {
     const pay = [{ amount: 40, invoice: { orderId: "o1" } }];

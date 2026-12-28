@@ -114,6 +114,8 @@ function ResolveReturnModal({
   onConfirm,
   isPending,
   refundEstimate,
+  refundable,
+  cashLeft = 0,
   refundEstimateReason,
   tenderRequired = false,
   walkIn = false,
@@ -124,29 +126,40 @@ function ResolveReturnModal({
   /** SA-740r2: a COUNTER order's recorded refund must say how it was paid (the cash cap treats none as cash). */
   tenderRequired?: boolean;
   onClose: () => void;
-  onConfirm: (method: RefundMethod, tender?: InlineRefundTender) => void;
+  onConfirm: (method: RefundMethod, tender: InlineRefundTender | undefined, shown: number) => void;
   isPending: boolean;
   refundEstimate?: number | null;
+  /** W-3198: what the return gives back now, and the cash the sale has left; absent from an older server. */
+  refundable?: number;
+  cashLeft?: number;
   refundEstimateReason?: string | null;
 }) {
   const defaultMethod: RefundMethod = walkIn ? "EXTERNAL_REFUND" : "CREDIT_NOTE";
   const [method, setMethod] = React.useState<RefundMethod>(defaultMethod);
   // SA-740r2: optional ("" = not recorded). Only meaningful for the refund option; reset whenever the modal opens.
   const [tender, setTender] = React.useState<InlineRefundTender | "">("");
+  // W-3198: the server gives the cash that is left when the old figure fits it, and refuses cash otherwise (`noCash`)
+  const cashShort = refundable != null && refundable > cashLeft + 0.001;
+  const noCash = cashShort && (cashLeft <= 0 || Number(refundEstimate) > cashLeft + 0.001);
+  const worksInstead = noCash && walkIn && cashLeft > 0 ? "CARD" : "";
 
   React.useEffect(() => {
     if (isOpen) {
       setMethod(defaultMethod);
-      setTender("");
+      setTender(worksInstead);
     }
-  }, [isOpen, defaultMethod]);
+  }, [isOpen, defaultMethod, noCash, worksInstead]);
 
-  const amountLabel = fmtMoney(refundEstimate);
+  const amount = refundable ?? refundEstimate;
+  const lessCash = cashShort && method === "EXTERNAL_REFUND" && tender === "CASH";
+  const shown = lessCash ? cashLeft : amount;
+  const amountLabel = fmtMoney(shown);
+  const paidBy = method === "EXTERNAL_REFUND" && tender ? tender : undefined;
   // The server reports 0 WITH a reason when the basis is not creditable (nothing
   // billed / no headroom left). Showing it here is the difference between a genuine
   // $0 and a store-credit attempt that can only ever be refused.
   const estimateReasonLabel =
-    refundEstimateReason && !refundEstimate ? refundEstimateReasonText(refundEstimateReason) : null;
+    refundEstimateReason && !amount ? refundEstimateReasonText(refundEstimateReason) : null;
 
   return (
     <Modal
@@ -160,9 +173,7 @@ function ResolveReturnModal({
             Cancel
           </Button>
           <Button
-            onClick={() =>
-              onConfirm(method, method === "EXTERNAL_REFUND" && tender ? tender : undefined)
-            }
+            onClick={() => onConfirm(method, paidBy, Number(shown))}
             loading={isPending}
             disabled={method === "EXTERNAL_REFUND" && tenderRequired && !tender}
           >
@@ -173,6 +184,13 @@ function ResolveReturnModal({
     >
       <div className="space-y-3">
         {estimateReasonLabel && <p className="text-xs text-navy/70">{estimateReasonLabel}</p>}
+        {(lessCash || (noCash && (cashLeft > 0 || method === "EXTERNAL_REFUND"))) && (
+          <p className="text-sm text-navy" role="status">
+            {`${fmtMoney(cashLeft)} is the cash left from this sale.`}
+            {noCash &&
+              ` Choose ${walkIn ? "card or check" : "card, check or a credit memo"} for the ${fmtMoney(amount)}.`}
+          </p>
+        )}
         {!walkIn && (
           <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-surface-border p-3 hover:bg-surface-raised">
             <input
@@ -187,7 +205,7 @@ function ResolveReturnModal({
                 Issue store credit (credit memo)
               </span>
               <span className="block text-xs text-navy/70">
-                Mints a {amountLabel} credit memo for the customer, linked to this return.
+                Mints a {fmtMoney(amount)} credit memo for the customer, linked to this return.
               </span>
             </span>
           </label>
@@ -218,7 +236,7 @@ function ResolveReturnModal({
               ...(tenderRequired
                 ? [{ value: "", label: "Choose…" }]
                 : [{ value: "", label: "Not recorded" }]),
-              ...TENDER_OPTIONS,
+              ...TENDER_OPTIONS.filter((o) => !(noCash && o.value === "CASH")),
             ]}
           />
         )}
@@ -555,10 +573,20 @@ export default function ReturnDetailPage() {
     });
   };
 
-  const handleResolveReturn = (method: RefundMethod, tender?: InlineRefundTender) => {
+  const handleResolveReturn = (
+    method: RefundMethod,
+    tender: InlineRefundTender | undefined,
+    shown: number,
+  ) => {
     processRefund.mutate(
       // SA-740r2: a tender rides only with a recorded refund, and only when the clerk chose one
-      { id: ret.id, method, ...(method === "EXTERNAL_REFUND" && tender ? { tender } : {}) },
+      {
+        id: ret.id,
+        method,
+        ...(method === "EXTERNAL_REFUND" && tender ? { tender } : {}),
+        // an older server knows neither figure, and refuses the field
+        ...(method === "EXTERNAL_REFUND" && ret.refundable != null ? { amountShown: shown } : {}),
+      },
       {
         onSuccess: (res) => {
           setIsRefundOpen(false);
@@ -892,6 +920,8 @@ export default function ReturnDetailPage() {
         onConfirm={handleResolveReturn}
         isPending={processRefund.isPending}
         refundEstimate={ret.refundEstimate}
+        refundable={ret.refundable}
+        cashLeft={ret.cashLeft}
         refundEstimateReason={ret.refundEstimateReason}
         tenderRequired={ret.order?.counterSale === true}
         walkIn={ret.customer?.isWalkIn === true}
