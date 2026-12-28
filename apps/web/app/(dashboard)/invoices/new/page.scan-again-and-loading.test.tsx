@@ -1,7 +1,7 @@
 import * as React from "react";
 import { normalizeScanCode } from "@routeflow/scanning";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /** W-3272: a scan of the line's own product adds one more. W-3308: nothing is dropped while the prices load. */
@@ -83,9 +83,27 @@ jest.mock("@/components/BarcodeScannerButton", () => {
   };
 });
 jest.mock("@/components/InlineCreateProductModal", () => ({
-  InlineCreateProductModal: () => null,
+  InlineCreateProductModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
+    isOpen
+      ? jest
+          .requireActual("react")
+          .createElement("button", { type: "button", onClick: onClose }, "close new product")
+      : null,
 }));
 
+const CUSTOMERS = [
+  { id: "cust-1", businessName: "Acme Co" },
+  { id: "cust-2", businessName: "Acme Two", pricingTier: 2 },
+];
+const SODA_AT_50 = {
+  "p-s": {
+    lastPrice: 50,
+    stickyPrice: null,
+    listPriceAtTime: 60,
+    lastDay: "2026-09-26",
+    lastUnitsPerBox: 24,
+  },
+};
 const ALPHA = { id: "p-a", name: "Alpha", pricePerUnit: "4.00", priceTier2: "3.00" };
 const BETA = { id: "p-b", name: "Beta", pricePerUnit: "7.00", priceTier2: "6.00" };
 const SODA = {
@@ -127,6 +145,12 @@ const mockGet = jest.fn((url: string): Promise<unknown> => {
   if (url === "/products/p-s/units" && mockUnits) return Promise.resolve({ data: mockUnits });
   if (url === "/orders/price-history") return Promise.resolve({ data: mockMemory });
   if (url.endsWith("/price-layer") && mockLayer) return mockLayer;
+  // the reads a restore makes to price a kept draft again
+  const product = [ALPHA, BETA, SODA].find((p) => url === `/products/${p.id}`);
+  if (product) return Promise.resolve({ data: product });
+  const [, who, prices] = /^\/customers\/(cust-[12])(\/prices)?$/.exec(url) ?? [];
+  if (who && prices) return Promise.resolve({ data: mockOverrides[who] ?? [] });
+  if (who) return Promise.resolve({ data: CUSTOMERS.find((c) => c.id === who) });
   if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: {} });
   return (mockAnswer ?? mockLookup)(url.split("/").pop()!);
 });
@@ -389,7 +413,7 @@ describe("W-3308: scans and picks while the prices load", () => {
     const user = await whileLoading();
     mockRows = [ALPHA];
     await user.type(bar(), "Al");
-    await user.click(await screen.findByText("Alpha", { selector: "[data-testid=picker-name]" }));
+    await user.click((await screen.findAllByRole("option", { name: /Alpha/ }))[0]);
     await loading(false);
     expect(await sent(user)).toEqual([["p-a", 3, 1]]);
   });
@@ -453,16 +477,6 @@ describe("W-3308: scans and picks while the prices load", () => {
     },
   );
 
-  it("a line's own product, answered after a customer switch: one more, at the new price", async () => {
-    const user = await open();
-    const release = held();
-    await wedge(user, A, field());
-    await pick(user, "Acme Two");
-    await release(ALPHA);
-    await settle();
-    expect(await sent(user)).toEqual([["p-a", 3, 2]]);
-  });
-
   it("the prices cannot be read after the product landed: Save held until a price is typed", async () => {
     const user = await whileLoading();
     await wedge(user, A, bar());
@@ -474,28 +488,17 @@ describe("W-3308: scans and picks while the prices load", () => {
   });
 
   it("the customer's last price still starts a line added while loading", async () => {
-    mockMemory = {
-      "p-a": {
-        lastPrice: 2.5,
-        stickyPrice: null,
-        listPriceAtTime: 4,
-        lastDay: "2026-09-26",
-        lastUnitsPerBox: null,
-      },
-    };
-    const user = await whileLoading(FEE, "Acme Two");
+    // list is 60.00. A loose product (Alpha) is never started at the last price on this page, base or not
+    mockMemory = SODA_AT_50;
+    const user = await whileLoading(FEE, "Acme Co");
     await settle();
-    await wedge(user, A, bar());
-    await screen.findByDisplayValue("Alpha");
+    await wedge(user, SODA_PACK, bar());
+    await screen.findByDisplayValue("Soda");
+    expect(price().value).toBe("60.00");
     await loading(false);
     await settle();
-    // the same as a scan made once the prices were in
-    const late = await sent(user);
-    mockCreate.mockClear();
-    await user.click(screen.getByRole("button", { name: /remove item/i }));
-    await wedge(user, A, bar());
-    await screen.findByDisplayValue("Alpha");
-    expect(late).toEqual(await sent(user));
+    expect(price().value).toBe("50.00");
+    expect(await sent(user)).toEqual([["p-s", 50, 24]]);
   });
 
   it("an override's tier applies to a line added while loading", async () => {
@@ -546,5 +549,309 @@ describe("W-3308: scans and picks while the prices load", () => {
     await wedge(user, A, field());
     await settle();
     expect(names()).not.toContain("Alpha");
+  });
+});
+
+/** Alpha on a line at a typed 5.00, 3 of them. */
+async function typedLine(basis = FEE) {
+  const user = await open(A, "Alpha", basis);
+  await type(user, price(), "5");
+  await type(user, screen.getByLabelText("Qty"), "3");
+  return user;
+}
+/** Presses Save when it can be pressed; every line that went out. */
+async function saved(user: User) {
+  await settle();
+  const save = screen.getByRole("button", { name: /save as draft/i });
+  if (!(save as HTMLButtonElement).disabled) await user.click(save);
+  await settle();
+  return mockCreate.mock.calls.flatMap(([dto]) => short((dto as { items: Sent }).items));
+}
+const items = () => (mockCreate.mock.calls[0]?.[0] as { items: Sent } | undefined)?.items ?? [];
+const closeNewProduct = async (user: User) =>
+  user.click(await screen.findByRole("button", { name: "close new product" }));
+/** Leaves the page once the draft is written, comes back with the prices in and restores it. */
+async function leaveAndRestore(user: User) {
+  await act(async () => void (await new Promise((done) => setTimeout(done, 1500))));
+  cleanup();
+  mockLoading = false;
+  renderWithProviders(<NewInvoicePage />);
+  const restore = await screen
+    .findByRole("button", { name: /^restore$/i }, { timeout: 3000 })
+    .catch(() => null);
+  if (restore) await user.click(restore);
+  await settle();
+  return !!restore;
+}
+async function removeFirstLine(user: User) {
+  await user.click(screen.getByRole("button", { name: /add line item/i }));
+  await user.click(screen.getAllByRole("button", { name: /remove item/i })[0]);
+  expect(names()).toEqual([]);
+}
+const UNKNOWN = "4000000000006";
+
+describe("the ruling's red tests (w3272-decision.md)", () => {
+  // first version: 4 x 5.00
+  it("letters, then price 9.00, then own code by camera: 3 x 4.00", async () => {
+    const user = await typedLine();
+    await user.type(field(), "x");
+    await type(user, price(), "9");
+    await camera(A, field());
+    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
+  });
+
+  // first version: 4 x 5.00
+  it("letters, then a discount of 1.00, then own code by camera: 3 x 4.00", async () => {
+    const user = await typedLine();
+    await user.type(field(), "x");
+    await type(user, screen.getByLabelText("Line discount"), "1");
+    await camera(A, field());
+    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
+    expect(Number(items()[0].discount)).toBe(1);
+  });
+
+  // first version: 1 x 3.00 for both
+  it.each([
+    ["typed 5.00", true, 5],
+    ["no typed price", false, 3],
+  ])("own code answered after a customer switch, %s: 2 lines' worth", async (_, typed, at) => {
+    const user = await open();
+    if (typed) await type(user, price(), "5");
+    const release = held();
+    await wedge(user, A, field());
+    await pick(user, "Acme Two");
+    await release(ALPHA);
+    expect(await saved(user)).toEqual([["p-a", at, 2]]);
+  });
+
+  // #6064: 1 x 4.00. The chair read text, 2 x 0.00 on the first version; green on it here
+  it("second own scan half in when the first answers: 3 x 4.00", async () => {
+    const user = await open();
+    const release = held();
+    await user.click(field());
+    await user.keyboard(`${A}{Enter}`);
+    await user.keyboard(A.slice(0, 6));
+    await release(ALPHA);
+    await user.keyboard(`${A.slice(6)}{Enter}`);
+    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
+  });
+
+  // first version: 4 x 5.00
+  it.each(["wedge", "camera"])("field emptied, then own code (%s): 3 x 4.00", async (how) => {
+    const user = await typedLine();
+    await user.clear(field());
+    if (how === "wedge") await wedge(user, A, field());
+    else await camera(A, field());
+    expect(await saved(user)).toEqual([["p-a", 4, 3]]);
+  });
+
+  // first version: 3 x 0.00, no product
+  it("a letter typed and deleted: 3 x 5.00", async () => {
+    const user = await typedLine();
+    await user.type(field(), "x{Backspace}");
+    await user.tab();
+    expect(await saved(user)).toEqual([["p-a", 5, 3]]);
+  });
+
+  // first version: 3 x 0.00, free text "Alpha"
+  it("the old name typed again over the field: 3 x 5.00", async () => {
+    const user = await typedLine();
+    await user.type(field(), "Alpha", { initialSelectionStart: 0, initialSelectionEnd: 5 });
+    await user.tab();
+    expect(await saved(user)).toEqual([["p-a", 5, 3]]);
+  });
+
+  // first version: 3 x 0.00, no product, the name not back
+  it.each(["an unknown code", "a failed lookup"])(
+    "%s, window closed: 3 x 5.00 and the name back",
+    async (what) => {
+      const user = await typedLine();
+      if (what === "a failed lookup")
+        mockAnswer = () => Promise.reject({ response: { status: 500 } });
+      await wedge(user, what === "a failed lookup" ? A : UNKNOWN, field());
+      await closeNewProduct(user);
+      expect(field()).toHaveValue("Alpha");
+      expect(await saved(user)).toEqual([["p-a", 5, 3]]);
+    },
+  );
+
+  // first version and #6064: nothing is sold. The ruling's one accepted difference
+  it("an unknown code, window closed, New invoice: Issue sells 3 at 5.00", async () => {
+    const user = await typedLine(SALE);
+    await wedge(user, UNKNOWN, field());
+    await closeNewProduct(user);
+    await settle();
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await settle();
+    expect(mockSale.mock.calls.flatMap(([d]) => short((d as { items: Sent }).items))).toEqual([
+      ["p-a", 5, 3],
+    ]);
+  });
+
+  // first version: 0.00 (ruled amount 180.00 = 72 pieces at box price 60.00)
+  it("an unknown code on 3 boxes at 60.00, window closed: 180.00", async () => {
+    const user = await open(SODA_PACK, "Soda");
+    await type(user, packs(), "3");
+    await wedge(user, UNKNOWN, field());
+    await closeNewProduct(user);
+    expect(await saved(user)).toEqual([["p-s", 60, 72]]);
+  });
+
+  // first version: 0.00 (ruled amount 66.00)
+  it("an unknown code on 2 Cases at 33.00, window closed: 66.00", async () => {
+    mockRole = "OPERATOR";
+    mockUnits = [unit({ price: "33.00" })];
+    const user = await open(SODA_SHARED, "Soda");
+    await settle();
+    await wedge(user, SODA_SHARED, bar());
+    await settle();
+    await wedge(user, UNKNOWN, field());
+    await closeNewProduct(user);
+    expect(await saved(user)).toEqual([["p-s", 33, 2]]);
+    expect(items()[0].unitLabel).toBe("Case");
+  });
+
+  // first version: 3 x 0.00, no product
+  it("prices cannot be read, own code: 4 x 5.00", async () => {
+    const user = await typedLine();
+    await loading("failed");
+    await wedge(user, A, field());
+    expect(await saved(user)).toEqual([["p-a", 5, 4]]);
+  });
+
+  // first version: 1 x 0.00
+  it("free text at 25.00 takes one more letter and keeps 25.00", async () => {
+    const user = await form();
+    await user.type(field(), "Delivery fee");
+    await type(user, price(), "25");
+    await user.type(field(), "s");
+    await user.tab();
+    expect(field()).toHaveValue("Delivery fees");
+    expect(await saved(user)).toEqual([[undefined, 25, 1]]);
+  });
+
+  // first version: Alpha is back, 1 x 4.00
+  it("scanned while loading, left, restored: not there", async () => {
+    mockRole = "OPERATOR";
+    mockOverrides = { "cust-2": [{ productId: "p-a", pricingTier: 1, product: ALPHA }] };
+    const user = await whileLoading();
+    await wedge(user, A, bar());
+    await screen.findByDisplayValue("Alpha");
+    await leaveAndRestore(user);
+    expect(names()).toEqual([]);
+  });
+
+  // first version: 24 pieces at box price 48.00
+  it("units on, a Case scanned while loading, left, restored: not there", async () => {
+    mockRole = "OPERATOR";
+    mockUnits = [unit()];
+    const user = await whileLoading();
+    await wedge(user, SODA_SHARED, bar());
+    await screen.findByDisplayValue("Soda");
+    await leaveAndRestore(user);
+    expect(names()).toEqual([]);
+  });
+
+  // first version: Beta 1 x 6.00
+  it('Beta picked over "Be" while loading, left, restored: the row is still "Be"', async () => {
+    mockRole = "OPERATOR";
+    mockRows = [BETA];
+    const user = await whileLoading();
+    await user.type(field(), "Be");
+    await user.click(await screen.findByText("Beta", { selector: "[data-testid=picker-name]" }));
+    expect(await leaveAndRestore(user)).toBe(true);
+    expect(names()).toEqual(["Be"]);
+    expect((await saved(user)).filter(([id]) => id)).toEqual([]);
+  });
+
+  // first version: comes back as 1 Case at 33.00
+  it("units on, own code sent, line removed before the answer: nothing", async () => {
+    mockRole = "OPERATOR";
+    mockUnits = [unit({ price: "33.00" })];
+    const user = await open(SODA_SHARED, "Soda");
+    await settle();
+    const release = held();
+    await wedge(user, SODA_SHARED, field());
+    await removeFirstLine(user);
+    await release(catalog[SODA_SHARED]);
+    await settle();
+    expect(names()).toEqual([]);
+  });
+
+  // point 6 of "Code shape": `was` is priced with the line's own "waited" flag, else 60.00
+  it("last price: typed in the waiting line, prices in, letter deleted: 24 at 50.00", async () => {
+    mockMemory = SODA_AT_50;
+    const user = await whileLoading(FEE, "Acme Co");
+    await settle();
+    await wedge(user, SODA_PACK, bar());
+    await screen.findByDisplayValue("Soda");
+    await user.type(field(), "x");
+    await loading(false);
+    await settle();
+    await user.type(field(), "{Backspace}");
+    await user.tab();
+    expect(await saved(user)).toEqual([["p-s", 50, 24]]);
+  });
+});
+
+describe("guards: stays as #6064", () => {
+  it('"Beta" typed and not picked on New invoice stops the sale', async () => {
+    const user = await open(A, "Alpha", SALE);
+    await user.clear(field());
+    await user.type(field(), "Beta");
+    await user.tab();
+    await settle();
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await settle();
+    expect(mockSale).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["0.00", undefined, 0],
+    ["with a price, 25.00", "25", 25],
+  ])('"Delivery fee" over a product line: %s', async (_, value, at) => {
+    const user = await typedLine();
+    await user.clear(field());
+    await user.type(field(), "Delivery fee");
+    await user.tab();
+    if (value) await type(user, price(), value);
+    expect(await saved(user)).toEqual([[undefined, at, 3]]);
+  });
+
+  it.each([
+    ["answers late", () => void held()],
+    ["never answers", () => void (mockAnswer = () => new Promise(() => undefined))],
+  ])("Save before the lookup %s: text, 3 x 0.00", async (_, arm) => {
+    const user = await typedLine();
+    arm();
+    await wedge(user, A, field());
+    expect(await saved(user)).toEqual([[undefined, 0, 3]]);
+  });
+
+  it("another product's code replaces the line: 3 x 7.00", async () => {
+    const user = await typedLine();
+    await wedge(user, B, field());
+    await screen.findByDisplayValue("Beta");
+    expect(await saved(user)).toEqual([["p-b", 7, 3]]);
+  });
+
+  it("a removed line stays removed when its lookup answers", async () => {
+    const user = await open();
+    const release = held();
+    await wedge(user, A, field());
+    await removeFirstLine(user);
+    await release(ALPHA);
+    await settle();
+    expect(names()).toEqual([]);
+  });
+
+  it("a count typed while loading is kept in the draft: 7 x 3.00", async () => {
+    mockRole = "OPERATOR";
+    const user = await open();
+    await loading(true);
+    await pick(user, "Acme Two");
+    await type(user, screen.getByLabelText("Qty"), "7");
+    expect(await leaveAndRestore(user)).toBe(true);
+    expect(await saved(user)).toEqual([["p-a", 3, 7]]);
   });
 });
