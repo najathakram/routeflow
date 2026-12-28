@@ -218,19 +218,16 @@ export function usePoReconciliation(poId: string, opts?: { enabled?: boolean }) 
   });
 }
 
-/** W-3053: what this supplier last charged, per product and case size. Only shown beside a line, never filled in. */
+/** W-3053: what this supplier last charged. Only shown, never filled in: nothing while it is read again or after a failed read. */
 export function useLastPrices(supplierId: string) {
-  const { data } = useQuery<LastBilledPrice[]>({
+  const { data, isSuccess, fetchStatus } = useQuery<LastBilledPrice[]>({
     queryKey: ["last-bill-prices", supplierId],
     queryFn: () =>
-      apiClient
-        .get("/vendor-bills/last-prices", { params: { supplierId } })
-        .then((r) => (Array.isArray(r.data) ? r.data : [])),
+      apiClient.get("/vendor-bills/last-prices", { params: { supplierId } }).then((r) => r.data),
     enabled: !!supplierId,
     staleTime: 0,
-    retry: false,
   });
-  return data;
+  return isSuccess && fetchStatus === "idle" && Array.isArray(data) ? data : undefined;
 }
 
 export function useProductMappings(supplierName: string) {

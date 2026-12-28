@@ -1,8 +1,5 @@
 import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
-import { scanTarget } from "@/lib/bill-case-prefill";
-import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
-import type { LineItemRow } from "./bill-line";
 import type { ProductOption } from "./ProductCombobox";
 
 /**
@@ -23,21 +20,4 @@ export async function resolveBillScan(
   } catch {
     return { miss: "Scan lookup failed — try again" };
   }
-}
-
-/** The rows with one more of a scanned product: on its own line when it has one, else on a new line. */
-export function withScanned(rows: LineItemRow[], product: ProductOption) {
-  const { existing, fresh } = scanTarget(product, rows);
-  if (existing >= 0)
-    return rows.map((li, i) =>
-      i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
-    );
-  const newItem: LineItemRow = {
-    productId: product.id,
-    description: displayProductName(product),
-    ...fresh,
-  };
-  // Replace a single empty item if present
-  if (rows.length === 1 && !rows[0].productId && !rows[0].description) return [newItem];
-  return [...rows, newItem];
 }

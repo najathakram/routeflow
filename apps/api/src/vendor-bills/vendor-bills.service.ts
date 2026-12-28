@@ -583,7 +583,6 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  /** W-3053: what this supplier last charged for each product, per case size. */
   lastBilledPrices(supplierId: string) {
     return lastBilledPrices(this.prisma, supplierId);
   }

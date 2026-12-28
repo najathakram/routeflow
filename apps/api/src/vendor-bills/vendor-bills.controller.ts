@@ -168,8 +168,7 @@ export class VendorBillsController {
     return this.vendorBillsService.lastBilledUnits(supplierId ?? "", (productIds ?? "").split(","));
   }
 
-  // W-3053: what this supplier last charged for each product, per case size. Before :id.
-  @Get("last-prices")
+  @Get("last-prices") // W-3053. Before :id.
   @CostRead(redactLastPrices)
   lastBilledPrices(@Query("supplierId") supplierId?: string) {
     return this.vendorBillsService.lastBilledPrices(supplierId ?? "");

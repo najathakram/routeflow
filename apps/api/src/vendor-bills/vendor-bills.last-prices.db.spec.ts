@@ -32,7 +32,7 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
   const lastPrices = (w: BillUnitWorld, supplierId = w.supplierId) =>
     rig.inTenant(w, () => rig.bills.lastBilledPrices(supplierId));
   const short = async (w: BillUnitWorld) =>
-    (await lastPrices(w)).map((p) => [p.packSize, p.unitCost, p.billedOn.slice(0, 10)]);
+    (await lastPrices(w)).map((p) => [p.packSize, p.unitCost, p.billedOn]);
   const bill = async (w: BillUnitWorld, lines: object[], billDate: string, received?: string) => {
     const made = await rig.createBill(
       w,
@@ -56,7 +56,7 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
         productId: w.productId,
         packSize: 144,
         unitCost: 10,
-        billedOn: "2026-01-10T00:00:00.000Z",
+        billedOn: "2026-01-10",
       },
     ]);
   });
@@ -139,9 +139,9 @@ describeDb("W-3053 last billed price per supplier and pack — real Postgres", (
       return (await lastPrices(w))[0].billedOn;
     };
     const evening = "2025-12-28T02:30:00.000Z";
-    expect(await at(evening, "America/Chicago")).toBe("2025-12-27T00:00:00.000Z");
-    expect(await at(evening, "UTC")).toBe("2025-12-28T00:00:00.000Z");
-    expect(await at("2025-12-27T20:00:00.000Z", "Asia/Tokyo")).toBe("2025-12-28T00:00:00.000Z");
+    expect(await at(evening, "America/Chicago")).toBe("2025-12-27");
+    expect(await at(evening, "UTC")).toBe("2025-12-28");
+    expect(await at("2025-12-27T20:00:00.000Z", "Asia/Tokyo")).toBe("2025-12-28");
   });
 
   it("one read gives every product of the supplier, and none of another supplier or tenant", async () => {

@@ -68,8 +68,7 @@ import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct, useLineProducts } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor, packToSend, savedPackBox, swapPrefill } from "@/lib/bill-case-prefill";
-import { LastBillOffer } from "../_components/LastBillOffer";
-import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
+import { CaseCostHint, LastPrice, caseCostHintProps } from "../_components/CaseCostHint";
 import {
   CasePackHint,
   tappedPackLeaves,
@@ -705,7 +704,6 @@ function EditLineItems({
   costRequired?: boolean;
   /** The linked purchase order: what it allows decides whether cases are asked (W-3181). */
   orderId?: string;
-  /** The supplier chosen in the form: whose last prices are said (W-3053). */
   supplierId: string;
 }) {
   const lastPrices = useLastPrices(orderId ? "" : supplierId);
@@ -843,15 +841,7 @@ function EditLineItems({
             onUse={(patch) => update(i, { ...patch, packSize: String(patch.packSize) })}
             className="sm:col-span-5"
           />
-          {!row.id && (
-            <LastBillOffer
-              row={row}
-              prices={lastPrices}
-              products={lineProducts}
-              onUse={(typed) => update(i, typed)}
-              className="sm:col-span-5"
-            />
-          )}
+          {!row.id && <LastPrice row={row} i={i} prices={lastPrices} products={lineProducts} />}
         </div>
       ))}
       <button

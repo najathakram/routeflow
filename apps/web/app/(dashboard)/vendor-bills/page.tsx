@@ -54,17 +54,16 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { pickLineUpdate } from "@/lib/bill-case-prefill";
+import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
-import { resolveBillScan, withScanned } from "./_components/bill-scan";
-import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
+import { resolveBillScan } from "./_components/bill-scan";
+import { CaseCostHint, LastPrice, caseCostHintProps } from "./_components/CaseCostHint";
 import { CasePackHint, ofOrder, orderItemsOf, qtyUnitWord } from "./_components/CasePackHint";
-import { LastBillOffer } from "./_components/LastBillOffer";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
@@ -240,7 +239,21 @@ function CreateBillModal({
         return;
       }
       // Matched against the rows of the same update, so two answers together both count.
-      setLineItems((prev) => withScanned(prev, product));
+      setLineItems((prev) => {
+        const { existing, fresh } = scanTarget(product, prev);
+        if (existing >= 0)
+          return prev.map((li, i) =>
+            i === existing ? { ...li, qty: String(parseFloat(li.qty || "1") + 1) } : li,
+          );
+        const newItem: LineItemRow = {
+          productId: product.id,
+          description: displayProductName(product),
+          ...fresh,
+        };
+        // Replace a single empty item if present
+        if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
+        return [...prev, newItem];
+      });
       scheduleScannerRefocus(scanInputRef, 50);
     },
     [toast],
@@ -897,12 +910,7 @@ function CreateBillModal({
                     inputId={`vb-pack-${i}`}
                     onUse={(patch) => updateLineItem(i, patch)}
                   />
-                  <LastBillOffer
-                    row={row}
-                    prices={lastPrices}
-                    products={lineProducts}
-                    onUse={(typed) => updateLineItem(i, typed)}
-                  />
+                  <LastPrice row={row} i={i} prices={lastPrices} products={lineProducts} />
                   <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&

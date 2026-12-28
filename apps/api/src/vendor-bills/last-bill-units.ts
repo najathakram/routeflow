@@ -63,30 +63,20 @@ export async function lastBilledPrices(
   supplierId: string,
 ): Promise<LastBilledPrice[]> {
   if (!supplierId) throw new BadRequestException("supplierId is required.");
-  const received = receivedLines(prisma, supplierId);
   const zone = (await tenantTimeZone(prisma)) ?? "UTC";
-  const rows = await prisma.$queryRaw<
-    { productId: string; packSize: number | null; unitCost: unknown; billedOn: Date }[]
-  >(Prisma.sql`
-    SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost",
-      LEAST(b."billDate", date_trunc('day', b."receivedDate" AT TIME ZONE 'UTC' AT TIME ZONE ${zone}::text)) AS "billedOn"
+  return prisma.$queryRaw<LastBilledPrice[]>(Prisma.sql`
+    SELECT DISTINCT ON (i."productId", k.pack) i."productId", k.pack AS "packSize", i."unitCost"::float8 AS "unitCost",
+      LEAST(b."billDate", date_trunc('day', b."receivedDate" AT TIME ZONE 'UTC' AT TIME ZONE ${zone}::text))::date::text AS "billedOn"
     FROM "VendorBillItem" i
     JOIN "VendorBill" b ON b."id" = i."vendorBillId"
-    CROSS JOIN LATERAL (
-      SELECT CASE WHEN i."packSize" >= 1 THEN i."packSize" WHEN i."unitLabel" IS NOT NULL THEN 1 END AS pack
-    ) k
-    WHERE ${received}
+    CROSS JOIN LATERAL (SELECT CASE WHEN i."packSize" >= 1 THEN i."packSize"
+      WHEN i."unitLabel" IS NOT NULL THEN 1 END AS pack) k
+    WHERE ${receivedLines(prisma, supplierId)}
       AND i."productId" IS NOT NULL
-      AND i."unitCost" > 0
-      AND i."qty" > 0
+      AND i."unitCost" > 0 AND i."qty" > 0
       AND NOT (i."unitLabel" IS NOT NULL AND COALESCE(i."packSize", 0) > 1)
     ORDER BY i."productId", k.pack, "billedOn" DESC, b."receivedDate" DESC, i."qty" DESC, i."id" DESC
   `);
-  return rows.map((r) => ({
-    ...r,
-    unitCost: Number(r.unitCost),
-    billedOn: r.billedOn.toISOString(),
-  }));
 }
 
 /** The lines `i` of bills `b` both reads count: this tenant's and supplier's, received, not void, no split line. */
