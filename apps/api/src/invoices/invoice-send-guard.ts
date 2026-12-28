@@ -11,6 +11,7 @@ export type SendOpts = {
   principal?: JwtPayload | null;
   /** W-2706: the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE. */
   expectedRevision?: number;
+  expectedUpdatedAt?: string; // W-3358: the version the sender was shown; a change since is 409 INVOICE_STALE
 };
 
 /**
