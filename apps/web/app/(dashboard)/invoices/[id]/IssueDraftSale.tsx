@@ -18,6 +18,7 @@ import { ownedErrorToast, readOnlyToastShown } from "@/lib/read-only-refusal";
 import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useInvoiceLicenseGuard } from "../new/_components/InvoiceLicenseGuard";
+import { GoodsStillOutSign } from "./GoodsStillOut";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 
 const CHANGED_CODES: string[] = [
@@ -217,6 +218,8 @@ export function useIssueDraftSale(
       <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
         {notice}
       </p>
+    ) : invoice?.goodsStillOut ? (
+      <GoodsStillOutSign goods={invoice.goodsStillOut} />
     ) : null,
     items:
       issuable && !delivered // the server never deletes a delivered order

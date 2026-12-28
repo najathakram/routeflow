@@ -79,8 +79,8 @@ export async function pieceCostForWrite(
       : null;
     const lastCost = last ? Number(last.unitCost) : null;
     const levelPrice = Number(ladderPack.pricePerUnit);
-    // "Above 2x the price" only judges a figure typed per piece; a per-pack figure is judged by the last bill alone,
-    // and a last bill that is itself above 2x the price is the booking error being repaired, so it is no anchor.
+    // "Above the price of one piece" only judges a figure typed per piece; a per-pack figure is judged by the last bill
+    // alone, and a last bill that is itself above 2x the price is the booking error being repaired, so it is no anchor.
     const ask = costUnitAsk({
       pieceCost,
       factor: pack,

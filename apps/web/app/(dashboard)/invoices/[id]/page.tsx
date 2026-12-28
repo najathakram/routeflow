@@ -2458,7 +2458,7 @@ export default function InvoiceDetailPage() {
         onConfirm={handleVoid}
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
-        cancelsSale={invoice.voidCancelsSale}
+        sale={invoice}
       />
 
       <Modal
