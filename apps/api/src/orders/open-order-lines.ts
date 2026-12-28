@@ -17,6 +17,7 @@ export interface OpenOrderLine {
   customerName: string;
   orderItemId: string;
   productId: string;
+  createdAt: Date;
   /** Ordered qty in the line's own stored unit: pieces, or BOXES on a box-unaware boxed line; convert with `toPieces`. */
   qty: number;
   /** Qty already on ISSUED invoices (never `OrderItem.invoicedQty`: a DRAFT invoice bumps it). */
@@ -111,6 +112,7 @@ export async function openOrderLinesWithOrderCount(
         orderBy: [{ createdAt: "desc" }, { id: "desc" }], // W-2852: never the order Postgres happens to return
         select: {
           id: true,
+          createdAt: true,
           productId: true,
           unitPrice: true,
           priceType: true,
@@ -167,6 +169,7 @@ export async function openOrderLinesWithOrderCount(
         customerName: ord.customer?.businessName ?? "",
         orderItemId: it.id,
         productId: it.productId,
+        createdAt: it.createdAt,
         qty: Number(it.qty),
         billedQty,
         deliveredQty: Number(it.deliveredQty ?? 0),

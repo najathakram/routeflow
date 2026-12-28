@@ -1,7 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
+import { toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { chunks } from "../common/id-chunks";
 import { reverseAverageCost } from "../inventory/costing";
 import type { LockedStock, StockMovementRow } from "../inventory/stock-movements";
 import { scaleLotShape } from "./pack-intro";
@@ -13,9 +15,11 @@ import { scaleLotShape } from "./pack-intro";
 export interface BoxIntro {
   at: Date;
   to: number;
+  /** W-3360: `PackIntroRow.costFactor`. */
+  costFactor: number;
 }
 
-type IntroTx = {
+export type IntroTx = {
   auditLog: { findMany(args: Prisma.AuditLogFindManyArgs): Promise<unknown[]> };
 };
 
@@ -25,6 +29,40 @@ export interface PackIntroRow {
   at: Date;
   reading: unknown;
   to: unknown;
+  /** W-3321: how many times smaller the answer made the cost (1 = it stayed). */
+  costFactor: number;
+}
+
+type IntroMeta = Partial<Record<"reading" | "to" | "costAnswer", unknown>> | null;
+
+/** The cost followed its own answer when one was given, else the stock's (`packCostPin`). */
+const introRow = (r: { id: string; createdAt: Date; meta: IntroMeta }): PackIntroRow => ({
+  id: r.id,
+  at: r.createdAt,
+  reading: r.meta?.reading,
+  to: r.meta?.to,
+  costFactor: (r.meta?.costAnswer ?? r.meta?.reading) === "box" ? Number(r.meta?.to) : 1,
+});
+
+/** `packIntrosOf` for many products in one read per batch; a product with no answer has no key. */
+export async function packIntrosByProduct(
+  tx: IntroTx,
+  productIds: readonly string[],
+): Promise<Map<string, PackIntroRow[]>> {
+  const out = new Map<string, PackIntroRow[]>();
+  for (const ids of chunks([...new Set(productIds)])) {
+    const rows = (await tx.auditLog.findMany({
+      where: {
+        entityType: "Product",
+        entityId: { in: ids },
+        action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, entityId: true, createdAt: true, meta: true },
+    })) as { id: string; entityId: string; createdAt: Date; meta: IntroMeta }[];
+    for (const r of rows) out.set(r.entityId, [...(out.get(r.entityId) ?? []), introRow(r)]);
+  }
+  return out;
 }
 
 /**
@@ -32,16 +70,7 @@ export interface PackIntroRow {
  * need only the Boxes answers go through `boxIntrosOf`. One query on `(entityType, entityId)`.
  */
 export async function packIntrosOf(tx: IntroTx, productId: string): Promise<PackIntroRow[]> {
-  const rows = (await tx.auditLog.findMany({
-    where: {
-      entityType: "Product",
-      entityId: productId,
-      action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
-    },
-    orderBy: { createdAt: "asc" },
-    select: { id: true, createdAt: true, meta: true },
-  })) as { id: string; createdAt: Date; meta: { reading?: unknown; to?: unknown } | null }[];
-  return rows.map((r) => ({ id: r.id, at: r.createdAt, reading: r.meta?.reading, to: r.meta?.to }));
+  return (await packIntrosByProduct(tx, [productId])).get(productId) ?? [];
 }
 
 /** The Boxes answers among `packIntrosOf`'s rows. An unreadable `to` throws: it never falls back to 1. */
@@ -53,7 +82,7 @@ export function boxIntrosIn(rows: readonly PackIntroRow[]): BoxIntro[] {
       if (typeof to !== "number" || !Number.isInteger(to) || to <= 1) {
         throw new Error(`Pack introduction ${r.id} has no readable pack size`);
       }
-      return { at: r.at, to };
+      return { at: r.at, to, costFactor: r.costFactor };
     });
 }
 
@@ -86,6 +115,28 @@ export function introsAfterLine(
   if (snapshot === todaysPack) return [];
   return after.slice(after.map((i) => i.to).lastIndexOf(snapshot) + 1);
 }
+
+/** The notes of the cost rows an answer writes itself, a moment before its own record: already in the new unit. */
+export const introCostNotes = (to: unknown) => [
+  `Units per box set to ${to}`,
+  `Cost per box entered at pack of ${to}`,
+];
+
+export type SoldLine = { createdAt: Date; unitsPerBox?: number | null };
+
+/** W-3321: today's pieces in one piece of a sold line's own day. */
+export const lineCostFactor = (
+  answers: readonly PackIntroRow[] | undefined,
+  line: SoldLine,
+  todaysPack: number | null | undefined,
+): number => packFactor(introsAfterLine(boxIntrosIn(answers ?? []), line, todaysPack));
+
+/** W-3321: a sold line's count in today's pieces, for its cost. No stored size: as stored, never by today's. */
+export const soldPieces = (
+  line: StockLineUnits & SoldLine & { qty: unknown },
+  answers: readonly PackIntroRow[] | undefined,
+  todaysPack: number | null | undefined,
+): number => toPieces(line, line.qty, 1) * lineCostFactor(answers, line, todaysPack);
 
 export const packFactor = (intros: readonly BoxIntro[]): number =>
   intros.reduce((f, i) => f * i.to, 1);

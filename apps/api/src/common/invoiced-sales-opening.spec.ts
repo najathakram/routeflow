@@ -72,6 +72,7 @@ const db: any = {
   },
   stockMovement: { findMany: jest.fn(async () => []) },
   product: { findMany: jest.fn(async () => []) },
+  auditLog: { findMany: jest.fn(async () => []) },
   creditNote: {
     aggregate: jest.fn(async () => ({ _sum: {} })),
     groupBy: jest.fn(async () => []),

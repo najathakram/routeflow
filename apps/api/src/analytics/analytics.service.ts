@@ -16,6 +16,7 @@ import {
 } from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
+import { packIntrosByProduct, soldPieces } from "../products/pack-intro-undo";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -738,7 +739,7 @@ export class AnalyticsService {
   /**
    * Gross margin for the window. Revenue = invoice totals (real statuses,
    * issueDate window) — unchanged. COGS is estimated from the SAME invoices'
-   * lines, each costed at qty × the product's point-in-time average cost at
+   * lines, each costed at its pieces (`soldPieces`) × the product's point-in-time average cost at
    * the invoice's issueDate (see common/invoiced-sales.ts — invoice lines
    * carry no cost of their own, and SALE stock movements are dead). Basis
    * alignment between revenue and COGS is true by construction: one fetch
@@ -762,7 +763,12 @@ export class AnalyticsService {
             qty: true,
             subtotal: true,
             taxRate: true,
-            product: { select: { isTobacco: true } },
+            boxes: true,
+            pieces: true,
+            unitsPerBox: true,
+            unitLabel: true,
+            createdAt: true,
+            product: { select: { isTobacco: true, unitsPerBox: true } },
           },
         },
       },
@@ -780,10 +786,14 @@ export class AnalyticsService {
         { timeZone, excludeTobacco },
       )
     ).net;
+    const answers = await packIntrosByProduct(
+      this.prisma.forTenant(),
+      soldProductIds(invoices.flatMap((inv) => inv.items ?? [])),
+    );
     const cogsLines = invoices.flatMap((inv) =>
       (inv.items ?? []).map((item: any) => ({
         productId: (item.productId ?? null) as string | null,
-        qty: Number(item.qty),
+        costPieces: soldPieces(item, answers.get(item.productId), item.product?.unitsPerBox),
         issueDate: inv.issueDate,
         isTobacco: item.product?.isTobacco ?? false,
       })),

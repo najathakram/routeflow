@@ -461,6 +461,25 @@ describe("CustomerPriceHistoryService", () => {
       expect((await run()).rows[0].avgCostAtSale).toBeNull();
     });
 
+    it("W-3321: sold before a size was set and removed: the cost of its own unit, 50 not 10", async () => {
+      const before = new Date("2026-06-10T12:00:00Z");
+      prisma.stockMovement.findMany.mockResolvedValue([
+        { ...mv("2026-01-01T00:00:00Z", "50.0000"), createdAt: new Date("2026-01-01T00:00:00Z") },
+      ]);
+      prisma.auditLog.findMany.mockResolvedValue([
+        {
+          id: "a1",
+          entityId: "p1",
+          createdAt: new Date("2026-06-20T00:00:00Z"),
+          meta: { reading: "box", to: 5 },
+        },
+      ]);
+      prisma.invoice.findMany.mockResolvedValue([
+        invoice({ items: [invLine({ createdAt: before })] }),
+      ]);
+      expect((await run()).rows[0].avgCostAtSale).toBe(50);
+    });
+
     it("boxed split line: cost per case = piece cost x unitsPerBox, in the row's unit", async () => {
       prisma.stockMovement.findMany.mockResolvedValue([mv("2026-01-01T00:00:00Z", "1.2500")]);
       prisma.invoice.findMany.mockResolvedValue([

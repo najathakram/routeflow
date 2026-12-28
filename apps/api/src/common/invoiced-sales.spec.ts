@@ -35,6 +35,8 @@ const stubDb = (
     invoices?: any[];
     movements?: any[];
     products?: any[];
+    /** The products' pack answers, oldest first. */
+    answers?: any[];
     invoiceAgg?: any;
     creditNoteAgg?: any;
     returnAgg?: any;
@@ -52,6 +54,7 @@ const stubDb = (
   },
   stockMovement: { findMany: jest.fn().mockResolvedValue(opts.movements ?? []) },
   product: { findMany: jest.fn().mockResolvedValue(opts.products ?? []) },
+  auditLog: { findMany: jest.fn().mockResolvedValue(opts.answers ?? []) },
   creditNote: {
     aggregate: jest.fn().mockResolvedValue(opts.creditNoteAgg ?? { _sum: {} }),
     groupBy: jest.fn().mockResolvedValue(opts.creditNoteGroupBy ?? []),
@@ -119,6 +122,7 @@ describe("fetchInvoicedSaleLines", () => {
         productId: "p1",
         qty: 27,
         pieces: 27,
+        costPieces: 27,
         subtotal: 43.75,
         productName: "Water",
         isTobacco: false,
@@ -129,6 +133,7 @@ describe("fetchInvoicedSaleLines", () => {
         productId: null,
         qty: 1,
         pieces: 1,
+        costPieces: 1,
         subtotal: 9.99,
         productName: null,
         isTobacco: false,
@@ -605,23 +610,23 @@ describe("estimateCogs", () => {
 
   it("costs each line at its OWN issueDate (lines straddling a snapshot differ)", () => {
     const lines = [
-      { productId: "p1", qty: 5, issueDate: new Date("2026-06-05"), isTobacco: false },
-      { productId: "p1", qty: 3, issueDate: new Date("2026-06-15"), isTobacco: false },
+      { productId: "p1", costPieces: 5, issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: "p1", costPieces: 3, issueDate: new Date("2026-06-15"), isTobacco: false },
     ];
     expect(estimateCogs(lines, index, facts)).toBe(19); // 5×2 + 3×3
   });
 
   it("ad-hoc lines (null productId) contribute nothing", () => {
     const lines = [
-      { productId: null, qty: 100, issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: null, costPieces: 100, issueDate: new Date("2026-06-05"), isTobacco: false },
     ];
     expect(estimateCogs(lines, index, facts)).toBe(0);
   });
 
   it("excludeTobacco skips tobacco lines", () => {
     const lines = [
-      { productId: "p1", qty: 5, issueDate: new Date("2026-06-05"), isTobacco: true },
-      { productId: "p1", qty: 1, issueDate: new Date("2026-06-05"), isTobacco: false },
+      { productId: "p1", costPieces: 5, issueDate: new Date("2026-06-05"), isTobacco: true },
+      { productId: "p1", costPieces: 1, issueDate: new Date("2026-06-05"), isTobacco: false },
     ];
     expect(estimateCogs(lines, index, facts, { excludeTobacco: true })).toBe(2);
     expect(estimateCogs(lines, index, facts)).toBe(12);
@@ -651,7 +656,13 @@ describe("fetchers", () => {
         avgCostAfter: { not: null },
         effectiveAt: { lte: until },
       },
-      select: { productId: true, effectiveAt: true, avgCostAfter: true },
+      select: {
+        productId: true,
+        effectiveAt: true,
+        createdAt: true,
+        avgCostAfter: true,
+        notes: true,
+      },
       orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     });
     expect(costAt(index, "p1", until)).toBe(2);
@@ -671,6 +682,70 @@ describe("fetchers", () => {
       standardCost: null,
       averageCost: D(4),
     });
+  });
+});
+
+describe("W-3321: a sale's cost around a pack answer", () => {
+  const t = (d: string) => new Date(`2026-06-${d}T12:00:00Z`);
+  const answer = (day: string, to: number, reading: string, costAnswer?: string) => ({
+    id: `a${day}`,
+    entityId: "p1",
+    createdAt: t(day),
+    meta: { reading, to, ...(costAnswer ? { costAnswer } : {}) },
+  });
+  const cost = (day: string, avgCostAfter: number, notes: string | null = null) => ({
+    productId: "p1",
+    effectiveAt: t(day),
+    createdAt: t(day),
+    avgCostAfter: D(avgCostAfter),
+    notes,
+  });
+  const costOn = async (movements: any[], answers: any[], day = "28") =>
+    costAt(await fetchCostIndex(stubDb({ movements, answers }), ["p1"], t("30")), "p1", t(day));
+
+  it.each([
+    ["Boxes", [answer("10", 5, "box")], 10],
+    ["Boxes, cost for a piece", [answer("10", 5, "box", "piece")], 50],
+    ["Pieces", [answer("10", 5, "piece")], 50],
+    ["Pieces, cost for a box", [answer("10", 5, "piece", "box")], 10],
+    ["Boxes twice at the same size", [answer("10", 5, "box"), answer("12", 5, "box")], 2],
+  ])("an average written before %s", async (_name, answers, right) => {
+    expect(await costOn([cost("05", 50)], answers)).toBe(right);
+  });
+
+  it("the answer's own cost row is in the new unit already; a later answer still counts", async () => {
+    const own = cost("10", 10, "Units per box set to 5");
+    expect(await costOn([own], [answer("10", 5, "box")])).toBe(10);
+    expect(await costOn([own], [answer("10", 5, "box"), answer("12", 5, "box")])).toBe(2);
+  });
+
+  it("the order of writing decides, not the day the row counts for", async () => {
+    const backdated = { ...cost("12", 10), effectiveAt: t("05") };
+    expect(await costOn([backdated], [answer("10", 5, "box")])).toBe(10);
+  });
+
+  it.each([
+    ["4 boxes typed as boxes", { qty: 20, boxes: 4, pieces: 0, unitsPerBox: 5 }, "12", 20],
+    ["a plain line sold before Boxes", { qty: 4 }, "05", 20],
+    ["a line with no stored size on a product with one", { qty: 4 }, "12", 4],
+  ])("counts %s in today's pieces", async (_name, units, day, right) => {
+    const item = {
+      productId: "p1",
+      subtotal: D(1),
+      boxes: null,
+      pieces: null,
+      unitsPerBox: null,
+      unitLabel: null,
+      createdAt: t(day),
+      product: { name: "Water", isTobacco: false, unitsPerBox: 5 },
+      ...units,
+    };
+    const db = stubDb({
+      invoices: [{ issueDate: t(day), paidAt: null, items: [item] }],
+      answers: [answer("10", 5, "box")],
+    });
+    const window = { from: t("01"), to: t("30"), dateBasis: "issueDate" as const };
+    expect((await fetchInvoicedSaleLines(db, window))[0].costPieces).toBe(right);
   });
 });
 

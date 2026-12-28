@@ -23,7 +23,7 @@ import type {
 } from "@routeflow/types";
 import {
   ACCRUAL_REVENUE_STATUSES,
-  buildCostIndex,
+  fetchCostIndexBetween,
   knownPieceCostAt,
   roundQty,
   type CostIndex,
@@ -34,6 +34,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { customerPricing } from "../orders/units-prices-v2";
 import { openOrderLinesForProduct } from "../orders/open-order-lines";
+import { lineCostFactor, packIntrosOf, type PackIntroRow } from "../products/pack-intro-undo";
 import { invoiceExclusionWhere, resolveHistoryExclusion } from "./price-history-exclusion";
 import { salePackOf } from "../sales-facts/sales-facts.rules";
 import {
@@ -106,6 +107,7 @@ export function clampHistoryLimit(raw: unknown): number {
 
 /** Shape shared by an InvoiceItem and an OrderItem line. */
 interface LineFacts {
+  createdAt: Date;
   unitPrice: unknown;
   priceType?: string | null;
   boxes?: number | null;
@@ -119,6 +121,7 @@ interface Candidate {
   /** The line's selling unit in pieces: >1 = pack, 1 = piece, null = cannot be known (no cost shown). */
   pack: number | null;
   at: Date;
+  line: LineFacts;
 }
 
 const nz = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -150,6 +153,7 @@ function buildCandidate(
   const qty = roundQty(pack != null && pack > 1 ? qtyPieces / pack : qtyPieces);
   return {
     at: meta.at,
+    line,
     pack,
     row: {
       date: meta.at.toISOString(),
@@ -270,7 +274,7 @@ export class CustomerPriceHistoryService {
           items: {
             where: { productId },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            select: { id: true, ...lineSelect },
+            select: { id: true, createdAt: true, ...lineSelect },
           },
         },
       }),
@@ -333,39 +337,30 @@ export class CustomerPriceHistoryService {
     // Cost: only for roles that may see it — the movement history is not even read otherwise.
     // Bounded to the kept rows' date span, plus one opening snapshot at or before the oldest row.
     let costIndex: CostIndex = new Map();
+    let answers: PackIntroRow[] = [];
     const currentAvg = nz(product.averageCost);
     if (costVisible && kept.length > 0) {
       const oldest = kept.reduce((m, c) => (c.at < m ? c.at : m), kept[0].at);
       const newest = kept.reduce((m, c) => (c.at > m ? c.at : m), kept[0].at);
-      const [span, opening] = await Promise.all([
-        db.stockMovement.findMany({
-          where: {
-            productId,
-            avgCostAfter: { not: null },
-            effectiveAt: { gte: oldest, lte: newest },
-          },
-          select: { productId: true, effectiveAt: true, avgCostAfter: true },
-          orderBy: [{ effectiveAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-        }),
-        db.stockMovement.findFirst({
-          where: { productId, avgCostAfter: { not: null }, effectiveAt: { lt: oldest } },
-          select: { productId: true, effectiveAt: true, avgCostAfter: true },
-          orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-        }),
+      [costIndex, answers] = await Promise.all([
+        fetchCostIndexBetween(db, productId, oldest, newest),
+        packIntrosOf(db, productId),
       ]);
-      costIndex = buildCostIndex([...(opening ? [opening] : []), ...(span as any[])]);
     }
     // The known piece cost on the sale day (W-1498, B1610): the snapshot, else STANDARD's standard cost, never the
     // current average. A sale before any recorded movement is unknown (null) unless the product is on STANDARD
     // costing. Zero/negative = unknown.
-    const pieceCostAt = (at: Date): number | null =>
-      knownPieceCostAt(costIndex, productId, at, product);
+    const pieceCostAt = ({ at, line }: Candidate): number | null => {
+      const cost = knownPieceCostAt(costIndex, productId, at, product);
+      // W-3321: per piece as the line counted it
+      return cost && cost * lineCostFactor(answers, line, productPackNow);
+    };
     const perUnit = (pieceCost: number | null, pack: number | null): number | null =>
       pieceCost == null || pack == null ? null : priceInUnit(pieceCost, pack > 1 ? pack : 1);
 
     const rows: PriceHistoryRow[] = kept.map((c) => ({
       ...c.row,
-      avgCostAtSale: costVisible ? perUnit(pieceCostAt(c.at), c.pack) : null,
+      avgCostAtSale: costVisible ? perUnit(pieceCostAt(c), c.pack) : null,
     }));
 
     // One summary per unit, in order of first (newest) appearance — units are never mixed.
