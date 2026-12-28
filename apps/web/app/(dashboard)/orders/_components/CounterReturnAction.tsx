@@ -10,7 +10,6 @@ import { CREDIT_WORDS } from "@routeflow/types";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { useOrder } from "@/lib/api/orders";
-import { useCreditNote } from "@/lib/api/credit-notes";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import {
@@ -21,7 +20,8 @@ import {
   handOverLine,
   REFUND_COPY,
   refundedLine,
-  creditResultLine,
+  returnCreditLine,
+  storeCreditAddedLine,
 } from "@/app/(dashboard)/returns/_components/refund-copy";
 import { orderActionAccess } from "../[id]/order-action-access";
 
@@ -35,26 +35,12 @@ function money(n: number): string {
 function storeCreditLine(
   amount: number | undefined,
   customer: string | null | undefined,
-  memo?: Parameters<typeof creditResultLine>[1],
+  words: (amount: string) => string = storeCreditAddedLine,
 ): string {
   const who = customer?.trim() || "the customer";
   return amount !== undefined
-    ? `Return recorded. ${creditResultLine(money(amount), memo).replace(/\.$/, "")} for ${who}.`
+    ? `Return recorded. ${words(money(amount)).replace(/\.$/, "")} for ${who}.`
     : `Return recorded. ${CREDIT_WORDS.returnGiven} for ${who}.`;
-}
-
-/** W-2861: the saved memo says how much came off invoices; the same words as the dialog's result. */
-function CreditedLine({
-  creditNoteId,
-  amount,
-  customer,
-}: {
-  creditNoteId: string;
-  amount: number | undefined;
-  customer: string | null | undefined;
-}) {
-  const { data: memo, isLoading } = useCreditNote(creditNoteId);
-  return <>{isLoading ? "Return recorded." : storeCreditLine(amount, customer, memo)}</>;
 }
 
 /** SA-929: the words come from what the server recorded (RecordedInfo is read off its answer). */
@@ -160,15 +146,11 @@ export function CounterReturnAction({
           role="status"
           className="order-last col-span-2 basis-full text-sm font-medium text-navy"
         >
-          {creditNoteId && recorded.resolution === "STORE_CREDIT" && !recorded.pending ? (
-            <CreditedLine
-              creditNoteId={creditNoteId}
-              amount={recorded.amount}
-              customer={order.customer?.businessName}
-            />
-          ) : (
-            recordedLine(recorded, order.customer?.businessName)
-          )}
+          {creditNoteId && recorded.resolution === "STORE_CREDIT" && !recorded.pending
+            ? storeCreditLine(recorded.amount, order.customer?.businessName, (amount) =>
+                returnCreditLine(amount, recorded.creditLine),
+              )
+            : recordedLine(recorded, order.customer?.businessName)}
         </p>
       ) : null}
     </>

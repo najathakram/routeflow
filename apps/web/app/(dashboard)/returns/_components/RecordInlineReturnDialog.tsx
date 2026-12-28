@@ -24,7 +24,6 @@ import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import { useInvoices } from "@/lib/api/invoices";
-import { useCreditNote } from "@/lib/api/credit-notes";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { returnPickerOptions } from "./return-picker";
 import {
@@ -59,7 +58,8 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
-  creditResultLine,
+  returnCreditLine,
+  storeCreditAddedLine,
   handBackLine,
   handOverLine,
   refundedLine,
@@ -83,6 +83,10 @@ export interface RecordInlineReturnDialogProps {
   onClose: () => void;
   customerId: string;
   customerName?: string;
+  /** W-3140: one line after the customer's name (the invoice door says the form shows the whole sale). */
+  note?: string;
+  /** The return is saved (before any refund of it): the refreshed lists hold it from here on. */
+  onCaptured?: (ret: InlineReturnRecord) => void;
   /** The order this dialog was opened FROM — pre-filters Step 1 to its line items and is
    *  used as the carrying order (capture's `orderId`) with no extra picker. Omit when
    *  opening from customer detail (the order picker below is then required). */
@@ -130,6 +134,7 @@ export interface RecordedInfo {
   pending?: boolean;
   /** Pending because the sale's invoice was voided or written off: no refund is coming. */
   saleVoided?: boolean;
+  creditLine?: InlineReturnRecord["creditLine"];
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
@@ -140,7 +145,7 @@ function recordedFromServer(ret: InlineReturnRecord, fallbackAmount: number): Re
   if (ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt) {
     return { resolution: "REFUND", amount };
   }
-  return { resolution: "STORE_CREDIT", amount };
+  return { resolution: "STORE_CREDIT", amount, creditLine: ret.creditLine };
 }
 
 type DialogPhase = "capture" | "success" | "refused";
@@ -157,6 +162,8 @@ export function RecordInlineReturnDialog({
   onClose,
   customerId,
   customerName,
+  note,
+  onCaptured,
   orderId,
   sourceOrderId,
   allowRefund = false,
@@ -203,8 +210,6 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
-  // W-2861: the saved memo says how much came off invoices (the server applies the credit on capture)
-  const { data: savedMemo, isLoading: memoLoading } = useCreditNote(result?.creditNoteId ?? "");
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -446,6 +451,7 @@ export function RecordInlineReturnDialog({
       },
       {
         onSuccess: (data) => {
+          onCaptured?.(data);
           if (showChoice && effResolution === "REFUND") {
             setSaved(data);
             doRefund(data);
@@ -498,7 +504,7 @@ export function RecordInlineReturnDialog({
       }
       onCloseAutoFocus={onCloseAutoFocus}
       title="Record a return"
-      description={customerName ? `For ${customerName}` : undefined}
+      description={customerName ? `For ${customerName}${note ? `. ${note}` : ""}` : note}
       className="max-w-2xl"
       closeClassName="max-lg:min-h-11 max-lg:min-w-11 max-lg:inline-flex max-lg:items-center max-lg:justify-center"
     >
@@ -714,9 +720,9 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+                : result.creditNoteId
+                  ? returnCreditLine(money(outcome.amount ?? 0), result.creditLine)
+                  : storeCreditAddedLine(money(outcome.amount ?? 0))}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (
