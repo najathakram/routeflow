@@ -107,18 +107,6 @@ export function archivedMessage(product: { name?: string | null } | undefined): 
  */
 export const SCAN_LOOKUP_TIMEOUT_MS = 6000;
 
-/** The scan field's barcode lookup: the product, or null when no product has this code. */
-export async function productByBarcode(code: string, timeout?: number): Promise<any> {
-  try {
-    const url = `/products/barcode/${encodeURIComponent(code)}`;
-    const res = timeout ? await apiClient.get(url, { timeout }) : await apiClient.get(url);
-    return res.data?.id ? res.data : null;
-  } catch (err: any) {
-    if (err?.response?.status === 404) return null;
-    throw err;
-  }
-}
-
 export async function resolveProductByCode<T = any>(
   rawCode: string,
   /** Row 541: a per-request deadline (the axios timeout); the web apiClient has none of its own. */
@@ -128,10 +116,20 @@ export async function resolveProductByCode<T = any>(
   if (!code) return { notFound: true };
   const timeout = opts?.timeoutMs ? { timeout: opts.timeoutMs } : undefined;
 
-  // 1) Exact barcode match. findByBarcode matches inactive products too (no isActive filter), so an archived item is
-  // reported as such instead of being added silently (F30 / R5).
-  const byBarcode = await productByBarcode(code, opts?.timeoutMs);
-  if (byBarcode) return asHit(byBarcode, "barcode");
+  // 1) Exact barcode match
+  try {
+    const url = `/products/barcode/${encodeURIComponent(code)}`;
+    const res = timeout ? await apiClient.get(url, timeout) : await apiClient.get(url);
+    if (res.data?.id) {
+      // The API's findByBarcode intentionally matches inactive products too
+      // (no isActive filter) — align with that instead of silently adding an
+      // archived item (F30 / R5).
+      return asHit(res.data, "barcode");
+    }
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status !== 404) throw err;
+  }
 
   // 2 + 3) SKU / unit-code / name substring search; prefer exact SKU, then exact
   // unit code. `scanCode` (not `search`): the server fans the normalizeScanCode

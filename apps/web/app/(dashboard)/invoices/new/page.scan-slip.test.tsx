@@ -1,10 +1,18 @@
 import * as React from "react";
 import { normalizeScanCode } from "@routeflow/scanning";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
-/** W-3205: a barcode scanned into a number box of a line is said above the save buttons. The page itself is as it was. */
+/** W-3205: a barcode scanned into a number box of a line is said under that line. The page itself is as it was. */
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/api/customers", () => ({
@@ -93,7 +101,14 @@ type User = ReturnType<typeof userEvent.setup>;
 const bar = () => screen.getByPlaceholderText(/scan barcode, or type product name/i);
 const price = (row = 0) => screen.getAllByLabelText("Unit price")[row] as HTMLInputElement;
 const nap = (ms = 30) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
-const slip = () => screen.queryByText(/^It looks like a barcode was scanned into the line /);
+const WORDS = /^It looks like a barcode was scanned into /;
+const slip = () => screen.queryByText(WORDS);
+/** The products of the lines that have the words. */
+const under = () =>
+  screen.queryAllByText(WORDS).map((words) => {
+    const row = within(words.parentElement!);
+    return (row.queryByPlaceholderText("Description / product…") as HTMLInputElement)?.value;
+  });
 const add = (user: User, code: string) => user.type(bar(), `${code}{Enter}`);
 
 /** An invoice for Acme Co with Alpha, then a line for each other code. */
@@ -150,7 +165,7 @@ describe("W-3205 a barcode scanned into a number box of a line is said, and noth
     const said = slip()?.textContent;
     expect(await sent(user)).toEqual([line]);
     expect(said).toBe(
-      "It looks like a barcode was scanned into the line Alpha. Check its price and count. To add a product, scan it in the scan field.",
+      "It looks like a barcode was scanned into this line. Check its price and count. To add a product, scan it in the scan field.",
     );
   });
 
@@ -177,14 +192,17 @@ describe("W-3205 a barcode scanned into a number box of a line is said, and noth
     expect(slip()).not.toBeNull();
   });
 
-  it("11: it takes no Tab stop, no click and no room", async () => {
-    const user = await open();
+  it("11: it stands in the line itself, takes no Tab stop, and a click on it does nothing", async () => {
+    const user = await open(UPC);
     await scan(user, `${B}{Enter}`);
-    const strip = slip()!.closest("[role=status]")!;
-    expect(strip).toHaveClass("absolute", "bottom-full", "pointer-events-none");
-    expect(strip.parentElement).toBe(screen.getByTestId("invoice-action-bar"));
-    expect(strip.querySelector("a, button, input, [tabindex]")).toBeNull();
-    expect(strip).not.toHaveAttribute("tabindex");
+    expect(under()).toEqual(["Alpha"]);
+    expect(slip()!.querySelector("a, button, input, [tabindex]")).toBeNull();
+    expect(slip()).not.toHaveAttribute("tabindex");
+    await user.click(slip()!);
+    await nap();
+    expect(document.body).toHaveFocus();
+    expect(under()).toEqual(["Alpha"]);
+    expect(await sent(user)).toEqual(["Alpha 12345678905 x 1", "Upc 6.5 x 1"]);
   });
 
   it("10: Tab walks as on a page that never said it", async () => {
@@ -222,7 +240,96 @@ describe("W-3205 a barcode scanned into a number box of a line is said, and noth
   });
 });
 
-describe("W-3205 the sentence goes when a line changes", () => {
+describe("W-3205 any scanner", () => {
+  it("13: no Enter and no Tab at the end", async () => {
+    const user = await open();
+    await scan(user, `3.45${B}`);
+    const said = slip();
+    expect(await sent(user)).toEqual(["Alpha 3.45 x 1"]);
+    expect(said).not.toBeNull();
+  });
+
+  it.each([
+    ["over 4.00", "", "012345678905", "Alpha 12345678905 x 1"],
+    ["behind 3.45", "3.45", "3.45", "Alpha 3.45 x 1"],
+  ])("14: the whole code at once, %s", async (_, before, holds, line) => {
+    const user = await open();
+    await scan(user, before || "{Shift}");
+    fireEvent.input(price(), { target: { value: before + B }, data: B });
+    await nap();
+    const said = slip();
+    expect(price().value).toBe(holds);
+    expect(await sent(user)).toEqual([line]);
+    expect(said).not.toBeNull();
+  });
+
+  it.each(["", "{Enter}"])("15: a second between the keys, then '%s'", async (end) => {
+    const user = await open();
+    await user.click(price());
+    jest.useFakeTimers();
+    try {
+      const slow = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      for (const digit of B) {
+        await slow.keyboard(digit);
+        act(() => void jest.advanceTimersByTime(1000));
+      }
+      if (end) await slow.keyboard(end);
+    } finally {
+      jest.useRealTimers();
+    }
+    await nap();
+    expect(slip()).not.toBeNull();
+  });
+
+  it("16: a count typed over the old one starts again", async () => {
+    const user = await open();
+    await scan(user, "1200", qty());
+    await user.click(document.body);
+    await scan(user, "1250{Enter}", qty());
+    expect(slip()).toBeNull();
+    expect(await sent(user)).toEqual(["Alpha 4 x 1250"]);
+  });
+
+  it("20: a code in the count of a blank line", async () => {
+    const user = await open();
+    await user.click(screen.getByRole("button", { name: "Add line item" }));
+    await scan(user, `${B}{Enter}`, screen.getAllByLabelText("Qty")[1]);
+    expect(under()).toEqual([""]);
+  });
+});
+
+describe("W-3205 the words belong to their line", () => {
+  it("17: a scan into two lines, then one price typed again", async () => {
+    const user = await open(UPC);
+    await scan(user, `${B}{Enter}`);
+    await scan(user, `${B}{Enter}`, price(1));
+    expect(under()).toEqual(["Alpha", "Upc"]);
+    await scan(user, "4");
+    expect(under()).toEqual(["Upc"]);
+  });
+
+  it("18: a count typed, then a reason, in another line leaves them", async () => {
+    const user = await open(UPC);
+    await scan(user, `${B}{Enter}`);
+    await scan(user, "3{Enter}", screen.getAllByLabelText("Qty")[1]);
+    expect(under()).toEqual(["Alpha"]);
+    await scan(user, "6", price(1));
+    await user.click(screen.getByRole("button", { name: "Add a reason, Upc" }));
+    await user.keyboard("dented");
+    await nap();
+    expect(under()).toEqual(["Alpha"]);
+  });
+
+  it("19: beside a line that can't be sold", async () => {
+    const user = await open(UPC);
+    await scan(user, "0{Tab}", screen.getAllByLabelText("Qty")[1]);
+    await scan(user, `3.45${B}{Enter}`);
+    expect(under()).toEqual(["Alpha"]);
+    expect(screen.getByText(/^Enter a quantity of 1 or more/)).toBeInTheDocument();
+  });
+});
+
+describe("W-3205 the words go when a line changes", () => {
   const said = async (...more: string[]) => {
     const user = await open(...more);
     await scan(user, `${B}{Enter}`);
@@ -236,15 +343,44 @@ describe("W-3205 the sentence goes when a line changes", () => {
     expect(slip()).toBeNull();
     await add(user, B);
     await screen.findByDisplayValue("Beta");
+    await nap();
     expect(slip()).toBeNull();
     expect(screen.getAllByText("$11.00").length).toBeGreaterThan(0);
     expect(await sent(user)).toEqual(["Alpha 4 x 1", "Beta 7 x 1"]);
+  });
+
+  it("21: not under a press", async () => {
+    const user = await said();
+    let answer = () => {};
+    mockGet.mockImplementationOnce(
+      () => new Promise((done) => (answer = () => void mockLookup(B).then(done))),
+    );
+    await add(user, B);
+    await user.pointer({ keys: "[MouseLeft>]", target: document.body });
+    answer();
+    await screen.findByDisplayValue("Beta");
+    await nap();
+    expect(slip()).not.toBeNull();
+    await user.pointer("[/MouseLeft]");
+    await nap();
+    expect(slip()).toBeNull();
+  });
+
+  it("a key that changes nothing does not keep them through the next scan", async () => {
+    const user = await said(CASE);
+    await scan(user, "1", packs()); // over the 1 that is there
+    expect(slip()).not.toBeNull();
+    await add(user, CASE);
+    await nap();
+    expect(packs()).toHaveValue(2);
+    expect(slip()).toBeNull();
   });
 
   it("7: the product scanned in the scan field first", async () => {
     const user = await said();
     await add(user, B);
     await screen.findByDisplayValue("Beta");
+    await nap();
     expect(slip()).toBeNull();
     expect(await sent(user)).toEqual(["Alpha 12345678905 x 1", "Beta 7 x 1"]);
   });
@@ -252,6 +388,7 @@ describe("W-3205 the sentence goes when a line changes", () => {
   it("8: the line removed", async () => {
     const user = await said(UPC);
     await user.click(screen.getAllByTitle("Remove item")[0]);
+    await nap();
     expect(slip()).toBeNull();
     expect(await sent(user)).toEqual(["Upc 6.5 x 1"]);
   });

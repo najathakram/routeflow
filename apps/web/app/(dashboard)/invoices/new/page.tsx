@@ -149,7 +149,6 @@ import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { useFamilyPrice } from "./use-family-price";
 import { useScanSlip } from "./use-scan-slip";
-import { productByBarcode } from "@/lib/barcode-resolve";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -1148,10 +1147,6 @@ export default function NewInvoicePage() {
     idPrefix: "invoice-scan",
   });
   const scanHighlight = scanNav.highlight >= 0 ? scanNav.highlight : 0;
-  const addByCode = (code: string, product: any) =>
-    addProductFromCatalog(product, scanLevelForHit(code, product), {
-      startOnDefaultUnit: scanCodeIsShared(code, product),
-    });
   const slip = useScanSlip(items);
 
   /**
@@ -1168,9 +1163,20 @@ export default function NewInvoicePage() {
     if (!code || saleLocked) return;
     setScanQuery("");
     setDebouncedScanQuery("");
-    // 1) Dedicated barcode field; a miss falls through to the SKU/name search
-    const byBarcode = await productByBarcode(code).catch(() => null);
-    if (byBarcode) return addByCode(code, byBarcode);
+    // 1) Dedicated barcode field
+    try {
+      const product = await apiClient
+        .get(`/products/barcode/${encodeURIComponent(code)}`)
+        .then((r) => r.data);
+      if (product?.id) {
+        addProductFromCatalog(product, scanLevelForHit(code, product), {
+          startOnDefaultUnit: scanCodeIsShared(code, product),
+        });
+        return;
+      }
+    } catch {
+      // not found by barcode — fall through to SKU/name search
+    }
     // 2) SKU / name search; prefer exact SKU, else the first row the operator was shown (M3).
     // Without a shown list (a scan sent before the dropdown rendered) fetch the search instead:
     // only an exact SKU is added from it (row 671).
@@ -1300,18 +1306,10 @@ export default function NewInvoicePage() {
       customerId: customer!.id,
       dueDate: dueDate || undefined,
       issueDate: issueDate || undefined,
-      // The form has two separate fields:
-      //   - `terms` = the Payment Terms dropdown ("Net 30" / "Due on Receipt"
-      //      etc.) which is used purely to drive the due-date calculator.
-      //   - `termsText` = the Terms & Conditions long-form textarea, which
-      //     is what the tenant configures in Settings → Invoicing → "Terms
-      //     & Conditions" and what gets pre-filled on this page.
-      // The invoice schema has a single `terms` column that we render under
-      // the "Terms & Conditions" section of the invoice and PDF — so we
-      // need to send the LONG text, not the dropdown selection. Sending the
-      // dropdown value here was overwriting tenant defaults with "Net 30",
-      // making the configured Terms & Conditions invisible on every new
-      // invoice. The dropdown's effect is preserved via dueDate above.
+      // Two form fields: `terms` is the Payment Terms dropdown ("Net 30") and only drives the due date (dueDate above).
+      // `termsText` is the Terms & Conditions text, pre-filled from Settings → Invoicing. The invoice's one `terms`
+      // column is printed as "Terms & Conditions", so the LONG text is sent. Sending the dropdown value here
+      // overwrote the business's own text with "Net 30" on every new invoice.
       terms: termsWire(),
       // The structured "Net 30"-style label — distinct from `terms` above.
       // Always agrees with the dueDate above: picking a term derives the date,
@@ -2063,7 +2061,7 @@ export default function NewInvoicePage() {
                         if (el) rowRefs.current.set(item.key, el);
                         else rowRefs.current.delete(item.key);
                       }}
-                      onKeyDownCapture={slip.watch(item.description)}
+                      {...slip.watch(item.key)}
                       className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
                     >
                       {/* Description / product search */}
@@ -2488,6 +2486,7 @@ export default function NewInvoicePage() {
                           {saleLineMessage(item, priceEditAllowed)}
                         </p>
                       )}
+                      {isSale && !saleLocked && slip.note(item.key)}
                     </div>
                   ),
                 )}
@@ -2683,7 +2682,6 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
-        {isSale && !firstBadLine && slip.note}
         {draftBlocked && (
           <p id={SALE_DRAFT_HINT_ID} className="mx-auto mb-2 max-w-7xl text-xs text-navy/70">
             {draftBlocked}

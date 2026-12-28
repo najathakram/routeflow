@@ -1,34 +1,43 @@
 import * as React from "react";
+import { useAfterPress } from "@/lib/hooks/useAfterPress";
 import type { LineItemState } from "./_components/use-sale-submit";
 
-/**
- * W-3205: says so when a barcode seems to have been scanned into a number box of a line. It only watches: no line, cursor,
- * click or Tab stop changes. The words go as soon as any line changes.
- */
+/** W-3205: says under a line that a barcode seems to have gone into one of its number boxes. It only watches. */
 export function useScanSlip(items: LineItemState[]) {
-  const run = React.useRef<{ box: Element; digits: number }>(undefined);
-  const [slip, setSlip] = React.useState<{ items: LineItemState[]; name: string }>();
-
-  const watch = (name: string) => (e: React.KeyboardEvent) => {
-    const box = e.target as Element;
-    const digits = run.current?.box === box ? run.current.digits : 0;
-    run.current = undefined;
-    if (!box.matches("[type=number], [inputmode=decimal]")) return;
-    if (/^\d$/.test(e.key)) run.current = { box, digits: digits + 1 };
-    // no price or count that can be sold has 8 digits in a row
-    else if (digits >= 8 && (e.key === "Enter" || e.key === "Tab")) setSlip({ items, name });
-  };
-
-  const note = (
-    <div role="status" className="pointer-events-none absolute inset-x-0 bottom-full">
-      {slip?.items === items && (
-        <p className="border-t border-surface-border bg-white px-4 py-1.5 text-xs font-medium text-danger">
-          It looks like a barcode was scanned into the line {slip.name}. Check its price and count.
-          To add a product, scan it in the scan field.
+  const run = React.useRef<{ box?: HTMLInputElement; digits: number }>({ digits: 0 });
+  const typed = React.useRef<string>(undefined);
+  const was = React.useRef<[LineItemState[], string[]]>([items, []]);
+  const [slips, setSlips] = React.useState<string[]>([]);
+  const afterPress = useAfterPress();
+  React.useEffect(() => {
+    const [key, [old, had]] = [typed.current, was.current];
+    typed.current = undefined;
+    // typing renews its own line's words; any other change of the lines ends all of them
+    const own = items.length === old.length && items.every((l, i) => l === old[i] || l.key === key);
+    const now = own ? had.filter((k) => k !== key) : [];
+    if (key && run.current.digits >= 8) now.push(key);
+    was.current = [items, now];
+    if (now.length || had.length) afterPress.run(() => setSlips(now)); // the rows below move
+  }, [items, afterPress]);
+  return {
+    // what is put in, not which keys: a scanner may send them at any speed or all at once, with any ending or none
+    watch: (key: string) => ({
+      onInputCapture: (e: React.FormEvent) => {
+        const box = e.target as HTMLInputElement;
+        const put = (e.nativeEvent as InputEvent).data ?? "";
+        const code = box.matches("[type=number], [inputmode=decimal]") && /^\d+$/.test(put);
+        const goesOn = run.current.box === box && box.value !== put; // else a new number over the old one
+        run.current = { box, digits: code ? put.length + (goesOn ? run.current.digits : 0) : 0 };
+      },
+      onChangeCapture: (e: React.FormEvent) =>
+        void (typed.current = e.target instanceof HTMLInputElement ? key : undefined),
+    }),
+    note: (key: string) =>
+      slips.includes(key) && (
+        <p role="alert" className="col-span-full text-xs font-medium text-danger">
+          It looks like a barcode was scanned into this line. Check its price and count. To add a
+          product, scan it in the scan field.
         </p>
-      )}
-    </div>
-  );
-
-  return { watch, note };
+      ),
+  };
 }
