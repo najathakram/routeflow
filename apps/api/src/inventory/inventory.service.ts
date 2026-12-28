@@ -57,7 +57,8 @@ import {
   readFamilyPriceMode,
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
-import { pieceCostForWrite } from "./cost-unit";
+import { pieceCostsForBulk, readTypedCost } from "./cost-unit";
+import { loadUnitLadders } from "../orders/unit-line-build";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
@@ -194,6 +195,8 @@ export { REPLAY_CORRECTION_PREFIX, isReplayCorrection } from "./fold-ledger";
 export { effectiveDateOf } from "./stock-write-date";
 /** Averages closer than this are the same cost (costDecimal keeps 4dp). */
 const AVG_CORRECTION_EPSILON = new Prisma.Decimal("0.0001");
+
+type SavedPurchase = StockMovement & { sizeChanged: boolean };
 
 /** The slice of a StockCountLine a batch commit reads. */
 interface StockCountBatchLine {
@@ -353,6 +356,8 @@ export class InventoryService {
         standardCost: true,
         isActive: true,
         unitsPerBox: true,
+        packLabel: true,
+        baseUnitLabel: true,
         reorderPoint: true,
         reorderQty: true,
         trackedCategoryId: true,
@@ -457,7 +462,8 @@ export class InventoryService {
       ? normalizeBoxesPieces({
           boxes: dto.boxes,
           pieces: dto.pieces,
-          unitsPerBox: product.unitsPerBox,
+          // W-3298: a cost for a box of `expectedFactor` pieces came with boxes of that size.
+          unitsPerBox: (dto.per === "pack" && dto.expectedFactor) || product.unitsPerBox,
         }).qty
       : (dto.quantity ?? 0);
     if (!(qtyPieces > 0)) {
@@ -485,7 +491,7 @@ export class InventoryService {
     // The whole tx re-runs on a 40P01 / 40001 / P2034 (nothing is captured across attempts); the
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
-      this.stockTx(async (tx): Promise<StockMovement & { replayed?: true; stockNow?: number }> => {
+      this.stockTx(async (tx): Promise<SavedPurchase & { replayed?: true; stockNow?: number }> => {
         if (key && this.idempotency) {
           // SA-767 R6: the key lock is this tx's first lock, so its wait is bounded first
           await setStockLockTimeout(tx);
@@ -493,7 +499,7 @@ export class InventoryService {
             this.idempotency.hashFor(key, tenantId, "stock.purchase"),
             tx,
           );
-          const hit = await this.idempotency.check<StockMovement>(
+          const hit = await this.idempotency.check<SavedPurchase>(
             key,
             tenantId,
             "stock.purchase",
@@ -518,18 +524,19 @@ export class InventoryService {
         // W-2207: a cost that names its unit (`per`) is read as the pack stands under the lock; it replaces the
         // boxes/pieces reading above. Without `per`, the figure is read exactly as before.
         let unitCost = baseUnitCost;
+        let sizeChanged = false;
         if (dto.per !== undefined) {
           await this.lockProducts(tx, [dto.productId]);
           const pack = await tx.product.findUnique({ where: { id: dto.productId } });
           if (!pack) throw new NotFoundException("Product not found");
-          unitCost = costDecimal(
-            await pieceCostForWrite(tx, {
-              productId: dto.productId,
-              pack,
-              cost: dto.unitCost,
-              fields: dto,
-            }),
-          );
+          const read = await readTypedCost(tx, {
+            productId: dto.productId,
+            pack,
+            cost: dto.unitCost,
+            fields: dto,
+          });
+          unitCost = costDecimal(read.cost);
+          sizeChanged = read.sizeChanged;
         }
         // SA-927 §1: the helper locks, reads the counter/average under the lock, stamps stockAfter and
         // avgCostAfter (AVCO blends; STANDARD keeps) and writes the counter - the one writer.
@@ -576,10 +583,11 @@ export class InventoryService {
           });
         }
 
+        const saved = { ...movement, sizeChanged };
         if (key && this.idempotency) {
-          await this.idempotency.save(key, tenantId, "stock.purchase", movement, tx);
+          await this.idempotency.save(key, tenantId, "stock.purchase", saved, tx);
         }
-        return movement;
+        return saved;
       }),
     );
 
@@ -3444,26 +3452,46 @@ export class InventoryService {
         standardCost: true,
         costingMethod: true,
         unitsPerBox: true,
+        unit: true,
+        packLabel: true,
+        baseUnitLabel: true,
       },
     });
 
     let totalValue = 0;
-    const missingCostProducts: { id: string; name: string; unitsPerBox: number | null }[] = [];
+    const missing: typeof products = [];
     for (const p of products) {
       // Same effective-cost rule as getStockOverview so the two money surfaces reconcile.
       const { value } = this.effectiveValue(p);
       if (value == null) {
-        missingCostProducts.push({ id: p.id, name: p.name, unitsPerBox: p.unitsPerBox ?? null });
+        missing.push(p);
         continue;
       }
       totalValue += value;
     }
 
+    const ladders = await loadUnitLadders(
+      this.prisma.forTenant(),
+      missing.map((p) => p.id),
+    );
     return {
       totalValue: roundMoney(totalValue),
       productCount: products.length,
-      missingCostCount: missingCostProducts.length,
-      missingCostProducts,
+      missingCostCount: missing.length,
+      // W-3298: with the words and sizes a cost can be entered in.
+      missingCostProducts: missing.map((p) => ({
+        id: p.id,
+        name: p.name,
+        unitsPerBox: p.unitsPerBox ?? null,
+        unit: p.unit,
+        packLabel: p.packLabel ?? null,
+        baseUnitLabel: p.baseUnitLabel ?? null,
+        units: (ladders.get(p.id) ?? []).map((u) => ({
+          id: (u as typeof u & { id: string }).id,
+          label: u.label,
+          factorToBase: u.factorToBase,
+        })),
+      })),
     };
   }
 
@@ -3486,23 +3514,19 @@ export class InventoryService {
         const locked = (await this.readLockedStockRows(tx, [productId])).get(productId);
         if (!locked) throw new NotFoundException("Product not found");
         // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
-        let unitCost = dto.unitCost;
+        let read = { cost: dto.unitCost, sizeChanged: false };
         if (dto.per !== undefined) {
           const pack = await tx.product.findUnique({ where: { id: productId } });
           if (!pack) throw new NotFoundException("Product not found");
-          unitCost = await pieceCostForWrite(tx, {
-            productId,
-            pack,
-            cost: dto.unitCost,
-            fields: dto,
-          });
+          read = await readTypedCost(tx, { productId, pack, cost: dto.unitCost, fields: dto });
         }
-        return this.setCostBasisInTx(
+        const movement = await this.setCostBasisInTx(
           tx,
           locked,
-          { ...dto, unitCost },
+          { ...dto, unitCost: read.cost },
           { userId: performedById, impersonatedBy },
         );
+        return { ...movement, sizeChanged: read.sizeChanged };
       }),
     );
   }
@@ -3533,19 +3557,22 @@ export class InventoryService {
       this.stockTx(async (tx) => {
         await this.lockProducts(tx, productIds);
         const lockedMap = await this.readLockedStockRows(tx, productIds);
+        const { costs, rows, sizeChanged } = await pieceCostsForBulk(tx, dto.items);
         const movementIds: string[] = [];
         for (const item of dto.items) {
+          if (rows.some((r) => r.productId === item.productId)) continue; // W-3298: asked, not written
           const locked = lockedMap.get(item.productId);
           if (!locked) throw new NotFoundException("Product not found");
+          const unitCost = costs.get(item.productId) ?? item.unitCost;
           const movement = await this.setCostBasisInTx(
             tx,
             locked,
-            { unitCost: item.unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
+            { unitCost, notes: dto.notes, applyToLots: dto.applyToLots },
             { userId: performedById, impersonatedBy },
           );
           movementIds.push(movement.id);
         }
-        return { updated: movementIds.length, movementIds };
+        return { updated: movementIds.length, movementIds, rows, sizeChanged };
       }),
     );
   }
