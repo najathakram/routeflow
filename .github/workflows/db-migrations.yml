@@ -240,6 +240,21 @@ jobs:
           # lane is sharded; the ceiling stays as the hung-run guard and is not raised.
           RF_DB_LANE_TIMEOUT_MIN: 40
 
+      # TEMPORARY measurement for W-3450, removed before review.
+      - name: Probe related tests
+        if: "!cancelled() && matrix.shard == 5"
+        working-directory: apps/api
+        run: |
+          probe() {
+            for cfg in package.json jest.db.config.js; do
+              npx jest -c "$cfg" --listTests --findRelatedTests "${@:2}" 2>/dev/null | sed "s|^.*/apps/api/|RELATED $1 $cfg |" || true
+              echo "RELATED-END $1 $cfg"
+            done
+          }
+          probe 6110 src/inventory/stock-today.db.spec.ts src/regulated/sa839-void-unvoid-undo.db.spec.ts src/returns/returns.service.ts
+          probe 6114 src/audit/audit-history-query.spec.ts src/audit/audit-history-query.ts src/audit/stock-ledger-fields.ts src/inventory/inventory.service.ts src/inventory/po-use-since-receipt.ts src/inventory/stock-mark.db.spec.ts src/inventory/stock-mark.ts src/inventory/stock-today.db.spec.ts src/inventory/stock-writers-coverage.spec.ts src/invoices/correction/invoice-first-stock.db.spec.ts src/invoices/correction/sale-revision.ts src/vendor-bills/vendor-bills.revert-appends.spec.ts
+          probe 6116 src/common/invoice-reader-census.declarations.ts src/invoices/nightly-checks.db.spec.ts src/invoices/nightly-checks.ts src/invoices/out-of-step-report.job.spec.ts src/invoices/out-of-step-report.job.ts src/refunds/refund-table-sites.spec.ts ../../scripts/data-integrity-report.mjs
+
   # The required check. Passes only when every shard passes. A draft PR skips the shards, so this skips too
   # (a skipped check is no verdict, as before: scripts/ci/master-green.mjs NO_VERDICT). `!cancelled()`, not
   # `always()`: a run cancelled as superseded drops this check instead of posting a failure that holds the
