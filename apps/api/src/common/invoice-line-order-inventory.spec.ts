@@ -49,6 +49,7 @@ const NOT_SHOWN: Record<string, string> = {
     "writers and guards; findOne (now invoice-find-one.ts) is pinned below",
   "invoices/invoice-customer-move.ts":
     "W-1850: reads the invoice lines to re-total and to re-stamp MSRP for the new customer; shows no list",
+  "invoices/nightly-checks.ts": "compares billed amounts with the order (W-3300); shows no list",
   "invoices/nsf-line.ts": "a comment names the read",
   "invoices/order-backsync-aggregate.ts": "sums",
   "invoices/partial-price-follow.ts": "reprices by line id",

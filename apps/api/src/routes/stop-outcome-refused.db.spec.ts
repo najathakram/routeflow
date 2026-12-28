@@ -589,10 +589,11 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     ["switch off", false],
     ["switch on", true],
   ])("W-2757: everything refused, then a staff edit, %s", (_label, led) => {
+    // W-2900: the fee stays (W-2757); the goods and the setup nobody received are not billed again
     it.each([
-      ["12 pieces", "qty", 165],
-      ["shipping 7", "ship", 152],
-      ["a new unlisted line", "line", 165],
+      ["12 pieces", "qty", 15],
+      ["shipping 7", "ship", 22],
+      ["a new unlisted line", "line", 15],
     ])("saves: %s", async (_l, kind, total) => {
       const w = await refusedWithCharge(`w2757e${kind}${led ? "1" : "0"}`);
       const dto = {

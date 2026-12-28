@@ -6,6 +6,7 @@
 import * as React from "react";
 import { RotateCcw } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
+import type { Invoice } from "@/lib/api/invoices";
 import { WriteButton } from "@/lib/read-only-gate";
 import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 
@@ -39,10 +40,10 @@ export function VoidConfirmModal({
   onConfirm,
   invoiceNumber,
   isPending,
-  cancelsSale,
+  sale,
 }: ConfirmProps & {
-  /** W-2860: the server says this void cancels the sale (`voidCancelsSale`). */
-  cancelsSale?: boolean;
+  /** The invoice. W-2860: `voidCancelsSale` is the server saying this void cancels the sale. */
+  sale: Pick<Invoice, "voidCancelsSale" | "order">;
 }) {
   const [reason, setReason] = useReasonText(isOpen);
   // F3/F4: a void is a write: a WriteButton, disabled up front (with the shared line) while read-only.
@@ -70,7 +71,11 @@ export function VoidConfirmModal({
     >
       <p className="mb-3 text-sm text-navy/70">
         Voiding this invoice will mark it as cancelled. No further payments can be recorded on it.
-        {cancelsSale ? " The sale is cancelled too, and the goods go back in stock." : null}
+        {sale.voidCancelsSale
+          ? " The sale is cancelled too, and the goods go back in stock."
+          : sale.order?.status === "DELIVERED"
+            ? " Voiding the invoice doesn't put the goods back in stock."
+            : null}
       </p>
       <ReasonField
         question="Why are you voiding this invoice?"

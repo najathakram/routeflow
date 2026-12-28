@@ -18,13 +18,14 @@
 import { RefundSlipAction } from "./RefundSlipAction";
 import { readAutoPrint } from "@/lib/counter-sale";
 import { isReadOnlyRefusal } from "@/lib/read-only-refusal";
+import { savedReturnAmount } from "@/lib/saved-return-amount";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import { useInvoices } from "@/lib/api/invoices";
-import { useCreditNote } from "@/lib/api/credit-notes";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { returnPickerOptions } from "./return-picker";
 import {
@@ -59,7 +60,9 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
-  creditResultLine,
+  NO_CREDIT_MEMO_SAVED,
+  returnCreditLine,
+  storeCreditAddedLine,
   handBackLine,
   handOverLine,
   refundedLine,
@@ -83,6 +86,12 @@ export interface RecordInlineReturnDialogProps {
   onClose: () => void;
   customerId: string;
   customerName?: string;
+  /** W-3140: one line after the customer's name (the invoice door says the form shows the whole sale). */
+  note?: string;
+  /** W-3140: what already came back of this sale. It scrolls with the form: the header is fixed, and this can be long. */
+  past?: string;
+  /** The return is saved (before any refund of it): the refreshed lists hold it from here on. */
+  onCaptured?: (ret: InlineReturnRecord) => void;
   /** The order this dialog was opened FROM — pre-filters Step 1 to its line items and is
    *  used as the carrying order (capture's `orderId`) with no extra picker. Omit when
    *  opening from customer detail (the order picker below is then required). */
@@ -130,17 +139,18 @@ export interface RecordedInfo {
   pending?: boolean;
   /** Pending because the sale's invoice was voided or written off: no refund is coming. */
   saleVoided?: boolean;
+  creditLine?: InlineReturnRecord["creditLine"];
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
  *  (refundMethod EXTERNAL_REFUND with refundedAt) is a refund whatever was chosen; anything else is store credit.
  *  The capture answer carries no tender, so a refund read from it names none. */
 function recordedFromServer(ret: InlineReturnRecord, fallbackAmount: number): RecordedInfo {
-  const amount = refundAmountOf(ret.refundAmount) ?? fallbackAmount;
+  const amount = savedReturnAmount(ret) ?? fallbackAmount;
   if (ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt) {
     return { resolution: "REFUND", amount };
   }
-  return { resolution: "STORE_CREDIT", amount };
+  return { resolution: "STORE_CREDIT", amount, creditLine: ret.creditLine };
 }
 
 type DialogPhase = "capture" | "success" | "refused";
@@ -157,6 +167,9 @@ export function RecordInlineReturnDialog({
   onClose,
   customerId,
   customerName,
+  note,
+  past,
+  onCaptured,
   orderId,
   sourceOrderId,
   allowRefund = false,
@@ -203,8 +216,9 @@ export function RecordInlineReturnDialog({
   // 2026-09-22: the capture response carries no `replayed` flag — any 200 is success).
   const returnKeyRef = React.useRef("");
 
-  // W-2861: the saved memo says how much came off invoices (the server applies the credit on capture)
-  const { data: savedMemo, isLoading: memoLoading } = useCreditNote(result?.creditNoteId ?? "");
+  const qc = useQueryClient();
+  // a refund or store credit is its own call, after the save's refresh; also on an error, its answer may be lost
+  const rereadReturns = () => void qc.invalidateQueries({ queryKey: ["returns"] });
   const captureMutation = useCaptureInlineReturn();
   const requoteMutation = useInlineReturnQuote();
 
@@ -322,6 +336,7 @@ export function RecordInlineReturnDialog({
     setRefundError(null);
     storeCreditInstead(ret.id).then(
       (rec) => {
+        rereadReturns();
         busyRef.current = false;
         setCrediting(false);
         pendingReportedRef.current = true;
@@ -332,6 +347,7 @@ export function RecordInlineReturnDialog({
         onRecorded?.(rec, info);
       },
       (err: unknown) => {
+        rereadReturns();
         busyRef.current = false;
         setCrediting(false);
         setRefundError(classify(err));
@@ -363,6 +379,7 @@ export function RecordInlineReturnDialog({
     const used = effTender;
     refundReturn(ret.id, { tender: used, expectedAmount: amount }).then(
       (answer) => {
+        rereadReturns();
         busyRef.current = false;
         setRefunding(false);
         pendingReportedRef.current = true;
@@ -382,6 +399,7 @@ export function RecordInlineReturnDialog({
         onRecorded?.(ret, info);
       },
       (err: unknown) => {
+        rereadReturns();
         busyRef.current = false;
         setRefunding(false);
         const kind = classify(err);
@@ -446,6 +464,7 @@ export function RecordInlineReturnDialog({
       },
       {
         onSuccess: (data) => {
+          onCaptured?.(data);
           if (showChoice && effResolution === "REFUND") {
             setSaved(data);
             doRefund(data);
@@ -498,7 +517,7 @@ export function RecordInlineReturnDialog({
       }
       onCloseAutoFocus={onCloseAutoFocus}
       title="Record a return"
-      description={customerName ? `For ${customerName}` : undefined}
+      description={customerName ? `For ${customerName}${note ? `. ${note}` : ""}` : note}
       className="max-w-2xl"
       closeClassName="max-lg:min-h-11 max-lg:min-w-11 max-lg:inline-flex max-lg:items-center max-lg:justify-center"
     >
@@ -524,6 +543,7 @@ export function RecordInlineReturnDialog({
           />
         </div>
       )}
+      {phase === "capture" && past && <p className="mb-4 text-sm text-navy/70">{past}</p>}
       <InlineReturnSection
         hidden={phase !== "capture"}
         actionsHost={phase === "capture" ? actionsHost : undefined}
@@ -714,9 +734,11 @@ export function RecordInlineReturnDialog({
             <p role="status" className="text-sm text-navy">
               {outcome.resolution === "REFUND"
                 ? refundedLine(outcome.tender, money(outcome.amount ?? 0))
-                : memoLoading
-                  ? null
-                  : creditResultLine(money(outcome.amount ?? 0), savedMemo)}
+                : result.creditNoteId
+                  ? returnCreditLine(money(outcome.amount ?? 0), result.creditLine)
+                  : outcome.amount === 0
+                    ? NO_CREDIT_MEMO_SAVED
+                    : storeCreditAddedLine(money(outcome.amount ?? 0))}
             </p>
           ) : null}
           {(refundDone || result.creditNoteId) && (

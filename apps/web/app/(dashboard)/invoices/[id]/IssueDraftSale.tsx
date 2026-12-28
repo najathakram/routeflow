@@ -18,6 +18,7 @@ import { ownedErrorToast, readOnlyToastShown } from "@/lib/read-only-refusal";
 import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useInvoiceLicenseGuard } from "../new/_components/InvoiceLicenseGuard";
+import { GoodsStillOutSign } from "./GoodsStillOut";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 
 const CHANGED_CODES: string[] = [
@@ -81,7 +82,7 @@ export function useIssueDraftSale(
       const answer = await query.refetch({ cancelRefetch: false }); // joins the read already running
       setWaiting(false);
       if (answer.isError) {
-        // A toast, not the page line: a failed read turns the whole page into "Invoice not found".
+        // A toast: the page's notice says the figures may be old, not that this press did nothing.
         ownedErrorToast(toast, answer.error, () => ({
           title: "Couldn't read this invoice. Refresh and try again.",
           variant: "error",
@@ -217,6 +218,8 @@ export function useIssueDraftSale(
       <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm">
         {notice}
       </p>
+    ) : invoice?.goodsStillOut ? (
+      <GoodsStillOutSign goods={invoice.goodsStillOut} />
     ) : null,
     items:
       issuable && !delivered // the server never deletes a delivered order

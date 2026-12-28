@@ -28,6 +28,8 @@ const WEB_LADDER_READERS = [
   "app/(dashboard)/products/[id]/ProductUnitsCard.tsx",
   "app/(dashboard)/products/[id]/units-v2/structure/UnitsBesideGrid.tsx",
   "components/OrderLineUnitPicker.tsx",
+  // W-3298: the sizes a cost can be typed in. It holds no sale line, so there is no held level to offer.
+  "components/SetCostModal.tsx",
   "lib/api/product-units.ts",
 ];
 

@@ -315,6 +315,7 @@ import { StandalonePaymentWriter } from "./standalone-payment-writer";
 import { recordDeliveryPayment, type DeliveryPaymentResult } from "./delivery-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
 import { AfterCommit, gatewayFor, withAfterCommit } from "../common/after-commit";
+import { assertInvoiceCurrent } from "./invoice-current";
 import {
   lockInvoiceRow,
   nextSentStatus,
@@ -462,7 +463,8 @@ export class InvoicesService {
   ) {
     const replay = invoiceCreateReplay(this.idempotency, this.prisma, opts?.idempotencyKey, dto);
     const prior = await replay.before(); // IF-1a: a committed replay, before any number is reserved
-    if (prior) return replay.deliver(prior, dto.send, (id) => this.send(id, { principal: actor }));
+    if (prior)
+      return replay.deliver(prior, dto.send, (id, v) => this.send(id, { ...v, principal: actor }));
     const issueDateInput = dto.issueDate ? issueDateStamp(dto.issueDate) : null; // #2197: 400 first
     const due = dueDateStamps(dto); // #2256: the due dates too, refused before any read or write
     assertFiniteInvoiceInput(dto); // N4: NaN is a 400, not a silent $0
@@ -2990,6 +2992,7 @@ export class InvoicesService {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
+    assertInvoiceCurrent(inv, opts?.expectedUpdatedAt); // W-3358: and again under the lock
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
@@ -2998,7 +3001,7 @@ export class InvoicesService {
       this.creditDeps(),
       inv,
       opts?.principal,
-      () => this.markSent(id, inv.orderId, false, opts?.expectedRevision), // C3: under the customer-credit lock, Block only
+      () => this.markSent(id, inv.orderId, false, opts), // C3: under the customer-credit lock, Block only
     );
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
@@ -3034,24 +3037,21 @@ export class InvoicesService {
    * conflict (#2255, SA-269 retryOnTxConflict). Everything it decides comes from the row it locks and re-reads first (SA-404),
    * so a retry can never write SENT over a VOID committed since the caller's read.
    */
-  private async markSent(id: string, orderId: string | null, emailSent = false, rev?: number) {
+  private async markSent(id: string, orderId: string | null, emailSent = false, opts?: SendOpts) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    const units = await du.resolveDraftIssueUnits(this.prisma.forTenant(), id, this.entitlements); // SA-827: resolved off-tx (no catalog read in the snapshot); written below only at DRAFT -> issued
-    const words = await du.loadDraftBaseLabels(
-      this.prisma.forTenant(),
-      this.prisma.getTenantId(),
-      id,
-    ); // SA-1029: the base words, read off-tx and flag-free (SA-967)
+    const db = this.prisma.forTenant();
+    const units = await du.resolveDraftIssueUnits(db, id, this.entitlements); // SA-827: resolved off-tx (no catalog read in the snapshot); written below only at DRAFT -> issued
+    const words = await du.loadDraftBaseLabels(db, this.prisma.getTenantId(), id); // SA-1029: the base words, read off-tx and flag-free (SA-967)
     return retryCreditTx(`invoice mark-sent id=${id}`, () =>
       this.prisma.tenantTransaction(
         async (tx) => {
-          // #2255 / SA-404: FIRST statement — lock (Order →) Invoice and re-read, then decide from
-          // the LOCKED row: a retry runs on a fresh snapshot, never on the caller's pre-tx read.
+          // #2255 / SA-404: FIRST statement: lock (Order →) Invoice, then decide from the LOCKED row, never the pre-tx read.
           const locked = await lockInvoiceRow(tx, id, orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
-          if (orderId) await assertRevisionCurrent(tx, orderId, rev); // W-2706: under the order lock
+          if (orderId) await assertRevisionCurrent(tx, orderId, opts?.expectedRevision); // W-2706: under the order lock
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
+          assertInvoiceCurrent(locked, opts?.expectedUpdatedAt);
           await assertSendInStep(tx, locked, emailSent, this.featureConfig); // B1659: the one gate on the locked row, every caller
           const nextStatus = nextSentStatus(locked.status);
           // SA-857: the ONE gate for money on a send. Only the DRAFT -> SENT issue settles order credits and runs the
@@ -3793,8 +3793,8 @@ export class InvoicesService {
    * The one tenant policy every PAY site shares (D3): a payment number is only
    * ever minted from a counter row keyed on a NON-NULL tenantId — never from the
    * shared `"singleton"` row, which two tenants in that state would both mint
-   * `PAY-SINGLE-0001` from and collide on the GLOBAL `InvoicePayment.paymentNumber`
-   * unique. Reservation LIFETIME still differs by site: sites 1/2 mint on the
+   * `PAY-SINGLE-0001` from. The number is unique per business (W-3329), like every
+   * other document number. Reservation LIFETIME still differs by site: sites 1/2 mint on the
    * caller's transaction (hoisting would take a second pooled connection inside an
    * open tx — F16b — and would burn a number on every validation failure), site 3
    * reserves standalone before its tx.

@@ -301,6 +301,7 @@ packages/types/api/estimate-moves.ts | EstimateStatus | 4 | subset | array {DRAF
 apps/api/src/policy/policy-registry.ts | PaymentMethod | 1 | subset | array {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}: the staff-selectable tender list in display order (W-1474 R3), without the system-written CREDIT_NOTE / ADVANCE; the api cannot value-import the shared list, pinned equal by payment-method-rules.parity.spec.ts
 packages/types/payment-method-copy.ts | PaymentMethod | 1 | subset | array {CASH,CHECK,ZELLE,ACH,CREDIT_CARD,OTHER}: the staff-selectable tender list in display order (W-1474 R3), without the system-written CREDIT_NOTE / ADVANCE; web re-exports it
 apps/api/src/invoices/invoice-led-change-guard.ts | ReturnStatus | 1 | subset | array {PENDING,APPROVED,IN_TRANSIT,RECEIVED}: the returns still to finish, a filter for the count the invoice switch names (W-3162)
+apps/web/app/(dashboard)/invoices/[id]/InvoiceReturns.tsx | ReturnStatus | 1 | subset | array {PENDING,APPROVED,IN_TRANSIT}: the returns only asked for, not received yet, left out of "Already returned" (W-3140)
 packages/types/api/messaging-delivery.ts | NotificationEvent | 1 | subset | array {STAFF_NEW_ORDER,BUYER_ORDER_EDITED,BUYER_ORDER_CANCELLED}: the three emails the office gets about a customer order (SA-1063), the one list the rules card and EMAIL_KIND_VALUES share
 packages/types/api/messaging-matrix.ts | MessageChannel | 1 | pending:B3 | array {EMAIL,WHATSAPP,SMS,PORTAL}
 packages/types/api/permissions.ts | UserRole | 1 | pending:B3 | union {SUPER_ADMIN,TENANT_ADMIN,OPERATOR,DRIVER,CUSTO…

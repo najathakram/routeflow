@@ -60,6 +60,11 @@ describe("product import background job", () => {
       );
     });
 
+    it("W-3297: a queued import keeps the rows chosen as a box cost", async () => {
+      await svc.enqueue({ userId: "user-1", buffer: Buffer.from("a"), costRows: [3] });
+      expect(queue.add.mock.calls[0][1]).toEqual(expect.objectContaining({ costRows: [3] }));
+    });
+
     it("retains a failed job for 48 hours, not 7 days", async () => {
       await svc.enqueue({ userId: "user-1", buffer: Buffer.from("a") });
       expect(queue.add.mock.calls[0][2].removeOnFail).toEqual({ age: 48 * 3600 });
@@ -167,6 +172,14 @@ describe("product import background job", () => {
       j.data.impersonatedBy = "sa-1";
       await proc.handle(j as never);
       expect(importService.importProducts.mock.calls[0][2].impersonatedBy).toBe("sa-1");
+    });
+
+    it("W-3297: the job passes the rows chosen as a box cost to the apply", async () => {
+      const { proc, importService } = build();
+      const j = jobWith();
+      j.data.costRows = [3];
+      await proc.handle(j as never);
+      expect(importService.importProducts.mock.calls[0][2]).toMatchObject({ costRows: [3] });
     });
 
     it("reports progress only when the percent moves (every 1%), with the running counts", async () => {

@@ -23,6 +23,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { UserRole } from "@prisma/client";
 import { ImportService } from "./import.service";
 import { parseInventoryExpectations } from "./inventory-import";
+import { parseCostRows } from "./import-cost-per-box";
 import { ProductImportJobService } from "./product-import-job.service";
 import { MB, uploadLimits } from "../common/upload-limits";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -114,10 +115,12 @@ export class ImportController {
     @UploadedFile() file: Express.Multer.File,
     @CurrentUser() user: JwtPayload,
     @Query("dryRun") dryRun?: string,
+    @Body("costRows") costRows?: string,
   ) {
     if (!file) throw new BadRequestException("No file uploaded");
     return this.importService.importProducts(file.buffer, user.sub, {
       dryRun: dryRun === "true",
+      costRows: parseCostRows(costRows),
       // W-1504 R9: a support-run import names the support user on its audit rows (cost rows and the summary row)
       impersonatedBy: user.impersonatedBy ?? null,
       fileName: file.originalname,
