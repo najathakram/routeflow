@@ -6,7 +6,6 @@ import { PriceReason } from "@/components/PriceReason";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
 import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
-import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -149,6 +148,7 @@ import {
   sendFailedToast,
   staleCopy,
   useInvoiceCreateAnswer,
+  useOpeningRouter,
 } from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
@@ -197,7 +197,7 @@ const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
 
 export default function NewInvoicePage() {
   const w = unitWords();
-  const router = useRouter();
+  const router = useOpeningRouter();
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
@@ -219,7 +219,7 @@ export default function NewInvoicePage() {
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
-  const answer = useInvoiceCreateAnswer(toaster);
+  const answer = useInvoiceCreateAnswer(toaster, router);
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const [moreMenuH, setMoreMenuH] = React.useState(0);
@@ -510,7 +510,8 @@ export default function NewInvoicePage() {
   const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
-  const [sending, setSending] = React.useState(false); // W-3358: a second press is the same send
+  const [mailing, setMailing] = React.useState(false);
+  const sending = mailing || router.opening; // W-3358: a second press is the same send, or a second invoice
   const saveBlocked = priceBlocked || termsInvalid || sending;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
@@ -1462,7 +1463,7 @@ export default function NewInvoicePage() {
 
   async function handleSendFromPreview() {
     if (!currentDraftId || priceBlocked) return;
-    setSending(true);
+    setMailing(true);
     try {
       await sendDraft(currentDraftId, draftToken.current);
       draft.clear();
@@ -1480,14 +1481,15 @@ export default function NewInvoicePage() {
           "The invoice changed after your preview, so this press sent nothing. Here is the latest.";
         const said = lost ? sendFailedToast(err) : { title };
         toast({ ...said, variant: lost ? "warning" : "info", duration: LONG_TOAST_MS });
-        return router.push(`/invoices/${currentDraftId}`); // the buttons stay off until it is open
+        return router.push(`/invoices/${currentDraftId}`);
       }
-      setSending(false);
       toast({
         title: "Send failed",
         description: "Please try again from the invoice detail page.",
         variant: "error",
       });
+    } finally {
+      setMailing(false);
     }
   }
 
@@ -1515,11 +1517,10 @@ export default function NewInvoicePage() {
         rw.attach({ id: live, ...dto, expectedUpdatedAt: draftToken.current }) as any,
         {
           onSuccess: async (saved) => {
-            draftToken.current = saved?.updatedAt;
             draft.clear(); // saved to the server draft (ROW 447)
             let sendFailed: false | { err: unknown } = false;
             if (sendNow) {
-              setSending(true);
+              setMailing(true);
               try {
                 await sendDraft(live, saved?.updatedAt);
               } catch (err) {
@@ -1535,6 +1536,7 @@ export default function NewInvoicePage() {
                 variant: "success",
               });
             router.push(`/invoices/${live}`);
+            setMailing(false);
           },
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
@@ -1559,7 +1561,6 @@ export default function NewInvoicePage() {
 
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
-        setSending(true); // off until the invoice is open: the form has a new key, so a press makes a second one
         draft.clear();
         if (!answer.replayed(invoice, sendNow))
           toast({
@@ -1579,7 +1580,6 @@ export default function NewInvoicePage() {
         const keptId = keptDraftInvoiceId(err);
         if (keptId) {
           // Train S2 (SA): the server holds this invoice now; a restore + submit would create a SECOND one.
-          setSending(true);
           draft.clear();
           toast({ ...keptDraftToast(err), variant: "warning" }); // C-2: names a credit refusal
           router.push(`/invoices/${keptId}`);

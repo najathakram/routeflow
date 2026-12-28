@@ -41,10 +41,37 @@ const STALE_AFTER_LOST_COPY =
 
 type CreateAnswer = { replayed?: boolean; changedSince?: boolean; replacedRemoved?: boolean };
 
-export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
+/** A new, empty form in this page's place (`layout.tsx`); the messages on screen stay. */
+export const StartOver = React.createContext<() => void>(() => undefined);
+
+/**
+ * The page's router. From the press that opens an invoice until it is on screen `opening` is true, and the form is done:
+ * its lines are saved and its key is a new one, so another press would make a second invoice. New Invoice pressed
+ * meanwhile cancels the opening without leaving this page, whichever door it came from: then the form starts over.
+ */
+export function useOpeningRouter() {
+  const router = useRouter();
+  const startOver = React.useContext(StartOver);
+  const [opening, setOpening] = React.useState(false);
+  const [moving, move] = React.useTransition();
+  React.useEffect(() => {
+    if (opening && !moving) startOver(); // an invoice that opened took this page away before
+  }, [opening, moving, startOver]);
+  const push = (to: string) => {
+    if (to.startsWith("/invoices/")) setOpening(true);
+    move(() => router.push(to));
+  };
+  return { ...router, push, opening };
+}
+
+export function useInvoiceCreateAnswer(
+  { toast, dismiss }: ReturnType<typeof useToast>,
+  opener: Pick<ReturnType<typeof useRouter>, "push">,
+) {
   const api = React.useRef({ toast, dismiss });
   api.current = { toast, dismiss };
-  const router = React.useRef(useRouter());
+  const router = React.useRef(opener);
+  router.current = opener;
   const [answer] = React.useState(() => {
     let shown: string | undefined;
     let failed: unknown;

@@ -45,8 +45,7 @@ describe("/invoices/new draft token (H4)", () => {
 
   it("W-3358: the token is only ever this page's own write, never a re-read of somebody else's", () => {
     const from = [...src.matchAll(/draftToken\.current = ([^;]+);/g)].map((m) => m[1]);
-    // Preview and Download's save, the create, and Save's own save (also when its send fails)
-    expect(from).toEqual(["saved?.updatedAt", "created?.updatedAt", "saved?.updatedAt"]);
+    expect(from).toEqual(["saved?.updatedAt", "created?.updatedAt"]);
   });
 
   it("W-3358: no save on this page says Reload (a reload empties the form), and both sends name a version", () => {

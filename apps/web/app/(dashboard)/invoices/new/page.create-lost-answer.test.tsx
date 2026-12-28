@@ -4,6 +4,7 @@ import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
+import NewInvoiceLayout from "./layout";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 
 /**
@@ -139,10 +140,11 @@ async function open(
   basis: RegExp = /^fee or correction \(no products\)$/i,
   customer = "Acme Co",
   app?: jest.Mock,
+  form = <NewInvoicePage />,
 ) {
   const user = userEvent.setup();
   const view = renderWithProviders(
-    <NewInvoicePage />,
+    form,
     app && { queryClient: queryClientWithGlobalErrorToast(app) },
   );
   await user.click(await screen.findByRole("button", { name: basis }));
@@ -162,6 +164,16 @@ async function reload(view: ReturnType<typeof renderWithProviders>) {
 }
 const press = (user: ReturnType<typeof userEvent.setup>, name: RegExp) =>
   user.click(screen.getByRole("button", { name }));
+/** An invoice is opening: whatever is pressed on the form it was made from, no other one is made. */
+async function expectDone(user: ReturnType<typeof userEvent.setup>) {
+  const made = creates().length;
+  for (const [, name] of BUTTONS) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeDisabled();
+    await user.click(button);
+  }
+  expect(creates()).toHaveLength(made);
+}
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -422,6 +434,7 @@ describe("W-2762: the create key survives a lost answer", () => {
       ]);
       expect(mockGet).not.toHaveBeenCalledWith("/invoices/inv-1/pdf");
       expect(window.localStorage.getItem(KEY)).toBeNull(); // else a restore would make a second one
+      await expectDone(user);
     },
   );
 
@@ -444,6 +457,7 @@ describe("W-2762: the create key survives a lost answer", () => {
     await press(user, SAVE);
     await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/b"]]));
     expect(toasts().map((t) => t.title)).toEqual([CHANGED]);
+    await expectDone(user);
   });
 
   it("customer switch: the fresh create loses its answer; one message, and Save again resends key and body", async () => {
@@ -759,7 +773,7 @@ describe("W-2977: a draft's save answer is lost", () => {
     mockPost.mockRejectedValue(err());
     await press(user, /save and send/i);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
-    for (const [, b] of BUTTONS) expect(screen.getByRole("button", { name: b })).toBeDisabled();
+    await expectDone(user);
   });
 
   it.each([
@@ -773,24 +787,62 @@ describe("W-2977: a draft's save answer is lost", () => {
       const { user } = await open();
       await press(user, b);
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
-      for (const [, name] of BUTTONS) {
-        const button = screen.getByRole("button", { name });
-        expect(button).toBeDisabled();
-        await user.click(button);
-      }
-      expect(creates()).toHaveLength(1);
+      await expectDone(user);
     },
   );
 
-  it("W-3358: after a save, a press while the invoice opens saves on top of it", async () => {
+  it("W-3358: a saved draft: no press on the form while it opens", async () => {
     const user = await draftOpen();
     mockPatch.mockResolvedValue({ data: { updatedAt: "T2" } });
     await press(user, SAVE);
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1"));
-    await press(user, SAVE);
-    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
-    expect(mockPatch.mock.calls[1][1]).toMatchObject({ expectedUpdatedAt: "T2" });
+    await expectDone(user);
   });
+
+  it.each([
+    ["a first save", SAVE, undefined],
+    ["a refused send", /save and send/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
+  ])(
+    "W-3431: New Invoice while %s opens its invoice: an empty form that saves",
+    async (_n, b, kept) => {
+      // The app's router: a page that is loading holds the old one on screen; a new address takes its place.
+      let go!: (to: Promise<void> | null) => void;
+      function Router({ children }: { children: React.ReactNode }) {
+        const [to, setTo] = React.useState<Promise<void> | null>(null);
+        go = setTo;
+        if (to) React.use(to);
+        return children;
+      }
+      mockPush.mockImplementation(() => go(new Promise(() => {})));
+      if (kept) mockPost.mockRejectedValueOnce(fail(409, kept));
+      const { user } = await open(
+        undefined,
+        "Acme Co",
+        undefined,
+        <Router>
+          <NewInvoiceLayout>
+            <NewInvoicePage />
+          </NewInvoiceLayout>
+        </Router>,
+      );
+      await press(user, b);
+      await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
+      await expectDone(user);
+      expect(screen.getByDisplayValue("Widget")).toBeInTheDocument(); // still opening
+
+      await act(async () => React.startTransition(() => go(null))); // New Invoice: this very page again
+      await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
+      expect(screen.queryByDisplayValue("Widget")).toBeNull();
+      await user.click(screen.getByPlaceholderText(/search customers/i));
+      await user.click(await screen.findByText("Acme Beta"));
+      capturedOnScan!("012345678905");
+      await screen.findByDisplayValue("Widget");
+      await press(user, SAVE);
+      await waitFor(() => expect(creates()).toHaveLength(2));
+      expect(bodyOf(1)).toMatchObject({ customerId: "cust-2" });
+      expect(keyOf(1)).not.toBe(keyOf(0));
+    },
+  );
 
   it.each(BUTTONS.slice(0, 2))(
     "W-3358: %s, changed to 20.00 while the PDF was made: 20.00 stays and nothing is sent",
