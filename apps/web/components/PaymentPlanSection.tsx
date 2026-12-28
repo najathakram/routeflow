@@ -13,6 +13,7 @@ import { apiErrorCodeOf } from "@/lib/api/billing";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { useToast, type ToastData } from "@routeflow/ui/web";
 import { useSendInvoice } from "@/lib/api/invoices";
+import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { markSentErrorText } from "@/lib/order-error-text";
 import { PaymentPlanTable } from "@/components/PaymentPlanTable";
@@ -108,9 +109,9 @@ export function usePaymentPlanForm({
   const planRef = React.useRef(plan);
   planRef.current = plan;
   const focusRef = React.useRef<HTMLDivElement>(null);
-  const markSent = (u: { invoiceId: string; invoiceNumber: string; balance: number }) => {
+  const markSent = (u: NonNullable<PaymentPreviewPlan["unsent"]>[number]) => {
     setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
-    const shown = { id: u.invoiceId };
+    const shown = { id: u.invoiceId, updatedAt: u.updatedAt, balanceDue: u.balance };
     sendInvoice.mutate(shown, {
       onSuccess: () => {
         marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
@@ -120,14 +121,24 @@ export function usePaymentPlanForm({
         void preview.refetch().then(() => focusRef.current?.focus());
       },
       onError: (e) => {
+        const stale = isInvoiceStale(e);
         setTapped((t) => {
           const { [u.invoiceId]: _gone, ...rest } = t;
           return rest;
         });
         setMarkErrors((m) => ({
           ...m,
-          [u.invoiceId]: ownedErrorLine(e, () => markSentErrorText(e)) ?? "",
+          [u.invoiceId]: (!stale && ownedErrorLine(e, () => markSentErrorText(e))) || "",
         }));
+        if (!stale) return;
+        const title = SEND_STOPPED_TOAST.title.replace("This invoice", u.invoiceNumber);
+        toast({ ...SEND_STOPPED_TOAST, title });
+        setFocus(u.invoiceId);
+        void preview.refetch().then(({ data }) => {
+          // Sent by now (this window's own lost answer, or somebody else): the closing line names it too.
+          if (data?.ok && data.rows.some((r) => r.invoiceId === u.invoiceId))
+            marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
+        });
       },
     });
   };
