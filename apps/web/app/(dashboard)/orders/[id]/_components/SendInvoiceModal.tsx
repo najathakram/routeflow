@@ -12,6 +12,7 @@ import {
   Download,
   CheckCircle2,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -19,6 +20,7 @@ import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { formatMoney } from "@/lib/format";
 import { markSentErrorText, sendEmailErrorText } from "@/lib/order-error-text";
 import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
+import { SEND_STOPPED_TOAST, isInvoiceStale, type ShownInvoice } from "@/lib/invoice-stale";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
 import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/InvoiceCcLine";
@@ -27,6 +29,9 @@ import { InvoiceCcLine, ccShownFor, useCcRemoval } from "@/components/invoices/I
 
 export interface InvoiceModalData {
   invoiceId: string;
+  /** W-3455: the version behind the total this window shows, and when it was sent (null = not yet). */
+  updatedAt?: string;
+  sentAt?: string;
   invoiceNumber: string;
   total: number;
   customerName: string;
@@ -50,6 +55,8 @@ export function SendInvoiceModal({
   onClose: () => void;
 }) {
   const { toast } = useToast();
+  const router = useRouter();
+  const [shown, setShown] = React.useState<ShownInvoice>({ ...data, id: data.invoiceId });
   const printInvoice = usePrintInvoice();
   const sendInvoice = useSendInvoice({ localErrorToast: true });
   const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: true });
@@ -68,24 +75,27 @@ export function SendInvoiceModal({
     `Hi ${data.customerName}, your invoice ${data.invoiceNumber} for ${totalFmt} is ready. Please let us know if you have any questions.`,
   );
 
+  const failed = (e: unknown, title: string, description: string) => {
+    if (!isInvoiceStale(e)) return toast({ title, description, variant: "error" });
+    toast(SEND_STOPPED_TOAST);
+    onClose();
+    router.push(`/invoices/${data.invoiceId}`);
+  };
+
   async function handleSend() {
-    sendInvoice.mutate(data.invoiceId, {
-      onSuccess: () => {
+    sendInvoice.mutate(shown, {
+      onSuccess: (now) => {
+        setShown({ ...shown, updatedAt: now.updatedAt, sentAt: now.sentAt });
         setSent(true);
         toast({ title: "Invoice marked as sent", variant: "success" });
       },
-      onError: (e) =>
-        toast({
-          title: "Couldn't mark the invoice as sent",
-          description: markSentErrorText(e),
-          variant: "error",
-        }),
+      onError: (e) => failed(e, "Couldn't mark the invoice as sent", markSentErrorText(e)),
     });
   }
 
   function handleSendEmail() {
     sendInvoiceEmail.mutate(
-      { id: data.invoiceId, email: data.customerEmail!, ccRemove: ccDrop.removed },
+      { shown, email: data.customerEmail!, ccRemove: ccDrop.removed },
       {
         onSuccess: (res) => {
           setEmailSent(true);
@@ -96,12 +106,7 @@ export function SendInvoiceModal({
             variant: "success",
           });
         },
-        onError: (e: any) =>
-          toast({
-            title: "Failed to send email",
-            description: sendEmailErrorText(e),
-            variant: "error",
-          }),
+        onError: (e) => failed(e, "Failed to send email", sendEmailErrorText(e)),
       },
     );
   }

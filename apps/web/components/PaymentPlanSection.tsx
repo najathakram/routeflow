@@ -110,7 +110,8 @@ export function usePaymentPlanForm({
   const focusRef = React.useRef<HTMLDivElement>(null);
   const markSent = (u: { invoiceId: string; invoiceNumber: string; balance: number }) => {
     setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
-    sendInvoice.mutate(u.invoiceId, {
+    const shown = { id: u.invoiceId };
+    sendInvoice.mutate(shown, {
       onSuccess: () => {
         marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
         setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));

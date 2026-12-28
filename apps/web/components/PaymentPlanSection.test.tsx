@@ -50,7 +50,7 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
     post: (url: string, ...a: unknown[]) =>
-      url === "/invoices/d/send" ? mockSend(url) : mockPreview(url, ...(a as [unknown])),
+      url === "/invoices/d/send" ? mockSend(url, ...a) : mockPreview(url, ...(a as [unknown])),
   },
 }));
 
@@ -97,7 +97,8 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     );
     fireEvent.click(await markButton());
     await waitFor(() => expect(mockSend).toHaveBeenCalledTimes(1));
-    expect(mockSend).toHaveBeenCalledWith("/invoices/d/send"); // the send door, not send-email
+    expect(mockSend.mock.calls[0][0]).toBe("/invoices/d/send"); // the send door, not send-email
+    expect(mockSend.mock.calls[0][1]?.expectedUpdatedAt).toBeUndefined(); // W-3455: no version here
     await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
     expect(mockPreview).toHaveBeenLastCalledWith(
       "/invoices/payments/preview",

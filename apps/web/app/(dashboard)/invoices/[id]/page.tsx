@@ -70,6 +70,7 @@ import { useCounterSaleGate } from "@/lib/api/counter-sale";
 import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
+import { SEND_STOPPED_TOAST, isInvoiceStale } from "@/lib/invoice-stale";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
 import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
@@ -683,6 +684,7 @@ export default function InvoiceDetailPage() {
   const [sendBlocked, setSendBlocked] = React.useState<
     null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
+  const shownAtSend = React.useRef(invoice); // W-3455: what the press before Mark as Sent showed
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -851,6 +853,7 @@ export default function InvoiceDetailPage() {
   // IF-2.13: only an issued invoice on a tenant with the switch on gets the new Edit door; off, the screen is as before.
   const issuedEditOn = isStaff && status !== "DRAFT" && invoice.issuedEditOn === true;
   const handleSend = (ccRemove?: string[]) => {
+    shownAtSend.current = invoice;
     // An import sentinel (`…@imported.local` / `…@placeholder.local`) is not a real
     // inbox — treat it as "no email on file" so the operator gets the Mark-as-Sent
     // path instead of a send that can only fail.
@@ -861,7 +864,7 @@ export default function InvoiceDetailPage() {
       return;
     }
     sendInvoiceEmail.mutate(
-      { id: invoice.id, email: customerEmail, variant: pdfVariant, ccRemove },
+      { shown: invoice, email: customerEmail, variant: pdfVariant, ccRemove },
       {
         onSuccess: (res) => {
           // Resend rescued a tenant-SMTP failure — this is still a success (the
@@ -893,25 +896,19 @@ export default function InvoiceDetailPage() {
         onError: (e: any) => {
           if (credit.caught(e)) return;
           if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
-          // R5: the API now refuses to claim "sent" when email isn't set up / the send
-          // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
+          if (isInvoiceStale(e)) return toast(SEND_STOPPED_TOAST);
+          // R5: the API refuses to claim "sent" when email isn't set up or the send failed.
           const code = e?.response?.data?.code;
           if (code === "EMAIL_NOT_CONFIGURED") {
             // Email settings are admin-only (Perms PR1): an operator is told who can fix it instead.
-            if (!isAccountAdmin(user)) {
-              toast({
-                title: "Email isn't set up yet",
-                description: "Ask an account admin to set up email.",
-                variant: "error",
-              });
-              return;
-            }
+            const admin = isAccountAdmin(user);
+            const next = "Opening Email settings so you can configure it…";
             toast({
               title: "Email isn't set up yet",
-              description: "Opening Email settings so you can configure it…",
+              description: admin ? next : "Ask an account admin to set up email.",
               variant: "error",
             });
-            router.push("/settings?tab=email");
+            if (admin) router.push("/settings?tab=email");
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
@@ -926,7 +923,7 @@ export default function InvoiceDetailPage() {
   };
 
   const handleMarkAsSent = () => {
-    sendInvoice.mutate(invoice.id, {
+    sendInvoice.mutate(shownAtSend.current ?? invoice, {
       onSuccess: () => {
         setSendBlocked(null);
         toast({
@@ -938,6 +935,9 @@ export default function InvoiceDetailPage() {
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
         if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
+        if (!isInvoiceStale(e)) return;
+        setSendBlocked(null);
+        toast(SEND_STOPPED_TOAST);
       },
     });
   };

@@ -1,0 +1,220 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { act, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
+import { API_ERROR_CODES } from "@routeflow/types";
+import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
+import InvoiceDetailPage from "./page";
+
+/**
+ * W-3455: each send door of the invoice page names the version the person was shown. When the invoice changed since,
+ * the page says so once and the next press sends the latest. The REAL read and send hooks run here.
+ */
+const mockToast = jest.fn(); // the page-local toast (useToast)
+const mockGlobalToast = jest.fn(); // the app-wide MutationCache handler
+const post = jest.fn();
+let mockServer: Record<string, unknown>;
+
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({
+    isAuthenticated: true,
+    isLoading: false,
+    user: {
+      id: "u1",
+      role: "OPERATOR",
+      firstName: "Ada",
+      lastName: "Op",
+      email: "a@example.com",
+    },
+    logout: jest.fn(),
+  }),
+}));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useParams: () => ({ id: "inv-1" }),
+  usePathname: () => "/invoices/inv-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/api/invoice-cc", () => ({
+  ...jest.requireActual("@/lib/api/invoice-cc"),
+  useInvoiceCc: () => ({
+    data: { recipients: [], automaticSends: false },
+    isLoading: false,
+    isError: false,
+    refetch: jest.fn(),
+  }),
+}));
+jest.mock("@/lib/api-client", () => ({
+  ...jest.requireActual("@/lib/api-client"),
+  apiClient: {
+    post: (...a: unknown[]) => post(...a),
+    get: (url: string) =>
+      url === "/invoices/inv-1"
+        ? Promise.resolve({ data: mockServer })
+        : Promise.reject(new Error("not stubbed")),
+    patch: jest.fn(),
+  },
+}));
+jest.mock("@/lib/api/invoices", () => {
+  const actual = jest.requireActual("@/lib/api/invoices");
+  const idle = () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    isPending: false,
+    mutate: jest.fn(),
+    mutateAsync: jest.fn(),
+  });
+  const hooks: Record<string, unknown> = {};
+  for (const key of Object.keys(actual)) {
+    if (/^use[A-Z]/.test(key)) hooks[key] = idle;
+  }
+  return {
+    ...actual,
+    ...hooks,
+    useInvoice: actual.useInvoice,
+    useSendInvoice: actual.useSendInvoice,
+    useSendInvoiceEmail: actual.useSendInvoiceEmail,
+  };
+});
+jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useUnapplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
+  useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/use-duplicate-invoice-action", () => ({
+  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
+}));
+
+const V1 = "2026-12-01T10:00:00.000Z";
+const V2 = "2026-12-01T11:00:00.000Z";
+const SENTENCE =
+  "This invoice changed after you opened it, so this press sent nothing. Here is the latest.";
+const EMAILED = { state: "unchanged", lastSentAt: V1, lastSentTo: "ap@acme.test" };
+const invoice = (over: Record<string, unknown> = {}) => ({
+  id: "inv-1",
+  invoiceNumber: "INV-0014",
+  status: "DRAFT",
+  updatedAt: V1,
+  total: "20.00",
+  paidAmount: "0",
+  balanceDue: "20.00",
+  issueDate: "2026-09-01T00:00:00.000Z",
+  dueDate: "2026-09-15T00:00:00.000Z",
+  customer: { id: "c1", businessName: "Acme Foods", email: "ap@acme.test" },
+  items: [],
+  payments: [],
+  orderId: "o-1",
+  ...over,
+});
+const changed = (over: Record<string, unknown> = {}) =>
+  invoice({ updatedAt: V2, total: "15.00", balanceDue: "15.00", ...over });
+
+/** The first post is refused as stale; by then the server holds the newer invoice. */
+const staleOnce = (latest: Record<string, unknown>) =>
+  post
+    .mockImplementationOnce(async () => {
+      mockServer = latest;
+      throw refusal(409, { code: API_ERROR_CODES.INVOICE_STALE, message: "RAW SERVER TEXT" });
+    })
+    .mockResolvedValue({ data: { sentTo: "ap@acme.test" } });
+
+const mount = () => {
+  const client = queryClientWithGlobalErrorToast(mockGlobalToast);
+  renderWithProviders(<InvoiceDetailPage />, { queryClient: client });
+  return client;
+};
+const press = async (name: RegExp) =>
+  userEvent.setup().click(await screen.findByRole("button", { name }));
+const confirmEmailAgain = async () =>
+  userEvent
+    .setup()
+    .click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Email again" }));
+const expectOneStoppedToast = async () => {
+  await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+  expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ title: SENTENCE }));
+  expect(mockGlobalToast).not.toHaveBeenCalled();
+  expect(JSON.stringify(mockToast.mock.calls)).not.toMatch(/someone else|RAW SERVER TEXT/);
+  expect(post).toHaveBeenCalledTimes(1);
+};
+const versions = () => post.mock.calls.map((c) => c[1]?.expectedUpdatedAt);
+
+describe("InvoiceDetailPage: a send of an invoice that changed stops (W-3455)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    post.mockReset();
+  });
+
+  it("Send: one toast; the next press posts the latest version", async () => {
+    mockServer = invoice();
+    staleOnce(changed());
+    mount();
+    await press(/^send$/i);
+    await expectOneStoppedToast();
+
+    await press(/^send$/i);
+    await waitFor(() => expect(versions()).toEqual([V1, V2]));
+  });
+
+  it("Email again: posts the version the dialog opened with, though the page moved on", async () => {
+    mockServer = invoice({ status: "SENT", sendState: EMAILED });
+    const latest = changed({ status: "SENT", sendState: EMAILED });
+    staleOnce(latest);
+    const client = mount();
+
+    await press(/^email again$/i);
+    await screen.findByRole("dialog");
+    mockServer = latest;
+    act(() => {
+      client.setQueryData(["invoices", "inv-1"], latest);
+    });
+    await confirmEmailAgain();
+    await expectOneStoppedToast();
+    expect(versions()).toEqual([V1]);
+
+    await press(/^email again$/i);
+    await confirmEmailAgain();
+    await waitFor(() => expect(versions()).toEqual([V1, V2]));
+  });
+
+  it("marked overdue since it was opened: goes out without a stop", async () => {
+    mockServer = invoice({ status: "SENT", isOverdue: false, sendState: EMAILED });
+    staleOnce(invoice({ status: "OVERDUE", isOverdue: true, updatedAt: V2, sendState: EMAILED }));
+    mount();
+
+    await press(/^email again$/i);
+    await confirmEmailAgain();
+
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: expect.stringMatching(/invoice emailed$/),
+        variant: "success",
+      }),
+    );
+    expect(versions()).toEqual([V1, V2]);
+    expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
+
+  it("Mark as Sent with no email on file: one toast; the next press posts the latest", async () => {
+    const customer = { id: "c1", businessName: "Acme Foods", email: null };
+    mockServer = invoice({ customer });
+    staleOnce(changed({ customer }));
+    mount();
+    await press(/^send$/i);
+    await press(/mark as sent/i);
+    await expectOneStoppedToast();
+
+    await press(/^send$/i);
+    await press(/mark as sent/i);
+    await waitFor(() => expect(versions()).toEqual([V1, V2]));
+  });
+});
