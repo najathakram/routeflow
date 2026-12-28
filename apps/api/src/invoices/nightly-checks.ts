@@ -3,17 +3,11 @@
  * and nothing here writes. The finder judges an order against its invoices; the rest ask about totals, pieces and the stock
  * count. STOCK_DRIFT is `DRIFTED_PRODUCTS_SQL` for one business: nightly-checks.db.spec.ts holds the two to the same ids.
  */
-import {
-  InvoiceStatus,
-  ItemStatus,
-  MovementType,
-  OrderStatus,
-  Prisma,
-  type PrismaClient,
-} from "@prisma/client";
+import { InvoiceStatus, ItemStatus, MovementType, OrderStatus, Prisma } from "@prisma/client";
 import { toPieces, type MismatchCode } from "@routeflow/pricing";
 import { SYSTEM_MERGE_REVISION } from "../orders/order-revisions";
 import { needsLivePack, orderStockReference } from "../orders/order-stock";
+import type { RfPrismaClient } from "../prisma/prisma.service";
 import { isNsfLine } from "./nsf-line";
 import {
   findAllOutOfStepOrders,
@@ -23,7 +17,7 @@ import {
 
 const EPS = 0.0005; // quantities are Decimal(10,3)
 
-type Db = Pick<PrismaClient, "order" | "stockMovement" | "$queryRaw">;
+type Db = Pick<RfPrismaClient, "order" | "stockMovement" | "$queryRaw">;
 
 /** The stock count is not the sum of its movements. */
 const stockDrift = (tenantId: string) => Prisma.sql`
