@@ -15,7 +15,10 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { Logger } from "@nestjs/common";
+import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
 import { describeDb } from "../common/testing/db-spec";
+import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
 
@@ -99,6 +102,7 @@ describeDb("W-3357: an order from before the first box size", () => {
           unit: "ea",
           pricePerUnit: 10,
           currentStock: had ? 1200 : 100,
+          averageCost: 12,
           unitsPerBox: had ? 12 : null,
           tenantId,
         },
@@ -143,8 +147,8 @@ describeDb("W-3357: an order from before the first box size", () => {
       orderId = made.id ?? made.order?.id;
     };
     /** Sold in the office and delivered now: the order and its sent invoice. */
-    const deliveredSale = async () => {
-      const dto = { customerId, items: [{ productId, qty: 10 }], deliveredNow: true };
+    const deliveredSale = async (item: Record<string, unknown> = { qty: 10 }) => {
+      const dto = { customerId, items: [{ productId, ...item }], deliveredNow: true };
       const invoice: any = await run(() => h.orders.createSale(dto, user));
       orderId = invoice.orderId;
       return invoice.id as string;
@@ -161,7 +165,7 @@ describeDb("W-3357: an order from before the first box size", () => {
       run(() => h.orders.updateOrderItems(orderId, { items: [{ productId, ...entry }] }, user));
     const reopen = () => run(() => h.orders.reopenOrder(orderId, user));
     const remove = () => run(() => h.orders.deleteOrder(orderId, user));
-    const billAt = async (invoiceId: string, qty: number) => {
+    const billAt = async (invoiceId: string, change: Record<string, unknown>) => {
       const inv = await db.invoice.findUniqueOrThrow({
         where: { id: invoiceId },
         include: { items: true },
@@ -170,12 +174,31 @@ describeDb("W-3357: an order from before the first box size", () => {
         id: r.id,
         productId: r.productId,
         description: r.description,
-        qty,
+        ...(r.boxes == null ? { qty: Number(r.qty) } : { boxes: r.boxes, pieces: r.pieces }),
         unitPrice: Number(r.unitPrice),
+        ...change,
       }));
       const dto = { items, expectedUpdatedAt: inv.updatedAt.toISOString() };
       await run(() => h.invoicesService.update(invoiceId, dto as never, user));
     };
+    const deleteCustomer = () =>
+      run(() =>
+        db.$transaction((tx: any) =>
+          releaseLiveOrderStockInTx(tx, tenantId, new Logger("w3357"), [customerId]),
+        ),
+      );
+    /** An invoice made now for the order, sent. */
+    const invoiceNow = async () => {
+      await run(() => h.invoicesService.createInvoiceFromOrder(orderId));
+      await db.invoice.updateMany({ where: { orderId }, data: { status: "SENT" } });
+    };
+    /** Cost of goods on the profit report. */
+    const cost = () =>
+      run(async () => {
+        const unused = {} as any;
+        const books = new BookkeepingService(h.prisma, unused, unused, unused, unused, unused);
+        return (await books.getProfitAndLoss()).cogs;
+      });
     const where = () => ({ where: { orderId } });
     return {
       tenantId,
@@ -191,6 +214,9 @@ describeDb("W-3357: an order from before the first box size", () => {
       reopen,
       remove,
       billAt,
+      deleteCustomer,
+      invoiceNow,
+      cost,
       where,
     };
   }
@@ -219,6 +245,7 @@ describeDb("W-3357: an order from before the first box size", () => {
   story("raised to 12", [88], [1056], (b) => b.edit({ qty: 12 }));
   story("canceled, reopened", [100, 90], [1200, 1080], cancel, (b) => b.reopen());
   story("deleted", [100], [1200], (b) => b.remove());
+  story("the customer deleted", [100], [1200], (b) => b.deleteCustomer());
   story(
     "one more plain line, then canceled",
     [78, 100],
@@ -327,10 +354,28 @@ describeDb("W-3357: an order from before the first box size", () => {
       const b = await business({ on: true });
       const invoiceId = await b.deliveredSale();
       await b.answer(reading);
-      await b.billAt(invoiceId, 12);
+      await b.billAt(invoiceId, { qty: 12 });
       expect(await b.stock()).toBe(right([88], [1056])[0]);
       await b.to("CONFIRMED");
       expect(await b.stock()).toBe(right([88], [1056])[0]);
+    }, 90_000);
+
+    // W-3321: 10 sold at a cost of 12 each. Master gives these figures for Pieces.
+    it("cost of the sale: its invoice raised to 12 after the answer", async () => {
+      const b = await business({ on: true });
+      const invoiceId = await b.deliveredSale();
+      await b.answer(reading);
+      expect(await b.cost()).toBe(120);
+      await b.billAt(invoiceId, { qty: 12 });
+      expect(await b.cost()).toBe(144);
+    }, 90_000);
+
+    it("cost of the sale: ordered before the answer, invoiced after", async () => {
+      const b = await business();
+      await b.order();
+      await b.answer(reading);
+      await b.invoiceNow();
+      expect(await b.cost()).toBe(120);
     }, 90_000);
 
     it("an office correction, 10 to 7: the audit row says what the stock moved", async () => {
@@ -391,6 +436,19 @@ describeDb("W-3357: an order from before the first box size", () => {
       expect(await mixed.stock()).toBe(1255);
     }, 90_000);
   });
+
+  // W-3321: 120 pieces at 12 each
+  it("cost of 10 boxes sold at an old size, removed and set again, when the invoice is edited", async () => {
+    const b = await business({ had: true, on: true });
+    const invoiceId = await b.deliveredSale({ qty: 120, boxes: 10, pieces: 0 });
+    await b.setSize(null);
+    await b.answer("box");
+    expect(await b.cost()).toBe(1440);
+    await b.billAt(invoiceId, { unitPrice: 9 });
+    expect(await b.cost()).toBe(1440);
+    await b.billAt(invoiceId, { boxes: 11 });
+    expect(await b.cost()).toBe(1584);
+  }, 90_000);
 
   it("sold after the answer, or at a size from the start: 2 taken and given back at 12", async () => {
     const after = await business();
