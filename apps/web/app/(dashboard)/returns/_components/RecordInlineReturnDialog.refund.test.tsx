@@ -1161,6 +1161,34 @@ describe("SA-929: the words after submit come from the server's answer", () => {
     );
   });
 
+  // the price changed between the quote and the save: the answer's stored split is right, the quote is not
+  const FREE = { creditNoteId: null, creditSubtotal: "0", creditTax: "0", creditCategoryTax: "0" };
+  it("a return saved at 0.00 never names the quoted amount (W-3140)", async () => {
+    const { onRecorded } = await toQuote(quote({ total: 20, canRefund: false }));
+    fireEvent.click(confirmBtn(/^take back items/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk({ ...RECORD, ...FREE, status: "RECEIVED", refundAmount: null });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Return saved\. No credit memo\.$/,
+    );
+    expect(onRecorded.mock.calls[0][1]).toMatchObject({ amount: 0 });
+  });
+
+  it("a refund refused at 0.00, then store credit: no quoted amount either (W-3140)", async () => {
+    refundReturn.mockRejectedValue(apiErr(409, "RETURN_NOT_REFUNDABLE"));
+    const pending = { ...RECORD, ...FREE, status: "RECEIVED", refundAmount: null };
+    storeCreditInstead.mockResolvedValue(pending);
+    await toQuote(quote({ total: 20, paidMethods: ["CASH"] }));
+    fireEvent.click(screen.getByRole("radio", { name: "Refund $20.00" }));
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk({ ...pending, refundPending: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Return saved\. No credit memo\.$/,
+    );
+  });
+
   it("a return worth 0.00 says there is no credit memo (W-3140)", async () => {
     await toQuote(quote({ total: 0, canRefund: false }));
     fireEvent.click(confirmBtn(/^take back items/i));

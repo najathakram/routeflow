@@ -60,6 +60,7 @@ import {
   TENDER_OPTIONS,
   creditOutcomeLine,
   NO_CREDIT_MEMO_SAVED,
+  savedReturnAmount,
   returnCreditLine,
   storeCreditAddedLine,
   handBackLine,
@@ -143,7 +144,7 @@ export interface RecordedInfo {
  *  (refundMethod EXTERNAL_REFUND with refundedAt) is a refund whatever was chosen; anything else is store credit.
  *  The capture answer carries no tender, so a refund read from it names none. */
 function recordedFromServer(ret: InlineReturnRecord, fallbackAmount: number): RecordedInfo {
-  const amount = refundAmountOf(ret.refundAmount) ?? fallbackAmount;
+  const amount = savedReturnAmount(ret) ?? fallbackAmount;
   if (ret.refundMethod === "EXTERNAL_REFUND" && ret.refundedAt) {
     return { resolution: "REFUND", amount };
   }

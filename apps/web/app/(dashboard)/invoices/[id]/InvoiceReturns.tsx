@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { refundAmountOf } from "@routeflow/returns";
 import type { InlineReturnRecord } from "@routeflow/types";
 import { Card } from "@routeflow/ui/web";
 import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
@@ -14,6 +13,7 @@ import { orderLineName } from "@/lib/product-display";
 import { lineCountMode, returnedItemQtyText } from "@/lib/return-line-qty";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
+import { savedReturnAmount } from "../../returns/_components/refund-copy";
 import { useReturnsAllowed } from "../../customers/[id]/_components/CustomerReturnsTab";
 
 /** W-3140: the returns of this invoice's sale, so a paid invoice shows that goods already came back. Reads only. */
@@ -53,9 +53,7 @@ const TENDER = { CASH: "in cash", CARD: "to the card", CHECK: "by check" };
 function moneyOf(r: Return, withTender = true, fresh = true): string {
   if (r.holdReason && !r.creditNoteId) return "waiting for approval";
   // no amount before a refund or without a memo: then the split stored at the save, which is what the server pays
-  const s = r as unknown as InlineReturnRecord;
-  const split = Number(s.creditSubtotal) + Number(s.creditTax) + Number(s.creditCategoryTax);
-  const amount = refundAmountOf(r.refundAmount ?? (s.creditSubtotal == null ? null : split));
+  const amount = savedReturnAmount(r as unknown as InlineReturnRecord);
   const sum = amount === null ? "" : `${formatMoney(amount)} `;
   if (r.creditNoteId) return `${sum}credited`;
   if (r.kind === "INLINE" && r.status === "RECEIVED" && !r.refundMethod && amount === 0)
