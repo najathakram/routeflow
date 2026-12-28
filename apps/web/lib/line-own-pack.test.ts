@@ -1,4 +1,4 @@
-import { lineDisplayPack, lineOwnPack } from "./line-own-pack";
+import { lineDisplayPack, lineOwnPack, soldSizeNote } from "./line-own-pack";
 
 const base = {
   productId: "p1",
@@ -47,5 +47,47 @@ describe("lineOwnPack (SA-1097 A-6: the split evidence is boxes OR pieces)", () 
     expect(
       lineOwnPack({ ...base, productId: null, qty: 6, boxes: null, pieces: 6, subtotal: 2.5 }),
     ).toEqual({ kind: "as-stored" });
+  });
+});
+
+describe("a plain line and the size it was sold in (W-3407)", () => {
+  const plain = (packAtSale: number | null | undefined, today: number | null) => ({
+    ...base,
+    qty: 10,
+    boxes: null,
+    pieces: null,
+    subtotal: 100,
+    packAtSale,
+    product: { unitsPerBox: today },
+  });
+  const unknown = "Size when sold isn't on record. Counted in today's box of 12.";
+
+  it.each([
+    // sold in, today, the size shown, the sentence before and after the count is changed
+    [24, 12, 24, "Sold in boxes of 24. Today's box is 12.", "same"],
+    [24, 48, 24, "Sold in boxes of 24. Today's box is 48.", "same"],
+    [24, null, null, "Sold in boxes of 24. The product has no box size today.", "same"],
+    [24, 1, null, "Sold in boxes of 24. The product has no box size today.", "same"],
+    [24, 24, 24, null, null],
+    [1, 10, null, "Sold without a box size. Today's box is 10.", "same"],
+    [1, null, null, null, null],
+    [1, 1, null, null, null],
+    [null, 12, 12, null, unknown],
+    [undefined, 12, 12, null, unknown],
+    [null, null, null, null, null],
+  ])("sold in %s, today %s: size %s", (sold, today, pack, before, after) => {
+    const li = plain(sold, today);
+    expect(lineDisplayPack(li)).toBe(pack);
+    expect(soldSizeNote(li, false)).toBe(before);
+    expect(soldSizeNote(li, true)).toBe(after === "same" ? before : after);
+  });
+
+  it.each([
+    ["its own size", { unitsPerBox: 12 }],
+    ["a split", { boxes: 10, pieces: 0 }],
+    ["a named unit", { unitLabel: "Case" }],
+    ["no product", { productId: null }],
+  ])("a line with %s says nothing", (_what, own) => {
+    expect(soldSizeNote({ ...plain(24, 12), ...own }, true)).toBeNull();
   });
 });

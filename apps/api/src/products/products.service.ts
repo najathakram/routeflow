@@ -81,7 +81,7 @@ import {
   type PackPrecondition,
 } from "./pack-precondition";
 import { isPackIntroduction } from "./pack-intro";
-import { applyPackIntroduction } from "./pack-intro-apply";
+import { applyPackIntroduction, lockUnsizedOrders } from "./pack-intro-apply";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
 import {
@@ -1554,6 +1554,8 @@ export class ProductsService {
             packEchoStripped = true;
           }
         }
+        if (dto.packReading !== "piece" && isPackIntroduction(packBefore, data.unitsPerBox))
+          await lockUnsizedOrders(tx, id); // W-3407: here, because the locks below already take the product
         const nextUnit = dto.unit !== undefined ? dto.unit : locked.unit;
         const nextUnitsPerBox =
           dto.unitsPerBox !== undefined ? dto.unitsPerBox : locked.unitsPerBox;

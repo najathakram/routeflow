@@ -66,8 +66,9 @@ function rawShape(
       : Number(existing?.unitsPerBox ?? sample?.unitsPerBox ?? 0);
   const held = existing ?? sample;
   if (held?.boxes == null) {
-    // W-3345: a bill at the pack the line was sold in tells the order nothing new, so its empty pack stays empty.
-    const billed = existing?.unitsPerBox == null && upb > 1 && upb === existing?.packAtSale;
+    // W-3345: a bill at the pack the line was sold in (1 = none) tells the order nothing new, so its empty pack stays empty.
+    const billed =
+      existing?.unitsPerBox == null && upb > 1 && [1, upb].includes(existing?.packAtSale);
     const unitsPerBox = upb > 0 && !billed ? upb : null;
     return { qty: agg.qty, boxes: null, pieces: null, unitsPerBox };
   }

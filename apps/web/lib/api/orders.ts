@@ -242,6 +242,8 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   pieces?: number | null;
   /** Sale-time box-size snapshot. Box math must use THIS, not the live product. */
   unitsPerBox?: number | null;
+  /** W-3345: the box size it was sold in; 1 = without one, empty = not on record. */
+  packAtSale?: number | null;
   /** units_v1: set when this line sells by a named unit (Case, Pallet, Piece…) — `boxes` is then
    *  the COUNT of that unit (never a physical box) and `qty` the base-piece total. Null = the pack. */
   unitLabel?: string | null;

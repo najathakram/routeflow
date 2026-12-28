@@ -9,6 +9,8 @@ import { assertSafeProductCategory } from "../common/text-cell-guards";
 import { isFormulaLedText } from "../common/safe-text-cell";
 import { assertPackKeepsLevelsValid } from "../products/unit-pack-rules";
 import { lockProductPack } from "../units/tenant-units-lock";
+import { isPackIntroduction } from "../products/pack-intro";
+import { lockUnsizedOrders, sizeUnsizedLines } from "../products/pack-intro-apply";
 import { lockBarcodeCodes, syncProductBarcodesFromLegacy } from "../products/product-catalog-sync";
 import { labelNameKey, syncCategoryLabel } from "../product-categories/label-writer";
 import { requireTenantContext } from "../common/require-tenant-context";
@@ -156,6 +158,8 @@ export class VariantResolutionService {
       if (packWrite) await lockProductPack(tx, tenantId, id);
       const product = await tx.product.findUnique({ where: { id } });
       if (!product) throw new NotFoundException("Product not found");
+      const firstSize = isPackIntroduction(product.unitsPerBox, dto.unitsPerBox);
+      if (firstSize) await lockUnsizedOrders(tx, id); // W-3407: Order, then Product
       if (packWrite) {
         const nextUnit = dto.unit !== undefined ? dto.unit : product.unit;
         const nextUnitsPerBox =
@@ -193,6 +197,7 @@ export class VariantResolutionService {
           detailsIncomplete: false,
         },
       });
+      if (firstSize) await sizeUnsizedLines(tx, id, null); // nobody was asked what the singles were
       if (dto.pricePerUnit !== undefined)
         await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);
       await syncProductBarcodesFromLegacy(tx, {

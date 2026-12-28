@@ -1,5 +1,35 @@
 import { normalizeBoxesPieces } from "@routeflow/pricing";
-import { packForLineEdit, storedLineEditShape } from "./live-pack-map";
+import {
+  loadLiveUnitsPerBoxByProduct,
+  packForLineEdit,
+  storedLineEditShape,
+} from "./live-pack-map";
+
+type EditTx = Parameters<typeof packForLineEdit>[0];
+type HeldLine = Parameters<typeof packForLineEdit>[1] & { qty: unknown; deliveredQty?: unknown };
+type EditEntry = { qty?: number | null; boxes?: number | null; pieces?: number | null };
+
+/**
+ * W-3407: `editedLineSplit`, with a plain line sold without a size kept a count: an open page's "7 boxes, 70 pieces" means 7.
+ * `packedSince` = such a line has goods out (pass the delivered figure the floor reads) and the product has a size today. The
+ * floor stays quiet for it: the page used to send boxes, so this cut was always saved.
+ */
+export async function resolveEditedLineQty(
+  tx: EditTx,
+  li: HeldLine,
+  item: EditEntry,
+  warnSplit: (upb: number) => void,
+) {
+  const plain = (li.boxes ?? li.pieces ?? li.unitsPerBox) == null;
+  const single = plain && li.productId && Number(li.packAtSale ?? 0) === 1 ? li.productId : null;
+  const isCount = single && Number(item.boxes) > 0 && !(Number(item.pieces) > 0);
+  const next = await editedLineSplit(tx, li, isCount ? { qty: item.boxes } : item, warnSplit);
+  const live =
+    single && Number(li.deliveredQty ?? 0) > 0
+      ? (await loadLiveUnitsPerBoxByProduct(tx, [single])).get(single)
+      : 0;
+  return { ...next, packedSince: Number(live) > 1 };
+}
 
 /**
  * SA-1506 PR-1 prefactor (SA-065 class, behaviour-neutral): the per-line quantity + box/piece split resolution of
@@ -13,10 +43,10 @@ import { packForLineEdit, storedLineEditShape } from "./live-pack-map";
  * The box size is resolved for a catalog line even on a qty-ONLY edit. A STORED split line reads the pack it was sold
  * in, never today's product pack; one that can't be read is refused (SA-1097, L-332).
  */
-export async function resolveEditedLineQty(
-  tx: Parameters<typeof packForLineEdit>[0],
-  li: Parameters<typeof packForLineEdit>[1] & { qty: unknown },
-  item: { qty?: number | null; boxes?: number | null; pieces?: number | null },
+async function editedLineSplit(
+  tx: EditTx,
+  li: HeldLine,
+  item: EditEntry,
   warnSplit: (upb: number) => void,
 ): Promise<{ qty: number; boxes: number | null; pieces: number | null; upb: number }> {
   // A zero boxes+pieces payload is "not using box entry", not "zero quantity" (see create()): a POSITIVE check keeps

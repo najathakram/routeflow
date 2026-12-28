@@ -69,6 +69,7 @@ export type StockLine = StockLineUnits & {
   qty: any;
   id?: string;
   position?: number | null;
+  packAtSale?: number | null;
 };
 /** Spread into an `orderItem.findMany` select so a settle caller hands over the unit fields. */
 export const STOCK_LINE_UNIT_SELECT = {
@@ -105,12 +106,13 @@ export const needsLivePack = (li: StockLineUnits) =>
   !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
 
 type SoldLine = StockLineUnits & {
+  id?: string;
   productId?: string | null;
   packAtSale?: number | null;
   status?: string;
 };
 /**
- * W-3345: the lines, each plain one carrying the pack it was sold in (above 1), for sizing only. All or nothing per
+ * W-3345: the lines, each plain one carrying the pack it was sold in (1 = none), for sizing only. All or nothing per
  * product: with one plain line in `all` whose pack isn't known, every line of that product reads as before.
  */
 export function sizedAtSale<T extends SoldLine>(
@@ -123,10 +125,30 @@ export function sizedAtSale<T extends SoldLine>(
       .map((li) => li.productId),
   );
   return lines.map((li) =>
-    needsLivePack(li) && Number(li.packAtSale ?? 0) > 1 && !unknown.has(li.productId)
+    needsLivePack(li) && Number(li.packAtSale ?? 0) > 0 && !unknown.has(li.productId)
       ? { ...li, unitsPerBox: li.packAtSale }
       : li,
   );
+}
+
+/**
+ * W-3407: a line this save adds as sold without a size, when the product's first size landed before the stock lock, is
+ * counted at today's size as before, and its own size is unknown from here. Never a product the order already holds so.
+ */
+async function sizeLandedMeanwhile(
+  tx: any,
+  added: readonly SoldLine[],
+  held: readonly SoldLine[],
+  products: ReadonlyArray<{ id: string; unitsPerBox: unknown }>,
+): Promise<boolean> {
+  const sized = new Set(products.flatMap((p) => (Number(p.unitsPerBox) > 1 ? [p.id] : [])));
+  for (const li of held) if (li.packAtSale === 1) sized.delete(li.productId!);
+  const late = added.filter((li) => li.packAtSale === 1 && sized.has(li.productId!));
+  for (const li of late) li.packAtSale = null;
+  const ids = late.flatMap((li) => li.id ?? []);
+  if (ids.length > 0)
+    await tx.orderItem.updateMany({ where: { id: { in: ids } }, data: { packAtSale: null } });
+  return late.length > 0;
 }
 
 /**
@@ -158,6 +180,7 @@ export async function decrementStockForSale(
     where: { id: { in: productIds } },
     select: { id: true, name: true, unitsPerBox: true },
   });
+  if (event.notes !== "PROMOTE") await sizeLandedMeanwhile(tx, stockLines, [], lockedProducts);
   // B703 (SA-136b): each line in PIECES, once — the oversell check, the decrement and the SALE row
   // all read this one number (a 2-box line of a 12-pack is 24, never 2).
   const piecesOf = (lines: StockLine[]) =>
@@ -667,6 +690,8 @@ export async function settleStockForEdit(
     where: { id: { in: touched } },
     select: { id: true, name: true, currentStock: true, unitsPerBox: true },
   });
+  if (await sizeLandedMeanwhile(db, finalAsStored, heldAsStored, products))
+    return settleStockForEdit(deps, db, order, heldAsStored, finalAsStored, user, event, opts);
   const pieces = (m: Map<string, Parts>, id: string) => {
     const { fixed, perPack } = m.get(id) ?? zero;
     const pack = products.find((p: any) => p.id === id)?.unitsPerBox;

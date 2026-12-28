@@ -66,7 +66,7 @@ import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
 import { OrderEditTotals } from "./OrderEditTotals";
 import { storedPackBasis } from "../stored-pack-basis";
-import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
+import { lineDisplayPack, lineOwnPack, soldSizeNote } from "@/lib/line-own-pack";
 import { packOf } from "@/lib/remembered-at-pack";
 import { OrderLineUnitPicker } from "@/components/OrderLineUnitPicker";
 import { priceFieldUnitWord } from "@/lib/product-unit-label";
@@ -111,6 +111,8 @@ export interface EditItemState {
   originalProductId: string;
   originalProductName: string;
   originalQty: number;
+  /** W-3407: the line as loaded, for the sentence about the size it was sold in. */
+  soldLine?: OrderItem;
   /** SA-388 (unit-line-lock.tsx): no derivable count; lockedSubtotal = its stored money. */
   countLocked?: boolean;
   /** SA-1097 A-2: a stored split line whose own pack can't be read (the server refuses its edit): locked like a unit line, except its note stays editable. */
@@ -347,6 +349,11 @@ function restoredUnitWords(it: EditItemState): Partial<EditItemState> {
   };
 }
 
+function SoldSizeNote({ item }: { item: EditItemState }) {
+  const note = soldSizeNote(item.soldLine, item.qty !== item.originalQty || !!item.boxSplit);
+  return note && <p className="ml-11 mt-1 text-xs text-navy/70">{note}</p>;
+}
+
 /**
  * Build one edit-state row from a loaded order line — shared by the DRAFT auto-enter effect and
  * `enterEditMode` so the two seeding sites can never drift (A3-2).
@@ -388,6 +395,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
     originalProductId: li.productId ?? "",
     originalProductName: label,
     originalQty: count,
+    soldLine: li,
     ...(countLocked
       ? {
           countLocked: true,
@@ -1501,6 +1509,7 @@ export function EditableLineItems({
 
           {fam.under(item.id)}
 
+          {!item.cancelled && !item.substituteProductId && <SoldSizeNote item={item} />}
           {isLocked(item.id) && !item.cancelled && <DeliveredLockedHint text={item.lockedHint} />}
           {item.correctable && !item.cancelled && (
             <CorrectableLineNote qty={item.deliveredNote ?? 0} unit={item.unit} />

@@ -1381,7 +1381,7 @@ export class OrderTemplatesService {
             (r) => r.productId === li.productId && Number(r.qty) === Number(li.qty),
           );
           const id = at >= 0 ? unmatched.splice(at, 1)[0].id : undefined;
-          return { id, position, productId: li.productId, qty: li.qty };
+          return { id, position, productId: li.productId, qty: li.qty, packAtSale: li.packAtSale };
         });
         // WS9: `allowOversell` is the resolved boolean (cron: template_cron = true; staff manual run
         // = true; a buyer's Reorder = their checkout's policy). Never a policy read in this section.

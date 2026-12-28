@@ -157,6 +157,41 @@ describe("order-lock callers: every settle / invoice-create caller declares its 
     );
   });
 
+  it("W-3407: a first box size locks the orders of lines sold without one before any lock on the product", () => {
+    const read = (file: string) => strip(fs.readFileSync(path.join(SRC, file), "utf8"));
+    const inOrder = (src: string, ...calls: string[]) => {
+      const at = calls.map((c) => src.indexOf(c));
+      expect(at.every((n) => n > -1)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+    };
+    const apply = read("products/pack-intro-apply.ts");
+    expect(apply).toMatch(
+      /lockUnsizedOrders[^`]*`SELECT id FROM "Order" [^`]* ORDER BY id FOR UPDATE`/,
+    );
+    const intro = apply.slice(apply.indexOf("export async function applyPackIntroduction("));
+    inOrder(intro, "lockProductsForStock(", "sizeUnsizedLines(tx, productId, ");
+    const products = read("products/products.service.ts");
+    const update = products.slice(products.indexOf("  async update("));
+    inOrder(
+      update,
+      "lockProductPack(",
+      "lockUnsizedOrders(tx, id)",
+      "lockBarcodeCodes(tx, tenantId, lockList)",
+    );
+    inOrder(
+      update,
+      "lockUnsizedOrders(tx, id)",
+      "lockAndAssertRecipeGuards(",
+      "applyPackIntroduction(tx",
+    );
+    const setup = read("import/variant-resolution.service.ts");
+    inOrder(
+      setup.slice(setup.indexOf("async completeSetup(")),
+      ...["lockProductPack(", "lockUnsizedOrders(tx, id)", "lockBarcodeCodes("],
+      ...["tx.product.update(", "sizeUnsizedLines(tx, id, null)"],
+    );
+  });
+
   it("issueCredit() takes the Order right after the Return, before restock / mint / insert", () => {
     const src = strip(fs.readFileSync(path.join(SRC, "returns/inline-returns.service.ts"), "utf8"));
     const start = src.indexOf("async issueCredit(");

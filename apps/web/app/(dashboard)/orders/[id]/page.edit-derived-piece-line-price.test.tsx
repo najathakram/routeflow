@@ -224,6 +224,21 @@ describe("row 630: a derived Piece of an existing line keeps the line's own pric
     },
   );
 
+  it.each([12, 48])(
+    "10 boxes of 24 at $60 typed as a count, live product %i: a Piece is $2.50",
+    (live) => {
+      const plain = { qty: 10, boxes: null, pieces: null, unitsPerBox: null, packAtSale: 24 };
+      const money = { unitPrice: 60, originalPrice: 60, subtotal: 600 };
+      const line = { ...(storedLine(live) as object), ...plain, ...money } as never;
+      const latest = pickPieceAndType30(buildEditItemFromLine(line), LIVE_LAYER);
+      expect(pieceOptionText()).toContain("$2.50");
+      expect(screen.getByText("$75.00")).toBeInTheDocument();
+      expect(buildItemUpdates(latest, [line])).toEqual([
+        { id: "li-1", action: "UPDATE", qty: 30, boxes: 1, pieces: 6 },
+      ]);
+    },
+  );
+
   it("DECISION: a pack price typed this session is replaced by the STORED price when Piece is picked", () => {
     // the Piece is the line's stored price over its stored size, so the operator's unsaved $11 on the pack does not carry over
     const seed = { ...buildEditItemFromLine(storedLine(12)), unitPrice: 11, priceEdited: true };

@@ -31,6 +31,8 @@ export interface StoredSplitLine {
   boxes: unknown;
   pieces: unknown;
   unitsPerBox?: unknown;
+  /** W-3345: the pack a plain line was sold in; 1 = none, empty = not on record. */
+  packAtSale?: unknown;
   unitPrice: unknown;
   subtotal: unknown;
   promoFreeUnits?: unknown;
@@ -74,7 +76,8 @@ export async function storedLinePackForEdit(
 
 /**
  * The pack `updateOrderItems` splits a line at: a STORED box-split line reads the pack it was sold in
- * (`storedLinePackForEdit`); a plain line whose payload adds a split takes the write moment's (live) pack.
+ * (`storedLinePackForEdit`); a plain line whose payload adds a split takes the pack it was sold in (W-3407), and the write
+ * moment's (live) pack when that isn't on record.
  */
 export async function packForLineEdit(
   db: Parameters<typeof loadLiveUnitsPerBoxByProduct>[0],
@@ -91,6 +94,8 @@ export async function packForLineEdit(
   }
   const own = line.unitsPerBox == null ? null : Number(line.unitsPerBox);
   if (own == null && line.productId && editHasSplit) {
+    const sold = Number(line.packAtSale ?? 0);
+    if (sold > 1) return { pack: sold, soldWithNoPack: false, stored: false };
     const live = (await loadLiveUnitsPerBoxByProduct(db, [line.productId])).get(line.productId);
     return { pack: live || null, soldWithNoPack: false, stored: false };
   }

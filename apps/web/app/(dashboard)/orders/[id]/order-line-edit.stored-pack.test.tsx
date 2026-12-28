@@ -4,7 +4,7 @@
  * real payload builder). The line is 10 boxes at 10.00 (100.00); the product's pack is now 24.
  */
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, within } from "@/test-utils/render";
 import type { OrderItem } from "@/lib/api/orders";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
 import {
@@ -131,5 +131,112 @@ describe("SA-1097 A-2 — the editor loads a stored line at the pack it was sold
     expect(lineDisplayPack(line({ qty: 10 }))).toBeNull();
     expect(lineDisplayPack(line({ unitsPerBox: 6 }))).toBe(6);
     expect(lineDisplayPack(line({ boxes: null, pieces: null, qty: 4 }))).toBe(NOW_PACK);
+  });
+});
+
+describe("a plain line is read at the size it was sold in (W-3407)", () => {
+  const held = (packAtSale: number | null, today: number | null): OrderItem =>
+    line({
+      product: { id: "p-1", name: "Acme cola", unit: "Box", unitsPerBox: today },
+      qty: 10,
+      boxes: null,
+      pieces: null,
+      unitPrice: 60,
+      subtotal: 600,
+      packAtSale,
+    });
+
+  /** The real row: `type` fills its fields, then what is on screen and what a save would send. */
+  function row(li: OrderItem, type: (edit: HTMLElement) => void = () => undefined) {
+    let items = [buildEditItemFromLine(li)];
+    const ui = () => (
+      <EditableLineItems
+        items={items}
+        onChange={(next) => {
+          items = next;
+          view.rerender(ui());
+        }}
+        onAdd={() => {}}
+        onDelete={() => {}}
+        canEditPrice={false}
+        tierPriceFor={() => 60}
+        isSpecialTierFor={() => false}
+        tierForProductId={() => 1}
+        pricingReady
+      />
+    );
+    const view = renderWithProviders(ui());
+    type(view.container);
+    return {
+      text: view.container.textContent,
+      money: editLineSubtotal(items[0]),
+      sent: buildItemUpdates(items, [li]),
+    };
+  }
+  const fill = (n: number, field: number) => (edit: HTMLElement) =>
+    void fireEvent.change(within(edit).getAllByRole("spinbutton")[field], {
+      target: { value: String(n) },
+    });
+  const count = (n: number) => fill(n, 0);
+
+  it.each([12, 24, 48])("boxes of 24, today %s: 11 typed is 11 boxes of 24", (today) => {
+    const r = row(held(24, today), count(11));
+    expect(r.sent).toEqual([{ id: "li-1", action: "UPDATE", qty: 264, boxes: 11, pieces: 0 }]);
+    expect(r.money).toBe(660);
+    if (today !== 24) expect(r.text).toContain(`Sold in boxes of 24. Today's box is ${today}.`);
+    else expect(r.text).not.toContain("Sold in");
+  });
+
+  it("boxes of 24, no size today: a bare count", () => {
+    const r = row(held(24, null), count(11));
+    expect(r.sent).toEqual([{ id: "li-1", action: "UPDATE", qty: 11 }]);
+    expect(r.text).toContain("Sold in boxes of 24. The product has no box size today.");
+  });
+
+  it("7 boxes and 3 loose pieces are priced from boxes of 24", () => {
+    const r = row(held(24, 12), (edit) => {
+      count(7)(edit);
+      fireEvent.click(within(edit).getByRole("button", { name: /add extra/i }));
+      fill(3, 1)(edit);
+    });
+    expect(r.sent).toEqual([{ id: "li-1", action: "UPDATE", qty: 171, boxes: 7, pieces: 3 }]);
+    expect(r.money).toBe(427.5);
+  });
+
+  it("sold without a size, today 10: 7 typed is 7", () => {
+    const r = row(held(1, 10), count(7));
+    expect(r.sent).toEqual([{ id: "li-1", action: "UPDATE", qty: 7 }]);
+    expect(r.money).toBe(420);
+    expect(r.text).toContain("Sold without a box size. Today's box is 10.");
+  });
+
+  it("not on record: as before, and the sentence once the count is changed", () => {
+    const said = "Size when sold isn't on record. Counted in today's box of 12.";
+    expect(row(held(null, 12)).text).not.toContain(said);
+    const r = row(held(null, 12), count(11));
+    expect(r.sent).toEqual([{ id: "li-1", action: "UPDATE", qty: 132, boxes: 11, pieces: 0 }]);
+    expect(r.text).toContain(said);
+  });
+
+  it.each([24, 1, null])("sold in %s: 10 typed again sends nothing", (sold) => {
+    expect(row(held(sold, 12), count(10)).sent).toEqual([]);
+  });
+
+  it("a line taken off says nothing about its size", () => {
+    const li = held(24, 12);
+    renderWithProviders(
+      <EditableLineItems
+        items={[{ ...buildEditItemFromLine(li), cancelled: true }]}
+        onChange={() => {}}
+        onAdd={() => {}}
+        onDelete={() => {}}
+        canEditPrice={false}
+        tierPriceFor={() => 60}
+        isSpecialTierFor={() => false}
+        tierForProductId={() => 1}
+        pricingReady
+      />,
+    );
+    expect(screen.queryByText(/Sold in boxes/)).toBeNull();
   });
 });

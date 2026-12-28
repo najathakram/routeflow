@@ -74,6 +74,17 @@ async function refuseOpenOwnUnitLines(
   });
 }
 
+/** W-3407: the orders holding a line sold without a size, before any lock on the product (Order, then Product). */
+export const lockUnsizedOrders = (tx: Prisma.TransactionClient, productId: string) =>
+  tx.$executeRaw`SELECT id FROM "Order" WHERE id IN (SELECT "orderId" FROM "OrderItem" WHERE "productId" = ${productId} AND "packAtSale" = 1) ORDER BY id FOR UPDATE`;
+
+/** W-3407: at a first size those lines take it ("boxes"), or become unknown (nobody was asked). "Pieces" calls neither. */
+export const sizeUnsizedLines = (
+  tx: Prisma.TransactionClient,
+  productId: string,
+  size: number | null,
+) => tx.orderItem.updateMany({ where: { productId, packAtSale: 1 }, data: { packAtSale: size } });
+
 /**
  * SA-946 MUST 2: a product's first pack, in `update()`'s transaction. Takes the stock lock, so the caller has already
  * taken its code locks. With no answer and stock or cost held, 409 before any write. The box answer writes through the
@@ -106,6 +117,8 @@ export async function applyPackIntroduction(
     if (taken.length > 0) throw productInOpenCount(taken);
   }
   await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
+  if (input.reading !== "piece")
+    await sizeUnsizedLines(tx, productId, input.reading === "box" ? to : null);
   if (input.reading === "box") await refuseOpenOwnUnitLines(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },

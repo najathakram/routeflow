@@ -16,6 +16,9 @@ import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { VariantResolutionService } from "../import/variant-resolution.service";
+import { OrderTemplatesService } from "../order-templates/order-templates.service";
+import { ProductsService } from "../products/products.service";
 import { OrdersController } from "./orders.controller";
 
 /**
@@ -1344,10 +1347,10 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
     });
 
     it.each([
-      [12, "on the bill", 50.4],
-      [12, "for many bills", 50.4],
-      [48, "on the bill", 75.6],
-      [48, "for many bills", 75.6],
+      [12, "on the bill", 58.8],
+      [12, "for many bills", 58.8],
+      [48, "on the bill", 58.8],
+      [48, "for many bills", 58.8],
     ] as const)(
       "the order page sends 7 boxes of %s, then a new price %s",
       async (now, door, total) => {
@@ -1359,5 +1362,409 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         expect(await b.total()).toBe(total);
       },
     );
+  });
+
+  /** `led` = the switch that lets an admin correct a finished order (`invoice_edit_moves_stock`). */
+  describe.each([false, true])("read at the size it was sold in (W-3407), switch %s", (led) => {
+    beforeAll(() => {
+      w.orders.featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
+    });
+    afterAll(() => {
+      delete w.orders.featureConfig;
+    });
+    const admin: any = () => ({ ...w.jwt, role: "TENANT_ADMIN" });
+    type Do = (x: Sold) => Promise<unknown>;
+
+    /** 10 sold through the real create of a product at `pack`, taxed 0.10 a piece; `old` = nothing on record. */
+    async function sale(pack: number | null, price: number, old = false) {
+      const x = await w.sell([]);
+      const perPiece = { taxType: "EXCISE_PER_UNIT", rate: 0.1, invoiceTreatment: "LINE_TAX" };
+      const { id: trackedCategoryId } = await w.prisma.trackedCategory.create({
+        data: { ...w.T, name: `tax ${x.id}`, ...perPiece } as any,
+      });
+      await w.prisma.order.update({ where: { id: x.id }, data: { status: "CANCELLED" } });
+      await w.prisma.product.update({
+        where: { id: x.p },
+        data: { unitsPerBox: pack, pricePerUnit: price, trackedCategoryId },
+      });
+      const dto = { customerId: w.customerId, items: [{ productId: x.p, qty: 10 }] };
+      const o: any = await w.inTenant(() =>
+        w.orders.create(dto as any, w.jwt, { skipAutoMerge: true } as any),
+      );
+      const where = { orderId: o.id };
+      if (old) await w.prisma.orderItem.updateMany({ where, data: { packAtSale: null } });
+      return { ...x, id: o.id as string };
+    }
+    const size =
+      (to: number | null): Do =>
+      (x) =>
+        w.prisma.product.update({ where: { id: x.p }, data: { unitsPerBox: to } });
+    /** `n` typed on the order page, as `buildItemUpdates` sends it; `at` = the size a page opened earlier still shows. */
+    const page =
+      (n: number, o: { at?: number; loose?: number } = {}): Do =>
+      async (x) => {
+        const [l] = await w.boxLines(x);
+        const p = await w.prisma.product.findUniqueOrThrow({ where: { id: x.p } });
+        const today = Number(p.unitsPerBox) > 1 ? Number(l.packAtSale ?? p.unitsPerBox) : 0;
+        const upb = o.at ?? Number(l.unitsPerBox ?? today);
+        const loose = o.loose ?? 0;
+        const typed = upb > 1 ? { qty: n * upb + loose, boxes: n, pieces: loose } : { qty: n };
+        return w.office(x, [{ id: l.id, ...typed }], admin());
+      };
+    const field =
+      (over: object): Do =>
+      async (x) =>
+        w.office(x, [{ id: (await w.boxLines(x))[0].id, ...over }], admin());
+    const deliver: Do = (x) => w.deliver(x);
+    /** The bill saved as it stands. */
+    const bill: Do = async (x) => {
+      const { id, items } = await w.prisma.invoice.findFirstOrThrow({
+        where: { orderId: x.id },
+        include: { items: true },
+      });
+      const rows = items.map((t) => ({
+        ...{ id: t.id, productId: t.productId, orderItemId: t.orderItemId },
+        ...{ description: t.description, qty: Number(t.qty), unitPrice: Number(t.unitPrice) },
+        ...{ boxes: t.boxes ?? undefined, pieces: t.pieces ?? undefined },
+        unitsPerBox: t.unitsPerBox && t.unitsPerBox > 1 ? t.unitsPerBox : undefined,
+      }));
+      await w.inTenant(() => w.invoices.update(id, { items: rows } as any, admin()));
+    };
+    const off = async (x: Sold) => OPENING - (await w.stockOf(x.p));
+    /** "off the shelf | the line | its money | its tax" and, once billed, the bill's money and tax. */
+    const look = async (x: Sold) => {
+      const [l] = await w.boxLines(x);
+      const rows = await w.prisma.invoiceItem.findMany({ where: { invoice: { orderId: x.id } } });
+      const sum = (k: "subtotal" | "categoryTaxAmount") =>
+        Math.round(rows.reduce((n, r) => n + Number(r[k] ?? 0), 0) * 100) / 100;
+      const shape =
+        l.boxes == null ? `${Number(l.qty)}` : `${l.boxes}+${l.pieces}/${l.unitsPerBox}`;
+      const billed = rows.length ? ` | bill ${sum("subtotal")} ${sum("categoryTaxAmount")}` : "";
+      const tax = Number(l.categoryTaxAmount ?? 0);
+      return `${await off(x)} | ${shape} | ${Number(l.subtotal)} ${tax}${billed}`;
+    };
+    /** Every step's outcome: what `look` says after it, with "409: " in front when it was refused. */
+    async function walk(x: Sold, steps: Do[]) {
+      const seen: string[] = [];
+      for (const step of steps) {
+        const code = await step(x).then(
+          () => "",
+          (e) => `${e?.getStatus?.() ?? e}: `,
+        );
+        seen.push(code + (await look(x)));
+      }
+      return seen;
+    }
+    const is = (n: number, shape: string, money: number, tax: number, billed = true) =>
+      `${n} | ${shape} | ${money} ${tax}${billed ? ` | bill ${money} ${tax}` : ""}`;
+
+    const eleven = is(264, "11+0/24", 660, 26.4);
+    const seven = is(168, "7+0/24", 420, 16.8);
+    const open = (s: string) => s.split(" | bill")[0];
+    it.each<[string, Do[], string[]]>([
+      ["11 on a finished order", [deliver, size(12), page(11), bill, bill], Array(3).fill(eleven)],
+      [
+        "11 from a page that shows 12",
+        [deliver, size(12), page(11, { at: 12 }), bill, bill],
+        Array(3).fill(eleven),
+      ],
+      ["7, then delivered", [size(12), page(7), deliver], [open(seven), seven]],
+      [
+        "7 from a page that shows 12",
+        [size(12), page(7, { at: 12 }), deliver],
+        [open(seven), seven],
+      ],
+      ["now 48: 7, 11", [size(48), page(7), page(11)], [open(seven), open(eleven)]],
+      [
+        "size gone: 7, 11",
+        [size(null), page(7), page(11)],
+        [is(168, "7", 420, 16.8, false), is(264, "11", 660, 26.4, false)],
+      ],
+      [
+        "size gone while the page was open: 7 boxes, 168 pieces",
+        [size(null), page(7, { at: 24 })],
+        [open(seven)],
+      ],
+      [
+        "an old page sends 10 again",
+        [size(12), page(10, { at: 12 })],
+        [is(240, "10+0/24", 600, 24, false)],
+      ],
+      ["a note", [size(12), field({ notes: "ring" })], [is(240, "10", 600, 24, false)]],
+      [
+        "a price",
+        [size(12), field({ unitPrice: 50, overrideReason: "deal" })],
+        [is(240, "10", 500, 24, false)],
+      ],
+      [
+        "30 single pieces picked",
+        [size(12), field({ qty: 30, boxes: 0, pieces: 30 })],
+        [is(30, "1+6/24", 75, 3, false)],
+      ],
+      ["7 and 3 loose", [size(12), page(7, { loose: 3 })], [is(171, "7+3/24", 427.5, 17.1, false)]],
+    ])("10 boxes of 24, %s", async (_name, steps, want) => {
+      const x = await sale(24, 60);
+      expect((await walk(x, steps)).slice(-want.length)).toEqual(want);
+    });
+
+    it("10 boxes of 24, a finished order, size gone: 11 counts boxes of 24", async () => {
+      const [, , last] = await walk(await sale(24, 60), [deliver, size(null), page(11)]);
+      expect(last).toBe(is(264, "11", 660, 26.4));
+    });
+
+    const s7 = is(7, "7", 350, 0.7);
+    it.each<[string, Do[], string[]]>([
+      ["7, delivered, billed twice", [page(7), deliver, bill, bill], [open(s7), s7, s7, s7]],
+      ["7 from a page that shows 10", [page(7, { at: 10 }), deliver, bill], [open(s7), s7, s7]],
+      [
+        "7 twice, 10, 12",
+        [page(7), page(7), page(10), page(12)],
+        [open(s7), open(s7), is(10, "10", 500, 1, false), is(12, "12", 600, 1.2, false)],
+      ],
+      [
+        "a finished order: 7, 5, 12",
+        [deliver, page(7, { at: 10 }), page(5, { at: 10 }), page(12, { at: 10 })],
+        [
+          led ? s7 : is(10, "7", 350, 0.7),
+          led ? is(5, "5", 250, 0.5) : is(10, "5", 250, 0.5),
+          is(12, "12", 600, 1.2),
+        ],
+      ],
+      [
+        "a note, a price, the bill",
+        [field({ notes: "ring" }), field({ unitPrice: 40, overrideReason: "deal" }), deliver, bill],
+        [
+          is(10, "10", 500, 1, false),
+          is(10, "10", 400, 1, false),
+          is(10, "10", 400, 1),
+          is(10, "10", 400, 1),
+        ],
+      ],
+      [
+        "7 boxes and 3 loose from an old page",
+        [page(7, { at: 10, loose: 3 })],
+        [is(73, "7+3/10", 365, 7.3, false)],
+      ],
+      ["the size gone again: 7", [size(null), page(7)], [open(s7)]],
+      ["the driver closes with 7", [(x) => w.drive(x, { ids: true, qtys: [7] })], [open(s7)]],
+      ["the customer makes it 7", [(x) => w.page(x, [7])], [open(s7)]],
+      ["one more at the stop", [(x) => w.atStop(x, { qty: 1 })], [is(11, "11", 550, 1.1, false)]],
+      [
+        "one more from the cart",
+        [(x) => w.cart(x, [{ productId: x.p, qty: 1 }])],
+        [is(11, "11", 550, 1.1, false)],
+      ],
+    ])("10 singles, size 10 set after, %s", async (_name, steps, want) => {
+      const x = await sale(null, 50);
+      expect((await walk(x, [size(10), ...steps])).slice(-want.length)).toEqual(want);
+    });
+
+    it("10 singles, size 10 set after: cancelled and reopened, the shelf counts singles", async () => {
+      const x = await sale(null, 50);
+      await size(10)(x);
+      await w.cancel(x);
+      expect(await off(x)).toBe(0);
+      await w.inTenant(() => w.orders.changeStatus(x.id, { status: "PENDING" } as any, w.jwt));
+      expect(await look(x)).toBe(is(10, "10", 500, 1, false));
+    });
+
+    it.each<[string, number | null, number]>([
+      ["boxes of 24", 24, 60],
+      ["singles", null, 50],
+    ])("nothing on record, %s: counted in today's box as before", async (_name, pack, price) => {
+      const x = await sale(pack, price, true);
+      await size(12)(x);
+      const [after] = await walk(x, [page(7)]);
+      expect(after).toBe(is((pack ?? 1) * 10 + 7 * 12 - 120, "7+0/12", price * 7, 8.4, false));
+    });
+
+    describe("a product's first box size", () => {
+      const products = () =>
+        Object.assign(Object.create(ProductsService.prototype), {
+          prisma: w.prisma,
+          featureConfig: { getEffectiveMode: async () => "off" },
+          systemConfig: { get: async () => null, getAll: async () => ({}) },
+          gateway: { emitProductUpdated: () => undefined },
+          entitlements: { hasFlag: async () => true },
+          authority: { can: async () => true },
+          addonService: { hasAddon: async () => false },
+          featureOverrides: { get: async () => null },
+          storage: { presignedUrls: async () => [] },
+          logger: new Logger("products"),
+        });
+      /** The product page's save: the size, and what the stock number meant. */
+      const first =
+        (unitsPerBox: number, packReading?: "box" | "piece"): Do =>
+        (x) =>
+          w.inTenant(() =>
+            products().update(
+              x.p,
+              { unitsPerBox, ...(packReading ? { packReading } : {}) } as any,
+              {
+                packPrecondition: "internal",
+                viewer: admin(),
+              },
+            ),
+          );
+      const imported: Do = (x) =>
+        w.inTenant(() =>
+          new (VariantResolutionService as any)(w.prisma, products(), {}).completeSetup(x.p, {
+            unitsPerBox: 10,
+          }),
+        );
+      const column = async (x: Sold) => (await w.boxLines(x)).map((l) => l.packAtSale);
+      const stock = async (x: Sold, n: number) =>
+        w.prisma.product.update({ where: { id: x.p }, data: { currentStock: n } });
+
+      it.each<[string, Do, number | null, string, number]>([
+        ["Pieces", first(10, "piece"), 1, "7", 4993],
+        ["Boxes", first(10, "box"), 10, "7+0/10", 49_930],
+        ["the import's setup", imported, null, "7+0/10", 4930],
+      ])("%s: the line's size, then 7 typed", async (_name, answer, want, shape, left) => {
+        const x = await sale(null, 50);
+        await answer(x);
+        expect(await column(x)).toEqual([want]);
+        await page(7)(x);
+        const [l] = await w.boxLines(x);
+        expect([
+          l.boxes == null ? `${Number(l.qty)}` : `${l.boxes}+${l.pieces}/${l.unitsPerBox}`,
+        ]).toEqual([shape]);
+        expect([Number(l.subtotal), await w.stockOf(x.p)]).toEqual([350, left]);
+      });
+
+      it("nothing on the shelf, so nobody is asked: not on record", async () => {
+        const x = await sale(null, 50);
+        await stock(x, 0);
+        await first(10)(x);
+        expect(await column(x)).toEqual([null]);
+      });
+
+      it("Boxes, then the size becomes 12: 7 boxes stay 70 pieces", async () => {
+        const x = await sale(null, 50);
+        await first(10, "box")(x);
+        await size(12)(x);
+        await page(7)(x);
+        expect(await w.stockOf(x.p)).toBe(49_930);
+      });
+
+      /** Both start while the product's row is held, `one` before `two`; the row is then let go. */
+      async function together(x: Sold, one: Do, two: Do) {
+        const waiting = async () => {
+          const { rows } = await w.pool.query(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          return Number(rows[0].n);
+        };
+        const until = async (n: number) => {
+          for (let i = 0; (await waiting()) < n; i++) {
+            if (i > 100) throw new Error(`only ${await waiting()} of ${n} waits on a lock`);
+            await new Promise((r) => setTimeout(r, 50));
+          }
+        };
+        const held = await w.pool.connect();
+        let runs: Promise<unknown>[] = [];
+        try {
+          await held.query("BEGIN");
+          await held.query(`SELECT id FROM "Product" WHERE id = $1 FOR UPDATE`, [x.p]);
+          const caught = (p: Promise<unknown>) =>
+            p.then(
+              () => "saved",
+              (e) => `${e?.message ?? e}`,
+            );
+          runs = [caught(one(x))];
+          await until(1);
+          runs.push(caught(two(x)));
+          await until(2);
+        } finally {
+          await held.query("ROLLBACK");
+          held.release();
+        }
+        return Promise.all(runs);
+      }
+
+      it.each([true, false])(
+        "Boxes beside an order save, two lines (Boxes first: %s)",
+        async (boxes) => {
+          const x = await sale(null, 50);
+          const [l] = await w.boxLines(x);
+          const { id: _id, ...copy } = l;
+          await w.prisma.orderItem.createManyAndReturn({ data: [{ ...copy, position: 9 }] as any });
+          await stock(x, OPENING - 20);
+          const save: Do = () => w.office(x, [{ id: l.id, qty: 7 }], admin());
+          const answer = first(10, "box");
+          const ran = await together(x, boxes ? answer : save, boxes ? save : answer);
+          expect(ran).toEqual(["saved", "saved"]);
+          expect(await column(x)).toEqual([10, 10]);
+          expect(await w.stockOf(x.p)).toBe((OPENING - 17) * 10);
+        },
+      );
+
+      const added: Do = (x) => w.office(x, [{ productId: x.p, qty: 10 }], admin());
+      const created: Do = (x) =>
+        w.inTenant(() =>
+          w.orders.create(
+            { customerId: w.customerId, items: [{ productId: x.p, qty: 10 }] } as any,
+            w.jwt,
+            { skipAutoMerge: true } as any,
+          ),
+        );
+      const standing: Do = async (x) => {
+        const items = { create: [{ ...w.T, productId: x.p, qty: 10 }] };
+        const data = { ...w.T, customerId: w.customerId, name: x.id, daysOfWeek: [1], items };
+        const roles = { createdByRole: "OPERATOR", itemsEditedByRole: "OPERATOR" };
+        const t = await w.prisma.orderTemplate.create({ data: { ...data, ...roles } as any });
+        const run = new (OrderTemplatesService as any)(
+          ...[
+            w.prisma,
+            w.orders.tenantCtx,
+            w.orders,
+            { checkAuthorized: async () => ({ blocked: [] }) },
+          ],
+          ...[{ sendToCustomer: async () => undefined }, { get: async () => "0" }],
+          {
+            assertLinesSellable: async () => undefined,
+            checkLinesSellable: async () => ({ outcome: "ALLOW", reasons: [] }),
+          },
+          ...[{ read: async () => ({ allowOversell: true }) }, {}],
+        );
+        return w.inTenant(() => run.generateOrderForUser(t.id, w.jwt));
+      };
+
+      it.each([
+        ["a new order", created],
+        ["a line added", added],
+        ["a standing order", standing],
+      ])(
+        "lands while %s is written: 10 boxes of today's size, not on record",
+        async (_name, door) => {
+          const x = await w.sell([]);
+          await w.prisma.product.update({ where: { id: x.p }, data: { unitsPerBox: null } });
+          if (door !== added) await w.cancel(x);
+          // the door has read the product and waits for its stock lock; the size lands first
+          const held = await w.pool.connect();
+          await held.query("BEGIN");
+          await held.query(`UPDATE "Product" SET "unitsPerBox" = 10 WHERE id = $1`, [x.p]);
+          const run = door(x).then(
+            () => "saved",
+            (e) => `${e?.message ?? e}`,
+          );
+          for (let i = 0; i < 100; i++) {
+            const { rows } = await w.pool.query(
+              `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+            );
+            if (rows[0].n > 0) break;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          await held.query("COMMIT");
+          held.release();
+          expect(await run).toBe("saved");
+          const lines = await w.prisma.orderItem.findMany({
+            where: { productId: x.p, status: { not: "CANCELLED" } },
+          });
+          expect(lines.map((l) => [Number(l.qty), l.packAtSale])).toEqual([[10, null]]);
+          expect(await off(x)).toBe(100);
+        },
+      );
+    });
   });
 });

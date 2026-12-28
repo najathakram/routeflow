@@ -3128,16 +3128,17 @@ export class OrdersService implements OnApplicationBootstrap {
                   continue;
                 }
                 // qty + box/piece split, denomination preserved (edited-line-qty.ts: SA-1097, L-332)
-                const { qty, boxes, pieces, upb } = await resolveEditedLineQty(
+                const delivered = flooredDelivered.get(li.id) ?? li.deliveredQty;
+                const { qty, boxes, pieces, upb, packedSince } = await resolveEditedLineQty(
                   tx as any,
-                  li,
+                  { ...li, deliveredQty: delivered },
                   item,
                   (u) => this.warnSplit("orders.update", { ...item, productId: li.productId }, u),
                 );
                 if (qty <= 0 && !unitEdit.staysAtZero(item, opts?.sale)) continue; // IF-1S PR 2: a take-off that bills 0
                 assertQtyNotBelowDelivered(
-                  flooredDelivered.get(li.id) ?? li.deliveredQty,
-                  li.qty,
+                  delivered,
+                  packedSince ? qty : li.qty,
                   qty,
                   modes.get(li.id),
                   item.billOnly === true, // IF-1S PR 2: only an honoured mark survives dl.reduce
