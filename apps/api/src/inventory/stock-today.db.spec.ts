@@ -203,6 +203,7 @@ async function buildStockTodayWorld() {
     addonService: { hasAddon: async () => true },
     quoteService: new InlineReturnsQuoteService(prisma, systemConfig),
     idempotency: new IdempotencyService(),
+    logger: quiet,
   });
   const returnUndo = new ReturnUndoService(prisma, returns, credits, quiet);
   // The harness answers for the first invoice switch only; a real business has both.
@@ -325,13 +326,18 @@ async function buildStockTodayWorld() {
         ...(t.pieces ? [{ unit: "Piece", quantity: t.pieces }] : []),
       ];
     };
-    const setCount = async (productId: string, pieces: number, pack: number | null) => {
+    const setCount = async (
+      productId: string,
+      pieces: number,
+      pack: number | null,
+      key?: string,
+    ) => {
       const dto = await body(ProductCountDto, {
         mode: "SET",
         parts: countParts(pieces, pack),
         reason: "COUNT_CORRECTION",
       });
-      return as(() => inventory.countProduct(productId, dto, admin.sub));
+      return as(() => inventory.countProduct(productId, dto, admin.sub, key ?? randomUUID()));
     };
     /** A product whose opening pieces came in through the count door (no hand-written ledger row). */
     const mkProduct = async (name: string, data: object = {}, pieces = opening) => {
@@ -851,7 +857,7 @@ async function buildStockTodayWorld() {
 
       // ── Stock pages ──
       /** inventory/_components/QuickRestockModal.tsx:135; `reference` is what its list of open orders and bills fills in. */
-      async restock(pieces: number, reference?: string) {
+      async restock(pieces: number, reference?: string, key: string = randomUUID()) {
         const t = split(pieces, await packOf());
         const dto = await body(RecordPurchaseDto, {
           productId: a,
@@ -859,7 +865,7 @@ async function buildStockTodayWorld() {
           ...(reference ? { reference, supplierId } : {}),
           ...(t ? { boxes: t.boxes, pieces: t.pieces } : { quantity: pieces }),
         });
-        return as(() => inventory.recordPurchase(dto, admin.sub));
+        return as(() => inventory.recordPurchase(dto, admin.sub, key));
       },
       /** inventory/page.tsx:180 */
       async adjust(quantity: number, key: string = randomUUID()) {
@@ -871,16 +877,16 @@ async function buildStockTodayWorld() {
         return as(() => inventory.recordAdjustment(dto, admin.sub, key));
       },
       /** products/[id]/CountAdjustModal.tsx:137, "Set to" */
-      countTo: async (pieces: number) => setCount(a, pieces, await packOf()),
+      countTo: async (pieces: number, key?: string) => setCount(a, pieces, await packOf(), key),
       /** The same form, "Add" or "Remove". */
-      async countBy(pieces: number) {
+      async countBy(pieces: number, key: string = randomUUID()) {
         const dto = await body(ProductCountDto, {
           mode: "ADJUST",
           sign: pieces < 0 ? "-" : "+",
           parts: countParts(Math.abs(pieces), await packOf()),
           reason: "COUNT_CORRECTION",
         });
-        return as(() => inventory.countProduct(a, dto, admin.sub));
+        return as(() => inventory.countProduct(a, dto, admin.sub, key));
       },
       /** components/inventory/StockCountTab.tsx:189: open a count, then its line saves and the commit. */
       async stockCount() {
@@ -2193,6 +2199,22 @@ const WORKS: Story[] = [
     },
     out: 5,
   },
+  {
+    name: "count: remove 5 sent again after a lost answer (the page's one key, W-3332)",
+    run: async (s) => {
+      await s.countBy(-5, KEY);
+      await s.countBy(-5, KEY);
+    },
+    out: 5,
+  },
+  {
+    name: "Quick Restock 100 pressed again after a lost answer (the window's one key, W-3289)",
+    run: async (s) => {
+      await s.restock(100, undefined, KEY);
+      await s.restock(100, undefined, KEY);
+    },
+    out: -100,
+  },
   { name: "count set to 940", run: (s) => s.countTo(940), out: 60 },
   {
     name: "count set to 78 boxes and 4 pieces",
@@ -2485,13 +2507,13 @@ const WRONG_TODAY: Fault[] = [
   {
     name: "count set to 940, 4 sold, the same count sent again",
     run: async (s) => {
-      await s.countTo(940);
+      await s.countTo(940, KEY);
       await s.newOrder(4);
-      await s.countTo(940);
+      await s.countTo(940, KEY); // the page sends its one key; the server doesn't read it for a Set yet (W-3420)
     },
     out: 64,
     today: 60,
-    ref: "audit-blind F4",
+    ref: "audit-blind F4, W-3420",
   },
   {
     name: "sold 5 pieces, first box size (pieces), order cancelled",
@@ -2548,16 +2570,6 @@ const WRONG_TODAY: Fault[] = [
     ref: "audit-blind F4",
   },
   {
-    name: "count: remove 5 sent again after a lost answer",
-    run: async (s) => {
-      await s.countBy(-5);
-      await s.countBy(-5);
-    },
-    out: 5,
-    today: 10,
-    ref: "audit-blind F4",
-  },
-  {
     name: "a scan of 3 sent again after a lost answer",
     run: async (s) => {
       const c = await s.stockCount();
@@ -2568,16 +2580,6 @@ const WRONG_TODAY: Fault[] = [
     out: 997,
     today: 994,
     ref: "audit-blind F3",
-  },
-  {
-    name: "Quick Restock pressed again after a lost answer",
-    run: async (s) => {
-      await s.restock(100);
-      await s.restock(100);
-    },
-    out: -100,
-    today: -200,
-    ref: "W-2018",
   },
   {
     name: "30 pieces split to a variant, sent again after a lost answer",
