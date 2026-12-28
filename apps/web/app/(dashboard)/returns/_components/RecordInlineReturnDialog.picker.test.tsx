@@ -30,7 +30,9 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: { data: [] } }) }));
 jest.mock("./RefundSlipAction", () => ({ RefundSlipAction: () => null }));
-let mockSection: { onStateChange: (s: unknown) => void; waitingFor?: string } | undefined;
+let mockSection:
+  | { onStateChange: (s: unknown) => void; waitingFor?: string; quoteNote?: string | null }
+  | undefined;
 jest.mock("./InlineReturnSection", () => ({
   InlineReturnSection: (p: {
     onStateChange: (s: unknown) => void;
@@ -66,6 +68,7 @@ describe("the picker (W-2861)", () => {
       screen.getByRole("option", { name: "INV-7 · Oct 2, 2026 · $45.00" }),
     ).toBeInTheDocument();
     expect(mockSection?.waitingFor).toBe("Choose which invoice this credit applies to.");
+    expect(mockSection?.quoteNote).toContain("still open on the sale you chose"); // W-3430
   });
 
   it("elsewhere: asks which order, and names its invoice", () => {

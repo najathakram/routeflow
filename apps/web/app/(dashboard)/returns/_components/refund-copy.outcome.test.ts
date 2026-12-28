@@ -6,12 +6,15 @@ import {
   takeBackCreditLabel,
 } from "./refund-copy";
 
-// W-712 (SA-929): the money words per host. "for the next order" is true only where the credit is
-// not held for a carrying order of its own (the settled counter sale).
+// W-712 (SA-929): the money words per host. W-3430: the return window can't know what is open on the
+// sale at the save, so it says what the credit does first and names no figure for it.
 describe("creditOutcomeLine contexts", () => {
-  it("counter (settled sale): store credit for the next order", () => {
-    expect(creditOutcomeLine("$12.40", "nextOrder", "Acme Foods")).toBe(
-      "$12.40 is given as store credit for Acme Foods, to use on the next order.",
+  it("return window: it pays the open sale first, true with much, a part or nothing open", () => {
+    expect(creditOutcomeLine("$12.40", "thisSale", "Acme Foods")).toBe(
+      "$12.40 credit for Acme Foods. It first pays what is still open on this sale, and the rest stays as store credit.",
+    );
+    expect(creditOutcomeLine("$12.40", "chosenSale", "Acme Foods")).toBe(
+      "$12.40 credit for Acme Foods. It first pays what is still open on the sale you chose, and the rest stays as store credit.",
     );
   });
   it("order create/edit (carrying order): goes toward this order, never 'next order'", () => {
@@ -21,7 +24,7 @@ describe("creditOutcomeLine contexts", () => {
     );
     expect(line).not.toMatch(/next order/i);
   });
-  it("Returns page with the apply-to choice: neutral", () => {
+  it("no sale named: neutral", () => {
     const line = creditOutcomeLine("$12.40", "account", "Acme Foods");
     expect(line).toBe("$12.40 is given as store credit for Acme Foods.");
     expect(line).not.toMatch(/next order|this order/i);
@@ -32,8 +35,8 @@ describe("creditOutcomeLine contexts", () => {
     );
     expect(creditOutcomeLine("$1.00", "account", "Acme Goods")).not.toMatch(/'s|s'/);
   });
-  it("one word for credit: store credit, and one verb: give", () => {
-    expect(takeBackCreditLabel("$12.40")).toBe("Take back items and give $12.40 store credit");
+  it("the button never says all of it is store credit", () => {
+    expect(takeBackCreditLabel("$12.40")).toBe("Take back items and give $12.40 credit");
   });
 });
 
