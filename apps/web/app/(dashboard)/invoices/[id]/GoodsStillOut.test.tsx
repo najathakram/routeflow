@@ -42,8 +42,8 @@ const TITLE = [
 ];
 const DELIVERED = [
   ...TITLE,
-  "If any came back, add only those to stock. Check each one's history first: somebody may have added them already.",
-  "Goods you bill again with order ORD-00001 stay out of stock: don't add them.",
+  "Open a product to see its stock and history.",
+  "Goods you bill again with order ORD-00001 stay out of stock.",
 ];
 describe("GoodsStillOutSign", () => {
   it("the exact words, a link per product and to the order, no button", () => {
@@ -70,15 +70,17 @@ describe("GoodsStillOutSign", () => {
 
   it("an order without a number reads as a sentence", () => {
     show({ orderNumber: null, othersUnknown: false });
-    expect(lines().at(-1)).toBe(
-      "Goods you bill again with the order stay out of stock: don't add them.",
-    );
+    expect(lines().at(-1)).toBe("Goods you bill again with the order stay out of stock.");
   });
 
   it("no right to stock: plain names, and who can check", () => {
     mockDenied = ["CATALOG"];
     show();
-    expect(lines()).toEqual([...DELIVERED, "Someone who can change stock can check this."]);
+    expect(lines()).toEqual([
+      ...TITLE,
+      "Someone who can change stock can check this.",
+      DELIVERED.at(-1),
+    ]);
     expect(screen.getAllByRole("link")).toHaveLength(1); // the order's
   });
 

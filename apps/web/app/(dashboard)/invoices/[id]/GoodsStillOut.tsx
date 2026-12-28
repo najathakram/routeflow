@@ -1,6 +1,6 @@
 "use client";
 
-// W-3319: names the goods a voided sale left out of stock. RouteFlow can't know whether they are back, so it only says where to look.
+// W-3319: names the goods a voided sale left out of stock. RouteFlow can't know whether they are back, so it states facts and gives no advice.
 import Link from "next/link";
 import { unitsLabel } from "@routeflow/pricing";
 import type { GoodsStillOut } from "@routeflow/types";
@@ -36,14 +36,11 @@ export function GoodsStillOutSign({ goods }: { goods: GoodsStillOut }) {
       </ul>
       {goods.othersUnknown && <p>Other goods of this order may be out too.</p>}
       <p>
-        If any came back, add only those to stock. Check each one&apos;s history first: somebody may
-        have added them already.
+        {seesStock
+          ? "Open a product to see its stock and history."
+          : "Someone who can change stock can check this."}
       </p>
-      <p>
-        Goods you bill again with {number ? `order${number}` : "the order"} stay out of stock:
-        don&apos;t add them.
-      </p>
-      {!seesStock && <p>Someone who can change stock can check this.</p>}
+      <p>Goods you bill again with {number ? `order${number}` : "the order"} stay out of stock.</p>
       {!denied.includes("ORDERS") && (
         <Link href={`/orders/${goods.orderId}`} className={LINK}>
           Open order{number}
