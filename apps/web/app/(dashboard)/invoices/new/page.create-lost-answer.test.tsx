@@ -5,6 +5,7 @@ import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
 import NewInvoiceLayout from "./layout";
+import { holdOpening, OpeningRouter, pressNewInvoice } from "@/test-utils/opening-router";
 import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 
 /**
@@ -187,7 +188,9 @@ beforeEach(() => {
         ? { id: "prod-1", name: "Widget", pricePerUnit: "9.99" }
         : url === "/settings"
           ? { timezone: "America/New_York" }
-          : {},
+          : url.endsWith("/pdf")
+            ? { url: "/pdf" }
+            : {},
     }),
   );
 });
@@ -802,35 +805,33 @@ describe("W-2977: a draft's save answer is lost", () => {
   it.each([
     ["a first save", SAVE, undefined],
     ["a refused send", /save and send/i, { code: "CREDIT_LIMIT_EXCEEDED", invoiceId: "inv-1" }],
+    ["the preview's Send", /^preview$/i, undefined],
   ])(
     "W-3431: New Invoice while %s opens its invoice: an empty form that saves",
     async (_n, b, kept) => {
-      // The app's router: a page that is loading holds the old one on screen; a new address takes its place.
-      let go!: (to: Promise<void> | null) => void;
-      function Router({ children }: { children: React.ReactNode }) {
-        const [to, setTo] = React.useState<Promise<void> | null>(null);
-        go = setTo;
-        if (to) React.use(to);
-        return children;
-      }
-      mockPush.mockImplementation(() => go(new Promise(() => {})));
+      mockPush.mockImplementation(holdOpening);
       if (kept) mockPost.mockRejectedValueOnce(fail(409, kept));
       const { user } = await open(
         undefined,
         "Acme Co",
         undefined,
-        <Router>
+        <OpeningRouter>
           <NewInvoiceLayout>
             <NewInvoicePage />
           </NewInvoiceLayout>
-        </Router>,
+        </OpeningRouter>,
       );
       await press(user, b);
+      if (/preview/.test(_n)) {
+        const send = await screen.findByRole("button", { name: /send invoice/i });
+        await waitFor(() => expect(send).toBeEnabled());
+        await user.click(send);
+      }
       await waitFor(() => expect(mockPush.mock.calls).toEqual([["/invoices/inv-1"]]));
       await expectDone(user);
       expect(screen.getByDisplayValue("Widget")).toBeInTheDocument(); // still opening
 
-      await act(async () => React.startTransition(() => go(null))); // New Invoice: this very page again
+      await pressNewInvoice();
       await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
       expect(screen.queryByDisplayValue("Widget")).toBeNull();
       await user.click(screen.getByPlaceholderText(/search customers/i));

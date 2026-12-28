@@ -508,12 +508,12 @@ export default function NewInvoicePage() {
   });
   const priceBlocked = pricingGate.blockSave;
   const firstBadLine = basis === "newSale" ? items.find((it) => saleLineIssue(it)) : undefined;
-  const saleQtyBlocked = !!firstBadLine;
   // R-345 F6: a custom days box showing an error holds every save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
   const [mailing, setMailing] = React.useState(false);
   const sending = mailing || router.opening; // W-3358: a second press is the same send, or a second invoice
   const saveBlocked = priceBlocked || termsInvalid || sending;
+  const saleBlocked = priceBlocked || !!firstBadLine || sending;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
   const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
@@ -1639,8 +1639,7 @@ export default function NewInvoicePage() {
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
   const noProducts = ledOn && !isSale;
-  const saleBusy =
-    createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked || settingsLoading;
+  const saleBusy = createSale.isPending || saleLocked || saleBlocked || settingsLoading;
   // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
   const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
   const draftBlocked = offersSaleDraft
